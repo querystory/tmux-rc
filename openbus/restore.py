@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import accounts, agent_history, plan_usage, tmux
+from .agents import AGENTS
 from .expunge import (
     codex_args,
     codex_names,
@@ -30,14 +31,13 @@ from .expunge import (
     codex_thread,
     codex_thread_shown,
 )
-from .history import AGENT_TOOLS
 from .plan_usage import ENV
 
 logger = logging.getLogger(__name__)
 EVERY = 60
 KEEP = 30 * 86400  # a dead server's snapshot is offered this long, then dropped
 RECENT = 86400  # pane defaults: active this close to the server's death is recent
-_SHELLS = frozenset({"bash", "zsh", "fish", "sh"})
+SHELLS = frozenset({"bash", "zsh", "fish", "sh"})
 PACE = 3  # agents starting at once: forty Node processes on a just-booted box fight
 READY = 60  # seconds an agent gets to reach its prompt before its slot passes on
 
@@ -355,10 +355,10 @@ def _judge(pane: dict, died: float, entries: dict | None) -> tuple[bool, str | N
         # The transcript, not the screen: an idle agent's clock moves with anything drawn.
         spoke = _epoch(entry.get("last_active"))
         last = pane["last_activity"] = last if spoke is None else spoke  # the card shows it
-    elif pane.get("tool") in AGENT_TOOLS:
+    elif pane.get("tool") in AGENTS:
         pane["note"] = "no conversation was recorded for it, so it returns as a shell"
         return False, None
-    elif pane.get("command") in _SHELLS:
+    elif pane.get("command") in SHELLS:
         return False, None  # a shell with nothing running: there for the asking
     # One resuming on another account (_elsewhere) comes back only if picked.
     return (working or died - last < RECENT) and "resume_from" not in pane, None
@@ -533,7 +533,7 @@ async def launch(built: list[tuple[str, dict]], watcher, audit) -> None:
             for _ in range(READY):  # its slot passes on at its prompt, or after READY
                 state = next((s for s in watcher.states if s.get("pane_id") == pane), {})
                 if state.get("activity") in ("idle", "waiting") and \
-                        state.get("tool") in AGENT_TOOLS:
+                        state.get("tool") in AGENTS:
                     return
                 watcher.request_reparse(pane)
                 await asyncio.sleep(1)

@@ -48,12 +48,15 @@ def tmux(*args):
 
 
 def stop():
-    """End the current test server the way a crash would leave it: gone."""
+    """End the current test server the way a crash would leave it: gone, process and all
+    (it stops answering a moment before it exits, and restore judges the process)."""
+    server = R.identity()
     for pane in tmux("list-panes", "-a", "-F", "#{pane_id}").split():
         subprocess.run(["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "kill-pane", "-t", pane],
                        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.time() + 5
-    while T.server_running() and time.time() < deadline:
+    while R.alive(server):
+        assert time.time() < deadline, "the test's tmux server never exited, or nothing reaped it"
         time.sleep(0.05)
 
 
@@ -574,6 +577,10 @@ def test_resume_is_pinned_to_the_recorded_account():
         "env", "-u", "CLAUDE_CONFIG_DIR", "claude", "--resume", "s1"]
     assert R.accounts.resume_command({"resume_argv": ["codex", "resume", "s2"]},
                                      "/x/.codex-b")[:2] == ["env", "CODEX_HOME=/x/.codex-b"]
+    rollout = "/x/.codex-b/sessions/2026/01/02/rollout-s2.jsonl"  # no account given: its own
+    assert R.accounts.resume_command({"resume_argv": ["codex", "resume", "s2"],
+                                      "source": rollout}) == [
+        "env", "CODEX_HOME=/x/.codex-b", "codex", "resume", "s2"]
     assert R.accounts.resume_command({"resume_argv": ["omp", "--resume", "s3"]}, "/x") == [
         "omp", "--resume", "s3"]
 
@@ -591,7 +598,8 @@ def test_a_conversation_gone_from_its_account_is_never_resumed_elsewhere_unasked
     # Only the work account has it: offered, unticked, naming where it would resume.
     assert R._judge(pane, 1_000_000.0, entries) == (False, None)
     assert pane["resume_from"] == str(work)
-    assert pane["note"].startswith(f"its account dir {personal} no longer has this conversation")
+    assert pane["note"].startswith(
+        f"its account dir {R.accounts.tilde(str(personal))} no longer has this conversation")
     assert "resume from Work" in pane["note"]
     # Two others have it: no guess.
     _transcript(side, "s1")

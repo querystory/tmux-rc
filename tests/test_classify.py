@@ -139,7 +139,7 @@ def test_bootstrap_prompt_explains_opencode_model_identity():
         return {"summary": "OpenCode session"}
 
     bootstrap(_pane(cmd="opencode"), "Claude Opus 5.5\nOpenCode 1.18.32", llm)
-    assert "OpenCode and omp can run Claude, GPT, or Gemini models" in seen["prompt"]
+    assert "OpenCode, omp, and Freehand can run Claude, GPT, or Gemini models" in seen["prompt"]
 
 
 def test_payload_leads_with_foreground_process():
@@ -246,6 +246,23 @@ def test_omp_status_row_sets_cost_and_context(spend, cost, bar):
     ("node", "x", "node\0/opt/nvm/bin/codex\0", "codex"),
     ("node", "x", "node\0/opt/nvm/bin/claude\0--resume\0", "claude"),
     ("node", "x", "node\0server.js\0", "opencode"),  # not an agent: the model decides
+    ("node", "x", "node\0--eval=setInterval(()=>{},1000)\0freehand\0", "opencode"),  # not walked
+    # a pip/uv-installed Python agent runs as python/python3; the script or -m module names it
+    ("python3", "x", "python3\0/opt/venv/bin/freehand\0", "freehand"),
+    ("python3.13", "x", "python3.13\0-m\0freehand\0", "freehand"),
+    ("python3", "x", "python3\0-u\0/opt/venv/bin/freehand\0", "freehand"),  # switches first
+    ("python3", "x", "python3\0-I\0-W\0ignore\0-m\0freehand\0", "freehand"),
+    ("python3", "x", "python3\0-mfreehand\0", "freehand"),  # a switch's value attached
+    ("python3", "x", "python3\0-W\0\0freehand\0", "freehand"),  # an empty value is one
+    ("python3", "x", "python3\0-umfreehand\0", "freehand"),  # switches sharing one dash
+    ("python3", "x", "python3\0-c\0import freehand\0", "opencode"),  # inline code: no program
+    ("python3", "x", "python3\0-\0freehand\0", "opencode"),  # a script on stdin
+    ("python3", "x", "python3\0--\0-m\0freehand\0", "opencode"),  # runs a file named -m
+    ("python3", "x", "python3\0--check-hash-based-pycs\0always\0/opt/venv/bin/freehand\0",
+     "freehand"),
+    ("python3", "x", "python3\0--check-hash-based-pycs\0always\0-m\0freehand\0", "freehand"),
+    ("python3", "x", "python3\0server.py\0", "opencode"),  # not an agent: the model decides
+    ("python3", "π ⠧ x", "python3\0server.py\0", "opencode"),  # omp title only applies to bun/node
 ])
 def test_host_tool_from_the_process_tree(monkeypatch, command, title, child, tool):
     proc = {("10", "cmdline"): "bash\0", ("10", "task/10/children"): "11 ",
@@ -254,6 +271,18 @@ def test_host_tool_from_the_process_tree(monkeypatch, command, title, child, too
     pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10")
     r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
     assert r["tool"] == tool
+
+
+def test_host_tool_walks_only_the_foreground_group(monkeypatch):
+    # a Freehand job stopped under the shell (group 11) beside a foreground server (group 12)
+    proc = {("10", "stat"): "10 (bash) S 1 10 10 0 12", ("10", "task/10/children"): "11 12",
+            ("11", "stat"): "11 (freehand) T 10 11 10 0 12", ("11", "cmdline"): "freehand\0",
+            ("12", "stat"): "12 (python3) S 10 12 10 0 12",
+            ("12", "cmdline"): "python3\0server.py\0"}
+    monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
+    pane = Pane("work", "0", "bash", "0", "%0", "python3", "x", "/x", pid="10")
+    r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
+    assert r["tool"] == "opencode"
 
 
 @pytest.mark.parametrize("parsed", [
@@ -269,6 +298,43 @@ def test_omp_idle_title_retires_stale_job_rows(parsed):
     )
     assert (r["activity"], r.get("waiting_on"), r.get("parse_ok"), r["agents"]) == (
         "idle", None, None, 0)
+
+
+@pytest.mark.parametrize(("command", "front", "child", "stopped", "running"), [
+    ("pi", "", "", "", False),
+    ("node", "", "", "", False),  # under its runtime's name
+    ("bash", "pi\0", "", "", False),  # `pi; exec bash`
+    ("bash", "", "", "", False),  # nothing readable: the screen decides
+    ("bash", "vim\0", "", "omp\0", False),  # a suspended omp is not what shows
+    ("bash", "node\0/opt/bin/pi\0", "bun\0helper.js\0", "", False),  # pi's own helper
+    ("bash", "bun\0helper.js\0", "node\0/opt/bin/pi\0", "", False),  # whichever came first
+    ("bun", "bun\0/opt/bin/pi\0", "", "", False),
+    ("bun", "", "", "", True),
+    ("bun", "bun\0/opt/bin/omp\0pi\0", "", "", True),  # "pi" is its prompt
+    ("bash", "omp\0", "", "", True),  # `omp; exec bash`
+    ("bash", "bun\0--no-env-file\0/opt/omp/cli.js\0", "", "", True),
+    ("node", "node\0launch.js\0", "bun\0/opt/bin/omp\0", "", True),
+    ("omp", "omp\0", "", "", True),
+    ("omp", "omp\0", "node\0/opt/bin/pi\0", "", False),  # pi that omp started
+])
+def test_pi_title_is_not_an_omp_spinner_frame(
+        monkeypatch, command, front, child, stopped, running):
+    """pi's "π - folder" never changes; omp's ASCII spinner passes through the same "-"."""
+    proc = {("10", "stat"): "10 (bash) S 1 12 10 0 12", ("10", "cmdline"): "bash\0",
+            ("10", "task/10/children"): "12 11",
+            ("11", "stat"): "11 (x) T 10 11 10 0 12", ("11", "cmdline"): stopped,
+            ("12", "stat"): "12 (x) S 10 12 10 0 12", ("12", "cmdline"): front,
+            ("12", "task/12/children"): "13",
+            ("13", "stat"): "13 (x) S 12 12 10 0 12", ("13", "cmdline"): child}
+    monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
+    pane = Pane("work", "0", "w", "0", "%0", command, "π - seed-list", "/x", pid="10")
+    screen = "\x1e[visible screen]\x1f\nDelete the old labels?\n → Yes\n   No\n"
+    r = classify(pane, screen, _llm({
+        "tool": "omp", "activity": "waiting", "waiting_on": "user",
+        "question": {"prompt": "Delete the old labels?", "options": ["Yes", "No"],
+                     "answer_style": "cursor"}}))
+    assert r["activity"] == ("running" if running else "waiting")
+    assert bool(r.get("question")) is not running
 
 
 @pytest.mark.parametrize("parsed", [
@@ -509,6 +575,11 @@ def test_payload_supplies_repository_for_semantic_pr_classification():
 
     classify(_pane(cmd="codex"), "working", llm, repository="querystory/tmux-rc")
     assert "GitHub repository is 'querystory/tmux-rc'" in seen["text"].splitlines()[0]
+    assert "other local checkouts" not in seen["text"]
+    classify(_pane(cmd="codex"), "working", llm, repository="querystory/tmux-rc",
+             known=("example-org/widgets", "querystory/tmux-rc", "example-org/gears"))
+    assert ("other local checkouts' GitHub repositories are example-org/gears, "
+            "example-org/widgets]") in seen["text"].splitlines()[0]
 
 
 def test_working_prs_are_validated_bounded_and_deduped():
@@ -558,6 +629,41 @@ def test_working_pr_repo_is_the_panes_origin_or_written_with_its_number():
     assert r["working_prs"] == [
         *({"repo": "acme/shop-app", "number": n} for n in (215, 212, 213)),
         {"repo": "acme/ops-scripts", "number": 216}]
+    # Another local checkout's repository is the model's to pick for a bare number.
+    r = classify(_pane(), screen, _llm({"activity": "idle", "working_prs": guessed}),
+                 repository="acme/shop-app", known=("acme/Demo",))
+    assert {"repo": "acme/demo", "number": 212} in r["working_prs"]
+    assert {"repo": "acme/ops-scripts", "number": 212} not in r["working_prs"]
+
+
+def test_gh_hint_url_grounds_no_working_pr():
+    # gh prints an event-listen hint naming the PR after every `gh pr view`: a PR the
+    # agent only looked at is not grounded by it; one it opened, or ran that command on
+    # itself, still is.
+    screen = ("● Bash(gh pr view 41 -R acme/shop-app --json state)\n"
+              "  ⎿ hint: if you need to wait for this pull request to be reviewed, use:\n"
+              "    gh event listen --resource https://github.com/acme/shop-app/pull/41 --event e\n"
+              '    {"state":"OPEN"}\n'
+              "● Bash(cd shop-app &&\n"
+              "      gh event listen --resource https://github.com/acme/shop-app/pull/59)\n"
+              "● Bash(gh pr create --fill)\n  ⎿ https://github.com/acme/shop-app/pull/57\n"
+              "● #41 is still open; opened #57 for the fix.\n"
+              "● Bash(gh event listen --resource https://github.com/acme/shop-app/pull/58)")
+    guessed = [{"repo": "acme/shop-app", "number": n} for n in (41, 57, 58, 59)]
+    r = classify(_pane(), screen, _llm({"activity": "idle", "working_prs": guessed}))
+    assert r["working_prs"] == [{"repo": "acme/shop-app", "number": n} for n in (57, 58, 59)]
+
+
+def test_gh_hint_leaves_a_created_prs_url_beside_it():
+    # The PR an agent opens right under a hint (its own `hint:` row clipped away, or git's
+    # hint) is still grounded: only a bare `gh event listen` row is gh's hint.
+    screen = ("  ⎿ hint: if you need to wait for this pull request to be reviewed, use:\n"
+              "● Bash(gh pr create --fill)\n  ⎿ https://github.com/acme/shop-app/pull/57\n"
+              "  ⎿ hint: Updates were rejected because the tip is behind\n"
+              "    acme/shop-app#58 opened from the retry")
+    guessed = [{"repo": "acme/shop-app", "number": n} for n in (57, 58)]
+    r = classify(_pane(), screen, _llm({"activity": "idle", "working_prs": guessed}))
+    assert r["working_prs"] == guessed
 
 
 def test_pipes_llm_json_through():
@@ -995,6 +1101,21 @@ def test_failed_question_retry_does_not_retire_the_screen():
         assert result["parse_ok"] is False
 
 
+def test_a_list_quoted_whole_is_reread_and_its_heading_kept():
+    # A list quoted whole with a row abridged is on no row of the screen: the gate sends
+    # it back, and the heading the re-read quotes is on screen, so it stands.
+    screen = ("\x1e[visible screen]\x1f\n● Decisions for you:\n  1. Plant the beans?\n"
+              "  2. Water twice a day? Dry soil cracks.\n  3. Net the berries?\n")
+    whole = "Decisions for you: 1. Plant the beans? 2. Water twice a day? 3. Net the berries?"
+    calls = []
+    def read(_prompt, text):
+        calls.append(text)
+        return {"tool": "claude",
+                "question": {"prompt": "Decisions for you:" if len(calls) > 1 else whole}}
+    result = classify(_pane("claude"), screen, read)
+    assert len(calls) == 2 and result["question"]["prompt"] == "Decisions for you:"
+
+
 def test_failed_question_retry_keeps_only_the_viewport_links():
     now, old = {"href": "https://auth.example.com/now"}, {"href": "https://example.com/old"}
     for retry_links, want in (([now], [now]), (None, None), (3, None)):
@@ -1123,6 +1244,18 @@ def test_visible_question_is_preserved_without_retry():
     assert len(calls) == 1
     assert result["question"]["prompt"] == "Allow this command?"
     assert result["activity"] == "waiting"
+
+
+def test_question_the_program_wrapped_at_a_hyphen_is_on_screen():
+    # The agent hard-wraps its own prose inside a word ("--dry-" / "run"); the model
+    # rejoins it, and the question must still be found rather than fail the parse.
+    prompt = "Should I rerun the seed import with --dry-run first?"
+    capture = ("history\n\x1e[visible screen]\x1f\n  Should I rerun the seed import with --dry-\n"
+               "  run first?\n\n> \n")
+    result = classify(_pane("agy"), capture, _llm({
+        "tool": "antigravity", "question": {"prompt": prompt, "answer_style": "text"}}))
+    assert result["question"]["prompt"] == prompt
+    assert result.get("parse_ok", True)
 
 
 def test_copyable_table_rows_are_not_duplicated():
@@ -1469,6 +1602,23 @@ def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):
     assert "question" in classify(_pane("node"), menu_screen, _llm(menu))
 
 
+def test_codex_key_notice_is_answered_by_its_key(monkeypatch):
+    monkeypatch.setattr(classify_mod, "_host_tool", lambda _pane: "codex")
+    screen = _sample("317_codex_conversation_open_in_another_app")
+    def notice(**fields):
+        return lambda _system, _text: {"activity": "waiting", "question": {
+            "prompt": "Close it there and press R to continue here.", "answer_style": "key",
+            "options": ["Retry", "Fork"], "keys": ["r", "f"], **fields}}
+    # No › composer, and a ■ error above it: the notice still waits on the user, by its key.
+    result = classify(_pane("codex"), screen, notice())
+    assert result["waiting_on"] == "user"
+    assert result["question"]["keys"] == ["r", "f"]
+    assert result["question"]["answer_style"] == "key"
+    # A key that is not one key is read as text, which Codex has nowhere to type.
+    for bad in ({"keys": ["r"]}, {"keys": ["retry", "f"]}, {"keys": [" ", "f"]}):
+        assert "question" not in classify(_pane("codex"), screen, notice(**bad))
+
+
 def _auto_screen(message):
     return f"\x1e[visible screen]\x1f\n● {message}\n✻ Baked for 16s\n\n❯\n  ⏵⏵ auto mode on"
 
@@ -1781,6 +1931,23 @@ def test_closing_question_gets_model_replies_accept_then_decline_once(replies):
     assert calls == [ASK]  # one call per distinct question, and it sees only the question
 
 
+def test_a_text_questions_ask_is_what_the_phone_prints_and_what_buttons_answer(replies):
+    """The prompt is the on-screen quote; the ask words it for a phone with no screen in
+    view, and the reply buttons are written for the ask."""
+    make, calls = replies
+    asked, ask = "Shall I do 2 now?", "Shall I  repaint the\nfence now?"
+    q = _ask(make({"options": ["Yes, repaint it", "No"]}),
+             {"prompt": asked, "answer_style": "text", "ask": ask}, message=asked)
+    assert (q["prompt"], q["ask"]) == (asked, "Shall I repaint the fence now?")
+    assert calls == [q["ask"]] and q["options"] == ["Yes, repaint it", "No"]
+    # An ask too long for a card, or not a sentence at all, leaves the prompt to stand.
+    for junk in ("x" * (classify_mod.ASK_MAX + 1), ["Shall I?"], "\x1b[2J"):
+        assert "ask" not in _ask(None, {"prompt": asked, "ask": junk}, message=asked)
+    # No ask without its quote on screen: the question is not kept at all.
+    assert not classify(_pane("claude"), "\x1e[visible screen]\x1f\n● Done.\n", _llm({
+        "tool": "claude", "question": {"prompt": asked, "ask": ask}})).get("question")
+
+
 def test_open_ended_or_failed_replies_show_no_buttons(replies):
     make, calls = replies
     for answer in (None, {"options": "junk"}, ["Yes"], {}, {"options": []}):
@@ -2013,6 +2180,26 @@ def test_antigravity_process_wins_over_backend_model(command):
     assert result["tool"] == "antigravity"
 
 
+def test_freehand_process_wins_over_backend_model_and_scopes_hint():
+    seen = {}
+
+    def llm(system, text):
+        seen["prompt"] = system
+        return {"tool": "codex", "activity": "idle", "model": "gpt-5.4"}
+
+    screen = ("  Freehand  v0.4.0\n  Give the model a freehand!\n\n"
+              "────────────\n› \n────────────\ngpt-5.4 · high · ? for shortcuts\n")
+    result = classify(_pane("freehand"), screen, llm)
+    assert result["tool"] == "freehand"
+    assert "report tool=freehand" in seen["prompt"]
+    # Other agents' prompts stay untouched.
+    other = {}
+    classify(_pane("claude"), "❯ ", lambda s, _t: other.setdefault("prompt", s) and {
+        "tool": "claude", "activity": "idle",
+    })
+    assert "report tool=freehand" not in other["prompt"]
+
+
 def test_a_checked_row_is_still_the_highlighted_row():
     # Claude Code's /mcp list marks each server's state (✔ connected, ✘ failed) before its
     # name: that mark is drawing, like a radio's, not part of the row.
@@ -2138,7 +2325,11 @@ def test_resume_is_offered_only_over_an_empty_composer():
              ("codex", ("  Recent: Sort the seed list\n› \n\n  Explain how context used is "
                         "calculated"), "", False),
              ("codex", ("  Recent: Sort the seed list\n› \n  Explain how context used is "
-                        "calculated\n\n  100% context left · ? for shortcuts"), "", False)]
+                        "calculated\n\n  100% context left · ? for shortcuts"), "", False),
+             # Freehand: its vim NORMAL mode would take /resume as editor keys, and nothing
+             # on screen proves which mode it is in, so it is never offered Resume.
+             ("freehand", ("  Recent: Sort the seed list\n────────────\n› {}\n────────────\n"
+                           "gpt-5.4 · high · ? for shortcuts"), "", False)]
     for tool, screen, draft, resumable in cases:
         # The model's own "resumable" is no evidence: only the composer check sets it.
         model = {**read, "tool": tool, "resumable": True}

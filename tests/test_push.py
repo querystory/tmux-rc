@@ -268,6 +268,8 @@ def test_option_mapping_matches_card_semantics():
     assert push.option_keys(question, 2) == "3"
     question = {"answer_style": "text", "options": ["Ship it"]}
     assert push.option_keys(question, 0) == "Ship it"
+    question = {"answer_style": "key", "options": ["Retry", "Fork"], "keys": ["r", "f"]}
+    assert push.option_keys(question, 0) == "r"
     with pytest.raises(ValueError, match="app"):
         push.option_keys({"answer_style": "cursor", "options": ["row"]}, 0)
     question = {"answer_style": "text", "options": ["  ", "Ship it"]}
@@ -318,6 +320,11 @@ def test_contract_includes_nonrendered_options_that_change_menu_mapping():
     with_option = push.contract(pane, "123")[0]
     pane["question"]["subject"] = "Ways to free disk:"
     assert push.contract(pane, "123")[0] != with_option
+    key = waiting({"prompt": "Press R.", "answer_style": "key", "options": ["Retry"],
+                   "keys": ["r"]})
+    before = push.contract(key, "123")[0]
+    key["question"]["keys"] = ["R"]
+    assert push.contract(key, "123")[0] != before
 
 
 def test_body_shows_the_rows_a_question_names(tmp_path, monkeypatch):
@@ -495,6 +502,51 @@ def test_free_text_question_deep_links_to_the_composer(tmp_path, monkeypatch):
     assert sender.payloads[0]["url"].endswith("&compose=1")
 
 
+def test_each_push_a_relay_took_is_logged_for_its_device(monkeypatch):
+    """iOS brings a running home-screen app forward without opening a push's address: the
+    app reads the pushes its own relay took (/api/push/sent), and none that failed to reach
+    it, nor any chat (its tap is the worker's)."""
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from openbus import server
+
+    one, two = (subscription(f"https://web.push.apple.com/Q1/{n}") for n in ("one", "two"))
+
+    class Store:
+        @staticmethod
+        def subscriptions():
+            return [one, two]
+
+        @staticmethod
+        def keys():
+            return push._new_keys()[0], "unused"
+
+        @staticmethod
+        def remove(_endpoint):
+            return False
+
+    def webpush(**kwargs):
+        if kwargs["subscription_info"] is two:
+            raise push.WebPushException("relay down")
+
+    monkeypatch.setattr(push, "webpush", webpush)
+    sender = push.PushSender(Store())
+    for payload in ({"title": "Q", "tag": "block:%1", "url": "/m#pane=%251&from=push"},
+                    {"title": "Chat needs you", "tag": "chat", "url": "/m", "chat": "card"}):
+        assert sender.send(payload)
+    sender.close()  # drains the queue first
+    monkeypatch.setitem(server.app.state._state, "push", SimpleNamespace(sender=sender))
+    def ask(endpoint):
+        return TestClient(server.app).post("/api/push/sent", json={"endpoint": endpoint}).json()
+    answer = ask(one["endpoint"])
+    took = [(d["tag"], d["url"]) for d in answer["sent"]]
+    assert took == [("block:%1", "/m#pane=%251&from=push")]
+    assert abs(answer["now"] - answer["sent"][0]["at"]) < 60_000  # one clock, in ms
+    assert ask(two["endpoint"])["sent"] == []  # its relay never took it
+
+
 def test_cursor_question_never_focuses_the_text_composer(tmp_path, monkeypatch):
     clock = [100.0]
     watcher = Watcher()
@@ -560,6 +612,26 @@ def test_action_nonce_is_one_shot_and_bound_to_live_contract(tmp_path, monkeypat
     assert watcher.reparsed == ["%1"]
     with pytest.raises(ValueError, match="already used"):
         service.answer(nonce, 0)
+
+
+def test_key_notice_action_sends_its_own_key_without_enter(tmp_path, monkeypatch):
+    clock = [100.0]
+    watcher = Watcher()
+    watcher.states = [waiting({"prompt": "Close it there and press R to continue here.",
+                               "answer_style": "key", "options": ["Retry", "Fork"],
+                               "keys": ["r", "f"]})]
+    service, sender = manager(tmp_path, watcher, clock)
+    sent = []
+    def send(pane, keys, **kwargs):
+        kwargs.pop("guard")()
+        sent.append((pane, keys, kwargs))
+
+    monkeypatch.setattr(push.tmux, "send_keys", send)
+    service.evaluate()
+    clock[0] += push.SETTLE_SECONDS
+    service.evaluate()
+    assert service.answer(sender.payloads[0]["nonce"], 1) == ("%1", "f")
+    assert sent == [("%1", "f", {"enter": False, "literal": True, "expected_pid": "123"})]
 
 
 def test_action_refuses_a_screen_advanced_from_the_keyboard(tmp_path, monkeypatch, _screen):
@@ -719,6 +791,7 @@ def _send_app(monkeypatch, watcher):
 
     watcher.state_version, watcher.booted = lambda: 1, lambda: True
     watcher.tmux_running = True  # read by /api/state once the start-tmux PR lands
+    watcher.note_deck_poll = lambda: None
     monkeypatch.setattr(server.tmux, "list_panes", lambda: [
         Pane("work", "0", "Build", "0", "%1", "node", "t", "/x")])
     monkeypatch.setattr(server.tmux, "prefix_key", lambda: "C-b")
@@ -731,8 +804,8 @@ def _send_app(monkeypatch, watcher):
     monkeypatch.setattr(server.tmux, "send_keys", send)
     monkeypatch.setitem(server.app.state._state, "watcher", watcher)
     client = TestClient(server.app)
-    def tap(token):
-        body = {"keys": "1", "enter": False, "literal": True, "question": token}
+    def tap(token, key="1"):
+        body = {"keys": key, "enter": False, "literal": True, "question": token}
         return client.post("/api/panes/%1/send", json=body)
     def token():
         return client.get("/api/state").json()["panes"][0]["question"]["fp"]
@@ -944,7 +1017,7 @@ def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
     service.scratch, shot = root, []
     service.shoot = shot.append  # its thumbnail, for the gallery's spinner to turn into
     service.store.upsert(subscription())
-    monkeypatch.setattr(push.scratch, "made_in", lambda _pane, _created: True)
+    monkeypatch.setattr(push.scratch, "made_in", lambda *_: True)
     watcher.states = [{**waiting(), "activity": "running", "tool": "claude", "session": "dev",
                        "window_name": "ui"}]
 

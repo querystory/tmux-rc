@@ -17,6 +17,7 @@ class _Pane:
     cwd = "/repo/worktree"
     label = "work:0"
     display_title = "Address review"
+    title = ""
     session = "work"
     window_index = "0"
     window_name = "codex"
@@ -49,7 +50,7 @@ def test_working_prs_accumulate_but_a_visible_pr_list_adds_nothing(monkeypatch):
 
     first = w._tick_pane(pane)
     assert first["prs"] == [{"repo": "example-org/example-app", "number": 4955}]
-    assert "working_prs" not in first
+    assert first["working_prs"] == first["prs"]  # what this read works on (pr_titles.shown)
 
     listed = w._tick_pane(pane)
     assert listed["prs"] == first["prs"]
@@ -101,6 +102,17 @@ def test_digest_exposes_accumulated_prs():
         {"repo": "example-org/example-app", "number": 4955}
     ]
     assert w.digest()[0]["cwd"] == "/repo/worktree"
+
+
+def test_digest_window_name_is_only_one_the_user_gave():
+    # tmux_label is tmux.Pane.label, which is the window name only when the user named it.
+    # A parse may refine `label` to the agent's session name; the window name survives it.
+    w = Watcher(None)
+    w.states = [
+        {"pane_id": "%1", "label": "refined", "tmux_label": "taxes:3", "window_name": "taxes:3"},
+        {"pane_id": "%2", "label": "dev:4", "tmux_label": "dev:4", "window_name": "claude"},
+    ]
+    assert [d["window_name"] for d in w.digest()] == ["taxes:3", None]
 
 
 def test_associations_keep_recent_evidence_with_a_fixed_budget():
@@ -160,12 +172,23 @@ def test_repository_cache_retries_failures_and_refreshes_changed_origins(monkeyp
     assert w._repository_for(pane) == "org/renamed"
 
 
+def test_known_repositories_are_the_fleets_checkouts(monkeypatch):
+    repos = {"/a": "example-org/widgets", "/b": None, "/c": "example-org/gears"}
+    monkeypatch.setattr(W, "github_repository", repos.get)
+    w = Watcher(None)
+    for i, cwd in enumerate([*repos, "/a"]):
+        pane = _Pane()
+        pane.id, pane.cwd = f"%{i}", cwd
+        w._repository_for(pane)
+    assert w._known_repositories() == ("example-org/gears", "example-org/widgets")
+
+
 def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
     monkeypatch.setattr(W, "backing_off", lambda: False)
     monkeypatch.setattr(W.tmux, "capture_pane", lambda *args, **kwargs: "scrollback")
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "server:%1")
 
-    def bootstrap(pane, text, llm_fn, repository=None):
+    def bootstrap(pane, text, llm_fn, repository=None, known=()):
         assert repository == "example-org/example-app"
         return {
             "summary": "Addressed review feedback",
@@ -218,3 +241,18 @@ def test_a_screen_link_keeps_when_it_first_showed_until_it_leaves():
     w._first_seen({"pane_id": "%1", "updated_at": 700, "links": [{"href": []}, a]})  # no TypeError
     w._gc(alive=set())
     assert "%1" not in w._link_seen
+
+
+def test_a_new_conversation_in_the_pane_does_not_inherit_the_last_ones_prs(monkeypatch):
+    w, on = Watcher(None), {"sessionId": "old"}
+    monkeypatch.setattr(W.transcript, "claude_session", lambda pane: on)
+    w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": 1}], _Pane())
+    on = {"sessionId": "new"}
+    w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": 2}], _Pane())
+    w._prs["%1"].append({"repo": "example-org/example-app", "number": 3})  # an older card's
+    monkeypatch.setattr(W.stale, "check", lambda s, p: {"session_id": "new"})
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+    w._parse_valid["%1"], w.use_llm = True, False
+    s = w._finish({"pane_id": "%1"}, _Pane())
+    assert [p["number"] for p in s["stale"]["prs"]] == [2, 3]  # the verdict never reads #1
+    assert [p["number"] for p in s["prs"]] == [1, 2, 3]  # the links are the pane's, as ever

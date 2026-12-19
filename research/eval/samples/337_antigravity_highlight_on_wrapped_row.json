@@ -1,0 +1,22 @@
+{
+  "description": "Invented Antigravity CLI permission box with the highlight moved to row 2, which wraps across four unindented lines, as does row 3; the footer reads \"↑/↓ Navigate\". Antigravity commits on a row's digit wherever the highlight sits (checked on the CLI itself), so this is a menu, as in 318. With the highlight off row 1 the model used to call it a cursor picker, and the parse flipped back to menu once a walk's Up reached row 1, which stopped the walk with \"Can't select that row\". Fictional screen (tmux-rc, 2026-12-07).",
+  "current_command": "agy",
+  "capture": "\n      ▄▀▀▄        Antigravity CLI 1.5.14\n     ▀▀▀▀▀▀       Google AI Pro\n    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)\n   ▄▀▀    ▀▀▄     ~/orchard-planner\n  ▄▀▀      ▀▀▄\n\n> Publish the new pruning calendar to the shared\n  orchard bucket.\n\n○ Thought for 12.1s (Checking the bucket path...)\n● Explored 3 files (calendar.py...)\n● Ran (make calendar)\n○ Running (rsync -a out/ ...) (ctrl+o to expand)\n\nCommand\n──────────────────────────────────────────────────\n\nReason: Syncing with --delete removes files in the\nshared bucket that are not in out/.\nRequesting permission for:\n   rsync -a --delete\n/home/dev/orchard-planner/out/\nbackup.example.org:/orchard/calendars/\n\nRun this command?\n  1. Yes, run command\n> 2. Yes, and always allow in this conversation\nfor commands that start with 'rsync -a --delete\n/home/dev/orchard-planner/out/\nbackup.example.org:/orchar....'\n  3. Yes, and always allow for commands that start\nwith 'rsync -a --delete\n/home/dev/orchard-planner/out/\nbackup.example.org:/orchar....' (Persist to\nsettings.json)\n  4. No, cancel\n\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand co\nesc to cancel           auto · Gemini 4 Neon · high\n",
+  "expected": {
+    "tool": "antigravity",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "present": true,
+      "answer_style": "menu",
+      "options": [
+        "Yes, run command",
+        "Yes, and always allow in this conversation for commands that start with 'rsync -a --delete /home/dev/orchard-planner/out/ backup.example.org:/orchar....'",
+        "Yes, and always allow for commands that start with 'rsync -a --delete /home/dev/orchard-planner/out/ backup.example.org:/orchar....' (Persist to settings.json)",
+        "No, cancel"
+      ],
+      "items": null
+    },
+    "headline": "Asking to sync the pruning calendar to the shared bucket"
+  }
+}

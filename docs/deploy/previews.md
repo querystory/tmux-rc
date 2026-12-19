@@ -92,18 +92,19 @@ agent instructions.
 ### One instruction file for every agent
 
 Each agent CLI reads its own global instructions file, so the snippet would otherwise be
-pasted, and kept in sync, in five places. Keep it in one file instead and point every tool
+pasted, and kept in sync, for every tool. Keep it in one file instead and point every tool
 at it: tools that read a plain markdown file get a symlink, and Claude Code, which reads
 `CLAUDE.md` rather than `AGENTS.md` but supports `@path` imports, gets one import line.
 `ln -s` refuses to overwrite, so if a tool already has a global file, move its contents
 into the shared one first.
 
     mkdir -p ~/.config/agents "${CODEX_HOME:-$HOME/.codex}" ~/.config/opencode ~/.omp/agent \
-      ~/.gemini ~/.claude
+      "${FREEHAND_HOME:-$HOME/.freehand}" ~/.gemini ~/.claude
     $EDITOR ~/.config/agents/AGENTS.md            # paste the snippet
     ln -s ~/.config/agents/AGENTS.md "${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
     ln -s ~/.config/agents/AGENTS.md ~/.config/opencode/AGENTS.md
     ln -s ~/.config/agents/AGENTS.md ~/.omp/agent/AGENTS.md
+    ln -s ~/.config/agents/AGENTS.md "${FREEHAND_HOME:-$HOME/.freehand}/AGENTS.md"
     ln -s ~/.config/agents/AGENTS.md ~/.gemini/GEMINI.md
     echo '@~/.config/agents/AGENTS.md' >> ~/.claude/CLAUDE.md
 
@@ -112,6 +113,7 @@ into the shared one first.
 | Codex | `$CODEX_HOME/AGENTS.md` (default `~/.codex`) | `readlink -f ~/.codex/AGENTS.md` |
 | opencode | `~/.config/opencode/AGENTS.md` | `readlink -f ~/.config/opencode/AGENTS.md` |
 | omp | `~/.omp/agent/AGENTS.md` (a named profile: `~/.omp/profiles/<name>/agent/`) | `readlink -f ~/.omp/agent/AGENTS.md` |
+| Freehand | `$FREEHAND_HOME/AGENTS.md` (default `~/.freehand`) | `readlink -f ~/.freehand/AGENTS.md` |
 | Gemini CLI | `~/.gemini/GEMINI.md` (the name follows the `context.fileName` setting) | `readlink -f ~/.gemini/GEMINI.md` |
 | Claude Code | `~/.claude/CLAUDE.md`, plus what it imports | `/memory` in a session lists the imported file |
 
@@ -119,6 +121,9 @@ These paths come from each tool's source as installed here (Codex 0.162, opencod
 omp 18.4, Gemini CLI 0.63) and Claude Code's memory documentation for `@~/` imports; none
 was exercised end to end. opencode also falls back to `~/.claude/CLAUDE.md` when it has no
 global `AGENTS.md`, which the symlink makes moot.
+
+For Freehand's startup-directory, trust and hook caveats, see
+[Freehand setup](../agent-setup.md#freehand).
 
 ## What it exposes, and what it won't run
 
@@ -246,7 +251,8 @@ variant scripts on every reload: that is the loop for writing a variant, on this
   mock with one variant shows no option menu, and each variant's description sits in the
   Note panel.
 - `h`, or the Hide button, folds the controls into a small pill, remembered per page, so
-  what is left is the app alone. The light/dark toggle swaps in that theme's snapshot.
+  what is left is the app alone. A mock opens in light whatever the browser prefers; the
+  light/dark toggle swaps in the other theme's snapshot.
 - A prototype can be played rather than only looked at: a frame posts
   `{ mock: { view, theme, state, once } }` to its parent to move to another view, flip the
   theme or change a state, and `once` carries state for the next frame only, such as a

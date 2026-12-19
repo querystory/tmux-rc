@@ -3,10 +3,73 @@
 [Website & documentation](https://querystory.github.io/tmux-rc/)
 
 Watch and control whatever runs in a tmux pane — AI coding agents like Codex, Claude
-Code, Gemini CLI, OpenCode and omp, or any other program that prints text — from your
+Code, Gemini CLI, OpenCode, omp and Freehand, or any other program that prints text — from your
 phone. A small local service reads a `tmux` pane, figures out what's happening, and
 shows a phone-native dashboard: status at a glance, alerts when an agent is blocked on
 a question, tappable answers, and a snapshot timeline.
+
+**Away for the holidays?** Your agents keep working while you are away from the laptop: a
+pane that needs you notifies your phone, and you answer it with a tap. And when the machine
+reboots, the app offers the fleet back: one tap rebuilds the sessions, windows and splits
+you leave ticked, with Claude Code, Codex and omp agents resumed into the conversations
+the `agent-history` helper recorded before the reboot ([how](#reboot-without-losing-your-fleet), [service
+install](#run-it-as-a-service)).
+
+## Quick start
+
+**Try it in a minute,** with no clone and no model key. It needs `tmux`, `git` and
+[`uv`](https://docs.astral.sh/uv/) (install lines for all three are just below):
+
+```bash
+tmux new -d -s work          # a session to watch; skip it if tmux is already running
+TMUXRC_NO_LLM=1 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
+```
+
+Then open <http://127.0.0.1:18030> in a browser on that machine. `TMUXRC_NO_LLM=1` runs
+heuristics-only: every pane, its live terminal and manual control, with limited status
+hints. Summaries, detected questions and tappable answers need a model: step 3 below adds
+a Gemini key, and [Config](#config-env) lists the other providers.
+
+**Install it from a clone,** for daily use (verified on Ubuntu 24.04 and Fedora):
+
+```bash
+# 1. Prerequisites: tmux 3.4+, Python 3.12+, git, curl and uv
+sudo apt update && sudo apt install -y tmux git curl python3   # Ubuntu 24.04+, Debian 13+
+sudo dnf install -y tmux git curl python3                      # Fedora
+tmux -V                                                        # older releases ship tmux below 3.4
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"                           # where uv lands; or open a new shell
+
+# 2. Clone and run
+git clone https://github.com/querystory/tmux-rc.git
+cd tmux-rc
+uv sync
+tmux new -d -s work          # skip it if tmux is already running
+TMUXRC_NO_LLM=1 uv run python -m openbus.server    # then open http://127.0.0.1:18030
+
+# 3. Add a model key, for summaries and tappable answers. With a key, the text of every
+#    pane on this tmux server is sent to Gemini, and Google may use free-tier requests to
+#    improve its products: enable billing on the key for private work. Get a key at
+#    https://aistudio.google.com/apikey, stop the server (Ctrl-C), then:
+mkdir -p ~/.config/tmux-rc
+(umask 077; touch ~/.config/tmux-rc/openai.env)    # owner-only from the start; an existing file is kept
+chmod 600 ~/.config/tmux-rc/openai.env
+${EDITOR:-nano} ~/.config/tmux-rc/openai.env       # add a line of its own: GEMINI_API_KEY=your-key
+uv run python -m openbus.server                    # no TMUXRC_NO_LLM this time
+```
+
+The key goes in with an editor so it stays out of your shell history, and so other keys
+already in that file are kept. In another terminal, attach to the session (`tmux attach -t work`,
+or one of your own from `tmux list-sessions`) and start an agent in it (codex, claude,
+gemini, opencode, anything) to see it on the dashboard. Still without a key when you
+install the service? Put `TMUXRC_NO_LLM=1` in the checkout's `.env` first, since the unit
+does not inherit what you typed in front of a command, and take it out again (then
+restart) when you add a key: the flag wins over a key. Next: [reach it from your
+phone](#run), [keep it running as a service](#run-it-as-a-service), and
+[notifications](#phone-notifications-chat-and-voice). The daemon has no login of its own:
+read the warning under [Run](#run) before you open it up to anything but this machine.
+
+## What it does
 
 - **Drive tmux from anywhere.** Every pane, any agent, from a phone or a browser: the live
   terminal, tappable answers to its questions, and the keys a phone keyboard lacks.
@@ -20,6 +83,14 @@ a question, tappable answers, and a snapshot timeline.
   the machine your agents run on, with nothing to upload and no hosted, vendor-locked
   service. Artifacts for any model or harness: planning docs, drafts, mocks and reports, as
   HTML or in a Markdown viewer with tables, mermaid and callouts ([below](#review-agents-work)).
+
+<p align="center">
+  <img src="docs/img/eyes-on-screen.svg" alt="Three tmux panes on a desk run Codex, a shell and Claude Code. A model reads each one. Away from the desk, the Claude pane reaches the phone as a Needs you card asking whether to merge a pull request, with Merge and Not yet buttons, and the answer is typed back into the pane. Below, the rest of the app: Live mode answering a spoken question, Chat proposing a message for approval, the fleet graph, plan usage with a forecast, the activity dashboard, Scratch pages and restore after a reboot." width="382">
+</p>
+
+<p align="center"><em>A terminal only helps while you sit in front of it. Away from the desk, a model keeps
+its eyes on every pane and tells you what each one says. Answer with a tap, talk it over in Live mode or chat,
+and see the whole fleet at a glance.</em></p>
 
 <p align="center">
   <img src="docs/img/mobile-list.png" alt="The phone session list: every tmux pane grouped by session, each row showing the agent's name, its state badge, and a one-line summary of what it is doing" width="240">
@@ -49,7 +120,7 @@ new tab. Share a link from another app into a pane and the list asks which pane
 <p align="center">
   <img src="docs/img/mobile-copy-block.png" alt="A pane's Overview on the phone with From the terminal: a commit command and a push command, each in a code block with a Copy button" width="240">
   <img src="docs/img/mobile-attach.png" alt="The phone composer with a file attached: a checkout-trace.zip chip in the message box, ready to send to the pane" width="240">
-  <img src="docs/img/mobile-new-session.png" alt="The New session sheet on the phone: Session, Chat and Voice at the top, a session picker, then Claude, Codex, OpenCode, omp, Gemini, Antigravity and Shell, each with a + button" width="240">
+  <img src="docs/img/mobile-new-session.png" alt="The New session sheet on the phone: Session, Chat and Voice at the top, a session picker, then Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity and Shell, each with a + button" width="240">
 </p>
 
 Switch a pane to the **Terminal** tab for the live screen, plus a key row for the
@@ -132,16 +203,23 @@ a file can publish one. The full comparison with claude.ai Artifacts, and setup:
 > dashboard. It is a single-user tool with no authentication of its own (see
 > [Run](#run)); the [PRD](docs/PRD.md)'s non-goals stay out of scope.
 
+Running dozens of agents? [Running a big fleet](docs/big-fleet.md) covers plan usage across
+every agent, what to do when a plan runs out, and stopping old sessions to get memory back.
+
 [Why tmux-rc](docs/comparisons/_index.md): the existing tmux workflow we wanted to
 keep, the requirements other tools left open for us, and the alternatives we researched.
 
+Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, checks and what makes a PR easy to merge.
+
 ## Run
 
-Prereqs: `tmux` 3.4+, Python 3.12+, [`uv`](https://docs.astral.sh/uv/), and a way to reach
+[Quick start](#quick-start) has the install commands; this section is the detail behind
+them. Prereqs: `tmux` 3.4+, Python 3.12+, [`uv`](https://docs.astral.sh/uv/), and a way to reach
 Gemini Flash Lite for the classification pass. The simplest is a **Gemini API key**: get one
 at [aistudio.google.com](https://aistudio.google.com/apikey) and put `GEMINI_API_KEY=…` in
-`~/.config/tmux-rc/openai.env` (mode 600, outside every checkout), with no Google Cloud project
-needed. The free tier works for trying it out, but Google may use free-tier requests to improve
+`~/.config/tmux-rc/openai.env` (mode 600, outside every checkout; Quick start step 3 creates
+it), with no Google Cloud project needed. With no classifier configured at all, start the
+daemon with `TMUXRC_NO_LLM=1`: without it every classify attempt logs an error. The free tier works for trying it out, but Google may use free-tier requests to improve
 its products, and your pane text is what gets sent, so enable billing on the key for private
 work. The alternative is Vertex, which takes over whenever
 `GOOGLE_CLOUD_PROJECT` is set and suits an org that already bills AI through GCP. Because the
@@ -152,12 +230,13 @@ key** rather than developer ADC (which expires and needs a browser reauth — se
 does not expand `~` (`.env.example` has the mint command).
 
 **Live Mode (voice) with GPT-Live:** set `OPENAI_API_KEY` and `TMUXRC_LIVE_MODE=1`, and
-voice uses `gpt-live-1.1` by default. Without the key it
+voice uses `gpt-live-1.2` by default. Without the key it
 falls back to Gemini on Vertex ([details](docs/design/live-mode.md#gpt-live)).
 
 ```bash
 uv sync
-cp .env.example .env          # then edit .env: the two Vertex vars, or delete them to use the key
+cp .env.example .env          # optional, and works unedited: uncomment what you want to change
+                              # (for Vertex, its three lines: project, region, key file)
 
 # In another terminal, start a tmux session and run an agent in it:
 tmux new -s work
@@ -165,7 +244,11 @@ tmux new -s work
 
 # Start tmux-rc (config is loaded from .env automatically):
 uv run python -m openbus.server
+# or, with no classifier configured:
+TMUXRC_NO_LLM=1 uv run python -m openbus.server
 ```
+
+Then open <http://127.0.0.1:18030> on that machine: `/` redirects to the app at `/m/`.
 
 > **The daemon has no authentication, so run it only on a single-user machine.** There is
 > no login, no API key, no token — any client that can reach the port can call the API, and
@@ -173,9 +256,27 @@ uv run python -m openbus.server
 > a loopback bind is not a permission check: anyone who can reach that port can control
 > your terminal, which on a shared host means every other account on it.
 
-To browse it from a phone on the same network, set `TMUXRC_HOST=0.0.0.0` and open
-`http://<machine-lan-ip>:18030` — that hands the same control to everyone on the LAN, so
-only do it on a network you trust. For access from anywhere else, put something
+To browse it from a phone on the same network, bind the machine's LAN address and allow
+that origin, then open `http://<machine-lan-ip>:18030` (on the machine itself too:
+loopback no longer answers). In the environment or in the `.env` the daemon loads (the
+checkout's, or `~/.config/tmux-rc/.env` when run without cloning), here for a machine at
+`192.168.1.20`:
+
+```dotenv
+TMUXRC_HOST=192.168.1.20
+TMUXRC_ALLOWED_ORIGINS=http://192.168.1.20:18030
+```
+
+Without `TMUXRC_ALLOWED_ORIGINS` the page loads but anything you send from it is refused
+with 403 `Browser origin is not allowed`. Binding `TMUXRC_HOST=0.0.0.0` instead listens on
+every interface the machine has, trusted or not, and then also requires
+`TMUXRC_ALLOWED_HOSTS=192.168.1.20`: without it every request to that address is refused
+with HTTP 400 `Host is not allowed`. Either way this hands the same control to everyone
+who can reach the port, and the allow-lists are not access control, so only do it on a
+network you trust and firewall port 18030 to it. Plain HTTP at a LAN address is for
+browsing and manual control: browsers offer push notifications and the microphone only
+over HTTPS, so for those use one of the authenticated HTTPS routes below, and go back to
+the loopback bind when you do, so nothing bypasses its login. For access from anywhere else, put something
 authenticating in front of it: see [docs/deploy/](docs/deploy/) — Tailscale keeps it off
 the public internet entirely, and there's a step-by-step Cloudflare Tunnel + Access
 runbook if you need a public hostname.
@@ -188,8 +289,9 @@ the tunnel client ship in [`deploy/systemd/`](deploy/systemd/):
 
 ```bash
 make install-units                        # copy units, enable + start them, enable-linger
+make install-digest                       # daily + weekly digest pages and the dashboard's Digest card
 make install-agent-hooks                  # Claude Code hooks: agent-history index + safety guard
-make doctor                               # what this host is missing (hooks, guard, service)
+make doctor                               # what this host is missing (hooks, guard, units)
 journalctl --user -fu tmux-rc             # daemon logs (replaces watching a pane)
 systemctl --user restart tmux-rc          # after a git pull or a .env change
 systemctl --user restart tmux-rc.target   # both halves (daemon + tunnel)
@@ -227,9 +329,11 @@ See [docs/design/deployment.md](docs/design/deployment.md) for why user units + 
 
 `uv` installs straight from the git repo — no manual clone or checkout to
 manage. The wheel bundles the phone UI, so this is fully self-contained (`tmux-rc` is a
-console script; reload defaults off when installed). You still need `tmux`, a running
-agent, a Vertex service-account key file **on the machine**, and the env vars pointing at
-it — `uvx` fetches the code, not your credentials.
+console script; reload defaults off when installed). You still need `tmux` and, for
+summaries and answers, a model key or Vertex credentials **on the machine** — `uvx`
+fetches the code, not your credentials. A Gemini key in `~/.config/tmux-rc/openai.env`
+([Quick start](#quick-start) step 3) is read here too, with nothing else to set; with no
+credentials at all, add `TMUXRC_NO_LLM=1` as Quick start does.
 
 ```bash
 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
@@ -240,8 +344,10 @@ uvx --from "git+https://github.com/querystory/tmux-rc.git@main" tmux-rc
 The `docs/` site is checkout-only (not bundled); the phone dashboard and API work
 without it.
 
-**Setting the env vars.** There's no repo-root `.env` here, so use one of (real shell env
-vars always win — `.env` never overrides them):
+Open <http://127.0.0.1:18030> once it is up.
+
+**Setting the env vars.** There's no repo-root `.env` here, so for Vertex or any other
+setting use one of (real shell env vars always win, `.env` never overrides them):
 
 ```bash
 # 1. Exported shell env vars (simplest, persists across runs in the shell):
@@ -254,11 +360,9 @@ GOOGLE_CLOUD_PROJECT=your-gcp-project \
 GOOGLE_APPLICATION_CREDENTIALS=/abs/path/to/sa-key.json \
   uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 
-# 3. A .env in (or above) the directory you launch from — the daemon searches upward
-#    from the cwd when there's no repo-root .env:
-mkdir -p ~/tmux-rc && cd ~/tmux-rc
-# create .env with GOOGLE_CLOUD_PROJECT + GOOGLE_APPLICATION_CREDENTIALS (see the table
-# below and `.env.example` in the repo)
+# 3. ~/.config/tmux-rc/.env, the file an installed daemon loads when there is no
+#    checkout: create it with GOOGLE_CLOUD_PROJECT + GOOGLE_APPLICATION_CREDENTIALS (see
+#    the table below and `.env.example` in the repo)
 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 ```
 
@@ -270,6 +374,11 @@ uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 
 Loaded from `.env` at startup (real shell env vars still override). See `.env.example`.
 
+`TMUXRC_SUMMARY_LANGUAGE` accepts any BCP-47 tag or language name. The eight built-in
+names — English, German, French, Spanish, Japanese, Simplified Chinese, Traditional
+Chinese and Portuguese — are conveniences, not a closed list. Any other value is sent
+to the model unchanged (for example `ko`, `Korean`, `한국어`).
+
 | var | default | meaning |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | — | AI Studio key for the LLM pass: the simplest setup, no GCP project needed. Used only when `GOOGLE_CLOUD_PROJECT` is unset. Keep it in `~/.config/tmux-rc/openai.env` (mode 600), not `.env` |
@@ -277,9 +386,15 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | absolute path to the Vertex service-account key ([why](docs/design/durable-vertex-auth.md)) |
 | `VERTEX_AI_REGION_GEMINI` | `global` | Vertex region |
 | `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model |
-| `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | `0.25` / `1.50` | its USD prices per 1M tokens, for the cost figures |
-| `TMUXRC_LLM_TIMEOUT_MS` | `20000` | per-call timeout |
+| `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With these settings unset or blank, the classifier uses Vertex or AI Studio |
+| `TMUXRC_LLM_BASE_URL` | unset | API base URL including any path prefix |
+| `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |
+| `TMUXRC_LLM_API_KEY` | unset | dedicated optional key for the configured endpoint. Keep it in `~/.config/tmux-rc/openai.env` (mode 600) |
+| `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | Gemini `0.25` / `1.50`, compatible endpoints `0` / `0` | estimated USD per 1M input/output tokens. Compatible endpoints use a flat input rate including cached tokens |
+| `TMUXRC_LLM_TIMEOUT_MS` | `20000` | HTTP timeout in milliseconds. The overall call deadline adds 10 seconds |
 | `TMUXRC_NO_LLM` | unset | `1` runs heuristics-only (no model calls) |
+| `TMUXRC_SUMMARY_LANGUAGE` | unset (English) | language for model-written summaries: any BCP-47 tag or language name. Built in: English, German, French, Spanish, Japanese, Simplified Chinese, Traditional Chinese and Portuguese; other values pass through unchanged |
+| `TMUXRC_SUMMARY_UNVIEWED_S` | unset (300) | seconds between session-summary rereads of a busy pane while nobody has the app open and visible; under 300 keeps 300 |
 | `TMUXRC_TARGET` | unset (all panes) | watch one pane: a pane id (`%3`) or `session:window[.pane]` by index. The derived labels `.env.example` describes also work; a card's title does not |
 | `TMUXRC_TMUX_SOCKET` | unset (default server) | a `tmux -L` socket name, for a dev daemon that must not touch your real server |
 | `TMUXRC_HOST` / `TMUXRC_PORT` | `127.0.0.1` / `18030` | HTTP bind |
@@ -291,26 +406,52 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `TMUXRC_API_DOCS` | unset | `1` serves `/apidocs` and `/apiredoc` (they load third-party JS); `/openapi.json` is always on |
 | `TMUXRC_DOCS_DIR` | `docs-site/serve` beside the package | the built docs site served at `/docs/` (`make docs`); absent = no Docs button |
 | `TMUXRC_ENTER_SETTLE_S` | `0.3` | pause between typed text and the Return that submits it; agent TUIs read a Return inside a paste burst as a newline. Raise it if a TUI swallows submits, `0` disables |
-| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say |
+| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say; `models` (a list) replaces the ones a [side-by-side run](docs/design/side-by-side.md) offers |
 | `TMUXRC_LIVE_MODE` | unset (off) | `1` enables Chat and Voice ([Live Mode](docs/design/live-mode.md)) |
 | `TMUXRC_LIVE_REGION` | `us-central1` | Vertex region for voice models (needs one that serves them; not `global`) |
 | `TMUXRC_LIVE_MODELS` | Gemini 2.5 voice on Vertex, plus the chat defaults | the models Chat and Voice offer, inline JSON or a path (`.env.example` has the shape, backends and rates) |
 | `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY` + `AZURE_OPENAI_ENDPOINT` | — | keys for the other Live backends, read from `~/.config/tmux-rc/openai.env`, never `.env`; a model whose key is missing is listed greyed with the reason |
-| `TMUXRC_GPT_LIVE_VOICE` / `TMUXRC_GPT_LIVE_BACKEND` | `marin` / `gpt-5.6-luna` | GPT-Live's voice and backend model; `OPENAI_API_KEY` makes GPT-Live 1.1 the default voice model ([details](docs/design/live-mode.md#gpt-live)); `TMUXRC_GPT_LIVE_{INPUT,CACHED,OUTPUT}_PER_M` price a backend override |
+| `TMUXRC_GPT_LIVE_VOICE` / `TMUXRC_GPT_LIVE_BACKEND` | `marin` / `gpt-5.6-luna` | GPT-Live's voice and backend model; `OPENAI_API_KEY` makes GPT-Live 1.2 the default voice model ([details](docs/design/live-mode.md#gpt-live)); `TMUXRC_GPT_LIVE_{INPUT,CACHED,OUTPUT}_PER_M` price a backend override |
 | `TMUXRC_PUSH_SUBJECT` | `mailto:tmux-rc@openbus.io` | VAPID contact; a real `mailto:`, or Apple rejects delivery |
 | `TMUXRC_PUSH_ALLOWED_HOSTS` | Apple, Google, Mozilla, Microsoft relays | push endpoints accepted at subscribe, hosts or `.suffix`es |
 | `TMUXRC_SCRATCH_DIR` | unset (not served) | directory served read-only at `/scratch/` for agents' previews — [docs/scratch.md](docs/scratch.md) |
 | `TMUXRC_SCRATCH_ADVERTISE` | unset (off) | `1` exports the scratch dir and URLs to tmux's global environment, so agents in new panes find it |
 | `TMUXRC_SCRATCH_URL` | unset | the URL you open tmux-rc at, plus `/scratch`, advertised with the dir |
 | `TMUXRC_THUMB_BROWSER` | Playwright's bundled headless Chromium | the browser that renders scratch thumbnails; never your own profile |
+| `TMUXRC_MENTIONS_DIR` | unset (off) | a folder of Markdown notes: a line starting `@claude <request>` (or `@codex`, `@gemini`, `@omp`) in one of its `.md` files opens a window with that agent started on the request, once — [docs/design/mention-trigger.md](docs/design/mention-trigger.md) |
 | `TMUXRC_HISTORY_DB` | `~/.local/state/tmux-rc/history.sqlite3` | the history database (pane history, usage, layouts for restore) |
 | `TMUXRC_AGENT_HISTORY` / `AGENT_HISTORY_DIR` | on `PATH` or `~/.local/bin` / `~/agent-history` | the `agent-history` binary Chat uses to find past conversations, and its index |
 | `TMUXRC_PREFER_IPV4` | `1` | outbound connections prefer IPv4; `0` if your v6 works and v4 does not |
 | `TMUXRC_RELOAD` | `1` from a checkout, `0` installed | restart on source changes (`make dev`); the unit sets `0` |
 | `TMUXRC_LOG_LEVEL` | `INFO` | daemon log level |
-| `TMUXRC_METRICS_LOG` / `TMUXRC_LLM_LOG` | `/tmp/tmux-rc-metrics.jsonl` / `/tmp/tmux-rc-llm.log` | per-call cost ledger (JSONL) and the model's inputs and outputs, for debugging |
+| `TMUXRC_METRICS_LOG` | `/tmp/tmux-rc-metrics.jsonl` | per-call cost ledger (JSONL): tokens, cost and errors, no pane text |
+| `TMUXRC_LLM_LOG` | unset (off) | a file to trace the model's inputs and outputs to, for debugging. It holds pane text: owner-only, and emptied whole by Expunge. Past 20 MB it starts over, keeping the first full log beside it as `<file>.1`. Older versions always wrote `/tmp/tmux-rc-llm.log`; tmux-rc no longer touches that file, Expunge included, so delete it if you don't want it |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` | unset | OTLP/gRPC receiver for per-call telemetry, and its `authorization=Bearer <token>`; unset = off |
 | `TMUXRC_QSDEBUG` | unset | `1` also sends raw pane text and model output to telemetry (privacy: content leaves the host) |
+
+Set these three variables together in `.env` to use a compatible classifier endpoint.
+
+```dotenv
+TMUXRC_LLM_API=openai
+TMUXRC_LLM_BASE_URL=https://api.example.com/gateway/v1
+TMUXRC_LLM_MODEL=example-model
+```
+
+Replace the example URL and model ID with values supported by your endpoint. tmux-rc
+appends `/chat/completions` for `openai` or `/messages` for `anthropic`. HTTPS is
+required outside loopback. If the endpoint requires authentication, set
+`TMUXRC_LLM_API_KEY` in `~/.config/tmux-rc/openai.env`.
+
+These settings cover pane cards, idle summaries, and the scheduled digest. Chat
+Completions requires JSON-object mode for structured calls. Messages requests JSON in
+the prompt and allows up to 8,192 output tokens for structured calls. Image input
+requires a model that accepts PNGs. An invalid explicit configuration surfaces a
+classifier error and uses heuristics. Live Mode uses its own settings.
+
+The scheduled digest uses the same configured endpoint and model, and defaults to a
+600-second HTTP timeout when `TMUXRC_LLM_TIMEOUT_MS` is unset. Its Gemini-only model
+and thinking overrides apply on the legacy route. An empty `TMUXRC_LLM_API=` (or any
+other blank value) leaves the Vertex route in place.
 
 ### What it costs
 
@@ -356,6 +497,19 @@ The full list, and `/openapi.json` for the exact version you run:
 - **`web/`** — installable vanilla-JS PWA.
 
 The end-to-end tour, with diagrams: [docs/design/architecture.md](docs/design/architecture.md).
+
+## Contributors
+
+Thanks to the people outside the team whose pull requests have landed:
+
+- [@doskoi](https://github.com/doskoi): configurable classifier endpoints, thinking effort
+  and summary language, plus fixes to password-prompt detection on macOS, slow
+  classifications and stale mobile bundles.
+- [@ninjaa](https://github.com/ninjaa): renaming a pane and its session from the phone,
+  and the fix for a tmux server memory leak.
+- [@jacksonrafter](https://github.com/jacksonrafter): fixes to the Scratch header on phones.
+
+Yours can be next: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

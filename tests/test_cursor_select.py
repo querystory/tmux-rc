@@ -5,19 +5,21 @@ end-to-end case drives a fake digitless No/Yes menu (the shape of Claude Code's
 artifact-delete prompt) in a private tmux server reached only by its own -L socket,
 never $TMUX, and closes it by the pane id it created."""
 
+import json
 import os
 import shutil
 import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from openbus import server, tmux
-from openbus.classify import classify, highlighted_row, picker_digest
+from openbus.classify import classify, highlighted_row, picker_digest, picker_read
 from openbus.tmux import Pane
 
 # A user turn that starts with the target's own word, above a box highlighting No.
@@ -73,7 +75,7 @@ def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
     # A label's own double space is kept: only the whole label, or the label then a gap.
     title, pick = "Fix  login bug", "Pick?\n❯ Fix  login bug"
     assert highlighted_row(pick, "Pick?", [title]) == title
-    assert highlighted_row(pick, "Pick?", ["Fix", title]) is None
+    assert highlighted_row(pick, "Pick?", ["Fix", title]) == title  # the row exactly first
     # The prompt's words again inside its own widget (an option, a footer) are not its anchor.
     assert highlighted_row("Pick?\n❯ No\n  Pick?", "Pick?", no_yes) == "No"
     old = "Pick?\n❯ Yes\n────────\nPick?\n  No\n  Yes"  # an earlier widget's match is history
@@ -84,6 +86,27 @@ def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
     stacked = "│ Old?   │\n│ ❯ No   │\n╰───────╯\n│ New?   │\n│ ❯ Keep │\n╰───────╯"
     assert highlighted_row(stacked, "Old?", no_yes) is None
     assert highlighted_row(stacked, "New?", ["Keep"]) == "Keep"
+    # A description after a separator ("Pro plan · Billed monthly"), wrapped to a bare "·"
+    # in a narrow pane, is not part of the option; more words of a longer label are.
+    plans = "Choose a plan:\n\n❯ 1. Pro plan ·\n     Billed monthly\n  2. Team plan · Shared"
+    assert highlighted_row(plans, "Choose a plan:", ["Pro plan", "Team plan"]) == "Pro plan"
+    # The model may also join each description into its option: the wrapped row is its start.
+    joined = ["Pro plan · Billed monthly", "Team plan · Shared"]
+    assert highlighted_row(plans, "Choose a plan:", joined) == joined[0]
+    assert highlighted_row("Go?\n❯ Yes", "Go?", ["Yes please", "Yes"]) == "Yes"
+    # Cut mid-description, the row still shows its separator; with none on the row, a
+    # longer label is never inferred from a shorter row.
+    cut = "Choose a plan:\n❯ Pro plan · Billed\n   monthly"
+    assert highlighted_row(cut, "Choose a plan:", joined) == joined[0]
+    assert highlighted_row("Go?\n❯ Yes", "Go?", ["Yes please", "No"]) is None
+    assert highlighted_row(plans, "Choose a plan:", ["Pro plan Plus", "Team plan"]) is None
+    # A stepper row's arrow-less option is an exact match, so it wins over a prefix of it.
+    stepper = "Go?\n❯ Wait ‹ 30s ›"
+    assert highlighted_row(stepper, "Go?", ["Start", "Wait", "Wait 30s"]) == "Wait 30s"
+    # Beside a value column, the row could be either: it names neither.
+    column = "Go?\n❯ Wait ‹ 30s ›  timeout"
+    assert highlighted_row(column, "Go?", ["Start", "Wait", "Wait 30s"]) is None
+    assert highlighted_row("Go?\n❯ Yes please", "Go?", ["Yes", "No"]) is None
     # Only a row that opens with a frame loses a closing bar; a label's own bar is kept.
     assert highlighted_row("Pick?\n❯ Fix │", "Pick?", ["Fix │"]) == "Fix │"
     assert highlighted_row("│ Pick?   │\n│ ❯ a │   │", "Pick?", ["a │"]) == "a │"
@@ -309,7 +332,7 @@ def test_a_walk_down_a_counted_picker_is_sent(monkeypatch):
     monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: f"{tmux.VISIBLE_SCREEN}\n{RESUME}")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
     monkeypatch.setattr(tmux, "_run", lambda args, *a, **k: sent.append(args) or "")
-    server.app.state.watcher = SimpleNamespace(request_reparse=reparsed.append)
+    server.app.state.watcher = SimpleNamespace(request_reparse=reparsed.append, states=[])
     read = {"tool": "claude", "question": {
         "prompt": "Resume session (1 of 12)", "answer_style": "cursor", "options": SESSIONS,
         "selected": 1, "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
@@ -332,6 +355,94 @@ def test_a_walk_down_a_counted_picker_is_sent(monkeypatch):
     with monkeypatch.context() as closing:  # the pane closed after it was found
         closing.setattr(tmux, "capture_pane", lambda *a, **k: subprocess.check_output("false"))
         assert send(question["picker"]) == 409
+
+
+
+@pytest.mark.parametrize("alternate_layout", [False, True])
+def test_quoted_rows_distinguish_duplicate_titles(monkeypatch, alternate_layout):
+    sample = Path(__file__).resolve().parents[1] / (
+        "research/eval/samples/333_codex_resume_duplicate_titles.json"
+    )
+    second = json.loads(sample.read_text())["capture"]
+    first = second.replace("  › 2d", "    2d").replace("    2d", "  › 2d", 1)
+    if alternate_layout:
+        first = first.replace("  › ", "  > ").replace("ago      ●", "ago  | saved |")
+        second = second.replace("  › ", "  > ").replace("ago      ●", "ago  | saved |")
+    options = ["Sort garden seeds", "Sort garden seeds", "Repair the greenhouse"]
+
+    def question(screen, rows, selected, quotes=None):
+        if quotes is None:
+            quotes = [line.strip() for line in screen.splitlines() if "ago" in line]
+        read = {"tool": "codex", "question": {"prompt": "Resume a previous session",
+                "answer_style": "cursor", "options": options, "selected": 0}}
+        reread = {"options": rows, "selected": selected, "rows": quotes}
+        calls = iter((read, reread))
+        return classify(CODEX_PANE, screen, lambda *_: next(calls))["question"]
+
+    before = question(first, options, 0)
+    after = question(second, options, 1)
+    assert (before["selected"], after["selected"]) == (0, 1)
+    assert before["picker"] != after["picker"]
+    assert before["picker_layout"] == after["picker_layout"]
+    quotes = [line.strip() for line in second.splitlines() if "ago" in line]
+    assert "picker" not in question(second, options[1:], 0, quotes[1:])  # the reread omitted a row
+    assert "picker" not in question(second, options[::-1], 1)  # the model reordered labels
+    assert "picker" not in question(second, options, 0)  # the model miscounted the cursor
+    assert "picker" not in question(second, options, 1, ["fabricated"] * 3)
+
+    monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: second)
+    body = server.SendBody(keys="Down", prompt=before["prompt"], picker=before["picker"])
+    readback = server._picker_after(CODEX_PANE.id, body)
+    assert (readback["picker"], readback["layout"], readback["line"]) == (
+        after["picker"], before["picker_layout"], before["picker_line"] + 1,
+    )
+
+
+def test_a_counted_pickers_layout_survives_a_move():
+    first = picker_read("Resume session (1 of 2)\n  › Sow basil\n    Sow basil", "Resume session")
+    second = picker_read("Resume session (2 of 2)\n    Sow basil\n  › Sow basil", "Resume session")
+    assert first.digest != second.digest
+    assert first.position.layout == second.position.layout
+    assert second.position.line == first.position.line + 1
+
+
+def test_quoted_picker_rows_preserve_whitespace_inside_labels():
+    prompt = "Resume a previous session"
+    screen = f"{prompt}\n  › Saved | Sow basil\n    Saved | Sow  basil"
+    rows = ["› Saved | Sow basil", "Saved | Sow  basil"]
+
+    def question(options):
+        answers = iter((
+            {"tool": "codex", "question": {"prompt": prompt, "answer_style": "cursor",
+                                           "options": options}},
+            {"options": options, "rows": rows, "selected": 0},
+        ))
+        return classify(CODEX_PANE, screen, lambda *_: next(answers))["question"]
+
+    assert question(["Sow basil", "Sow  basil"]).get("picker")
+    assert "picker" not in question(["Sow  basil", "Sow basil"])
+
+
+def test_unambiguous_highlight_keeps_the_picker_when_other_titles_repeat():
+    screen = ("Resume a previous session\n  › Sort garden seeds\n"
+              "    Water seedlings\n    Water seedlings")
+    response = {"tool": "codex", "question": {
+        "prompt": "Resume a previous session", "answer_style": "cursor",
+        "options": ["Sort garden seeds", "Water seedlings", "Water seedlings"],
+    }}
+    rows = [line.strip() for line in screen.splitlines()[1:]]
+
+    def read(reread):
+        answers = iter([response, reread])
+        return classify(CODEX_PANE, screen, lambda *_: next(answers))
+
+    unquoted = read({})  # an unquotable reread keeps the highlight's own grounding
+    assert unquoted["question"]["selected"] == 0 and "parse_ok" not in unquoted
+    assert unquoted["question"].get("picker") and "picker_layout" not in unquoted["question"]
+    # A tap on either repeated title needs the rows bound to the screen from the start.
+    bound = read({"options": response["question"]["options"], "rows": rows, "selected": 0})
+    assert bound["question"]["picker_layout"]
+    assert read(None)["parse_ok"] is False  # a failed call is retried, not retired
 
 
 MENU = """

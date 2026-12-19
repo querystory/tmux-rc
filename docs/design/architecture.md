@@ -298,13 +298,20 @@ app's cursor sits on its own input line, a shell's on its prompt, and output tha
 mentions a password is never under the cursor. One case the row can't settle is the shell itself: idle readline
 also runs echo off, so a prompt-less shell after `printf 'Password: '` would match. So
 with line editing off, the reader must also not be the shell, which its foreground
-process group shows. That keeps sudo on a raw tty (its own job) and `read -s` (line
-editing on) while ruling out a shell that is merely waiting for a command. "Not the
+process group shows. `tcgetpgrp` is tried first, but it raises ENOTTY unless the tty is
+this process's controlling terminal, and the descriptor is opened `O_NOCTTY` so a pane
+never becomes one. The shell's tpgid in Linux `/proc/<pid>/stat` is next, and
+`ps -o tpgid=` last. A missing `/proc` used to raise `FileNotFoundError` before the
+cursor row was read; the send path treats an unreadable check as a password prompt, so
+a raw pane on macOS (echo and line editing both off, nothing asking for a password)
+refused every send. That group check keeps sudo on a raw tty (its own job) and `read -s`
+(line editing on) while ruling out a shell that is merely waiting for a command. "Not the
 shell" alone was rejected as the rule: it would miss `read -s`, and an agent TUI is never
 the shell anyway. Asking the classifier instead would cost a model call, and a misread would put a
 password field over an agent's prompt, or leave a plain composer echoing a password onto
-the screen. The check is one ioctl, plus two tmux calls only when echo is off, so the
-watcher runs it every tick, and the send path runs the same helper again under the pane's
+the screen. The check is one ioctl, plus that group read, plus two tmux calls only when
+echo is off. `ps` runs only when the first two lookups cannot say, so the watcher can
+still run it every tick, and the send path runs the same helper again under the pane's
 send lock.
 
 **The secret takes its own narrow path.** Ordinary text goes through `send-keys`, whose

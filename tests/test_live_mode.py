@@ -28,6 +28,9 @@ class _Watcher:
         }
         self.reparsed = []
 
+    def pane_birth(self, _pane_id):
+        return None  # tmux is asked
+
     def digest(self):
         return [
             {"pane_id": "%1", "label": "work", "session": "dev", "window_index": "3",
@@ -123,13 +126,21 @@ def test_pane_block_names_window_prefers_title_hides_id_role():
     # the window number the phone doesn't show, and the %id only as the tool-call handle.
     titled = L._pane_block(
         {"pane_id": "%16", "window_index": "9", "title": "Resolve PR 78", "session": "qs",
-         "label": "work", "tool": "claude", "activity": "idle"}, None)
+         "label": "work", "window_name": "release:9", "tool": "claude", "activity": "idle"},
+        None)
     assert '## "Resolve PR 78 · claude in qs" (id=%16)' in titled
+    # The window name the user gave still reaches the model, under the title it lost to.
+    assert 'window name: "release:9"' in titled
     # No self-published title ⇒ fall back to the window label.
     untitled = L._pane_block(
         {"pane_id": "%2", "window_index": "2", "title": None, "label": "shell",
          "tool": "shell", "activity": "running"}, None)
     assert '## "shell · shell" (id=%2)' in untitled
+    assert "window name" not in untitled  # the heading already is the label
+    refined = L._pane_block(
+        {"pane_id": "%3", "window_index": "3", "title": None, "label": "Receipt OCR tuning",
+         "window_name": "tax-return", "tool": "claude", "activity": "idle"}, None)
+    assert 'window name: "tax-return"' in refined  # a parse refined the label away from it
 
 
 def test_pane_name_adds_the_window_only_to_tell_twins_apart():
@@ -217,7 +228,8 @@ def test_typing_dispatches_and_logs(monkeypatch):
                for m in ws.sent)
     call, payload = session.responses[0]
     assert call.id == "call-1"  # the call (with its id) rides back to the provider
-    assert payload == L._sent("work")
+    assert payload == L._sent("work", submitted=True)
+    assert "don't press Enter again" in payload["note"]  # its Enter went with it
     # the tool result never carries screen content (echo-loop guard)
     assert "screen" not in str(payload)
 
@@ -346,7 +358,7 @@ def test_text_session_runs_a_pane_action_only_once_the_user_approves(monkeypatch
     assert ws.sent[1] == {"type": "decided", "id": ws.sent[0]["id"], "ok": ok}  # then final
     assert typed == ([("%1", "rebase onto main", True, True)] if ok else [])
     assert session.responses[0][1] == (
-        L._sent("work") if ok
+        L._sent("work", submitted=True) if ok
         else {"status": "declined", "reason": "the user declined"})
     assert audits[-1]["consent"] == ("approved" if ok else "declined")
     assert audits[-1]["pane"] == "%1"  # recorded even when declined
@@ -788,7 +800,7 @@ def test_press_key_dispatches_named_key(monkeypatch):
     assert w.reparsed == ["%1"]
     assert any(m["type"] == "typed" and m["text"] == "[Escape]" and m["key"] == "Escape"
                for m in ws.sent)
-    assert session.responses[0][1] == L._sent("work")
+    assert session.responses[0][1] == L._sent("work")  # Escape submits nothing
     # The model sees readable names; tmux gets its canonical ones.
     fc = _FC(name="press_key", args={"pane_id": "%1", "key": "PageUp"})
     assert _dispatch(fc, monkeypatch)[3] == [("%1", "PPage", False, False)]

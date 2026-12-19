@@ -21,4 +21,5 @@ test("each surface's glyph, and the state of its own subject", () => {
   assert.equal(key("#view=graph"), "network:");
   assert.equal(key("#view=restore"), "history:");
   assert.equal(key("#view=scratch"), "files:");
+  assert.equal(tabIconKey({ page: "scratch", viewing: { glyph: "rocket" } }, panes, needsYou), "rocket:"); // a page in the viewer: its own
 });

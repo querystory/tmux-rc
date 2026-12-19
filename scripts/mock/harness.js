@@ -88,13 +88,14 @@ function boot(M) {
     view: q.get("view") || M.views[0].name,
     width: +q.get("w") || widest(M.widths, innerWidth),
     ab: q.get("ab") === "1",
-    theme: q.get("theme") || store(key("theme")) || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"),
+    theme: q.get("theme") || store(key("theme")) || "light", // dark only when asked (the toggle, #theme=dark)
     // A phone starts on the app alone, controls folded into the pill.
     hidden: (q.get("hide") ?? store(key("hidden")) ?? (phone.matches ? "1" : "0")) === "1",
     state: Object.fromEntries((M.states || []).map((st) => [st.name, q.get(`s.${st.name}`) ?? st.default ?? st.options[0][0]])),
   };
   let once = {}; // state a frame asked for its next render only (a toast, a sheet left open)
   const variant = (name) => M.variants.find((v) => v.name === name) || M.variants[0];
+  const label = (v) => phone.matches && v.short || v.label; // a phone's chips and pill stay small
   const script = async (file) => !file ? "" : M.live ? (await fetch(`../${file}`)).text() : M.scripts[file];
   // A frame's snapshot is its own script (scripts/mock.mjs), fetched the first time it shows.
   const loadSnap = (k) => M.snaps[k] || new Promise((resolve) => document.head.append(Object.assign(document.createElement("script"),
@@ -173,7 +174,7 @@ function boot(M) {
     document.body.classList.toggle("phone", phone.matches);
     document.body.classList.toggle("hidden", s.hidden);
     document.documentElement.classList.toggle("light", s.theme === "light");
-    choice($("#variants"), "Variant", M.variants.map((v) => [v.name, phone.matches && v.short || v.label, v.description]), s.v[0], (v) => set({ v: [v, s.v[1]] }));
+    choice($("#variants"), "Variant", M.variants.map((v) => [v.name, label(v), v.description]), s.v[0], (v) => set({ v: [v, s.v[1]] }));
     choice($("#views"), "View", M.views.map((v) => [v.name, v.label]), s.view, (view) => set({ view }));
     $("#states").replaceChildren(...(M.states || []).map((st) => {
       const el = Object.assign(document.createElement("span"), { className: "ctl" });
@@ -187,7 +188,7 @@ function boot(M) {
     $("#theme").textContent = s.theme === "light" ? "Dark" : "Light";
     $("#note-desc").textContent = `${variant(s.v[0]).label}: ${variant(s.v[0]).description || ""}`;
     $("#pill").hidden = !s.hidden;
-    $("#pill").textContent = `${variant(s.v[0]).label} · h`;
+    $("#pill").textContent = `${label(variant(s.v[0]))} · h`;
     const frames = await Promise.all((two ? s.v : s.v.slice(0, 1)).map((v, i) => frame(v, i, width, extra)));
     if (mine !== renders) return; // a superseded render leaves `once` for the one that lands
     $("#stage").replaceChildren(...frames);
