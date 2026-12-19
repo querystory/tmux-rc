@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -119,6 +120,8 @@ class DemoWatcher:
     def snapshot_text(self, *_): return None
     def note_live_poll(self, *_): pass
     def note_deck_poll(self): pass
+    def nudge(self): pass
+    def request_reparse(self, _pane_id): pass
     def label_for(self, pane_id): return pane_id
     def tool_for(self, _pane_id): return None
 
@@ -196,10 +199,26 @@ def install() -> None:
         server.stale.read = lambda sid, n, _path=None: demo.stale_read(sid, n, FLEET.values())
     inodes = {}  # of the fleet's pages as seeded: one archived or deleted since is no error
     if hasattr(server, "side_by_side"):  # the fleet's one run; its repositories are invented
+        asked = {}  # run -> what Compare these was asked for, and got
+        def seen(e: dict) -> dict:
+            return e | {"server": tmux.server_uid(),
+                        "made": {n: inodes[n] for n in e.get("made", ())}}
         server.side_by_side.runs = lambda: [
-            r | {"entries": [e | {"server": tmux.server_uid(), "made": {
-                n: inodes[n] for n in e.get("made", ())}} for e in r["entries"]]}
+            r | {"entries": [seen(e) for e in r["entries"]], **deepcopy(asked.get(r["id"], {}))}
             for r in demo.side_by_side_runs()]
+        if hasattr(server, "quick_read"):  # its model and its agent are the fleet's too
+            server.quick_read.unset, server.quick_read.cents = lambda: None, lambda: 1
+            def quick(run_id: str, states: list, _nudge) -> None:
+                found = [server.side_by_side.produced(e, states)
+                         for e in server.side_by_side.get(run_id)["entries"]]
+                asked.setdefault(run_id, {})["read"] = demo.quick_read() | {
+                    "seen": [server.side_by_side.made_of(*f) for f in found]}
+            def review(run_id: str, launcher: dict, model: str | None, _config, *,
+                       transcripts: bool, usual: object) -> dict:  # noqa: ARG001
+                asked.setdefault(run_id, {})["review"] = seen(
+                    demo.review(launcher, model, transcripts=transcripts))
+                return asked[run_id]
+            server.quick_read.read, server.side_by_side.review = quick, review
         server.side_by_side.facts = lambda _run, n: demo.side_by_side_facts(n)
         server.side_by_side.source = lambda _cwd: {"repo": "/work/shop-api", "base": "7be41c09d2",
                                                    "from": "main", "uncommitted": 2, "inside": "",
@@ -249,7 +268,8 @@ def install() -> None:
         path = request.url.path
         if request.method in ("GET", "HEAD") or path in (
                 "/api/scratch", "/api/launchers/models", "/api/side-by-side/source") or (
-                path.startswith("/api/side-by-side/") and path[-1].isdigit()):
+                path.startswith("/api/side-by-side/")
+                and (path[-1].isdigit() or path.endswith(("/read", "/review")))):
             return await call_next(request)
         if request.url.path == "/api/accounts" and request.method == "POST":  # the add flow
             return JSONResponse({"dir": (await request.json())["dir"], "existed": False})

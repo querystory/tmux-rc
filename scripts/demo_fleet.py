@@ -563,6 +563,34 @@ def showcase_run() -> dict:
                      342, 47_500)]}
 
 
+def quick_read() -> dict:
+    """What a quick read of that run says: its third agent has nothing to read yet."""
+    def finding(kind: str, question: str, point: str, *answers: tuple[str, str] | None) -> dict:
+        return {"kind": kind, "question": question, "point": point, "answers": [
+            *(a and {"answer": a[0], "quote": a[1]} for a in answers), None]}
+    return {"unread": [2], "cut": [], "findings": [
+        finding("differ", "Where are blank lines dropped?", "Blank lines go at different steps.",
+                ("Before mapping rows", "now drops blank lines before mapping rows"),
+                ("After the split", "Blank rows are filtered out after the split")),
+        finding("differ", "Is there a new test?", "Only one change comes with a test.",
+                ("Yes", "The new test, an empty file has no rows, passes"),
+                ("No", "No test was added")),
+        finding("agree", "What does an empty file import?", "An empty file imports zero rows.",
+                ("Zero rows", "so an empty file gives []"),
+                ("Zero rows", "so an empty file imports zero rows")),
+        finding("some", "What does a blank line at the end do?",
+                "A blank line at the end no longer adds a row.",
+                None, ("Adds no row", "Blank line at the end | 1 extra row | Right"))],
+        "opinion": {"entry": 0, "why": "It comes with a test that would catch the same bug again."}}
+
+
+def review(launcher: dict, model: str | None, *, transcripts: bool) -> dict:
+    """An agent sent to review them: the fleet's busiest pane stands in for it."""
+    titles = [line.split("|")[3] for line in ROWS.splitlines()]
+    return _run_entry(9, launcher["icon"], launcher["label"], model, None,
+                      titles.index("e2e triage") + 1) | {"transcripts": transcripts}
+
+
 def side_by_side_facts(n: int) -> dict:
     """What each entry changed: the first is committed, the second is not, the third nothing."""
     return {"commits": int(n == 0), "elsewhere": 0, "uncommitted": int(n == 1), "pushable": True,

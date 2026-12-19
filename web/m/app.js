@@ -3,7 +3,7 @@ import { headerPicker, dismissable } from "/m/header-picker.js";
 import { renderAtlas, renderFleet, refreshAtlasHistory, renderHeatView, detailCard, pageHead } from '/m/atlas.js';
 import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal.js";
 import { setupLiveMode } from "/m/live.js";
-import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block } from "/m/composer.js";
+import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block, quoteOf } from "/m/composer.js";
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
@@ -320,7 +320,7 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
 const report = setupReport({ mount: $("report-section"), request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
-  copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); } });
+  copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: () => openLaunch(true) }); // a new session's agents: this machine's, not a peer's
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
 let shared = null;
@@ -922,6 +922,7 @@ addEventListener("message", (e) => {
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
+  if (typeof e.data?.selected === "string" && e.source === shown?.contentWindow) { shown.quote = quoteOf(e.data.selected); paintViewerForm(); } // its Quote chip: that document's
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
   if (e.source !== scratchFrame.contentWindow) return;
@@ -969,7 +970,7 @@ function viewerFrame(href, title) {
     if (typeof scrolled === "number") this.contentWindow.postMessage({ scroll: scrolled }, "*"); // scratch_markdown.OUT
   }, loads: 0, scrolled });
   frame.addEventListener("load", tellScratch); frame.addEventListener("load", loadRecent); // the visit is in by its load
-  $("viewer-form").before(frame);
+  $("viewer-form").before(frame); paintViewerForm(); // its Quote chip is the old document's
   viewerVersion = null; paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update
 }
 // Back at the page opened, whose composer a page navigated to had put away.
@@ -1137,8 +1138,10 @@ function paintViewerForm() {
   html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
   $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
+  const frame = $("scratch-viewer").querySelector("iframe"), quote = p && !p.secret && frame?.quote;
+  $("viewer-quote").hidden = !quote; text($("viewer-quote"), `Quote ${quote}`);
   if (!p) return form.querySelector("#viewer-reply")?.remove(); // no pane found, or it has closed: the chip picks one
-  const { editor } = viewerDrafts.get(viewerKey(p)), frame = $("scratch-viewer").querySelector("iframe");
+  const { editor } = viewerDrafts.get(viewerKey(p));
   if (!form.contains(editor)) { form.querySelector("#viewer-reply")?.remove(); $("viewer-send").before(editor); }
   editor.dataset.placeholder = "Message…"; editor.setAttribute("aria-label", `Message ${paneWhere(p)}`); // the chip above names it
   $("viewer-to").href = "#" + formatHash({ pane: p.pane_id }); // the pane it goes to, a tap away
@@ -1147,6 +1150,14 @@ function paintViewerForm() {
   // Last, so the size is the frame's beside the finished box (read now, it lays out).
   if (frame?.clientHeight && !document.documentElement.classList.contains("editing")) viewerSize = `${frame.clientWidth}x${frame.clientHeight}`;
 }
+// What is selected on the page (scratch_markdown.OUT), quoted into the message at a tap: the
+// agent finds the sentence by its words, so nothing else about it is kept.
+$("viewer-quote").onclick = () => {
+  const frame = viewer.querySelector("iframe"); // a reload since may have dropped it
+  if (frame?.quote) viewerDrafts.get(viewerKey(viewerPane())).insert(document.createTextNode(frame.quote));
+  if (frame) frame.quote = "";
+  paintViewerForm();
+};
 $("viewer-to").onclick = inApp(() => navigate(viewerTo.pane)); // leaving Scratch closes the viewer (route)
 $("viewer-form").onsubmit = async (event) => {
   event.preventDefault();
@@ -1971,7 +1982,9 @@ async function pollState(signal) {
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
       scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
-      if (gone && gone !== offline) notice(`Can't reach ${gone}: its panes are back when it answers.`, 10000); // the badge's title keeps saying so
+      // The notice says which machines are down now: it changes as they do, and goes once all answer.
+      const said = ["notice", "viewer-notice"].some((id) => !$(id).hidden && $(id).textContent.startsWith("Can't reach ")); // notice() shows it in either
+      if (gone !== offline && (gone || said)) notice(gone ? `Can't reach ${gone}: its panes are back when it answers.` : "", 10000); // expires; the badge's title keeps saying so
       offline = gone;
       if (wasRunning !== tmuxRunning || restore.due()) restore.refresh(); // a server came or went: the offer changes
       const local = { ...data, panes: statePanes.filter((p) => !onPeer(p)) }; // Stop, Resume and comparisons act on this machine only
@@ -2897,7 +2910,7 @@ async function loadLaunch(load) {
       button.append(logo, label);
       if (!launcher.unavailable) button.insertAdjacentHTML("beforeend", licon("plus"));
       button.disabled = !!launcher.unavailable;
-      button.dataset.provider = launcher.provider || "";
+      button.dataset.provider = launcher.provider || ""; button.dataset.label = launcher.label;
       if (launcher.solo) button.dataset.solo = launcher.solo; // greyed in compare mode; a tap says why
       // Accounts are this machine's (accounts.js): another machine's agents start on its default.
       button.onclick = () => sideBySide.add(launcher) || (machine ? launchWindow(launcher.label, button) : launchPick.pick(launcher.provider, () => launchWindow(launcher.label, button)));

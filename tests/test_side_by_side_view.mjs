@@ -462,11 +462,16 @@ test("with no page a card has its agent's closing message, and with neither it s
     }));
     const card = (n) => page.locator(".sbs-entry").nth(n), reply = card(0).locator(".sbs-reply");
     await page.waitForFunction(() => /Blank rows are dropped/.test(document.querySelector(".sbs-grid")?.textContent));
+    // Git's facts repaint the cards, and the third reads "No files changed" once they have.
+    await page.waitForFunction(() => /No files changed/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
     assert.equal(await reply.locator("strong").textContent(), "Two");
     assert.equal(await reply.locator("b").count(), 0); // an agent's HTML stays text
-    const folded = (await reply.boundingBox()).height;
+    // Found and measured in the page in one step, should anything repaint the card between calls.
+    const height = () => page.evaluate(() => document.querySelector(".sbs-reply").getBoundingClientRect().height);
+    const folded = await height();
     await reply.locator("summary").click();
-    assert.ok((await reply.boundingBox()).height > folded);
+    await page.waitForFunction(() => document.querySelector(".sbs-reply").open);
+    assert.ok(await height() > folded);
     assert.equal(await card(1).locator(".sbs-now").textContent(), "Filtered the blank rows");
     assert.match(await card(2).textContent(), /It left no page and no closing message\./);
   } finally { await api.close(); }
@@ -680,5 +685,94 @@ test("a run opens at its name, Back returns to the list where it was left, and f
     await page.setViewportSize(demo.PHONE);
     await page.click('[data-act="runs"]');
     assert.equal(await landing(), left);
+  } finally { await api.close(); }
+});
+
+test("Compare these: a quick read, its failure, and an agent sent to review", { skip }, async () => {
+  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
+  try {
+    const errors = [], page = await api.open(demo.PHONE, "light", "#view=compare"), box = page.locator(".cmp"), act = (what) => box.locator(`[data-act="${what}"]`);
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.waitForSelector(".cmp");
+    assert.match(await box.textContent(), /about a cent.*isn't told which agent is which/);
+    // A call that failed says why, where it was asked, and can be asked again.
+    await page.route("**/api/side-by-side/*/read", (r) => r.fulfill({ status: 409, json: { detail: "The quick read failed: down." } }), { times: 1 });
+    await act("read").click();
+    await page.waitForSelector(".cmp-failed");
+    assert.equal(await page.textContent(".cmp-failed"), "The quick read failed: down.");
+    await act("read").click();
+    await page.waitForSelector(".cmp-pick");
+    assert.equal(await page.locator(".cmp-failed").count(), 0);
+    assert.equal(await act("read").count(), 0); // it is kept, and asked once
+    // A phone gets the summary: who gave each answer, and who left nothing.
+    assert.ok(await page.locator(".cmp-short").isVisible()); assert.ok(!await page.locator(".cmp-table").isVisible());
+    assert.match((await page.locator(".cmp-said").allTextContents()).join("|"), /Large 2Before mapping rows\|Small 2After the split/);
+    assert.match(await box.textContent(), /GPT Example left nothing to read/);
+    // The sheet takes one agent: the last tapped, with its own models and accounts.
+    const sent = [];
+    await page.route("**/api/side-by-side/*/review", (r) => { sent.push(r.request().postDataJSON()); return sent.length > 1 ? r.fallback() : r.fulfill({ status: 409, json: { detail: "disk full" } }); });
+    await act("review").click();
+    await page.waitForSelector('#compare-go[aria-disabled="false"]');
+    assert.equal(await page.textContent("#launch-title"), "Send to an agent");
+    assert.equal(await page.textContent("#compare-go"), "Send to Claude");
+    for (const id of ["#compare-prompt", "#compare-dir", "#launch-several", "[data-drop]"]) assert.ok(!await page.locator(id).first().isVisible(), id);
+    await page.click('#launch-choices button:has-text("Codex")');
+    await page.click('#launch-choices button:has-text("Claude")');
+    assert.equal(await page.locator(".sbs-pick").count(), 1);
+    await page.selectOption('[data-model="0"]', "example/large-2");
+    await page.selectOption('[data-account="0"]', { label: "Personal" });
+    await page.click("#compare-go");
+    await page.waitForFunction(() => document.getElementById("compare-why").textContent === "disk full");
+    await page.waitForSelector('#compare-go[aria-disabled="false"]');
+    await page.click("#compare-transcripts input");
+    await page.click("#compare-go");
+    await page.waitForSelector(".cmp-agent");
+    const usual = { claude: "~/.claude", codex: "~/.codex" }, body = { launcher: "Claude", model: "example/large-2", account: "~/.claude-personal", usual };
+    assert.deepEqual(sent, [{ ...body, transcripts: false }, { ...body, transcripts: true }]);
+    assert.match(await page.textContent(".cmp-agent"), /Claude.*Working · reading transcripts too.*Open pane/s);
+    assert.equal(await act("review").count(), 0);
+    // New session is itself again afterwards.
+    await page.evaluate(() => { location.hash = ""; });
+    await page.click("#new-window"); await page.waitForSelector("#launch-choices button");
+    assert.equal(await page.textContent("#launch-title"), "New session");
+    assert.ok(await page.locator("#launch-several").isVisible()); assert.ok(!await page.locator("#compare-transcripts").isVisible());
+    // A wide screen gets each answer under its agent, with the words it rests on.
+    const wide = await api.open(demo.WIDE, "light", "#view=compare");
+    await wide.waitForSelector(".cmp-table");
+    assert.ok(!await wide.locator(".cmp-short").isVisible());
+    assert.deepEqual(await wide.locator(".cmp-q").first().locator(".cmp-cells > div").allTextContents(), ["Before mapping rows“now drops blank lines before mapping rows”", "After the split“Blank rows are filtered out after the split”", "Nothing to read"]);
+    assert.deepEqual(await wide.getByRole("columnheader").allTextContents(), ["", "Large 2", "Small 2", "GPT Example"]);
+    assert.equal(await wide.getByRole("row", { name: /Is there a new test/ }).getByRole("cell").count(), 3);
+    assert.deepEqual(errors, []);
+  } finally { await api.close(); }
+});
+
+test("Compare these says why it can't, and when what it read has changed", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let change = () => {};
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, (page) => page.route("**/api/side-by-side", async (r) => { const d = await (await r.fetch()).json(); change(d, d.runs.find((x) => x.pick == null)); await r.fulfill({ json: d }); }));
+    const again = async (f) => { change = f; await page.click('[data-act="refresh"]'); };
+    const why = (act) => page.locator(`.cmp [data-act="${act}"]`).getAttribute("data-why");
+    await again((d) => { d.quick = { unset: "Quick read needs a model key.", cents: null }; });
+    await page.waitForFunction(() => /needs a model key/.test(document.querySelector(".cmp").textContent));
+    assert.equal(await why("read"), "Quick read needs a model key."); assert.equal(await why("review"), "");
+    await again((_, run) => { run.entries[1].pages = []; });
+    await page.waitForFunction(() => /At least two/.test(document.querySelector('.cmp [data-act="review"]').dataset.why));
+    assert.match(await why("read"), /At least two/);
+    await again((_, run) => { run.read = { old: true, unread: [], cut: [0], opinion: null, findings: [{ kind: "some", question: "Was it <b>tested</b>?", point: "It was tested.", answers: [null, { answer: "Yes", quote: "a test" }, null] }] }; });
+    await page.waitForFunction(() => /have changed since/.test(document.querySelector(".cmp").textContent));
+    assert.match(await page.textContent(".cmp"), /Only the start of what .*Large 2 wrote was read/);
+    assert.equal(await page.locator('.cmp [data-act="read"]').count(), 1);
+    assert.equal(await page.locator(".cmp-q b b").count(), 0); // the model's words are text
+    // A reviewer that went without a word leaves the way to send another; one with a page does not.
+    const gone = { label: "Claude", icon: "claude", pane: "%999", birth: "1", started: 1, pages: [] };
+    await again((_, run) => { run.review = { ...gone, exit: { code: 1, output: "not signed in" } }; });
+    await page.waitForFunction(() => /not signed in/.test(document.querySelector(".cmp-agent")?.textContent));
+    assert.equal(await page.locator('.cmp [data-act="review"]').count(), 1);
+    await again((_, run) => { run.review = { ...gone, took: 240, pages: [{ title: "Which to keep", description: "The first.", href: "cost-breakdown/", at: 1, pending: false, thumb: null }] }; });
+    await page.waitForSelector(".cmp-agent .sbs-pages a");
+    assert.match(await page.textContent(".cmp-agent"), /Claude.*Done · 4m.*Which to keep.*The first\./s);
+    assert.equal(await page.locator('.cmp [data-act="review"]').count(), 0);
   } finally { await api.close(); }
 });
