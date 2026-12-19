@@ -312,13 +312,13 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world):
 
 
 def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(world):
-    """The model filed another repository's PR, written as a bare #400, under the pane's own;
+    """The model filed another repository's PR, written as a bare #4000, under the pane's own;
     and #4 is below the newest the export has: an issue, not a PR."""
-    world.prs += [exported(5), exported(400, repo="example-org/orchard")]
+    world.prs += [exported(5), exported(4000, repo="example-org/orchard")]
     world.write()
-    world.pane(4, 8, 400)
-    assert sorted(world.look()) == [8]
-    assert json.loads(world.board.store.read_text()) == {f"{REPO}#8": None}
+    world.pane(4, 8, 900, 4000)
+    assert sorted(world.look()) == [8, 900]  # 900: after many issues, still a PR's number
+    assert json.loads(world.board.store.read_text()) == {f"{REPO}#8": None, f"{REPO}#900": None}
 
 
 def test_an_export_that_is_gone_keeps_the_last_and_one_never_set_says_so(world, monkeypatch):

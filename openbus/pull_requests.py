@@ -32,9 +32,9 @@ STATES = {"call": "Your call", "ready": "Ready", "notlive": "Not live", "fix": "
 # fetch after it. One the session couldn't do comes back as it was.
 MERGING = 1200
 SHOTS = 6  # screenshots shown of one, the largest changes
-# How far past a repository's newest PR in the export one it doesn't hold can be: far more than
-# a repository opens while the export is behind.
-AHEAD = 100
+# How far past a repository's newest PR in the export one it doesn't hold can be: issues share
+# the numbers, and this is far more of both than a repository opens while the export is behind.
+AHEAD = 1000
 DECIDE = ("call", "ready")  # the user's move
 
 
