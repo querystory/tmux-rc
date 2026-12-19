@@ -506,6 +506,14 @@ naming rows of the agent's message; this is a menu, so its question has prompt, 
 answer_style alone.
 """
 
+# Codex's automatic approval review draws a timed status row that the shared prompt can
+# read as the user's question. Said in the Codex fragment, every wording flipped
+# unrelated Claude samples, so it rides only on Codex's panes.
+_CODEX_REVIEW_HINT = """
+Codex can hand a command to its own automatic reviewer: a "Reviewing approval request (…)"
+row with a timer, over that command, is the reviewer at work, and the turn is "running".
+"""
+
 # The production parser prompt lives in parser_prompt.txt (a load-bearing ~120-line
 # artifact — kept as its own file so it can be edited/diffed as prose, not wrangled
 # inside a Python string). Stable between edits ⇒ hits Gemini's context cache.
@@ -1263,6 +1271,23 @@ def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
     return context + "]"
 
 
+def _without_gh_hint(text: str) -> str:
+    """The screen without the row gh's hint draws after every `gh pr view`: a `hint:` line
+    (wrapped over a few rows at most) and then one row that begins with the bare command
+    `gh event listen --resource <url>`. That URL names whatever PR was looked at, so it
+    grounds nothing; the command as the agent ran it (Bash(…), Ran …, a continuation row
+    of its own command) still does. Each hint drops one row, its own."""
+    rows, hint = strip_dim(text).splitlines(), -9
+    kept = []
+    for i, row in enumerate(rows):
+        hint = i if "hint:" in row else hint
+        if i - hint <= 4 and row.lstrip(" \t│└⎿").startswith("gh event listen "):
+            hint = -9
+        else:
+            kept.append(row)
+    return "\n".join(kept)
+
+
 def _working_prs(value, repository: str | None, text: str,
                  known: tuple[str, ...] = ()) -> list[dict]:
     """Validate the model's semantic PR associations before they become sticky state.
@@ -1276,7 +1301,7 @@ def _working_prs(value, repository: str | None, text: str,
         return []
     out = []
     seen = set()
-    cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(strip_dim(text))}
+    cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(_without_gh_hint(text))}
     local = {r.lower() for r in (repository, *known) if r}
     for item in value:
         if not isinstance(item, dict) or not isinstance(item.get("repo"), str):
@@ -1556,6 +1581,8 @@ def classify(  # noqa: PLR0913
             prompt += _BACKGROUND_TERMINALS_HINT
         if "1. Submit answers" in visible:
             prompt += _REVIEW_ANSWERS_HINT
+        if process_tool == "codex":
+            prompt += _CODEX_REVIEW_HINT
         result = llm_fn(prompt, payload)
     if not isinstance(result, dict):
         # A failed parse knows nothing about the screen, so it must not INVENT a state.

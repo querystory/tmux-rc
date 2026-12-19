@@ -386,7 +386,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `GOOGLE_CLOUD_PROJECT` | — | GCP project for Vertex, the alternative to `GEMINI_API_KEY`; when set, Vertex is used |
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | absolute path to the Vertex service-account key ([why](docs/design/durable-vertex-auth.md)) |
 | `VERTEX_AI_REGION_GEMINI` | `global` | Vertex region |
-| `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model |
+| `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model. A comparison's quick read uses `gemini-3.8-flash` instead (its box says about what one costs), or a compatible endpoint's own model where one is set |
 | `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With these settings unset or blank, the classifier uses Vertex or AI Studio |
 | `TMUXRC_LLM_BASE_URL` | unset | API base URL including any path prefix |
 | `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |
@@ -407,7 +407,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_API_DOCS` | unset | `1` serves `/apidocs` and `/apiredoc` (they load third-party JS); `/openapi.json` is always on |
 | `TMUXRC_DOCS_DIR` | `docs-site/serve` beside the package | the built docs site served at `/docs/` (`make docs`); absent = no Docs button |
 | `TMUXRC_ENTER_SETTLE_S` | `0.3` | pause between typed text and the Return that submits it; agent TUIs read a Return inside a paste burst as a newline. Raise it if a TUI swallows submits, `0` disables |
-| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say; `models` (a list) replaces the ones a [side-by-side run](docs/design/side-by-side.md) offers |
+| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Grok, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/grok/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say; `models` (a list) replaces the ones a [side-by-side run](docs/design/side-by-side.md) offers |
 | `TMUXRC_LIVE_MODE` | unset (off) | `1` enables Chat and Voice ([Live Mode](docs/design/live-mode.md)) |
 | `TMUXRC_LIVE_REGION` | `us-central1` | Vertex region for voice models (needs one that serves them; not `global`) |
 | `TMUXRC_LIVE_MODELS` | Gemini 2.5 voice on Vertex, plus the chat defaults | the models Chat and Voice offer, inline JSON or a path (`.env.example` has the shape, backends and rates) |

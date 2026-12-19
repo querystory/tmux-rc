@@ -30,7 +30,7 @@ under what works.
 | Cline | 1 of 4 with the PR | Permission taps land while its spinner moves | Many permission boxes show no buttons; not named | [#909](https://github.com/querystory/tmux-rc/pull/909) |
 | Mistral Vibe | 1 of 4 with the PR | Permission taps land while its spinner moves | Multiple choice lands about half the time; not named | [#909](https://github.com/querystory/tmux-rc/pull/909) |
 | Hermes Agent | 1 of 4 with the PR | Permission taps land while its spinner moves | Multiple choice shows but can't be tapped; not named | [#909](https://github.com/querystory/tmux-rc/pull/909) |
-| Grok Build | 2 of 4 with the PR | Name, icon and a place in the **+** menu; installs with x.ai's unified installer | That installer also adds `agent` and `cursor-agent`, so tmux-rc names Grok only by `grok` or `gork` | [#931](https://github.com/querystory/tmux-rc/pull/931) |
+| Grok Build | 2 of 4 | Name, icon and a place in the **+** menu; installs with x.ai's unified installer | That installer also adds `agent` and `cursor-agent`, so tmux-rc names Grok only by `grok` or `gork` | |
 | Devin, Amp, Droid, Kiro, Auggie | Named, untested, with the PR | Name, icon and a place in the **+** menu, from each vendor's docs | Never run here: each needs a vendor account, so no level is claimed | [#927](https://github.com/querystory/tmux-rc/pull/927) |
 
 **Tap, don't type, to answer a permission box.** In most agents the box ignores typed

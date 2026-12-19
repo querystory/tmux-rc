@@ -636,6 +636,36 @@ def test_working_pr_repo_is_the_panes_origin_or_written_with_its_number():
     assert {"repo": "acme/ops-scripts", "number": 212} not in r["working_prs"]
 
 
+def test_gh_hint_url_grounds_no_working_pr():
+    # gh prints an event-listen hint naming the PR after every `gh pr view`: a PR the
+    # agent only looked at is not grounded by it; one it opened, or ran that command on
+    # itself, still is.
+    screen = ("● Bash(gh pr view 41 -R acme/shop-app --json state)\n"
+              "  ⎿ hint: if you need to wait for this pull request to be reviewed, use:\n"
+              "    gh event listen --resource https://github.com/acme/shop-app/pull/41 --event e\n"
+              '    {"state":"OPEN"}\n'
+              "● Bash(cd shop-app &&\n"
+              "      gh event listen --resource https://github.com/acme/shop-app/pull/59)\n"
+              "● Bash(gh pr create --fill)\n  ⎿ https://github.com/acme/shop-app/pull/57\n"
+              "● #41 is still open; opened #57 for the fix.\n"
+              "● Bash(gh event listen --resource https://github.com/acme/shop-app/pull/58)")
+    guessed = [{"repo": "acme/shop-app", "number": n} for n in (41, 57, 58, 59)]
+    r = classify(_pane(), screen, _llm({"activity": "idle", "working_prs": guessed}))
+    assert r["working_prs"] == [{"repo": "acme/shop-app", "number": n} for n in (57, 58, 59)]
+
+
+def test_gh_hint_leaves_a_created_prs_url_beside_it():
+    # The PR an agent opens right under a hint (its own `hint:` row clipped away, or git's
+    # hint) is still grounded: only a bare `gh event listen` row is gh's hint.
+    screen = ("  ⎿ hint: if you need to wait for this pull request to be reviewed, use:\n"
+              "● Bash(gh pr create --fill)\n  ⎿ https://github.com/acme/shop-app/pull/57\n"
+              "  ⎿ hint: Updates were rejected because the tip is behind\n"
+              "    acme/shop-app#58 opened from the retry")
+    guessed = [{"repo": "acme/shop-app", "number": n} for n in (57, 58)]
+    r = classify(_pane(), screen, _llm({"activity": "idle", "working_prs": guessed}))
+    assert r["working_prs"] == guessed
+
+
 def test_pipes_llm_json_through():
     r = classify(
         _pane(),
@@ -1069,6 +1099,21 @@ def test_failed_question_retry_does_not_retire_the_screen():
         assert not any(key in result for key in ("rewind", "waiting_on", "headline"))
         assert result["activity"] == "unknown"
         assert result["parse_ok"] is False
+
+
+def test_a_list_quoted_whole_is_reread_and_its_heading_kept():
+    # A list quoted whole with a row abridged is on no row of the screen: the gate sends
+    # it back, and the heading the re-read quotes is on screen, so it stands.
+    screen = ("\x1e[visible screen]\x1f\n● Decisions for you:\n  1. Plant the beans?\n"
+              "  2. Water twice a day? Dry soil cracks.\n  3. Net the berries?\n")
+    whole = "Decisions for you: 1. Plant the beans? 2. Water twice a day? 3. Net the berries?"
+    calls = []
+    def read(_prompt, text):
+        calls.append(text)
+        return {"tool": "claude",
+                "question": {"prompt": "Decisions for you:" if len(calls) > 1 else whole}}
+    result = classify(_pane("claude"), screen, read)
+    assert len(calls) == 2 and result["question"]["prompt"] == "Decisions for you:"
 
 
 def test_failed_question_retry_keeps_only_the_viewport_links():
