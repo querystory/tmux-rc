@@ -28,6 +28,9 @@ class _Watcher:
         }
         self.reparsed = []
 
+    def pane_birth(self, _pane_id):
+        return None  # tmux is asked
+
     def digest(self):
         return [
             {"pane_id": "%1", "label": "work", "session": "dev", "window_index": "3",
