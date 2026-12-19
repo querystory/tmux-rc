@@ -21,7 +21,7 @@ import subprocess
 import textwrap
 import unicodedata
 from functools import lru_cache
-from itertools import dropwhile, islice, product
+from itertools import dropwhile, islice, product, takewhile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -1088,6 +1088,16 @@ def _quoted(text, visible: str, *, rows: bool = False) -> int:
     return len(re.findall(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
 
 
+def _words(text: str) -> list[str]:
+    """`text`'s words, lowercased, without the marks prose puts after them."""
+    return [t.strip(",.;:!?") for t in text.lower().split()]
+
+
+def _opening(text: str) -> str:
+    """The word `text` opens with, lowercased: its leading letters ("yes" in "Yes—go")."""
+    return "".join(takewhile(str.isalpha, text.lower()))
+
+
 def _invited(reply: str, view: str) -> bool:
     """Whether `reply` reads off one paragraph of `view`: its words whole and in order,
     never assembled across the screen ("merge 415" from "PR 415 was merged … merge 416").
@@ -1100,9 +1110,8 @@ def _invited(reply: str, view: str) -> bool:
     named = any(re.search(r"[\d#]", w) for w in words)
     filler = {"and", "or", ",", *words}
     for paragraph in re.split(r"\n\s*\n", view):
-        tokens = [t.strip(",.;:!?") for t in paragraph.lower().split()]
         i = 0
-        for t in tokens:
+        for t in _words(paragraph):
             if i < len(words) and t == words[i]:
                 i += 1
             elif 0 < i < len(words) and named and not (t in filler or re.search(r"[\d#]", t)):
@@ -1165,9 +1174,8 @@ _REPLIES_SYSTEM = (
     '{"options": [...]} with reply buttons for it: short (under 8 words), distinct, each a '
     "complete reply the user could type. Use an EMPTY list when the question is open-ended "
     "(what, which, how, a choice between alternatives, a request for content). For a "
-    "yes/no question give the natural accept and decline. If it bundles several steps, "
-    'add between them one "Yes, but check with me before <step>" per step, naming only '
-    "steps the question names. The first option accepts; the last declines."
+    'yes/no question give exactly two: the accept, starting "Yes", then the decline, '
+    'starting "No".'
 )
 _replies: dict[str, list[str]] = {}  # by question text: one call per question, not per tick
 
@@ -1175,18 +1183,20 @@ _replies: dict[str, list[str]] = {}  # by question text: one call per question, 
 def _reply_options(prompt: str, replies_fn) -> list[str]:
     """The model's reply buttons for `prompt`, or [] without a model or on an unusable
     answer (not cached: retried when the screen next changes or the daemon restarts, since
-    an unchanged screen is never re-parsed). Push shows only the first two
-    options, so the final decline moves up to second place."""
+    an unchanged screen is never re-parsed). Only an accept starting "Yes" and a decline
+    starting "No" are asked for, so those are what is kept, in that order."""
     if prompt not in _replies and replies_fn:
         reply = replies_fn(_REPLIES_SYSTEM, prompt)
         if isinstance(reply, dict) and isinstance(reply.get("options"), list):
             got = _clean_options(reply["options"], prompt)
-            if len(got) > 2:
-                got.insert(1, got.pop())  # the decline, before the cap can drop it
+            firsts: dict[str, str] = {}
+            for option in got:
+                firsts.setdefault(_opening(option), option)
+            got = [firsts[w] for w in ("yes", "no") if w in firsts]
             if len(got) != 1 and (got or not reply["options"]):  # lone or all-junk: unusable
                 if len(_replies) > 256:
                     _replies.clear()
-                _replies[prompt] = got[:4]
+                _replies[prompt] = got
     return _replies.get(prompt, [])
 
 
@@ -1701,7 +1711,7 @@ def classify(  # noqa: PLR0913
     # An agent's text question the model gave no replies for gets its buttons from their own
     # call; not a shell's (its program reads its own input, "y" rather than "Yes"), nor a
     # handed-over `! command`, whose Send it runs it ("Yes" typed back runs nothing).
-    question = result.get("question")
+    question, generated = result.get("question"), None
     if (isinstance(question, dict) and question.get("answer_style", "text") == "text"
             and not question.get("options") and result.get("tool") != "shell"
             and not any(o.startswith("! ") for o in result.get("offers", ()))
@@ -1709,7 +1719,8 @@ def classify(  # noqa: PLR0913
             # Buttons for the question as the phone prints it, so they read alone as it does.
             and (options := _reply_options(
                 _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn))):
-        question["options"] = options
+        question["options"] = generated = options
+        question.pop("free_text", None)  # neither button opens the agent's own text field
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
         # panel, so nothing is asked. Only a turn the model saw still running stays running
@@ -1984,6 +1995,13 @@ def classify(  # noqa: PLR0913
         result["working_prs"] = working_prs
     else:
         result.pop("working_prs", None)
+    # A one-word offer that opens a reply button the card still shows ("no" beside "No,
+    # wait") is that answer again; "publish" beside "Yes, publish and notify" is another.
+    shown = result.get("question")
+    if generated and isinstance(shown, dict) and shown.get("options") == generated:
+        heads = [[_opening(o)] for o in generated]
+        if offers := [o for o in result.pop("offers", ()) if _words(o) not in heads]:
+            result["offers"] = offers
     _ground_fresh(result, text, visible)
     result["pane_id"] = pane.id
     # Prefer the agent's own session name (read from the pane by the LLM, e.g.
