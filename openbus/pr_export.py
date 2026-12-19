@@ -101,8 +101,10 @@ class Export:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
             found = self._titles[1].get((repo.lower(), number))
-            if found is None and self.source.startswith("gs://") \
-                    and self.ruled_out(repo, number, since, guess=False):  # published whole
+            # A bucket's file is published whole; and the board's reading of it must be this one.
+            if found is None and self.source.startswith("gs://") and self._seen \
+                    and self._titles[0] == self._seen[:1] \
+                    and self.ruled_out(repo, number, since, guess=False):
                 return {"title": None, "state": "MISSING"}
             return found
 

@@ -143,9 +143,33 @@ def test_a_pr_the_export_rules_out_is_missing_once_the_board_has_read_it(bucket,
     bucket.export.source, bucket.export.newest["example-org/orchard"] = "~/export", (4, "")
     assert bucket.export.ruled_out("example-org/garden", 3, named + 2)
     assert pr_titles.fetch_pr("example-org/garden", 3, None, named + 2) is None
-    bucket.export.newest["example-org/garden"] = (5, "")  # past #3, but maybe half written
-    assert bucket.export.ruled_out("example-org/garden", 3)
-    assert pr_titles.fetch_pr("example-org/garden", 3, None, named) is None
+
+
+def test_a_folder_being_written_rules_out_nothing(tmp_path, monkeypatch):
+    """Read while its writer has put #5 down but not yet #3: #3 is late, not missing."""
+    row = ROW.splitlines()[1]
+    (tmp_path / "activity.csv").write_text(EVENTS)
+    prs = tmp_path / "github_prs.csv"
+    prs.write_text(ROW + row.replace(",1,", ",5,").replace("/pull/1,", "/pull/5,") + "\n")
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(tmp_path))
+    export = Export(tmp_path / "copy")
+    monkeypatch.setattr(pr_export, "shared", lambda: export)
+    export.look_up(REFS)
+    assert export.ruled_out("example-org/garden", 3)  # the board may hide it
+    assert pr_titles.fetch_pr("example-org/garden", 3, None, 1.0) is None
+    with prs.open("a") as rows:
+        rows.write(row.replace(",1,", ",3,").replace("/pull/1,", "/pull/3,") + "\n")
+    assert pr_titles.fetch_pr("example-org/garden", 3, None, 1.0)["title"] == "Bed"
+
+
+def test_the_board_and_the_titles_must_have_read_the_same_file(bucket, monkeypatch):
+    monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
+    named = pr_export.when("2026-01-01T00:00:00Z") - 1
+    bucket.export.look_up(REFS)
+    bucket.export._titles = ([(0.0, "older")], {})  # their last good read was another file
+    def unreadable(_folder): raise ValueError("a malformed row")
+    monkeypatch.setattr(pr_export, "_titles", unreadable)
+    assert pr_titles.fetch_pr("example-org/garden", 2, None, named) is None
 
 
 def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):
