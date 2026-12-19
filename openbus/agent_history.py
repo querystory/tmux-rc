@@ -353,6 +353,18 @@ def _root(e: dict, by_id: dict) -> dict:
     return e
 
 
+def opened() -> dict[str, tuple[str, float]]:
+    """{PR link: (the session that opened it, when that began)}, a subagent's counted as its
+    parent's. Claude links a PR to every session that works on it, so its opener is the first
+    of them to have started, unless even that was after the PR was: then none is known to be."""
+    entries = sorted(_entries(), key=lambda e: _when(e.get("started")))
+    by_id, first = {e.get("session_id"): e for e in entries}, {}
+    for e in entries:
+        for link in e.get("prs") or []:
+            first.setdefault(link, (_root(e, by_id)["session_id"], _when(e.get("started"))))
+    return first
+
+
 def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:
     """{name: the top-level session that wrote it} for each name in `due` (name -> when it
     appeared): the latest-started session active around that time whose transcript has a

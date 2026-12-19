@@ -8,6 +8,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Lock
 
+from . import pr_export
+
 FINISHED = ("MERGED", "CLOSED")
 
 
@@ -39,7 +41,10 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
     """The PR's title and state; state MISSING only when GitHub itself answers that the
     repository has no such PR (a bare #N about another repo lands on the pane's own).
     None for every failure that proves nothing: network, auth, rate limit, a repository
-    this login cannot see."""
+    this login cannot see. With an export of GitHub configured (pr_export.py) it is read
+    there instead, at no API cost."""
+    if pr_export.configured():
+        return pr_export.shared().title(repo, number)
     owner, _, name = repo.partition("/")
     stdout = run_gh(["api", "graphql", "-f", f"query={_PR_QUERY}", "-f", f"owner={owner}",
                      "-f", f"name={name}", "-F", f"number={number}"], 8, stopping)

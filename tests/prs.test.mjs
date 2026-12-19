@@ -1,0 +1,78 @@
+// What the Pull requests view says in few words (web/m/prs.js).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
+const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`);"');
+const entry = inline(read("m/pr-entry.js"));
+const { span, footprint, chips, diffLines, total } = await import(entry);
+const { find, SORTS, stale, within, bySession } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
+const { askPrs } = await import("../web/pr-links.js");
+
+test("the folded line counts what it holds, finished work first", () => {
+  const prs = ["wait", "ready", "notlive", "fix", "ready", "wait"].map((state) => ({ state }));
+  assert.equal(within(prs), "2 ready, 1 not live, 3 in progress");
+  assert.equal(within([{ state: "call" }]), "1 your call");
+});
+
+test("the footprint says where in words, and a wait in one unit", () => {
+  assert.equal(footprint({ files: 1, areas: ["web"] }), "1 file in web");
+  assert.equal(footprint({ files: 140, areas: ["web", "docs", "tests", "a", "b"] }), "140 files in web, docs, tests, 2 more");
+  assert.deepEqual([20, 600, 7200, 259200].map(span), ["1 min", "10 min", "2 h", "3 d"]);
+});
+
+test("a line counts every kind of change, so one of docs alone is not nothing", () => {
+  assert.deepEqual(total({ code: [10, 2], tests: [5, 0], docs: [1, 1], unread: [900, 0] }), [16, 3]);
+  assert.deepEqual([total({ docs: [152, 51] }), total({ unread: [4, 4] }), total({})], [[152, 51], [4, 4], null]);
+});
+
+test("the line shows only what there is to weigh", () => {
+  const lines = [["Complexity", "higher"], ["Irreversible", "yes"], ["LLM", "none"], ["Performance", "unclear"]].map(([name, word]) => ({ name, word }));
+  assert.deepEqual(chips({ impact: { lines }, flags: ["Prompt changed"] }), ["More complex", "Can't be undone", "Prompt changed"]);
+  assert.deepEqual(chips({ impact: null, flags: [] }), []);
+});
+
+test("a diff is text, and says what it leaves out", () => {
+  const html = diffLines({ lines: ["@@ -1 +1 @@", "-<b>a", "+b"], more: 7 });
+  assert.match(html, /<span class="diff-del">-&lt;b>a<\/span><span class="diff-add">\+b<\/span>/);
+  assert.match(html, /7 more lines/);
+  assert.match(diffLines({ lines: [], more: 0 }), /No lines to show/);
+});
+
+test("a repository that can't be fetched is named once, with when it last was", () => {
+  const now = Date.now() / 1000, prs = [["o/pond", now - 10800], ["o/pond", now - 10800], ["o/shed", 0], ["o/shop", null], ["o/old"]].map(([repo, stale]) => ({ repo, stale }));
+  assert.equal(stale(prs), "Lines may be old. Can't update from GitHub: o/pond (last 3 h ago), o/shed (last time unknown).");
+  assert.equal(stale(prs.slice(3)), "");
+});
+
+test("a search is by number, or by words in what the line says", () => {
+  const prs = [[682, "Drop 82 lines"], [820, "Scratch publish"], [82, "Old one"]].map(([number, title]) => ({ number, title, repo: "example-org/shop-api", url: `https://github.com/example-org/shop-api/pull/${number}` }));
+  const found = (query) => find(prs, query, (p) => p.number === 820 ? "hosted pages" : "").map((p) => p.number);
+  assert.deepEqual(found("82"), [82, 820]);
+  assert.deepEqual(found("#820"), [820]);
+  assert.deepEqual(found(prs[0].url), [682]);
+  assert.deepEqual(found(" PUBLISH hosted "), [820]);
+  assert.deepEqual(found("nothing"), []);
+  assert.deepEqual(found(" "), [682, 820, 82]);
+});
+
+test("the list is ordered by what was touched, waited or is to be read, not by number", () => {
+  const prs = [[5, 10, { code: [1, 1], tests: [50, 0] }], [93, 30, { code: [9, 9] }], [7, 20, {}]].map(([number, since, size]) => ({ number, since, size }));
+  const order = (key) => prs.toSorted(SORTS[key][1]).map((p) => p.number);
+  assert.deepEqual([order("latest"), order("waiting"), order("smallest")], [[93, 7, 5], [5, 7, 93], [93, 5, 7]]);
+});
+
+test("picks to merge are grouped by the session each goes to, those with none open last", () => {
+  const prs = [[1, "a"], [2, null], [3, "b"], [4, "a"]].map(([number, to]) => ({ number, to }));
+  assert.deepEqual(bySession(prs, (p) => p.to).map(([to, list]) => [to, list.map((p) => p.number)]), [["a", [1, 4]], ["b", [3]], [null, [2]]]);
+});
+
+test("a question is about the PR it links and those it names by number", () => {
+  const prs = [41, 413, 414].map((number) => ({ repo: "example-org/shop-api", number })), href = (n) => `https://github.com/example-org/shop-api/pull/${n}`;
+  const about = (question, links = []) => askPrs({ prs, question, links }).map((l) => l.href);
+  assert.deepEqual(about({ prompt: "Merge #413 and #414?" }), [href(413), href(414)]); // not #41
+  assert.deepEqual(about({ prompt: "Merge it?", link: href(41) }, [{ href: href(41), text: "PR" }]), [href(41)]);
+  assert.deepEqual(about({ prompt: "Approve #41 and #413, then merge #414", link: href(414) }, [{ href: href(414), text: "PR" }]), [href(414), href(41), href(413)]); // the linked one first
+  assert.deepEqual(about({ prompt: "Which colour?" }), []);
+});
