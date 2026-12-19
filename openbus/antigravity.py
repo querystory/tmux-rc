@@ -63,5 +63,6 @@ def pinnable(cmd: str) -> bool:
         words = shlex.split(cmd)
     except ValueError:  # a quote left open
         return False
+    said = [cmd, *words]  # as written (a wrapped `sh -c '…'`), and as the shell reads it
     return not (set(cmd) & set("|&;<>()#`\n") or "--" in words or flag(words) is not None
-                or any(w.startswith("AGY_ADC_AUTH=") for w in words))
+                or any("AGY_ADC_AUTH=" in w or FLAG[1:] in w for w in said))
