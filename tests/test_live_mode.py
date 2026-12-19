@@ -260,6 +260,34 @@ def test_typing_with_enter_at_choices_is_held_but_a_key_goes(monkeypatch):
     assert typed == [("%1", "Enter", False, False)]
 
 
+def test_a_chat_that_ends_during_the_check_sends_nothing(monkeypatch):
+    """Live Chat stopped while a typed message waits on its check for choices: the check
+    finishes in its worker thread, and still no key goes in and nothing is invalidated."""
+    import threading
+    from contextlib import suppress
+
+    entered, release, typed, w = threading.Event(), threading.Event(), [], _Watcher()
+    w.invalidate_input_actions = lambda _p: typed.append("bump")
+    def check(_w, _p):  # no choices, once the chat has ended
+        entered.set()
+        release.wait(5)
+    monkeypatch.setattr(L.push, "typed_held", check)
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
+    fc = _FC(args={"pane_id": "%1", "text": "no, leave it", "press_enter": True})
+    async def chat():
+        task = asyncio.create_task(L._handle_tool_call(
+            _WS(), _Session(), fc, w, L._Meter("s1", "tester", P._DEFAULT[0])))
+        await asyncio.to_thread(entered.wait, 5)
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        release.set()  # asyncio.run then waits for the worker to finish
+    asyncio.run(chat())
+    assert entered.is_set()
+    assert typed == []
+    assert w.reparsed == []
+
+
 @pytest.mark.parametrize("text", [False, True])
 def test_open_pane_offers_a_button_and_never_touches_the_pane(monkeypatch, text):
     """open_pane only changes the view: no consent card even in a text session, nothing

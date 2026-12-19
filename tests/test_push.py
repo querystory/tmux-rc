@@ -980,34 +980,10 @@ def test_a_typed_message_is_checked_under_the_send_lock_its_keys_go_in_under(mon
     with pytest.raises(asyncio.CancelledError):
         attempt(stop=result["stop"])
     assert order == ["check", "other send"]
-
-
-def test_a_send_cancelled_during_its_check_sends_nothing(monkeypatch):
-    """Live Chat ending while a typed message is being checked: no keys, no invalidation."""
-    import asyncio
-    import threading
-    from types import SimpleNamespace
-
-    from openbus import server
-
-    entered, release, order = threading.Event(), threading.Event(), []
-    def check(_w, _p):
-        entered.set()
-        release.wait(5)
-    monkeypatch.setattr(push, "typed_held", check)
-    watcher = SimpleNamespace(invalidate_input_actions=lambda _p: order.append("bump"),
-                              request_reparse=lambda _p: None)
-    async def chat():
-        task = asyncio.create_task(server._attempt(
-            server._input_attempt, "%1", lambda: order.append("keys"), watcher=watcher,
-            typed=True))
-        await asyncio.to_thread(entered.wait, 5)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        release.set()  # asyncio.run then waits for the worker to finish
-    asyncio.run(chat())
-    assert entered.is_set()
+    order.clear()  # stopped while it waited for the lock: not even checked
+    with pytest.raises(asyncio.CancelledError):
+        server._input_attempt("%1", lambda: order.append("keys"), watcher=watcher, typed=True,
+                              stop=result["stop"])
     assert order == []
 
 
