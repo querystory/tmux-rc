@@ -47,7 +47,7 @@ you card. A question is where the decision is made, and a link to GitHub there w
 go on. There it is text, never a shape: on a card a shape is an answer that gets sent, and drawn
 as one the line read as an action. The question keeps its own answers: a second Merge beside them would be two ways to say
 one thing. In a pane's overview a ready one has Merge, which asks the pane you are in, as any
-message typed there would go. A question is about the pull request it links and any of the pane's it names by number.
+message typed there would go. A question is about the pull request it links and each one the pane read says it asks the user to decide on, the session's own or not: which PRs a question concerns is the model's judgement, since matching numbers in its words also caught counts and colours and missed PRs the session never touched. One with no entry is a plain link with its title where a lookup found one. One the export shows does not exist (it lists a newer pull request of that repository but not this one) is left out.
 
 Opened, an entry reads in the order a change is judged: lines, impact, the screen before and
 after, then its files, each opening on its changed lines. Those come out of local git one file at
