@@ -218,7 +218,8 @@ tmux-rc runs that test for you, from the phone.
 - **Results you can see.** Each card leads with what its agent made: its Scratch pages as
   thumbnails with their titles and descriptions (with Scratch set up, every agent is asked
   for a short report page). Without a page it shows the agent's closing message or its
-  pane's last headline where there is one, and otherwise says it left nothing. Time and tokens come from the agent's own records, where it keeps
+  pane's last headline where there is one. An agent that exited shows its exit code and
+  last screen, and one with nothing at all to show says so. Time and tokens come from the agent's own records, where it keeps
   them (Claude, Codex, Freehand and Antigravity do).
 - **Pick one, then keep going.** Pick records your choice and merges nothing. **Continue
   with** takes you to that agent: its pane, or its conversation resumed in its worktree for
