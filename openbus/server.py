@@ -519,9 +519,9 @@ def _launcher(e: dict) -> dict:
         raise ValueError("launcher needs label and command")
     icon = str(e.get("icon", ""))
     # Which agent's accounts it can launch on: explicit, else read from a built-in icon.
-    provider = str(e.get("provider") or (icon if icon in accounts.ENV else ""))
-    if provider and provider not in accounts.ENV:
-        raise ValueError(f"launcher provider must be one of {', '.join(accounts.ENV)}")
+    provider = str(e.get("provider") or (icon if icon in accounts.PROVIDERS else ""))
+    if provider and provider not in accounts.PROVIDERS:
+        raise ValueError(f"launcher provider must be one of {', '.join(accounts.PROVIDERS)}")
     out = {"label": str(e["label"]), "command": str(e["command"]), "icon": icon,
            "provider": provider}
     # Models to offer in a side-by-side run, in place of the ones the agent itself lists.
@@ -1558,7 +1558,7 @@ def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
     if account is None:
         return entry["command"]
     provider = entry.get("provider")
-    profile = accounts.find(account, provider) if provider in accounts.ENV else None
+    profile = accounts.find(account, provider) if provider in accounts.PROVIDERS else None
     return profile and accounts.command(profile["provider"], profile["dir"], entry["command"])
 
 
@@ -1825,6 +1825,9 @@ def account_login(body: SignInBody, request: Request):
     variable on this very dir, its program the provider's own binary, and it runs as argv
     with that variable set here, never through a shell."""
     profile = _session_account(body, request, "account_login")
+    if (provider := profile["provider"]) not in ENV:  # a flag (antigravity.py), not a variable
+        _refuse(request, "account_login", body.dir[:120], 422, "Sign in from a window: "
+                + shlex.join(accounts.command(provider, profile["dir"], accounts.LOGIN[provider])))
     default, var = accounts.LOGIN[profile["provider"]], ENV[profile["provider"]]
     try:
         words = (shlex.split(body.command) if body.command is not None
@@ -1978,6 +1981,9 @@ def account_default(body: AccountSessionBody, request: Request):
     clear the provider's (marked removed: nothing sets it, so the standard dir applies)."""
     if body.dir or not body.provider:
         profile = _session_account(body, request, "account_default")
+        if profile["provider"] not in ENV:  # a flag (antigravity.py): no tmux variable sets it
+            _refuse(request, "account_default", body.dir[:120], 422,
+                    "Antigravity's account is picked for each window, not for a session")
     elif not any(p.session == body.session for p in tmux.list_panes()):
         _refuse(request, "account_default", body.session[:80], 404, "session not found")
     else:

@@ -200,14 +200,19 @@ fleet plus a stray `top`. Closing the `top` pane is often the better fix.
 
 ## Antigravity (`agy`): accounts and gcloud ADC
 
-Unlike Claude Code (`CLAUDE_CONFIG_DIR`) and Codex (`CODEX_HOME`), Antigravity CLI does not
-offer a config-dir environment variable or profile flag to isolate logins per pane: its
-settings live at `~/.gemini/antigravity-cli/settings.json`, its Google OAuth login lives in
-a single OS keyring slot (Secret Service / D-Bus on Linux, Keychain on macOS), and panes
-share a local daemon under `~/.gemini/antigravity-cli/daemon/`. Because there is no way to
-pin two separate Google OAuth logins to two panes at once (overriding `HOME` still hits the
-same keyring and breaks `git`/`ssh` in the pane), Antigravity does not participate in
-tmux-rc's [account picker](design/agent-accounts.md).
+Antigravity CLI documents no config-dir variable, but tmux-rc runs several of its accounts
+side by side on two switches it does not document (see [agent accounts](design/agent-accounts.md#antigravity)).
+Your usual `agy` login stays as it is. To add another account, sign it in from any window:
+
+```sh
+SSH_TTY=1 agy --gemini_dir ~/.gemini-work login --no-browser
+```
+
+Open the link it prints, sign in to the other Google account, and paste the code back.
+`~/.gemini-work` then appears under Settings › Accounts, named by its email, with its own
+plan meters. The + menu asks which account each new Antigravity window runs on, and a pane's
+menu can move its conversation to the other account. An update to `agy` can break this; it
+then falls back to your usual login, and no conversation is lost.
 
 You *can*, however, launch Antigravity with either your personal Google OAuth login or
 `gcloud` Application Default Credentials (`gcloud auth application-default login`, requires

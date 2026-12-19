@@ -244,6 +244,8 @@ def account(label: str, config: str | None, provider: str | None = None) -> str 
     is not `provider`'s, when given."""
     if config is None:
         return None
+    if provider not in (None, "", *accounts.ENV):  # agy's account is a flag, after its program
+        raise ValueError(f"{label}: a side-by-side run starts it on its default account only.")
     profile = accounts.find(config, provider)
     if not (profile and profile["signed_in"]):
         raise ValueError(f"{label}: that account is no longer signed in here.")

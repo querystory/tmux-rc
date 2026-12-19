@@ -3291,7 +3291,7 @@ $("expunge-pane").onclick = async () => {
 // agent is the same sheet, carrying the conversation to the other agent (with its vendor's
 // consent step) rather than copying it (docs/design/agent-accounts.md).
 // Not while a choice runs: the sheet is where its outcome shows.
-const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"] };
+const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"], antigravity: ["Antigravity", "Google"] };
 $("close-move").onclick = () => $("move-choices").inert || $("move-dialog").close();
 $("move-dialog").addEventListener("cancel", (e) => { if ($("move-choices").inert) e.preventDefault(); });
 const moveSheet = (other) => async () => {

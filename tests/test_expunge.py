@@ -223,7 +223,7 @@ def test_identify_finds_the_one_agent_under_the_pane(monkeypatch, tmp_path):
 @pytest.mark.parametrize(("procs", "screen", "reason"), [
     ({10: ("bash", [11, 12], None), 11: ("claude", [], A), 12: ("claude", [], B)}, "",
      "more than one"),
-    ({10: ("bash", [], None)}, "", "no Claude Code or Codex"),
+    ({10: ("bash", [], None)}, "", "no Claude Code, Codex or Antigravity"),
     ({10: ("codex", [], None)}, "› \n  gpt-5.5 high · ~/src/example-org/api\n", "status line"),
     # An item missing ahead of session-id: its place can't be told, so it refuses.
     ({10: ("codex", [], None)}, CODEX_SCREEN.replace("~/src/example-org/api · ", ""),
@@ -289,7 +289,7 @@ def test_codex_sign_in_is_no_session(monkeypatch, tmp_path):
         monkeypatch.setattr(tmux, "proc_read", lambda pid, name, argv=argv: "\0".join(argv)
                             if name == "cmdline" and pid == 11 else read(pid, name))
         assert expunge.identify("10", "").session_id == A
-        with pytest.raises(Empty, match="no Claude Code or Codex"):
+        with pytest.raises(Empty, match="no Claude Code, Codex or Antigravity"):
             expunge.identify("11", "")
 
 
@@ -469,3 +469,28 @@ def test_close_with_a_birth_kills_only_that_incarnation(monkeypatch):
     assert client.post("/api/panes/%251/close?birth=1234").json()["killed"] == [["%1", "1234"]]
     assert client.post("/api/panes/%251/close?birth=").status_code == 200  # no birth: unguarded
     assert killed == ["999", "1234", None]
+
+
+def test_an_agy_pane_is_the_conversation_whose_lock_it_holds(tmp_path):
+    work = tmp_path / ".gemini-work"  # another account's dir (openbus/antigravity.py)
+    (work / "antigravity-cli/presence").mkdir(parents=True)
+    (work / "antigravity-cli/conversations").mkdir()
+    (work / f"antigravity-cli/conversations/{A}.db").write_bytes(b"SQLite")
+    lock = work / f"antigravity-cli/presence/{A}.lock"
+    lock.touch()
+    agy = tmp_path / "agy"
+    agy.symlink_to("/bin/sh")
+    for held, found in ((os.devnull, None), (lock, A)):
+        with subprocess.Popen([agy, "-c", 'exec 3<"$0"; echo; read -r _', held,
+                               f"--gemini_dir={work}"], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as p:
+            p.stdout.readline()  # holding it now
+            try:
+                if found is None:
+                    with pytest.raises(Empty, match="not opened"):
+                        expunge.identify(str(p.pid), "")
+                else:
+                    s = expunge.identify(str(p.pid), "")
+                    assert (s.harness, s.session_id, s.root) == ("antigravity", A, work)
+            finally:
+                p.stdin.close()

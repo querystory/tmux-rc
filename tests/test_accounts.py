@@ -3,6 +3,7 @@ add flow's dir and links, and launching a pane on an account. Every config dir h
 fictional one under tmp_path; no credentials file is ever written or read."""
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from fastapi.testclient import TestClient
 
 import openbus.server as S
 import openbus.tmux as T
-from openbus import accounts, expunge, plan_usage
+from openbus import accounts, antigravity, expunge, google_quota, plan_usage
 
 STARTED = S._started  # before the moving fixture stubs it
 CODEX_STATUS = accounts._codex_status  # before the home fixture stubs it
@@ -824,3 +825,79 @@ def test_a_session_moves_to_the_other_agent_in_a_new_window(client, home, moving
         LookupError("this session has no transcript to move yet")))
     r = moving(".codex2", agent="codex")
     assert r.status_code == 409 and "no transcript" in r.json()["detail"]
+
+
+def _agy(home, name, email):
+    """An agy account dir whose invented token file names its login (antigravity.py)."""
+    token = home / name / antigravity.TOKEN
+    token.parent.mkdir(parents=True)
+    token.write_text(json.dumps({"id_token_email": email, "token": {
+        "access_token": "fake", "expiry": "2099-01-01T00:00:00Z"}}))
+    return home / name
+
+
+def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
+    work = str(_agy(home, ".gemini-work", "kay@example.org"))
+    (home / ".gemini-notes").mkdir()  # no antigravity-cli: Gemini CLI's, say
+    found = _by_dir(home)
+    assert (found["~/.gemini-work"]["provider"], found["~/.gemini-work"]["name"]) == (
+        "antigravity", "kay@example.org")
+    assert "~/.gemini" not in found and "~/.gemini-notes" not in found
+    assert accounts.command("antigravity", work, "agy --model m") == [
+        "env", "SSH_TTY=1", "sh", "-c", f"agy --gemini_dir={work} --model m"]
+    assert accounts.command("antigravity", work, "AGY_ADC_AUTH=true agy")[-1] == (
+        f"AGY_ADC_AUTH=true agy --gemini_dir={work}")
+    assert accounts.command("antigravity", str(home / ".gemini"), ["agy", "-r", SID]) == [
+        "agy", "-r", SID]  # the default runs as it always has
+    source = f"{work}/antigravity-cli/brain/{SID}/.system_generated/logs/transcript.jsonl"
+    assert accounts.resume_command({"harness": "antigravity", "source": source,
+                                    "resume_argv": ["agy", "--conversation", SID]}) == [
+        "env", "SSH_TTY=1", "agy", f"--gemini_dir={work}", "--conversation", SID]
+    assert [antigravity.flag(a) for a in (["agy", "--gemini_dir", "/a"], ["agy", "-gemini_dir=/b"],
+                                          ["agy", "-r", "x"])] == ["/a", "/b", None]
+    r = client.post("/api/windows", json={"session": "work", "launcher": "Antigravity",
+                                          "account": work})
+    assert r.status_code == 200, r.text
+    argv = next(a for a in client.calls if a[0] == "new-window")
+    assert argv[argv.index("--") + 1:] == [
+        "env", "SSH_TTY=1", "sh", "-c", f"agy --gemini_dir={work}"]
+
+
+def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(home):
+    src, dst = _agy(home, ".gemini", "me@example.org"), _agy(home, ".gemini-w", "kay@example.org")
+    data = src / antigravity.DATA
+    (data / f"brain/{SID}/.system_generated/logs").mkdir(parents=True)
+    (data / f"brain/{SID}/.system_generated/logs/transcript.jsonl").write_text("{}\n")
+    (data / "conversations").mkdir()
+    live = sqlite3.connect(data / f"conversations/{SID}.db")  # agy's, still writing
+    live.execute("PRAGMA journal_mode=WAL")
+    live.execute("PRAGMA wal_autocheckpoint=0")
+    live.execute("CREATE TABLE steps (said TEXT)")
+    live.execute("INSERT INTO steps VALUES ('plan a bird feeder')")
+    live.commit()  # in the write-ahead log alone, while it stays open
+    try:
+        session = expunge.Session("antigravity", SID, src, home / "agent-history", 0, "")
+        accounts.copy_session(session, dst)
+    finally:
+        live.close()
+    copied = dst / antigravity.DATA
+    assert [p.name for p in (copied / "conversations").iterdir()] == [f"{SID}.db"]  # no log
+    with sqlite3.connect(copied / f"conversations/{SID}.db") as db:
+        assert db.execute("SELECT said FROM steps").fetchall() == [("plan a bird feeder",)]
+    assert (copied / f"brain/{SID}/.system_generated/logs/transcript.jsonl").exists()
+    assert accounts.holds("antigravity", SID, str(dst))
+    assert sorted(p["dir"] for p in accounts.holders("antigravity", SID)) == [str(src), str(dst)]
+
+
+def test_each_antigravity_account_meters_its_own_login(home):
+    _agy(home, ".gemini-work", "kay@example.org")
+    quota = google_quota.GoogleQuota(read=lambda item: json.dumps({
+        "token": {"access_token": "k", "expiry": "2099-01-01T00:00:00Z"},
+        "id_token_email": "me@example.org"}).encode())
+    (home / ".gemini" / antigravity.DATA).mkdir(parents=True)
+    envs = [("antigravity", {antigravity.FLAG: str(home / ".gemini-work")}, "%1"),
+            ("antigravity", {antigravity.FLAG: str(home / ".gemini")}, "%2")]
+    found = quota.accounts(envs, [home / ".gemini-work"])
+    assert {k: (a["homes"], a["panes"]) for (t, k), a in found.items() if t == "antigravity"} == {
+        "me@example.org": ([home / ".gemini"], ["%2"]),  # the keyring's, for the default
+        "kay@example.org": ([home / ".gemini-work"], ["%1"])}

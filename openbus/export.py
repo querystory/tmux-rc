@@ -72,8 +72,9 @@ def filename() -> str:
 
 
 def _agent_dirs() -> list[Path]:
-    return sorted({Path(d) for d in [*accounts.in_home(), *accounts.load()]
-                   if Path(d).is_dir()})
+    """Not agy's: one holds every conversation's work folder, gigabytes."""
+    known = accounts.in_home() | {d: e.get("provider") for d, e in accounts.load().items()}
+    return sorted({Path(d) for d, t in known.items() if t != "antigravity" and Path(d).is_dir()})
 
 
 def _roots():
