@@ -350,8 +350,9 @@ Two layers share it:
   no relay), and, where a case sets `carries` or `omits`, whether each relay holds the
   request and leaves out the words that picked the window or corrected the assistant. A
   misheard window name relayed whole sends the agent looking for a pane that doesn't
-  exist. There is no judge model: the scores are counts and substrings, so a run is cheap
-  to repeat.
+  exist. `whole` holds a relay
+  to exact wordings, punctuation and case aside. There is no judge model: the scores are
+  counts, substrings and word lists, so a run is cheap to repeat.
 
 The default model is GPT-Live's reasoning backend (`gpt_live.BACKEND`, low effort), driven
 directly over the Responses API with the instructions, tools and effort the live session
@@ -389,7 +390,11 @@ The relay cases (`misheard_window_name`, `correction_carries_a_request`) came fr
 production prompt against the `live-relay-request` candidate ("the words that pick the
 window or correct you are for you; deliver the request they carry, in the user's words"):
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
-case unchanged (26/33 to 29/33 in all).
+case unchanged (26/33 to 29/33 in all). `venting_in_a_correction` extends that rule to
+frustration at the assistant, which rode along with a correction (Dec 15 session): 8/15 to
+14/15 (the miss reworded the correction). `strong_words_for_the_agent` holds the other side,
+the same words meant for the agent: 28/30 before, 29/30 after. Folding both drop rules into
+one sentence broke it, so each direction has an example instead. A word list in code was not considered: whom a word is meant for is the model's to read.
 
 ## Session report (`research/eval/report/`)
 
