@@ -18,12 +18,12 @@ under what works.
 |---|---|---|---|---|
 | Claude Code | 4 of 4 | Everything | | |
 | Codex | 4 of 4 | Everything | | |
-| omp | 3 of 4 | History, resume after a reboot, plan usage | Several accounts, moves | |
-| Freehand | 3 of 4 | History, resume after a reboot | Accounts, usage | |
+| omp | 3 of 4 | History, resume after a reboot; its use counts toward a matching Claude plan's usage | Several accounts, moves | |
+| Freehand | 2 of 4 | Its past conversations are indexed, and side by side resumes one | Back after a reboot: tmux-rc can't yet tell which conversation a pane runs | |
 | Antigravity | 2 of 4; 3 with the PR | Plan usage; with the PR, history and resume after a reboot | Several accounts, moves | [#904](https://github.com/querystory/tmux-rc/pull/904) |
-| OpenCode | 2 of 4 | Its past conversations are indexed | Resume after a reboot | |
-| Gemini CLI | 2 of 4 | Plan usage | History, resume. Google ended it for consumer plans in June 2026, so no new work is planned | |
-| GitHub Copilot CLI | 2 of 4 with the PR | Name and icon; Yes and "don't ask again" land | A tapped No only moves the highlight: send a message after it. Side by side misnames it | [#907](https://github.com/querystory/tmux-rc/pull/907) |
+| OpenCode | 2 of 4 | Its past conversations are indexed; Resume opens its own picker | Back after a reboot | |
+| Gemini CLI | 2 of 4 | Plan usage; Resume opens its own picker | Indexed history, back after a reboot. Google ended it for consumer plans in June 2026, so no new work is planned | |
+| GitHub Copilot CLI | 2 of 4 with the PR | Name and icon; Yes and "don't ask again" land | A tapped No may only move the highlight: check it, then press Enter in the Keys row. Side by side misnames it | [#907](https://github.com/querystory/tmux-rc/pull/907) |
 | Qwen Code | 2 of 4 with the PR | Name and icon; permission and multiple-choice taps land | An error can show as a question | [#908](https://github.com/querystory/tmux-rc/pull/908) |
 | pi | 1 of 4 with the PRs | Its state and questions; Yes and No land | The card calls it omp | [#906](https://github.com/querystory/tmux-rc/pull/906), [#912](https://github.com/querystory/tmux-rc/pull/912) |
 | Goose | 1 of 4 with the PR | Permission taps land | Not named; the card leaves out the command it asks about | [#912](https://github.com/querystory/tmux-rc/pull/912) |
@@ -34,13 +34,13 @@ under what works.
 **Tap, don't type, to answer a permission box.** In most agents the box ignores typed
 words, and the Enter after them accepts the highlighted answer, usually Yes. Claude Code is
 the exception. [#911](https://github.com/querystory/tmux-rc/pull/911) holds a typed message
-while a pick list is open.
+while tmux-rc sees a pick list open, which needs its model reads on.
 
 Levels 1 and 2 are where a new agent starts, because they need only the screen and one
 entry in the shared agent list (`web/m/agents.js`). Level 3 is added only where an agent
-resumes a conversation with one documented flag, and level 4 only where an agent keeps its
-login in a folder of its own, so a second account is a second folder rather than an
-undocumented switch.
+resumes a given conversation with one documented command, and level 4 only where an agent
+keeps its login in a folder of its own, so a second account is a second folder rather than
+an undocumented switch.
 
 ## Not yet supported
 
