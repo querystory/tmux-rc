@@ -217,8 +217,8 @@ tmux-rc runs that test for you, from the phone.
   told not to push or deploy, and the sheet says so before you start.
 - **Results you can see.** Each card leads with what its agent made: its Scratch pages as
   thumbnails with their titles and descriptions (with Scratch set up, every agent is asked
-  for a short report page). Without a page it shows the agent's closing message, or its
-  pane's last headline. Time and tokens come from the agent's own records, where it keeps
+  for a short report page). Without a page it shows the agent's closing message or its
+  pane's last headline where there is one, and otherwise says it left nothing. Time and tokens come from the agent's own records, where it keeps
   them (Claude, Codex, Freehand and Antigravity do).
 - **Pick one, then keep going.** Pick records your choice and merges nothing. **Continue
   with** takes you to that agent: its pane, or its conversation resumed in its worktree for
