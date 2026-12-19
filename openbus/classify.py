@@ -25,6 +25,8 @@ from itertools import dropwhile, islice, product
 from pathlib import Path
 from typing import NamedTuple
 
+from . import agents
+from .agents import AGENTS, PROCESS_TOOLS
 from .config import summary_language_prompt
 from .tmux import (
     DIM_CLOSE,
@@ -368,17 +370,8 @@ _OMP_NOT_ASKING_RE = re.compile(
 # tmux's foreground executable is stronger identity evidence than any model name inside
 # an agent's UI. In particular OpenCode can run Claude, GPT, or Gemini models; calling it
 # Claude Code because its selected model is Claude is the category error this guard
-# prevents. These exact executable names come from tmux's pane_current_command.
-_PROCESS_TOOLS = {
-    "claude": "claude",
-    "codex": "codex",
-    "gemini": "gemini",
-    "agy": "antigravity",
-    "antigravity": "antigravity",
-    "opencode": "opencode",
-    "omp": "omp",
-    "freehand": "freehand",
-}
+# prevents. The exact executable names are agents.PROCESS_TOOLS.
+#
 # An agent installed through npm or bun runs as `node`/`bun`, so the foreground executable
 # proves nothing; the agent that interpreter runs, found under the pane, does. omp's title
 # (OMP_TITLE_RE) proves it outright under bun. Launched behind a wrapper (`omp …; exec
@@ -412,7 +405,7 @@ def _omp_title(pane: Pane) -> re.Match | None:
 
 def _host_tool(pane: Pane) -> str | None:
     """The agent the pane's process or title proves it is running, else None."""
-    if tool := _PROCESS_TOOLS.get(pane.current_command):
+    if tool := PROCESS_TOOLS.get(pane.current_command):
         return tool
     omp_title = _omp_title(pane)
     hosted = is_interpreter(pane.current_command)
@@ -421,8 +414,8 @@ def _host_tool(pane: Pane) -> str | None:
     if not pane.pid or not (hosted or omp_title):
         return None
     group = proc_stat(pane.pid)[5:6] if hosted else []  # the terminal's foreground group
-    found = _programs(pane.pid, *group) & (_PROCESS_TOOLS.keys() if hosted else {"omp"})
-    return _PROCESS_TOOLS[found.pop()] if len(found) == 1 else None
+    found = _programs(pane.pid, *group) & (PROCESS_TOOLS.keys() if hosted else {"omp"})
+    return PROCESS_TOOLS[found.pop()] if len(found) == 1 else None
 
 
 # omp's status row is fixed-format chrome (status-line/metrics.ts), read here rather than
@@ -1320,8 +1313,9 @@ def bootstrap(
     card before live watching has accumulated anything. Events come back flagged
     historical=True (reconstructed, not observed — the UI dims them). Returns None on
     any failure so the caller can retry later."""
-    payload = f"{_parser_context(pane, repository, _host_tool(pane), known=known)}\n\n{text}"
-    result = llm_fn(bootstrap_prompt(), payload)
+    host = _host_tool(pane)
+    payload = f"{_parser_context(pane, repository, host, known=known)}\n\n{text}"
+    result = llm_fn(bootstrap_prompt() + agents.hint(host, report=False), payload)
     if not isinstance(result, dict) or not isinstance(result.get("summary"), str):
         return None
     events = [
@@ -1380,9 +1374,6 @@ def _fold_sends(result: dict) -> None:
     result["offers"] = [*(c["send"] for c in (cps if isinstance(cps, list) else ())
                           if isinstance(c, dict) and isinstance(c.get("send"), str)),
                         *(offers if isinstance(offers, list) else ())]
-
-
-_AGENT_TOOLS = frozenset(_PROCESS_TOOLS.values())
 
 
 # Each agent's composer, where what the user types goes, found by its geometry on the
@@ -1480,7 +1471,7 @@ def _ground_fresh(result: dict, text: str, visible: str) -> None:
     turned = tool in _TURN_LEFT_RE and _TURN_LEFT_RE[tool].search(visible)
     fresh = not turned and (fresh is True or bool(
         tool in _BANNER_RE and _BANNER_RE[tool].search(visible)))
-    if not (fresh is True and tool in _AGENT_TOOLS
+    if not (fresh is True and tool in AGENTS
             and result.get("activity") == "idle"
             and not any(result.get(k) for k in ("question", "rewind", "offers"))
             and not _CLAUDE_TURN_RE.search(visible)
@@ -1532,7 +1523,7 @@ def classify(  # noqa: PLR0913
     result = None
     prompt = ""
     if llm_fn:
-        prompt = parser_prompt()
+        prompt = parser_prompt() + agents.hint(process_tool, report=True)
         # Keep other agents' prompts stable: adding a new tool must not change their reads.
         if _host_tool(pane) == "antigravity":
             prompt += ("\nThis pane runs Antigravity CLI (agy). Include antigravity among the "

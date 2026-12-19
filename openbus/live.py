@@ -34,6 +34,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from . import (
     accounts,
     agent_history,
+    agents,
     live_providers,
     live_record,
     llm,
@@ -492,6 +493,8 @@ def _system_prompt(watcher, *, text: bool = False, spoken: bool = True) -> str:
         prompt = prompt.replace("(via voice)", "(via text)") + _TEXT_NOTE
     elif spoken:
         prompt += _SPOKEN_NOTE
+    if added := agents.added():
+        prompt += f"\nThese are AI coding agents too, read as agent panes: {', '.join(added)}.\n"
     pages = _scratch_index(watcher)
     return (
         f"{prompt}\nNow: {stamp}"

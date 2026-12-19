@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
 from . import fit, stale, tmux, transcript
+from .agents import AGENTS
 from .classify import (
     _OMP_CTX_RE,
     _host_tool,
@@ -32,7 +33,7 @@ from .classify import (
     screen_offers,
     still,
 )
-from .history import AGENT_TOOLS, pane_key
+from .history import pane_key
 from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
 from .pr_titles import PRTitles, shown
 from .repository import github_repository
@@ -2121,7 +2122,7 @@ class Watcher:
         # missing read is bridged with an agent seen in the last few seconds, which covers
         # the moment a parse cannot tell while an agent shells out.
         tool = state.get("tool")
-        if tool in AGENT_TOOLS:
+        if tool in AGENTS:
             self._tool[pane.id] = (tool, now)
         elif tool in ("unknown", None):
             prev = self._tool.get(pane.id)

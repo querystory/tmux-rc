@@ -3,6 +3,7 @@ CORPUS integrity, with NO Vertex calls (stub llm_fns), so `make test` / CI prote
 harness itself without needing credentials or network. The live model runs are the
 harness's job; these tests keep its plumbing honest."""
 
+from openbus.agents import AGENTS
 from research.eval.harness import (
     _JUDGE_SYSTEM,
     Sample,
@@ -12,9 +13,7 @@ from research.eval.harness import (
 )
 
 _VALID_ACTIVITY = {"running", "waiting", "idle", "compacting", "quota_blocked"}
-_VALID_TOOL = {
-    "claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand", "shell", "unknown",
-}
+_VALID_TOOL = {*AGENTS, "shell", "unknown"}
 
 
 def _sample(**expected) -> Sample:
