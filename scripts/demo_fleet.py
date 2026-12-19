@@ -367,8 +367,7 @@ DETAIL = {
     "preview deploy": {"offers": ["! make test", "ship it"],
                        "headline": "Preview deployed; the checks are yours to run.",
                        # A link the question names: its card leads with it (and Copy link).
-                       "question": {"prompt": "Preview is up. Open it, then check it"
-                                              " before I merge: ! make test", "options": [],
+                       "question": {"prompt": "Open it, then check it before I merge:", "options": [],
                                     "answer_style": "text",
                                     "link": f"https://{ORG}/shop-api/deployments/preview"},
                        "links": [{"href": f"https://{ORG}/shop-api/deployments/preview",
