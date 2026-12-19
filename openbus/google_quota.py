@@ -207,15 +207,15 @@ def login_dir(tool: str, env: dict) -> Path | None:
     """The dir a pane's login is kept for: a Gemini CLI pane's .gemini; an agy pane's account
     dir (plan_usage.google_envs reads it into the flag's key) when SSH_TTY agrees, as agy
     reads the keyring without it and the dir's token file with it (antigravity.py). So a dir
-    without SSH_TTY is on the default's keyring login, and the default with it on no
-    account's."""
+    without SSH_TTY is on the default's keyring login, and the default with it on its own token
+    file, which its meter reads where no keyring answers (a headless host over SSH)."""
     if tool != "antigravity":
         return _home(env) / ".gemini"
     default = antigravity.default()
     config = Path(env.get(antigravity.FLAG) or default)
     if bool(env.get("SSH_TTY")) == (config != default):
         return config
-    return None if env.get("SSH_TTY") else default
+    return default if not env.get("SSH_TTY") or (default / antigravity.TOKEN).exists() else None
 
 
 def _signed_in(home: Path) -> float:

@@ -1059,7 +1059,7 @@ def test_an_antigravity_conversation_holding_only_its_lock_is_open(home, tmp_pat
 
 
 def test_an_agy_pane_is_metered_on_the_login_ssh_tty_gives_it(home, monkeypatch):
-    """A dir without SSH_TTY reads the keyring, the default with it no account's token, and a
+    """A dir without SSH_TTY reads the keyring, the default with it its own token file, and a
     live dir no Accounts refresh has saved yet still counts, unless it was removed. Its badge
     goes by the same login."""
     work = _agy(home, ".gemini-live", "kay@example.org")
@@ -1077,16 +1077,19 @@ def test_an_agy_pane_is_metered_on_the_login_ssh_tty_gives_it(home, monkeypatch)
             ("antigravity", {antigravity.FLAG: str(bare.parent)}, "%4")]
     found = quota.accounts(envs)
     assert {k: a["panes"] for (t, k), a in found.items() if t == "antigravity"} == {
-        "kay@example.org": ["%1"], "me@example.org": ["%2", "%4"]}
+        "kay@example.org": ["%1"], "me@example.org": ["%2", "%3", "%4"]}
     monkeypatch.setattr(plan_usage, "google_envs", lambda *_: envs)
     report = accounts.report([], str)
     assert report["credits_off"] == ["%1", "%2", "%4"]  # by each pane's own dir, listed or not
     agy = [p for p in report["profiles"] if p["provider"] == "antigravity"]
     assert {p["tilde"]: (p["panes"], p["holds"], "credits_off" in p) for p in agy} == {
-        "~/.gemini-live": (["%1"], ["%1", "%2"], True), "~/.gemini": (["%2", "%4"], ["%3"], False)}
+        "~/.gemini-live": (["%1"], ["%1", "%2"], True),
+        "~/.gemini": (["%2", "%3", "%4"], ["%3"], False)}
     quota.hidden = lambda: [str(work)]
     assert {k: a["panes"] for (t, k), a in quota.accounts(envs).items()} == {
-        "me@example.org": ["%2", "%4"]}
+        "me@example.org": ["%2", "%3", "%4"]}
+    (default / antigravity.TOKEN).unlink()  # the default over SSH, signed in on no file
+    assert google_quota.login_dir("antigravity", envs[2][1]) is None
 
 
 def test_no_agy_move_into_a_gcloud_session(home, moving, monkeypatch):
