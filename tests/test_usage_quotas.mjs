@@ -80,17 +80,28 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
       await p.click(`.uv-filter .acct-opt[data-id='${agy}']`);
       assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage.getItem("tmuxrc-usage-accounts"))), ["codex ~/.codex"]);
     }
-    // A Gemini CLI login offline, its dir inside a reporting one's name: its saved pick is not the other's.
+    // A Gemini CLI login offline, its dir inside a reporting one's name: its saved pick is not the other's,
+    // survives that one being picked and dropped, and is picked again when it reports again.
+    const LONG = "gemini /srv/cli/.gemini work/.gemini";
+    let back = false;
     const nested = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
       await demo.editAccounts(p);
-      await p.addInitScript(() => localStorage.setItem("tmuxrc-usage-accounts", JSON.stringify(["gemini /srv/cli/.gemini work/.gemini Pro"])));
+      await p.addInitScript((k) => localStorage.getItem("tmuxrc-usage-accounts") || localStorage.setItem("tmuxrc-usage-accounts", JSON.stringify(["codex ~/.codex", `${k} Pro`])), LONG);
       await p.route("**/api/usage*", async (route) => {
         const response = await route.fetch(), data = await response.json(), codex = data.accounts.find((a) => a.provider === "codex");
-        await route.fulfill({ response, json: { ...data, accounts: [...data.accounts, { ...codex, provider: "gemini", family: "Pro", dirs: ["/srv/cli/.gemini"] }] } });
+        const gemini = (back ? ["/srv/cli/.gemini", "/srv/cli/.gemini work/.gemini"] : ["/srv/cli/.gemini"]).map((d) => ({ ...codex, provider: "gemini", family: "Pro", dirs: [d] }));
+        await route.fulfill({ response, json: { ...data, accounts: [...data.accounts, ...gemini] } });
       });
     });
+    const pressed = () => nested.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id).sort());
     await nested.click(".uv-filter summary");
-    assert.deepEqual(await nested.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id)), [""]); // "All accounts"
+    assert.deepEqual(await pressed(), ["codex ~/.codex"]);
+    for (let i = 0; i < 2; i++) await nested.click(".uv-filter .acct-opt[data-id='gemini /srv/cli/.gemini']"); // picked, then dropped
+    assert.deepEqual(await pressed(), ["codex ~/.codex"]);
+    back = true;
+    await nested.reload();
+    await nested.click(".uv-filter summary");
+    assert.deepEqual(await pressed(), ["codex ~/.codex", LONG]);
     // A quota row keeps focus over redraws that change nothing ("All accounts" again, clicked without
     // moving focus), before a pick and after one made by keyboard, so a second Enter lets go.
     const redraw = () => page.locator(".uv-filter .acct-opt[data-id='']").evaluate((el) => el.click());
