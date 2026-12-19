@@ -1,0 +1,16 @@
+{
+  "description": "Invented Freehand finished turn at phone width (50 cols) whose closing question contains a PR URL hard-wrapped mid-token across Freehand's left border bar (pull/42 wrapped as pull/4 then │  2). The model rejoins the URL in question.prompt, which _occurrences() used to reject, tripping bad_question and parse_ok=false so the pane stayed stuck on its previous Running card. Fictional screen (tmux-rc, 2026-12-13).",
+  "current_command": "freehand",
+  "capture": "\u001e[visible screen]\u001f\n │  Ran 3 shell commands\n │\n │  Fixed the frost-date parser and updated the\n │  calendar export tests locally.\n │\n │  Committed locally as a1b2c3d4. Not pushed yet.\n │\n │  Should I push the fixes to PR #42\n │  (https://github.com/example-org/orchard-plan/p\n │  ull/42) and publish the preview?\n │\n ╰─ ✓ Worked for 4m 12s\n\n──────────────────────────────────────────────────\n› ⟪placeholder⟫Ask anything · / commands · @ files⟪/placeholder⟫\n──────────────────────────────────────────────────\n  atlas-pro · high                     32% context\n",
+  "expected": {
+    "tool": "freehand",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "parse_ok": true,
+    "question": {
+      "present": true,
+      "answer_style": "text"
+    },
+    "headline": "Asking whether to push the frost-date fixes to PR #42 and publish the preview"
+  }
+}

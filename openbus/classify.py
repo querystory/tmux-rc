@@ -672,13 +672,20 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
     the terminal may also wrap, so the prompt's row runs on past it."""
     # A wrapped prompt's rows may each carry a frame or quote bar (│ …), skipped too. Each
     # alternative needs its own bar, so no two ever match one gap: overlapping ones
-    # backtrack exponentially on a long wrapped near-miss. A program that wraps its own
-    # text may break a word after a hyphen ("--skip-" / "permissions"), which the model
-    # rejoins, so a hyphen inside a word may end a row. Not one ending the word: the gap
-    # after it is already a separator, and two ways to match one gap backtrack as above.
+    # backtrack exponentially on a long wrapped near-miss. A program in a narrow pane also
+    # hard-wraps long tokens (URLs, paths, long identifiers) across rows and their border
+    # bar ("pull/4\n │  2"), and breaks shorter words after an interior hyphen ("--skip-" /
+    # "permissions"), which the model rejoins. Not a trailing hyphen: the gap after it is
+    # already a separator, and two ways to match one gap backtrack as above.
+    row_wrap = r"(?:[ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?)"
+
+    def _token(word: str) -> str:
+        if len(word) >= 24 or "/" in word:
+            return f"{row_wrap}?".join(map(re.escape, word))
+        return re.escape(word[:-1]).replace(r"\-", f"-{row_wrap}?") + re.escape(word[-1])
+
     words = (r"(?:[ \t]*\n[ \t]*[│┃╎][ \t]*|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|\s+)"
-             .join(re.escape(w[:-1]).replace(r"\-", r"-(?:[ \t]*\n[ \t]*)?") + re.escape(w[-1])
-                   for w in prompt.split()))
+             .join(map(_token, prompt.split())))
     if row:
         words = (rf"^[ \t│┃╎]*(?:⌕[ \t]*)?{words}(?:[ \t]*{_LIVE_COUNT})?"
                  r"(?=[ \t│┃╎]*$|(?<=[?.!])[ \t]+\S)")
@@ -1717,7 +1724,9 @@ def classify(  # noqa: PLR0913
                 "messages prefixed with '↳ … · at the next step' (never agent questions). "
                 "Modal pickers (/resume, /model, /effort, confirmations, setup) mark the "
                 'highlighted row with "❯ " and are arrow-driven (answer_style "cursor"); '
-                'quote the picker\'s heading row (else opening row) as "prompt".\n'
+                'quote the picker\'s heading row (else opening row) as "prompt". '
+                'When a closing question includes a link URL in parentheses, keep it verbatim '
+                'in "question.prompt" (rejoining any line wraps).\n'
             )
         if "1. Submit answers" in visible:
             prompt += _REVIEW_ANSWERS_HINT
