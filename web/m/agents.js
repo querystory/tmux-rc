@@ -13,6 +13,10 @@
 //   prompt       the flags before an opening prompt that keeps it interactive: side-by-side
 //                can run it
 //   models       the arguments that list its models for side-by-side, if it can (it takes --model)
+//   install      how New session's More agents installs it, if it is missing: {"npm": package},
+//                {"uv": package} or {"script": the vendor's install script URL}, each from its
+//                official docs (agents.install builds the command)
+//   login        it needs an account or an API key before it does anything
 //   prompted     the prompt files already describe it. A new agent leaves this out: its own panes'
 //                prompts get agents.hint's line, and Live's prompt names it among the agents
 export const AGENTS = {
@@ -51,5 +55,25 @@ export const AGENTS = {
     "label": "Antigravity", "desc": "Google Antigravity CLI", "icon": "/antigravity.svg",
     "commands": ["agy", "antigravity"], "resume": "/resume", "wheel": true, "multiVendor": true,
     "prompted": true, "prompt": ["--prompt-interactive"], "models": ["models"]
+  },
+  "devin": {
+    "label": "Devin", "desc": "Devin CLI", "icon": "/devin.svg", "commands": ["devin"],
+    "install": {"script": "https://cli.devin.ai/install.sh"}, "login": true
+  },
+  "amp": {
+    "label": "Amp", "desc": "Amp CLI", "icon": "/amp.svg", "commands": ["amp"],
+    "install": {"script": "https://ampcode.com/install.sh"}, "login": true
+  },
+  "droid": {
+    "label": "Droid", "desc": "Factory Droid CLI", "icon": "/droid.svg", "commands": ["droid"],
+    "install": {"script": "https://app.factory.ai/cli"}
+  },
+  "kiro": {
+    "label": "Kiro", "desc": "Kiro CLI", "icon": "/kiro.svg", "commands": ["kiro-cli"],
+    "install": {"script": "https://cli.kiro.dev/install"}, "login": true
+  },
+  "auggie": {
+    "label": "Auggie", "desc": "Augment Code CLI", "icon": "/auggie.svg", "commands": ["auggie"],
+    "install": {"npm": "@augmentcode/auggie"}, "login": true
   }
 };

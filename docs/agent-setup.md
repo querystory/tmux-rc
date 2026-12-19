@@ -8,7 +8,9 @@ work considerably cheaper.
 
 tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
 omp and Freehand (`freehand`), and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
-pinned model). Anything else is read as a shell.
+pinned model). Devin, Amp, Droid (Factory), Kiro (`kiro-cli`) and Auggie are named and in the
+**+** menu too, but untested, since each needs a vendor account. Anything else is read as a
+shell.
 
 ## Why your agent's settings are tmux-rc's business at all
 
