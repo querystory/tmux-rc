@@ -151,7 +151,7 @@ def test_a_shot_runs_the_bundled_shell_in_a_throwaway_profile(tmp_path, monkeypa
     shell.write_text(f"""#!/bin/sh
 printf '%s\\n' "$0" "$@" > {shlex.quote(str(tmp_path / "argv"))}
 for a; do case $a in
-  --user-data-dir=*) [ -d "${{a#*=}}" ] && [ -z "$(ls -A "${{a#*=}}")" ] || exit 3 ;;  # fresh
+  --user-data-dir=*) l=$(ls -A "${{a#*=}}") && [ -z "$l" ] || exit 3 ;;  # fresh and empty
   --screenshot=*) cp {shlex.quote(str(red))} "${{a#*=}}" ;;
 esac; done
 """)
@@ -220,8 +220,8 @@ def _running(group: int) -> bool:
     stats = []
     for stat in Path("/proc").glob("[0-9]*/stat"):
         with contextlib.suppress(OSError):  # exited while we looked
-            stats.append(stat.read_text().rsplit(")", 1)[1].split())  # state, ppid, pgrp...
-    return not stats or any(s[2] == str(group) and s[0] != "Z" for s in stats)
+            stats.append(stat.read_bytes().rsplit(b")", 1)[1].split())  # state, ppid, pgrp...
+    return not stats or any(s[2] == b"%d" % group and s[0] != b"Z" for s in stats)
 
 
 def _gone(group: int) -> bool:
