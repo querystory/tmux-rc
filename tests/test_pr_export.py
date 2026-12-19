@@ -177,3 +177,14 @@ def test_a_bucket_that_refuses_is_not_asked_again_at_once(monkeypatch, tmp_path)
         with pytest.raises(OSError, match=r"403|not asked again"):
             export.look_up({("org/app", 1)})
     assert len(asked) == 1
+
+
+def test_a_bucket_rules_out_a_number_named_before_its_repositorys_newest_opened(bucket):
+    """Named at 50 though #9, opened at 100, is listed and #10 isn't: no PR of garden. With no
+    time, #10 past #9 may be new; a folder's file proves nothing by its time."""
+    bucket.export.newest = {"example-org/garden": (9, 100.0)}
+    assert bucket.export.ruled_out("example-org/garden", 10, since=50)
+    assert not bucket.export.ruled_out("example-org/garden", 10, since=150)
+    assert not bucket.export.ruled_out("example-org/garden", 10)
+    bucket.export.source = "~/export"
+    assert not bucket.export.ruled_out("example-org/garden", 10, since=50)

@@ -61,9 +61,9 @@ def shared() -> Export:
 
 class Export:
     """`prs` are the rows of the pull requests asked for, as {(repo, number): row}; `newest` is
-    each repository's highest number listed, as {repo: number}; `at` is when the files were
-    written. `old` is whether a copy from before will do while a bucket can't be read: for a
-    page that says its age, not for a report that would pass it off as today's."""
+    each repository's highest number and when it opened, {repo: (number, time)}; `at` is when
+    the files were written. `old` is whether a copy from before will do while a bucket can't be
+    read: for a page that says its age, not for a report that would pass it off as today's."""
 
     def __init__(self, cache: Path, *, old: bool = False):
         self.source = os.environ.get("TMUXRC_PR_EXPORT", "").strip().rstrip("/")
@@ -97,6 +97,17 @@ class Export:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
             return self._titles[1].get((repo.lower(), number))
+
+    def ruled_out(self, repo: str, number: int, since: float | None = None) -> bool:
+        """Whether a PR the export doesn't list is another repository's filed under `repo` (a bare
+        "#N"). The export is behind, never missing one: so it is if its number was passed, if first
+        seen at `since` before the newest opened, else if it is nearer another's newest."""
+        if (mine := self.newest.get(repo.lower())) is None or number <= mine[0]:
+            return mine is not None
+        if since and self.source.startswith("gs://"):  # a folder's file may be half written
+            return mine[1] > since
+        return any(0 <= m - number < number - mine[0]
+                   for r, (m, _) in self.newest.items() if r != repo.lower())
 
     @property
     def failed(self) -> bool:
@@ -196,13 +207,13 @@ def _titles(folder: Path) -> dict[tuple[str, int], dict]:
 
 
 def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int], dict],
-                                                              dict[str, int]]:
+                                                              dict[str, tuple[int, float]]]:
     prs, newest = {}, {}
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
         for r in csv.DictReader(rows):
             repo = "/".join(r["pr_url"].split("/")[3:5])
             key = (repo.lower(), int(r["pr_number"]))
-            newest[key[0]] = max(newest.get(key[0], 0), key[1])
+            newest[key[0]] = max(newest.get(key[0], (0, 0)), (key[1], when(r["pr_created_at"])))
             if key not in refs:
                 continue
             total, resolved = r["pr_review_thread_count"], r["pr_resolved_thread_count"]
