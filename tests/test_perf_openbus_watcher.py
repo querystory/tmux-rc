@@ -483,6 +483,8 @@ def test_telemetry_disabled_skips_server_uid(monkeypatch):
             provider_on_loop.append(1)
 
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4317")
+    telemetry._provider.cache_clear()
+    telemetry._logger.cache_clear()
     monkeypatch.setattr(telemetry, "_provider", guarded_provider)
     monkeypatch.setattr(S, "_emit_live_round", blocked_emit)
     monkeypatch.setattr(tmux, "capture_live", lambda _pid: ("hello", 0, "0:1"))
@@ -515,6 +517,7 @@ def test_telemetry_disabled_skips_server_uid(monkeypatch):
             if S._LIVE_TELEMETRY_TASKS:
                 await asyncio.gather(*list(S._LIVE_TELEMETRY_TASKS), return_exceptions=True)
             single_default.shutdown(wait=True)
+            telemetry._logger.cache_clear()
 
     asyncio.run(check_live_frame_isolated_from_blocked_telemetry())
 
@@ -708,13 +711,30 @@ def test_side_by_side_stamp_and_push_landed(tmp_path, monkeypatch):
     (d_pend / "meta.json").write_text(json.dumps({"title": "landed", "created": recent_iso}))
 
     sender2 = FakeSender()
+    settled_items: list[dict] = []
     mgr2 = push.PushManager(
         W.Watcher(target=None, use_llm=False),
         store=push.PushStore(tmp_path / "subs2.json"),
         sender=sender2,
         scratch=scratch2,
+        settled=settled_items.append,
     )
-    failing_dirs = {str(d_done), str(d_pend)}
+    # Also test a prebuilt index.html with an older preserved mtime moved into an
+    # unreadable-at-startup folder (simulating _has_index returning None): rename bumps ctime.
+    d_moved = scratch2 / "moved-in"
+    d_moved.mkdir()
+    (d_moved / "meta.json").write_text(json.dumps({"title": "moved", "created": recent_iso}))
+    prebuilt = tmp_path / "prebuilt.html"
+    prebuilt.write_text("<h1>moved</h1>")
+    old_ts = time.time() - 120
+    os.utime(prebuilt, (old_ts, old_ts))
+
+    failing_dirs = {str(d_done), str(d_pend), str(d_moved)}
+    orig_has_index = push._has_index
+    monkeypatch.setattr(
+        push, "_has_index",
+        lambda folder: None if folder == d_moved else orig_has_index(folder),
+    )
 
     def partial_find(args, *a, **kw):
         if args and args[0] == "find" and any(p in failing_dirs for p in args[1:]):
@@ -723,22 +743,24 @@ def test_side_by_side_stamp_and_push_landed(tmp_path, monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", partial_find)
     mgr2.landed()
-    # Binary split isolated only the 2 failing dirs; "healthy" was scanned cleanly on tick 1.
-    assert "healthy" in mgr2._mtimes
+    # Binary split isolated only failing dirs; "healthy" was actually read & settled on tick 1.
+    assert "healthy" in {i["name"] for i in settled_items}
     assert "already-done" not in mgr2._mtimes and "folder's name" not in mgr2._mtimes
     assert "already-done" in mgr2._startup_pending and "folder's name" in mgr2._startup_pending
     assert sender2.sent == []
 
-    # Before retry: an unrelated file + thumbnail are added to "already-done" (bumping dir
-    # mtime, NOT index.html's mtime), while "folder's name" lands its own index.html.
+    # Before retry: an unrelated file + thumbnail are added to "already-done", "folder's name"
+    # writes a new index.html, and "moved-in" renames a prebuilt index.html with old mtime.
     time.sleep(0.02)
     (d_done / "thumb.webp").write_bytes(b"img")
     (d_done / "notes.txt").write_text("extra")
     (d_pend / "index.html").write_text("<h1>landed</h1>")
+    prebuilt.replace(d_moved / "index.html")
 
-    # Retry succeeds: "already-done" stays suppressed; "folder's name" announces "Ready: landed".
+    # Retry succeeds: "already-done" stays suppressed; both newly landed and renamed-in
+    # pages announce Ready.
     monkeypatch.setattr(subprocess, "run", real_run)
     mgr2.landed()
     assert "already-done" in mgr2._mtimes and "folder's name" in mgr2._mtimes
     assert not mgr2._startup_pending
-    assert [s["title"] for s in sender2.sent] == ["Ready: landed"]
+    assert {s["title"] for s in sender2.sent} == {"Ready: landed", "Ready: moved"}

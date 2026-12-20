@@ -16,6 +16,7 @@ import logging
 import os
 import queue
 import secrets
+import stat
 import subprocess
 import tempfile
 import threading
@@ -532,6 +533,19 @@ def _stamp(log: deque, entry: dict) -> None:
     log.append({**entry, "at": max(int(time.time() * 1000), log[-1]["at"] + 1 if log else 0)})
 
 
+def _has_index(folder: Path) -> bool | None:
+    """Whether `folder` already holds index.html/index.md; None if `folder` is unreadable."""
+    for name in ("index.html", "index.md"):
+        try:
+            if stat.S_ISREG(os.stat(folder / name).st_mode):
+                return True
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+    return False
+
+
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
                  wall_clock=time.time, sender=None, scratch: Path | None = None,
@@ -552,12 +566,11 @@ class PushManager:
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
         self.settled = settled  # told of every folder seen whole after a change, news or not
         self._mtimes: dict[str, tuple] | None = None
-        # Startup folders whose initial scan failed: name -> folder inode, paired with the
-        # startup wall-clock timestamp so retry suppresses pages already written before
-        # startup (even if a thumbnail/sidecar arrives meanwhile) while announcing pages
-        # whose own file landed after startup.
+        # Startup folders whose initial scan failed: name -> (folder_inode, had_index).
+        # `had_index` is True/False when the folder was readable at startup, or None when
+        # unreadable (falling back to rename-aware max(mtime, ctime) <= startup_wall).
         self._startup_wall: float | None = None
-        self._startup_pending: dict[str, int] = {}
+        self._startup_pending: dict[str, tuple[int, bool | None]] = {}
         self._published: dict[str, int] = {}  # a published folder's files, as last read
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
@@ -658,7 +671,7 @@ class PushManager:
             self._startup_wall = self.wall_clock()
         # Keep startup markers only while the same folder inode still exists.
         self._startup_pending = {
-            n: ino for n, ino in self._startup_pending.items() if inodes.get(n) == ino
+            n: info for n, info in self._startup_pending.items() if inodes.get(n) == info[0]
         }
         # Removed: forgotten.
         self._waiting = {k: v for k, v in self._waiting.items() if k[0] in self._mtimes}
@@ -678,7 +691,7 @@ class PushManager:
         if seen is None:
             for name in failed:
                 if name in inodes:
-                    self._startup_pending[name] = inodes[name]
+                    self._startup_pending[name] = (inodes[name], _has_index(self.scratch / name))
         for name in failed:
             if seen is not None and name in seen:
                 self._mtimes[name] = seen[name]
@@ -687,20 +700,27 @@ class PushManager:
         for name in to_read:
             if name in failed:
                 continue
-            startup_ino = self._startup_pending.pop(name, None)
+            startup_info = self._startup_pending.pop(name, None)
             item = scratch.read(self.scratch, self.scratch / name,
                                 files=files_by_name.get(name, []))
-            page_mtime = None
+            page_at = None
             if item and item["page"]:
                 with suppress(OSError):
-                    page_mtime = item["page"].stat().st_mtime
+                    pst = item["page"].stat()
+                    page_at = max(pst.st_mtime, pst.st_ctime)
             is_startup = seen is None or (
-                startup_ino is not None
+                startup_info is not None
                 and item is not None
-                and item["inode"] == startup_ino
-                and self._startup_wall is not None
-                and page_mtime is not None
-                and page_mtime <= self._startup_wall
+                and item["inode"] == startup_info[0]
+                and startup_info[1] is not False
+                and (
+                    startup_info[1] is True
+                    or (
+                        self._startup_wall is not None
+                        and page_at is not None
+                        and page_at <= self._startup_wall
+                    )
+                )
             )
             key = item and (name, item["inode"])
             was = self._published.get(name)  # kept through a read that failed
