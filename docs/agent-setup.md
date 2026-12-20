@@ -10,8 +10,16 @@ tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), Open
 omp, Freehand (`freehand`), GitHub Copilot CLI (`copilot`), Grok Build (`grok`) and Qwen Code (`qwen`) ([how well each is
 supported](agents.md)), and the **+** menu launches each of them. Devin, Amp, Droid (Factory), Kiro (`kiro-cli`) and Auggie are named and in the
 **+** menu too, but untested, since each needs a vendor account. A `TMUXRC_LAUNCHERS` list (variants
-such as a pinned model) replaces that default menu, so it must name every agent it should offer.
+such as a pinned model) comes first; each known agent it leaves out follows with its default entry
+once its command is on tmux's PATH, so an agent installed later gets its **+** with no config.
 Anything else is read as a shell.
+
+One of these that isn't installed sits under **Try another agent…** at the bottom of the **+**
+menu instead, if this machine has what installs it (npm and Node, uv, or curl and bash).
+Install runs the command its own docs give, shown before you tap, in a tmux session of its
+own, so you watch it, see any error and sign in there. It installs into your home
+(`npm --prefix ~/.local`, `uv tool`, or the vendor's script), never with sudo, and the agent
+joins the menu once its program is on the PATH tmux runs commands with.
 
 ## Why your agent's settings are tmux-rc's business at all
 
@@ -238,14 +246,26 @@ Pane recognition alone does not imply automatic conversation recovery.
 
 ## Antigravity (`agy`): accounts and gcloud ADC
 
-Unlike Claude Code (`CLAUDE_CONFIG_DIR`) and Codex (`CODEX_HOME`), Antigravity CLI does not
-offer a config-dir environment variable or profile flag to isolate logins per pane: its
-settings live at `~/.gemini/antigravity-cli/settings.json`, its Google OAuth login lives in
-a single OS keyring slot (Secret Service / D-Bus on Linux, Keychain on macOS), and panes
-share a local daemon under `~/.gemini/antigravity-cli/daemon/`. Because there is no way to
-pin two separate Google OAuth logins to two panes at once (overriding `HOME` still hits the
-same keyring and breaks `git`/`ssh` in the pane), Antigravity does not participate in
-tmux-rc's [account picker](design/agent-accounts.md).
+Antigravity CLI documents no config-dir variable, but tmux-rc runs several of its accounts
+side by side on two switches it does not document (see [agent accounts](design/agent-accounts.md#antigravity)).
+Your usual `agy` login stays as it is. To add another account, sign it in from any window:
+
+```sh
+SSH_TTY=1 agy --gemini_dir ~/.gemini-work login --no-browser
+```
+
+Open the link it prints, sign in to the other Google account, and paste the code back.
+`~/.gemini-work` then appears under Settings › Accounts, named by its email, with its own
+plan meters. With two or more signed in, the + menu asks which account each new
+Antigravity window runs on; with one, a new window runs on it. Where a new window's
+`AGY_ADC_AUTH` is `true` (or `1`), it runs on the gcloud project instead, with no question:
+that is the tmux session's own value, else the global one when the session neither sets nor
+removes it. A pane's menu can move its
+conversation to the other account. An update to `agy` can break this in
+two ways: a window on another account exits with agy's error (run plain `agy` in a shell
+window to use your usual login), or it opens on your usual login instead;
+`SSH_TTY=1 agy --gemini_dir ~/.gemini-work login --status` says which login that dir gets.
+No conversation is lost.
 
 You *can*, however, launch Antigravity with either your personal Google OAuth login or
 `gcloud` Application Default Credentials (`gcloud auth application-default login`, requires
@@ -281,10 +301,11 @@ shows only the parser's "Quota blocked".
 A Google One AI plan's credits can carry `agy` past a spent 5-hour or weekly pool, but `agy`
 uses them only when `useG1Credits` is `true` in its `settings.json`, and it leaves that unset
 (off) until you set it. So an account with credits still blocks when a pool runs out, with
-nothing on screen saying why. tmux-rc reads that one setting and says "credits off" on the
-Antigravity meters in the session list's strip and the dashboard's Plan usage card, and
-`make doctor` prints a warning. Both are about the personal
-login only: an ADC session bills a Google Cloud project and has no credits to use.
+nothing on screen saying why. tmux-rc reads that setting in each account's dir and says
+"credits off" on its Antigravity meters in the session list's strip and the dashboard's Plan
+usage card, and `make doctor` prints a warning (for the default `~/.gemini` only). Both are
+about the personal login only: an ADC session bills a Google Cloud project and has no credits
+to use.
 
 ## Plan usage for Antigravity (`agy`) and Gemini CLI
 
@@ -293,9 +314,11 @@ as Claude and Codex ones. Nothing needs setting up, but a few things decide what
 
 - **Each CLI's own sign-in, from the OS keyring.** `agy` keeps its Google login in one
   keyring slot for the whole machine, as does Gemini CLI (or in `~/.gemini/oauth_creds.json`
-  on older builds), so there is at most one account of each, named by its email. The daemon
-  reads the slot over the desktop's Secret Service; a locked keyring, or a machine with none
-  (a headless box without `gnome-keyring`), shows no meters.
+  on older builds), named by its email. The daemon reads the slot over the desktop's Secret
+  Service; a locked keyring, or a machine with none (a headless box without
+  `gnome-keyring`), shows no meter for it. Each further Antigravity account (above) keeps
+  its login in its own dir's token file instead, which is metered with or without a keyring,
+  as is the default dir's when `agy` signed in there to a file.
 - **The token is the CLI's, and only the CLI refreshes it.** An access token lasts about an
   hour and `agy` renews it while it runs. With no `agy` pane and an expired token the account
   drops out of the strip until `agy` runs again; with a pane, it reads "unavailable" until

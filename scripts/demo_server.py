@@ -45,10 +45,11 @@ atexit.register(shutil.rmtree, RUN, ignore_errors=True)
 # Before openbus.server loads .env: an existing variable wins over the file, so an empty
 # one keeps a checkout's real telemetry endpoint from receiving demo traffic and its own
 # launcher menu (labels, icons) out of the shots — empty means the shipped
-# defaults. The tab titles name an invented host, not this machine. The agent-history root
-# points nowhere so New session's directory suggestions never carry real paths. Scratch's
-# mount is decided at import, so its dir must exist now (install() fills it).
-os.environ.update(OTEL_EXPORTER_OTLP_ENDPOINT="", TMUXRC_LAUNCHERS="",
+# defaults — and its single-pane target from hiding New session's installers. The tab
+# titles name an invented host, not this machine. The agent-history root points nowhere
+# so New session's directory suggestions never carry real paths. Scratch's mount is
+# decided at import, so its dir must exist now (install() fills it).
+os.environ.update(OTEL_EXPORTER_OTLP_ENDPOINT="", TMUXRC_LAUNCHERS="", TMUXRC_TARGET="",
                   TMUXRC_HOST_NAME="kestrel", AGENT_HISTORY_DIR="/nonexistent-demo-agent-history",
                   TMUXRC_SCRATCH_DIR=tempfile.mkdtemp(prefix="scratch-", dir=RUN))
 
@@ -79,13 +80,9 @@ except ImportError:
 from . import demo_fleet as demo
 
 # The shipped launchers and a gcloud one, which a blocked agy pane is offered (demo_fleet.AGY),
-# on both sides of a screenshot diff; and the Antigravity login's credits off, never this
-# machine's agy settings.
+# on both sides of a screenshot diff.
 os.environ["TMUXRC_LAUNCHERS"] = json.dumps([*server._DEFAULT_LAUNCHERS, {  # noqa: SLF001
     "label": "Antigravity (gcloud)", "command": "AGY_ADC_AUTH=true agy", "icon": "antigravity"}])
-# A base tree that predates it reads none.
-if hasattr(getattr(server, "google_quota", None), "credits_off"):
-    server.google_quota.credits_off = lambda: True
 
 
 def _no_tmux(args, *_a, **_kw):
@@ -199,6 +196,14 @@ def install() -> None:
             (p for p in accounts.report()["profiles"] if p["dir"] == config
              and provider in (None, p["provider"])), None)
     tmux.capture_pane = _capture
+    # The agents New session offers to install (TMUXRC_DEMO_MISSING, comma-separated), never
+    # what this machine has.
+    known = getattr(server, "AGENTS", {})  # a base before the agent registry has none
+    gone = {c for name in os.environ.get("TMUXRC_DEMO_MISSING", "").split(",")
+            for c in known.get(name, {}).get("commands", ())}
+    found = server._unavailable  # noqa: SLF001
+    server._unavailable = lambda command, *a, **k: (  # noqa: SLF001
+        f"{command} is not installed" if command.split()[0] in gone else found(command, *a, **k))
     tmux.capture_live = lambda pane_id: (_capture(pane_id), 0, "120")  # no history to page back
     if restore and hasattr(demo, "restore_seams"):
         for name, seam in demo.restore_seams().items():
