@@ -317,19 +317,22 @@ def test_a_tracked_pr_outlives_its_pane_and_the_daemon_until_it_ends(world):
 
 
 def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypatch):
-    asked, refresh = [], world.board.clones.refresh
+    """Kept after its pane closes, unseen and unfetched, until the export lists it: also the
+    first PR of a repository the export has nothing of yet."""
+    asked, refresh, shed = [], world.board.clones.refresh, "example-org/shed"
     monkeypatch.setattr(world.board.clones, "refresh", lambda shots, stopping, heads, soon: (
-        asked.append(heads.get(REPO, set())), refresh(shots, stopping, heads, soon))[1])
+        asked.append(heads), refresh(shots, stopping, heads, soon))[1])
     world.pane(8)
+    world.states[0]["prs"].append({"repo": shed, "number": 1})
     card = world.look()[8]
     assert (card["title"], card["why"]) == (f"{REPO}#8", "not in the export yet")
     world.states, asked[:] = [], []
     assert world.look() == {}
-    assert asked and not any(8 in heads for heads in asked)  # kept, but neither shown nor fetched
-    world.prs.append(exported(8))  # the export catches up after its pane closed
+    assert asked == [{}]  # kept, but neither shown nor fetched
+    world.prs += [exported(8), exported(1, repo=shed)]  # the export catches up
     world.write()
-    assert list(world.look()) == [8]
-    assert 8 in asked[-1]
+    assert sorted(p["repo"] for p in world.look().values()) == [REPO, shed]
+    assert asked[-1] == {REPO: {8}, shed: {1}}
 
 
 def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(world):
@@ -468,11 +471,16 @@ def test_a_failed_screenshot_listing_is_tried_again_in_a_minute(monkeypatch, tmp
     monkeypatch.setattr(pr_git.time, "time", lambda: now[0])
     clones = pr_git.Clones(tmp_path / "fetched.json")
     clones._at[REPO] = "/x/.git"
-    list(clones.refresh({REPO: {4}}, Event()))
-    assert clones.stale() == {REPO: 0}  # the page says so
-    now[0] += pr_git.SOON
-    list(clones.refresh({REPO: {4}}, Event()))
-    assert len(ran) == 2
+    for soon in (frozenset(), frozenset({REPO})):  # as often, while a merge is awaited
+        ran.clear()
+        list(clones.refresh({REPO: {4}}, Event(), soon=soon))
+        assert clones.stale() == {REPO: 0}  # the page says so
+        now[0] += pr_git.SOON - 1
+        list(clones.refresh({REPO: {4}}, Event(), soon=soon))
+        now[0] += 1
+        list(clones.refresh({REPO: {4}}, Event(), soon=soon))
+        assert len(ran) == 2
+        now[0] += pr_git.FETCH
 
 
 def test_resume_opens_the_session_or_says_why_not(monkeypatch):

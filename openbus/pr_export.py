@@ -79,14 +79,16 @@ def to_fix(text: str) -> bool:
     P1 1, ...)." under the "Codex review, round" heading that follows it. An example anywhere
     else in the review never counts."""
     own, summaries = [line for line in _own(text) if line], []
-    for i in (i for i, line in enumerate(own) if line == QS_REVIEW):
+    if (markers := [i for i, line in enumerate(own) if line == QS_REVIEW])[1:]:
+        return True  # a round has one: two leave it unclear which counts
+    for i in markers:
         summaries += [(line.removesuffix("</sub>").partition(": ")[2], None)
                       for line in own[max(i - 1, 0):i + 2]
                       if line.startswith("<sub>Codex review, round ") and line.endswith("</sub>")]
         heading, counts = [*own[i + 1:i + 3], "", ""][:2]
         many, found, rest = counts.partition(" findings (")
-        if found and heading.startswith("#") and "Codex review, round " in heading:
-            summaries.append((rest.removesuffix(")."), many))  # cut short, it reads unclean
+        if heading.startswith("#") and "Codex review, round " in heading:  # a count must follow
+            summaries.append((rest.removesuffix(").") if found else "", many))
     # Every count beside every marker must read clean: one that differs is not unambiguous.
     return not (summaries and all(_clean(*summary) for summary in summaries))
 
