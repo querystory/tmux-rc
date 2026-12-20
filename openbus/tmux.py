@@ -28,6 +28,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import cached_property
 
+from .agents import PROCESS_TOOLS
+
 logger = logging.getLogger(__name__)
 
 _HOST = socket.gethostname()
@@ -248,14 +250,7 @@ _GENERIC_NAMES = {
     # agents self-names into a wall of "claude" / "codex" rows that identify nothing.
     # Someone who genuinely wants a window called "claude" is better served by the
     # qualified fallback than by three rows sharing one heading.
-    "claude",
-    "codex",
-    "gemini",
-    "agy",
-    "antigravity",
-    "opencode",
-    "omp",
-    "freehand",
+    *PROCESS_TOOLS,
     "aider",
 }
 
@@ -605,6 +600,18 @@ def new_window(session: str, name: str, command: str | list[str], cwd: str | Non
         ["new-window", "-d", "-P", "-F", "#{pane_id}", "-c", cwd or "#{session_path}",
          "-t", f"{session}:", "-n", _literal(name), "--", *_argv(command)]
     ).strip()
+
+
+def respawn(pane_id: str, command: str | list[str], cwd: str, pid: str) -> bool:
+    """Restart the pane on `command` in `cwd`, killing what runs in it (-k): the same pane,
+    so its place and card stay. Only while `pid` still owns it, checked and restarted in one
+    command as kill_window does, so a second tap cannot kill the restarted agent. False when
+    it declined."""
+    restart = shlex.join(["respawn-pane", "-k", "-c", cwd, "-t", pane_id, "--",
+                          *([command] if isinstance(command, str) else command)])
+    guard = f"#{{==:#{{pane_pid}},{int(pid)}}}"
+    return "kept" not in _run(["if-shell", "-F", "-t", pane_id, guard, restart,
+                               "display-message -p kept"])
 
 
 # What a tmux server this daemon STARTS may inherit. The server's environment becomes every

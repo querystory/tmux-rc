@@ -199,7 +199,8 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
     if isinstance(field, dict):
         vals = tuple(_keymap(field.get(k)) if k == "keymap" else _labels(field.get(k))
                      if k == "items" else bool(field.get(k)) if k in {"subject", "picker_layout"}
-                     else field.get(k) for k in extra)
+                     else (isinstance(v := field.get(k), bool), v) if k == "free_text"
+                     else field.get(k) for k in extra)  # free_text: JS false !== 0
         return ("present", field.get("answer_style"), *vals)
     return ("present", None) if field else None
 
@@ -253,7 +254,8 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # question — presence + answer_style, plus whichever cursor/context fields the sample pins
     want_q = expected.get("question")
     extra = tuple(k for k in ("selected", "keymap", "context", "items", "subject",
-                              "options", "ask", "picker_layout")  # ask: only its absence
+                              "free_text", "options", "ask", "picker_layout")
+                  # ask: only its absence
                   if isinstance(want_q, dict) and k in want_q and (k != "ask" or not want_q[k]))
     cq, eq = _shape(candidate.get("question"), extra), _shape(want_q, extra)
     # `optional`: a handoff's Send it is the ask, so the model may quote it as a question or not.
@@ -300,6 +302,9 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     prompt = str(got_q.get("prompt")) if isinstance(got_q, dict) else ""
     if quoted := [t for t in (want_q or {}).get("prompt_excludes", []) if t in prompt]:
         diffs.append(f"question.prompt: quotes {quoted!r}")
+    # Opt-in: the exact line the prompt must quote, when one line on screen is the ask.
+    if (want_p := (want_q or {}).get("prompt_is")) is not None and prompt.strip() != want_p:
+        diffs.append(f"question.prompt: got {prompt!r} want {want_p!r}")
     # Opt-in: the question as the phone prints it (its ask, else its prompt), away from the
     # screen: words it must carry, and words neither it nor a reply pill (above) may (a bare row
     # number says nothing there).

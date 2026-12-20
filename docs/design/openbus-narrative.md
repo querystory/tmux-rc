@@ -3,9 +3,10 @@
 **OpenRouter is one endpoint for every model. openbus is one bus for every agent.**
 
 This is a definition, not a vision statement. tmux-rc is the bones — the perception
-loop, the keystroke plane, Live Mode, the phone client all run today. This document
-names what they add up to so we can finish building it. Unbuilt pieces are listed as
-work, not dreams.
+loop, the keystroke plane, the phone and desktop app, push notifications, Live Mode,
+scratch pages and reboot restore all run today. This document names what they add up to
+so we can finish building it, and says where the build went somewhere this document did
+not predict. Unbuilt pieces are listed as work, not dreams.
 
 ## Day one: a real problem, solved
 
@@ -27,7 +28,7 @@ own harness and their own billing, because that's what vendors do.
 
 openbus works one layer down, where lock-in can't reach: it reads the *terminal*.
 Any program in a pane — any harness, any provider, anything that prints text — shows
-up on your phone: status at a glance, an alert when an agent is blocked, tappable
+up on your phone: status at a glance, a push when an agent is blocked, tappable
 answers that round-trip back into the pane. That works today, end to end. It is the
 whole reason to install openbus on day one, and it doesn't require believing anything
 else in this document.
@@ -39,6 +40,11 @@ Live Mode is the second. Agent-to-agent handoffs are the third. Memory is the fo
 The product isn't the app; it's the bus underneath, and every new thing built on it
 makes the bus worth more. OpenRouter ran the same inversion: the router was the
 day-one app, the platform became the company.
+
+The count turned out wrong in an instructive way. The first two clients shipped and
+grew. The third and fourth are still design. Meanwhile clients nobody counted shipped
+on the same bus, and one of them runs in the opposite direction: agents publishing to
+the human (below).
 
 ## The insight the wedge uncovers
 
@@ -63,18 +69,48 @@ That's what openbus does — first on behalf of your thumb on a phone, then on b
 of intent ("roll back window 3 to before the refactor"), then on behalf of the agents
 themselves. It is a multiplexer for harnesses and the bus between them.
 
-## This already works
+A corollary took longer to learn: a person reads a screen with judgement, not
+patterns. Code that overrode the model's reading of a pane grew one regex per
+counter-example and read only one harness's phrasing, so those overrides were deleted
+(#469). Code carries plumbing and checks that what the model quoted is on screen; the
+reading is the model's.
 
-The bus is not hypothetical. Today, a pane-management agent session sits on the tmux
-server, and Live Mode directs it in natural language — *"create a new pane for X and
-tell window 4 to hand this off to it"* — and it does: opens the pane, starts the
-agent, types the handoff into the other window. Agents talk to each other over tmux
-right now, because an agent with a keyboard and eyes on the screen can do anything a
-person at that keyboard can.
+## What the bus carries today
 
-That's the existence proof. The work is making it first-class instead of
-prompt-shaped: addressable instead of described, cheap instead of ceremonial,
-observable instead of ad hoc.
+The original existence proof was a pane-management agent on the tmux server that Live
+Mode directed in plain language: open a pane, start an agent, type a handoff into
+another window. That ran, and a coding agent later orchestrated three siblings the same
+way ([the agent client](agent-client.md)). It did not become the product's shape. The
+control session it implied is designed ([control session](control-session-routing.md))
+and unbuilt; Live Mode types into panes itself. What got built instead:
+
+- **Perception for every harness.** Claude Code, Codex, Gemini CLI, OpenCode, omp,
+  Antigravity and Freehand are first-class; anything else is still text on a screen.
+- **Answers that land.** A tapped answer is keyed to the frame it was read from, and a
+  command an agent hands over becomes one "Send it". Where the platform offers
+  notification buttons, a menu answer goes from the notification itself; typed replies
+  with images and files go from the phone or desktop app.
+- **Pushes that don't cry wolf.** One per turn that needs you, kept across restarts;
+  tapping it opens the pane ([push notifications](push-notifications.md)).
+- **Agents publishing to the human.** Not in the original narrative, and now among the
+  most used parts. An agent writes a page — a mock, a report, a plan — into a scratch
+  folder; it appears in a gallery and a viewer on the phone, pushes when ready, and the
+  reader can message the agent that made it from the page itself
+  ([scratch previews](scratch-previews.md)). Pages can be published beyond the machine.
+- **Fleet views.** A daily and weekly [digest](digest.md) of what got done and what waits
+  on you (it replaced an earlier Open loops card that grouped the same facts less
+  usefully), the [Fleet graph](fleet-graph.md), plan usage per account, and several
+  accounts per harness ([agent accounts](agent-accounts.md)).
+- **Live Mode and Chat.** Voice and text conversations about the whole fleet that relay
+  into one pane at a time ([Live Mode](live-mode.md)).
+- **Lifecycle.** [Reboot restore](reboot-restore.md), [Expunge](expunge.md), moving a
+  conversation to another account or another agent, [Teleport](teleport.md) from a cloud
+  session, a session started by a mention in a notes file
+  ([mention trigger](mention-trigger.md)), export and import.
+
+The work left on the bus itself is making agent-to-agent traffic first-class instead of
+prompt-shaped: addressable instead of described, cheap instead of ceremonial, observable
+instead of ad hoc.
 
 ## Why a bus and not an orchestrator
 
@@ -92,10 +128,11 @@ So openbus carries both kinds of traffic and has no opinion about which you use:
 
 **Top-down (C2).** You state intent; openbus plans concrete keystrokes against the
 live parse of the screen, confirms at a risk-appropriate tier (auto-advance known-safe
-steps, one-tap for real effects, typed confirm for destructive), and executes. That
-flow is specified in the control-plane design and not yet coded — today the phone
-client relays taps and answers; the planner is the distance between that and one
-person commanding ten agents without typing ten times.
+steps, one-tap for real effects, typed confirm for destructive), and executes. The
+planner is still unbuilt ([control plane](agentic-control-plane.md)). The confirm half
+shipped first: in Chat every pane-changing call waits on a consent card, and a tapped
+answer on a pane card or notification is checked against the screen it was meant for.
+Chat's cards bind to the pane's process, not yet to the question on screen.
 
 **Peer-to-peer (A2A).** Any agent on the bus addresses any other directly, without
 you in the path. The session that changed the auth module asks the session reviewing
@@ -108,13 +145,20 @@ peer-to-peer is unsteerable. Real organizations run both channels at once — pe
 throughput, hierarchy for direction — and the substrate should make both cheap. Use
 whichever gets the best result.
 
+History added a caution. The one time peer traffic happened unplanned, Live Mode relayed
+a fleet-wide question to several panes, and each agent broadcast its own roll-call: one
+sentence became a flood reaching panes idle for days ([Live Mode routing](live-routing.md)).
+Peers without addresses and limits amplify. That is why build items 1 and 2 come before
+any agent is given the channel.
+
 ## What tmux is for
 
 tmux is not the product. It's load-bearing three ways:
 
 - **Zero adoption cost.** Every terminal agent already runs in a pane. No SDK, no
   integration, no cooperation from harness vendors — if it runs in a terminal, it's
-  on the bus, including harnesses that don't exist yet.
+  on the bus, including harnesses that don't exist yet. Every harness added since
+  launch arrived this way.
 - **Addressing for free.** Sessions → windows → panes is project → task → agent.
   Addresses turn a pile of processes into a network: *the agent in window 3 of the
   auth-refactor session.*
@@ -133,19 +177,22 @@ writes transcripts — Codex in `~/.codex/sessions`, Claude Code in
 nobody. An enormous corpus of decisions and dead ends that no agent can consult,
 including the agent that produced it.
 
-Retrieval is solved and won't be rebuilt: `cass` already indexes two dozen harness
-formats with hybrid search and cited, token-budgeted excerpts. What's missing is that
-it isn't *on the bus* — no agent can ask it anything mid-task. Wiring it in as an
-addressable participant is a thin shim.
+What got built first was identity, not retrieval. agent-history indexes each session's
+place, what the human asked, its PRs and how to resume it, because restore, Expunge,
+moving a conversation and Chat's "search previous sessions" all need to know exactly
+which conversation a pane holds. Ranked, cited search across two dozen formats is
+still `cass`'s job and still not wired in. Agents can read the fleet through the
+anonymous digest API, but nothing gives them a scoped, audited identity or the history;
+who may query what, and how an agent opts in, is designed in
+[cross-agent connect](cross-agent-connect.md).
 
 The unclaimed piece is the one only the substrate can build. Every existing tool
 indexes *messages*; none can answer "what did we decide about this" by reconciling a
 Claude session with the Codex review of the same branch and the commit that came out
 of it — because none of them know those three things are related. openbus is the only
-thing positioned to know: it watches the work happen and already sees each pane's
-working directory. Recording branch and transcript identity alongside (build item 3)
-makes **provenance a byproduct of being the substrate** — and that's what turns
-transcripts into institutional memory.
+thing positioned to know. Half of that is now recorded: each pane's worktree, its PRs,
+and the conversation it holds. Recording what was decided, and where, is not —
+and that's what turns transcripts into institutional memory.
 
 ## Why this wins
 
@@ -159,36 +206,36 @@ Three properties compound, and each is hard to copy without the others:
    keystrokes is a macro recorder; one that sees is a control plane.
 3. **The graph is free — to the substrate.** Who works on what, where, on which
    branch, and what they concluded: nobody has to instrument anything, because the
-   substrate already watches it all. Recording it is build item 3, not a moat someone
-   else can build first.
+   substrate already watches it all. The Fleet graph draws the first half today; the
+   conclusions are build item 3.
 
 ## What to build
 
-The distance between today's prompt-driven bus and the first-class one, in order:
+The distance between today's bus and the first-class one, in order:
 
-1. **Addressing and messaging as primitives.** "Tell window 4 to hand this off" is a
-   paragraph of prompt today; make it one cheap, observable operation with a real
-   address. The pane-management session proved the shape; now make it protocol. The
-   third client — a coding agent orchestrating its siblings — is written up in
-   [the agent client](agent-client.md), including what breaks when it has to do this
-   with raw `send-keys`.
-2. **Consent on the peer channel.** An agent that can type into another's pane can
-   derail it. Who may address whom, whether messages are announced, what a human can
-   veto — extend the tiered-confirmation model (designed for human actions) to agents
-   acting on each other.
-3. **Memory on the bus.** The cass shim as an addressable participant, plus the
-   provenance layer (pane ↔ worktree ↔ branch ↔ transcript) only openbus can record.
-4. **Attention economics.** Ten agents emit more than a person can read. Live Mode
-   must summarize and escalate rather than relay every pane event (its audio/transcript
-   streaming is transport, not the problem), or the bottleneck returns as a
-   notification feed. (#64, #83)
-5. **Cost and cadence.** A perception pass per pane per interval, times many panes,
-   is a real bill; throttling and parallel parses (#46, #55) become load-bearing at
-   fleet scale.
-6. **Surviving the box.** The bus already sees every pane's place, and agent-history
-   knows each conversation's resume command; binding the two and recording them turns
-   a reboot or a lost tmux server into one confirmed tap instead of an afternoon of
-   resuming sessions by hand. See [reboot restore](reboot-restore.md).
+1. **Addressing and messaging as primitives.** Not started. "Tell window 4 to hand this
+   off" is still a paragraph of prompt; make it one cheap, observable operation with a
+   real address. [The agent client](agent-client.md) records what breaks when an agent
+   does this with raw `send-keys`.
+2. **Consent on the peer channel.** Designed, not built. Who may address whom, whether
+   messages are announced, what a human can veto: [cross-agent connect](cross-agent-connect.md)
+   extends the tiered confirmation that Chat's consent cards already use for humans.
+3. **Memory on the bus.** Half built. agent-history and the pane's worktree, PR and
+   conversation bindings exist for the human; decision provenance, and any agent-facing
+   access, do not.
+4. **Attention economics.** Largely built for the human: pushes deduped per turn, Needs
+   you, and the digest. Still open: Live Mode that summarizes and escalates rather than
+   relays ([Live Mode routing](live-routing.md)), milestone pushes beyond "a page is
+ready", and an
+   [operator](operator.md) that moves routine work along under a policy the user set.
+5. **Cost and cadence.** Built where it bit: parse only on change
+   ([parse cadence](parse-cadence.md)), measured caching ([LLM caching](llm-caching.md)),
+   and a backoff that says why it is braking. It stays load-bearing as fleets grow.
+6. **Surviving the box.** Built: [reboot restore](reboot-restore.md) records each tmux
+   server's workspace and brings it back in one tap. Claude Code, Codex and omp resume
+   their own conversations on their own accounts; other agents come back as shells in
+   the right place. Several machines in one fleet, one list on the phone, is the next form of
+   the same item and is in review.
 
 Items 1–3 meet in [agent history and cross-agent connect](cross-agent-connect.md), which
 also serves as the map of every design doc that touches them. It covers what the
@@ -206,7 +253,7 @@ tried would be building its competitors' integration surface. It has to be built
 layer down, where every agent already runs: at a keyboard, in a terminal.
 
 Day one, openbus is the remote control every harness refuses to be. That earns it the
-seat at the keyboard. Everything after — Live Mode, handoffs, memory, whatever gets
-built next — is another client on the same bus, and each one makes the bus more worth
-plugging into. The apps come and go; the bus is the product. We're building it.
-tmux-rc is the bones.
+seat at the keyboard. Everything after — Live Mode, scratch pages, the digest, handoffs,
+memory, whatever gets built next — is another client on the same bus, and each one makes
+the bus more worth plugging into. The apps come and go; the bus is the product. We're
+building it. tmux-rc is the bones.

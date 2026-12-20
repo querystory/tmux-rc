@@ -53,7 +53,7 @@ ROWS = """\
 3|omp|idle|changelog bot|1h||Opened a draft entry for 0.15.
 3|opencode|idle|api reference regen|3h||Reference rebuilt, no broken links.
 3|shell|idle|zsh ~/src/docs|1d||Idle at the prompt.
-4|claude|idle|alert tuning|11m||Raised the build-02 disk alert to 90%. Paging is quiet.
+4|antigravity|idle|alert tuning|11m||Raised the build-02 disk alert to 90%. Paging is quiet.
 4|codex|run|cost report|now||Pulling last month's billing export.
 4|opencode|idle|log triage|3h||No new errors since the last check.
 4|claude|idle|pager rota sync|4h||Rota synced through next Friday.
@@ -149,6 +149,9 @@ PLANS = [
                                        ("7d Fable", 7 * 86400, 1 - 7.5 / 168, 52)]),
     ("codex", "~/.codex", SESSIONS, [("7d", 7 * 86400, 1 - 127 / 168, 40)]),
 ]
+# The Antigravity login the "alert tuning" pane runs on, keyed by its settings dir (no email).
+AGY = ("antigravity", "~/.gemini/antigravity-cli", ["ops"],
+       [("5h Gemini", 5 * 3600, 1 - 70 / 300, 100), ("7d Gemini", 7 * 86400, 1 - 50 / 168, 46)])
 # The two-account state (TMUXRC_DEMO_ACCOUNTS=2): a personal Claude plan beside the work
 # one, its default in two sessions. Named by label, as accounts.profiles() names them.
 PERSONAL = ("claude", "~/.claude-personal", ["research", "docs"],
@@ -163,7 +166,7 @@ USAGE_DAYS = 45
 FIVE_HOUR_STARTS = (7.5, 13, 18.5)  # o'clock, UTC
 PROFILES = {"~/.claude": ("Work", "Example Org", "Team", 0),
             "~/.claude-personal": ("Personal", "Sam Rivera", "Max", 1),
-            "~/.codex": ("Codex", "", "", 2)}
+            "~/.codex": ("Codex", "", "", 2), AGY[1]: ("Antigravity", "", "", 3)}
 
 
 # The add-account flow's new account (its sign-in window is sign_in_pane()).
@@ -188,15 +191,16 @@ def accounts(two: bool = False, signing_in: float | None = None) -> dict:
     profiles = [{"dir": d, "tilde": d, "provider": tool, "name": PROFILES[d][0],
                  "label": PROFILES[d][0] if two else None, "who": PROFILES[d][1],
                  "plan": PROFILES[d][2], "color": PROFILES[d][3], "signed_in": True,
-                 "default": "-" not in d,
+                 "default": d != PERSONAL[1], **({"credits_off": True} if tool == AGY[0] else {}),
                  "panes": [p["pane_id"] for p in panes if p["tool"] == tool and p["session"] in ss]}
-                for tool, d, ss, _ in plans(two)]
+                for tool, d, ss, _ in [*plans(two), AGY]]
     # Personal's sessions set it in their tmux environment; the rest set nothing.
     sessions = {s: {"claude": PERSONAL[1] if s in PERSONAL[2] else None, "codex": None}
                 for s in SESSIONS} if two else {}
     if signing_in is not None:
         profiles.append({**DEMO_ACCOUNT, "signed_in": signing_in >= SIGNED_IN_AFTER})
-    return {"profiles": profiles, "sessions": sessions}
+    return {"profiles": profiles, "sessions": sessions,
+            "credits_off": next(p["panes"] for p in profiles if p["provider"] == AGY[0])}
 
 
 STALE = {"claude": 360}  # a failed last read: the meter shows the reading from 6m before
@@ -372,8 +376,10 @@ DETAIL = {
     "lint autofix": {"copyables": [
         {"label": "Commit", "text": 'git commit -am "Lint: fix 38 warnings across 9 files"'},
         {"label": "Push", "text": "git push -u origin lint-autofix"}]},
+    # An agy pane on its personal login, its 5h Gemini pool spent and its credits off (AGY):
+    # the card names why and offers the gcloud launcher (demo_server's ADC_LAUNCHER).
     "alert tuning": {"activity": "quota_blocked", "resets": "4:10pm",
-                     "headline": "Usage limit reached; continuing automatically at 4:10pm",
+                     "headline": "Quota exhausted for the Gemini models; resets at 4:10pm",
                      "status_line": "Paused mid-way through tuning the disk alerts"},
     "cost report": {"activity": "compacting", "headline": "Compacting the conversation",
                         "status_line": "Compacting the conversation", "context_pct": 94},
@@ -535,6 +541,34 @@ def side_by_side_runs() -> list[dict]:
                            "made": {"csv-edge-cases": 0},
                            "work": {"seconds": 211, "tokens": 64_000}},
                  entry(3, "codex", "Codex", None, "GPT Example", "dependency audit")]}]
+
+
+def quick_read() -> dict:
+    """What a quick read of that run says: its third agent has nothing to read yet."""
+    def finding(kind: str, question: str, point: str, *answers: tuple[str, str] | None) -> dict:
+        return {"kind": kind, "question": question, "point": point, "answers": [
+            *(a and {"answer": a[0], "quote": a[1]} for a in answers), None]}
+    return {"unread": [2], "cut": [], "findings": [
+        finding("differ", "Where are blank lines dropped?", "Blank lines go at different steps.",
+                ("Before mapping rows", "now drops blank lines before mapping rows"),
+                ("After the split", "Blank rows are filtered out after the split")),
+        finding("differ", "Is there a new test?", "Only one change comes with a test.",
+                ("Yes", "The new test, an empty file has no rows, passes"),
+                ("No", "No test was added")),
+        finding("agree", "What does an empty file import?", "An empty file imports zero rows.",
+                ("Zero rows", "so an empty file gives []"),
+                ("Zero rows", "so an empty file imports zero rows")),
+        finding("some", "What does a blank line at the end do?",
+                "A blank line at the end no longer adds a row.",
+                None, ("Adds no row", "Blank line at the end | 1 extra row | Right"))],
+        "opinion": {"entry": 0, "why": "It comes with a test that would catch the same bug again."}}
+
+
+def review(launcher: dict, model: str | None, *, transcripts: bool) -> dict:
+    """An agent sent to review them: the fleet's busiest pane stands in for it."""
+    titles = [line.split("|")[3] for line in ROWS.splitlines()]
+    return _run_entry(9, launcher["icon"], launcher["label"], model, None,
+                      titles.index("e2e triage") + 1) | {"transcripts": transcripts}
 
 
 def side_by_side_facts(n: int) -> dict:
@@ -704,7 +738,7 @@ def seed_usage(usage, two: bool = False):
     draw on, as discovery would find them. Claude's last read failed, so its samples stop
     STALE seconds short of NOW."""
     rows, panes = [], fleet()
-    for i, (tool, name, sessions, windows) in enumerate(plans(two)):
+    for i, (tool, name, sessions, windows) in enumerate([*plans(two), AGY]):
         last = NOW - STALE.get(tool, 0)
         for j, (window, seconds, share, pct) in enumerate(windows):
             start = NOW - share * seconds

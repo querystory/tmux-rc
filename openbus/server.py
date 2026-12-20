@@ -45,12 +45,12 @@ from urllib.parse import parse_qs, quote, urlencode
 # and every parse fails. Real environment vars still win over .env (override=False).
 from dotenv import load_dotenv
 
-from .config import dotenv_path, json_list
+from .config import FROM_CHECKOUT, WEB_DIR, dotenv_path, json_list
 
 # One spelling of the package dir and the dir above it, reused for .env / web/ / docs
 # resolution below. In a source checkout the parent is the repo root; in an installed
 # wheel it's site-packages. Which one we're in is decided by asset existence, not this
-# path alone (see WEB_DIR).
+# path alone (see config.WEB_DIR).
 _PKG_DIR = Path(__file__).resolve().parent  # .../openbus (checkout or site-packages)
 _REPO_ROOT = _PKG_DIR.parent
 
@@ -89,12 +89,14 @@ from . import (  # noqa: E402
     accounts,
     agent_history,
     agent_move,
+    antigravity,
     export,
     expunge,
     fit,
     google_quota,
     mentions,
     plan_usage,
+    quick_read,
     report,
     restore,
     scratch,
@@ -107,6 +109,7 @@ from . import (  # noqa: E402
     teleport,
     tmux,
 )
+from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
@@ -172,19 +175,6 @@ if _log_level != "DEBUG":
 
 logger = logging.getLogger(__name__)
 
-# Key on the actual asset, not a marker file: the repo-root web/ exists only in a source
-# checkout, since the wheel carries the UI bundled at openbus/web/ instead. Its presence is
-# therefore an unambiguous "running from a checkout" signal — a stray pyproject.toml beside
-# the package in a shared venv (or a `pip install --target` into such a dir) can't fake it.
-# Prefer the checkout copy so edits are served live (and /api/version's hash changes, so the
-# client self-reloads); fall back to the bundled copy when installed. Same asset-existence
-# predicate as the .env lookup above. Caveat: a *non-editable* `pip install .` from a
-# checkout has no openbus/-adjacent web/ and serves the bundled install-time snapshot, so
-# later edits to that checkout's web/ won't show — use an editable install or uvx for live
-# edits. _FROM_CHECKOUT reuses this predicate to gate reload in main().
-_repo_web = _REPO_ROOT / "web"
-_FROM_CHECKOUT = _repo_web.is_dir()
-WEB_DIR = _repo_web if _FROM_CHECKOUT else _PKG_DIR / "web"
 # Uploaded files land here so the agent can read them by path. Kept out of the repo.
 IMG_DIR = Path(tempfile.gettempdir()) / "tmux-rc-images"
 # Generous for phone photos and documents; blocks memory-ballooning uploads.
@@ -234,7 +224,7 @@ class PushSubscriptionBody(BaseModel):
     expiration_time: float | None = Field(default=None, alias="expirationTime")
 
 
-class PushUnsubscribeBody(BaseModel):
+class PushEndpointBody(BaseModel):
     endpoint: str = Field(min_length=1, max_length=4096)
 
 
@@ -300,6 +290,8 @@ class NewWindowBody(BaseModel):
     session: str
     launcher: str  # label of a configured launcher — never a raw command
     account: str | None = None  # a listed profile's config dir (accounts.py); None = inherit
+    # (pane id, birth): restart that quota-blocked pane on the launcher, not a new window
+    replace: tuple[str, str] | None = None
 
 
 class SideBySideEntry(BaseModel):
@@ -310,11 +302,13 @@ class SideBySideEntry(BaseModel):
 
 class SourceBody(BaseModel):
     cwd: str = Field(max_length=4096)
+    run: str | None = Field(None, max_length=20)  # for its reviewer: from its record, not `cwd`
 
 
 class ModelsBody(BaseModel):
     launcher: str = Field(max_length=200)
     cwd: str = Field("~", max_length=4096)
+    run: str | None = Field(None, max_length=20)  # as in SourceBody
     account: str | None = Field(None, max_length=4096)  # as in NewWindowBody
 
 
@@ -332,6 +326,11 @@ class SideBySidePick(BaseModel):
 
 class SideBySideEntryBody(BaseModel):
     entry: int = Field(ge=0)
+
+
+class ReviewBody(SideBySideEntry):
+    transcripts: bool = False
+    usual: dict[str, str] | None = None  # as in SideBySideBody
 
 
 class TeleportBody(BaseModel):
@@ -387,17 +386,11 @@ class SignInWindowBody(BaseModel):
 # model/provider variants ("Claude (Fable)" → `claude --model fable`); the phone sends
 # back only the LABEL and the daemon looks the command up here, so the HTTP surface
 # can't be asked to run arbitrary strings. `icon` names one of the web app's built-in
-# tool logos (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or any image URL
-# it serves.
+# tool logos (an agent of agents.AGENTS, or shell) or any image URL it serves.
 # TMUXRC_LAUNCHERS: inline JSON list, or a path to a JSON file containing one.
 _DEFAULT_LAUNCHERS = [
-    {"label": "Claude", "command": "claude", "icon": "claude"},
-    {"label": "Codex", "command": "codex", "icon": "codex"},
-    {"label": "OpenCode", "command": "opencode", "icon": "opencode"},
-    {"label": "omp", "command": "omp", "icon": "omp"},
-    {"label": "Freehand", "command": "freehand", "icon": "freehand"},
-    {"label": "Gemini", "command": "gemini", "icon": "gemini"},
-    {"label": "Antigravity", "command": "agy", "icon": "antigravity"},
+    *({"label": a["label"], "command": a["commands"][0], "icon": name}
+      for name, a in AGENTS.items()),
     {"label": "Shell", "command": "bash", "icon": "shell"},
 ]
 
@@ -519,9 +512,11 @@ def _launcher(e: dict) -> dict:
         raise ValueError("launcher needs label and command")
     icon = str(e.get("icon", ""))
     # Which agent's accounts it can launch on: explicit, else read from a built-in icon.
-    provider = str(e.get("provider") or (icon if icon in accounts.ENV else ""))
-    if provider and provider not in accounts.ENV:
-        raise ValueError(f"launcher provider must be one of {', '.join(accounts.ENV)}")
+    provider = str(e.get("provider") or (icon if icon in accounts.PROVIDERS else ""))
+    if provider and provider not in accounts.PROVIDERS:
+        raise ValueError(f"launcher provider must be one of {', '.join(accounts.PROVIDERS)}")
+    if provider == "antigravity" and not antigravity.pinnable(str(e["command"])):
+        provider = ""  # its account is fixed: no picker, and any account asked for is refused
     out = {"label": str(e["label"]), "command": str(e["command"]), "icon": icon,
            "provider": provider}
     # Models to offer in a side-by-side run, in place of the ones the agent itself lists.
@@ -606,7 +601,7 @@ async def lifespan(app: FastAPI):
                                  settled=lambda item: _republish(item))  # defined below
     app.state.push.start()
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
-                                google=google_quota.GoogleQuota())
+                                google=google_quota.GoogleQuota(hidden=accounts.hidden))
     app.state.worktrees = Worktrees()
     app.state.pr_lines = PrLines()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
@@ -949,7 +944,36 @@ def get_usage(past: float = 0):
     projection; with ?past=<days>, the windows that ended in those days too (the usage
     view's sawtooth)."""
     usage = getattr(app.state, "usage", None)
-    return {"accounts": usage.report(past=past) if usage else []}
+    # A spent agy login's way on: the launcher that signs agy in by gcloud ADC, if one is set up.
+    first = {e["label"]: e for e in reversed(_launchers())}  # new_window's lookup: first wins
+    adc = next((label for label, e in first.items() if _adc_launcher(e["command"])), None)
+    return {"accounts": [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
+                         for a in (usage.report(past=past) if usage else [])]}
+
+
+def _adc_launcher(command: str) -> bool:
+    """A launcher that runs agy signed in by gcloud ADC: AGY_ADC_AUTH=true among its leading
+    assignments, then agy itself, so no other entry can stand in for it and kill the pane.
+    One plain command only: on a line of its own the assignment would not reach agy, and a
+    stray operator or expansion fails or changes the line after the pane is already killed."""
+    if set(command) & set("\n$`\\"):
+        return False
+    lex, words, at = shlex.shlex(command, posix=True, punctuation_chars=True), [], 0
+    lex.whitespace_split, lex.commenters = True, ""  # sh: agy#note is one word
+    try:  # each word as sh reads it, beside its text as written
+        for word in iter(lex.get_token, None):
+            words.append((word, command[at:lex.instream.tell()].lstrip()))
+            at = lex.instream.tell()
+    except ValueError:  # malformed quoting: sh would refuse the line
+        return False
+    if any(set(w) <= set(lex.punctuation_chars) for w, _ in words):  # ; && > ( and the like
+        return False
+    # An assignment's name is written unquoted: sh runs a quoted one as the command.
+    n = sum(1 for _ in itertools.takewhile(
+        lambda w: "=" in w[1] and w[1].split("=", 1)[0].isidentifier(), words))
+    env = dict(w.split("=", 1) for w, _ in words[:n])
+    rest = [w for w, _ in words[n:]]
+    return google_quota.adc("antigravity", env) and Path((rest or [""])[0]).name == "agy"
 
 
 @app.get("/api/state")
@@ -1040,8 +1064,17 @@ def push_subscribe(body: PushSubscriptionBody, request: Request):
     return {"ok": True}
 
 
+@app.post("/api/push/sent")
+def push_sent(body: PushEndpointBody):
+    """The last pushes this device's relay took, and the server's ms clock now for the app to
+    place them on its own. POST: an endpoint stays out of the access log."""
+    push = getattr(app.state, "push", None)
+    return {"now": int(time.time() * 1000),
+            "sent": push.sender.delivered(body.endpoint) if push else []}
+
+
 @app.post("/api/push/unsubscribe")
-def push_unsubscribe(body: PushUnsubscribeBody, request: Request):
+def push_unsubscribe(body: PushEndpointBody, request: Request):
     removed = app.state.push.store.remove(body.endpoint)
     _audit(request, "push_unsubscribe", "push", detail=f"removed={removed}")
     return {"ok": True, "removed": removed}
@@ -1524,7 +1557,8 @@ def new_window(body: NewWindowBody, request: Request):
     entry = next((e for e in _launchers() if e["label"] == body.launcher), None)
     # !r + a cap: both fields are client-supplied, and an audit line is one line. A
     # newline in `session` would otherwise forge a second record in the log.
-    detail = f"session={body.session[:80]!r} launcher={body.launcher[:80]!r}"
+    detail = f"session={body.session[:80]!r} launcher={body.launcher[:80]!r}" + (
+        f" replace={body.replace[0][:20]!r}" if body.replace else "")
     if entry is None:
         _audit(request, "new_window", "-", detail, outcome="rejected: unknown launcher")
         raise HTTPException(404, "unknown launcher")
@@ -1539,36 +1573,74 @@ def new_window(body: NewWindowBody, request: Request):
     if why:
         _audit(request, "new_window", "-", detail, outcome="rejected: command not found")
         raise HTTPException(400, why)
-    command = _on_account(entry, body.account)
+    command = _on_account(entry, body.account, body.session)
     if command is None:
         _audit(request, "new_window", "-", detail, outcome="rejected: unknown account")
         raise HTTPException(404, "unknown account")
+    if body.replace:
+        pane = tmux.find_pane(body.replace[0])
+        state = next((s for s in app.state.watcher.states
+                      if pane and s.get("pane_id") == pane.id), {})
+        if not (pane and pane.pid == body.replace[1] == state.get("birth")
+                and pane.session == body.session and state.get("activity") == "quota_blocked"
+                and app.state.watcher.pane_parse_valid(pane.id)):  # not a card kept from before
+            _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
+        if not _adc_launcher(entry["command"]):  # the config changed since the card was drawn
+            _refuse(request, "new_window", detail, 409, "that launcher does not run agy on gcloud")
+        if not plan_usage.personal_agy(pane.pid):
+            _refuse(request, "new_window", detail, 409,
+                    "that pane no longer runs agy on its personal login")
     try:
-        pane_id = tmux.new_window(body.session, entry["label"], command)
+        restarted = body.replace and tmux.respawn(pane.id, command, pane.cwd, pane.pid)
+        pane_id = pane.id if body.replace else tmux.new_window(body.session, entry["label"],
+                                                               command)
     except Exception as e:
         _audit(request, "new_window", "-", detail, outcome=f"error: {e}"[:80])
         raise
+    if body.replace and not restarted:  # tmux found another process in it by then
+        _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
     _audit(request, "new_window", pane_id, detail)
     return _opened(pane_id)
 
 
-def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
+ADC_ACCOUNT = ("This tmux session runs Antigravity on gcloud (AGY_ADC_AUTH), which bills the "
+               "project, not an account.")
+
+
+def _agy_adc(session: str | None) -> bool:
+    """Whether agy in a new window of `session` runs on gcloud ADC (tmux's environment)."""
+    return google_quota.adc("antigravity", {**tmux.show_env(),
+                                            **(tmux.show_env(session) if session else {})})
+
+
+def _on_account(entry: dict, account: str | None, session: str | None = None
+                ) -> str | list[str] | None:
     """The launcher's command, pinned to `account` (a listed profile's dir) if one is
-    asked for; None when that is no account of the launcher's provider."""
+    asked for; None when that is no account of the launcher's provider. agy, with no session
+    default to fall back on, goes on its one signed-in account when it has one and that is
+    not ~/.gemini; but in a tmux session on gcloud ADC, which bills the project, on none."""
+    provider = entry.get("provider")
+    adc = provider == "antigravity" and _agy_adc(session)
+    if adc and account:
+        raise HTTPException(409, ADC_ACCOUNT)
+    if account is None and provider == "antigravity" and not adc:
+        lone = [p for p in accounts.profiles() if p["provider"] == provider and p["signed_in"]]
+        account = lone[0]["dir"] if len(lone) == 1 and not lone[0]["default"] else None
     if account is None:
         return entry["command"]
-    provider = entry.get("provider")
-    profile = accounts.find(account, provider) if provider in accounts.ENV else None
+    profile = accounts.find(account, provider) if provider in accounts.PROVIDERS else None
     return profile and accounts.command(profile["provider"], profile["dir"], entry["command"])
 
 
 @app.post("/api/launchers/models")
 def launcher_models_route(body: ModelsBody):
     """A POST, as it starts the agent: a foreign page must not (BrowserOriginMiddleware)."""
-    return launcher_models(body.launcher, body.cwd, body.account)
+    run = _side_by_side(None, side_by_side.get, body.run) if body.run else None
+    return launcher_models(body.launcher, body.cwd, body.account, run)
 
 
-def launcher_models(launcher: str, cwd: str = "~", account: str | None = None):
+def launcher_models(launcher: str, cwd: str = "~", account: str | None = None,
+                    run: dict | None = None):
     """The models a side-by-side entry may name: the launcher's own, or what its agent lists."""
     entry = next((e for e in _launchers() if e["label"] == launcher), None)
     if entry is None:
@@ -1576,7 +1648,8 @@ def launcher_models(launcher: str, cwd: str = "~", account: str | None = None):
     try:
         return {"models": side_by_side.models(entry, os.path.expanduser(cwd),
                                               side_by_side.account(
-                                                  launcher, account, entry.get("provider", "")))}
+                                                  launcher, account, entry.get("provider", "")),
+                                              run)}
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
         raise HTTPException(502, f"{launcher} did not list its models") from e
 
@@ -1586,7 +1659,8 @@ def side_by_side_runs():
     shoot = [_sidecars] if _scratch_dir else []  # as the gallery asks for what it lacks
     return {"runs": side_by_side.listing(list(app.state.watcher.states), *shoot),
             "most": side_by_side.MOST, "longest": side_by_side.LONGEST,
-            "server": tmux.server_uid()}  # an entry opened on another is on none of these panes
+            "server": tmux.server_uid(),  # an entry opened on another is on none of these panes
+            "quick": {"unset": quick_read.unset(), "cents": quick_read.cents()}}
 
 
 @app.post("/api/side-by-side/source")
@@ -1594,6 +1668,10 @@ def side_by_side_source(body: SourceBody):
     """The commit a run from `cwd` would start at, what is uncommitted there, and the account
     each agent would be on. A POST: git
     may run the folder's own helpers (fsmonitor), and a foreign page must not pick the folder."""
+    if body.run:  # its commit is kept in the repository, also once the checkout is gone
+        run = _side_by_side(None, side_by_side.get, body.run)
+        return {k: run[k] for k in ("repo", "base", "from")} | {
+            "accounts": side_by_side.starts_on(run["repo"])}
     try:
         found = side_by_side.source(os.path.expanduser(body.cwd))
     except ValueError as e:
@@ -1609,6 +1687,24 @@ def side_by_side_repos():
     return {"repos": side_by_side.repos(seen)}
 
 
+def _side_by_side_pick(e: SideBySideEntry, cwd: str, path: str | None, refuse,
+                       run: dict | None = None) -> tuple[dict, str | None, str | None]:
+    """The launcher, model and account a tap asked for, each checked against what is offered."""
+    entry = next((x for x in _launchers() if x["label"] == e.launcher), None)
+    if entry is None:
+        refuse(404, "unknown launcher")
+    if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
+        refuse(400, f"{e.launcher}: {why}")
+    try:
+        account = side_by_side.account(e.launcher, e.account, entry.get("provider", ""))
+    except ValueError as gone:
+        refuse(409, str(gone))
+    if e.model is not None and e.model not in launcher_models(
+            e.launcher, cwd, account, run)["models"]:
+        refuse(422, f"{e.launcher} does not list that model")
+    return entry, e.model, account
+
+
 @app.post("/api/side-by-side")
 def side_by_side_start(body: SideBySideBody, request: Request):
     """Send one prompt to several configured launchers, each in a worktree of its own."""
@@ -1617,21 +1713,8 @@ def side_by_side_start(body: SideBySideBody, request: Request):
     _single_pane(refuse, "a side-by-side run")
     if not body.prompt.strip():
         refuse(422, "Write the prompt to send.")
-    path, picks = tmux.server_path(), []
-    for e in body.entries:
-        entry = next((x for x in _launchers() if x["label"] == e.launcher), None)
-        if entry is None:
-            refuse(404, "unknown launcher")
-        if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
-            refuse(400, f"{e.launcher}: {why}")
-        try:
-            account = side_by_side.account(e.launcher, e.account, entry.get("provider", ""))
-        except ValueError as gone:
-            refuse(409, str(gone))
-        if e.model is not None and e.model not in launcher_models(
-                e.launcher, body.cwd, account)["models"]:
-            refuse(422, f"{e.launcher} does not list that model")
-        picks.append((entry, e.model, account))
+    path = tmux.server_path()
+    picks = [_side_by_side_pick(e, body.cwd, path, refuse) for e in body.entries]
     try:
         run = side_by_side.create(os.path.expanduser(body.cwd), body.prompt.strip(), picks,
                                   body.seen, body.usual)
@@ -1670,6 +1753,36 @@ def side_by_side_pick(run_id: str, body: SideBySidePick, request: Request):
     _audit(request, "side_by_side_pick", "-", f"run={run['id']} entry={body.entry}")
     app.state.watcher.nudge()
     return side_by_side.shown(run["id"], list(app.state.watcher.states))
+
+
+@app.post("/api/side-by-side/{run_id}/read")
+def side_by_side_read(run_id: str, request: Request):
+    """Ask a model where a run's results agree and differ, on the user's tap: one paid call."""
+    _side_by_side(request, quick_read.read, run_id, list(app.state.watcher.states),
+                  app.state.watcher.nudge)
+    _audit(request, "side_by_side_read", "-", f"run={run_id[:20]}")
+    return side_by_side.shown(run_id, list(app.state.watcher.states))
+
+
+@app.post("/api/side-by-side/{run_id}/review")
+def side_by_side_review(run_id: str, body: ReviewBody, request: Request):
+    """Send one agent to review what a run's agents made, in a window of its own."""
+    refuse = partial(_refuse, request, "side_by_side_review",
+                     f"run={run_id[:20]} launcher={body.launcher[:40]!r}")
+    _single_pane(refuse, "a new window")
+    run = _side_by_side(request, side_by_side.get, run_id)
+    picked = _side_by_side_pick(body, run["repo"], tmux.server_path(), refuse, run)
+    try:
+        made = side_by_side.review(run_id, *picked, transcripts=body.transcripts,
+                                   usual=body.usual)["review"]
+    except (ValueError, OSError) as e:
+        refuse(409, str(e))
+    _audit(request, "side_by_side_review", made.get("pane", "-"), f"run={run_id[:20]}",
+           outcome=made.get("error", "ok"))
+    if made.get("pane"):
+        _opened(made["pane"])
+    app.state.watcher.nudge()
+    return side_by_side.shown(run_id, list(app.state.watcher.states))
 
 
 @app.post("/api/side-by-side/{run_id}/continue")
@@ -1825,6 +1938,9 @@ def account_login(body: SignInBody, request: Request):
     variable on this very dir, its program the provider's own binary, and it runs as argv
     with that variable set here, never through a shell."""
     profile = _session_account(body, request, "account_login")
+    if (provider := profile["provider"]) not in ENV:  # a flag (antigravity.py), not a variable
+        _refuse(request, "account_login", body.dir[:120], 422, "Sign in from a window: "
+                + shlex.join(accounts.command(provider, profile["dir"], accounts.LOGIN[provider])))
     default, var = accounts.LOGIN[profile["provider"]], ENV[profile["provider"]]
     try:
         words = (shlex.split(body.command) if body.command is not None
@@ -1978,6 +2094,9 @@ def account_default(body: AccountSessionBody, request: Request):
     clear the provider's (marked removed: nothing sets it, so the standard dir applies)."""
     if body.dir or not body.provider:
         profile = _session_account(body, request, "account_default")
+        if profile["provider"] not in ENV:  # a flag (antigravity.py): no tmux variable sets it
+            _refuse(request, "account_default", body.dir[:120], 422,
+                    "Antigravity's account is picked for each window, not for a session")
     elif not any(p.session == body.session for p in tmux.list_panes()):
         _refuse(request, "account_default", body.session[:80], 404, "session not found")
     else:
@@ -2272,6 +2391,8 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         _audit(request, "expunge", pane_id, detail, outcome="rejected: no tmux server id")
         raise HTTPException(409, "tmux can't name its server, so tmux-rc's own card for the "
                                  "pane couldn't be found: nothing was killed") from e
+    if s.harness == "antigravity":  # found for Move; its shared files aren't Expunge's yet
+        _refuse(request, "expunge", detail, 409, "Expunge does not cover Antigravity yet")
     # The kill's guard is the pane's process, usually a shell; the agent it ran is checked
     # here too, so one that was replaced since the preview never takes its successor down.
     if not expunge.alive(s):
@@ -2355,6 +2476,8 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, 409, "the session is already on that account")
     if body.replace and body.resume_existing:
         _refuse(request, "move_session", detail, 400, "replace or resume, not both")
+    if to == "antigravity" and _agy_adc(pane.session):  # it would start on gcloud, not there
+        _refuse(request, "move_session", detail, 409, ADC_ACCOUNT)
     # Before copying anything, and on the PATH the window inherits: its session's own, if
     # it sets one, else the tmux server's.
     env = tmux.show_env(pane.session)
@@ -2384,6 +2507,9 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                 resumable=accounts.resumable(accounts.files(s, target)))
     except (LookupError, ValueError, TimeoutError) as e:
         _refuse(request, "move_session", detail, 409, str(e))
+    except accounts.Kept as e:  # says where the older copy is: to the user, not the audit
+        _audit(request, "move_session", pane_id, detail, outcome="error: stopped partway")
+        raise HTTPException(500, str(e)) from e
     except (OSError, subprocess.SubprocessError) as e:  # only the type: it may hold a path
         _audit(request, "move_session", pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise HTTPException(500, "the session could not be copied: nothing was kept") from e
@@ -3141,7 +3267,7 @@ def main() -> None:
     # empty value from a `.env` line) as truthy and force a reloader onto immutable
     # site-packages on a wheel install.
     reload = os.environ.get(
-        "TMUXRC_RELOAD", "1" if _FROM_CHECKOUT else "0"
+        "TMUXRC_RELOAD", "1" if FROM_CHECKOUT else "0"
     ).strip().lower() in ("1", "true", "yes", "on")
     # proxy_headers=False: uvicorn's default rewrites request.client from
     # X-Forwarded-For on loopback connections — and the tunnel relay forwards Cloud

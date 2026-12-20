@@ -7,8 +7,11 @@ unconfigured agent works. These settings make it work *better*, and two of them 
 work considerably cheaper.
 
 tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
-omp and Freehand (`freehand`), and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
-pinned model). Anything else is read as a shell.
+omp, Freehand (`freehand`), GitHub Copilot CLI (`copilot`), Grok Build (`grok`) and Qwen Code (`qwen`), and the **+** menu
+launches each of them. Devin, Amp, Droid (Factory), Kiro (`kiro-cli`) and Auggie are named and in the
+**+** menu too, but untested, since each needs a vendor account. A `TMUXRC_LAUNCHERS` list (variants
+such as a pinned model) replaces that default menu, so it must name every agent it should offer.
+Anything else is read as a shell.
 
 ## Why your agent's settings are tmux-rc's business at all
 
@@ -93,8 +96,8 @@ column of identical headings.
 
 "Looks deliberate" is judged on the name itself, not on who set it. tmux names a window
 after the command that launched it, so the rejected set names the shells and runtimes
-*and the agent CLIs it knows about* (`claude`, `codex`, `gemini`, `agy`, `antigravity`,
-`opencode`, `omp`, `freehand`, `aider`): they
+*and the agent CLIs it knows about* (every process name in `web/m/agents.js`, plus
+`aider`): they
 would otherwise be rows headed only by the command name, and a qualified coordinate tells
 them apart. It is a literal list, so a CLI that is not on it is taken at face value and
 its auto-name collides as before — one more reason to rename the window yourself. The
@@ -235,14 +238,26 @@ Pane recognition alone does not imply automatic conversation recovery.
 
 ## Antigravity (`agy`): accounts and gcloud ADC
 
-Unlike Claude Code (`CLAUDE_CONFIG_DIR`) and Codex (`CODEX_HOME`), Antigravity CLI does not
-offer a config-dir environment variable or profile flag to isolate logins per pane: its
-settings live at `~/.gemini/antigravity-cli/settings.json`, its Google OAuth login lives in
-a single OS keyring slot (Secret Service / D-Bus on Linux, Keychain on macOS), and panes
-share a local daemon under `~/.gemini/antigravity-cli/daemon/`. Because there is no way to
-pin two separate Google OAuth logins to two panes at once (overriding `HOME` still hits the
-same keyring and breaks `git`/`ssh` in the pane), Antigravity does not participate in
-tmux-rc's [account picker](design/agent-accounts.md).
+Antigravity CLI documents no config-dir variable, but tmux-rc runs several of its accounts
+side by side on two switches it does not document (see [agent accounts](design/agent-accounts.md#antigravity)).
+Your usual `agy` login stays as it is. To add another account, sign it in from any window:
+
+```sh
+SSH_TTY=1 agy --gemini_dir ~/.gemini-work login --no-browser
+```
+
+Open the link it prints, sign in to the other Google account, and paste the code back.
+`~/.gemini-work` then appears under Settings › Accounts, named by its email, with its own
+plan meters. With two or more signed in, the + menu asks which account each new
+Antigravity window runs on; with one, a new window runs on it. Where a new window's
+`AGY_ADC_AUTH` is `true` (or `1`), it runs on the gcloud project instead, with no question:
+that is the tmux session's own value, else the global one when the session neither sets nor
+removes it. A pane's menu can move its
+conversation to the other account. An update to `agy` can break this in
+two ways: a window on another account exits with agy's error (run plain `agy` in a shell
+window to use your usual login), or it opens on your usual login instead;
+`SSH_TTY=1 agy --gemini_dir ~/.gemini-work login --status` says which login that dir gets.
+No conversation is lost.
 
 You *can*, however, launch Antigravity with either your personal Google OAuth login or
 `gcloud` Application Default Credentials (`gcloud auth application-default login`, requires
@@ -263,6 +278,27 @@ accepted by the launcher preflight check as-is. Because `agy` still runs a share
 daemon under `~/.gemini/antigravity-cli/daemon/`, test both entries side by side if you plan
 to keep personal OAuth and ADC panes open simultaneously.
 
+That entry is also the way on when a personal-login pane runs out of quota. When the parser
+marks an `agy` pane quota-blocked, its card names what tmux-rc can tell without reading the
+screen (a pool the meters show spent, or the credits setting below) and offers to restart
+that pane on the ADC launcher in the same directory. It restarts the pane rather than opening
+a window beside it, because the blocked one can do nothing until its pool refills. The
+launcher is found by its `AGY_ADC_AUTH` assignment, so whatever you name it works; with no
+such entry the card gives only the reason. Both come from the plan meters of your personal
+login, so they need that login to be metered (below): with the keyring unreadable the card
+shows only the parser's "Quota blocked".
+
+### Google One AI credits are off until you turn them on
+
+A Google One AI plan's credits can carry `agy` past a spent 5-hour or weekly pool, but `agy`
+uses them only when `useG1Credits` is `true` in its `settings.json`, and it leaves that unset
+(off) until you set it. So an account with credits still blocks when a pool runs out, with
+nothing on screen saying why. tmux-rc reads that setting in each account's dir and says
+"credits off" on its Antigravity meters in the session list's strip and the dashboard's Plan
+usage card, and `make doctor` prints a warning (for the default `~/.gemini` only). Both are
+about the personal login only: an ADC session bills a Google Cloud project and has no credits
+to use.
+
 ## Plan usage for Antigravity (`agy`) and Gemini CLI
 
 The plan meters (Settings › Plan usage) cover Antigravity CLI and Gemini CLI logins as well
@@ -270,9 +306,11 @@ as Claude and Codex ones. Nothing needs setting up, but a few things decide what
 
 - **Each CLI's own sign-in, from the OS keyring.** `agy` keeps its Google login in one
   keyring slot for the whole machine, as does Gemini CLI (or in `~/.gemini/oauth_creds.json`
-  on older builds), so there is at most one account of each, named by its email. The daemon
-  reads the slot over the desktop's Secret Service; a locked keyring, or a machine with none
-  (a headless box without `gnome-keyring`), shows no meters.
+  on older builds), named by its email. The daemon reads the slot over the desktop's Secret
+  Service; a locked keyring, or a machine with none (a headless box without
+  `gnome-keyring`), shows no meter for it. Each further Antigravity account (above) keeps
+  its login in its own dir's token file instead, which is metered with or without a keyring,
+  as is the default dir's when `agy` signed in there to a file.
 - **The token is the CLI's, and only the CLI refreshes it.** An access token lasts about an
   hour and `agy` renews it while it runs. With no `agy` pane and an expired token the account
   drops out of the strip until `agy` runs again; with a pane, it reads "unavailable" until
