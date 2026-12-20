@@ -365,10 +365,15 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
         return None
     lines = visible[live[0].end():live[1]].split("\n")
     at = visible.count("\n", live[0].end(), row.start())
-    if any(_has_words(form, options[selected]) for number, line in enumerate(lines)
-           if number != at for form in (line, _STEPPER_RE.sub(r"\1", line))):
-        return None
     drawn = [_drawn_forms(line) for line in lines]
+    # Another line with the option's words could be its row, unless it is exactly another
+    # option. Spacing is not evidence: the model may collapse a label's double space.
+    chosen = " ".join(options[selected].split())
+    if any(_has_words(" ".join(form.split()), chosen)
+           for number, (line, (_, forms)) in enumerate(zip(lines, drawn, strict=True))
+           if number != at and not any(o in forms for o in options if o != options[selected])
+           for form in (line, _STEPPER_RE.sub(r"\1", line))):
+        return None
     names = [_names(forms, options) for _, forms in drawn]
     rows = [number for number, named in enumerate(names) if named]
     numbered = [number for number, (is_numbered, _) in enumerate(drawn) if is_numbered]
@@ -397,7 +402,8 @@ def _drawn_forms(line: str) -> tuple[bool, list[str]]:
     its row number and the gap after it, each read either way a stepper row is."""
     text = line[_label_at(line, len(line)):].rstrip(" \t│┃╎")
     end = next((i for i, c in enumerate(text) if not c.isdecimal()), len(text))
-    numbered = bool(end) and text[end:end + 1] in (".", ")") and text[end + 1:end + 2] in " \t"
+    numbered = (bool(end) and text[end:end + 1] in (".", ")")
+                and text[end + 1:end + 2] in (" ", "\t"))
     texts = (text, text[end + 1:].lstrip(" \t")) if numbered else (text,)
     return numbered, [form for t in texts for form in (t, _STEPPER_RE.sub(r"\1", t))]
 

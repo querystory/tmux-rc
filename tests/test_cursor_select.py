@@ -594,6 +594,12 @@ def test_a_tagged_pointer_row_is_the_models_selected_option():
     assert tagged_row(planet, "Go?", ["Plan", "Planet"], 0) == "Plan"
     cpp = "Go?\n❯ C++ With Unsafe Extensions\n  C++17\n  Cancel"
     assert tagged_row(cpp, "Go?", ["C++", "Cancel"], 0) is None
+    versions = "Go?\n❯ 1. C++ New\n     Fast\n  2. C++17"  # exactly another option
+    assert tagged_row(versions, "Go?", ["C++", "C++17"], 0) == "C++"
+    spaced = unnumbered.replace("Use Local—offline", "Use  Local")
+    assert tagged_row(spaced, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    cut = "Go?\n❯ 1. Plan New\n     Billed by the seat, see section\n     2.\n  2. Manual"
+    assert tagged_row(cut, "Go?", ["Plan", "Manual"], 0) == "Plan"  # "2." alone is no row
     assert tagged_row("Go?\n❯ Read/write access\n  Cancel", "Go?", ["Read", "Cancel"], 0) is None
     shared = "Go?\n❯ Plan New\n    Pick a plan\n  Manual\n    By hand\n  Manual Setup"
     assert tagged_row(shared, "Go?", ["Plan", "Manual", "Manual Setup"], 0) == "Plan"
