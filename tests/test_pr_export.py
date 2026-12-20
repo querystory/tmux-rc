@@ -103,7 +103,9 @@ def test_a_round_of_qs_review(text, is_):
     ((f"- [P3] for example\n~~~\n<sub>Codex review, round 2: P0 0</sub>\n{M}\n~~~\n"
       f"<sub>Codex review, round 12: P0 0, P1 1</sub>\n{M}"), True),
     ((f"- [P3] for example\n```\n<sub>Codex review, round 2: P1 1</sub>\n{M}\n```\n"
-      f"<sub>Codex review, round 12: P0 0, P1 0, P3 1</sub>\n{M}"), False)])
+      f"<sub>Codex review, round 12: P0 0, P1 0, P3 1</sub>\n{M}"), False),
+    ((f"- [P3] for example\n~~~~markdown\n~~~\n<sub>Codex review, round 2: P1 1</sub>\n{M}\n~~~~\n"
+      f"<sub>Codex review, round 13: P0 0, P1 0, P3 1</sub>\n{M}"), False)])
 def test_a_round_found_something_to_fix(text, fix):
     assert pr_export.to_fix(text) is fix
 

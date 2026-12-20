@@ -39,10 +39,11 @@ def _own(text: str) -> list[str]:
     example of one is in a fenced block."""
     own, fence = [], ""
     for line in (line.strip() for line in text.splitlines() if not line.lstrip().startswith(">")):
-        if fence and line.startswith(fence):
+        mark = line[:len(line) - len(line.lstrip(line[:1]))] if line[:1] in "`~" else ""
+        if fence and mark.startswith(fence) and mark == line:  # as long, or longer, and alone
             fence = ""
-        elif not fence and line.startswith(("```", "~~~")):
-            fence = line[:3]
+        elif not fence and len(mark) >= 3:  # a fence is three or more
+            fence = mark
         elif not fence:
             own.append(line)
     return own
