@@ -1336,6 +1336,9 @@ def test_a_turn_already_told_about_never_buzzes_again(tmp_path, monkeypatch):
     watcher.states = [{**waiting(held()), "turn": "t1"}]  # a new turn, the same words:
     service.evaluate()  # it settles afresh
     assert len(sender.payloads) == 1
+    settle(held(), "t1")  # the same ask under a new turn: news only after the cooldown
+    assert len(sender.payloads) == 1
+    clock[0] += push.ASK_COOLDOWN_SECONDS
     settle(held(), "t1")
     assert len(sender.payloads) == 2
     settle(held(ask="Show the files?"), "t1")  # re-read in-run, reworded: the same ask
@@ -1362,6 +1365,50 @@ def test_a_turn_already_told_about_never_buzzes_again(tmp_path, monkeypatch):
     watcher.states = idle[:1]
     service.evaluate()
     assert json.loads(service.store.path.read_text())["turns"] == {"%2:123": "i"}
+
+
+def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
+    """A turn moves with every line the agent writes, and on a pane with no transcript
+    with every capture, the user's own answer included. Neither is a new ask."""
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+
+    def settle(question, turn):
+        watcher.states = [{**waiting(question), "turn": turn}]
+        for _ in range(2):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+
+    for turn in ("t0", "t1", "t2"):  # the agent keeps writing under the same ask
+        settle(held(), turn)
+    assert len(sender.payloads) == 1
+    settle(held("rm"), "t3")  # a different ask is news at once
+    assert len(sender.payloads) == 2
+    settle(held(), "t3b")  # and the first one back is still within its cooldown
+    assert len(sender.payloads) == 2
+    watcher.invalidate_input_actions("%1")  # answered from the app: its echo is no news
+    settle(held("cat"), "t4")
+    assert len(sender.payloads) == 2
+    clock[0] += push.ANSWERED_QUIET_SECONDS
+    clock[0] += push.ANSWERED_QUIET_SECONDS
+    # Answered from the app after the scan sampled the pane, just before its push went out.
+    watcher.is_snoozed = lambda pane, _now: watcher.invalidate_input_actions(pane)
+    settle(held("cat"), "t5")
+    assert len(sender.payloads) == 2
+    del watcher.is_snoozed
+    service.evaluate()  # the next scan sees that answer and starts its quiet window
+    clock[0] += push.ANSWERED_QUIET_SECONDS
+    settle(held("cat"), "t5")  # still asking once the answer has had its time: news
+    assert len(sender.payloads) == 3
+    # A plain wait whose turn a "Ready" covered stays told after both quiet windows end.
+    clock[0] += push.RATE_WINDOW_SECONDS  # past the rate cap
+    settle(None, "t6")
+    assert len(sender.payloads) == 4
+    service._ready[("%1", "123")] = clock[0]  # a page landed: its "Ready" went out
+    settle(None, "t7")
+    clock[0] += push.ASK_COOLDOWN_SECONDS + push.READY_QUIET_SECONDS
+    settle(None, "t7")
+    assert len(sender.payloads) == 4
 
 
 def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch):
