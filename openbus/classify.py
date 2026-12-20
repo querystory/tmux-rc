@@ -349,13 +349,15 @@ _STEPPER_RE = re.compile(r"‹ (.*?) ›")
 def tagged_row(visible: str, prompt: str, options: list, selected: object) -> str | None:
     """The model's `selected` option, where the live picker's highlighted row is that option
     with a tag drawn after it ("New", "Recommended"), which highlighted_row reads as more
-    words of a longer label: the model's reading, taken where that option alone opens it."""
+    words of a longer label: the model's reading, taken where that option alone opens it,
+    read either way a stepper row is (so "Wait ‹ 30s ›  timeout" opens "Wait 30s" too)."""
     live = _live_prompt(visible, prompt)
     row = live and _drawn_row(visible, live)
     if row is None or type(selected) is not int or not 0 <= selected < len(options):
         return None
-    opening = [option for option in options
-               if isinstance(option, str) and row["label"].startswith(f"{option} ")]
+    forms = (row["label"], _STEPPER_RE.sub(r"\1", row["label"]))
+    opening = [option for option in options if isinstance(option, str)
+               and any(form.startswith(f"{option} ") for form in forms)]
     return options[selected] if opening == [options[selected]] else None
 
 

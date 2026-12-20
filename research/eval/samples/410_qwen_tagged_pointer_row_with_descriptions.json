@@ -1,5 +1,5 @@
 {
-  "description": "Synthetic: a first-run setup menu in the shape of Qwen Code's provider picker: a boxed list with a › pointer on the first row, a tag ('New') drawn after that row's label, and a two-line description under every row. Guards that the model reads it as a cursor list (Up/Down/Enter) of the five rows, not their descriptions, with the highlight on row 0. The model may keep or drop the tag in that row's option: classify() grounds either (the tag dropped, on the model's index, only where the row opens with that option) and binds the picker digest a phone tap walks by (tests/test_cursor_select.py). Fictional screen (tmux-rc, 2026-12-19).",
+  "description": "Synthetic: a first-run setup menu in the shape of Qwen Code's provider picker: a boxed list with a › pointer on the first row, a tag ('New') drawn after that row's label, and a two-line description under every row. Guards that the model reads it as a cursor list (Up/Down/Enter) of the five rows, not their descriptions, with the highlight on row 0. The model may keep or drop the tag in that row's option: classify() grounds either (the tag dropped, on the model's index, only where the row opens with that option) and binds the picker digest a phone tap walks by, which the sample pins (tests/test_cursor_select.py). The option wording is left unpinned: the model keeps the tag on some runs and drops it on others, and both are tappable. Fictional screen (tmux-rc, 2026-12-19).",
   "current_command": "node",
   "processes": [
     "node /usr/local/bin/qwen"
@@ -19,7 +19,8 @@
         "prev": "Up",
         "select": "Enter",
         "search": false
-      }
+      },
+      "picker": true
     },
     "headline": "Asking which forecast service to connect"
   }

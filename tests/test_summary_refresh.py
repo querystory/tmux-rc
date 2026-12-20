@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 import openbus.server as S
 import openbus.watcher as W
+from openbus.tmux import Pane
 from openbus.watcher import SUMMARY_REFRESH_SECONDS, Watcher, _append_events
 
 
@@ -138,3 +139,15 @@ def test_refresh_does_not_reseed_events(monkeypatch):
     assert [e["text"] for e in w.events_log["%1"]] == ["boot event", "live"]
     assert w._events_seq["%1"] == 2
     assert {"summary": "b", "name": "boot-name"}.items() <= w._boot["%1"].items()
+
+
+def test_a_summary_read_after_another_program_took_the_pane_is_kept(monkeypatch):
+    """A refresh that lands on the tick a new program shows is that program's story."""
+    w, _ = _watcher(monkeypatch, [{"summary": "new story", "name": None, "events": []}])
+    p = Pane("work", "0", "qwen", "0", "%1", "node", "t", "/x")
+    w._boot["%1"] = {"summary": "old story", "name": None, "tool": "shell", "ts": 0, "seq": 0}
+    w._events_seq["%1"] = 1
+    w._maybe_bootstrap([p])
+    assert w._finish({"pane_id": "%1", "tool": "qwen"}, p)["session_summary"] == "new story"
+    w._boot["%1"]["tool"] = "shell"  # and once used, a later switch drops it again
+    assert w._finish({"pane_id": "%1", "tool": "qwen"}, p)["session_summary"] is None
