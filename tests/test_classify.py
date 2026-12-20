@@ -439,6 +439,16 @@ def test_payload_supplies_repository_for_semantic_pr_classification():
             "example-org/widgets]") in seen["text"].splitlines()[0]
 
 
+@pytest.mark.parametrize(("title", "hint"), [
+    ("π ⠋ x", "running"), ("π > x", "idle"), ("π ! x", "waiting"), ("π - seeds", None),
+])
+def test_omp_title_glyph_is_named_for_the_model(title, hint):
+    seen = []
+    classify(_pane("omp", title), "…", lambda _s, text: seen.append(text) or {"tool": "omp"})
+    named = f"omp live run state is '{hint}'" if hint else "omp live run state"
+    assert (named in seen[0].splitlines()[0]) is bool(hint)
+
+
 def test_working_prs_are_validated_bounded_and_deduped():
     raw = [
         *[{"repo": repo, "number": 1} for repo in ("../bad", "./repo", "org/.", "org/..")],
