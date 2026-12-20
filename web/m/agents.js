@@ -56,9 +56,39 @@ export const AGENTS = {
     "commands": ["agy", "antigravity"], "resume": "/resume", "wheel": true, "multiVendor": true,
     "prompted": true, "prompt": ["--prompt-interactive"], "models": ["models"]
   },
+  "copilot": {
+    "label": "Copilot", "desc": "GitHub Copilot CLI", "icon": "/copilot.svg",
+    "commands": ["copilot"], "wheel": true, "multiVendor": true,
+    "install": {"npm": "@github/copilot"}, "login": true
+  },
   "grok": {
     "label": "Grok", "desc": "xAI Grok Build CLI", "icon": "/grok.svg",
     "commands": ["grok", "gork"],
     "install": {"script": "https://x.ai/cli/unified/install.sh"}, "login": true
+  },
+  "qwen": {
+    "label": "Qwen Code", "desc": "Alibaba Qwen Code CLI", "icon": "/qwen.svg",
+    "commands": ["qwen"], "wheel": true, "multiVendor": true,
+    "install": {"npm": "@qwen-code/qwen-code"}, "login": true
+  },
+  "devin": {
+    "label": "Devin", "desc": "Devin CLI", "icon": "/devin.svg", "commands": ["devin"],
+    "install": {"script": "https://cli.devin.ai/install.sh"}, "login": true
+  },
+  "amp": {
+    "label": "Amp", "desc": "Amp CLI", "icon": "/amp.svg", "commands": ["amp"],
+    "install": {"script": "https://ampcode.com/install.sh"}, "login": true
+  },
+  "droid": {
+    "label": "Droid", "desc": "Factory Droid CLI", "icon": "/droid.svg", "commands": ["droid"],
+    "install": {"script": "https://app.factory.ai/cli"}
+  },
+  "kiro": {
+    "label": "Kiro", "desc": "Kiro CLI", "icon": "/kiro.svg", "commands": ["kiro-cli"],
+    "install": {"script": "https://cli.kiro.dev/install"}, "login": true
+  },
+  "auggie": {
+    "label": "Auggie", "desc": "Augment Code CLI", "icon": "/auggie.svg", "commands": ["auggie"],
+    "install": {"npm": "@augmentcode/auggie"}, "login": true
   }
 };

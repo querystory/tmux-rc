@@ -127,7 +127,7 @@ def check() -> int:
     # Advice, not a missing setup step, so it fails nothing (docs/agent-setup.md, agy).
     if google_quota.credits_off():
         print("WARN     agy leaves Google One AI credits unused on its personal login: set "
-              f'"useG1Credits": true in {google_quota.AGY_DIR / "settings.json"}')
+              f'"useG1Credits": true in {google_quota.settings()}')
     if problems:
         print("Fix with `make install-agent-hooks`, or the make target named beside a unit.")
         return 1
