@@ -77,6 +77,10 @@ def test_the_models_selected_row_binds_the_picker():
     for selected in (None, 2, -1, "0"):
         assert "picker" not in _cursor(SCREEN, asked, ["No", "Yes"], selected)
     assert "picker" not in _cursor(SCREEN, asked, ["No", "Maybe"], 1)
+    # A ❯ row may carry a value or a tick after its label: it still holds the label.
+    toggles = "Garden settings\n ❯ Water at dawn      true\n   Frost alerts ✔"
+    assert _cursor(toggles, "Garden settings", ["Water at dawn", "Frost alerts"], 0)["picker"]
+    assert "picker" not in _cursor(toggles, "Garden settings", ["Water at dawn", "Frost alerts"], 1)
 
 
 def test_a_picker_digest_changes_with_anything_drawn_from_its_prompt_down():
@@ -150,6 +154,7 @@ def test_a_prompt_sentence_may_open_a_wrapped_paragraph():
     rows = ["No, exit", "Yes, I trust this folder"]
     assert picker_digest(TRUST, sentence) == picker_digest(TRUST, "Accessing workspace:")
     assert _cursor(TRUST, sentence, rows, 0)["picker"] == _seen(TRUST, sentence)
+    assert "picker" not in _cursor(TRUST, sentence, rows, 1)  # the ❯ row is "No, exit"
     # Only a whole sentence may run on: a phrase cut mid-sentence is not the prompt.
     assert picker_digest(TRUST, "Quick safety check: Is this a project") is None
     assert picker_digest(TRUST, "Quick safety check:") is None  # a colon introduces more

@@ -1600,13 +1600,13 @@ def classify(  # noqa: PLR0913
         # model's highlighted row is trusted wherever its label is on that screen.
         question.pop("picker", None)
         selected = question.get("selected")
-        # Where a ❯ row below the prompt marks the highlight, it must be the model's row
+        # Where a ❯ row below the prompt marks the highlight, it must hold the model's label
         # (Claude's trust dialog highlights No while the model reads Yes); else none binds.
         below = (found := asked and _occurrences(asked, visible, row=True)) and found[-1].end()
         pointer = next((r for r in visible[below or 0:].split("\n") if "❯" in r), None)
         if (asked and isinstance(rows, list) and type(selected) is int
                 and 0 <= selected < len(rows) and _quoted(rows[selected], visible)
-                and (pointer is None or pointer.rstrip(" │").endswith(rows[selected]))
+                and (pointer is None or rows[selected] in pointer)
                 and (digest := picker_digest(text, asked))):
             question["picker"] = digest
     if isinstance(question, dict):
