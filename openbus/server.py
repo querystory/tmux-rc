@@ -89,6 +89,7 @@ from . import (  # noqa: E402
     accounts,
     agent_history,
     agent_move,
+    antigravity,
     export,
     expunge,
     fit,
@@ -512,9 +513,11 @@ def _launcher(e: dict) -> dict:
         raise ValueError("launcher needs label and command")
     icon = str(e.get("icon", ""))
     # Which agent's accounts it can launch on: explicit, else read from a built-in icon.
-    provider = str(e.get("provider") or (icon if icon in accounts.ENV else ""))
-    if provider and provider not in accounts.ENV:
-        raise ValueError(f"launcher provider must be one of {', '.join(accounts.ENV)}")
+    provider = str(e.get("provider") or (icon if icon in accounts.PROVIDERS else ""))
+    if provider and provider not in accounts.PROVIDERS:
+        raise ValueError(f"launcher provider must be one of {', '.join(accounts.PROVIDERS)}")
+    if provider == "antigravity" and not antigravity.pinnable(str(e["command"])):
+        provider = ""  # its account is fixed: no picker, and any account asked for is refused
     out = {"label": str(e["label"]), "command": str(e["command"]), "icon": icon,
            "provider": provider}
     # Models to offer in a side-by-side run, in place of the ones the agent itself lists.
@@ -599,7 +602,7 @@ async def lifespan(app: FastAPI):
                                  settled=lambda item: _republish(item))  # defined below
     app.state.push.start()
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
-                                google=google_quota.GoogleQuota())
+                                google=google_quota.GoogleQuota(hidden=accounts.hidden))
     app.state.worktrees = Worktrees()
     app.state.pr_lines = PrLines()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
@@ -1600,7 +1603,7 @@ def new_window(body: NewWindowBody, request: Request):
     if why:
         _audit(request, "new_window", "-", detail, outcome="rejected: command not found")
         raise HTTPException(400, why)
-    command = _on_account(entry, body.account)
+    command = _on_account(entry, body.account, body.session)
     if command is None:
         _audit(request, "new_window", "-", detail, outcome="rejected: unknown account")
         raise HTTPException(404, "unknown account")
@@ -1630,13 +1633,32 @@ def new_window(body: NewWindowBody, request: Request):
     return _opened(pane_id)
 
 
-def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
+ADC_ACCOUNT = ("This tmux session runs Antigravity on gcloud (AGY_ADC_AUTH), which bills the "
+               "project, not an account.")
+
+
+def _agy_adc(session: str | None) -> bool:
+    """Whether agy in a new window of `session` runs on gcloud ADC (tmux's environment)."""
+    return google_quota.adc("antigravity", {**tmux.show_env(),
+                                            **(tmux.show_env(session) if session else {})})
+
+
+def _on_account(entry: dict, account: str | None, session: str | None = None
+                ) -> str | list[str] | None:
     """The launcher's command, pinned to `account` (a listed profile's dir) if one is
-    asked for; None when that is no account of the launcher's provider."""
+    asked for; None when that is no account of the launcher's provider. agy, with no session
+    default to fall back on, goes on its one signed-in account when it has one and that is
+    not ~/.gemini; but in a tmux session on gcloud ADC, which bills the project, on none."""
+    provider = entry.get("provider")
+    adc = provider == "antigravity" and _agy_adc(session)
+    if adc and account:
+        raise HTTPException(409, ADC_ACCOUNT)
+    if account is None and provider == "antigravity" and not adc:
+        lone = [p for p in accounts.profiles() if p["provider"] == provider and p["signed_in"]]
+        account = lone[0]["dir"] if len(lone) == 1 and not lone[0]["default"] else None
     if account is None:
         return entry["command"]
-    provider = entry.get("provider")
-    profile = accounts.find(account, provider) if provider in accounts.ENV else None
+    profile = accounts.find(account, provider) if provider in accounts.PROVIDERS else None
     return profile and accounts.command(profile["provider"], profile["dir"], entry["command"])
 
 
@@ -1946,6 +1968,9 @@ def account_login(body: SignInBody, request: Request):
     variable on this very dir, its program the provider's own binary, and it runs as argv
     with that variable set here, never through a shell."""
     profile = _session_account(body, request, "account_login")
+    if (provider := profile["provider"]) not in ENV:  # a flag (antigravity.py), not a variable
+        _refuse(request, "account_login", body.dir[:120], 422, "Sign in from a window: "
+                + shlex.join(accounts.command(provider, profile["dir"], accounts.LOGIN[provider])))
     default, var = accounts.LOGIN[profile["provider"]], ENV[profile["provider"]]
     try:
         words = (shlex.split(body.command) if body.command is not None
@@ -2099,6 +2124,9 @@ def account_default(body: AccountSessionBody, request: Request):
     clear the provider's (marked removed: nothing sets it, so the standard dir applies)."""
     if body.dir or not body.provider:
         profile = _session_account(body, request, "account_default")
+        if profile["provider"] not in ENV:  # a flag (antigravity.py): no tmux variable sets it
+            _refuse(request, "account_default", body.dir[:120], 422,
+                    "Antigravity's account is picked for each window, not for a session")
     elif not any(p.session == body.session for p in tmux.list_panes()):
         _refuse(request, "account_default", body.session[:80], 404, "session not found")
     else:
@@ -2393,6 +2421,8 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         _audit(request, "expunge", pane_id, detail, outcome="rejected: no tmux server id")
         raise HTTPException(409, "tmux can't name its server, so tmux-rc's own card for the "
                                  "pane couldn't be found: nothing was killed") from e
+    if s.harness == "antigravity":  # found for Move; its shared files aren't Expunge's yet
+        _refuse(request, "expunge", detail, 409, "Expunge does not cover Antigravity yet")
     # The kill's guard is the pane's process, usually a shell; the agent it ran is checked
     # here too, so one that was replaced since the preview never takes its successor down.
     if not expunge.alive(s):
@@ -2476,6 +2506,8 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, 409, "the session is already on that account")
     if body.replace and body.resume_existing:
         _refuse(request, "move_session", detail, 400, "replace or resume, not both")
+    if to == "antigravity" and _agy_adc(pane.session):  # it would start on gcloud, not there
+        _refuse(request, "move_session", detail, 409, ADC_ACCOUNT)
     # Before copying anything, and on the PATH the window inherits: its session's own, if
     # it sets one, else the tmux server's.
     env = tmux.show_env(pane.session)
@@ -2505,6 +2537,9 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                 resumable=accounts.resumable(accounts.files(s, target)))
     except (LookupError, ValueError, TimeoutError) as e:
         _refuse(request, "move_session", detail, 409, str(e))
+    except accounts.Kept as e:  # says where the older copy is: to the user, not the audit
+        _audit(request, "move_session", pane_id, detail, outcome="error: stopped partway")
+        raise HTTPException(500, str(e)) from e
     except (OSError, subprocess.SubprocessError) as e:  # only the type: it may hold a path
         _audit(request, "move_session", pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise HTTPException(500, "the session could not be copied: nothing was kept") from e
