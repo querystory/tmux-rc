@@ -1,6 +1,7 @@
 """What GitHub says of the pull requests the page tracks, looked up in an export kept outside
 this daemon, so it costs no API quota: two CSV files a job writes, github_prs.csv (a row for each
-pull request) and activity.csv (a row for each review, comment and request).
+pull request) and activity.csv (a row for each review, comment and request). github_prs.csv ends
+its last row with a newline (csv's own): one that doesn't is read as half written.
 
 TMUXRC_PR_EXPORT says where they are: a folder, or gs://bucket/prefix. It is read while someone
 looks at the page, and for the titles the watcher puts on panes, and only once it has changed."""
@@ -261,8 +262,12 @@ def moved(comment: str) -> list[str]:
 
 
 def _prs(rows) -> Iterator[dict]:
-    """The PR file's rows; ValueError where its header or a row lacks a column read here (a file
-    cut while it is rewritten), so the last that was read stands."""
+    """The PR file's rows; ValueError where it doesn't end its last row with a newline, or its
+    header or a row lacks a column read here (a file cut while it is rewritten), so the last
+    that was read stands."""
+    with Path(rows.name).open("rb") as end:
+        if end.seek(0, os.SEEK_END) and (end.seek(-1, os.SEEK_END), end.read(1))[1] != b"\n":
+            raise ValueError(f"{FILES[0]} ends mid-row: written as it was read?")
     if not set((read := csv.DictReader(rows)).fieldnames or ()) >= COLUMNS:
         raise ValueError(f"{FILES[0]} lacks columns: written as it was read?")
     for row in read:
