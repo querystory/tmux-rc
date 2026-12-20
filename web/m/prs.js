@@ -59,7 +59,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
   // Merge pins the commit the page judged, so a push since fails the merge instead of landing unread.
   // The export dates a review but names no commit, so the agent confirms the review was of it.
-  const merge = (p) => p.head ? `merge ${p.url} with --match-head-commit ${p.head}, once you have checked its approving review or clean review round is of that commit; if not, or its head has moved, stop and tell me` : `merge ${p.url} only once you have checked its head is the commit that was reviewed`;
+  const merge = (p) => p.head ? `merge ${p.url} with --match-head-commit ${p.head}, once you have checked the review that made it ready (an approval, a clean review round or a Copilot review) is of that commit; if not, or its head has moved, stop and tell me` : `merge ${p.url} only once you have checked its head is the commit that was reviewed`;
   const move = (p) => p.state === "ready" ? ["Merge", merge(p)] : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`];
   const button = (p) => move(p) ? `<button type="button" class="${p.state === "ready" ? "primary" : ""}" data-act="send">${move(p)[0]}</button>` : "";
   const ask = (p, to, here) => send(to, move(p)[1], p.repo, here); // `here`: that one, with no other to choose

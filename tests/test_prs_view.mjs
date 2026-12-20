@@ -62,7 +62,8 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     assert.ok(await bar.isHidden());
     for (let i = 0; sent.length < 3 && i < 100; i++) await page.waitForTimeout(100); // sent one after another
     assert.deepEqual(sent.map(([url]) => decodeURIComponent(url).match(/%\d+/)[0]).sort(), ["%48", "%48", "%9"]); // one merge each, to its own session
-    assert.ok(sent.every(([, body]) => /once you have checked/.test(body)), sent); // the same guarded draft as one Merge
+    const prs = (await page.evaluate(() => fetch("/api/prs").then((r) => r.json()))).prs.filter((p) => [412, 413, 414].includes(p.number));
+    assert.deepEqual(prs.map((p) => sent.filter(([, body]) => body.includes(`${p.url} with --match-head-commit ${p.head}, once`)).length), [1, 1, 1], JSON.stringify(sent)); // each its own PR and pinned head
   } finally { await demo.close(); }
 });
 
@@ -174,7 +175,7 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
     assert.deepEqual(await page.locator("#pr-links .pr-from").allTextContents(), ["", "Merge"]); // a ready one in the pane's list has it; #414 has only its lines
     await page.locator("#pr-links").getByRole("button", { name: "Merge" }).click();
-    assert.match(await page.textContent("#send-what"), /^Send "merge https:.*\/413 with --match-head-commit 0{37}19d, once you have checked its approving review or clean review round is of that commit; if not, or its head has moved, stop and tell me" to refunds\?$/); // the pane you are in
+    assert.match(await page.textContent("#send-what"), /^Send "merge https:.*\/413 with --match-head-commit 0{37}19d, once you have checked the review that made it ready \(an approval, a clean review round or a Copilot review\) is of that commit; if not, or its head has moved, stop and tell me" to refunds\?$/); // the pane you are in
     assert.ok(!await page.isVisible("#send-to-picker")); // whoever its repository's merges go to from the list
     await page.click("#send-cancel");
     assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // and that opened nothing
