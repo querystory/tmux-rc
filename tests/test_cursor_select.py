@@ -584,6 +584,8 @@ def test_a_tagged_pointer_row_is_the_models_selected_option():
     assert tagged_row(colon, "Go?", ["Use Local", "Local Endpoint"], 0) is None
     mixed = "Go?\n❯ 1. Use Local Endpoint\n  2. Local Endpoint\n  ○ Use Local"
     assert tagged_row(mixed, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    dashed = "Go?\n❯ 1. Use Local Endpoint\n  2. Use Local—offline\n  3. Local Endpoint"
+    assert tagged_row(dashed, "Go?", ["Use Local", "Local Endpoint"], 0) is None
     assert tagged_row("Go?\n❯ Read/write access\n  Cancel", "Go?", ["Read", "Cancel"], 0) is None
     shared = "Go?\n❯ Plan New\n    Pick a plan\n  Manual\n    By hand\n  Manual Setup"
     assert tagged_row(shared, "Go?", ["Plan", "Manual", "Manual Setup"], 0) == "Plan"

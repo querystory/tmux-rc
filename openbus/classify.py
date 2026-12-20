@@ -352,7 +352,8 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     words of a longer label: the model's reading, taken only where highlighted_row found no
     option at all (never two it could not tell apart) and the rows name each option once,
     in the model's order, the highlighted one the selected option. The rows are the lines
-    that name an option; where the highlighted row is numbered, those are all numbered.
+    that name an option; where the highlighted row is numbered, those are the numbered
+    lines, each of them.
     Any other line (a description) names none, and one that does leaves the row unread."""
     live = _live_prompt(visible, prompt)
     row = live and _drawn_row(visible, live)
@@ -364,11 +365,11 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
         return None
     read = [_row_names(line, options) for line in visible[live[0].end():live[1]].split("\n")]
     at = visible.count("\n", live[0].end(), row.start())
-    rows = [(number, names, numbered) for number, (numbered, names) in enumerate(read) if names]
-    if ([names for _, names, _ in rows] != [[i] for i in range(len(options))]
-            or (read[at][0] and not all(numbered for *_, numbered in rows))):
+    rows = [number for number, (_, names) in enumerate(read) if names]
+    if ([read[n][1] for n in rows] != [[i] for i in range(len(options))]
+            or (read[at][0] and rows != [n for n, (numbered, _) in enumerate(read) if numbered])):
         return None
-    return options[selected] if rows[selected][0] == at else None
+    return options[selected] if rows[selected] == at else None
 
 
 def _row_names(line: str, options: list[str]) -> tuple[bool, list[int]]:
