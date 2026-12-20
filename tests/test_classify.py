@@ -1291,6 +1291,23 @@ def test_a_reread_repeating_the_superseded_ask_is_not_a_question():
     assert "question" not in result and result["parse_ok"] is False
 
 
+def test_a_reread_sent_for_another_reason_still_drops_a_superseded_ask():
+    """A rewind menu that is not on screen sends the re-read; it quotes the old ask the
+    agent has since written past, which is no question either."""
+    ask, newest = "Paint it blue?", "Nothing new: the kiln is still firing."
+    reads = [{"tool": "claude", "activity": "waiting", "rewind": {"options": ["Undo"]}},
+             {"tool": "claude", "activity": "waiting", "question": {"prompt": ask}}]
+    result = classify(_pane("claude"), _kiln_screen(ask, newest),
+                      lambda *_: dict(reads.pop(0)), reply=newest)
+    assert "question" not in result and result["parse_ok"] is False
+
+
+def test_an_ask_matched_inside_a_longer_word_is_still_superseded():
+    ask, newest = "Ship it?", "The ship itinerary is finalized."
+    calls, result = _rereads(_kiln_screen(ask, newest), ask, newest)
+    assert len(calls) == 2 and "question" not in result
+
+
 @pytest.mark.parametrize("shown, said", [
     ("Paint it blue? Say if you'd rather have green.",  # notices under the asking message
      "**Paint it blue?** Say if you'd rather have green."),
