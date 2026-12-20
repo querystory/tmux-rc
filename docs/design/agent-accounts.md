@@ -354,7 +354,7 @@ What it costs, and why it is still worth it:
   configured, in its session's environment (a run's wrapper script hides where the flag
   would go).
 - **Signing in is done in a window**, not in the Add account sheet: run
-  `SSH_TTY=1 agy --gemini_dir ~/.gemini-<name> login --no-browser`, open the link it prints
+  `SSH_TTY=1 agy --gemini_dir="$HOME/.gemini-<name>" login --no-browser`, open the link it prints
   and paste the code back. The dir then shows up by itself, named by its login's email,
   which is read from the same token file its meter reads.
 

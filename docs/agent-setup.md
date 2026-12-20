@@ -251,7 +251,7 @@ side by side on two switches it does not document (see [agent accounts](design/a
 Your usual `agy` login stays as it is. To add another account, sign it in from any window:
 
 ```sh
-SSH_TTY=1 agy --gemini_dir ~/.gemini-work login --no-browser
+SSH_TTY=1 agy --gemini_dir="$HOME/.gemini-work" login --no-browser
 ```
 
 Open the link it prints, sign in to the other Google account, and paste the code back.
@@ -261,7 +261,7 @@ Antigravity window runs on; with one, a new window runs on it. A pane's menu can
 conversation to the other account. An update to `agy` can break this in
 two ways: a window on another account exits with agy's error (run plain `agy` in a shell
 window to use your usual login), or it opens on your usual login instead;
-`SSH_TTY=1 agy --gemini_dir ~/.gemini-work login --status` says which login that dir gets.
+`SSH_TTY=1 agy --gemini_dir="$HOME/.gemini-work" login --status` says which login that dir gets.
 No conversation is lost.
 
 You *can*, however, launch Antigravity with either your personal Google OAuth login or
