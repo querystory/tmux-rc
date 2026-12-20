@@ -94,7 +94,15 @@ Weekly beside Claude's, since it is the same question. Past windows are the earl
 muted; the current one is bold and runs dashed on to its reset at the fitted pace. A red
 triangle marks each time a window hit the limit, and a hollow one where the current window
 will at this pace. Each chart's heading keeps the numbers the strip shows: the chip, the
-current %, any "full at", and the reset's countdown and clock time.
+current %, any "full at", and the reset's countdown and clock time. Every account's chip
+here, and its row in the account menu and the touch reading, leads with its provider's
+logo ("All accounts" has none): one chart mixes Claude and Codex, and an account named by
+its email can be signed in to both, so the name alone left two identical chips. A profile's
+logo names the provider in its alt, and its chip's label does too, so a screen reader
+tells them apart as well; a Google login's chip already says its tool in words. The colour
+dot stays after the logo, since it is the series' colour on the chart; an account without a
+profile (a Google login) takes its colour from its place in the list, the same in the menu
+as on the chart whatever is picked.
 
 **One range control, not arrows per chart.** The first version stepped each meter back
 one window at a time with arrows in its corner. A week's trend at a time cannot show a
@@ -343,11 +351,13 @@ from the model id ("gemini-2.5-flash-lite" is "Flash Lite") and every Pro versio
 one meter. A model with no reset time (Antigravity's autocomplete) has no plan limit and is
 left out.
 
-**Accounts and tokens.** Neither CLI has a config-dir override for its login: `agy` keeps
-one Google OAuth token in the OS keyring (go-keyring: service `gemini`, user `antigravity`),
-Gemini CLI one in its keytar slot (`gemini-cli-oauth` / `main-account`), or in
-`~/.gemini/oauth_creds.json` on older builds or with file storage forced. So there is one
-account per CLI per machine, keyed by the login's email (from agy's item, or Gemini CLI's
+**Accounts and tokens.** Neither CLI documents a config-dir override for its login: `agy`
+keeps one Google OAuth token in the OS keyring (go-keyring: service `gemini`, user
+`antigravity`), Gemini CLI one in its keytar slot (`gemini-cli-oauth` / `main-account`), or
+in `~/.gemini/oauth_creds.json` on older builds or with file storage forced. So there is one
+usual account per CLI per machine; `agy`'s further accounts, each a dir it is pointed at by
+undocumented switches ([agent accounts](agent-accounts.md#antigravity)), each keep a token
+file there, read the same way. Each is keyed by the login's email (from agy's item, or Gemini CLI's
 `google_accounts.json`), so a different login is a different series. The keyring is read over
 the Secret Service's D-Bus API (`jeepney`, pure Python) in a plain session on the user's own
 bus; a locked item is left alone, since unlocking would prompt on the desktop. The token is
@@ -356,9 +366,9 @@ renews its token while it runs, so with no `agy` pane an expired token takes the
 the strip rather than leaving an "unavailable" meter nobody can act on; with a pane it reads
 "unavailable" until `agy` renews it.
 
-These accounts have no profile (accounts.py manages config dirs, and these logins have
-none), so the server names each by its email, and the UI shows it only when a provider has
-several, as it does profiles. A pane on gcloud ADC (`AGY_ADC_AUTH=true`) is not on the
+Gemini CLI's logins have no profile (accounts.py manages config dirs, and these logins
+have none), so the server names each by its email, and the UI shows it only when a provider
+has several, as it does profiles; Antigravity's are profiles, one per dir. A pane on gcloud ADC (`AGY_ADC_AUTH=true`) is not on the
 personal login and is not metered: it bills a Google Cloud project, and Cloud Code's quota
 API refuses ADC without a quota project that has the private API enabled. The quota is read
 at most every CLAUDE_TTL per login, and agy itself polls about once a minute.

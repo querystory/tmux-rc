@@ -21,8 +21,9 @@ def _host(monkeypatch):
     monkeypatch.delenv("INVOCATION_ID", raising=False)
     monkeypatch.setattr(T, "server_path", lambda: PATH)
     monkeypatch.setattr(T, "server_env", dict)
-    present = {"claude", "omp", "freehand", "gemini", "agy", "grok",
-               "npm", "node", "uv", "curl", "bash"}
+    present = {"npm", "node", "uv", "curl", "bash", *(
+        c for name, a in agents.AGENTS.items() if name not in {"codex", "opencode"}
+        for c in a["commands"])}
     monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if c in present else None)
     calls = []
     monkeypatch.setattr(T, "_run", lambda argv, **_: (calls.append(argv), "%5")[1])
