@@ -206,14 +206,14 @@ const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc"
   ["website-compare", WIDE, "light", "#view=compare", showcase],
   ["website-compare-read", WIDE, "light", "#view=compare", (page) => showcase(page, true)],
   ["website-compare-phone", PHONE, "light", "#view=compare", (page) => showcase(page, true)]];
-// The showcase run itself with a loaded thumbnail on each of its three cards, and `read`, its
-// quick read. A base tree from before it has no such shot.
+// The showcase run itself with a page on each of its three cards, every thumbnail there is loaded
+// (CI's demo shoots none), and `read`, its quick read. A base tree from before it has no such shot.
 async function showcase(page, read = false) {
   const run = () => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype";
   if (IS_BASE && !await page.waitForFunction(run, null, { timeout: 5000 }).catch(() => false)) return SKIP;
   await loud(page.waitForFunction(() => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype"
-    && [...document.querySelectorAll(".sbs-entry")].filter((e) => [...e.querySelectorAll(".sbs-pages img")]
-      .some((i) => !i.hidden && i.complete && i.naturalWidth)).length === 3), "the showcase run, a thumbnail on each card");
+    && [...document.querySelectorAll(".sbs-entry")].filter((e) => e.querySelector(".sbs-pages a")).length === 3
+    && [...document.querySelectorAll(".sbs-pages img:not([hidden])")].every((i) => i.complete && i.naturalWidth)), "the showcase run, a page on each card");
   if (read && await readRun(page) === SKIP) return SKIP;
   // Its three groups, as the phone or the wide table names them, and both splits, in the
   // layout on screen (the other is hidden).
