@@ -33,6 +33,10 @@ QS_REVIEW = "<!-- qs-review -->"  # on a line of each qs-review round, its app's
 COPILOT = "copilot-pull-request-reviewer"
 LEVELS = ("P0", "P1", "P2")  # what a round counts that keeps a PR from Ready
 BOTS = {COPILOT, "qs-review", "github-actions", "github-advanced-security"}
+COLUMNS = {"pr_url", "pr_number", "pr_title", "pr_state", "pr_author", "pr_is_draft",
+           "pr_head_branch", "pr_base_branch", "pr_created_at", "pr_additions", "pr_deletions",
+           "pr_review_thread_count", "pr_resolved_thread_count", "pr_requested_reviewers",
+           "pr_review_decision"}  # of github_prs.csv, each read here
 csv.field_size_limit(16_000_000)  # a description or a comment is one field
 
 
@@ -255,10 +259,17 @@ def moved(comment: str) -> list[str]:
     return sorted((name for name, share in found.items() if share), key=lambda n: -found[n])
 
 
+def _prs(rows) -> csv.DictReader:
+    """The PR file's rows; ValueError where its header lacks a column read here (a file cut while
+    it is rewritten), so the last that was read stands."""
+    if not set((read := csv.DictReader(rows)).fieldnames or ()) >= COLUMNS:
+        raise ValueError(f"{FILES[0]} lacks columns: written as it was read?")
+    return read
+
+
 def _titles(folder: Path) -> dict[tuple[str, int], dict]:
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
-        if not (read := csv.DictReader(rows)).fieldnames:  # cut while it is rewritten
-            raise ValueError(f"{FILES[0]} is empty")
+        read = _prs(rows)
         return {("/".join(r["pr_url"].split("/")[3:5]).lower(), int(r["pr_number"])): {
             "title": r["pr_title"].strip()[:300] or None, "state": r["pr_state"],
             "draft": r["pr_is_draft"] == "True"} for r in read}
@@ -268,7 +279,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
                                                               dict[str, int]]:
     prs, newest, owners = {}, {}, {}  # owners: (a repository's name, a number) -> its repositories
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
-        for r in csv.DictReader(rows):
+        for r in _prs(rows):
             repo = "/".join(r["pr_url"].split("/")[3:5])
             key = (repo.lower(), int(r["pr_number"]))
             newest[key[0]] = max(newest.get(key[0], 0), key[1])

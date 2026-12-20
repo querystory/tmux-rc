@@ -193,9 +193,13 @@ def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_
     export = Export(tmp_path / "copy")
     monkeypatch.setattr(pr_export, "shared", lambda: export)
     (folder / "github_prs.csv").write_text(ROW)
+    (folder / "activity.csv").write_text(EVENTS)
     assert export.title("example-org/garden", 1)["state"] == "OPEN"
-    (folder / "github_prs.csv").write_text("")  # read while it is rewritten: the last stands
-    assert export.title("example-org/garden", 1)["state"] == "OPEN"
+    for cut in ("", "pr_url,pr_num"):  # read while it is rewritten: the last stands
+        (folder / "github_prs.csv").write_text(cut)
+        assert export.title("example-org/garden", 1)["state"] == "OPEN"
+        with pytest.raises(ValueError, match="lacks columns"):  # and the board's read says so
+            export.look_up(REFS)
     (folder / "github_prs.csv").write_text(ROW.partition("\n")[0] + "\n")  # none at all, truly
     with pytest.raises(AssertionError, match="asked GitHub"):
         pr_titles.fetch_pr("elsewhere/shed", 1)
