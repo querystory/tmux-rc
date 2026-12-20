@@ -349,25 +349,37 @@ _STEPPER_RE = re.compile(r"‹ (.*?) ›")
 def tagged_row(visible: str, prompt: str, options: list, selected: object) -> str | None:
     """The model's `selected` option, where the live picker's highlighted row is that option
     with a tag drawn after it ("New", "Recommended"), which highlighted_row reads as more
-    words of a longer label: the model's reading, taken where that option alone opens it,
-    read either way a stepper row is (so "Wait ‹ 30s ›  timeout" opens "Wait 30s" too), only
-    where highlighted_row found no option at all, never two it could not tell apart, and
-    never where another row of the picker opens with that option: that row may be it."""
+    words of a longer label: the model's reading, taken only where highlighted_row found no
+    option at all (never two it could not tell apart), that option alone opens the row, and
+    the picker's rows open with every option in the model's order, the highlighted row
+    being the selected one's. Lines between them (descriptions) open with none in turn."""
     live = _live_prompt(visible, prompt)
     row = live and _drawn_row(visible, live)
-    if row is None or type(selected) is not int or not 0 <= selected < len(options):
+    if (row is None or type(selected) is not int or not 0 <= selected < len(options)
+            or not all(isinstance(option, str) for option in options)):
         return None
     forms = (row["label"], _STEPPER_RE.sub(r"\1", row["label"]))
-    labels = [option for option in options if isinstance(option, str)]
-    if any(drawn == option or _beside(drawn, option) for drawn in forms for option in labels):
+    if any(drawn == option or _beside(drawn, option) for drawn in forms for option in options):
         return None
-    opening = [option for option in labels if any(form.startswith(f"{option} ") for form in forms)]
-    chosen = options[selected]
-    others = (visible[live[0].end():row.start()] + visible[row.end():live[1]]).split("\n")
-    if any((label := line[_label_at(line, len(line)):].rstrip(" \t│┃╎")) == chosen
-           or label.startswith(f"{chosen} ") for line in others):
+    if [option for option in options if any(f.startswith(f"{option} ") for f in forms)] != [
+            options[selected]]:
         return None
-    return chosen if opening == [chosen] else None
+    found = []
+    for number, line in enumerate(visible[live[0].end():live[1]].split("\n")):
+        if len(found) < len(options) and _opens(line, options[len(found)]):
+            found.append(number)
+    at = visible.count("\n", live[0].end(), row.start())
+    return options[selected] if len(found) == len(options) and found[selected] == at else None
+
+
+def _opens(line: str, option: str) -> bool:
+    """Whether a row as drawn is `option`, or opens with it, past its marks, frame and any
+    row number, read either way a stepper row is."""
+    text = line[_label_at(line, len(line)):].rstrip(" \t│┃╎")
+    end = next((i for i, c in enumerate(text) if not c.isdecimal()), len(text))
+    texts = (text, text[end + 2:]) if end and text[end:end + 2] in (". ", ") ") else (text,)
+    return any(form == option or form.startswith(f"{option} ")
+               for t in texts for form in (t, _STEPPER_RE.sub(r"\1", t)))
 
 
 def marked_row(visible: str, prompt: str, options: list) -> int | None:

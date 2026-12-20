@@ -6,6 +6,8 @@ new events since the last read + cadence elapsed ⇒ re-read replaces the summar
 WITHOUT re-seeding events (a re-seed would duplicate the log); an idle pane never
 re-reads."""
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -18,7 +20,6 @@ from openbus.watcher import SUMMARY_REFRESH_SECONDS, Watcher, _append_events
 class _Pane:
     id = "%1"
     label = "work"
-    current_command = "bash"
 
 
 def _watcher(monkeypatch, reads):
@@ -142,16 +143,14 @@ def test_refresh_does_not_reseed_events(monkeypatch):
     assert {"summary": "b", "name": "boot-name"}.items() <= w._boot["%1"].items()
 
 
-def test_a_summary_read_while_the_new_program_ran_is_kept(monkeypatch):
-    """A refresh read while the pane ran its new program is that program's story."""
-    w, _ = _watcher(monkeypatch, [{"summary": "new story", "name": None, "events": []}])
+def test_a_program_switch_reads_the_summary_again_at_once(monkeypatch):
+    """The summary of the program that left is dropped, and the new one's read next tick."""
+    w, calls = _watcher(monkeypatch, [{"summary": "new story", "name": None, "events": []}])
     qwen = Pane("work", "0", "qwen", "0", "%1", "node", "t", "/x")
-    w._boot["%1"] = {"summary": "old story", "name": None, "tool": "shell", "ts": 0, "seq": 0,
-                     "command": "bash"}
-    w._events_seq["%1"] = 1
+    w._boot["%1"] = {"summary": "old story", "name": None, "tool": "shell", "ts": time.time(),
+                     "seq": 0}
     card = {"pane_id": "%1", "tool": "qwen"}
-    w._maybe_bootstrap([qwen])
-    assert w._finish(dict(card), qwen)["session_summary"] == "new story"
-    # Read while the shell ran: the old program's story, dropped.
-    w._boot["%1"].update(tool="shell", command="bash")
     assert w._finish(dict(card), qwen)["session_summary"] is None
+    w._maybe_bootstrap([qwen])  # within the cadence, and no new events: due all the same
+    assert calls["n"] == 1
+    assert w._finish(dict(card), qwen)["session_summary"] == "new story"

@@ -1168,12 +1168,11 @@ class Watcher:
             if tool not in (None, "unknown"):
                 if tool == "shell" or b.get("tool") not in (None, "unknown", tool):
                     b["name"] = None  # never resurrect it if this tool returns later
-                # Another program took the pane: a summary read while the old one ran told
-                # its story ("an idle shell prompt" under an agent's menu). One read while
-                # the pane ran what it runs now is already the new one's.
-                if (b.get("tool") not in (None, "unknown", tool)
-                        and b.get("command") != p.current_command):
-                    b["summary"], b["seq"] = None, -1
+                if b.get("tool") not in (None, "unknown", tool):
+                    # Another program took the pane: the summary told the old one's story
+                    # ("an idle shell prompt" under an agent's menu). The next read, due at
+                    # once, starts after this card saw the new one, so it tells the new one's.
+                    b["summary"], b["seq"], b["ts"] = None, -1, 0
                 b["tool"] = tool
             s["session_summary"] = b["summary"]
             s["bootstrap_title"] = b["name"]
@@ -1371,7 +1370,7 @@ class Watcher:
                 if result and boot is not None:
                     # Refresh takes only the narration; keep the old name if the model
                     # dropped it this round.
-                    boot["summary"], boot["command"] = result["summary"], p.current_command
+                    boot["summary"] = result["summary"]
                     boot["name"] = result["name"] or boot["name"]
                     if result["name"] and boot.get("tool") in (None, "unknown"):
                         current = self._state.get(p.id, {})
@@ -1396,7 +1395,6 @@ class Watcher:
                     self._boot[p.id] = {
                         **result, "ts": now, "seq": self._events_seq[p.id],
                         "tool": current.get("identity_tool", current.get("tool")),
-                        "command": p.current_command,
                     }
                     logger.info("%s: bootstrapped (%d events)", p.id, len(result["events"]))
             return  # at most one bootstrap attempt per tick
