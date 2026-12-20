@@ -13,6 +13,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Iterator
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -259,12 +260,15 @@ def moved(comment: str) -> list[str]:
     return sorted((name for name, share in found.items() if share), key=lambda n: -found[n])
 
 
-def _prs(rows) -> csv.DictReader:
-    """The PR file's rows; ValueError where its header lacks a column read here (a file cut while
-    it is rewritten), so the last that was read stands."""
+def _prs(rows) -> Iterator[dict]:
+    """The PR file's rows; ValueError where its header or a row lacks a column read here (a file
+    cut while it is rewritten), so the last that was read stands."""
     if not set((read := csv.DictReader(rows)).fieldnames or ()) >= COLUMNS:
         raise ValueError(f"{FILES[0]} lacks columns: written as it was read?")
-    return read
+    for row in read:
+        if any(row[column] is None for column in COLUMNS):
+            raise ValueError(f"{FILES[0]} has a row cut short: written as it was read?")
+        yield row
 
 
 def _titles(folder: Path) -> dict[tuple[str, int], dict]:

@@ -195,10 +195,10 @@ def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_
     (folder / "github_prs.csv").write_text(ROW)
     (folder / "activity.csv").write_text(EVENTS)
     assert export.title("example-org/garden", 1)["state"] == "OPEN"
-    for cut in ("", "pr_url,pr_num"):  # read while it is rewritten: the last stands
+    for cut in ("", "pr_url,pr_num", ROW[:ROW.rindex(",1,0,") + 4]):  # read while it is rewritten
         (folder / "github_prs.csv").write_text(cut)
         assert export.title("example-org/garden", 1)["state"] == "OPEN"
-        with pytest.raises(ValueError, match="lacks columns"):  # and the board's read says so
+        with pytest.raises(ValueError, match=r"lacks columns|cut short"):  # the board says so
             export.look_up(REFS)
     (folder / "github_prs.csv").write_text(ROW.partition("\n")[0] + "\n")  # none at all, truly
     with pytest.raises(AssertionError, match="asked GitHub"):
