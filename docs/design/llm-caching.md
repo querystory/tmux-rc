@@ -1,6 +1,7 @@
 # Design: prompt caching — where the classifier bill actually goes, and how to cut it
 
-Status: **measured + direction chosen**, implementation pending. Companion to
+Status: **option 1 implemented** (`openbus/llm.py`; `TMUXRC_LLM_CACHE=0` disables for A/B,
+`TMUXRC_LLM_CACHE_TTL_S` defaults to 1800s). Companion to
 [parse-cadence.md](parse-cadence.md), which decides *when* we call the LLM; this doc
 decides *what each call should cost*. Everything here is grounded in live probes run
 against the production model (Vertex `gemini-3.1-flash-lite`, 2026-08-15) and the fleet

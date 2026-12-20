@@ -428,6 +428,183 @@ def _parse_json(text: str, epoch: int | None = None) -> dict:
     return obj
 
 
+# Explicit Vertex/Gemini context caching (see docs/design/llm-caching.md). Implicit prefix
+# caching misses on parser calls (~0% hit rate), whereas an explicit CachedContent holding
+# the system prompt gets deterministic 90%-discounted hits. Only prompts >= _CACHE_MIN_CHARS
+# (~4k tokens, Gemini 3.x minimum) and seen at least twice within a TTL window are cached,
+# so short prompts and one-off scripts never pay cache storage fees.
+_CACHE_DISABLED = frozenset({"0", "false", "off", "no"})
+_CACHE_MIN_CHARS = 16_000
+_CACHE_TTL_S = max(60, int(os.environ.get("TMUXRC_LLM_CACHE_TTL_S") or "1800"))
+_CACHE_MARGIN_S = 120
+_CACHE_RETRY_PERM_S = 3600
+_CACHE_RETRY_TEMP_S = 300
+
+
+class _CacheEntry:
+    __slots__ = ("live", "lock", "retry_after", "seen_at")
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.live: tuple[str, float] | None = None  # (resource name, monotonic expiry)
+        self.retry_after: float | None = None
+        self.seen_at: float | None = None
+
+
+_cache_lock = threading.Lock()  # guards only _prompt_caches dict; never held across I/O
+_prompt_caches: dict[tuple[str, str, str, str, str], _CacheEntry] = {}
+
+
+def _clear_prompt_caches() -> None:
+    with _cache_lock:
+        _prompt_caches.clear()
+
+
+def _cache_enabled() -> bool:
+    return os.environ.get("TMUXRC_LLM_CACHE", "").strip().lower() not in _CACHE_DISABLED
+
+
+def _cache_key(model: str, system: str) -> tuple[str, str, str, str, str]:
+    dest = provider()
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT", "") if dest == "vertex" else ""
+    location = os.environ.get("VERTEX_AI_REGION_GEMINI", "global") if dest == "vertex" else ""
+    return dest, project, location, model, hashlib.sha256(system.encode()).hexdigest()
+
+
+def _error_code(exc: BaseException) -> int | None:
+    code = getattr(exc, "code", None)
+    return code if isinstance(code, int) else None
+
+
+def _note_cache_failure(entry: _CacheEntry, exc: Exception, op: str) -> None:
+    code = _error_code(exc)
+    cooldown = _CACHE_RETRY_PERM_S if code in (400, 403, 404, 501) else _CACHE_RETRY_TEMP_S
+    entry.retry_after = time.monotonic() + cooldown
+    logger.warning(
+        "Prompt cache %s failed (%s); falling back uncached for %ds",
+        op, str(exc)[:120], cooldown,
+    )
+
+
+def _evict_cache(entry: _CacheEntry, cache_name: str, *, cooldown_s: float = 0.0) -> None:
+    with entry.lock:
+        if entry.live is not None and entry.live[0] == cache_name:
+            entry.live = None
+        if cooldown_s > 0:
+            until = time.monotonic() + cooldown_s
+            entry.retry_after = max(entry.retry_after or 0.0, until)
+
+
+def _is_cache_error(exc: Exception) -> tuple[bool, bool]:
+    """(is_cache_error, is_permanent) for a generate_content failure using cached_content."""
+    code = _error_code(exc)
+    status = (getattr(exc, "status", None) or "").upper()
+    msg = str(exc)
+    if code == 404 or status == "NOT_FOUND" or "NOT_FOUND" in msg:
+        return True, False
+    low = msg.lower()
+    if code == 400 and "cache" in low:
+        return True, ("expired" not in low and "not found" not in low)
+    return False, False
+
+
+def _get_prompt_cache(model: str, system: str, types) -> tuple[_CacheEntry | None, str | None]:
+    """Return (entry, cached_content_name) for `system`, or (entry, None) to run uncached.
+
+    Runs BEFORE _generate()'s _with_deadline() so concurrent threads waiting on entry.lock
+    never hold _slots. Never raises and never arms the global _backoff."""
+    if len(system) < _CACHE_MIN_CHARS or not _cache_enabled():
+        return None, None
+    key = _cache_key(model, system)
+    with _cache_lock:
+        entry = _prompt_caches.get(key)
+        if entry is None:
+            entry = _CacheEntry()
+            _prompt_caches[key] = entry
+
+    ttl = max(1, int(_CACHE_TTL_S))
+    margin = min(_CACHE_MARGIN_S, ttl / 3)
+    now = time.monotonic()
+    live = entry.live
+    if live is not None and now < live[1] - margin:
+        entry.seen_at = now
+        return entry, live[0]
+    if entry.retry_after is not None and now < entry.retry_after:
+        return entry, None
+
+    with entry.lock:
+        now = time.monotonic()
+        live = entry.live
+        if live is not None and now < live[1] - margin:
+            entry.seen_at = now
+            return entry, live[0]
+        if entry.retry_after is not None and now < entry.retry_after:
+            return entry, None
+
+        # Clear expired entry before the 2nd-hit gate so an overnight-idle prompt waits for
+        # a second call before paying storage again, while active traffic recreates at once.
+        if live is not None and now >= live[1]:
+            entry.live = None
+            live = None
+        if live is None and (entry.seen_at is None or now - entry.seen_at >= ttl):
+            entry.seen_at = now
+            return entry, None
+
+        try:
+            caches = getattr(_client(), "caches", None)
+        except Exception:  # noqa: BLE001 - _generate will surface any client config error
+            return entry, None
+        if caches is None:
+            return entry, None
+
+        ttl_str = f"{ttl}s"
+        if live is not None:
+            t_start = time.monotonic()
+            try:
+                _with_deadline(
+                    partial(
+                        caches.update,
+                        name=live[0],
+                        config=types.UpdateCachedContentConfig(ttl=ttl_str),
+                    ),
+                    "vertex-cache",
+                )
+                entry.live = (live[0], t_start + ttl)
+                entry.seen_at = time.monotonic()
+                return entry, live[0]
+            except Exception as e:  # noqa: BLE001 - recreate unless service is slow/throttling
+                code = _error_code(e)
+                entry.live = None
+                if (isinstance(e, TimeoutError) or "Timeout" in type(e).__name__
+                        or code == 429 or (code is not None and code >= 500 and code != 501)):
+                    _note_cache_failure(entry, e, "update")
+                    return entry, None
+                logger.warning("Prompt cache update failed (%s); recreating", str(e)[:120])
+
+        t_start = time.monotonic()
+        try:
+            created = _with_deadline(
+                partial(
+                    caches.create,
+                    model=model,
+                    config=types.CreateCachedContentConfig(
+                        system_instruction=system, ttl=ttl_str,
+                    ),
+                ),
+                "vertex-cache",
+            )
+        except Exception as e:  # noqa: BLE001 - cache failure must never break a parse
+            _note_cache_failure(entry, e, "create")
+            return entry, None
+        name = getattr(created, "name", None)
+        if not name:
+            _note_cache_failure(entry, RuntimeError("cache create returned no name"), "create")
+            return entry, None
+        entry.live = (name, t_start + ttl)
+        entry.seen_at = time.monotonic()
+        return entry, name
+
+
 def _complete(
     endpoint: llm_compatible.ClassifierEndpoint | None,
     system: str | None,
@@ -454,12 +631,36 @@ def _complete(
     parts = [text]
     if image_png is not None:
         parts.append(types.Part.from_bytes(data=image_png, mime_type="image/png"))
+    model_name = model or _MODEL
     config = {"temperature": 0.0}
+    cache_entry, cache_name = None, None
     if system is not None:
-        config.update(system_instruction=system, response_mime_type="application/json",
-                      thinking_config=_thinking_config(thinking, types))
-    resp = _generate(model=model or _MODEL, contents=parts,
-                     config=types.GenerateContentConfig(**config))
+        config.update(
+            response_mime_type="application/json",
+            thinking_config=_thinking_config(thinking, types),
+        )
+        cache_entry, cache_name = _get_prompt_cache(model_name, system, types)
+        if cache_name is not None:
+            config["cached_content"] = cache_name
+        else:
+            config["system_instruction"] = system
+    try:
+        resp = _generate(model=model_name, contents=parts,
+                         config=types.GenerateContentConfig(**config))
+    except Exception as e:
+        is_cache_err, permanent = _is_cache_error(e) if cache_name is not None else (False, False)
+        if not is_cache_err or cache_entry is None or cache_name is None:
+            raise
+        logger.warning(
+            "Prompt cache %s rejected (%s); retrying uncached", cache_name, str(e)[:120],
+        )
+        _evict_cache(
+            cache_entry, cache_name, cooldown_s=_CACHE_RETRY_PERM_S if permanent else 0.0,
+        )
+        config.pop("cached_content", None)
+        config["system_instruction"] = system
+        resp = _generate(model=model_name, contents=parts,
+                         config=types.GenerateContentConfig(**config))
     answer = resp.text
     usage = _tokens_cost(resp, model)
     if not isinstance(answer, str) or not answer.strip():
