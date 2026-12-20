@@ -274,8 +274,9 @@ def picker_read(text: str, prompt: str) -> PickerRead | None:
     """Read the digest, highlighted label and any screen-grounded position of a live picker.
 
     /send holds every key to the digest from the dialog's top edge (with none, its prompt
-    row, or the screen's top where no glyph marks the highlight) to the screen's end, or to
-    the bottom of the box that holds it (a countdown may tick under that). The digest
+    row) to the screen's end, or to the bottom of the box that holds it (a countdown may
+    tick under that). Where no glyph marks the highlight (marked_row) it holds the whole
+    screen, edge or not: a rule may sit between the command and its prompt. The digest
     includes the command a generic approval prompt refers to and changes on any repaint of
     the widget, including a move to a row with the same title.
     """
