@@ -535,6 +535,7 @@ def _seed_pre_hash_db(path, payloads: list[str]) -> None:
     pre_version = MIGRATIONS.index(_hash_inventory_payloads)
     assert pre_version == 13
     with sqlite3.connect(path) as db:
+        db.execute("PRAGMA page_size=4096")
         db.execute("PRAGMA journal_mode=WAL")
         for step in MIGRATIONS[:pre_version]:
             step(db)
@@ -666,11 +667,12 @@ def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(tmp
     h.record([pane(activity="idle")], "s", 700)
     assert h.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
 
-    # Enough for the 1x copy (+ margin) but NOT 2x (+ margin) for VACUUM on the same filesystem.
+    # Dynamically size free space to 1.5x current DB (+ margin): strictly above 1x for the
+    # copy and strictly below 2x for VACUUM on the same filesystem.
     monkeypatch.setenv("SQLITE_TMPDIR", str(tmp_path))
-    size = path.stat().st_size
     monkeypatch.setattr(
-        shutil, "disk_usage", lambda _p: SimpleNamespace(free=size + _SPACE_MARGIN + 1024),
+        shutil, "disk_usage",
+        lambda _p: SimpleNamespace(free=int(path.stat().st_size * 1.5) + _SPACE_MARGIN),
     )
     h2 = History(path)
     with h2.connect() as db:
@@ -739,3 +741,67 @@ def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path):
         assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
         assert db.execute("PRAGMA freelist_count").fetchone()[0] > 0
     assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
+
+
+def test_payload_hash_migration_recovers_from_disk_full_mid_copy(tmp_path, monkeypatch):
+    import sqlite3
+
+    from openbus import history as history_mod
+
+    path = tmp_path / "h.db"
+    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
+                                                   "tool": "claude", "state": 1,
+                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
+                                                   "background": [0] * 7}]},
+                         separators=(",", ":"), sort_keys=True)
+    _seed_pre_hash_db(path, [payload])
+
+    def boom(_payload):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(history_mod, "_payload_hash", boom)
+    h = History(path)
+    with h.connect() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 13
+        temp_tables = db.execute(
+            "SELECT name FROM sqlite_master WHERE name='inventory_payloads_new'",
+        ).fetchall()
+    assert temp_tables == []
+    h.record([pane(activity="idle")], "s", 700)
+    assert h.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
+
+
+def test_deferred_history_adopts_concurrent_hash_upgrade(tmp_path, monkeypatch):
+    import shutil
+    from types import SimpleNamespace
+
+    path = tmp_path / "h.db"
+    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
+                                                   "tool": "claude", "state": 1,
+                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
+                                                   "background": [0] * 7}]},
+                         separators=(",", ":"), sort_keys=True)
+    _seed_pre_hash_db(path, [payload])
+
+    real_disk_usage = shutil.disk_usage
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: SimpleNamespace(free=0))
+    deferred = History(path)
+    assert not deferred._has_payload_hash
+
+    # Another process upgrades the DB once disk space returns.
+    monkeypatch.setattr(shutil, "disk_usage", real_disk_usage)
+    History(path)
+
+    # The already-open deferred instance detects sha256 and records cleanly.
+    deferred.record([pane(activity="idle")], "s", 700)
+    assert deferred._has_payload_hash
+    assert deferred.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
+
+
+def test_query_ignores_dangling_payload_interval(tmp_path):
+    h = History(tmp_path / "h.db")
+    h.record([pane(activity="running")], "s", 600)
+    with h.connect() as db:
+        db.execute("INSERT INTO snapshot_intervals VALUES (660, 660, 999999)")
+    samples = h.query("all", now=660)["samples"]
+    assert samples[-1]["n"] == [0, 1, 0, 0, 0, 0, 0]

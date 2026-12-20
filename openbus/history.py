@@ -130,6 +130,20 @@ def _payload_hash(payload: str) -> bytes:
     return hashlib.sha256(payload.encode()).digest()
 
 
+def _sqlite_temp_dir() -> Path:
+    """First writable directory in SQLite's Unix temp-file search order."""
+    for raw in (os.environ.get("SQLITE_TMPDIR"), os.environ.get("TMPDIR"),
+                "/var/tmp", "/usr/tmp", "/tmp", os.getcwd()):
+        if raw and os.path.isdir(raw) and os.access(raw, os.W_OK | os.X_OK):
+            return Path(raw)
+    return Path(tempfile.gettempdir())
+
+
+def _is_disk_full(exc: sqlite3.Error) -> bool:
+    return (getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL
+            or "database or disk is full" in str(exc).lower())
+
+
 def _has_space(budgets: list[tuple[Path, int]], action: str) -> bool:
     """Whether each resolved filesystem can hold all copy budgets targeting it."""
     try:
@@ -331,8 +345,17 @@ class History:
             if fk_was_on:
                 db.execute("PRAGMA foreign_keys=OFF")
             try:
-                with db:
-                    ran_hash = self._migrate(db, fk_was_on=bool(fk_was_on))
+                try:
+                    with db:
+                        ran_hash = self._migrate(db, fk_was_on=bool(fk_was_on))
+                except sqlite3.OperationalError as exc:
+                    if not _is_disk_full(exc):
+                        raise
+                    logger.warning(
+                        "Deferring history payload hash migration after disk-full error: %s", exc,
+                    )
+                    with db:
+                        ran_hash = self._migrate(db, fk_was_on=bool(fk_was_on), allow_hash=False)
             finally:
                 if fk_was_on:
                     db.execute("PRAGMA foreign_keys=ON")
@@ -344,7 +367,8 @@ class History:
         self._failed = 0.0
         self._thinned = 0  # the hour plan_usage was last thinned through: see record_usage
 
-    def _migrate(self, db: sqlite3.Connection, *, fk_was_on: bool) -> bool:
+    def _migrate(self, db: sqlite3.Connection, *, fk_was_on: bool,
+                 allow_hash: bool = True) -> bool:
         # IMMEDIATE takes the write lock before reading the version, so two daemons
         # starting together cannot both run the same step.
         db.execute("BEGIN IMMEDIATE")
@@ -358,9 +382,11 @@ class History:
                 has_rows = (
                     db.execute("SELECT 1 FROM inventory_payloads LIMIT 1").fetchone() is not None
                 )
-                if has_rows and not _has_space(
-                    [(self.path.resolve().parent, self.path.stat().st_size)],
-                    "history payload hash migration",
+                if has_rows and (
+                    not allow_hash or not _has_space(
+                        [(self.path.resolve().parent, self.path.stat().st_size)],
+                        "history payload hash migration",
+                    )
                 ):
                     break
                 step(db)
@@ -394,8 +420,9 @@ class History:
                     return
                 size = self.path.stat().st_size
                 db_dir = self.path.resolve().parent
-                temp_dir = Path(os.environ.get("SQLITE_TMPDIR") or tempfile.gettempdir())
-                if not _has_space([(db_dir, size), (temp_dir, size)], "history database VACUUM"):
+                if not _has_space(
+                    [(db_dir, size), (_sqlite_temp_dir(), size)], "history database VACUUM",
+                ):
                     return
                 db.execute("VACUUM")
                 db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -432,6 +459,10 @@ class History:
         if self._failed and now - self._failed < HEARTBEAT: return
         try:
             with self.connect() as db:
+                if not self._has_payload_hash and db.execute(
+                    "SELECT 1 FROM pragma_table_info('inventory_payloads') WHERE name='sha256'",
+                ).fetchone():
+                    self._has_payload_hash = True
                 if self._has_payload_hash:
                     digest = _payload_hash(payload)
                     db.execute(
@@ -621,8 +652,9 @@ class History:
             for bucket in range(int(start), int(now) + 1, step):
                 at = min(bucket + step - 0.001, now)
                 live = db.execute(
-                    "SELECT last_seen, payload_id FROM snapshot_intervals "
-                    "WHERE t<=? ORDER BY t DESC LIMIT 1",
+                    "SELECT i.last_seen, i.payload_id FROM snapshot_intervals i "
+                    "JOIN inventory_payloads p ON p.id = i.payload_id "
+                    "WHERE i.t<=? ORDER BY i.t DESC LIMIT 1",
                     (at,),
                 ).fetchone()
                 if live and at - live[0] <= COVERAGE:
