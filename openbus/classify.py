@@ -916,7 +916,7 @@ def _ground_visible_fields(
         evidence = f"{evidence}\n\n{identity_chrome}"
     # With no status chrome, an identity re-read has nothing to read a title from.
     retry = llm_fn(
-        prompt, f"{_parser_context(pane, None, host_tool, visible)}\n\n{evidence}"
+        prompt, f"{_parser_context(pane, None, visible)}\n\n{evidence}"
         f"{_auto_mode_trailer(visible) if bad_action else ''}",
     ) if llm_fn and (bad_action or identity_chrome) else None
     retry = dict(retry) if isinstance(retry, dict) else None
@@ -1352,7 +1352,7 @@ def _auto_mode_trailer(visible: str) -> str:
             "another pane or tool are no offer]")
 
 
-def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
+def _parser_context(pane: Pane, repository: str | None,
                     visible: str = "", known: tuple[str, ...] = ()) -> str:
     context = f"[tmux: this pane's foreground process is '{pane.current_command}'"
     if pane.title:
@@ -1364,8 +1364,7 @@ def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
     if mode := claude_mode(visible):
         context += f"; Claude Code's status line shows its mode: '{mode}'"
     # omp's title glyph is its run state, named for the model; pi's "π - folder" says nothing.
-    omp = host_tool == "omp" and OMP_TITLE_RE.match(pane.title)
-    if omp and omp["state"] not in (None, "-"):
+    if (omp := OMP_TITLE_RE.match(pane.title)) and omp["state"] not in (None, "-"):
         state = {">": "idle", "!": "waiting"}.get(omp["state"], "running")
         context += f"; omp live run state is '{state}'"
     return context + "]"
@@ -1439,7 +1438,7 @@ def bootstrap(
     historical=True (reconstructed, not observed — the UI dims them). Returns None on
     any failure so the caller can retry later."""
     host = _host_tool(pane)
-    payload = f"{_parser_context(pane, repository, host, known=known)}\n\n{text}"
+    payload = f"{_parser_context(pane, repository, known=known)}\n\n{text}"
     result = llm_fn(bootstrap_prompt() + agents.hint(host, report=False), payload)
     summary = result.get("summary") if isinstance(result, dict) else None
     if not isinstance(summary, str) or not summary.strip():
@@ -1644,7 +1643,7 @@ def classify(  # noqa: PLR0913
     # Ground truth the model can't hallucinate past: tmux's foreground process for the
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
     # log printing gemini-… lines is not the Gemini CLI).
-    payload = (f"{_parser_context(pane, repository, process_tool, visible, known)}\n\n{payload}"
+    payload = (f"{_parser_context(pane, repository, visible, known)}\n\n{payload}"
                f"{_auto_mode_trailer(visible)}")
     result = None
     prompt = ""
