@@ -35,8 +35,17 @@ csv.field_size_limit(16_000_000)  # a description or a comment is one field
 
 
 def _own(text: str) -> list[str]:
-    """A review's own lines: a reply that quotes a round has its lines behind a ">"."""
-    return [line.strip() for line in text.splitlines() if not line.lstrip().startswith(">")]
+    """A review's own lines: a reply that quotes a round has its lines behind a ">", and an
+    example of one is in a fenced block."""
+    own, fence = [], ""
+    for line in (line.strip() for line in text.splitlines() if not line.lstrip().startswith(">")):
+        if fence and line.startswith(fence):
+            fence = ""
+        elif not fence and line.startswith(("```", "~~~")):
+            fence = line[:3]
+        elif not fence:
+            own.append(line)
+    return own
 
 
 def is_round(text: str) -> bool:
