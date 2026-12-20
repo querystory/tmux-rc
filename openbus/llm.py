@@ -450,14 +450,15 @@ _bad_ttl_warned: str | None = None
 
 
 class _CacheEntry:
-    __slots__ = ("hits", "inflight", "live", "retry_after", "used")
+    __slots__ = ("cached_hits", "hits", "inflight", "live", "retry_after", "used")
 
     def __init__(self) -> None:
         self.live: tuple[str, float] | None = None  # (resource name, monotonic expiry)
         self.used = False                           # True once current live cache served a call
         self.inflight = False                       # True while background create/update runs
         self.retry_after: float | None = None
-        self.hits: list[float] = []                 # last <= _CACHE_MIN_HITS monotonic stamps
+        self.hits: list[float] = []                 # last <= _CACHE_MIN_HITS request stamps
+        self.cached_hits: list[float] = []          # last <= _CACHE_MIN_HITS cached read stamps
 
 
 _cache_lock = threading.Lock()  # guards only in-memory cache state; never held across I/O
@@ -523,10 +524,19 @@ def _note_cache_failure(entry: _CacheEntry, exc: Exception, op: str) -> None:
     )
 
 
+def _record_stamp(stamps: list[float], now: float) -> list[float]:
+    cutoff = now - _CACHE_HIT_WINDOW_S
+    kept = [t for t in stamps if t > cutoff]
+    kept.append(now)
+    return kept[-_CACHE_MIN_HITS:]
+
+
 def _mark_cache_used(entry: _CacheEntry, cache_name: str) -> None:
+    now = time.monotonic()
     with _cache_lock:
         if entry.live is not None and entry.live[0] == cache_name:
             entry.used = True
+            entry.cached_hits = _record_stamp(entry.cached_hits, now)
 
 
 def _evict_cache(entry: _CacheEntry, cache_name: str, *, permanent: bool = False) -> None:
@@ -538,6 +548,7 @@ def _evict_cache(entry: _CacheEntry, cache_name: str, *, permanent: bool = False
             was_used = entry.used
             entry.live = None
             entry.used = False
+            entry.cached_hits.clear()
         cooldown = (
             _CACHE_RETRY_PERM_S if permanent
             else (_CACHE_RETRY_TEMP_S if not was_used else 0.0)
@@ -600,9 +611,14 @@ def _run_cache_worker(
                     _note_cache_failure(entry, e, "update")
                     return
                 with _cache_lock:
-                    if entry.live is not None and entry.live[0] == update_name:
+                    paused = entry.retry_after is not None and time.monotonic() < entry.retry_after
+                    evicted = entry.live is None or entry.live[0] != update_name
+                    if not evicted:
                         entry.live = None
                         entry.used = False
+                        entry.cached_hits.clear()
+                    if paused or evicted:
+                        return
                 logger.warning("Prompt cache update failed (%s); recreating", str(e)[:120])
 
         t_start = time.monotonic()
@@ -622,6 +638,7 @@ def _run_cache_worker(
             if entry.retry_after is None or time.monotonic() >= entry.retry_after:
                 entry.live = (name, t_start + ttl)
                 entry.used = False
+                entry.cached_hits.clear()
     finally:
         with _cache_lock:
             entry.inflight = False
@@ -677,23 +694,25 @@ def _get_prompt_cache(model: str, system: str, types) -> tuple[_CacheEntry | Non
             entry = _CacheEntry()
             _prompt_caches[key] = entry
 
-        cutoff = now - _CACHE_HIT_WINDOW_S
-        entry.hits = [t for t in entry.hits if t > cutoff]
-        entry.hits.append(now)
-        if len(entry.hits) > _CACHE_MIN_HITS:
-            entry.hits = entry.hits[-_CACHE_MIN_HITS:]
+        entry.hits = _record_stamp(entry.hits, now)
 
         in_cooldown = entry.retry_after is not None and now < entry.retry_after
         live = entry.live
         if live is not None and now < live[1]:
             if now >= live[1] - margin and not entry.inflight and not in_cooldown:
-                _spawn_cache_worker(entry, model, system, types, full_ttl, live[0])
+                cutoff = now - _CACHE_HIT_WINDOW_S
+                entry.cached_hits = [t for t in entry.cached_hits if t > cutoff]
+                if len(entry.cached_hits) >= _CACHE_MIN_HITS:
+                    _spawn_cache_worker(entry, model, system, types, full_ttl, live[0])
             return entry, live[0]
 
+        if entry.inflight:
+            return entry, None  # leave entry.live intact until the in-flight worker resolves
         if live is not None:
             entry.live = None
             entry.used = False
-        if not in_cooldown and not entry.inflight and len(entry.hits) >= _CACHE_MIN_HITS:
+            entry.cached_hits.clear()
+        if not in_cooldown and len(entry.hits) >= _CACHE_MIN_HITS:
             _spawn_cache_worker(entry, model, system, types, initial_ttl, None)
         return entry, None
 

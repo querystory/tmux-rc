@@ -109,9 +109,12 @@ summary already fires), keeping the cadence as a floor.
 
 ## Shipped policy
 
-The measurements above reflect the August 2026 probe (when `parser_prompt.txt` was ~6k
-tokens and a single-variant 1h cache was sketched). The implementation in `openbus/llm.py`
-keeps the same explicit `CachedContent` design with operational guardrails for real fleets:
+The measurements above reflect the August 2026 probe, when `parser_prompt.txt` was ~6k
+tokens and a ~25-line single-cache sketch was projected to save 40–45% under the
+assumptions of one active prompt variant, high repeat parse volume well above storage
+break-even, and a 1h TTL amortized over the ~53% system-prompt input share. The shipped
+implementation in `openbus/llm.py` keeps the same explicit `CachedContent` design with
+operational guardrails for real multi-agent fleets:
 
 - **Enabled by default on Gemini backends** (Vertex and Gemini API; compatible endpoints
   and plain-text `one_sentence()` calls are untouched). Set `TMUXRC_LLM_CACHE=0` (`false`,
@@ -127,8 +130,13 @@ keeps the same explicit `CachedContent` design with operational guardrails for r
   (~4,096-token Gemini 3.x cache floor) and seen at least 3 times within 10 minutes create
   a cache. New caches start at a 10-minute TTL (breaking even on ~2 cached hits) and
   extend via `caches.update` to the full TTL (`TMUXRC_LLM_CACHE_TTL_S`, default 1800s,
-  minimum 60s) when still active within 2 minutes of expiry.
-- **Fail-open error isolation**: cache creation/update errors and mid-flight 404/400/403
-  cache rejections evict and fall back transparently to uncached `system_instruction` with
-  per-key cooldowns (including a 5-minute cooldown if a newly created cache fails before
-  serving a single request), without breaking parses or arming the shared backoff.
+  minimum 60s) only when at least 3 successful cached reads occurred within the last 10
+  minutes; quieter caches expire naturally instead of paying for a 30-minute extension.
+- **Fail-open error isolation**: cache creation failures cool down per key and leave reads
+  running inline without arming the shared backoff. Transient renewal failures (timeouts,
+  429, 5xx) pause renewal attempts while continuing to serve the existing live cache until
+  expiry; non-transient renewal failures (404) recreate only if the entry has not been
+  concurrently evicted or cooled down. Mid-flight 404/400/403 cache rejections on
+  generation evict the entry, retry once inline with `system_instruction`, and apply
+  per-key cooldowns (1h for unsupported/permission 400/403; 5m if a newly created cache
+  fails before serving a single request).

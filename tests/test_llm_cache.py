@@ -87,14 +87,21 @@ class _FakeGemini:
         return SimpleNamespace(text='{"activity": "idle"}', usage_metadata=usage)
 
 
-def _warm_cache(clock: _Clock, system: str = _LONG_SYSTEM, *, use_once: bool = True) -> None:
-    """Drive a prompt through the 3-hit gate + background create (+ optional first cached hit)."""
+def _warm_cache(
+    clock: _Clock,
+    system: str = _LONG_SYSTEM,
+    *,
+    use_once: bool = True,
+    cached_reads: int | None = None,
+) -> None:
+    """Drive a prompt through the 3-hit gate + background create (+ optional cached hits)."""
     for i in range(llm._CACHE_MIN_HITS):
         assert llm.classify_text(system, f"warm-{i}") == {"activity": "idle"}
         clock.advance(1)
     llm._wait_prompt_caches()
-    if use_once:
-        assert llm.classify_text(system, "warm-hit") == {"activity": "idle"}
+    reads = (1 if use_once else 0) if cached_reads is None else cached_reads
+    for i in range(reads):
+        assert llm.classify_text(system, f"warm-hit-{i}") == {"activity": "idle"}
         clock.advance(1)
 
 
@@ -245,7 +252,8 @@ def test_ttl_ramps_from_initial_to_full_on_update_and_resets_after_idle(env):
     full_ttl = llm._CACHE_DEFAULT_TTL_S
     margin = llm._CACHE_MARGIN_S
 
-    _warm_cache(clock)  # creates 10m cache at t=1002 (expires at 1602)
+    # 3 cached reads within 10m qualify the cache for extension when nearing expiry.
+    _warm_cache(clock, cached_reads=llm._CACHE_MIN_HITS)
     assert len(fake.creates) == 1 and len(fake.updates) == 0
     assert fake.creates[0][1].ttl == f"{initial_ttl}s"
 
@@ -278,11 +286,100 @@ def test_ttl_ramps_from_initial_to_full_on_update_and_resets_after_idle(env):
     assert len(fake.creates) == 2
 
 
+def test_quiet_cache_with_single_read_is_not_renewed(env):
+    fake, clock = env
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    margin = llm._CACHE_MARGIN_S
+
+    _warm_cache(clock, cached_reads=0)  # created, 0 cached reads yet
+    clock.advance(initial_ttl - margin + 10)
+    # Only 1 read near expiry -> must serve live cache, NOT extend to 30m paid storage.
+    assert llm.classify_text(_LONG_SYSTEM, "quiet-1") == {"activity": "idle"}
+    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
+    llm._wait_prompt_caches()
+    assert len(fake.updates) == 0 and len(fake.creates) == 1
+
+
+def test_read_past_expiry_during_inflight_renewal_keeps_renewed_cache(env):
+    fake, clock = env
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    margin = llm._CACHE_MARGIN_S
+    _warm_cache(clock, cached_reads=llm._CACHE_MIN_HITS)
+
+    update_started = threading.Event()
+    release_update = threading.Event()
+
+    def slow_update(**_):
+        update_started.set()
+        assert release_update.wait(5), "update not released"
+
+    fake.update_hook = slow_update
+    clock.advance(initial_ttl - margin + 10)
+    try:
+        # Triggers background renewal while returning the still-valid cache.
+        assert llm.classify_text(_LONG_SYSTEM, "trigger-renew") == {"activity": "idle"}
+        assert update_started.wait(5), "background renewal did not start"
+
+        # A read arriving just after expiry while renewal is in flight runs uncached
+        # immediately and must NOT discard the renewal or buy a second cache.
+        clock.advance(margin + 5)
+        assert llm.classify_text(_LONG_SYSTEM, "past-expiry") == {"activity": "idle"}
+        assert fake.generates[-1]["config"].cached_content is None
+    finally:
+        release_update.set()
+        llm._wait_prompt_caches()
+
+    assert len(fake.updates) == 1 and len(fake.creates) == 1
+    assert llm.classify_text(_LONG_SYSTEM, "after-renew") == {"activity": "idle"}
+    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
+
+
+def test_concurrent_cache_403_during_inflight_renewal_aborts_recreate(env):
+    fake, clock = env
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    margin = llm._CACHE_MARGIN_S
+    _warm_cache(clock, cached_reads=llm._CACHE_MIN_HITS)
+
+    update_started = threading.Event()
+    release_update = threading.Event()
+
+    def failing_update(**_):
+        update_started.set()
+        assert release_update.wait(5), "update not released"
+        raise _APIError("CachedContent not found", code=404, status="NOT_FOUND")
+
+    fake.update_hook = failing_update
+    clock.advance(initial_ttl - margin + 10)
+    try:
+        assert llm.classify_text(_LONG_SYSTEM, "trigger-renew") == {"activity": "idle"}
+        assert update_started.wait(5)
+
+        # Concurrent generation gets cache-403 -> evicts live cache and arms 1h cooldown.
+        def reject_403(**kwargs):
+            if kwargs["config"].cached_content:
+                raise _APIError(
+                    "403 PERMISSION_DENIED on cachedContent",
+                    code=403, status="PERMISSION_DENIED",
+                )
+            return SimpleNamespace(text='{"activity": "idle"}', usage_metadata=None)
+
+        fake.generate_hook = reject_403
+        assert llm.classify_text(_LONG_SYSTEM, "concurrent-403") == {"activity": "idle"}
+    finally:
+        release_update.set()
+        llm._wait_prompt_caches()
+
+    # Worker must see the concurrent eviction/cooldown and abort without calling caches.create.
+    assert len(fake.creates) == 1
+    entry = next(iter(llm._prompt_caches.values()))
+    assert entry.live is None
+
+
 def test_update_404_recreates_and_update_503_cools_down_without_backoff(env):
     fake, clock = env
     initial_ttl = llm._CACHE_INITIAL_TTL_S
     margin = llm._CACHE_MARGIN_S
-    _warm_cache(clock)
+    _warm_cache(clock, cached_reads=llm._CACHE_MIN_HITS)
 
     # 404 on background update -> falls through to caches.create seamlessly.
     fake.update_hook = lambda **_: (_ for _ in ()).throw(_APIError("NOT_FOUND", code=404))
@@ -292,9 +389,14 @@ def test_update_404_recreates_and_update_503_cools_down_without_backoff(env):
     assert len(fake.creates) == 2
     assert fake.creates[1][1].ttl == f"{llm._CACHE_DEFAULT_TTL_S}s"
 
+    # Drive 3 cached reads on the new cache near its refresh margin so update triggers again.
+    clock.advance(llm._CACHE_DEFAULT_TTL_S - margin - 10)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"use-c2-{i}") == {"activity": "idle"}
+        clock.advance(1)
     # 503 on background update -> transient cooldown, no recreate, no _backoff.
     fake.update_hook = lambda **_: (_ for _ in ()).throw(_APIError("UNAVAILABLE", code=503))
-    clock.advance(llm._CACHE_DEFAULT_TTL_S - margin + 5)
+    clock.advance(15)
     assert llm.classify_text(_LONG_SYSTEM, "p-upd-503") == {"activity": "idle"}
     llm._wait_prompt_caches()
     assert len(fake.creates) == 2
@@ -416,11 +518,20 @@ def test_permanent_cache_400_and_403_retry_uncached_and_cool_down(env, exc):
     assert not llm.backing_off()
     assert fake.generates[-1]["config"].cached_content is None
 
-    # During 1h cooldown, stays uncached without trying caches.create again.
-    clock.advance(60)
-    assert llm.classify_text(_LONG_SYSTEM, "p-cd") == {"activity": "idle"}
+    # Past 5m transient window (still inside 1h permanent cooldown): >3 hits stay paused.
+    clock.advance(llm._CACHE_RETRY_TEMP_S + 60)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"p-cd-{i}") == {"activity": "idle"}
+        clock.advance(1)
     llm._wait_prompt_caches()
     assert len(fake.creates) == 1
+
+    # Past 1h permanent cooldown: cache creation resumes cleanly.
+    fake.generate_hook = None
+    clock.advance(llm._CACHE_RETRY_PERM_S)
+    _warm_cache(clock, use_once=True)
+    assert len(fake.creates) == 2
+    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
 
 
 def test_unrelated_403_and_429_are_not_retried_and_keep_cache(env):
