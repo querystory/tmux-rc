@@ -350,9 +350,10 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     """The model's `selected` option, where the live picker's highlighted row is that option
     with a tag drawn after it ("New", "Recommended"), which highlighted_row reads as more
     words of a longer label: the model's reading, taken only where highlighted_row found no
-    option at all (never two it could not tell apart) and the rows that open with an option
-    are each option once, in the model's order, the highlighted one the selected option's.
-    Any other line (a description) opens with none; one that does leaves the row unread."""
+    option at all (never two it could not tell apart) and the rows name each option once,
+    in the model's order, the highlighted one the selected option. The rows are the lines
+    that name an option (numbered ones only, where the highlighted row is numbered); any
+    other line (a description) names none, and one that does leaves the row unread."""
     live = _live_prompt(visible, prompt)
     row = live and _drawn_row(visible, live)
     if (row is None or type(selected) is not int or not 0 <= selected < len(options)
@@ -361,24 +362,28 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     forms = (row["label"], _STEPPER_RE.sub(r"\1", row["label"]))
     if any(drawn == option or _beside(drawn, option) for drawn in forms for option in options):
         return None
-    lines = visible[live[0].end():live[1]].split("\n")
-    rows = [(number, named) for number, line in enumerate(lines)
-            if (named := [i for i, option in enumerate(options) if _opens(line, option)])]
-    if [named for _, named in rows] != [[i] for i in range(len(options))]:
-        return None
+    read = [_row_names(line, options) for line in visible[live[0].end():live[1]].split("\n")]
     at = visible.count("\n", live[0].end(), row.start())
+    rows = [(number, names) for number, (numbered, names) in enumerate(read)
+            if names and (numbered or not read[at][0])]
+    if [names for _, names in rows] != [[i] for i in range(len(options))]:
+        return None
     return options[selected] if rows[selected][0] == at else None
 
 
-def _opens(line: str, option: str) -> bool:
-    """Whether a row as drawn is `option`, or opens with it, past its marks, frame and any
-    row number and the gap after it, read either way a stepper row is."""
+def _row_names(line: str, options: list[str]) -> tuple[bool, list[int]]:
+    """Whether a line is numbered, and the options it names: those it is exactly, past its
+    marks, frame and any row number, read either way a stepper row is; else those it opens
+    with, up to a character that is no letter or digit ("Plan New", "Plan: offline")."""
     text = line[_label_at(line, len(line)):].rstrip(" \t│┃╎")
     end = next((i for i, c in enumerate(text) if not c.isdecimal()), len(text))
-    numbered = end and text[end:end + 1] in (".", ")") and text[end + 1:end + 2] in (" ", "\t")
+    numbered = bool(end) and text[end:end + 1] in (".", ")") and text[end + 1:end + 2] in " \t"
     texts = (text, text[end + 1:].lstrip(" \t")) if numbered else (text,)
-    return any(form == option or form.startswith(f"{option} ")
-               for t in texts for form in (t, _STEPPER_RE.sub(r"\1", t)))
+    forms = [form for t in texts for form in (t, _STEPPER_RE.sub(r"\1", t))]
+    exact = [i for i, option in enumerate(options) if option in forms]
+    return numbered, exact or [i for i, option in enumerate(options) if any(
+        form.startswith(option) and not form[len(option):len(option) + 1].isalnum()
+        for form in forms)]
 
 
 def marked_row(visible: str, prompt: str, options: list) -> int | None:
@@ -1439,8 +1444,9 @@ def bootstrap(
     host = _host_tool(pane)
     payload = f"{_parser_context(pane, repository, host, known=known)}\n\n{text}"
     result = llm_fn(bootstrap_prompt() + agents.hint(host, report=False), payload)
-    if not isinstance(result, dict) or not isinstance(result.get("summary"), str):
-        return None
+    summary = result.get("summary") if isinstance(result, dict) else None
+    if not isinstance(summary, str) or not summary.strip():
+        return None  # a blank summary is no read either: it is retried
     events = [
         {"text": str(e["text"]), "historical": True}
         for e in (result.get("events") or [])

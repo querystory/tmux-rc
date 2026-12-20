@@ -580,6 +580,10 @@ def test_a_tagged_pointer_row_is_the_models_selected_option():
     decorated = ("Go?\n❯ 1. Use Local Endpoint\n     Local Endpoint connects\n"
                  "  2.  Use Local  · offline")
     assert tagged_row(decorated, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    colon = decorated.replace("  Use Local  · offline", "Use Local: offline")
+    assert tagged_row(colon, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    shared = "Go?\n❯ Plan New\n    Pick a plan\n  Manual\n    By hand\n  Manual Setup"
+    assert tagged_row(shared, "Go?", ["Plan", "Manual", "Manual Setup"], 0) == "Plan"
     # A description that opens with a label could be a row: unread, never misread.
     echoed = TAGGED.replace("Warm all year, for tender plants", "Glass House with Heating is")
     assert tagged_row(echoed, asked, rows, 0) is None

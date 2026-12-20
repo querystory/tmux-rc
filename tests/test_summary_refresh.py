@@ -172,3 +172,8 @@ def test_fast_retries_after_a_switch_are_bounded(monkeypatch):
         w._boot["%1"]["ts"] -= SUMMARY_REFRESH_SECONDS + 1
         w._maybe_bootstrap([_Pane()])
     assert calls["n"] == W.BOOTSTRAP_ATTEMPTS  # then only new activity reads again
+
+
+def test_a_blank_summary_is_no_read():
+    pane = Pane("work", "0", "qwen", "0", "%1", "node", "t", "/x")
+    assert W.bootstrap(pane, "txt", lambda *a: {"summary": "  ", "name": None}) is None
