@@ -1884,8 +1884,10 @@ def classify(  # noqa: PLR0913
         # A task the model read only off the menu it asks through (a picker's header tabs
         # under its top edge) is that widget's row, not the agent's own checklist. Rows are
         # compared as checklist labels, spacing and case aside. Claude frames each menu, so
-        # its nearest edge is the menu's own; Codex's are unframed.
-        widget = _framed(question, visible) if result.get("tool") == "claude" else ""
+        # its nearest edge is the menu's own; Codex's are unframed. A typed question's reply
+        # buttons are no widget.
+        claude_menu = result.get("tool") == "claude" and style != "text"
+        widget = _framed(question, visible) if claude_menu else ""
         if widget and isinstance(tasks := result.get("tasks"), list):
             def seen(task, view):
                 label = task.get("text")

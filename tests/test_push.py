@@ -890,11 +890,12 @@ def test_send_ignores_output_streaming_above_the_menu_s_edge(monkeypatch, _scree
     watcher.states = [waiting(question, screen("Searching related issues"))]
     _screen[0] = screen("Reading related issue 4640")  # streamed on; reparse not landed
     tap, token, sent = _send_app(monkeypatch, watcher)
-    assert tap(token()).status_code == 200
-    assert sent == ["1"]
     # A frame the screen no longer shows (a new menu drawn below) holds the whole screen.
     _screen[0] = screen("Searching related issues") + " Switch model?\n"
     assert tap(token()).status_code == 409
+    _screen[0] = screen("Reading related issue 4640")
+    assert tap(token()).status_code == 200
+    assert sent == ["1"]
 
 
 def test_send_refuses_a_digit_once_the_next_ask_user_question_is_up(monkeypatch, _screen):

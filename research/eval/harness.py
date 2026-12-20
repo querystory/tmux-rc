@@ -508,7 +508,8 @@ def evaluate(sample: Sample, classify_llm, judge_llm) -> Result:
     # Opt-in: the rows a tap is held to (classify.question_rows) must hold the command the
     # question approves.
     held, q = (sample.expected.get("question") or {}).get("rows_hold"), candidate.get("question")
-    if held and held not in classify_mod.question_rows(q or {}, sample.capture):
+    rows = classify_mod.question_rows(q if isinstance(q, dict) else {}, sample.capture)
+    if held and held not in rows:
         struct_ok, diffs = False, [*diffs, f"question: its rows lack {held!r}: {q!r}"]
     judge_ok, reason = judge_freetext(sample, candidate, judge_llm)
     return Result(
