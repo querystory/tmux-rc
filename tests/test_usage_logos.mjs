@@ -18,13 +18,13 @@ test("Plan usage names each account's provider, even under one name", { skip: !d
   });
   try {
     const page = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (page) => {
-      await edit(page, "**/api/accounts", (data) => { for (const p of data.profiles) if (p.provider === "codex") p.name = p.label = "Work"; }); // Claude's Work's name
+      await demo.editAccounts(page, (data) => { for (const p of data.profiles) if (p.provider === "codex") p.name = p.label = "Work"; }); // Claude's Work's name
       // A Gemini CLI login (never a profile) after the profiled ones: its colour comes from its place.
       await edit(page, "**/api/usage*", (data) => { const codex = data.accounts.find((a) => a.provider === "codex");
         data.accounts.push({ ...codex, provider: "gemini", name: "sam@example.com", dirs: [] }); });
     });
     const weekly = page.locator(".uv-card", { has: page.locator("h3", { hasText: /^Weekly 7d$/ }) });
-    await weekly.locator(".uv-pick", { hasText: "Personal" }).waitFor();
+    await weekly.locator(".uv-pick", { hasText: "Personal" }).first().waitFor();
     // Each row as drawn: exactly one logo, named by its src, then its text. The provider is said
     // aloud too: by the logo's alt, or a Gemini chip's own words; a chart chip's label names it.
     const BY_SRC = Object.fromEntries(Object.entries(LOGOS).map(([k, v]) => [v, k]));
@@ -36,14 +36,19 @@ test("Plan usage names each account's provider, even under one name", { skip: !d
       if (labelled) assert.match(r.label ?? "", new RegExp(`\\(${name}\\b`));
       return `${provider} ${r.text.replace(ending, "")}`;
     }).sort();
-    const ALL = ["antigravity Antigravity · Gemini", "claude Personal", "claude Work", "codex Work", "gemini Gemini CLI"];
+    // A row per quota, an account once in the menu: Antigravity's two families, each Claude plan's Fable.
+    // A provider with several accounts names them; its only one is named by its quota, or the provider.
+    const ACCOUNTS = ["antigravity Antigravity", "claude Personal", "claude Work", "codex Codex", "gemini Gemini CLI"];
+    const ALL = ["antigravity Claude & GPT", "antigravity Gemini", "claude Personal", "claude Personal · Fable",
+      "claude Work", "claude Work · Fable", "codex Codex", "gemini Gemini CLI"];
     assert.deepEqual(await read(weekly.locator(".uv-pick"), "", true), ALL);
     await page.click(".uv-filter summary");
-    assert.deepEqual(await read(page.locator(".uv-filter .acct-opt:not([data-id=''])")), ALL);
+    assert.deepEqual(await read(page.locator(".uv-filter .acct-opt:not([data-id=''])")), ACCOUNTS);
     // The touch reading over the weekly chart, and the Gemini login's menu dot against its plotted lines.
     const touch = async () => {
       await page.keyboard.press("Escape");
       await weekly.locator(".uv-chart canvas").waitFor(); // echarts loads late: a touch before it lands reads nothing
+      await weekly.locator(".uv-chart").scrollIntoViewIfNeeded(); // below a phone's first screen, under a row per quota
       const box = await weekly.locator(".uv-chart").boundingBox();
       await page.mouse.click(box.x + box.width * 0.6, box.y + box.height / 2);
       await weekly.locator(".uv-tip span").first().waitFor();

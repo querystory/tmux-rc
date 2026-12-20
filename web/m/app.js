@@ -17,7 +17,7 @@ import { tmuxKey, inputQueue } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
 import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, logo as providerLogo } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
-import { setupAccounts, bareNames, familied } from "/m/accounts.js";
+import { setupAccounts, bareNames } from "/m/accounts.js";
 import { setupRestore } from "/m/restore.js";
 import { setupStale } from "/m/stale.js";
 import { setupSideBySide } from "/m/side-by-side.js";
@@ -887,8 +887,8 @@ const paintUsage = steady(() => {
   // Every account's meters, whatever the list's filters: the view picks its own (usage-view.js).
   // Named and chipped as the list names them, the provider's logo leading: two logins on one email tell apart.
   const list = bareNames(usage).map((a) => {
-    const p = (a.dirs || []).map(accounts.profile).find((p) => p?.signed_in), acct = p && familied(p, a.family);
-    return { ...a, acct, chip: acct ? accounts.chip(acct, providerLogo(a.provider, true)) : accounts.profiled(a.provider) ? "" : bareChip(a) };
+    const p = (a.dirs || []).map(accounts.profile).find((p) => p?.signed_in);
+    return { ...a, acct: p, chip: p ? accounts.chip(p, providerLogo(a.provider, true)) : accounts.profiled(a.provider) ? "" : bareChip({ ...a, family: null }) }; // the view adds the quota
   }).filter((a) => a.acct || !accounts.profiled(a.provider) || !accounts.list().length); // a removed account drops out, as in accounts.usage()
   renderUsageView(cardView("Plan usage", usageView), list, { refetch: () => refreshCached(true), icon: licon("filter", 16) });
 });
