@@ -8,6 +8,7 @@ import asyncio
 import dataclasses
 import logging
 import subprocess
+import threading
 import time
 from types import SimpleNamespace
 
@@ -258,6 +259,34 @@ def test_typing_with_enter_at_choices_is_held_but_a_key_goes(monkeypatch):
     _, _, _, typed = _dispatch(_FC(name="press_key", args={"pane_id": "%1", "key": "Enter"}),
                                monkeypatch)
     assert typed == [("%1", "Enter", False, False)]
+
+
+def test_a_chat_that_ends_during_the_check_sends_nothing(monkeypatch):
+    """Live Chat stopped while a typed message waits on its check for choices: the check
+    finishes in its worker thread, and still no key goes in and nothing is invalidated."""
+    import threading
+    from contextlib import suppress
+
+    entered, release, typed, w = threading.Event(), threading.Event(), [], _Watcher()
+    w.invalidate_input_actions = lambda _p: typed.append("bump")
+    def check(_w, _p):  # no choices, once the chat has ended
+        entered.set()
+        release.wait(5)
+    monkeypatch.setattr(L.push, "typed_held", check)
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
+    fc = _FC(args={"pane_id": "%1", "text": "no, leave it", "press_enter": True})
+    async def chat():
+        task = asyncio.create_task(L._handle_tool_call(
+            _WS(), _Session(), fc, w, L._Meter("s1", "tester", P._DEFAULT[0])))
+        await asyncio.to_thread(entered.wait, 5)
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        release.set()  # asyncio.run then waits for the worker to finish
+    asyncio.run(chat())
+    assert entered.is_set()
+    assert typed == []
+    assert w.reparsed == []
 
 
 @pytest.mark.parametrize("text", [False, True])
@@ -1349,7 +1378,7 @@ def _forwarding(monkeypatch, *, ok, text=True, images=((("image/png", b"PNG")),)
             if obj["type"] == "propose":
                 meter.approvals[obj["id"]].set_result(ok)
 
-    async def attach(pane_id, pid, data, mime, caption):
+    async def attach(pane_id, pid, data, mime, caption, _watcher):
         events.append(("attach", pane_id, pid, data, mime, caption))
         return "/tmp/x.png", "path"
 
@@ -1381,13 +1410,27 @@ def test_forwarding_an_image_waits_for_send_and_binds_to_the_pane(monkeypatch):
 
 
 @pytest.mark.parametrize("check", [lambda _w, _p: L.push.PICKS, None])
-def test_forwarding_an_image_to_choices_is_held(monkeypatch, check):
-    """Its draft ends in Enter, which would pick the highlighted row; a check that fails
-    (None: tmux timed out) is a failed send, and the session goes on."""
+def test_forwarding_an_image_to_choices_is_held(monkeypatch, tmp_path, check):
+    """Its draft ends in Enter, which would pick the highlighted row: nothing typed, nothing
+    left staged. A check that fails (None: tmux timed out) is a failed send, and the session
+    goes on."""
+    from openbus import server
+
+    attach = server.attach_image  # the real one, which checks under the pane's send lock
     meter, ws, events, _ = _forwarding(monkeypatch, ok=True)
-    monkeypatch.setattr(L.push, "typed_held", check or _timeout)
+    monkeypatch.setattr(server, "attach_image", attach)
+    monkeypatch.setattr(server, "IMG_DIR", tmp_path)
+    monkeypatch.setattr(server, "_deliver_composer", lambda *a: events.append(a))
+    # Under `python -m openbus.server` this imported module's app never starts: the check
+    # gets Live Chat's own watcher.
+    monkeypatch.delattr(server.app.state, "watcher", raising=False)
+    seen = []
+    monkeypatch.setattr(L.push, "typed_held",
+                        lambda w, p: seen.append(w) or (check or _timeout)(w, p))
     assert _forward(meter, ws)["status"] == ("rejected" if check else "error")
+    assert [type(w) for w in seen] == [_Watcher]
     assert events == []
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
     if not check:
         *_, session, typed = _dispatch(
             _FC(args={"pane_id": "%1", "text": "hi", "press_enter": True}), monkeypatch)
@@ -1751,3 +1794,34 @@ def test_a_tool_call_that_raises_fails_the_receiver(monkeypatch):
         with pytest.raises(RuntimeError, match="tool bug"):
             _run(asyncio.wait_for(L._receiver(_WS(), session, _Watcher(),
                                               L._Meter("s", "a", P._DEFAULT[0])), 2))
+
+
+def test_a_cancelled_draft_still_queued_drops_its_staged_file(tmp_path, monkeypatch):
+    """Cancelled while every worker thread is busy: the draft still runs once one frees,
+    sends nothing, and removes the image it staged."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from openbus import server
+
+    staged, gate, sent = tmp_path / "shot.png", threading.Event(), []
+    staged.write_bytes(b"PNG")
+    # A regressed guard must fail here, never type into a real pane.
+    monkeypatch.setattr(server, "_deliver_composer", lambda *a: sent.append(a))
+
+    async def main():
+        asyncio.get_running_loop().set_default_executor(pool := ThreadPoolExecutor(1))
+        pool.submit(gate.wait)  # the only worker, busy
+        task = asyncio.ensure_future(server._attempt(
+            server._draft_attempt, "%1", "1", [("image/png", str(staged))]))
+        await asyncio.sleep(0)
+        task.cancel()
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 2)
+        finally:  # a failure above must not leave the worker, and so asyncio.run, waiting
+            gate.set()
+            pool.shutdown(wait=True)
+
+    asyncio.run(main())
+    assert not staged.exists()
+    assert not sent
