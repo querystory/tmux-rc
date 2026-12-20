@@ -50,7 +50,8 @@ var (
 	harnesses = []harness{claude, codex,
 		{"omp", ompSessions, ompIdentity, func(f []string) (Session, error) { return ReadOmp(f[0]) }, nil, runningOmp},
 		{"opencode", opencodeSessions, opencodeIdentity, ReadOpencode, opencodeChanged, nil},
-		{"freehand", freehandSessions, freehandIdentity, ReadFreehand, nil, nil}}
+		{"freehand", freehandSessions, freehandIdentity, ReadFreehand, nil, nil},
+		{"antigravity", antigravitySessions, antigravityIdentity, func(f []string) (Session, error) { return ReadAntigravity(f[0]) }, nil, runningAntigravity}}
 )
 
 // IndexTranscript indexes a Claude session and its subagents, skipping any whose

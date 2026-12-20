@@ -319,7 +319,7 @@ func RunningCodex() (map[string]Running, error) {
 }
 
 func runningCodex(procs *procCache) (map[string]Running, error) {
-	return openTranscripts(procs, "codex", codexSessionsDir(), codexProcess, codexThreadID)
+	return openTranscripts(procs, "codex", ".jsonl", codexProcess, codexThreadID, codexSessionsDir())
 }
 
 // codexProcess reads a codex command line: the app-server daemon holds every client's

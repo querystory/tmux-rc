@@ -97,10 +97,10 @@ func RunningOmp() (map[string]Running, error) {
 }
 
 func runningOmp(procs *procCache) (map[string]Running, error) {
-	return openTranscripts(procs, "omp", ompSessionsDir(), nil, func(path string) string {
+	return openTranscripts(procs, "omp", ".jsonl", nil, func(path string) string {
 		id, parent := ompIdentity(path)
 		return cmp.Or(parent, id) // a subagent runs inside its parent's process
-	})
+	}, ompSessionsDir())
 }
 
 func ompSessionsDir() string {
