@@ -179,6 +179,16 @@ def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
         pr_titles.fetch_pr("example-org/garden", 1)
 
 
+def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_path):
+    """An outage proves no repository absent from the export."""
+    def no(*_, **__): raise AssertionError("asked GitHub")
+    def lapsed(*_, **__): raise ValueError("Reauthentication is needed")
+    monkeypatch.setattr(pr_titles, "run_gh", no)
+    monkeypatch.setattr(type(bucket), "get", lapsed)
+    monkeypatch.setattr(pr_export, "shared", lambda: Export(tmp_path / "unread"))
+    assert pr_titles.fetch_pr("elsewhere/shed", 1) is None
+
+
 def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):
     assert bucket.export.title("example-org/garden", 1)["title"] == "Bed"
     monkeypatch.setitem(globals(), "ROW", ROW + "garden,2,https://github.com/example-org/garden/pull/2\n")

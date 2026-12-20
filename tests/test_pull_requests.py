@@ -229,15 +229,19 @@ def test_the_panes_prs_are_there_at_once_then_filled_in(world):
 
 def test_a_round_cut_short_after_a_failing_one_leaves_it_unready(world):
     world.pane(1)
-    world.events = [event(1, at="2036-01-01T00:00:00Z"), event(1, at="2036-01-02T00:00:00Z", text=(
-        "<sub>Codex review, round 2: P0 0, P1 1, P2 0</sub>\n" + pr_export.QS_REVIEW))]
+    world.events = [event(1, at="2036-01-01T00:00:00Z")]
+    world.write()
+    assert world.look()[1]["state"] == "ready"
+    world.events.append(event(1, at="2036-01-02T00:00:00Z", text=(
+        "<sub>Codex review, round 2: P0 0, P1 1, P2 0</sub>\n" + pr_export.QS_REVIEW)))
     world.write()
     assert world.look()[1]["state"] == "fix"
     world.events.append(event(1, at="2036-01-03T00:00:00Z", text=(
         "### Codex review, round 3\n\n<sub>Codex review, round 3: P0 0, P1 0, P2 0\n"
         + pr_export.QS_REVIEW)))
     world.write()
-    assert world.look()[1]["state"] == "fix"
+    card = world.look()[1]
+    assert card["state"] == "fix" and card["since"] == pr_export.when("2036-01-03T00:00:00Z")
 
 
 def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world):
@@ -498,9 +502,10 @@ def test_a_failed_screenshot_listing_is_tried_again_in_a_minute(monkeypatch, tmp
         assert clones.stale() == {REPO: 0}  # the page says so
         now[0] += pr_git.SOON - 1
         list(clones.refresh({REPO: {4}}, Event(), {REPO: {5}}, soon=after))  # a new PR waits too
+        assert len(ran) == 1
         now[0] += 1
-        list(clones.refresh({REPO: {4}}, Event(), soon=after))
-        assert len(ran) == 2
+        list(clones.refresh({REPO: {4}}, Event(), {REPO: {5}}, soon=after))
+        assert len(ran) == 2 and any("refs/pull/5/" in ref for ref in ran[-1])
         now[0] += pr_git.SOON
     listing[0] = ""  # it answers: the warning goes
     list(clones.refresh({REPO: {4}}, Event()))
