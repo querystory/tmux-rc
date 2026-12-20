@@ -540,7 +540,8 @@ def _launchers() -> list[dict]:
     # that can't run.
     stock = [_launcher(e) | {"auto": True} for e in _DEFAULT_LAUNCHERS]
     mine = json_list("TMUXRC_LAUNCHERS", stock, _launcher)
-    return mine + [e for e in stock if e["icon"] in AGENTS.keys() - {m["icon"] for m in mine}]
+    taken = {m["icon"] for m in mine} | {m["label"] for m in mine}  # new_window: label is key
+    return mine + [e for e in stock if e["icon"] in AGENTS and not {e["icon"], e["label"]} & taken]
 
 
 class ClientErrorBody(BaseModel):
@@ -1544,8 +1545,9 @@ def launchers():
     # configured launcher can't run instead of offering a button that opens a window
     # which dies in milliseconds. Never hide the entry: the user configured it, so the
     # reason has to be visible. The exception is a default entry nobody configured that
-    # can't run: hidden beside a configured list, and in the stock one when Try another
-    # agent can install it. Single-pane mode installs nothing.
+    # can't run: hidden beside a configured list, and in the stock one when the agent has an
+    # installer, which Try another agent offers when the programs it needs are found.
+    # Single-pane mode installs nothing.
     out = []
     path = tmux.server_path()  # once: the same answer for every entry
     ipath = _install_path(path)
@@ -1638,7 +1640,9 @@ def install_agent(name: str, request: Request):
     taken = {p.session for p in panes}
     session = next(s for n in itertools.count(1)
                    if (s := f"install-{name}" + (f"-{n}" if n > 1 else "")) not in taken)
-    run = AGENTS[name]["commands"][0]
+    # An npm install (--prefix ~/.local) puts the agent in ~/.local/bin, which a login
+    # profile adds to PATH only where it existed at login.
+    run = f'PATH="$HOME/.local/bin:$PATH" {AGENTS[name]["commands"][0]}'
     pane_id = tmux.new_session(session, str(Path.home()),
                                ["/bin/sh", "-c", f'{how[2]} && {run}; exec "${{SHELL:-sh}}"'],
                                AGENTS[name]["label"])

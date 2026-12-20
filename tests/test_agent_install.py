@@ -52,6 +52,12 @@ def test_a_launcher_by_its_own_path_stays(monkeypatch, tmp_path):
     assert got["more"][0]["name"] == "codex"
 
 
+def test_an_installed_agent_never_doubles_a_configured_label(monkeypatch):
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([{"label": "Gemini", "command": "gem"}]))
+    labels = [e["label"] for e in S._launchers()]
+    assert labels.count("Gemini") == 1 and labels[0] == "Gemini"
+
+
 def test_nothing_more_when_every_agent_is_installed(_host):
     _host[0].update({"codex", "opencode"})
     assert TestClient(S.app).get("/api/launchers").json()["more"] == []
@@ -63,7 +69,8 @@ def test_install_runs_the_registry_command_in_its_own_session(_host):
     [argv] = [a for a in _host[1] if a[0] == "new-session"]
     assert argv[argv.index("-s") + 1] == "install-codex"
     npm = "npm install -g --prefix ~/.local @openai/codex"
-    assert argv[-3:] == ["/bin/sh", "-c", f'{npm} && codex; exec "${{SHELL:-sh}}"']
+    run = 'PATH="$HOME/.local/bin:$PATH" codex'
+    assert argv[-3:] == ["/bin/sh", "-c", f'{npm} && {run}; exec "${{SHELL:-sh}}"']
     assert "rm -rf" not in " ".join(argv)
 
 
