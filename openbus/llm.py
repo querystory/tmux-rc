@@ -519,14 +519,23 @@ def _note_cache_failure(entry: _CacheEntry, exc: Exception, op: str) -> None:
     now = time.monotonic()
     with _cache_lock:
         entry.retry_after = max(entry.retry_after or 0.0, now + cooldown)
+        remaining = round(max(0.0, entry.retry_after - now))
         keep_live = op == "update" and entry.live is not None and now < entry.live[1]
     effect = (
         "pausing renewal (keeping live cache until expiry)"
         if keep_live else "falling back uncached"
     )
     logger.warning(
-        "Prompt cache %s failed (%s); %s for %ds", op, str(exc)[:120], effect, cooldown,
+        "Prompt cache %s failed (%s); %s for %ds", op, str(exc)[:120], effect, remaining,
     )
+
+
+def _cache_expiry(res, t_start: float, ttl: int) -> float:
+    expire = getattr(res, "expire_time", None)
+    ts = getattr(expire, "timestamp", None)
+    if callable(ts):
+        return time.monotonic() + max(0.0, ts() - time.time())
+    return t_start + ttl
 
 
 def _record_stamp(stamps: list[float], now: float) -> list[float]:
@@ -601,13 +610,14 @@ def _run_cache_worker(
         if update_name is not None:
             t_start = time.monotonic()
             try:
-                caches.update(
+                updated = caches.update(
                     name=update_name,
                     config=types.UpdateCachedContentConfig(ttl=ttl_str),
                 )
+                expires_at = _cache_expiry(updated, t_start, ttl)
                 with _cache_lock:
                     if entry.live is not None and entry.live[0] == update_name:
-                        entry.live = (update_name, t_start + ttl)
+                        entry.live = (update_name, expires_at)
                 return
             except Exception as e:  # noqa: BLE001 - recreate only on 404 / NOT_FOUND
                 code = _error_code(e)
@@ -648,10 +658,11 @@ def _run_cache_worker(
         if not name:
             _note_cache_failure(entry, RuntimeError("cache create returned no name"), "create")
             return
+        expires_at = _cache_expiry(created, t_start, ttl)
         discarded = False
         with _cache_lock:
             if entry.retry_after is None or time.monotonic() >= entry.retry_after:
-                entry.live = (name, t_start + ttl)
+                entry.live = (name, expires_at)
                 entry.used = False
                 entry.cached_hits.clear()
             else:

@@ -3,6 +3,7 @@
 import json
 import logging
 import threading
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -515,14 +516,81 @@ def test_update_501_keeps_live_cache_and_pauses_renewal_for_1h(env, caplog):
     assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
     assert len(fake.update_attempts) == 1 and len(fake.creates) == 1
 
-    # After expiry and past 5m transient window (still inside 1h permanent cooldown): stays paused.
-    clock.advance(llm._CACHE_RETRY_TEMP_S + margin + 60)
+    # Just before 1h after the 501 (t=+3550s, well past expiry and 5m window): still paused.
+    clock.advance(llm._CACHE_RETRY_PERM_S - 55)
     for i in range(llm._CACHE_MIN_HITS):
         assert llm.classify_text(_LONG_SYSTEM, f"cd-{i}") == {"activity": "idle"}
         clock.advance(1)
     llm._wait_prompt_caches()
     assert fake.generates[-1]["config"].cached_content is None
     assert len(fake.creates) == 1
+
+    # Past 1h after the 501 (t=+3613s): cache creation resumes cleanly.
+    fake.update_hook = None
+    clock.advance(60)
+    _warm_cache(clock, use_once=True)
+    assert len(fake.creates) == 2
+    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
+
+
+def test_server_expire_time_drives_cache_expiry_on_create_and_update(env, monkeypatch):
+    fake, clock = env
+    wall = _Clock(1_800_000_000.0)
+    monkeypatch.setattr(llm.time, "time", wall)
+    stamps: dict[str, float] = {}
+
+    def create_with_expire(*, model, config):
+        # Simulate a 30s credential refresh before Vertex returns expire_time = now + 400s.
+        clock.advance(30)
+        wall.advance(30)
+        stamps["created"] = clock()
+        fake.creates.append((model, config))
+        exp = datetime.fromtimestamp(wall(), tz=UTC) + timedelta(seconds=400)
+        return SimpleNamespace(name="projects/test/locations/global/cachedContents/1",
+                               expire_time=exp)
+
+    def update_with_expire(*, name, config):
+        clock.advance(15)
+        wall.advance(15)
+        stamps["updated"] = clock()
+        fake.updates.append((name, config))
+        exp = datetime.fromtimestamp(wall(), tz=UTC) + timedelta(seconds=1200)
+        return SimpleNamespace(name=name, expire_time=exp)
+
+    fake.create_hook = create_with_expire
+    fake.update_hook = update_with_expire
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"warm-{i}") == {"activity": "idle"}
+        if i < llm._CACHE_MIN_HITS - 1:
+            clock.advance(1)
+            wall.advance(1)
+    llm._wait_prompt_caches()
+    entry = next(iter(llm._prompt_caches.values()))
+    assert entry.live[1] == pytest.approx(stamps["created"] + 400.0)
+
+    # Drive 3 cached reads inside the renewal recency window, then enter refresh margin.
+    clock.advance(270)
+    wall.advance(270)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"use-{i}") == {"activity": "idle"}
+        clock.advance(1)
+        wall.advance(1)
+    clock.advance(20)  # now 293s after create (within 120s margin of 400s expiry)
+    wall.advance(20)
+    assert llm.classify_text(_LONG_SYSTEM, "p-renew") == {"activity": "idle"}
+    llm._wait_prompt_caches()
+    assert len(fake.updates) == 1
+    assert entry.live[1] == pytest.approx(stamps["updated"] + 1200.0)
+
+
+def test_note_cache_failure_logs_effective_remaining_pause(env, caplog):
+    _, clock = env
+    entry = llm._CacheEntry()
+    entry.retry_after = clock() + llm._CACHE_RETRY_PERM_S
+    clock.advance(100)
+    with caplog.at_level(logging.WARNING, logger="openbus.llm"):
+        llm._note_cache_failure(entry, _APIError("UNAVAILABLE", code=503), "create")
+    assert "3500s" in caplog.text
 
 
 def test_update_404_recreates_and_update_503_cools_down_without_backoff(env):
