@@ -187,6 +187,10 @@ def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_
     monkeypatch.setattr(type(bucket), "get", lapsed)
     monkeypatch.setattr(pr_export, "shared", lambda: Export(tmp_path / "unread"))
     assert pr_titles.fetch_pr("elsewhere/shed", 1) is None
+    (tmp_path / "empty").mkdir()
+    (tmp_path / "empty" / "github_prs.csv").write_text("")  # read while it is rewritten
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(tmp_path / "empty"))
+    assert pr_titles.fetch_pr("elsewhere/shed", 1) is None
 
 
 def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):

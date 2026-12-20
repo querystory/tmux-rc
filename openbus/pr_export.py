@@ -154,10 +154,11 @@ class Export:
             return self._titles[1].get((repo.lower(), number))
 
     def covers(self, repo: str) -> bool:
-        """Whether the titles read last list any PR of `repo`, or none could be read yet (an
-        outage is no proof the export lacks it): one they don't is asked elsewhere."""
+        """Whether the titles read last list any PR of `repo`, or none at all (an outage, or a
+        file read while it is rewritten, proves no repository absent): one they don't is asked
+        elsewhere."""
         with self._lock:
-            return self._titles[0] is None or any(r == repo.lower() for r, _ in self._titles[1])
+            return not self._titles[1] or any(r == repo.lower() for r, _ in self._titles[1])
 
     def ruled_out(self, repo: str, number: int) -> bool:
         """Whether a number the export doesn't list is no PR of `repo` (a bare "#N" about another
