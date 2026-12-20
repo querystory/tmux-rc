@@ -77,7 +77,7 @@ DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 192
+CARD_VERSION = 206
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -2197,7 +2197,7 @@ class Watcher:
             if read is not None:
                 self._prev_fp[pane_id] = read
             return state
-        held = dict(state)
+        held = dict(state, unconfirmed=state.get("question"))  # still held by push.typed_held
         self._drop_question(held, {key[1:]})
         if shown.get("state_since") is not None:  # the unread wait started no clock
             self._state_key[pane_id] = self._pending_key(shown)

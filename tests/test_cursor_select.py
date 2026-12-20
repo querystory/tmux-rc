@@ -576,3 +576,92 @@ def test_a_tagged_pointer_row_is_the_models_selected_option():
 
     assert read(0)["picker"] == picker_digest(TAGGED, asked)
     assert "picker" not in read(2)
+
+
+# Highlights drawn with no prompt glyph (invented wording): a radio dot under a ◆ prompt
+# row, and an arrow. The model's index is used only where that mark alone confirms it.
+RADIO = """  ▸ shell
+    command: touch beacon.txt
+
+◆  May the helper ring the bell?
+│  ○ Ring (ring it once)
+│  ● Ring always
+│  ○ Leave it
+└"""
+ARROW = """────────────────────
+ Ring the bell?
+   Yes
+ → No
+ ↑↓ navigate  enter select
+────────────────────"""
+BELL = ["Ring", "Ring always", "Leave it"]
+
+
+def _marked_question(screen, prompt, options, selected):
+    model = {"tool": "unknown", "question": {
+        "prompt": prompt, "answer_style": "cursor", "options": options, "selected": selected,
+        "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
+    return classify(PANE, f"{tmux.VISIBLE_SCREEN}\n{screen}", lambda s, t: model)["question"]
+
+
+@pytest.mark.parametrize(("screen", "prompt", "options", "selected"), [
+    (RADIO, "May the helper ring the bell?", BELL, 1),
+    (ARROW, "Ring the bell?", ["Yes", "No"], 1),
+    (ARROW.replace("   Yes\n → No", " → 1. Yes\n   2. No"), "Ring the bell?", ["Yes", "No"], 0),
+    (ARROW.replace("   Yes\n → No", "│ → Yes │\n│   No  │"), "Ring the bell?", ["Yes", "No"], 0),
+    (ARROW.replace("   Yes\n → No", " → 1 hour\n   2 hours"), "Ring the bell?",
+     ["1 hour", "2 hours"], 0),
+    (ARROW.replace("   Yes\n → No", " → 1. 1 hour\n   2. 2 hours"), "Ring the bell?",
+     ["1 hour", "2 hours"], 0),
+    (ARROW.replace("   Yes\n → No", " → ١. Yes\n   ٢. No"), "Ring the bell?", ["Yes", "No"], 0),
+    (ARROW.replace("   Yes\n → No", " → -1 hour\n   2 hours"), "Ring the bell?",
+     ["-1 hour", "2 hours"], 0),
+])
+def test_a_mark_that_confirms_the_models_index_lets_the_walk_send(monkeypatch, screen, prompt,
+                                                                   options, selected):
+    question = _marked_question(screen, prompt, options, selected)
+    assert question["selected"] == selected
+    assert question["picker"] == picker_digest(f"{tmux.VISIBLE_SCREEN}\n{screen}", prompt)
+    sent = []
+    monkeypatch.setattr(tmux, "find_pane", lambda p: PANE)
+    monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: f"{tmux.VISIBLE_SCREEN}\n{screen}")
+    monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
+    monkeypatch.setattr(tmux, "_run", lambda args, *a, **k: sent.append(args) or "")
+    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)
+    server.app.state.watcher = SimpleNamespace(request_reparse=lambda p: None, states=[])
+    body = {"keys": "Down", "enter": False, "literal": False,
+            "prompt": question["prompt"], "picker": question["picker"]}
+    assert TestClient(server.app).post(f"/api/panes/{PANE.id}/send", json=body).status_code == 200
+    assert any("Down" in args for args in sent)
+
+
+@pytest.mark.parametrize(("screen", "options", "selected"), [
+    (RADIO, BELL, 0),                                     # the index disagrees with the mark
+    (RADIO.replace("○ Leave", "● Leave"), BELL, 1),       # two rows marked
+    (RADIO.replace("●", "○"), BELL, 1),                   # no mark: a colour-only highlight
+    (RADIO.replace("○ Leave it\n", ""), BELL[:2], 1),     # two rows, two marks: either may be it
+    (RADIO.replace("│  ○ Ring (ring it once)\n", ""), BELL, 1),  # an option with no row
+    (RADIO, ["Ring always", "Ring", "Leave it"], 1),     # the options in another order
+    (f"{RADIO}\n◆  Mute it?\n│  ● Mute\n│  ○ Keep\n└", BELL, 1),  # a later picker's below
+    (RADIO.replace("│  ●", "│→ ●") + "\n◆  Mute it?\n│  ○ Mute\n│→ ● Keep\n└",
+     BELL, 1),                                            # with a mark of two parts too
+    # A decimal is no row number: "5 hours" is not the row "1.5 hours".
+    (RADIO.replace("○ Ring (ring it once)", "○ 1.5 hours"), ["5 hours", *BELL[1:]], 1),
+    # A sign is the label's, not a mark: "1 hour" is not the row "-1 hour".
+    (RADIO.replace("● Ring always", "● -1 hour"), [BELL[0], "1 hour", BELL[2]], 1),
+    # Every option on one row, the highlight in colour alone (Crush's permission box).
+    (RADIO.replace("│  ○ Ring (ring it once)\n│  ● Ring always\n│  ○ Leave it",
+                   "│     Ring      Ring always      Leave it"), BELL, 0),
+])
+def test_an_unconfirmed_index_gets_no_picker(screen, options, selected):
+    question = _marked_question(screen, "May the helper ring the bell?", options, selected)
+    assert "picker" not in question
+
+
+def test_a_marked_walk_is_held_to_the_command_above_its_prompt():
+    prompt = "May the helper ring the bell?"
+    assert picker_digest(RADIO, prompt) != picker_digest(RADIO.replace("touch", "rm"), prompt)
+    # A rule between the command and the prompt is no dialog edge a mark can vouch for.
+    ruled = "$ preview chimes\n" + ARROW
+    assert picker_digest(ruled, "Ring the bell?") != picker_digest(
+        ruled.replace("preview", "delete"), "Ring the bell?")
