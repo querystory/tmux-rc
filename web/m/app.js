@@ -7,7 +7,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -291,7 +291,7 @@ const post = (url, body, timeout) => request(url, { method: "POST", headers: { "
 // a failed report is never itself reported (no recursion).
 const reported = new Set();
 function reportError(kind, detail) {
-  const message = String(detail?.message ?? detail), key = `${kind}|${message}`;
+  const message = String(detail?.message ?? detail ?? ""), key = `${kind}|${message}`;
   if (reported.has(key) || reported.size >= 50) return;
   reported.add(key);
   fetch("/api/client-error", { method: "POST", headers: { "content-type": "application/json" },
@@ -1135,7 +1135,7 @@ function paintViewerForm() {
   const p = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
   if (form.hidden) return;
-  html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (Object.hasOwn(AGENTS, q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
+  html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
   $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
   const frame = $("scratch-viewer").querySelector("iframe"), quote = p && !p.secret && frame?.quote;
@@ -1649,7 +1649,7 @@ let fitDefault = stored("tmuxrc-fit-default", "auto"), tallRows = Number(stored(
 let followPhone = stored("tmuxrc-desktop-follows", "on");
 const setFollowPhone = (v) => { followPhone = v; store("tmuxrc-desktop-follows", v); paintSettings(); };
 let fitPicks = {}; try { fitPicks = JSON.parse(stored("tmuxrc-fit-picks", "{}")) || {}; } catch {}
-const paneKey = (id) => `${id}:${panes.find((p) => p.pane_id === id)?.birth}`;
+const paneKey = (id) => `${id}:${panes.find((p) => p.pane_id === id)?.birth ?? ""}`;
 const fitMode = (id) => fitPicks[paneKey(id)] || fitDefault;
 function fitTo(id, cols) {
   // Not before the pane is in state: its own pick is filed under its incarnation, which
@@ -2233,7 +2233,7 @@ function cursorIO(id, committed) {
   // the key does exactly what the walk computed. With no digest (classify grounded no
   // highlight) there is nothing to hold a key to, so none is sent and the walk stops here.
   const send = (body, q) => q.picker
-    && sendKeys({ ...body, enter: false, prompt: q.prompt, picker: q.picker }, id);
+    && sendKeys({ ...body, enter: false, prompt: q.prompt ?? "", picker: q.picker }, id);
   return {
     question: () => pane()?.question || null,
     parsedAt: () => pane()?.parsed_at || 0,
@@ -3207,7 +3207,7 @@ async function submitSnooze(paneId, until, birth = "", askId = "") {
 }
 async function wakePane(paneId, birth) {
   const target = panes.find((p) => p.pane_id === paneId);
-  birth ??= target?.birth;
+  birth ??= target?.birth ?? "";
   text($("snooze-error"), "");
   if ($("snooze-dialog").open) $("snooze-choices").inert = true;
   try {
@@ -3228,7 +3228,7 @@ function openSnooze(paneId = active) {
   text($("snooze-error"), "");
   const rows = [
     ...(snoozed ? [["Wake now", "Return to Needs you right away", () => wakePane(pane.pane_id, pane.birth)]] : []),
-    ...snoozePresets().map(([label, sub, until]) => [label, sub, () => submitSnooze(pane.pane_id, until, pane.birth, pane.ask_id ?? "")]),
+    ...snoozePresets().map(([label, sub, until]) => [label, sub, () => submitSnooze(pane.pane_id, until, pane.birth ?? "", pane.ask_id ?? "")]),
   ];
   $("snooze-choices").replaceChildren(...rows.map(([label, sub, go]) => {
     const b = document.createElement("button"); b.type = "button";
@@ -3264,7 +3264,7 @@ $("rename-pane").onclick = () => {
 const SESSION_HINT = "A session name is letters, digits, spaces, _ and -, starting with a letter or digit.";
 $("rename-form").onsubmit = async (e) => {
   e.preventDefault();
-  const body = { birth: renaming.birth, was: renaming.session || "" };
+  const body = { birth: renaming.birth ?? "", was: renaming.session || "" };
   for (const [key, id] of [["name", "pane-label"], ["session", "session-label"]]) if ($(id).value !== $(id).defaultValue) body[key] = $(id).value;
   if (!("name" in body || "session" in body)) return $("rename-dialog").close();
   $("rename-save").disabled = true;
@@ -3278,7 +3278,7 @@ $("rename-form").onsubmit = async (e) => {
 // `birth` is the incarnation the menu or sheet was drawn for: a newer pane under its %N is refused.
 async function killWindow(pane, birth) {
   if (!pane) return;
-  try { await endPane(pane, `close?birth=${encodeURIComponent(birth)}`, "Closing…"); } catch (error) { if (error.status !== 404) notice(`Could not kill this window: ${error.detail || error.message}`, 6000); }
+  try { await endPane(pane, `close?birth=${encodeURIComponent(birth ?? "")}`, "Closing…"); } catch (error) { if (error.status !== 404) notice(`Could not kill this window: ${error.detail || error.message}`, 6000); }
 }
 // Confirmed in the app's own sheet, like Expunge, rather than a native confirm().
 $("kill-pane").onclick = () => { closePaneMenu(); const pane = active, birth = panes.find((p) => p.pane_id === pane)?.birth; expungeSheet("Kill this tmux window? Whatever is running in it will end.", () => killWindow(pane, birth), true); };
@@ -3326,7 +3326,7 @@ $("expunge-pane").onclick = async () => {
   const birth = panes.find((p) => p.pane_id === pane)?.birth; // the incarnation this menu is for
   if (!pane) return;
   let plan;
-  try { plan = await request(`${paneUrl(pane, "expunge")}?birth=${encodeURIComponent(birth)}`); } catch (error) { return expungeSheet(`Could not expunge this window: ${error.detail || error.message}`); }
+  try { plan = await request(`${paneUrl(pane, "expunge")}?birth=${encodeURIComponent(birth ?? "")}`); } catch (error) { return expungeSheet(`Could not expunge this window: ${error.detail || error.message}`); }
   if (plan.nothing) return expungeSheet("This window has no saved conversation to expunge. Close the window instead?", () => killWindow(pane, birth), true);
   const harness = plan.harness === "codex" ? "Codex" : "Claude Code", n = plan.files.length;
   expungeSheet(`This kills the tmux window of “${title}”, ending everything running in it, and permanently deletes its ${harness} session ${plan.session_id.slice(0, 8)}: ${items(n)}${plan.shared.length ? `, plus its entries in ${plan.shared.join(", ")}` : ""}.${plan.harness === "codex" ? " Codex's own databases keep their copy of the thread." : ""}`, async () => {
@@ -3362,7 +3362,7 @@ const moveSheet = (other) => async () => {
   const failed = (what, maybe, error) => notice(error.status === undefined ? `Connection lost; ${maybe}` : `Could not ${what}: ${error.detail || error.message}`, 6000);
   // The session it runs now, which every request below is bound to (Expunge's preview names it).
   let session_id, size;
-  try { ({ session_id, size } = await request(`${paneUrl(pane.pane_id, "expunge")}?birth=${encodeURIComponent(pane.birth)}`)); }
+  try { ({ session_id, size } = await request(`${paneUrl(pane.pane_id, "expunge")}?birth=${encodeURIComponent(pane.birth ?? "")}`)); }
   catch (error) { return failed("move this session", "nothing was moved.", error); }
   if (!session_id) return notice("This window has no saved conversation to move.", 6000);
   const sheet = (what, choices) => {

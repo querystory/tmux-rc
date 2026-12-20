@@ -1,6 +1,5 @@
 import { atlasCharts, fleetChart, latestAverage, shownStates, unchanged } from './atlas-charts.js';
-import { needsYou, isSnoozed, markWorking, modelProvider, paneName } from './pane-model.js';
-import { AGENTS } from './agents.js';
+import { needsYou, isSnoozed, markWorking, modelProvider, paneName, AGENT_TOOLS } from './pane-model.js';
 
 export const STATES = ['Needs you', 'Running', 'Idle', 'Unknown', 'Compacting', 'Waiting', 'Quota blocked'];
 const sum = rows => rows.some(row => row == null) ? null : STATES.map((_, i) => rows.reduce((n, row) => n + (row[i] || 0), 0));
@@ -29,7 +28,7 @@ function liveCounts(panes) {
     counts[stateOf(p)]++;
     // Omitted means none parsed (the agent's own count still applies); null means unmeasured.
     const subs = 'subagents' in p ? p.subagents : [];
-    if (fleet.metric !== 'all' || !Object.hasOwn(AGENTS, p.tool) || !Array.isArray(subs)) return;
+    if (fleet.metric !== 'all' || !AGENT_TOOLS.has(p.tool) || !Array.isArray(subs)) return;
     const busy = counts[1] + counts[4];
     subs.forEach(a => { if (a && a.state !== 'done') counts[stateOf({ activity: a.state, waiting_on: a.waiting_on || 'external' })]++; });
     counts[1] += Math.max(0, (p.agents || 0) - (counts[1] + counts[4] - busy));
@@ -441,7 +440,7 @@ function goalControl(icon) {
     button.innerHTML = `${icon('target', 14)}<span></span>${icon('pencil', 12)}`;
     button.querySelector('span').textContent = goal == null ? 'Set goal' : 'Goal ';
     if (goal != null) button.querySelector('span').append(el('b', '', String(goal)));
-    button.onclick = () => { draft = String(goal); draftInvalid = false; setFleet({}); };
+    button.onclick = () => { draft = String(goal ?? ''); draftInvalid = false; setFleet({}); };
     return button;
   }
   const box = el('span', 'fleet-goal editing');
