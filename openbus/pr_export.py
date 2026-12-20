@@ -82,13 +82,14 @@ def to_fix(text: str) -> bool:
     if (markers := [i for i, line in enumerate(own) if line == QS_REVIEW])[1:]:
         return True  # a round has one: two leave it unclear which counts
     for i in markers:
-        summaries += [(line.removesuffix("</sub>").partition(": ")[2], None)
+        # A count cut short (no closing tag or ").") reads unclean.
+        summaries += [(line[:-6].partition(": ")[2] if line.endswith("</sub>") else "", None)
                       for line in own[max(i - 1, 0):i + 2]
-                      if line.startswith("<sub>Codex review, round ") and line.endswith("</sub>")]
+                      if line.startswith("<sub>Codex review, round ")]
         heading, counts = [*own[i + 1:i + 3], "", ""][:2]
         many, found, rest = counts.partition(" findings (")
         if heading.startswith("#") and "Codex review, round " in heading:  # a count must follow
-            summaries.append((rest.removesuffix(").") if found else "", many))
+            summaries.append((rest[:-2] if found and rest.endswith(").") else "", many))
     # Every count beside every marker must read clean: one that differs is not unambiguous.
     return not (summaries and all(_clean(*summary) for summary in summaries))
 

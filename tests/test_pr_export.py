@@ -102,6 +102,9 @@ def test_a_round_of_qs_review(text, is_):
     ((f"<sub>Codex review, round 6: P0 0, P1 0, P2 0</sub>\n{M}\n- [P1] a finding\n{M}\n"
       "### Codex review, round 7\n\nthe count lost"), True),  # nor a second with no count
     (f"{M}\n### Codex review, round 7\n\nthe count lost", True),
+    (f"{M}\n### Codex review, round 7\n\n0 findings (P0 0, P1 0, P2 0, P3 0", True),
+    (f"<sub>Codex review, round 7: P0 0, P1 0, P2 0</sub>\n{M}\n<sub>Codex review, round 7: P1 1",
+     True),
     # A finding's words count for nothing, however they read.
     (("- [P3] see docs/P2/2026.md, P1 3 and P2 \u00b2\n"
       f"<sub>Codex review, round 7: P0 0, P1 0, P2 0</sub>\n{M}"), False),

@@ -57,6 +57,7 @@ class Clones:
                                        if isinstance(went, list) and len(went) == 2}
         self._at: dict[str, str | None] = {}  # repository, lowercase -> its clone's git dir
         self._fetched: dict[str, float] = {}
+        self._retry: dict[str, float] = {}  # a clone's git dir -> when to try a failed fetch again
         self._heads: dict[str, dict[str, str]] = {}  # repository -> {branch: commit}
         self._pulls: dict[str, dict[int, str]] = {}  # repository -> {PR: its head commit}
         self._asked: dict[str, set[int]] = {}  # a clone's git dir -> the PRs whose heads it fetched
@@ -88,9 +89,9 @@ class Clones:
         done, due = queue.Queue(), {}
         for repo, numbers in shots.items():
             prs = (heads or {}).get(repo, set())
-            if (at := self._at.get(repo)) and (
-                    time.time() - self._fetched.get(at, 0) >= (SOON if repo in soon else FETCH)
-                    or prs - self._asked.get(at, set())):
+            if (at := self._at.get(repo)) and (prs - self._asked.get(at, set()) or (
+                    time.time() >= retry if (retry := self._retry.get(at)) else
+                    time.time() - self._fetched.get(at, 0) >= (SOON if repo in soon else FETCH))):
                 due[at] = (repo, numbers, prs)
 
         def one(at: str, numbers: set[int], prs: set[int]) -> None:
@@ -121,7 +122,7 @@ class Clones:
             left -= 1
             last, fine = self._went.get(at, (0, True))
             if not worked:  # tried again in a minute, not at the next ordinary fetch
-                self._fetched[at] = time.time() - (SOON if due[at][0] in soon else FETCH) + SOON
+                self._retry[at] = time.time() + SOON
                 self._note(at, last, worked=False)
                 if fine:
                     logger.warning("pull requests: %s can't be fetched, so its lines may be old",
@@ -129,6 +130,7 @@ class Clones:
             if brought or (worked and not fine):  # an agent's own fetch may have been first
                 yield
             if worked:  # only now that what it brought is shown; as of its start, to be safe
+                self._retry.pop(at, None)
                 self._note(at, self._fetched[at], worked=True)
 
     def _note(self, at: str, last: float, *, worked: bool) -> None:

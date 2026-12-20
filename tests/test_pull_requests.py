@@ -316,23 +316,29 @@ def test_a_tracked_pr_outlives_its_pane_and_the_daemon_until_it_ends(world):
     assert world.look() == {}  # forgotten: nothing here works on it
 
 
-def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypatch):
+def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypatch, tmp_path):
     """Kept after its pane closes, unseen and unfetched, until the export lists it: also the
-    first PR of a repository the export has nothing of yet."""
-    asked, refresh, shed = [], world.board.clones.refresh, "example-org/shed"
-    monkeypatch.setattr(world.board.clones, "refresh", lambda shots, stopping, heads, soon: (
-        asked.append(heads), refresh(shots, stopping, heads, soon))[1])
+    first PR of a repository the export has nothing of yet, in a clone beside the other."""
+    shed, fetched = "example-org/shed", []
+    clone = tmp_path / "src" / "shed"
+    clone.mkdir()
+    subprocess.run(["git", "-C", str(clone), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(clone), "remote", "add", "origin",
+                    f"https://github.com/{shed}.git"], check=True)
+    monkeypatch.setattr(pr_git, "fetch", lambda at, *refs: (fetched.append(at), True)[1])
     world.pane(8)
     world.states[0]["prs"].append({"repo": shed, "number": 1})
     card = world.look()[8]
     assert (card["title"], card["why"]) == (f"{REPO}#8", "not in the export yet")
-    world.states, asked[:] = [], []
+    assert str(clone / ".git") in fetched  # found beside the other, and fetched while shown
+    world.states, fetched[:] = [], []
+    world.board.clones._fetched.clear()  # past the five minutes
     assert world.look() == {}
-    assert asked == [{}]  # kept, but neither shown nor fetched
+    assert fetched == []  # kept, but neither shown nor fetched
     world.prs += [exported(8), exported(1, repo=shed)]  # the export catches up
     world.write()
     assert sorted(p["repo"] for p in world.look().values()) == [REPO, shed]
-    assert asked[-1] == {REPO: {8}, shed: {1}}
+    assert str(clone / ".git") in fetched
 
 
 def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(world):
@@ -443,6 +449,7 @@ def test_the_rows_are_new_before_the_warning_goes(world, monkeypatch):
     monkeypatch.setattr(pr_git, "fetch", fetch)
     monkeypatch.setattr(clones, "_note", noted)
     clones._fetched.clear()
+    clones._retry.clear()
     after = world.look()[1]
     assert before["size"]["code"] == [1, 0] and after["size"]["code"] == [9, 0]
     assert [(p["size"]["code"], p["stale"]) for p in seen] == [([9, 0], 0)]
@@ -465,22 +472,26 @@ def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch,
 
 
 def test_a_failed_screenshot_listing_is_tried_again_in_a_minute(monkeypatch, tmp_path):
-    ran, now = [], [1000.0]
-    monkeypatch.setattr(pr_git, "git", lambda *_a: None)  # the listing times out
+    ran, now, listing = [], [1000.0], [None]  # the listing times out
+    monkeypatch.setattr(pr_git, "git", lambda *_a: listing[0])
     monkeypatch.setattr(pr_git, "fetch", lambda _at, *refs: ran.append(refs) or True)
     monkeypatch.setattr(pr_git.time, "time", lambda: now[0])
     clones = pr_git.Clones(tmp_path / "fetched.json")
     clones._at[REPO] = "/x/.git"
-    for soon in (frozenset(), frozenset({REPO})):  # as often, while a merge is awaited
+    # Whether a merge is awaited when it fails or after (polling then each SOON) changes nothing.
+    for before, after in ((frozenset(), frozenset({REPO})), (frozenset({REPO}), frozenset())):
         ran.clear()
-        list(clones.refresh({REPO: {4}}, Event(), soon=soon))
+        list(clones.refresh({REPO: {4}}, Event(), soon=before))
         assert clones.stale() == {REPO: 0}  # the page says so
         now[0] += pr_git.SOON - 1
-        list(clones.refresh({REPO: {4}}, Event(), soon=soon))
+        list(clones.refresh({REPO: {4}}, Event(), soon=after))
         now[0] += 1
-        list(clones.refresh({REPO: {4}}, Event(), soon=soon))
+        list(clones.refresh({REPO: {4}}, Event(), soon=after))
         assert len(ran) == 2
-        now[0] += pr_git.FETCH
+        now[0] += pr_git.SOON
+    listing[0] = ""  # it answers: the warning goes
+    list(clones.refresh({REPO: {4}}, Event()))
+    assert len(ran) == 3 and clones.stale() == {}
 
 
 def test_resume_opens_the_session_or_says_why_not(monkeypatch):

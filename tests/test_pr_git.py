@@ -218,6 +218,7 @@ def test_a_clone_that_cannot_be_fetched_says_so_and_since_when(clone, tmp_path, 
         answers[:] = given
         for _ in given:
             clones._fetched.clear()
+            clones._retry.clear()
             list(clones.refresh({REPO: set()}, Event()))
         return clones.stale()
     clones, began = _facts(clone)[0], time.time()
