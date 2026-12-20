@@ -628,11 +628,12 @@ def test_side_by_side_stamp_and_push_landed(tmp_path, monkeypatch):
     assert s1 != s2
 
     # Drive PushManager.landed() across multiple folders: verifies 1 batched find, page
-    # detection, and retry of folders when a find batch fails with OSError.
+    # detection, E2BIG split, and OSError in-process fallback (matching main semantics).
     for name in ("p1", "p2"):
         d = scratch_root / name
         d.mkdir()
         (d / "meta.json").write_text(json.dumps({"title": name, "created": "2026-12-19T18:00:00Z"}))
+
     class FakeSender:
         def __init__(self):
             self.sent: list[dict] = []
@@ -649,17 +650,7 @@ def test_side_by_side_stamp_and_push_landed(tmp_path, monkeypatch):
         scratch=scratch_root,
     )
 
-    # Simulate first tick failing with OSError: failed folders must stay eligible for retry.
     real_run = subprocess.run
-    monkeypatch.setattr(
-        subprocess, "run",
-        lambda args, *a, **kw: (_ for _ in ()).throw(OSError("E2BIG"))
-        if args and args[0] == "find" else real_run(args, *a, **kw),
-    )
-    mgr.landed()
-    assert "p1" not in mgr._mtimes and "p2" not in mgr._mtimes
-
-    # Second tick succeeds in 1 find (both folders start as pending since index.html is missing).
     find_calls = 0
 
     def counted_run(args, *a, **kw):
@@ -682,85 +673,45 @@ def test_side_by_side_stamp_and_push_landed(tmp_path, monkeypatch):
     assert len(sender.sent) == 2
     assert {s["title"] for s in sender.sent} == {"Ready: p1", "Ready: p2"}
 
-    # Nonzero exit with one broken folder (even with an apostrophe in its name) binary-splits
-    # to scan healthy folders cleanly while isolating only the broken folder(s); startup
-    # suppression checks the page file's own mtime so adding a thumbnail/unrelated file does
-    # not cause a duplicate Ready push, while a page that lands after startup DOES announce.
-    from datetime import UTC, datetime
+    # E2BIG on multi-folder batch splits cleanly; missing find falls back to in-process walk
+    # so healthy folders are still discovered and settled rather than silently dropped.
+    import errno
 
     scratch2 = tmp_path / "scratch2"
     scratch2.mkdir()
-    recent_iso = datetime.now(UTC).isoformat()
-    # "healthy": readable at startup -> scanned immediately even when sibling fails.
-    # "already-done": complete at startup, fails startup scan, gets a thumb/unrelated file
-    #                 before retry -> page mtime <= startup_wall -> MUST NOT notify.
-    # "folder's name": pending (meta.json only) at startup, fails startup scan, index.html
-    #                  lands after startup -> page mtime > startup_wall -> MUST notify.
-    d_ok = scratch2 / "healthy"
-    d_ok.mkdir()
-    (d_ok / "index.html").write_text("<h1>ok</h1>")
-    (d_ok / "meta.json").write_text(json.dumps({"title": "ok", "created": recent_iso}))
+    for name in ("healthy", "healthy2"):
+        d = scratch2 / name
+        d.mkdir()
+        (d / "index.html").write_text(f"<h1>{name}</h1>")
+        (d / "meta.json").write_text(json.dumps({"title": name}))
 
-    d_done = scratch2 / "already-done"
-    d_done.mkdir()
-    (d_done / "index.html").write_text("<h1>done</h1>")
-    (d_done / "meta.json").write_text(json.dumps({"title": "done", "created": recent_iso}))
+    split_calls = 0
 
-    d_pend = scratch2 / "folder's name"
-    d_pend.mkdir()
-    (d_pend / "meta.json").write_text(json.dumps({"title": "landed", "created": recent_iso}))
+    def e2big_multi(args, *a, **kw):
+        nonlocal split_calls
+        if args and args[0] == "find":
+            split_calls += 1
+            if sum(1 for x in args[1:] if str(scratch2) in x) > 1:
+                raise OSError(errno.E2BIG, "Argument list too long")
+        return real_run(args, *a, **kw)
 
-    sender2 = FakeSender()
+    monkeypatch.setattr(subprocess, "run", e2big_multi)
+    res_e2big = scratch.files_for(scratch2, ["healthy", "healthy2"])
+    assert set(res_e2big.keys()) == {"healthy", "healthy2"}
+    assert split_calls == 3
+
     settled_items: list[dict] = []
     mgr2 = push.PushManager(
         W.Watcher(target=None, use_llm=False),
         store=push.PushStore(tmp_path / "subs2.json"),
-        sender=sender2,
+        sender=FakeSender(),
         scratch=scratch2,
         settled=settled_items.append,
     )
-    # Also test a prebuilt index.html with an older preserved mtime moved into an
-    # unreadable-at-startup folder (simulating _has_index returning None): rename bumps ctime.
-    d_moved = scratch2 / "moved-in"
-    d_moved.mkdir()
-    (d_moved / "meta.json").write_text(json.dumps({"title": "moved", "created": recent_iso}))
-    prebuilt = tmp_path / "prebuilt.html"
-    prebuilt.write_text("<h1>moved</h1>")
-    old_ts = time.time() - 120
-    os.utime(prebuilt, (old_ts, old_ts))
-
-    failing_dirs = {str(d_done), str(d_pend), str(d_moved)}
-    orig_has_index = push._has_index
     monkeypatch.setattr(
-        push, "_has_index",
-        lambda folder: None if folder == d_moved else orig_has_index(folder),
+        subprocess, "run",
+        lambda args, *a, **kw: (_ for _ in ()).throw(FileNotFoundError("no find"))
+        if args and args[0] == "find" else real_run(args, *a, **kw),
     )
-
-    def partial_find(args, *a, **kw):
-        if args and args[0] == "find" and any(p in failing_dirs for p in args[1:]):
-            return subprocess.CompletedProcess(args, 1, b"", b"find: Permission denied\n")
-        return real_run(args, *a, **kw)
-
-    monkeypatch.setattr(subprocess, "run", partial_find)
     mgr2.landed()
-    # Binary split isolated only failing dirs; "healthy" was actually read & settled on tick 1.
-    assert "healthy" in {i["name"] for i in settled_items}
-    assert "already-done" not in mgr2._mtimes and "folder's name" not in mgr2._mtimes
-    assert "already-done" in mgr2._startup_pending and "folder's name" in mgr2._startup_pending
-    assert sender2.sent == []
-
-    # Before retry: an unrelated file + thumbnail are added to "already-done", "folder's name"
-    # writes a new index.html, and "moved-in" renames a prebuilt index.html with old mtime.
-    time.sleep(0.02)
-    (d_done / "thumb.webp").write_bytes(b"img")
-    (d_done / "notes.txt").write_text("extra")
-    (d_pend / "index.html").write_text("<h1>landed</h1>")
-    prebuilt.replace(d_moved / "index.html")
-
-    # Retry succeeds: "already-done" stays suppressed; both newly landed and renamed-in
-    # pages announce Ready.
-    monkeypatch.setattr(subprocess, "run", real_run)
-    mgr2.landed()
-    assert "already-done" in mgr2._mtimes and "folder's name" in mgr2._mtimes
-    assert not mgr2._startup_pending
-    assert {s["title"] for s in sender2.sent} == {"Ready: landed", "Ready: moved"}
+    assert {i["name"] for i in settled_items} == {"healthy", "healthy2"}

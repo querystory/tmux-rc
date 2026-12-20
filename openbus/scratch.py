@@ -154,14 +154,12 @@ _FIND_BATCH_BYTES = 64 * 1024  # stay well below OS ARG_MAX for large galleries
 _FIND_BATCH_MAX = 256
 
 
-def _find_files(
-    root: Path, tops: list[Path], *, failed: set[str] | None = None,
-) -> dict[str, list[tuple[float, str]]]:
+def _find_files(root: Path, tops: list[Path]) -> dict[str, list[tuple[float, str]]]:
     """Run bounded-batch `find` across `tops` (scratch or selected folders), never
     descending into a hidden directory (.git) nor following a directory link, and keeping
     a file link only if it resolves inside its folder. Preserves GIL avoidance for large
-    directory trees while staying well below OS ARG_MAX. Folders in any batch that fails
-    to launch are added to `failed` so callers can retry them."""
+    directory trees while staying well below OS ARG_MAX; falls back to in-process walking
+    if `find` cannot be launched."""
     out: dict[str, list[tuple[float, str]]] = defaultdict(list)
     if not tops:
         return out
@@ -178,35 +176,26 @@ def _find_files(
     if cur:
         batches.append(cur)
     start = len(str(root)) + 1  # strings, not Paths: thousands of them, under the GIL too
-    # Binary-split any batch that fails (nonzero exit or E2BIG) when the caller tracks
-    # `failed`, isolating only the broken folder(s) without parsing locale-dependent stderr.
     pending: list[list[Path]] = list(reversed(batches))
     while pending:
         batch = pending.pop()
         try:
-            proc = subprocess.run(
+            listed = subprocess.run(
                 ["find", *(str(t) for t in batch), "-mindepth", "1", "-name", ".*", "-prune",
                  "-o", "(", "-type", "f", "-o", "-type", "l", ")", "-printf", r"%y %T@ %p\0"],
-                capture_output=True, check=False)
-        except OSError as e:  # no find or exec failure (e.g. E2BIG)
+                capture_output=True, check=False).stdout
+        except OSError as e:  # E2BIG or missing find: split if possible, else walk in-process
             if e.errno == errno.E2BIG and len(batch) > 1:
                 mid = len(batch) // 2
                 pending.append(batch[mid:])
                 pending.append(batch[:mid])
                 continue
             logger.warning("scratch: cannot list %s: %s", batch[0], e)
-            if failed is not None:
-                failed.update(t.name for t in batch)
+            for top in batch:
+                if top != root:
+                    out[top.name].extend(_folder_files(top))
             continue
-        if proc.returncode != 0 and failed is not None:
-            if len(batch) > 1:
-                mid = len(batch) // 2
-                pending.append(batch[mid:])
-                pending.append(batch[:mid])
-                continue
-            failed.add(batch[0].name)
-            continue
-        for row in proc.stdout.split(b"\0")[:-1]:
+        for row in listed.split(b"\0")[:-1]:
             kind, at, path = os.fsdecode(row).split(" ", 2)
             name, sub, _ = path[start:].partition("/")
             if not sub:  # a loose file of scratch, or a folder link, which find never enters
@@ -222,9 +211,7 @@ def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
     return _find_files(root, [top])
 
 
-def files_for(
-    root: Path, names: list[str], *, failed: set[str] | None = None,
-) -> dict[str, list[tuple[float, str]]]:
+def files_for(root: Path, names: list[str]) -> dict[str, list[tuple[float, str]]]:
     """Batch `{name: [(mtime, path)]}` for a subset of folders under `root` in bounded
     `find` invocations instead of spawning `find` per folder."""
     tops = []
@@ -237,7 +224,7 @@ def files_for(
                 tops.append(folder)
         except OSError:
             continue
-    return _find_files(root, tops, failed=failed)
+    return _find_files(root, tops)
 
 
 def _folder_files(folder: Path) -> list[tuple[float, str]]:

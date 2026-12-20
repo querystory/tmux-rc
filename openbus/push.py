@@ -16,14 +16,13 @@ import logging
 import os
 import queue
 import secrets
-import stat
 import subprocess
 import tempfile
 import threading
 import time
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
@@ -533,19 +532,6 @@ def _stamp(log: deque, entry: dict) -> None:
     log.append({**entry, "at": max(int(time.time() * 1000), log[-1]["at"] + 1 if log else 0)})
 
 
-def _has_index(folder: Path) -> bool | None:
-    """Whether `folder` already holds index.html/index.md; None if `folder` is unreadable."""
-    for name in ("index.html", "index.md"):
-        try:
-            if stat.S_ISREG(os.stat(folder / name).st_mode):
-                return True
-        except FileNotFoundError:
-            continue
-        except OSError:
-            return None
-    return False
-
-
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
                  wall_clock=time.time, sender=None, scratch: Path | None = None,
@@ -566,11 +552,6 @@ class PushManager:
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
         self.settled = settled  # told of every folder seen whole after a change, news or not
         self._mtimes: dict[str, tuple] | None = None
-        # Startup folders whose initial scan failed: name -> (folder_inode, had_index).
-        # `had_index` is True/False when the folder was readable at startup, or None when
-        # unreadable (falling back to rename-aware max(mtime, ctime) <= startup_wall).
-        self._startup_wall: float | None = None
-        self._startup_pending: dict[str, tuple[int, bool | None]] = {}
         self._published: dict[str, int] = {}  # a published folder's files, as last read
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
@@ -660,19 +641,9 @@ class PushManager:
         now = self.clock()
         if not self.scratch:
             return
-        scanned = {}
-        inodes = {}
-        for e in os.scandir(self.scratch):
-            st = e.stat(follow_symlinks=False)
-            scanned[e.name] = (st.st_mtime_ns, _mtime(Path(e.path, "meta.json")))
-            inodes[e.name] = st.st_ino
-        seen, self._mtimes = self._mtimes, scanned
-        if seen is None:
-            self._startup_wall = self.wall_clock()
-        # Keep startup markers only while the same folder inode still exists.
-        self._startup_pending = {
-            n: info for n, info in self._startup_pending.items() if inodes.get(n) == info[0]
-        }
+        seen, self._mtimes = self._mtimes, {  # a meta.json finished in place: the folder's alone
+            e.name: (e.stat(follow_symlinks=False).st_mtime_ns, _mtime(Path(e.path, "meta.json")))
+            for e in os.scandir(self.scratch)}
         # Removed: forgotten.
         self._waiting = {k: v for k, v in self._waiting.items() if k[0] in self._mtimes}
         self._done = {k for k in self._done if k[0] in self._mtimes}
@@ -684,44 +655,11 @@ class PushManager:
         waiting = {name for (name, _), verb in self._waiting.items() if verb == "Updated"}
         to_read = [n for n, at in self._mtimes.items()
                    if (seen or {}).get(n) != at or n in waiting or n in self._published]
-        # Batched `find` across changed/published folders instead of N spawns; any folder
-        # whose batch fails to run stays eligible for retry on the next tick.
-        failed: set[str] = set()
-        files_by_name = scratch.files_for(self.scratch, to_read, failed=failed) if to_read else {}
-        if seen is None:
-            for name in failed:
-                if name in inodes:
-                    self._startup_pending[name] = (inodes[name], _has_index(self.scratch / name))
-        for name in failed:
-            if seen is not None and name in seen:
-                self._mtimes[name] = seen[name]
-            else:
-                self._mtimes.pop(name, None)
+        # Bounded batched `find` across changed/published folders instead of N spawns.
+        files_by_name = scratch.files_for(self.scratch, to_read) if to_read else {}
         for name in to_read:
-            if name in failed:
-                continue
-            startup_info = self._startup_pending.pop(name, None)
             item = scratch.read(self.scratch, self.scratch / name,
                                 files=files_by_name.get(name, []))
-            page_at = None
-            if item and item["page"]:
-                with suppress(OSError):
-                    pst = item["page"].stat()
-                    page_at = max(pst.st_mtime, pst.st_ctime)
-            is_startup = seen is None or (
-                startup_info is not None
-                and item is not None
-                and item["inode"] == startup_info[0]
-                and startup_info[1] is not False
-                and (
-                    startup_info[1] is True
-                    or (
-                        self._startup_wall is not None
-                        and page_at is not None
-                        and page_at <= self._startup_wall
-                    )
-                )
-            )
             key = item and (name, item["inode"])
             was = self._published.get(name)  # kept through a read that failed
             if item and item["publish"]:
@@ -736,7 +674,7 @@ class PushManager:
             if item:  # a folder replaced under its name: the old one's wait is over
                 self._waiting = {k: v for k, v in self._waiting.items()
                                  if k[0] != name or k == key}
-            if is_startup and item and not item["pending"]:
+            if seen is None and item and not item["pending"]:
                 self._done.add(key)  # there at startup: old news, however it changes later
             fresh = (item and key not in self._done and item["stamped"]
                      and time.time() - item["stamped"] < LANDED_FRESH_SECONDS)
