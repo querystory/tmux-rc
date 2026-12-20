@@ -350,11 +350,11 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     """The model's `selected` option, where the live picker's highlighted row is that option
     with a tag drawn after it ("New", "Recommended"), which highlighted_row reads as more
     words of a longer label: the model's reading, taken only where highlighted_row found no
-    option at all (never two it could not tell apart) and the rows name each option once,
-    in the model's order, the highlighted one the selected option. The rows are the lines
-    that name an option; where the highlighted row is numbered, those are the numbered
-    lines, each of them.
-    Any other line (a description) names none, and one that does leaves the row unread."""
+    option at all (never two it could not tell apart), no other line of the picker starts
+    with that option (it could be that row), and the rows name each option once, in the
+    model's order, the highlighted one the selected option. The rows are the lines that name
+    an option; where the highlighted row is numbered, exactly the numbered lines. Any other
+    line (a description) names none, and one that does leaves the row unread."""
     live = _live_prompt(visible, prompt)
     row = live and _drawn_row(visible, live)
     if (row is None or type(selected) is not int or not 0 <= selected < len(options)
@@ -363,26 +363,35 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     forms = (row["label"], _STEPPER_RE.sub(r"\1", row["label"]))
     if any(drawn == option or _beside(drawn, option) for drawn in forms for option in options):
         return None
-    read = [_row_names(line, options) for line in visible[live[0].end():live[1]].split("\n")]
+    drawn = [_drawn_forms(line) for line in visible[live[0].end():live[1]].split("\n")]
     at = visible.count("\n", live[0].end(), row.start())
-    rows = [number for number, (_, names) in enumerate(read) if names]
-    if ([read[n][1] for n in rows] != [[i] for i in range(len(options))]
-            or (read[at][0] and rows != [n for n, (numbered, _) in enumerate(read) if numbered])):
+    if any(form.startswith(options[selected])
+           for number, (_, forms) in enumerate(drawn) if number != at for form in forms):
+        return None
+    names = [_names(forms, options) for _, forms in drawn]
+    rows = [number for number, named in enumerate(names) if named]
+    numbered = [number for number, (is_numbered, _) in enumerate(drawn) if is_numbered]
+    if ([names[n] for n in rows] != [[i] for i in range(len(options))]
+            or (drawn[at][0] and rows != numbered)):
         return None
     return options[selected] if rows[selected] == at else None
 
 
-def _row_names(line: str, options: list[str]) -> tuple[bool, list[int]]:
-    """Whether a line is numbered, and the options it names: those it is exactly, past its
-    marks, frame and any row number, read either way a stepper row is; else those it opens
-    with before a space or a separator ("Plan New", "Plan: offline", never "Plan/Pro")."""
+def _drawn_forms(line: str) -> tuple[bool, list[str]]:
+    """Whether a line is numbered, and its text past its marks and frame, with and without
+    its row number and the gap after it, each read either way a stepper row is."""
     text = line[_label_at(line, len(line)):].rstrip(" \t│┃╎")
     end = next((i for i, c in enumerate(text) if not c.isdecimal()), len(text))
     numbered = bool(end) and text[end:end + 1] in (".", ")") and text[end + 1:end + 2] in " \t"
     texts = (text, text[end + 1:].lstrip(" \t")) if numbered else (text,)
-    forms = [form for t in texts for form in (t, _STEPPER_RE.sub(r"\1", t))]
+    return numbered, [form for t in texts for form in (t, _STEPPER_RE.sub(r"\1", t))]
+
+
+def _names(forms: list[str], options: list[str]) -> list[int]:
+    """The options a line drawn as `forms` names: those it is exactly, else those it opens
+    with before a space or a separator ("Plan New", "Plan: offline", never "Plan/Pro")."""
     exact = [i for i, option in enumerate(options) if option in forms]
-    return numbered, exact or [i for i, option in enumerate(options) if any(
+    return exact or [i for i, option in enumerate(options) if any(
         form.startswith(option) and form[len(option):len(option) + 1] in (" ", "\t", ":", "·")
         for form in forms)]
 
