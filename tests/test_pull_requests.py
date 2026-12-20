@@ -533,7 +533,7 @@ def test_activity_goes_to_the_repository_its_link_names(world):
                           url=f"https://github.com/{other}/pull/1#pullrequestreview-1"),
                     event(1, actor="bo", text="", detail="APPROVED")]
     world.write()
-    got = pr_export._read(world.folder, {(REPO, 1), (other, 1)})
+    got, _ = pr_export._read(world.folder, {(REPO, 1), (other, 1)})
     assert [r["who"] for r in got[other, 1]["reviews"]] == ["ana"]
     assert got[REPO, 1]["reviews"] == []
-    assert pr_export._read(world.folder, {(REPO, 1)})[REPO, 1]["reviews"] == []  # untracked, still
+    assert pr_export._read(world.folder, {(REPO, 1)})[0][REPO, 1]["reviews"] == []  # untracked
