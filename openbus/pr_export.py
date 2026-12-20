@@ -14,6 +14,7 @@ import threading
 import time
 from datetime import datetime
 from functools import cache
+from itertools import pairwise
 from pathlib import Path
 from urllib.parse import quote
 
@@ -34,11 +35,23 @@ BOTS = {COPILOT, "qs-review", "github-actions", "github-advanced-security"}
 csv.field_size_limit(16_000_000)  # a description or a comment is one field
 
 
+def _own(text: str) -> list[str]:
+    """A review's own lines: a reply that quotes a round has its lines behind a ">"."""
+    return [line.strip() for line in text.splitlines() if not line.lstrip().startswith(">")]
+
+
 def is_round(text: str) -> bool:
     """Whether a review is one of qs-review's rounds: its marker and its name for itself, each
-    on a line of the review's own. A reply that quotes one has them behind a ">"."""
-    own = [line.strip() for line in text.splitlines() if not line.lstrip().startswith(">")]
+    on a line of the review's own."""
+    own = _own(text)
     return QS_REVIEW in own and any("Codex review, round " in line for line in own)
+
+
+def to_fix(text: str) -> bool:
+    """Whether a round found something to fix: a P0, P1 or P2 counted above zero."""
+    words = "".join(c if c.isalnum() else " " for c in "\n".join(_own(text))).split()
+    return any(w in ("P0", "P1", "P2") and n.isdigit() and int(n) > 0
+               for w, n in pairwise(words))
 
 
 def bot(login: str) -> bool:
@@ -230,7 +243,8 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dic
             if r[event] == "reviewed":
                 round_ = is_round(r[text])
                 pr["reviews"].append({"who": r[actor], "said": r[detail], "at": when(r[stamp]),
-                                      "round": round_, "impact": round_ and impact(r[text])})
+                                      "round": round_, "impact": round_ and impact(r[text]),
+                                      "fix": round_ and to_fix(r[text])})
             elif bot(r[actor]) and r[text].startswith(CI_SHOTS):  # edited in place on a push
                 pr["moved"] = moved(r[text])
     for pr in prs.values():

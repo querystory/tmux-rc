@@ -81,6 +81,15 @@ def test_a_round_of_qs_review(text, is_):
     assert pr_export.is_round(text) is is_
 
 
+@pytest.mark.parametrize(("text", "fix"), [
+    (f"{M}\n### Codex review, round 2\n\n3 findings (P0 0, P1 1, P2 2, P3 0).", True),
+    (f"### Round 5: 1 to fix\n\n<sub>Codex review, round 5: P0 0, P1 0, P2 1</sub>\n{M}", True),
+    (f"### Round 6: clean\n\n<sub>Codex review, round 6: P0 0, P1 0, P2 0, P3 2</sub>\n{M}", False),
+    (f"> <sub>Codex review, round 5: P1 2</sub>\n> {M}\n\nFixed in abc1234.", False)])
+def test_a_round_found_something_to_fix(text, fix):
+    assert pr_export.to_fix(text) is fix
+
+
 HEAD = "### Round 1: clean\n\n### Impact\n\n| | | Why | Where |\n|---|---|---|---|\n"
 ROWS = ["| Complexity | higher | A second list of beds. | beds.py:4, plan.py:9 |",
         "| Irreversible | none | - | - |", "| LLM | none | - | - |",

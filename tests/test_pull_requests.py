@@ -16,7 +16,8 @@ from openbus.pull_requests import Board, facts, place, status
 
 REPO = "example-org/garden"
 DAY = 86400
-ROUND = {"who": "qs-review", "said": "COMMENTED", "at": 200.0, "round": True, "impact": None}
+ROUND = {"who": "qs-review", "said": "COMMENTED", "at": 200.0, "round": True, "impact": None,
+         "fix": False}
 
 
 def review(said, who="ana", at=200.0):
@@ -47,6 +48,10 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(), clone(stacked=True), "wait", "goes into main, which merges first"),
     (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(), "ready", "approved by ana"),
     (row(), clone(), "ready", "no approval needed"),
+    # A round that found something, with no thread open on it: its count says so.
+    (row(reviews=[{**ROUND, "fix": True}]), clone(), "fix", "latest review found something"),
+    (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0}]), clone(),
+     "ready", "no approval needed"),
     # A review stands only for commits written before it; GitHub settles what it decides.
     (row(), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
     (row(reviews=[review("APPROVED")]), clone(wrote_at=300.0), "call", "ana reviewed an earlier"),
@@ -279,6 +284,7 @@ def test_a_tracked_pr_outlives_its_pane_and_the_daemon_until_it_ends(world):
     world.start()
     card = world.look()[1]
     assert (card["group"], card["pane"], card["session_id"]) == ("more", None, "worker")
+    assert len(card["changed"]) == card["files"]  # opened, its files are still there to open
     world.prs[0]["pr_state"] = "MERGED"
     world.write()
     assert world.look() == {}

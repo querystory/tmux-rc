@@ -55,10 +55,11 @@ def facts(row: dict, git: dict | None) -> dict:
     rounds = [r for r in reviews if r["round"] and (bot(r["who"]) or r["who"] == author)]
     last = rounds[-1] if rounds else {"impact": None}
     bots = rounds + [r for r in reviews if r["who"] == COPILOT]
+    fix = bool(rounds) and covers(last) and last["fix"]  # the latest round, on these commits
     return {
         **row, "impact": last["impact"] and {"lines": last["impact"], "older": not covers(last)},
         "people": people, "stands": stands, "reviewed": bool(bots),
-        "clean": any(covers(r) for r in bots),
+        "fix": fix, "clean": not fix and any(covers(r) for r in bots),
         # How long the user has been waited on: since anyone wrote or reviewed.
         "since": max([row["opened_at"], git["wrote_at"] if git else 0]
                      + [r["at"] for r in reviews]),
@@ -103,6 +104,8 @@ def _status(f: dict) -> tuple[str, str]:
         return "fix", f"{f['threads']} unresolved thread{'s' * (f['threads'] != 1)}"
     if blocked:
         return "fix", f"changes requested by {', '.join(blocked)}"
+    if f["fix"]:
+        return "fix", "its latest review found something to fix"
     if f["stacked"]:  # GitHub asks no approval to merge there, so it looks ready
         return "wait", f"goes into {f['base']}, which merges first"
     # GitHub's own decision settles whether an approval still stands; where it makes none,
@@ -311,7 +314,7 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
                                          "flags", "impact", "at")},
                     "files": len(f["files"]), "shots": f.get("shots", []),
                     "moved": None if f["moved"] is None else len(f["moved"]),
-                    "changed": f["files"][:60] if of or key in on_panes else [],
+                    "changed": f["files"][:60],
                     "state": state, "why": why, "group": place(state, key in on_panes),
                     "stale": read["stale"].get(key[0]),  # its clone can't be fetched (Clones.stale)
                     "people": list(f["people"]), "threads": f.get("threads", 0),
