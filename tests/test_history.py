@@ -5,7 +5,16 @@ from datetime import datetime
 
 import pytest
 
-from openbus.history import BACKFILL_TTL, History, _extend, agent_counts, state_index, sum_counts
+from openbus.history import (
+    BACKFILL_TTL,
+    MIGRATIONS,
+    History,
+    _extend,
+    _payload_hash,
+    agent_counts,
+    state_index,
+    sum_counts,
+)
 from scripts.backfill_history import reconstruct
 
 
@@ -433,7 +442,10 @@ def test_old_history_does_not_invent_worker_counts(tmp_path):
     assert h.query(now=600)["samples"][-1]["foreground"] is None
     with h.connect() as db:
         payload = json.dumps([{"uid": "s:%1", "session": "work", "tool": "claude", "state": 1}])
-        db.execute("INSERT INTO inventory_payloads(panes) VALUES (?)", (payload,))
+        db.execute(
+            "INSERT INTO inventory_payloads(sha256, panes) VALUES (?, ?)",
+            (_payload_hash(payload), payload),
+        )
         _extend(db, 660, db.execute("SELECT id FROM inventory_payloads").fetchone()[0])
     sample = h.query(now=660)["samples"][-1]
     assert sample["background"] is None
@@ -513,3 +525,128 @@ def test_lead_cannot_outgrow_the_bucket_budget(tmp_path):
     now = 100 * 86400
     assert len(h.query("1h", now=now, lead="90d")["samples"]) <= LEAD_BUCKETS + 1
     assert h.query("24h", now=now, lead="7d")["step"] == h.query("24h", now=now)["step"]
+
+
+def _seed_pre_hash_db(path, payloads: list[str]) -> None:
+    import sqlite3
+
+    pre = MIGRATIONS[:-1]
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        for step in pre:
+            step(db)
+        db.execute(f"PRAGMA user_version={len(pre)}")
+        for i, payload in enumerate(payloads):
+            cur = db.execute("INSERT INTO inventory_payloads(panes) VALUES (?)", (payload,))
+            _extend(db, 600 + i * 60, cur.lastrowid)
+
+
+def test_payload_hash_migration_preserves_json_shrinks_index_and_dedups(tmp_path, monkeypatch):
+    import sqlite3
+
+    path = tmp_path / "h.db"
+    # Invented 8 KB payloads so the legacy full-TEXT autoindex spans dozens of pages.
+    base_panes = [{"pane_id": f"%{i}", "activity": "idle", "tool": "claude",
+                   "session": f"demo-project-{i % 4}"} for i in range(40)]
+    payloads = []
+    for k in range(12):
+        items = sorted(({
+            "uid": f"srv:%{i}:10", "session": f"demo-project-{i % 4}",
+            "tool": "claude", "state": 1 if i == k else 2,
+            "foreground": [0, 1, 0, 0, 0, 0, 0] if i == k else [0, 0, 1, 0, 0, 0, 0],
+            "background": [0] * 7,
+        } for i in range(40)), key=lambda p: p["uid"])
+        payloads.append(json.dumps({"version": 2, "panes": items},
+                                   separators=(",", ":"), sort_keys=True))
+    _seed_pre_hash_db(path, payloads)
+    with sqlite3.connect(path) as db:
+        before_idx = db.execute(
+            "SELECT count(*) FROM dbstat WHERE name='sqlite_autoindex_inventory_payloads_1'",
+        ).fetchone()[0]
+
+    h = History(path)
+    with h.connect() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
+        assert db.execute("PRAGMA freelist_count").fetchone()[0] == 0
+        after_idx = db.execute(
+            "SELECT count(*) FROM dbstat WHERE name='sqlite_autoindex_inventory_payloads_1'",
+        ).fetchone()[0]
+        rows = db.execute("SELECT panes FROM snapshots ORDER BY t").fetchall()
+    assert after_idx < before_idx // 4
+    assert [r[0] for r in rows] == payloads
+    assert all(isinstance(r[0], str) and json.loads(r[0])["version"] == 2 for r in rows)
+
+    # Recording an already-migrated inventory hits its existing row; a new state adds one.
+    revisit = [{**p, "activity": "running" if idx == 0 else "idle"}
+               for idx, p in enumerate(base_panes)]
+    births = {f"%{i}": "10" for i in range(40)}
+    h.record(revisit, "srv", 2000, births=births)
+    with h.connect() as db:
+        assert db.execute("SELECT count(*) FROM inventory_payloads").fetchone()[0] == len(payloads)
+    h.record([{**p, "activity": "running"} for p in base_panes], "srv", 2060, births=births)
+    with h.connect() as db:
+        count = db.execute("SELECT count(*) FROM inventory_payloads").fetchone()[0]
+    assert count == len(payloads) + 1
+
+    # Subsequent restarts must not VACUUM again.
+    called = []
+    monkeypatch.setattr(History, "_reclaim_space", lambda self: called.append(self.path))
+    History(path)
+    assert called == []
+
+
+def test_query_memoizes_repeated_payload_ids(tmp_path, monkeypatch):
+    from openbus import history as history_mod
+
+    h = History(tmp_path / "h.db")
+    for t in range(600, 1200, 60):
+        h.record([pane(activity="running")], "s", t)
+    for t in range(1200, 1500, 60):
+        h.record([pane(activity="idle")], "s", t)
+    for t in range(1500, 1860, 60):
+        h.record([pane(activity="running")], "s", t)
+
+    calls = 0
+    real_grouped = history_mod.grouped
+
+    def spy(panes):
+        nonlocal calls
+        calls += 1
+        return real_grouped(panes)
+
+    monkeypatch.setattr(history_mod, "grouped", spy)
+    samples = h.query("1h", now=2200)["samples"]
+    assert calls == 2  # only 2 distinct payloads across all live buckets
+    running = [s for s in samples if s["n"] == [0, 1, 0, 0, 0, 0, 0]]
+    idle = [s for s in samples if s["n"] == [0, 0, 1, 0, 0, 0, 0]]
+    gaps = [s for s in samples if s["source"] == "gap"]
+    assert len(running) >= 10
+    assert len(idle) >= 4
+    assert gaps
+
+
+def test_reclaim_space_skips_safely_on_low_disk_and_memory_path(tmp_path, monkeypatch):
+    import shutil
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    path = tmp_path / "h.db"
+    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
+                                                   "tool": "claude", "state": 1,
+                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
+                                                   "background": [0] * 7}]},
+                         separators=(",", ":"), sort_keys=True)
+    _seed_pre_hash_db(path, [payload])
+
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: SimpleNamespace(free=0))
+    h = History(path)
+    with h.connect() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
+        assert db.execute("PRAGMA freelist_count").fetchone()[0] > 0
+    assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
+
+    # ":memory:" path must be a safe no-op without calling disk_usage.
+    mem = History.__new__(History)
+    mem.path = Path(":memory:")
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: (_ for _ in ()).throw(AssertionError))
+    mem._reclaim_space()

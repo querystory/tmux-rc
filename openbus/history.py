@@ -6,13 +6,16 @@ partial evidence, stored separately so estimates cannot overwrite exact observat
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
 import os
 import re
+import shutil
 import socket
 import sqlite3
+import tempfile
 import time
 from contextlib import contextmanager
 from functools import partial
@@ -118,6 +121,10 @@ def pane_key(server: str, pane_id: str, birth: str | None) -> str:
     """A pane identity that survives daemon restarts. The birth (pane pid) makes a
     recycled tmux pane id a different pane, so it never inherits the old one's rows."""
     return f"{server}:{pane_id}:{'unknown' if birth is None else birth}"
+
+
+def _payload_hash(payload: str) -> bytes:
+    return hashlib.sha256(payload.encode()).digest()
 
 
 def _extend(db, now: float, payload_id: int) -> None:
@@ -240,11 +247,35 @@ def _add_snoozes(db) -> None:
                "until REAL, ask_key TEXT NOT NULL)")
 
 
+def _hash_inventory_payloads(db) -> None:
+    # Indexing full JSON strings stores a second copy of every payload in SQLite's
+    # UNIQUE B-tree (~half the database). Key uniqueness on a 32-byte SHA-256 instead,
+    # keeping panes as plain SQL-readable JSON text.
+    columns = {r[1] for r in db.execute("PRAGMA table_info(inventory_payloads)")}
+    if "sha256" in columns:
+        return
+    db.execute("CREATE TABLE inventory_payloads_new ("
+               "id INTEGER PRIMARY KEY, sha256 BLOB NOT NULL UNIQUE, panes TEXT NOT NULL)")
+    reader = db.execute("SELECT id, panes FROM inventory_payloads")
+    writer = db.cursor()
+    while rows := reader.fetchmany(500):
+        writer.executemany(
+            "INSERT INTO inventory_payloads_new(id, sha256, panes) VALUES (?, ?, ?)",
+            [(row_id, _payload_hash(panes), panes) for row_id, panes in rows],
+        )
+    # SQLite validates views on ALTER TABLE RENAME, so recreate snapshots around the swap.
+    db.execute("DROP VIEW IF EXISTS snapshots")
+    db.execute("DROP TABLE inventory_payloads")
+    db.execute("ALTER TABLE inventory_payloads_new RENAME TO inventory_payloads")
+    db.execute("CREATE VIEW snapshots AS SELECT t, last_seen, panes "
+               "FROM snapshot_intervals JOIN inventory_payloads ON payload_id=id")
+
+
 MIGRATIONS = (_create_base, _add_valid_until, _widen_states, _compress_snapshots,
               _add_checkpoints, _add_plan_usage, _index_plan_usage, _index_plan_usage_resets,
               _drop_plan_usage_resets, _add_layout_snapshots, _add_visits,
               partial(_widen_states, legacy="BETWEEN 0 AND 5"),  # Quota blocked, state 6
-              _add_snoozes)
+              _add_snoozes, _hash_inventory_payloads)
 
 
 class History:
@@ -275,18 +306,53 @@ class History:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version > len(MIGRATIONS):
                 raise ValueError("History database was written by a newer tmux-rc")
-            for step in MIGRATIONS[version:]:
+            pending = MIGRATIONS[version:]
+            for step in pending:
                 step(db)
             db.execute(f"PRAGMA user_version={len(MIGRATIONS)}")
             db.execute("INSERT OR IGNORE INTO metadata VALUES ('host', ?)", (socket.gethostname(),))
             host = db.execute("SELECT value FROM metadata WHERE key='host'").fetchone()[0]
             if host != socket.gethostname():
                 raise ValueError("History database belongs to another host")
+            # Compact once after rebuilding a non-empty inventory_payloads table; VACUUM
+            # cannot run inside BEGIN IMMEDIATE, so it executes right after commit.
+            needs_vacuum = (
+                _hash_inventory_payloads in pending
+                and db.execute("SELECT 1 FROM inventory_payloads LIMIT 1").fetchone() is not None
+            )
+        if needs_vacuum:
+            self._reclaim_space()
         path.chmod(0o600)
         self._last = None
         self._written = 0.0
         self._failed = 0.0
         self._thinned = 0  # the hour plan_usage was last thinned through: see record_usage
+
+    def _reclaim_space(self) -> None:
+        """Compact the database after a table-rebuilding migration, skipping rather than
+        failing startup if free disk is tight or another connection holds a lock."""
+        if str(self.path) == ":memory:" or not self.path.is_file():
+            return
+        try:
+            db = sqlite3.connect(self.path, timeout=5.0, isolation_level=None)
+            try:
+                db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                size = self.path.stat().st_size
+                need = int(size * 1.5) + 64 * 1024 * 1024
+                temp_dir = Path(os.environ.get("SQLITE_TMPDIR") or tempfile.gettempdir())
+                for directory in {self.path.parent, temp_dir}:
+                    if shutil.disk_usage(directory).free < need:
+                        logger.warning(
+                            "Skipping history database VACUUM: less than %d MiB free in %s",
+                            need // (1024 * 1024), directory,
+                        )
+                        return
+                db.execute("VACUUM")
+                db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                db.close()
+        except (OSError, sqlite3.Error):
+            logger.warning("Could not VACUUM history database after migration", exc_info=True)
 
     @contextmanager
     def connect(self):
@@ -315,10 +381,14 @@ class History:
         if payload == self._last and now - self._written < HEARTBEAT: return
         if self._failed and now - self._failed < HEARTBEAT: return
         try:
+            digest = _payload_hash(payload)
             with self.connect() as db:
-                db.execute("INSERT OR IGNORE INTO inventory_payloads(panes) VALUES (?)", (payload,))
+                db.execute(
+                    "INSERT OR IGNORE INTO inventory_payloads(sha256, panes) VALUES (?, ?)",
+                    (digest, payload),
+                )
                 payload_id = db.execute(
-                    "SELECT id FROM inventory_payloads WHERE panes=?", (payload,),
+                    "SELECT id FROM inventory_payloads WHERE sha256=?", (digest,),
                 ).fetchone()[0]
                 _extend(db, now, payload_id)
         except (OSError, sqlite3.Error):
@@ -490,19 +560,34 @@ class History:
                 "WHERE t>=? AND t<=? AND valid_until IS NOT NULL ORDER BY t, uid",
                 (start - BACKFILL_TTL, min(now, live_start) if live_start else now),
             ).fetchall()
-            samples, known, cursor = [], {}, 0
+            samples, known, cursor, decoded = [], {}, 0, {}
             for bucket in range(int(start), int(now) + 1, step):
                 at = min(bucket + step - 0.001, now)
                 live = db.execute(
-                    "SELECT last_seen, panes FROM snapshots WHERE t<=? ORDER BY t DESC LIMIT 1",
+                    "SELECT last_seen, payload_id FROM snapshot_intervals "
+                    "WHERE t<=? ORDER BY t DESC LIMIT 1",
                     (at,),
                 ).fetchone()
-                source, panes, versioned = "gap", None, False
                 if live and at - live[0] <= COVERAGE:
-                    source, payload = "daemon", json.loads(live[1])
-                    versioned = isinstance(payload, dict) and payload.get("version") == 2
-                    panes = payload["panes"] if versioned else payload
-                elif live_start is None or at < live_start:
+                    summary = decoded.get(live[1])
+                    if summary is None:
+                        raw = db.execute(
+                            "SELECT panes FROM inventory_payloads WHERE id=?", (live[1],),
+                        ).fetchone()[0]
+                        payload = json.loads(raw)
+                        versioned = isinstance(payload, dict) and payload.get("version") == 2
+                        panes = payload["panes"] if versioned else payload
+                        counts, groups = grouped(panes)
+                        summary = {
+                            "n": counts, "groups": groups, "source": "daemon",
+                            **{key: sum_counts(groups, key) if panes or versioned else None
+                               for key in ("foreground", "background")},
+                        }
+                        decoded[live[1]] = summary
+                    samples.append({"t": bucket * 1000, **summary})
+                    continue
+                source, panes = "gap", None
+                if live_start is None or at < live_start:
                     while cursor < len(records) and records[cursor][0] <= at:
                         t, uid, tool, state, valid_until = records[cursor]
                         known[uid] = {"t": t, "uid": uid, "tool": tool, "state": state,
@@ -516,7 +601,7 @@ class History:
                 counts, groups = grouped(panes) if panes is not None else (None, [])
                 samples.append({"t": bucket * 1000, "n": counts,
                                 "groups": groups, "source": source,
-                                **{key: sum_counts(groups, key) if panes or versioned else None
+                                **{key: sum_counts(groups, key) if panes else None
                                    for key in ("foreground", "background")}})
         return {"samples": samples, "step": step * 1000, "first": first * 1000, "now": now * 1000,
                 "goal": int(goal[0]) if goal else None,
