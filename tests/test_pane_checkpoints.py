@@ -324,7 +324,9 @@ def test_an_expunged_pane_is_never_checkpointed_again(monkeypatch, tmp_path):
 def test_a_restart_keeps_the_fast_retries_spent_after_a_program_switch(monkeypatch, tmp_path):
     db = tmp_path / "h.db"
     first, _ = daemon(monkeypatch, db)
-    first._boot["%1"].update(summary=None, seq=-1, tries=2)
-    first._tick()  # checkpointed: two of the fast reads are spent
+    first._boot["%1"].update(summary=None, seq=-1, tries=1)
+    first._tick()  # the switch checkpointed, one fast read spent
+    first._boot["%1"]["tries"] = 2  # another failed: nothing else on the card moves
+    first._tick()
     w, _ = daemon(monkeypatch, db, now=10_100.0)
     assert w._boot["%1"]["tries"] == 2

@@ -352,8 +352,8 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     words of a longer label: the model's reading, taken only where highlighted_row found no
     option at all (never two it could not tell apart) and the rows name each option once,
     in the model's order, the highlighted one the selected option. The rows are the lines
-    that name an option (numbered ones only, where the highlighted row is numbered); any
-    other line (a description) names none, and one that does leaves the row unread."""
+    that name an option; where the highlighted row is numbered, those are all numbered.
+    Any other line (a description) names none, and one that does leaves the row unread."""
     live = _live_prompt(visible, prompt)
     row = live and _drawn_row(visible, live)
     if (row is None or type(selected) is not int or not 0 <= selected < len(options)
@@ -364,9 +364,9 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
         return None
     read = [_row_names(line, options) for line in visible[live[0].end():live[1]].split("\n")]
     at = visible.count("\n", live[0].end(), row.start())
-    rows = [(number, names) for number, (numbered, names) in enumerate(read)
-            if names and (numbered or not read[at][0])]
-    if [names for _, names in rows] != [[i] for i in range(len(options))]:
+    rows = [(number, names, numbered) for number, (numbered, names) in enumerate(read) if names]
+    if ([names for _, names, _ in rows] != [[i] for i in range(len(options))]
+            or (read[at][0] and not all(numbered for *_, numbered in rows))):
         return None
     return options[selected] if rows[selected][0] == at else None
 
@@ -374,7 +374,7 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
 def _row_names(line: str, options: list[str]) -> tuple[bool, list[int]]:
     """Whether a line is numbered, and the options it names: those it is exactly, past its
     marks, frame and any row number, read either way a stepper row is; else those it opens
-    with, up to a character that is no letter or digit ("Plan New", "Plan: offline")."""
+    with before a space or a separator ("Plan New", "Plan: offline", never "Plan/Pro")."""
     text = line[_label_at(line, len(line)):].rstrip(" \t│┃╎")
     end = next((i for i, c in enumerate(text) if not c.isdecimal()), len(text))
     numbered = bool(end) and text[end:end + 1] in (".", ")") and text[end + 1:end + 2] in " \t"
@@ -382,7 +382,7 @@ def _row_names(line: str, options: list[str]) -> tuple[bool, list[int]]:
     forms = [form for t in texts for form in (t, _STEPPER_RE.sub(r"\1", t))]
     exact = [i for i, option in enumerate(options) if option in forms]
     return numbered, exact or [i for i, option in enumerate(options) if any(
-        form.startswith(option) and not form[len(option):len(option) + 1].isalnum()
+        form.startswith(option) and form[len(option):len(option) + 1] in (" ", "\t", ":", "·")
         for form in forms)]
 
 
