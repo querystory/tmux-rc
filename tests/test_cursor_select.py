@@ -588,6 +588,10 @@ def test_a_tagged_pointer_row_is_the_models_selected_option():
     assert tagged_row(dashed, "Go?", ["Use Local", "Local Endpoint"], 0) is None
     unnumbered = "Go?\n❯ Use Local Endpoint\n    Local Endpoint connects\n  Use Local—offline"
     assert tagged_row(unnumbered, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    badged = unnumbered.replace("Use Local—offline", "[offline] Use Local")
+    assert tagged_row(badged, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    planet = "Go?\n❯ Plan New\n    Pick a plan\n  Planet"  # a longer word is no mention
+    assert tagged_row(planet, "Go?", ["Plan", "Planet"], 0) == "Plan"
     assert tagged_row("Go?\n❯ Read/write access\n  Cancel", "Go?", ["Read", "Cancel"], 0) is None
     shared = "Go?\n❯ Plan New\n    Pick a plan\n  Manual\n    By hand\n  Manual Setup"
     assert tagged_row(shared, "Go?", ["Plan", "Manual", "Manual Setup"], 0) == "Plan"

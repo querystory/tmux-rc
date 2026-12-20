@@ -350,8 +350,8 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     """The model's `selected` option, where the live picker's highlighted row is that option
     with a tag drawn after it ("New", "Recommended"), which highlighted_row reads as more
     words of a longer label: the model's reading, taken only where highlighted_row found no
-    option at all (never two it could not tell apart), no other line of the picker starts
-    with that option (it could be that row), and the rows name each option once, in the
+    option at all (never two it could not tell apart), no other line of the picker carries
+    that option's words (it could be that row), and the rows name each option once, in the
     model's order, the highlighted one the selected option. The rows are the lines that name
     an option; where the highlighted row is numbered, exactly the numbered lines. Any other
     line (a description) names none, and one that does leaves the row unread."""
@@ -363,11 +363,12 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     forms = (row["label"], _STEPPER_RE.sub(r"\1", row["label"]))
     if any(drawn == option or _beside(drawn, option) for drawn in forms for option in options):
         return None
-    drawn = [_drawn_forms(line) for line in visible[live[0].end():live[1]].split("\n")]
+    lines = visible[live[0].end():live[1]].split("\n")
     at = visible.count("\n", live[0].end(), row.start())
-    if any(form.startswith(options[selected])
-           for number, (_, forms) in enumerate(drawn) if number != at for form in forms):
+    if any(_has_words(form, options[selected]) for number, line in enumerate(lines)
+           if number != at for form in (line, _STEPPER_RE.sub(r"\1", line))):
         return None
+    drawn = [_drawn_forms(line) for line in lines]
     names = [_names(forms, options) for _, forms in drawn]
     rows = [number for number, named in enumerate(names) if named]
     numbered = [number for number, (is_numbered, _) in enumerate(drawn) if is_numbered]
@@ -375,6 +376,17 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
             or (drawn[at][0] and rows != numbered)):
         return None
     return options[selected] if rows[selected] == at else None
+
+
+def _has_words(text: str, words: str) -> bool:
+    """Whether `words` occur in text with no letter or digit right before or after them."""
+    at = text.find(words)
+    while at >= 0:
+        end = at + len(words)
+        if not text[at - 1:at].isalnum() and not text[end:end + 1].isalnum():
+            return True
+        at = text.find(words, at + 1)
+    return False
 
 
 def _drawn_forms(line: str) -> tuple[bool, list[str]]:
