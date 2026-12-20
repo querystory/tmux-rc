@@ -38,8 +38,10 @@ def _own(text: str) -> list[str]:
     """A review's own lines: a reply that quotes a round has its lines behind a ">", and an
     example of one is in a fenced block."""
     own, fence = [], ""
-    for line in (line.strip() for line in text.splitlines() if not line.lstrip().startswith(">")):
-        mark = line[:len(line) - len(line.lstrip(line[:1]))] if line[:1] in "`~" else ""
+    for raw in (raw for raw in text.splitlines() if not raw.lstrip().startswith(">")):
+        line = raw.strip()  # a fence is indented less than four spaces; more is a fence's text
+        mark = line[:len(line) - len(line.lstrip(line[:1]))] \
+            if line[:1] in "`~" and len(raw) - len(raw.lstrip(" ")) < 4 else ""
         if fence and mark.startswith(fence) and mark == line:  # as long, or longer, and alone
             fence = ""
         elif not fence and len(mark) >= 3:  # a fence is three or more
