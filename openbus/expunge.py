@@ -6,6 +6,7 @@ carrying it in the harness's shared logs) are touched. See docs/design/expunge.m
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
@@ -17,10 +18,10 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import tmux
+from . import antigravity, tmux
 from .classify import _codex_model_segments, _session_chrome
 
-# Claude's session ids are uuid4s and Codex's thread ids uuid7s. Nothing else is accepted,
+# Claude's and agy's session ids are uuid4s and Codex's thread ids uuid7s. Nothing else is accepted,
 # so an id can never carry a path separator or a glob character into the patterns below.
 _ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # The status bar cut to a phone's width: "<thread> · GPT…  ⚠ 2 warnings · f2 to view".
@@ -38,9 +39,12 @@ _FILES = {
     "codex": ("sessions/*/*/*/rollout-*-{id}.jsonl", "sessions/*/*/*/rollout-*-{id}_*.jsonl",
               "archived_sessions/rollout-*-{id}.jsonl", "archived_sessions/rollout-*-{id}_*.jsonl",
               "shell_snapshots/{id}.*"),
+    # agy's conversation is its SQLite file, with its write-ahead log beside it.
+    "antigravity": tuple(f"{antigravity.DATA}/{g}" for g in (
+        "conversations/{id}.db", "brain/{id}", "conversations/{id}.db-*")),
 }
 _LINES = {"claude": {"history.jsonl": "sessionId"},
-          "codex": {"history.jsonl": "session_id", "session_index.jsonl": "id"}}
+          "codex": {"history.jsonl": "session_id", "session_index.jsonl": "id"}, "antigravity": {}}
 
 
 # One expunge at a time: each rewrites shared logs by read, filter and replace, and two at
@@ -48,7 +52,8 @@ _LINES = {"claude": {"history.jsonl": "sessionId"},
 lock = threading.Lock()
 
 
-def codex_status_segments(text: str) -> list[str]:
+@functools.lru_cache(maxsize=256)  # a gallery reads every Codex pane's once a session
+def codex_status_segments(text: str) -> tuple[str, ...]:
     """The segments, in order, of the Codex status line the parser validates as live
     chrome. One is the thread id when the status line is configured with `session-id`.
     At phone width the bar is cut short (its model to "GPT…", or crowded by a warnings
@@ -58,7 +63,7 @@ def codex_status_segments(text: str) -> list[str]:
     lines = ([line for line in _session_chrome(text) if _codex_model_segments(line)]
              or [line for line in tmux.strip_dim(text).rstrip().splitlines()[-1:]
                  if _CLIPPED_BAR.fullmatch(line)])
-    return [s.strip() for s in lines[-1].split("·")] if lines else []
+    return tuple(s.strip() for s in lines[-1].split("·")) if lines else ()
 
 
 def codex_status_line(home: Path) -> list:
@@ -95,6 +100,14 @@ def codex_names(home: Path) -> dict:
             return {r.get("id"): r.get("thread_name") for r in map(json.loads, index)}
     except (OSError, ValueError, AttributeError):
         return {}
+
+
+def codex_args(pid: str) -> list[str] | None:
+    """A Codex client's arguments, from its subcommand on (under npm, argv starts node and
+    the wrapper script before it), or None for one that shows no thread: its sign-in
+    (accounts.LOGIN) or the app-server daemon."""
+    args = [a for a in tmux.proc_read(pid, "cmdline").split("\0")[1:] if not a.endswith("/codex")]
+    return None if args[:1] in (["login"], ["app-server"]) else args
 
 
 def codex_thread(names: dict, title: str, shown: list, screen: str) -> str | None:
@@ -136,11 +149,11 @@ class Session:
     start: str  # kernel start time: tells the agent apart from a later reuse of its pid
 
 
-def _home(pid: int, var: str, default: str) -> Path:
-    """The dir the agent's environment names in `var`, else `default` under the agent's
-    own HOME, resolved against the agent's own cwd: never the daemon's."""
+def _home(pid: int, var: str, default: str, named: str | None = None) -> Path:
+    """The dir `named`, else the one the agent's environment names in `var`, else `default`
+    under the agent's own HOME, resolved against the agent's own cwd: never the daemon's."""
     env = dict(kv.split("=", 1) for kv in tmux.proc_read(pid, "environ").split("\0") if "=" in kv)
-    value = Path(env.get(var) or Path(env.get("HOME") or Path.home(), default))
+    value = Path(named or env.get(var) or Path(env.get("HOME") or Path.home(), default))
     if value.is_absolute():
         return value
     try:
@@ -176,40 +189,61 @@ def _registration(path: Path) -> dict:
     return reg
 
 
-def _rollout_since(home: Path, start: str) -> bool:
-    """Whether any Codex rollout under `home` was written since a process with kernel start
-    time `start` (clock ticks after boot) began. Unknown counts as yes."""
+def codex_rollout_since(home: Path, start: str, thread: str = "") -> bool:
+    """Whether any Codex rollout under `home` (of `thread`, if given) was written since a
+    process with kernel start time `start` (clock ticks after boot) began. Unknown counts
+    as yes."""
     if not start:
         return True
     began = tmux.started_at(start)
-    return any(p.stat().st_mtime >= began for p in home.glob("sessions/*/*/*/rollout-*.jsonl"))
+    return any(p.stat().st_mtime >= began
+               for p in home.glob(f"sessions/*/*/*/rollout-*-{thread}*.jsonl"))
+
+
+def config_dir(pid: int, harness: str) -> Path:
+    """The config dir the agent runs on: agy's from its command line (antigravity.py)."""
+    if harness == "antigravity":
+        argv = tmux.proc_read(pid, "cmdline").split("\0")
+        return _home(pid, "", ".gemini", antigravity.flag(argv))
+    return _home(pid, "CLAUDE_CONFIG_DIR" if harness == "claude" else "CODEX_HOME", f".{harness}")
 
 
 def _agent(pid: int, screen: str, title: str) -> Session | None:
-    """The Claude or Codex session this process is, if it is one."""
+    """The Claude, Codex or agy session this process is, if it is one."""
     start = "".join(tmux.proc_stat(pid)[19:20])
-    home = _home(pid, "CLAUDE_CONFIG_DIR", ".claude")
+    if tmux.proc_read(pid, "comm").strip() == "agy":  # holds presence/<id>.lock for the one shown
+        home = config_dir(pid, "antigravity")
+        presence = str((home / antigravity.DATA / "presence").resolve()) + os.sep
+        fds = []
+        with contextlib.suppress(OSError):
+            fds = os.listdir(f"/proc/{pid}/fd")
+        for fd in fds:
+            with contextlib.suppress(OSError):  # closed meanwhile: the rest still count
+                held = os.readlink(f"/proc/{pid}/fd/{fd}")
+                if held.startswith(presence) and held.endswith(".lock"):
+                    return Session("antigravity", held[len(presence):-5], home,
+                                   _index(pid, "antigravity"), pid, start)
+        raise Empty("this agent has not opened a conversation yet")
+    home = config_dir(pid, "claude")
     # Claude Code registers each running session as sessions/<pid>.json. A file left by an
     # earlier process with this pid has a different start time.
     reg = _registration(home / "sessions" / f"{pid}.json")
     if reg.get("pid") == pid and start and reg.get("procStart") == start:
         return Session("claude", str(reg.get("sessionId")), home, _index(pid, "claude"), pid,
                        start)
-    # Codex's sign-in, `codex login` (accounts.LOGIN), is no session: the search goes on
-    # past it. Under npm, argv starts node and the wrapper script before the subcommand.
+    # Codex's sign-in is no session: the search goes on past it.
     if tmux.proc_read(pid, "comm").strip() != "codex":
         return None
-    args = [a for a in tmux.proc_read(pid, "cmdline").split("\0")[1:] if not a.endswith("/codex")]
-    if args[:1] == ["login"]:
+    if (args := codex_args(pid)) is None:
         return None
     # Codex keeps no registry, and its shared app-server, not this client, holds the
     # rollout open: the pane names the thread, by its id on the status line, else by its
     # name in the pane's title or on the status line (codex_thread, as live._codex_pane).
-    home = _home(pid, "CODEX_HOME", ".codex")
+    home = config_dir(pid, "codex")
     if not (sid := codex_thread(codex_names(home), title, codex_status_line(home), screen)):
         # A fresh Codex (not a resume) that has written no rollout since it started has no
         # thread to name: its first turn creates one.
-        if not {"resume", "fork"} & set(args) and not _rollout_since(home, start):
+        if not {"resume", "fork"} & set(args) and not codex_rollout_since(home, start):
             raise Empty("this agent has not saved a conversation yet")
         raise Refused("can't tell which Codex conversation this pane is running: neither "
                       "its title nor Codex's status line names it. Adding \"session-id\" "
@@ -240,7 +274,7 @@ def identify(pane_pid: str, screen: str, expected: str | None = None,
     if fresh:
         raise fresh[0]
     if not found:
-        raise Empty("no Claude Code or Codex session is running in this pane")
+        raise Empty("no Claude Code, Codex or Antigravity session is running in this pane")
     if not _ID.fullmatch(found[0].session_id):
         raise Refused("the session id is not one this daemon recognizes")
     if expected not in (None, found[0].session_id):

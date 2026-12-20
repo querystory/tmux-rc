@@ -1,7 +1,8 @@
 """Antigravity CLI (agy) and Gemini CLI plan quotas, from Google's Cloud Code service.
 
 Both CLIs sign in with a personal Google login kept in the OS keyring (one slot per CLI,
-machine-wide), and both ask the same undocumented Cloud Code API how much quota is left:
+machine-wide; agy's other accounts each in their own dir's token file, antigravity.py), and
+both ask the same undocumented Cloud Code API how much quota is left:
 agy `retrieveUserQuotaSummary` (a 5h and a weekly bucket per pool of models), Gemini CLI
 `retrieveUserQuota` (a bucket per model). Each bucket has a remaining fraction and a reset
 time; this module turns those into PlanUsage samples, one series per pool or model family,
@@ -22,6 +23,8 @@ from pathlib import Path
 from jeepney import DBusAddress, new_method_call
 from jeepney.io.blocking import open_dbus_connection
 
+from . import antigravity
+
 logger = logging.getLogger(__name__)
 TOOLS = ("antigravity", "gemini")
 # agy's own endpoint (its logs show it calls the daily host). It answers an Antigravity
@@ -33,7 +36,6 @@ GEMINI_URL = "https://cloudcode-pa.googleapis.com/v1internal"
 # The keyring items each CLI signs in to (agy through go-keyring, Gemini CLI through keytar).
 ITEMS = {"antigravity": {"service": "gemini", "username": "antigravity"},
          "gemini": {"service": "gemini-cli-oauth", "account": "main-account"}}
-AGY_DIR = Path.home() / ".gemini" / "antigravity-cli"  # names the account to the UI
 # The windows a quota may have. A per-model quota has a reset time but no length: untouched,
 # it resets one full window from now, so the window is the shortest that fits the time left.
 SPANS = (5 * 3600, 86400, 7 * 86400)
@@ -82,6 +84,20 @@ def agy_login(raw: bytes | None) -> dict | None:
                 "email": data.get("id_token_email") or ""}
     except (ValueError, KeyError, TypeError, AttributeError):  # a null or numeric expiry too
         return None
+
+
+def agy_login_at(config: Path, read=None) -> dict | None:
+    """The login agy signs in with on this account's dir (antigravity.py): for the default,
+    the keyring's, which agy itself reads first there; else, and for every other dir, the
+    dir's token file, in the same format."""
+    raw = (read or keyring)(ITEMS["antigravity"]) if config == antigravity.default() else None
+    return agy_login(raw or _token(config / antigravity.TOKEN))
+
+
+def _token(path: Path) -> bytes | None:
+    with suppress(OSError):
+        return path.read_bytes()
+    return None
 
 
 def gemini_login(raw: bytes | None, home: Path) -> dict | None:
@@ -187,6 +203,21 @@ def _home(env: dict) -> Path:
     return Path(env.get("GEMINI_CLI_HOME") or env.get("HOME") or Path.home())
 
 
+def login_dir(tool: str, env: dict) -> Path | None:
+    """The dir a pane's login is kept for: a Gemini CLI pane's .gemini; an agy pane's account
+    dir (plan_usage.google_envs reads it into the flag's key) when SSH_TTY agrees, as agy
+    reads the keyring without it and the dir's token file with it (antigravity.py). So a dir
+    without SSH_TTY is on the default's keyring login, and the default with it on its own token
+    file, which its meter reads where no keyring answers (a headless host over SSH)."""
+    if tool != "antigravity":
+        return _home(env) / ".gemini"
+    default = antigravity.default()
+    config = Path(env.get(antigravity.FLAG) or default)
+    if bool(env.get("SSH_TTY")) == (config != default):
+        return config
+    return default if not env.get("SSH_TTY") or (default / antigravity.TOKEN).exists() else None
+
+
 def _signed_in(home: Path) -> float:
     """When Gemini CLI last signed in under this home (it writes google_accounts.json)."""
     try:
@@ -195,9 +226,24 @@ def _signed_in(home: Path) -> float:
         return 0
 
 
-def _adc(tool: str, env: dict) -> bool:
+def adc(tool: str, env: dict) -> bool:
     """An agy pane signed in by gcloud ADC: it neither uses nor refreshes the keyring login."""
     return tool == "antigravity" and env.get("AGY_ADC_AUTH", "").lower() in ("1", "true")
+
+
+def settings(home: Path | str | None = None) -> Path:
+    """agy's settings file in an account dir (the default account's unless named)."""
+    return Path(home or antigravity.default()) / antigravity.DATA / "settings.json"
+
+
+def credits_off(home: Path | str | None = None) -> bool:
+    """Whether agy leaves the account's Google One AI credits unused: its useG1Credits
+    setting is off unless set, and agy writes nothing while it is off, so a spent pool blocks
+    a pane with credits still in the account. False with no agy settings to read."""
+    try:
+        return not json.loads(settings(home).read_text()).get("useG1Credits")
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -220,20 +266,24 @@ class GoogleQuota:
     """The signed-in agy and Gemini CLI logins, and their quotas. Each login is read from
     its keyring slot at most once a minute (PlanUsage's poll), its quota at its TTL."""
 
-    def __init__(self, read=keyring, post=post):
+    def __init__(self, read=keyring, post=post, hidden=tuple):
         self.read, self.post = read, post
+        self.hidden = hidden  # the dirs removed from the list, which a pane there leaves unmetered
         self._projects: dict[str, str] = {}  # a Gemini CLI login's Code Assist project
         self._homes: set[Path] = set()  # every home a Gemini CLI pane has run under
 
     def login(self, tool: str, home: Path) -> dict | None:
-        raw = self.read(ITEMS[tool])
-        return agy_login(raw) if tool == "antigravity" else gemini_login(raw, home)
+        if tool == "antigravity":
+            return agy_login_at(home, self.read)
+        return gemini_login(self.read(ITEMS[tool]), home)
 
-    def accounts(self, envs: list[tuple[str, dict, str]]) -> dict[tuple[str, str], dict]:
-        """Every signed-in login, keyed by email, with the panes on it: each CLI's own slot
-        whether or not a pane runs it, so the meters show before one starts. An agy pane
-        on gcloud ADC (AGY_ADC_AUTH) is not on that login."""
-        envs = [(t, e, p) for t, e, p in envs if not _adc(t, e)]
+    def accounts(self, envs: list[tuple[str, dict, str]],
+                 agy_dirs=()) -> dict[tuple[str, str], dict]:
+        """Every signed-in login, keyed by email, with the panes on it: each CLI's own slot,
+        and each agy account dir's (`agy_dirs`, beside the default), whether or not a pane
+        runs it, so the meters show before one starts. An agy pane on gcloud ADC
+        (AGY_ADC_AUTH) is not on that login."""
+        envs = [(t, e, p) for t, e, p in envs if not adc(t, e)]
         homes = {Path.home(), *(_home(e) for t, e, _ in envs if t == "gemini")}
         self._homes |= homes
         # Gemini CLI's keyring slot is machine-wide like agy's: every home is on one login,
@@ -242,16 +292,18 @@ class GoogleQuota:
         # Only file logins are per home.
         shared = self.read(ITEMS["gemini"])
         gemini = sorted(self._homes)  # a closed pane's home keeps its login till it expires
-        groups = [("antigravity", [Path.home()]),
+        live = {login_dir(t, e) for t, e, _ in envs if t == "antigravity"} - {
+            None, *map(Path, self.hidden())}
+        agy = sorted({antigravity.default(), *agy_dirs, *live})
+        groups = [*(("antigravity", [d]) for d in agy),
                   *([("gemini", gemini)] if shared else [("gemini", [h]) for h in gemini])]
         out: dict[tuple[str, str], dict] = {}
         for tool, group in groups:
             login = self.login(tool, max(group, key=_signed_in))
-            running = any(t == tool and (tool == "antigravity" or _home(e) in group)
-                          for t, e, _ in envs)
+            where = group if tool == "antigravity" else [h / ".gemini" for h in group]
+            running = any(t == tool and login_dir(t, e) in where for t, e, _ in envs)
             if not login or (login["expires"] <= time.time() and not running):
                 continue  # signed out, or a token left to expire by a CLI nobody runs
-            where = [AGY_DIR] if tool == "antigravity" else [h / ".gemini" for h in group]
             key = login["email"] or str(where[0])
             account = out.setdefault((tool, key), {"key": key, "homes": [], "panes": [],
                                                    "name": login["email"], "login": login,
@@ -260,9 +312,8 @@ class GoogleQuota:
             if login["expires"] > account["login"]["expires"]:  # one email, two file homes
                 account["login"] = login
         for tool, env, pane_id in envs:
-            home = _home(env)
             for (t, _), account in out.items():
-                if t == tool and (tool == "antigravity" or home / ".gemini" in account["homes"]):
+                if t == tool and login_dir(tool, env) in account["homes"]:
                     account["panes"] += [pane_id] if pane_id not in account["panes"] else []
                     account["project"] = account["project"] or env.get(
                         "GOOGLE_CLOUD_PROJECT") or env.get("GOOGLE_CLOUD_PROJECT_ID")  # as the CLI

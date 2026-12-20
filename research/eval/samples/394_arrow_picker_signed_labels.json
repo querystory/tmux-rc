@@ -1,0 +1,27 @@
+{
+  "description": "Invented thermostat CLI in a shell: an arrow picker (→, no prompt glyph) whose first label is a signed number (\"-1 degree\"). The minus is the label's, never part of the mark: the model quotes \"-1 degree\" and classify.marked_row confirms the index only for that label, so a tap can walk it (`picker`, scored by presence).",
+  "current_command": "node",
+  "capture": "\u001e[visible screen]\u001f\n$ thermo nudge\nNudge the setpoint by how much?\n → -1 degree\n   +1 degree\n   +2 degrees\n ↑↓ move · enter select\n",
+  "expected": {
+    "tool": "shell",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "present": true,
+      "answer_style": "cursor",
+      "selected": 0,
+      "options": [
+        "-1 degree",
+        "+1 degree",
+        "+2 degrees"
+      ],
+      "picker": true,
+      "keymap": {
+        "next": "Down",
+        "prev": "Up",
+        "select": "Enter",
+        "search": false
+      }
+    }
+  }
+}
