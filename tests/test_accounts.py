@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -917,6 +918,19 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
         accounts.copy_session(session, dst, replace=True)
     unreadable.chmod(0o600)
     assert (copied / f"brain/{SID}/only-here.txt").read_text() == "kept"
+    real = Path.replace
+    def full(path, to):  # the disk fills as the new copy goes in, the older one moved aside
+        if "new" in path.parts and path.name == SID:
+            raise OSError(28, "No space left on device")
+        return real(path, to)
+    monkeypatch.setattr(Path, "replace", full)
+    with pytest.raises(OSError, match="No space"):
+        accounts.copy_session(session, dst, replace=True)
+    monkeypatch.setattr(Path, "replace", real)
+    assert (copied / f"brain/{SID}/only-here.txt").read_text() == "kept"  # put back
+    with contextlib.closing(sqlite3.connect(copied / f"conversations/{SID}.db")) as db:
+        assert db.execute("SELECT said FROM steps").fetchall() == [("plan a bird feeder",)]
+    assert [p.name for p in dst.iterdir()] == [antigravity.DATA]  # no staging left behind
     monkeypatch.setattr(accounts, "SNAPSHOT_S", -1)
     assert accounts.copy_session(session, dst, replace=True)
     assert not (copied / f"brain/{SID}/only-here.txt").exists()  # the older copy, replaced

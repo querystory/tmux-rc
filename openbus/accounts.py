@@ -606,9 +606,10 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
         raise FileExistsError("that account already has this session")
     moved = [p for p in paths if not p.name.endswith(("-wal", "-shm"))]  # in a snapshot
     stage = Path(tempfile.mkdtemp(prefix=".incoming-", dir=target))
+    new, aside, done = stage / "new", stage / "old", []
     try:
         for src in moved:
-            dst = stage / src.relative_to(s.root)
+            dst = new / src.relative_to(s.root)
             dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if src.is_dir():
                 shutil.copytree(src, dst, symlinks=True)
@@ -619,15 +620,17 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
             logs = dst.glob(LOGS.get(s.harness, "**/*.jsonl")) if src.is_dir() else [dst]
             for log in (p for p in logs if p.suffix == ".jsonl"):
                 _whole_records(log)
-        for p in old:
-            if p.is_dir():
-                shutil.rmtree(p)
-            else:
-                p.unlink()
-        for src in moved:
-            there = target / src.relative_to(s.root)
+        # The older copy aside, then the new one in place: a failure puts the older one back.
+        for here, there in [*((p, aside / p.relative_to(target)) for p in old),
+                            *((new / p.relative_to(s.root), target / p.relative_to(s.root))
+                              for p in moved)]:
             there.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            (stage / src.relative_to(s.root)).replace(there)
-    finally:
+            here.replace(there)
+            done.append((here, there))
+    except OSError:
+        for here, there in reversed(done):  # one that cannot go back keeps the stage
+            there.replace(here)
         shutil.rmtree(stage, ignore_errors=True)
+        raise
+    shutil.rmtree(stage, ignore_errors=True)  # the older copy, now replaced
     return [p.name for p in moved]
