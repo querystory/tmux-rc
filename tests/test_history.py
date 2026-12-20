@@ -562,6 +562,9 @@ def _autoindex_pages(db) -> int | None:
 def test_payload_hash_migration_preserves_json_shrinks_index_and_dedups(tmp_path, monkeypatch):
     import sqlite3
 
+    from openbus import history as history_mod
+
+    monkeypatch.setattr(history_mod, "_has_space", lambda *_a, **_kw: True)
     path = tmp_path / "h.db"
     # Invented 8 KB payloads so the legacy full-TEXT autoindex spans dozens of pages.
     base_panes = [{"pane_id": f"%{i}", "activity": "idle", "tool": "claude",
@@ -691,6 +694,9 @@ def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(tmp
 def test_payload_hash_migration_succeeds_with_foreign_keys_enabled(tmp_path, monkeypatch):
     from contextlib import contextmanager
 
+    from openbus import history as history_mod
+
+    monkeypatch.setattr(history_mod, "_has_space", lambda *_a, **_kw: True)
     path = tmp_path / "h.db"
     payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
                                                    "tool": "claude", "state": 1,
@@ -717,9 +723,12 @@ def test_payload_hash_migration_succeeds_with_foreign_keys_enabled(tmp_path, mon
     assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
 
 
-def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path):
+def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch):
     import sqlite3
 
+    from openbus import history as history_mod
+
+    monkeypatch.setattr(history_mod, "_has_space", lambda *_a, **_kw: True)
     path = tmp_path / "h.db"
     payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
                                                    "tool": "claude", "state": 1,
@@ -744,14 +753,15 @@ def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path):
     assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
 
 
-def test_payload_hash_migration_recovers_from_disk_full_mid_copy(tmp_path, monkeypatch):
+@pytest.mark.parametrize("empty", [False, True])
+def test_payload_hash_migration_recovers_from_disk_full_mid_copy(tmp_path, monkeypatch, empty):
     import sqlite3
     from contextlib import contextmanager
 
     from openbus import history as history_mod
 
     path = tmp_path / "h.db"
-    payloads = [
+    payloads = [] if empty else [
         json.dumps({"version": 2, "panes": [
             {"uid": f"srv:%{i}:10", "session": f"demo-{k}", "tool": "claude", "state": 1,
              "foreground": [0, 1, 0, 0, 0, 0, 0], "background": [0] * 7}
@@ -773,8 +783,9 @@ def test_payload_hash_migration_recovers_from_disk_full_mid_copy(tmp_path, monke
         with real_connect(self) as db:
             if not capped:
                 capped = True
-                # Leave room for metadata/user_version on retry, not for copying payloads.
-                db.execute(f"PRAGMA max_page_count={pages + 2}")
+                # Leave room for metadata/user_version on retry, not for table creation/copy.
+                cap = pages if empty else pages + 2
+                db.execute(f"PRAGMA max_page_count={cap}")
             yield db
 
     monkeypatch.setattr(History, "connect", capped_connect)
@@ -802,9 +813,10 @@ def test_payload_hash_migration_recovers_from_disk_full_mid_copy(tmp_path, monke
 
 def test_deferred_history_adopts_concurrent_hash_upgrade(tmp_path, monkeypatch):
     import shutil
-    import sqlite3
     from contextlib import contextmanager
     from types import SimpleNamespace
+
+    from openbus import history as history_mod
 
     path = tmp_path / "h.db"
     payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
@@ -814,16 +826,13 @@ def test_deferred_history_adopts_concurrent_hash_upgrade(tmp_path, monkeypatch):
                          separators=(",", ":"), sort_keys=True)
     _seed_pre_hash_db(path, [payload])
 
-    real_disk_usage = shutil.disk_usage
     monkeypatch.setattr(shutil, "disk_usage", lambda _p: SimpleNamespace(free=0))
     deferred = History(path)
     assert not deferred._has_payload_hash
 
-    # Another process upgrades the DB once disk space returns.
-    monkeypatch.setattr(shutil, "disk_usage", real_disk_usage)
-    with sqlite3.connect(path) as upgrader:
-        _hash_inventory_payloads(upgrader)
-        upgrader.execute(f"PRAGMA user_version={len(MIGRATIONS)}")
+    # Another process upgrades the DB through History() once disk space returns.
+    monkeypatch.setattr(history_mod, "_has_space", lambda *_a, **_kw: True)
+    History(path)
 
     # Verify deferred.record() takes BEGIN IMMEDIATE before checking pragma_table_info,
     # then adopts sha256 and records cleanly.
