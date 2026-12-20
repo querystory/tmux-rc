@@ -187,10 +187,18 @@ def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_
     monkeypatch.setattr(type(bucket), "get", lapsed)
     monkeypatch.setattr(pr_export, "shared", lambda: Export(tmp_path / "unread"))
     assert pr_titles.fetch_pr("elsewhere/shed", 1) is None
-    (tmp_path / "empty").mkdir()
-    (tmp_path / "empty" / "github_prs.csv").write_text("")  # read while it is rewritten
-    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(tmp_path / "empty"))
-    assert pr_titles.fetch_pr("elsewhere/shed", 1) is None
+    folder = tmp_path / "local"
+    folder.mkdir()
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(folder))
+    export = Export(tmp_path / "copy")
+    monkeypatch.setattr(pr_export, "shared", lambda: export)
+    (folder / "github_prs.csv").write_text(ROW)
+    assert export.title("example-org/garden", 1)["state"] == "OPEN"
+    (folder / "github_prs.csv").write_text("")  # read while it is rewritten: the last stands
+    assert export.title("example-org/garden", 1)["state"] == "OPEN"
+    (folder / "github_prs.csv").write_text(ROW.partition("\n")[0] + "\n")  # none at all, truly
+    with pytest.raises(AssertionError, match="asked GitHub"):
+        pr_titles.fetch_pr("elsewhere/shed", 1)
 
 
 def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):

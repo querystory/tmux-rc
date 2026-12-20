@@ -154,11 +154,10 @@ class Export:
             return self._titles[1].get((repo.lower(), number))
 
     def covers(self, repo: str) -> bool:
-        """Whether the titles read last list any PR of `repo`, or none at all (an outage, or a
-        file read while it is rewritten, proves no repository absent): one they don't is asked
-        elsewhere."""
+        """Whether the titles read last list any PR of `repo`, or none could be read yet (an
+        outage proves no repository absent): one they don't is asked elsewhere."""
         with self._lock:
-            return not self._titles[1] or any(r == repo.lower() for r, _ in self._titles[1])
+            return self._titles[0] is None or any(r == repo.lower() for r, _ in self._titles[1])
 
     def ruled_out(self, repo: str, number: int) -> bool:
         """Whether a number the export doesn't list is no PR of `repo` (a bare "#N" about another
@@ -258,9 +257,11 @@ def moved(comment: str) -> list[str]:
 
 def _titles(folder: Path) -> dict[tuple[str, int], dict]:
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
+        if not (read := csv.DictReader(rows)).fieldnames:  # cut while it is rewritten
+            raise ValueError(f"{FILES[0]} is empty")
         return {("/".join(r["pr_url"].split("/")[3:5]).lower(), int(r["pr_number"])): {
             "title": r["pr_title"].strip()[:300] or None, "state": r["pr_state"],
-            "draft": r["pr_is_draft"] == "True"} for r in csv.DictReader(rows)}
+            "draft": r["pr_is_draft"] == "True"} for r in read}
 
 
 def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int], dict],
