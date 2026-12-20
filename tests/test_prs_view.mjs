@@ -40,7 +40,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
   const demo = await browser.startDemo();
   try {
     const sent = [];
-    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => r.url().endsWith("/compose") && sent.push(r.url())));
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => r.url().endsWith("/compose") && sent.push([r.url(), r.postData()])));
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.deepEqual([await line(414).locator(".pr-s, .pr-do button, .pr-from a").count(), await line(398).locator(".pr-s").count()], [0, 1]); // a disc, not the pill, Merge or the session
@@ -61,7 +61,8 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     await page.waitForFunction(() => document.querySelectorAll(".pr-picked").length === 0);
     assert.ok(await bar.isHidden());
     for (let i = 0; sent.length < 3 && i < 100; i++) await page.waitForTimeout(100); // sent one after another
-    assert.deepEqual(sent.map((url) => decodeURIComponent(url).match(/%\d+/)[0]).sort(), ["%48", "%48", "%9"]); // one merge each, to its own session
+    assert.deepEqual(sent.map(([url]) => decodeURIComponent(url).match(/%\d+/)[0]).sort(), ["%48", "%48", "%9"]); // one merge each, to its own session
+    assert.ok(sent.every(([, body]) => /once you have checked/.test(body)), sent); // the same guarded draft as one Merge
   } finally { await demo.close(); }
 });
 

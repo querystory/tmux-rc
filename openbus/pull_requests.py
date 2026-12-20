@@ -167,9 +167,10 @@ class Board:
                 if time.time() - at < MERGING and k not in self._finished}
 
     def merging(self, line: str) -> None:
-        """Note a draft sent to a session: "merge <link>" is a merge on its way."""
-        verb, _, link = line.strip().partition(" ")
-        if verb == "merge" and (key := key_of(link.strip())):
+        """Note a draft sent to a session: "merge <link>", and whatever follows, is a merge on its
+        way."""
+        verb, link = [*line.split(maxsplit=2), "", ""][:2]
+        if verb == "merge" and (key := key_of(link)):
             self._merging = {**self._merging, key: time.time()}
 
     def close(self) -> None:
