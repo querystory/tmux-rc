@@ -102,7 +102,8 @@ def exported(number, repo=REPO, **over):
             "pr_additions": 5, "pr_deletions": 1, "pr_requested_reviewers": "[]", **over}
 
 
-ROUND_TEXT = f"### Round 1: clean\n\n<sub>Codex review, round 1: P0 0</sub>\n{pr_export.QS_REVIEW}"
+ROUND_TEXT = ("### Round 1: clean\n\n<sub>Codex review, round 1: P0 0, P1 0, P2 0</sub>\n"
+              f"{pr_export.QS_REVIEW}")
 
 
 def event(number, actor="qs-review", text=ROUND_TEXT, at="2036-01-01T00:00:00Z", **over):
@@ -321,11 +322,11 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world):
 
 
 def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(world):
-    """The model filed another repository's PR, written as a bare #3990, under the pane's own;
-    #4 is below the newest the export has, so an issue. #2000 may follow many issues."""
-    world.prs += [exported(3), exported(5), exported(4000, repo="example-org/orchard")]
+    """#4 is below the newest the export has, so an issue. #2000 may follow many issues, and a
+    link to it may be too new for the export, even where another repository is near it."""
+    world.prs += [exported(3), exported(5), exported(2001, repo="example-org/orchard")]
     world.write()
-    world.pane(4, 5, 8, 2000, 3990)
+    world.pane(4, 5, 8, 2000)
     world.states[0]["prs"][0]["session"] = "worker"
     assert sorted(world.look()) == [5, 8, 2000]
     world.board._complete, world.board._found = False, {}  # nor in a first look, once it is read
@@ -444,7 +445,8 @@ def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch,
     list(clones.refresh({REPO: {4}}, Event()))
     (args,) = ran
     assert not any("refs/pull" in a for a in args)
-    assert sum("screenshots" in a for a in args) == 1  # that PR's, not everyone's
+    assert [a for a in args if a.startswith("+refs/screenshots")] == [  # that PR's, not everyone's
+        "+refs/screenshots/pr-4*:refs/screenshots/pr-4*"]
 
 
 def test_resume_opens_the_session_or_says_why_not(monkeypatch):

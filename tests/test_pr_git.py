@@ -86,6 +86,12 @@ def test_a_conflict_a_stack_and_whose_commit_was_last(clone):
     clone("commit", "-q", "-a", "--amend", "--no-edit", date="2026-01-05T00:00:00Z")
     clone("update-ref", "refs/remotes/origin/bed", "HEAD")
     assert _facts(clone)[1]["wrote_at"] == 1767571200.0  # but a merge that changes it does
+    clone("checkout", "-q", "-b", "topic", "main")
+    clone.commit("topic", {"t.py": "t\n"}, date="2026-01-06T00:00:00Z")
+    clone("checkout", "-q", "bed")
+    clone("merge", "-q", "--no-edit", "topic", date="2026-01-07T00:00:00Z")
+    clone("update-ref", "refs/remotes/origin/bed", "HEAD")
+    assert _facts(clone)[1]["wrote_at"] == 1767744000.0  # and so does a clean one of another
     clone.commit("top", {"a.py": "8\n2\n3\n"})
     assert _facts(clone, "top", "bed")[1]["stacked"]
     clone("checkout", "-q", "main")
@@ -151,7 +157,7 @@ def test_the_fetch_brings_the_shots_of_the_prs_asked_for(clone, tmp_path):
         (clone.copy / side / "beds.png").write_bytes((clone.copy / "beds.png").read_bytes())
     clone("add", "base", "head")
     clone("commit", "-q", "-m", "shots")
-    for n in (7, 8):
+    for n in (7, 8, 70):  # 70's shots are not 7's
         clone("push", "-q", str(remote), f"HEAD:refs/screenshots/pr-{n}")
         clone("push", "-q", str(remote), f"HEAD:refs/pull/{n}/head")
     clone("push", "-q", str(remote), "HEAD:refs/heads/pushed-since")

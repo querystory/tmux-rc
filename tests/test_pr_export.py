@@ -85,14 +85,16 @@ def test_a_round_of_qs_review(text, is_):
     (f"{M}\n### Codex review, round 2\n\n3 findings (P0 0, P1 1, P2 2, P3 0).", True),
     (f"### Round 5: 1 to fix\n\n<sub>Codex review, round 5: P0 0, P1 0, P2 1</sub>\n{M}", True),
     (f"### Round 6: clean\n\n<sub>Codex review, round 6: P0 0, P1 0, P2 0, P3 2</sub>\n{M}", False),
-    (f"> <sub>Codex review, round 5: P1 2</sub>\n> {M}\n\nFixed in abc1234.", False),
-    # A finding's words count for nothing, however they read; nor does a count that is no number.
-    (f"- [P3] see docs/P2/2026.md, P1 3 and P2 \u00b2\n<sub>Codex review, round 7: P0 0</sub>\n{M}",
-     False),
+    # No count of its own, one missing a level, or one that is no number: not clean.
+    (f"> <sub>Codex review, round 5: P0 0, P1 0, P2 0</sub>\n> {M}\n\nFixed in abc1234.", True),
+    (f"<sub>Codex review, round 7: P0 0, P1 0</sub>\n{M}", True),
+    # A finding's words count for nothing, however they read.
+    (("- [P3] see docs/P2/2026.md, P1 3 and P2 \u00b2\n"
+      f"<sub>Codex review, round 7: P0 0, P1 0, P2 0</sub>\n{M}"), False),
     (("- [P3] Document why Codex review, round 6 links to docs/P2/2026.md\n"
       f"<sub>Codex review, round 8: P0 0, P1 0, P2 0, P3 1</sub>\n{M}"), False),
     (f"<sub>Codex review, round 9: P0 0, P1 {'9' * 5000}</sub>\n{M}", True),
-    (f"<sub>Codex review, round 9: P0 0, P1 \u00b2</sub>\n{M}", False),
+    (f"<sub>Codex review, round 9: P0 0, P1 \u00b2, P2 0</sub>\n{M}", True),
     # An example quoted in a finding, fenced or not, before the real footer.
     (("- [P3] the summary reads\n```\n3 findings (P0 0, P1 1, P2 2, P3 0).\n"
       "<sub>Codex review, round 2: P1 1</sub>\n```\n3 findings (P0 0, P1 1, P2 2, P3 0).\n"
@@ -103,10 +105,10 @@ def test_a_round_of_qs_review(text, is_):
     ((f"- [P3] for example\n~~~\n<sub>Codex review, round 2: P0 0</sub>\n{M}\n~~~\n"
       f"<sub>Codex review, round 12: P0 0, P1 1</sub>\n{M}"), True),
     ((f"- [P3] for example\n```\n<sub>Codex review, round 2: P1 1</sub>\n{M}\n```\n"
-      f"<sub>Codex review, round 12: P0 0, P1 0, P3 1</sub>\n{M}"), False),
+      f"<sub>Codex review, round 12: P0 0, P1 0, P2 0, P3 1</sub>\n{M}"), False),
     (("- [P3] for example\n~~~~markdown\n~~~\n    ~~~~\n\t~~~~\n  \t~~~~\n"
       f"<sub>Codex review, round 2: P1 1</sub>\n{M}\n~~~~\n"
-      f"<sub>Codex review, round 13: P0 0, P1 0, P3 1</sub>\n{M}"), False)])
+      f"<sub>Codex review, round 13: P0 0, P1 0, P2 0, P3 1</sub>\n{M}"), False)])
 def test_a_round_found_something_to_fix(text, fix):
     assert pr_export.to_fix(text) is fix
 
@@ -186,6 +188,10 @@ def test_a_daemon_with_no_login_shows_the_copy_there_is(bucket, monkeypatch, cap
     assert started.prs["example-org/garden", 1]["title"] == "Bed" and started.failed
     assert started.at == 1767225600.0  # its real age
     assert len(caplog.records) == 2  # once for each file, not at each look
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", "gs://another-bucket")
+    with pytest.raises(OSError, match="Reauthentication"):  # nor one bucket's copy for another's
+        Export(tmp_path / "copy", old=True).look_up(REFS)
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", "gs://a-bucket/some/folder/")
     with pytest.raises(OSError, match="Reauthentication"):  # a report takes no old copy for new
         Export(tmp_path / "copy").look_up(REFS)
     monkeypatch.setattr(type(bucket), "get", up)
@@ -209,18 +215,12 @@ def test_a_bucket_that_refuses_is_not_asked_again_at_once(monkeypatch, tmp_path)
     assert len(asked) == 1
 
 
-def test_a_bucket_rules_out_a_number_named_before_its_repositorys_newest_opened(bucket):
-    """#1 opened at NEW is listed and #2 isn't: named before then, it is no PR of garden. With
-    no time, #2 past #1 may be new; a folder's file proves nothing by its time."""
+def test_a_number_the_export_passed_is_ruled_out(bucket):
+    """#1 is garden's newest: a number at or below it that isn't listed is no PR of garden; one
+    past it may be too new for the export, whatever another repository's newest is."""
     bucket.export.look_up(REFS)
-    new, garden = pr_export.when("2026-01-01T00:00:00Z"), "example-org/garden"
-    assert bucket.export.ruled_out(garden, 2, since=new - 1)
-    assert not bucket.export.ruled_out(garden, 2, since=new + 1)
+    garden = "example-org/garden"
+    bucket.export.newest["example-org/orchard"] = 3
+    assert bucket.export.ruled_out(garden, 1)
     assert not bucket.export.ruled_out(garden, 2)
-    bucket.export.source = "~/export"
-    assert not bucket.export.ruled_out(garden, 2, since=new - 1)
-    bucket.export.source, bucket.export.newest["example-org/orchard"] = "gs://b", (4, "")
-    bucket.export.newest[garden] = (1, "2026-01-0")  # half a date: the numbers decide
-    assert bucket.export.ruled_out(garden, 3, since=new + 1)  # nearer orchard's #4
-    bucket.export.newest[garden] = (1, "2026-01-01T00:00:00Z")  # a date overrides that guess
-    assert not bucket.export.ruled_out(garden, 3, since=new + 1)
+    assert not bucket.export.ruled_out("example-org/unknown", 1)

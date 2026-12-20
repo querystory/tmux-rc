@@ -120,10 +120,12 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
   is not the base repository's, and a ref in the user's namespace is theirs to keep. A pull
   request seen for the first time is fetched at once rather than after the five minutes.
 
-Both only while someone looks. The export is minutes old, which the page says, and has no word
+Both only while someone looks, but for the watcher's titles, which check the export as it reads
+panes. The export is minutes old, which the page says, and has no word
 on CI, which it says too rather than guess. The first answer is the panes' list as the watcher
-knows it, at once, less what the export was asked for, lacks and rules out (a bare "#N"
-of another repository filed under the pane's); the lookups fill it in, and the session index, the slowest, comes last.
+knows it, at once, less what the export was asked for, lacks and rules out (a number at or
+below the newest it lists for that repository: an issue, or a bare "#N" of another repository
+filed under the pane's); the lookups fill it in, and the session index, the slowest, comes last.
 
 ## After a merge
 

@@ -12,7 +12,6 @@ import logging
 import os
 import threading
 import time
-from contextlib import suppress
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -61,10 +60,11 @@ def is_round(text: str) -> bool:
 
 
 def to_fix(text: str) -> bool:
-    """Whether a round found something to fix: a P0, P1 or P2 counted above zero on its count
-    line, where a round puts it beside its marker: the footer "<sub>Codex review, round 5: P0 0,
-    P1 0, P2 1</sub>" next to it, or "3 findings (P0 0, P1 1, ...)." under the "Codex review,
-    round" heading that follows it. An example anywhere else in the review never counts."""
+    """Whether a round found something to fix, or can't be read as clean: anything but a zero
+    for each of P0, P1 and P2 on its count line, where a round puts it beside its marker: the
+    footer "<sub>Codex review, round 5: P0 0, P1 0, P2 1</sub>" next to it, or "3 findings (P0 0,
+    P1 1, ...)." under the "Codex review, round" heading that follows it. An example anywhere
+    else in the review never counts."""
     own = [line for line in _own(text) if line]
     for i in (i for i, line in enumerate(own) if line == QS_REVIEW):
         footers = [line.removesuffix("</sub>").partition(": ")[2]
@@ -76,10 +76,10 @@ def to_fix(text: str) -> bool:
             "Codex review, round " in heading and many.isdecimal() and rest.endswith(").") else []
         for fields in footers + under:
             found = dict(f.split(" ") for f in fields.split(", ") if f.count(" ") == 1)
-            # Read as text: a count is ASCII digits, and any but zeros is something to fix.
-            return any((n := found.get(p, "0")).isascii() and n.isdigit() and n.strip("0")
-                       for p in ("P0", "P1", "P2"))
-    return False
+            # Read as text: clean is ASCII zeros, and a count missing or unread is not clean.
+            return not all((n := found.get(p, "")).isascii() and n.isdigit() and not n.strip("0")
+                           for p in ("P0", "P1", "P2"))
+    return True
 
 
 def bot(login: str) -> bool:
@@ -102,13 +102,15 @@ def shared() -> Export:
 
 class Export:
     """`prs` are the rows of the pull requests asked for, as {(repo, number): row}; `newest` is
-    each repository's highest number and when it opened, {repo: (number, stamp)}; `at` is when
+    each repository's highest number, {repo: number}; `at` is when
     the files were written. `old` is whether a copy from before will do while a bucket can't be
     read: for a page that says its age, not for a report that would pass it off as today's."""
 
     def __init__(self, cache: Path, *, old: bool = False):
         self.source = os.environ.get("TMUXRC_PR_EXPORT", "").strip().rstrip("/")
-        self.cache, self.prs, self.newest, self.at = cache, {}, {}, None
+        # A folder per source: one bucket's old copy never stands in for another's.
+        self.cache = cache / quote(self.source, safe="")
+        self.prs, self.newest, self.at = {}, {}, None
         self._seen, self._http, self._lock = None, None, threading.Lock()
         self.asked: set[tuple[str, int]] = set()
         self.old, self._failed = old, {}  # a bucket's file -> why it can't be read
@@ -139,18 +141,11 @@ class Export:
                     logger.warning("pull request export: %s", e)
             return self._titles[1].get((repo.lower(), number))
 
-    def ruled_out(self, repo: str, number: int, since: float | None = None) -> bool:
+    def ruled_out(self, repo: str, number: int) -> bool:
         """Whether a number the export doesn't list is no PR of `repo` (a bare "#N" about another
         filed under it, or an issue). The export is late, never missing one: so if it passed the
-        number; given `since` and a bucket's dated newest, if that opened after; else, a guess, if
-        another's newest is nearer."""
-        if (mine := self.newest.get(repo.lower())) is None or number <= mine[0]:
-            return mine is not None
-        with suppress(ValueError):  # an unknown time proves nothing; a folder's half written?
-            if since and mine[1] and self.source.startswith("gs://"):
-                return when(mine[1]) > since
-        return any(0 <= m - number < number - mine[0]
-                   for r, (m, _) in self.newest.items() if r != repo.lower())
+        number. Past it, a link may be to one too new for the export, so it stays."""
+        return number <= self.newest.get(repo.lower(), number - 1)
 
     @property
     def failed(self) -> bool:
@@ -250,14 +245,13 @@ def _titles(folder: Path) -> dict[tuple[str, int], dict]:
 
 
 def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int], dict],
-                                                              dict[str, tuple[int, str]]]:
+                                                              dict[str, int]]:
     prs, newest, owners = {}, {}, {}  # owners: (a repository's name, a number) -> its repositories
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
         for r in csv.DictReader(rows):
             repo = "/".join(r["pr_url"].split("/")[3:5])
             key = (repo.lower(), int(r["pr_number"]))
-            newest[key[0]] = max(newest.get(key[0], (0, "")),
-                                 (key[1], r.get("pr_created_at") or ""))  # a cut row: None
+            newest[key[0]] = max(newest.get(key[0], 0), key[1])
             owners.setdefault((repo.rpartition("/")[2].lower(), key[1]), set()).add(key[0])
             if key not in refs:
                 continue

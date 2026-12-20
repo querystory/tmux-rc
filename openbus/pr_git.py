@@ -97,9 +97,11 @@ class Clones:
             def refs() -> str | None:
                 return git(at, "for-each-ref", "refs/remotes/origin", "refs/screenshots", REFS)
             was = refs()
-            # As patterns: a ref named outright that isn't there fails the whole fetch.
+            # As patterns: a ref named outright that isn't there fails the whole fetch. Less
+            # those of a longer number, as pr-7* is pr-70's too.
             worked = fetch(at, "+refs/heads/*:refs/remotes/origin/*", *(
                 f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in numbers), *(
+                f"^refs/screenshots/pr-{n}{d}*" for n in numbers for d in range(10)), *(
                 f"+refs/pull/{n}/head*:{REFS}{n}/head*" for n in prs))
             done.put((at, worked, refs() != was))
 
@@ -213,13 +215,15 @@ class Clones:
             size[kind(path)] = [was[0] + lines[0], was[1] + lines[1]]
             area = path.partition("/")[0] if "/" in path else "the top folder"
             areas[area] = areas.get(area, 0) + lines[0] + lines[1]
-        # The last commit that is the branch's own: a merge counts only where its tree is not
-        # what merging its parents gives, as a clean merge of the base changes nothing of it.
+        # The last commit that is the branch's own: a clean merge of the base changes nothing of
+        # it, where one of any other branch, or one that changes its tree, does.
         wrote = next((float(stamp) for stamp, tree, *parents in (
             line.split() for line in (git(at, "log", "--first-parent", "--format=%ct %T %P",
                                           f"{base}..{head}") or "").splitlines())
-            if len(parents) < 2 or (git(at, "merge-tree", "--write-tree", "--no-messages",
-                                        *parents) or "").strip() != tree), 0.0)
+            if len(parents) < 2 or any(git(at, "merge-base", "--is-ancestor", p, base) is None
+                                       for p in parents[1:])
+            or (git(at, "merge-tree", "--write-tree", "--no-messages", *parents) or "").strip()
+            != tree), 0.0)
         return {**changed, "head": head, "size": size, "wrote_at": wrote,
                 "flags": [flag for flag, has in FLAGS.items() if any(
                     has(path.lower()) for path, *_ in changed["files"])],
