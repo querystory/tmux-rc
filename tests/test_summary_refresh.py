@@ -163,3 +163,12 @@ def test_a_failed_read_after_a_switch_retries_soon(monkeypatch):
     w._boot["%1"]["ts"] -= W.BOOTSTRAP_RETRY_SECONDS + 1
     w._maybe_bootstrap([_Pane()])
     assert calls["n"] == 2 and w._boot["%1"]["summary"] == "new story"
+
+
+def test_fast_retries_after_a_switch_are_bounded(monkeypatch):
+    w, calls = _watcher(monkeypatch, [None] * 9)
+    w._boot["%1"] = {"summary": None, "name": None, "tool": "qwen", "ts": 0, "seq": -1}
+    for _ in range(6):
+        w._boot["%1"]["ts"] -= SUMMARY_REFRESH_SECONDS + 1
+        w._maybe_bootstrap([_Pane()])
+    assert calls["n"] == W.BOOTSTRAP_ATTEMPTS  # then only new activity reads again

@@ -577,9 +577,12 @@ def test_a_tagged_pointer_row_is_the_models_selected_option():
     assert tagged_row(numbered, "Go?", ["Use Local", "Local Endpoint"], 0) is None
     padded = "Go?\n❯ 1.  Plan New\n  2.\tManual"  # any gap after a row number
     assert tagged_row(padded, "Go?", ["Plan", "Manual"], 0) == "Plan"
-    # A description that opens with its own row's label is no second row.
+    decorated = ("Go?\n❯ 1. Use Local Endpoint\n     Local Endpoint connects\n"
+                 "  2.  Use Local  · offline")
+    assert tagged_row(decorated, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    # A description that opens with a label could be a row: unread, never misread.
     echoed = TAGGED.replace("Warm all year, for tender plants", "Glass House with Heating is")
-    assert tagged_row(echoed, asked, rows, 0) == rows[0]
+    assert tagged_row(echoed, asked, rows, 0) is None
 
     def read(selected):
         model = {"tool": "qwen", "question": {

@@ -1172,7 +1172,7 @@ class Watcher:
                     # Another program took the pane: the summary told the old one's story
                     # ("an idle shell prompt" under an agent's menu). The next read, due at
                     # once, starts after this card saw the new one, so it tells the new one's.
-                    b["summary"], b["seq"], b["ts"] = None, -1, 0
+                    b.update(summary=None, seq=-1, ts=0, tries=0)
                 b["tool"] = tool
             s["session_summary"] = b["summary"]
             s["bootstrap_title"] = b["name"]
@@ -1332,8 +1332,10 @@ class Watcher:
         for p in panes:
             boot = self._boot.get(p.id)
             if boot is not None:
-                # None: a program switch dropped it, so a failed read retries soon.
-                refresh = (BOOTSTRAP_RETRY_SECONDS if boot.get("summary") is None
+                # A program switch dropped the summary: a failed read retries soon, a few
+                # times, then waits for new activity at the usual cadence.
+                fast = boot.get("summary") is None and boot.get("tries", 0) < BOOTSTRAP_ATTEMPTS
+                refresh = (BOOTSTRAP_RETRY_SECONDS if fast
                            else SUMMARY_REFRESH_SECONDS if self.has_viewer(p.id)
                            else SUMMARY_UNVIEWED_SECONDS)
                 if (
@@ -1344,6 +1346,10 @@ class Watcher:
                 # Stamp the ATTEMPT, so a failed refresh waits out a full cadence
                 # instead of retrying every tick (the stale summary just lingers).
                 boot["ts"] = now
+                if fast:
+                    boot["tries"] = boot.get("tries", 0) + 1
+                    if boot["tries"] == BOOTSTRAP_ATTEMPTS:  # the last: then new activity
+                        boot["seq"] = self._events_seq.get(p.id, 0)
             else:
                 tries, last = self._boot_tries.get(p.id, (0, 0.0))
                 if tries >= BOOTSTRAP_ATTEMPTS or (tries and now - last < BOOTSTRAP_RETRY_SECONDS):

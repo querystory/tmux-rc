@@ -350,10 +350,9 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     """The model's `selected` option, where the live picker's highlighted row is that option
     with a tag drawn after it ("New", "Recommended"), which highlighted_row reads as more
     words of a longer label: the model's reading, taken only where highlighted_row found no
-    option at all (never two it could not tell apart), that option alone opens the row, and
-    the picker's rows open with every option in the model's order, the highlighted row
-    being the selected one's, and no other row is that option: lines between the rows
-    (descriptions) open with none in turn."""
+    option at all (never two it could not tell apart) and the rows that open with an option
+    are each option once, in the model's order, the highlighted one the selected option's.
+    Any other line (a description) opens with none; one that does leaves the row unread."""
     live = _live_prompt(visible, prompt)
     row = live and _drawn_row(visible, live)
     if (row is None or type(selected) is not int or not 0 <= selected < len(options)
@@ -362,28 +361,23 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     forms = (row["label"], _STEPPER_RE.sub(r"\1", row["label"]))
     if any(drawn == option or _beside(drawn, option) for drawn in forms for option in options):
         return None
-    if [option for option in options if any(f.startswith(f"{option} ") for f in forms)] != [
-            options[selected]]:
-        return None
     lines = visible[live[0].end():live[1]].split("\n")
-    at = visible.count("\n", live[0].end(), row.start())
-    if any(_opens(line, options[selected], exact=True) for i, line in enumerate(lines) if i != at):
+    rows = [(number, named) for number, line in enumerate(lines)
+            if (named := [i for i, option in enumerate(options) if _opens(line, option)])]
+    if [named for _, named in rows] != [[i] for i in range(len(options))]:
         return None
-    found = []
-    for number, line in enumerate(lines):
-        if len(found) < len(options) and _opens(line, options[len(found)]):
-            found.append(number)
-    return options[selected] if len(found) == len(options) and found[selected] == at else None
+    at = visible.count("\n", live[0].end(), row.start())
+    return options[selected] if rows[selected][0] == at else None
 
 
-def _opens(line: str, option: str, *, exact: bool = False) -> bool:
-    """Whether a row as drawn is `option` (exact), or opens with it, past its marks, frame
-    and any row number and the gap after it, read either way a stepper row is."""
+def _opens(line: str, option: str) -> bool:
+    """Whether a row as drawn is `option`, or opens with it, past its marks, frame and any
+    row number and the gap after it, read either way a stepper row is."""
     text = line[_label_at(line, len(line)):].rstrip(" \t│┃╎")
     end = next((i for i, c in enumerate(text) if not c.isdecimal()), len(text))
     numbered = end and text[end:end + 1] in (".", ")") and text[end + 1:end + 2] in (" ", "\t")
     texts = (text, text[end + 1:].lstrip(" \t")) if numbered else (text,)
-    return any(form == option or (not exact and form.startswith(f"{option} "))
+    return any(form == option or form.startswith(f"{option} ")
                for t in texts for form in (t, _STEPPER_RE.sub(r"\1", t)))
 
 
