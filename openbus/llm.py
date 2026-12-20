@@ -442,6 +442,7 @@ _CACHE_INITIAL_TTL_S = 600
 _CACHE_MARGIN_S = 120
 _CACHE_MIN_HITS = 3
 _CACHE_HIT_WINDOW_S = 600
+_CACHE_RENEW_WINDOW_S = 240
 _CACHE_RETRY_PERM_S = 3600
 _CACHE_RETRY_TEMP_S = 300
 _CACHE_MAX_WORKERS = 4
@@ -610,6 +611,7 @@ def _run_cache_worker(
                         or code == 429 or (code is not None and code >= 500 and code != 501)):
                     _note_cache_failure(entry, e, "update")
                     return
+                logger.warning("Prompt cache update failed (%s)", str(e)[:120])
                 with _cache_lock:
                     paused = entry.retry_after is not None and time.monotonic() < entry.retry_after
                     evicted = entry.live is None or entry.live[0] != update_name
@@ -619,7 +621,6 @@ def _run_cache_worker(
                         entry.cached_hits.clear()
                     if paused or evicted:
                         return
-                logger.warning("Prompt cache update failed (%s); recreating", str(e)[:120])
 
         t_start = time.monotonic()
         try:
@@ -634,11 +635,17 @@ def _run_cache_worker(
         if not name:
             _note_cache_failure(entry, RuntimeError("cache create returned no name"), "create")
             return
+        discarded = False
         with _cache_lock:
             if entry.retry_after is None or time.monotonic() >= entry.retry_after:
                 entry.live = (name, t_start + ttl)
                 entry.used = False
                 entry.cached_hits.clear()
+            else:
+                discarded = True
+        if discarded and (delete := getattr(caches, "delete", None)) is not None:
+            with suppress(Exception):
+                delete(name=name)
     finally:
         with _cache_lock:
             entry.inflight = False
@@ -686,6 +693,7 @@ def _get_prompt_cache(model: str, system: str, types) -> tuple[_CacheEntry | Non
     full_ttl = _cache_ttl_s()
     initial_ttl = min(full_ttl, _CACHE_INITIAL_TTL_S)
     margin = min(_CACHE_MARGIN_S, initial_ttl / 3)
+    renew_window = min(_CACHE_RENEW_WINDOW_S, initial_ttl / 2)
     now = time.monotonic()
 
     with _cache_lock:
@@ -700,8 +708,8 @@ def _get_prompt_cache(model: str, system: str, types) -> tuple[_CacheEntry | Non
         live = entry.live
         if live is not None and now < live[1]:
             if now >= live[1] - margin and not entry.inflight and not in_cooldown:
-                cutoff = now - _CACHE_HIT_WINDOW_S
-                entry.cached_hits = [t for t in entry.cached_hits if t > cutoff]
+                renew_cutoff = now - renew_window
+                entry.cached_hits = [t for t in entry.cached_hits if t > renew_cutoff]
                 if len(entry.cached_hits) >= _CACHE_MIN_HITS:
                     _spawn_cache_worker(entry, model, system, types, full_ttl, live[0])
             return entry, live[0]

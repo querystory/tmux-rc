@@ -40,12 +40,13 @@ observable. The instrumentation fix is its own PR; this doc assumes it.)
 Vertex's explicit cache API is the one mode with a *guaranteed* discount, and probes
 confirmed it: create a `CachedContent` holding the system prompt, pass `cached_content`
 instead of `system_instruction`, and every call reports exactly the prompt's 6,055
-tokens cached — 3/3 hits, deterministic, latency unchanged. Storage is ~$0.15/day per
-host at a 1h TTL; the read discount is 90%. Expected net: **−40–45% of the classify
-bill**, with the model seeing byte-identical tokens — no prompt change, no behavior
-change, no eval-harness burden. Implementation is ~25 lines: find-or-create keyed on
-(model, prompt hash), recreate on NOT_FOUND, behind an env flag so it can be A/B'd
-against the flag-off fleet in telemetry.
+tokens cached — 3/3 hits, deterministic, latency unchanged. Storage was ~$0.15/day per host at a 1h TTL; the read discount is 90%. That historical
+one-cache sketch projected **−40–45% net** on the classify bill under steady high-rate
+traffic (~99% hit rate), with the model seeing byte-identical tokens — no prompt change,
+no behavior change, no eval-harness burden. The initial sketch was ~25 lines (find-or-create
+keyed on model and prompt hash, recreate on NOT_FOUND, behind an env flag for A/B); see
+[Shipped policy](#shipped-policy) below for the multi-cache non-blocking implementation
+that actually landed.
 
 One trust caveat, hence the flag and the A/B: there is an unresolved mid-2026 report of
 this exact model reporting cached tokens in usage metadata while billing full price.
@@ -128,15 +129,19 @@ operational guardrails for real multi-agent fleets:
   the global backoff.
 - **Sparse-traffic guard and TTL ramp**: only prompts at or above 16,000 characters
   (~4,096-token Gemini 3.x cache floor) and seen at least 3 times within 10 minutes create
-  a cache. New caches start at a 10-minute TTL (breaking even on ~2 cached hits) and
-  extend via `caches.update` to the full TTL (`TMUXRC_LLM_CACHE_TTL_S`, default 1800s,
-  minimum 60s) only when at least 3 successful cached reads occurred within the last 10
-  minutes; quieter caches expire naturally instead of paying for a 30-minute extension.
+  a cache. Initial creation uses `min(TMUXRC_LLM_CACHE_TTL_S, 600s)` (10 minutes at the
+  default 1800s TTL, breaking even on ~2 cached hits; minimum 60s). When a cache nears
+  expiry (within `min(120s, initial_ttl / 3)`), it extends via `caches.update` to the full
+  `TMUXRC_LLM_CACHE_TTL_S` only if at least 3 successful cached reads occurred within the
+  tight recent renewal window (`min(240s, initial_ttl / 2)`); quieter caches expire
+  naturally instead of paying for an extension.
 - **Fail-open error isolation**: cache creation failures cool down per key and leave reads
   running inline without arming the shared backoff. Transient renewal failures (timeouts,
   429, 5xx) pause renewal attempts while continuing to serve the existing live cache until
-  expiry; non-transient renewal failures (404) recreate only if the entry has not been
-  concurrently evicted or cooled down. Mid-flight 404/400/403 cache rejections on
-  generation evict the entry, retry once inline with `system_instruction`, and apply
-  per-key cooldowns (1h for unsupported/permission 400/403; 5m if a newly created cache
-  fails before serving a single request).
+  expiry. Non-transient renewal failures (404) on an active, un-paused entry recreate the
+  replacement directly at full `TMUXRC_LLM_CACHE_TTL_S` (and if a concurrent rejection arms
+  cooldown while creation is in flight, the unused replacement is discarded and best-effort
+  deleted). Mid-flight 404/400/403 cache rejections on generation evict the entry, retry
+  once inline with `system_instruction`, and apply per-key cooldowns (1h for
+  unsupported/permission 400/403; 5m if a newly created cache fails before serving a single
+  request).

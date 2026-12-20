@@ -38,13 +38,17 @@ class _FakeGemini:
     def __init__(self):
         self.creates: list[tuple[str, object]] = []
         self.updates: list[tuple[str, object]] = []
+        self.update_attempts: list[tuple[str, object]] = []
+        self.deletes: list[str] = []
         self.generates: list[dict] = []
         self.create_hook = None
         self.update_hook = None
         self.generate_hook = None
         self._seq = 0
         self._lock = threading.Lock()
-        self.caches = SimpleNamespace(create=self._create, update=self._update)
+        self.caches = SimpleNamespace(
+            create=self._create, update=self._update, delete=self._delete,
+        )
         self.models = SimpleNamespace(generate_content=self._generate_content)
 
     def _create(self, *, model, config):
@@ -59,6 +63,8 @@ class _FakeGemini:
         return SimpleNamespace(name=name)
 
     def _update(self, *, name, config):
+        with self._lock:
+            self.update_attempts.append((name, config))
         if self.update_hook is not None:
             res = self.update_hook(name=name, config=config)
             if res is not None:
@@ -66,6 +72,10 @@ class _FakeGemini:
         with self._lock:
             self.updates.append((name, config))
         return SimpleNamespace(name=name)
+
+    def _delete(self, *, name):
+        with self._lock:
+            self.deletes.append(name)
 
     def _generate_content(self, **kwargs):
         cfg = kwargs["config"]
@@ -252,13 +262,18 @@ def test_ttl_ramps_from_initial_to_full_on_update_and_resets_after_idle(env):
     full_ttl = llm._CACHE_DEFAULT_TTL_S
     margin = llm._CACHE_MARGIN_S
 
-    # 3 cached reads within 10m qualify the cache for extension when nearing expiry.
-    _warm_cache(clock, cached_reads=llm._CACHE_MIN_HITS)
+    _warm_cache(clock, cached_reads=0)  # creates 10m cache at t=1002 (expires at 1602)
     assert len(fake.creates) == 1 and len(fake.updates) == 0
     assert fake.creates[0][1].ttl == f"{initial_ttl}s"
 
+    # Active cached reads within the renewal recency window (<= 240s before margin).
+    clock.advance(initial_ttl - margin - 30)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"active-{i}") == {"activity": "idle"}
+        clock.advance(5)
+
     # Inside refresh margin -> returns live cache immediately & triggers background 30m update.
-    clock.advance(initial_ttl - margin + 10)
+    clock.advance(25)
     assert llm.classify_text(_LONG_SYSTEM, "p-refresh") == {"activity": "idle"}
     assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
     llm._wait_prompt_caches()
@@ -286,25 +301,29 @@ def test_ttl_ramps_from_initial_to_full_on_update_and_resets_after_idle(env):
     assert len(fake.creates) == 2
 
 
-def test_quiet_cache_with_single_read_is_not_renewed(env):
+def test_stale_initial_burst_plus_lone_late_read_does_not_renew(env):
     fake, clock = env
     initial_ttl = llm._CACHE_INITIAL_TTL_S
     margin = llm._CACHE_MARGIN_S
 
-    _warm_cache(clock, cached_reads=0)  # created, 0 cached reads yet
-    clock.advance(initial_ttl - margin + 10)
-    # Only 1 read near expiry -> must serve live cache, NOT extend to 30m paid storage.
-    assert llm.classify_text(_LONG_SYSTEM, "quiet-1") == {"activity": "idle"}
+    # 3 cached reads immediately after creation (t=0) age out before the t=8m renewal window.
+    _warm_cache(clock, cached_reads=llm._CACHE_MIN_HITS)
+    clock.advance(initial_ttl - margin + 60)  # t=~9m: >240s since the initial burst
+    assert llm.classify_text(_LONG_SYSTEM, "lone-late-read") == {"activity": "idle"}
     assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
     llm._wait_prompt_caches()
-    assert len(fake.updates) == 0 and len(fake.creates) == 1
+    assert len(fake.update_attempts) == 0 and len(fake.creates) == 1
 
 
 def test_read_past_expiry_during_inflight_renewal_keeps_renewed_cache(env):
     fake, clock = env
     initial_ttl = llm._CACHE_INITIAL_TTL_S
     margin = llm._CACHE_MARGIN_S
-    _warm_cache(clock, cached_reads=llm._CACHE_MIN_HITS)
+    _warm_cache(clock, cached_reads=0)
+    clock.advance(initial_ttl - margin - 20)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"recent-{i}") == {"activity": "idle"}
+        clock.advance(2)
 
     update_started = threading.Event()
     release_update = threading.Event()
@@ -314,7 +333,7 @@ def test_read_past_expiry_during_inflight_renewal_keeps_renewed_cache(env):
         assert release_update.wait(5), "update not released"
 
     fake.update_hook = slow_update
-    clock.advance(initial_ttl - margin + 10)
+    clock.advance(20)
     try:
         # Triggers background renewal while returning the still-valid cache.
         assert llm.classify_text(_LONG_SYSTEM, "trigger-renew") == {"activity": "idle"}
@@ -338,7 +357,11 @@ def test_concurrent_cache_403_during_inflight_renewal_aborts_recreate(env):
     fake, clock = env
     initial_ttl = llm._CACHE_INITIAL_TTL_S
     margin = llm._CACHE_MARGIN_S
-    _warm_cache(clock, cached_reads=llm._CACHE_MIN_HITS)
+    _warm_cache(clock, cached_reads=0)
+    clock.advance(initial_ttl - margin - 20)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"recent-{i}") == {"activity": "idle"}
+        clock.advance(2)
 
     update_started = threading.Event()
     release_update = threading.Event()
@@ -349,7 +372,7 @@ def test_concurrent_cache_403_during_inflight_renewal_aborts_recreate(env):
         raise _APIError("CachedContent not found", code=404, status="NOT_FOUND")
 
     fake.update_hook = failing_update
-    clock.advance(initial_ttl - margin + 10)
+    clock.advance(20)
     try:
         assert llm.classify_text(_LONG_SYSTEM, "trigger-renew") == {"activity": "idle"}
         assert update_started.wait(5)
@@ -375,32 +398,81 @@ def test_concurrent_cache_403_during_inflight_renewal_aborts_recreate(env):
     assert entry.live is None
 
 
+def test_discarded_replacement_created_during_cooldown_is_deleted(env):
+    fake, clock = env
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    margin = llm._CACHE_MARGIN_S
+    _warm_cache(clock, cached_reads=0)
+    clock.advance(initial_ttl - margin - 20)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"recent-{i}") == {"activity": "idle"}
+        clock.advance(2)
+
+    create_started = threading.Event()
+    release_create = threading.Event()
+    fake.update_hook = lambda **_: (_ for _ in ()).throw(_APIError("NOT_FOUND", code=404))
+
+    def slow_create(*, model, config):
+        create_started.set()
+        assert release_create.wait(5), "create not released"
+
+    fake.create_hook = slow_create
+    clock.advance(20)
+    try:
+        assert llm.classify_text(_LONG_SYSTEM, "trigger-recreate") == {"activity": "idle"}
+        assert create_started.wait(5)
+        # Arm cooldown while the replacement create is already in flight.
+        entry = next(iter(llm._prompt_caches.values()))
+        llm._evict_cache(entry, "stale", permanent=True)
+    finally:
+        release_create.set()
+        llm._wait_prompt_caches()
+
+    # Replacement must NOT be installed and must be best-effort deleted so storage isn't leaked.
+    assert len(fake.creates) == 2
+    assert entry.live is None
+    assert len(fake.deletes) == 1 and fake.deletes[0].endswith("/cachedContents/2")
+
+
 def test_update_404_recreates_and_update_503_cools_down_without_backoff(env):
     fake, clock = env
     initial_ttl = llm._CACHE_INITIAL_TTL_S
     margin = llm._CACHE_MARGIN_S
-    _warm_cache(clock, cached_reads=llm._CACHE_MIN_HITS)
+    _warm_cache(clock, cached_reads=0)
+    clock.advance(initial_ttl - margin - 20)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"use-c1-{i}") == {"activity": "idle"}
+        clock.advance(2)
 
-    # 404 on background update -> falls through to caches.create seamlessly.
+    # 404 on background update -> falls through to caches.create at full TTL seamlessly.
     fake.update_hook = lambda **_: (_ for _ in ()).throw(_APIError("NOT_FOUND", code=404))
-    clock.advance(initial_ttl - margin + 5)
+    clock.advance(20)
     assert llm.classify_text(_LONG_SYSTEM, "p-upd-404") == {"activity": "idle"}
     llm._wait_prompt_caches()
+    assert len(fake.update_attempts) == 1
     assert len(fake.creates) == 2
     assert fake.creates[1][1].ttl == f"{llm._CACHE_DEFAULT_TTL_S}s"
 
-    # Drive 3 cached reads on the new cache near its refresh margin so update triggers again.
-    clock.advance(llm._CACHE_DEFAULT_TTL_S - margin - 10)
+    # Drive 3 cached reads on the new cache inside the renewal recency window.
+    clock.advance(llm._CACHE_DEFAULT_TTL_S - margin - 20)
     for i in range(llm._CACHE_MIN_HITS):
         assert llm.classify_text(_LONG_SYSTEM, f"use-c2-{i}") == {"activity": "idle"}
-        clock.advance(1)
-    # 503 on background update -> transient cooldown, no recreate, no _backoff.
+        clock.advance(2)
+    # 503 on background update -> transient cooldown, keeps existing cache live, no recreate.
     fake.update_hook = lambda **_: (_ for _ in ()).throw(_APIError("UNAVAILABLE", code=503))
-    clock.advance(15)
+    clock.advance(20)
     assert llm.classify_text(_LONG_SYSTEM, "p-upd-503") == {"activity": "idle"}
     llm._wait_prompt_caches()
+    assert len(fake.update_attempts) == 2
     assert len(fake.creates) == 2
     assert not llm.backing_off()
+
+    # Subsequent read before expiry keeps serving cachedContents/2 and does NOT retry update.
+    clock.advance(5)
+    assert llm.classify_text(_LONG_SYSTEM, "p-still-live") == {"activity": "idle"}
+    llm._wait_prompt_caches()
+    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
+    assert len(fake.update_attempts) == 2 and len(fake.creates) == 2
 
 
 def test_404_on_established_cache_evicts_retries_uncached_and_rebuilds(env):
