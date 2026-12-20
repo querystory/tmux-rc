@@ -1307,9 +1307,9 @@ function render() {
   html($("snooze-pane"), `${licon("clock", 18)}<span>${snoozedPane ? "Wake" : "Snooze…"}</span>`);
   // Which account it runs on, when that needs saying: first on a phone, which ellipsizes the end.
   const account = pane && accounts.badge(pane.pane_id);
-  show("move-pane", !!pane && !onPeer(pane) && accounts.moveTargets(pane.pane_id, pane.tool).length > 0);
+  show("move-pane", !!pane && !onPeer(pane) && accounts.moveTargets(pane).length > 0);
   html($("move-pane"), `${licon("users", 18)}<span>Move to another account…${account ? `<small class="acct-on">Now on ${account}</small>` : ""}</span>`);
-  show("move-agent", !onPeer(pane) && !!OTHER_AGENT[pane?.tool] && accounts.moveTargets(pane.pane_id, pane.tool, OTHER_AGENT[pane.tool]).length > 0);
+  show("move-agent", !onPeer(pane) && !!OTHER_AGENT[pane?.tool] && accounts.moveTargets(pane, OTHER_AGENT[pane.tool]).length > 0);
   html($("move-agent"), `${licon("bot", 18)}<span>Move to another agent…</span>`);
   markEnding($("detail"), pane);
   text($("pane-location"), pane ? [sessionOf(pane), pane.window_name || pane.pane_id].filter(Boolean).join(" / ") : "Waiting for session state");
@@ -1360,7 +1360,7 @@ function render() {
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
   reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
   // A quota-blocked agy pane's reason, and a restart on gcloud ADC where a launcher sets it up.
-  const next = quotaNext(pane, usage);
+  const next = quotaNext(pane && { ...pane, credits_off: accounts.creditsOff(pane.pane_id) }, usage);
   show("quota-next", !!(next?.why || next?.launcher)); show("quota-restart", !!next?.launcher);
   text($("quota-why"), next?.why || "");
   html($("quota-restart"), next?.launcher ? `${licon("power", 18)}<span>Restart on ${esc(next.launcher)}</span>` : "");
@@ -3311,7 +3311,7 @@ $("expunge-pane").onclick = async () => {
 // agent is the same sheet, carrying the conversation to the other agent (with its vendor's
 // consent step) rather than copying it (docs/design/agent-accounts.md).
 // Not while a choice runs: the sheet is where its outcome shows.
-const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"] };
+const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"], antigravity: ["Antigravity", "Google"] };
 $("close-move").onclick = () => $("move-choices").inert || $("move-dialog").close();
 $("move-dialog").addEventListener("cancel", (e) => { if ($("move-choices").inert) e.preventDefault(); });
 const moveSheet = (other) => async () => {
@@ -3321,7 +3321,7 @@ const moveSheet = (other) => async () => {
   const to = other ? OTHER_AGENT[pane.tool] : pane.tool, [name, vendor] = AGENT[to] || [];
   // Which account each pane runs on, fresh: a stale list offers the pane its own.
   if (!await accounts.refresh()) return notice("Could not load the accounts.", 6000);
-  const targets = accounts.moveTargets(pane.pane_id, pane.tool, to);
+  const targets = accounts.moveTargets(pane, to);
   if (!targets.length) return notice(other ? `No signed-in ${name} account to move it to.` : "No other signed-in account to move it to.", 6000);
   // No status means no answer at all: the server may have done it, so never just "could not".
   const failed = (what, maybe, error) => notice(error.status === undefined ? `Connection lost; ${maybe}` : `Could not ${what}: ${error.detail || error.message}`, 6000);
