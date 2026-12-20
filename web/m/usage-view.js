@@ -266,12 +266,16 @@ export function renderUsageView(root, all, options) {
   for (const card of view.cards) {
     card.meters = byType[card.type] || []; // none: the account filter hides every account with this window
     card.el.classList.toggle('empty', !card.meters.length);
-    if (card.meters.length && !card.meters.some(m => m.id === focusBy[card.type])) // the fullest shown
+    if (card.meters.length) // the fullest shown now, as readings change; a pick (pickBy) overrides it
       focusBy[card.type] = card.meters.reduce((a, b) => b.w.pct > a.w.pct ? b : a).id; // by its dirs: names need not be unique
     if (!isolated(card)) delete pickBy[card.type]; // a pick the account filter hid
     const head = `<h3>${esc(title(card.type))} <small>${esc(card.type)}</small></h3>${card.meters.map(m => readout(m, now, card.type)).join('')
       || '<span class="uv-none">Not reported for the accounts selected</span>'}`;
-    if (card.head !== head) card.headEl.innerHTML = card.head = head; // against what was written: the DOM re-spells entities, and a rewrite drops focus
+    if (card.head !== head) { // against what was written: the DOM re-spells entities, and a rewrite drops focus, so it is put back
+      const was = card.headEl.contains(document.activeElement) && document.activeElement.dataset.id;
+      card.headEl.innerHTML = card.head = head;
+      if (was) [...card.headEl.querySelectorAll('.uv-pick')].find(b => b.dataset.id === was)?.focus();
+    }
     mark(card.headEl, card.type);
     // The chart in words: what the canvas shows past the heading's numbers.
     card.chartEl.setAttribute('aria-label', `${title(card.type)} usage over time. ${card.meters.map(m => `${m.name}: ${(m.w.past || []).length} earlier windows loaded, `

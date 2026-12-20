@@ -150,8 +150,8 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     });
     const fiveWeekly = five.locator(".uv-card").nth(1);
     await fiveWeekly.locator(".uv-chart canvas").waitFor();
-    const fiveStyles = await fiveWeekly.locator(".uv-chart").evaluate((el) => window.echarts.getInstanceByDom(el).getOption().series
-      .filter((s) => s.type === "line" && s.name?.startsWith("Gemini CLI · ")).reduce((o, s) => ({ ...o, [s.name]: [...o[s.name] || [], JSON.stringify(s.lineStyle.type)] }), {})); // the dir login, unnamed by a profile
+    const fiveStyles = await fiveWeekly.locator(".uv-chart").evaluate((el, dir) => window.echarts.getInstanceByDom(el).getOption().series
+      .filter((s) => s.type === "line" && s.name?.startsWith(`Gemini CLI ${dir} · `)).reduce((o, s) => ({ ...o, [s.name]: [...o[s.name] || [], JSON.stringify(s.lineStyle.type)] }), {}), DIR); // the dir login, named by its dir beside the others
     for (const i of [0, 2]) assert.equal(new Set(Object.values(fiveStyles).map((l) => l[i])).size, 5, JSON.stringify(fiveStyles));
     const longRow = fiveWeekly.locator(".uv-read", { hasText: "Publishers" }).first(); // its quota shows, and ends before the %
     assert.ok(await longRow.evaluate((el) => { const q = el.querySelector(".uv-q").getBoundingClientRect(); return q.width > 20 && q.right <= el.querySelector("b").getBoundingClientRect().left; }), "the quota stays in its column");
