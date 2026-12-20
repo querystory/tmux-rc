@@ -2543,7 +2543,7 @@ def test_superseded_ask_keeps_its_link_beside_the_rereads(junk):
     help_link = {"text": "help", "href": "https://help.example.com"}
     replies = iter([
         {"tool": "claude", "activity": "waiting", "waiting_on": "user",
-         "question": {"prompt": ask}, "links": [junk, sign_in, help_link]},
+         "question": {"prompt": ask}, "links": [junk, sign_in]},
         {"tool": "claude", "activity": "waiting", "waiting_on": "user",
          "question": {"prompt": newest}, "links": [help_link, junk]},
     ])
