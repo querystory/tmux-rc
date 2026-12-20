@@ -230,8 +230,10 @@ class Board:
 
     def _fetched(self, tracked: dict[tuple[str, int], str | None],
                  states: list[dict]) -> Iterator[None]:
-        return self.clones.refresh({repo: self._shown(repo, states) for repo, _ in tracked}
-                                   if self.export.source else {}, self._stopping)
+        repos = {repo for repo, _ in tracked} if self.export.source else set()
+        return self.clones.refresh({repo: self._shown(repo, states) for repo in repos},
+                                   self._stopping, {repo: {n for r, n in tracked if r == repo}
+                                                    for repo in repos})
 
     def _fill(self, tracked: dict[tuple[str, int], str | None], rows: list[dict],
               states: list[dict]) -> None:
@@ -257,7 +259,7 @@ class Board:
             clone = self.clones.look(repo) if self.export.source else None
             for key in (k for k in tracked if k[0] == repo):
                 if row := self.export.prs.get(key):
-                    found[key] = facts(row, self.clones.facts(repo, row["base"], row["branch"])
+                    found[key] = facts(row, self.clones.facts(repo, row["base"], key[1])
                                        if row["state"] == "OPEN" else None)
                 elif q := on_panes.get(key):
                     found[key] = unlisted(q["repo"], key[1], q.get("title"))
@@ -311,7 +313,7 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
         if state == "ready" and not f["live"]:
             state, why = "notlive", "ready, but its latest commit is not in the running copy"
         out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "size", "areas", "since",
-                                         "flags", "impact", "at")},
+                                         "flags", "impact", "at", "head")},
                     "files": len(f["files"]), "shots": f.get("shots", []),
                     "moved": None if f["moved"] is None else len(f["moved"]),
                     "changed": f["files"][:60],

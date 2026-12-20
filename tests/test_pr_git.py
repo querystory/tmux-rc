@@ -55,8 +55,10 @@ def clone(tmp_path):
 def _facts(clone, branch="bed", base="main"):
     clones = Clones(clone.copy.parent / "fetched.json")
     clones.find([{"key": str(clone.copy / ".git"), "path": str(clone.copy)}], {REPO})
+    if clone("for-each-ref", f"refs/remotes/origin/{branch}"):  # GitHub's ref of PR 1, as fetched
+        clone("update-ref", "refs/pull/1/head", f"refs/remotes/origin/{branch}")
     clones.look(REPO)
-    return clones, clones.facts(REPO, base, branch)
+    return clones, clones.facts(REPO, base, 1)
 
 
 def test_what_a_branch_changes(clone):
@@ -67,7 +69,7 @@ def test_what_a_branch_changes(clone):
     assert [path for path, *_ in got["files"]] == ["a.py", "tests/t.py", "uv.lock"]
     assert got["flags"] == ["Dependencies changed"] and got["areas"] == ["the top folder", "tests"]
     assert not got["conflicts"] and not got["stacked"]
-    assert clones.facts(REPO, "main", "nowhere") is None
+    assert clones.facts(REPO, "main", 2) is None  # no head of it fetched: nothing is known
 
 
 def test_a_conflict_a_stack_and_whose_commit_was_last(clone):
@@ -118,12 +120,14 @@ def test_the_fetch_brings_the_shots_of_the_prs_asked_for(clone, tmp_path):
     clone("commit", "-q", "-m", "shots")
     for n in (7, 8):
         clone("push", "-q", str(remote), f"HEAD:refs/screenshots/pr-{n}")
+        clone("push", "-q", str(remote), f"HEAD:refs/pull/{n}/head")
     clone("push", "-q", str(remote), "HEAD:refs/heads/pushed-since")
     clone("reset", "-q", "--hard", "HEAD~1")
     clones, _ = _facts(clone)
     clone("remote", "set-url", "origin", str(remote))
     # CI's refs go once a PR closes: 9's is not there
-    assert list(clones.refresh({REPO: {7, 9}}, Event())) == [None]
+    assert list(clones.refresh({REPO: {7, 9}}, Event(), {REPO: {7, 9}})) == [None]
+    assert clone("for-each-ref", "--format=%(refname)", "refs/pull") == "refs/pull/7/head"
     assert clone("for-each-ref", "--format=%(refname)", "refs/screenshots") == (
         "refs/screenshots/pr-7")
     assert clone("rev-parse", "origin/pushed-since")

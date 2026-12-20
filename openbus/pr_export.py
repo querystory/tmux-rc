@@ -48,9 +48,13 @@ def is_round(text: str) -> bool:
 
 
 def to_fix(text: str) -> bool:
-    """Whether a round found something to fix: a P0, P1 or P2 counted above zero."""
-    words = "".join(c if c.isalnum() else " " for c in "\n".join(_own(text))).split()
-    return any(w in ("P0", "P1", "P2") and n.isdigit() and int(n) > 0
+    """Whether a round found something to fix: a P0, P1 or P2 counted above zero on its count
+    line ("Codex review, round 5: P0 0, P1 0, P2 1", or "3 findings (P0 0, P1 1, ...)"), never
+    in a finding's own words."""
+    counts = [line for line in _own(text)
+              if "Codex review, round " in line or " findings (P0 " in line]
+    words = "".join(c if c.isalnum() else " " for c in "\n".join(counts)).split()
+    return any(w in ("P0", "P1", "P2") and n.isascii() and n.isdigit() and int(n) > 0
                for w, n in pairwise(words))
 
 

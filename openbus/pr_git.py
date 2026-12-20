@@ -72,27 +72,32 @@ class Clones:
             self._at[repo] = next((str(at / ".git") for at in tried if (at / ".git").is_dir()
                                    and (github_repository(str(at)) or "").lower() == repo), None)
 
-    def refresh(self, shots: dict[str, set[int]], stopping: Event) -> Iterator[None]:
+    def refresh(self, shots: dict[str, set[int]], stopping: Event,
+                heads: dict[str, set[int]] | None = None) -> Iterator[None]:
         """Fetch the clones of these repositories whose last fetch is old, with the screenshots CI
-        pushed for the PRs given, and yield as each that brought something, or works again, is
-        done. All at once: one whose remote or login never answers holds up no other. One that
-        fails is logged once while it lasts, and stale() has it."""
+        pushed for the PRs given and the head of each of `heads` (GitHub's refs/pull/N/head: a
+        fork's branch is in no branch of this remote), and yield as each that brought something,
+        or works again, is done. All at once: one whose remote or login never answers holds up no
+        other. One that fails is logged once while it lasts, and stale() has it."""
         done, due = queue.Queue(), {
-            at: (repo, numbers) for repo, numbers in shots.items()
+            at: (repo, numbers, (heads or {}).get(repo, set()))
+            for repo, numbers in shots.items()
             if (at := self._at.get(repo)) and time.time() - self._fetched.get(at, 0) >= FETCH}
 
-        def one(at: str, numbers: set[int]) -> None:
+        def one(at: str, numbers: set[int], prs: set[int]) -> None:
             def refs() -> str | None:
-                return git(at, "for-each-ref", "refs/remotes/origin", "refs/screenshots")
+                return git(at, "for-each-ref", "refs/remotes/origin", "refs/screenshots",
+                           "refs/pull")
             was = refs()
             # As patterns: a ref named outright that isn't there fails the whole fetch.
             worked = fetch(at, "+refs/heads/*:refs/remotes/origin/*", *(
-                f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in numbers))
+                f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in numbers), *(
+                f"+refs/pull/{n}/head*:refs/pull/{n}/head*" for n in prs))
             done.put((at, worked, refs() != was))
 
-        for at, (_, numbers) in due.items():
+        for at, (_, numbers, prs) in due.items():
             self._fetched[at] = time.time()
-            Thread(target=one, args=(at, numbers), daemon=True).start()
+            Thread(target=one, args=(at, numbers, prs), daemon=True).start()
         left = len(due)
         while left and not stopping.is_set():
             try:
@@ -128,16 +133,20 @@ class Clones:
         self._heads[repo] = {}
         if not (at := self._at.get(repo)):
             return None
-        for line in (git(at, "for-each-ref", "--format=%(objectname) %(refname:lstrip=3) "
-                         "%(symref:lstrip=3)", "refs/remotes/origin") or "").splitlines():
-            oid, name, main = line.split(" ")
-            self._heads[repo][name] = main or oid  # origin/HEAD names the default branch
+        for line in (git(at, "for-each-ref", "--format=%(objectname) %(refname) %(symref:lstrip=3)",
+                         "refs/remotes/origin", "refs/pull/*/head") or "").splitlines():
+            oid, ref, main = line.split(" ")
+            # A branch by its name, origin/HEAD naming the default one; a PR's head as "#N".
+            name = ref.removeprefix("refs/remotes/origin/") if ref.startswith("refs/remotes/") \
+                else f"#{ref.split('/')[2]}"
+            self._heads[repo][name] = main or oid
         return at
 
-    def facts(self, repo: str, base: str, branch: str) -> dict | None:
-        """What the branch changes over its base; None where no clone has both."""
+    def facts(self, repo: str, base: str, number: int) -> dict | None:
+        """What PR `number` changes over its base; None where no clone has both. Its head is
+        GitHub's ref of the PR, never a branch of that name: a fork's `main` is not this one's."""
         heads = self._heads.get(repo) or {}
-        ours, head = heads.get(base), heads.get(branch)
+        ours, head = heads.get(base), heads.get(f"#{number}")
         if not (ours and head):
             return None
         if (key := (repo, ours, head)) not in self._facts:

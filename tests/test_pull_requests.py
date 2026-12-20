@@ -142,6 +142,8 @@ def world(tmp_path, monkeypatch):
             git("add", "-A")
             git("commit", "-q", "--allow-empty", "-m", name)
             git("update-ref", f"refs/remotes/origin/{name}", "HEAD")
+            if name.startswith("bed-"):  # bed-N is PR N's branch: GitHub's ref of it follows
+                git("update-ref", f"refs/pull/{name[4:]}/head", "HEAD")
             return git("rev-parse", "HEAD")
 
         def write(self):

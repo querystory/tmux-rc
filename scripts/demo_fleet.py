@@ -546,7 +546,8 @@ def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
         "pane": pane, "session_id": f"demo-{n}", "listed": n == 81,
         "changed": PULL_FILES.get(n) or [
             [{"code": "src/app.py", "tests": "tests/test_app.py", "docs": "docs/guide.md"}[kind],
-             *lines] for kind, lines in size.items()], "at": "demo", "threads": 0,
+             *lines] for kind, lines in size.items()], "at": "demo", "head": f"{n:040x}",
+        "threads": 0,
         "flags": ["Workflow changed"] if n == 388 else [],
         "impact": {"older": False, "lines": [
             {"name": name, "word": word, "why": why.strip("-")}
