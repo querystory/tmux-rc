@@ -1705,7 +1705,7 @@ def new_window(body: NewWindowBody, request: Request):
     if why:
         _audit(request, "new_window", "-", detail, outcome="rejected: command not found")
         raise HTTPException(400, why)
-    command = _on_account(entry, body.account, body.session)
+    command = _on_account(entry, body.account)
     if command is None:
         _audit(request, "new_window", "-", detail, outcome="rejected: unknown account")
         raise HTTPException(404, "unknown account")
@@ -1735,27 +1735,13 @@ def new_window(body: NewWindowBody, request: Request):
     return _opened(pane_id)
 
 
-ADC_ACCOUNT = ("This tmux session runs Antigravity on gcloud (AGY_ADC_AUTH), which bills the "
-               "project, not an account.")
-
-
-def _agy_adc(session: str | None) -> bool:
-    """Whether agy in a new window of `session` runs on gcloud ADC (tmux's environment)."""
-    return google_quota.adc("antigravity", {**tmux.show_env(),
-                                            **(tmux.show_env(session) if session else {})})
-
-
-def _on_account(entry: dict, account: str | None, session: str | None = None
-                ) -> str | list[str] | None:
+def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
     """The launcher's command, pinned to `account` (a listed profile's dir) if one is
     asked for; None when that is no account of the launcher's provider. agy, with no session
     default to fall back on, goes on its one signed-in account when it has one and that is
-    not ~/.gemini; but in a tmux session on gcloud ADC, which bills the project, on none."""
+    not ~/.gemini."""
     provider = entry.get("provider")
-    adc = provider == "antigravity" and _agy_adc(session)
-    if adc and account:
-        raise HTTPException(409, ADC_ACCOUNT)
-    if account is None and provider == "antigravity" and not adc:
+    if account is None and provider == "antigravity":
         lone = [p for p in accounts.profiles() if p["provider"] == provider and p["signed_in"]]
         account = lone[0]["dir"] if len(lone) == 1 and not lone[0]["default"] else None
     if account is None:
@@ -2608,8 +2594,6 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, 409, "the session is already on that account")
     if body.replace and body.resume_existing:
         _refuse(request, "move_session", detail, 400, "replace or resume, not both")
-    if to == "antigravity" and _agy_adc(pane.session):  # it would start on gcloud, not there
-        _refuse(request, "move_session", detail, 409, ADC_ACCOUNT)
     # Before copying anything, and on the PATH the window inherits: its session's own, if
     # it sets one, else the tmux server's.
     env = tmux.show_env(pane.session)
@@ -2639,9 +2623,6 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                 resumable=accounts.resumable(accounts.files(s, target)))
     except (LookupError, ValueError, TimeoutError) as e:
         _refuse(request, "move_session", detail, 409, str(e))
-    except accounts.Kept as e:  # says where the older copy is: to the user, not the audit
-        _audit(request, "move_session", pane_id, detail, outcome="error: stopped partway")
-        raise HTTPException(500, str(e)) from e
     except (OSError, subprocess.SubprocessError) as e:  # only the type: it may hold a path
         _audit(request, "move_session", pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise HTTPException(500, "the session could not be copied: nothing was kept") from e

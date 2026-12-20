@@ -76,14 +76,12 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   const $ = (id) => document.getElementById(id);
   // The filter is the URL's `acct` (url-state.js), a list of keys (none is every account):
   // app.js routes it here through follow().
-  let profiles = [], defaults = {}, shared = {}, filter = [], creditsOff = [];
+  let profiles = [], defaults = {}, shared = {}, filter = [];
   const signedIn = () => profiles.filter((p) => p.signed_in);
   const several = (provider) => signedIn().filter((p) => p.provider === provider).length > 1;
   const any = () => PROFILED.some(several);
   const byDir = (dir) => profiles.find((p) => p.dir === dir);
   const owning = (id) => profiles.find((a) => a.panes.includes(id));
-  // Where a pane's conversation is: agy's dir, whichever login badges it (the server's holds).
-  const holds = (p, id) => (p.holds || p.panes).includes(id);
   // The account worth naming for a pane: only when its provider has several.
   const ofPane = (id) => { const p = owning(id); return p && several(p.provider) ? p : null; };
   // The URL's name for an account: its dir, which is unique and outlives a rename, with the
@@ -112,7 +110,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     const data = await request("/api/accounts").catch(() => null);
     if (mine !== asked) return newest; // whether this one failed or not
     if (!data) return false;
-    ({ profiles, sessions: defaults, shared, credits_off: creditsOff = [] } = data);
+    ({ profiles, sessions: defaults, shared } = data);
     paintFilter(); repaint();
     if (dlg.open && F.step === "list" && !F.renaming) render();
     return true;
@@ -204,8 +202,6 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // ---- New window: after an agent with several accounts is picked, its account step, preset
   // to the session's default (what would start today), then Start; Back returns to the agents ----
   const set = (session, provider) => !!defaults[session]?.[provider]; // its tmux env names a dir
-  // agy where tmux puts the session on gcloud (openbus/accounts.py): no account to pick or move to.
-  const cloud = (session, provider) => defaults[session]?.[provider] === "gcloud";
   // New session mode: what it starts on (its default is set once it exists).
   const startsOn = (def) => def ? `A new session starts on <b style="color:var(--acct-${def.color})">${esc(def.name)}</b>.` : "A new session starts on none of these accounts.";
   function picker(choices, select) {
@@ -250,9 +246,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     select.addEventListener("change", () => { for (const k of Object.keys(picks)) delete picks[k]; back(); }, { signal: done.signal });
     choices.before(box); paint();
     return {
-      account: (provider) => several(provider) && !cloud(select.value, provider) ? picks[provider] : undefined,
+      account: (provider) => several(provider) ? picks[provider] : undefined,
       // An agent picked: its account step when it has several accounts, else straight to start.
-      pick: (provider, start) => { if (!several(provider) || cloud(select.value, provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
+      pick: (provider, start) => { if (!several(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
       back, // the agents again: the sheet changed what a tap on one does
       remove: () => { done.abort(); box.remove(); choices.hidden = false; },
     };
@@ -487,7 +483,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     consent: (paneId) => { const p = ofPane(paneId); return p ? `<small class="voice-meta acct-on">on ${badge(p)}</small>` : ""; },
     // A provider's accounts, to choose from.
     offered: (provider) => provider in ENV ? signedIn().filter((p) => p.provider === provider) : [],
-    profile: byDir, list: () => profiles, creditsOff: (id) => creditsOff.includes(id), chip: (p, lead) => badge(p, "", lead), owner: owning, // the Fleet graph's Account lens
+    profile: byDir, list: () => profiles, creditsOff: (id) => !!owning(id)?.credits_off, chip: (p, lead) => badge(p, "", lead), owner: owning, // the Fleet graph's Account lens
     // A browser Codex sign-in window's own card (one this daemon opened, by the server's
     // word): the same paste field as the sheet's waiting step. Drawn once per pane, so a
     // poll never wipes what is being typed.
@@ -520,8 +516,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     // Where "Move to another account" can take a pane: its provider's other signed-in
     // accounts, once it has several, each with its line under the name: one on the pane's
     // own login is listed, and says the copy would stay on that login. "Move to another
-    // agent" asks for provider `to`'s: every signed-in one. None where the session runs `to` on gcloud.
-    moveTargets: (pane, to = pane.tool) => { const from = ofPane(pane.pane_id); return (to !== pane.tool || several(to)) && !cloud(pane.session, to) ? signedIn().filter((p) => p.provider === to && !holds(p, pane.pane_id)).map((p) => ({ ...p,
+    // agent" asks for provider `to`'s: every signed-in one.
+    moveTargets: (pane, to = pane.tool) => { const from = ofPane(pane.pane_id); return to !== pane.tool || several(to) ? signedIn().filter((p) => p.provider === to && !p.panes.includes(pane.pane_id)).map((p) => ({ ...p,
       sub: from?.same_as?.includes(p.dir) ? `Same login as ${from.name}: the copy stays on that login and its limits` : sub(p) })) : []; },
   };
 }

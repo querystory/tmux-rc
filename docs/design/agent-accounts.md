@@ -349,10 +349,8 @@ What it costs, and why it is still worth it:
 - **Commands `agy` runs see `SSH_TTY`** and may act as if remote (no browser opened, say).
 - **No session default and no side-by-side pick.** A tmux variable cannot add a flag after
   a program, so an Antigravity account is picked per window in the + menu when two or more
-  are signed in; with one that is not `~/.gemini`, the server puts the window on it. A tmux
-  session on gcloud (`AGY_ADC_AUTH`) runs `agy` on its project with no pick, and only a
-  launcher that runs `agy` itself as one simple command is offered accounts, since the flag
-  is added last. A side-by-side run offers no Antigravity account: it runs the launcher as
+  are signed in; with one that is not `~/.gemini`, the server puts the window on it. Only a
+  launcher whose first word is `agy` is offered accounts, since the flag is added last. A side-by-side run offers no Antigravity account: it runs the launcher as
   configured, in its session's environment (a run's wrapper script hides where the flag
   would go).
 - **Signing in is done in a window**, not in the Add account sheet: run
