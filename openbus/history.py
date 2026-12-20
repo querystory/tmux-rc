@@ -123,8 +123,32 @@ def pane_key(server: str, pane_id: str, birth: str | None) -> str:
     return f"{server}:{pane_id}:{'unknown' if birth is None else birth}"
 
 
+_SPACE_MARGIN = 64 * 1024 * 1024  # headroom above an estimated SQLite copy size
+
+
 def _payload_hash(payload: str) -> bytes:
     return hashlib.sha256(payload.encode()).digest()
+
+
+def _has_space(budgets: list[tuple[Path, int]], action: str) -> bool:
+    """Whether each resolved filesystem can hold all copy budgets targeting it."""
+    try:
+        by_dev: dict[int, tuple[Path, int]] = {}
+        for directory, extra in budgets:
+            resolved = directory.resolve()
+            dev = resolved.stat().st_dev
+            prev_dir, prev_need = by_dev.get(dev, (resolved, 0))
+            by_dev[dev] = (prev_dir, prev_need + extra)
+        for directory, extra in by_dev.values():
+            need = extra + _SPACE_MARGIN
+            if shutil.disk_usage(directory).free < need:
+                logger.warning("Skipping %s: less than %d MiB free in %s",
+                               action, need // (1024 * 1024), directory)
+                return False
+    except OSError:
+        logger.warning("Skipping %s: could not check free disk space", action, exc_info=True)
+        return False
+    return True
 
 
 def _extend(db, now: float, payload_id: int) -> None:
@@ -300,27 +324,19 @@ class History:
                 pass
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")  # not allowed inside a transaction
-            # IMMEDIATE takes the write lock before reading the version, so two daemons
-            # starting together cannot both run the same step.
-            db.execute("BEGIN IMMEDIATE")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > len(MIGRATIONS):
-                raise ValueError("History database was written by a newer tmux-rc")
-            pending = MIGRATIONS[version:]
-            for step in pending:
-                step(db)
-            db.execute(f"PRAGMA user_version={len(MIGRATIONS)}")
-            db.execute("INSERT OR IGNORE INTO metadata VALUES ('host', ?)", (socket.gethostname(),))
-            host = db.execute("SELECT value FROM metadata WHERE key='host'").fetchone()[0]
-            if host != socket.gethostname():
-                raise ValueError("History database belongs to another host")
-            # Compact once after rebuilding a non-empty inventory_payloads table; VACUUM
-            # cannot run inside BEGIN IMMEDIATE, so it executes right after commit.
-            needs_vacuum = (
-                _hash_inventory_payloads in pending
-                and db.execute("SELECT 1 FROM inventory_payloads LIMIT 1").fetchone() is not None
-            )
-        if needs_vacuum:
+            # PRAGMA foreign_keys only takes effect outside a transaction; disable around
+            # table-rebuilding migrations so dropping inventory_payloads cannot fail if a
+            # caller enabled foreign keys on this connection.
+            fk_was_on = db.execute("PRAGMA foreign_keys").fetchone()[0]
+            if fk_was_on:
+                db.execute("PRAGMA foreign_keys=OFF")
+            try:
+                with db:
+                    ran_hash = self._migrate(db, fk_was_on=bool(fk_was_on))
+            finally:
+                if fk_was_on:
+                    db.execute("PRAGMA foreign_keys=ON")
+        if ran_hash:
             self._reclaim_space()
         path.chmod(0o600)
         self._last = None
@@ -328,25 +344,59 @@ class History:
         self._failed = 0.0
         self._thinned = 0  # the hour plan_usage was last thinned through: see record_usage
 
+    def _migrate(self, db: sqlite3.Connection, *, fk_was_on: bool) -> bool:
+        # IMMEDIATE takes the write lock before reading the version, so two daemons
+        # starting together cannot both run the same step.
+        db.execute("BEGIN IMMEDIATE")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version > len(MIGRATIONS):
+            raise ValueError("History database was written by a newer tmux-rc")
+        applied = version
+        ran_hash = False
+        for step in MIGRATIONS[version:]:
+            if step is _hash_inventory_payloads:
+                has_rows = (
+                    db.execute("SELECT 1 FROM inventory_payloads LIMIT 1").fetchone() is not None
+                )
+                if has_rows and not _has_space(
+                    [(self.path.resolve().parent, self.path.stat().st_size)],
+                    "history payload hash migration",
+                ):
+                    break
+                step(db)
+                ran_hash = has_rows
+            else:
+                step(db)
+            applied += 1
+        db.execute(f"PRAGMA user_version={applied}")
+        db.execute("INSERT OR IGNORE INTO metadata VALUES ('host', ?)", (socket.gethostname(),))
+        host = db.execute("SELECT value FROM metadata WHERE key='host'").fetchone()[0]
+        if host != socket.gethostname():
+            raise ValueError("History database belongs to another host")
+        if fk_was_on and ran_hash and db.execute("PRAGMA foreign_key_check").fetchone():
+            raise sqlite3.IntegrityError("Foreign key check failed after payload hash migration")
+        self._has_payload_hash = "sha256" in {
+            r[1] for r in db.execute("PRAGMA table_info(inventory_payloads)")
+        }
+        return ran_hash
+
     def _reclaim_space(self) -> None:
         """Compact the database after a table-rebuilding migration, skipping rather than
         failing startup if free disk is tight or another connection holds a lock."""
         if str(self.path) == ":memory:" or not self.path.is_file():
             return
         try:
-            db = sqlite3.connect(self.path, timeout=5.0, isolation_level=None)
+            db = sqlite3.connect(self.path, timeout=0.5, isolation_level=None)
             try:
-                db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                busy, _log, _ckpt = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                if busy:
+                    logger.warning("Skipping history database VACUUM: WAL checkpoint is busy")
+                    return
                 size = self.path.stat().st_size
-                need = int(size * 1.5) + 64 * 1024 * 1024
+                db_dir = self.path.resolve().parent
                 temp_dir = Path(os.environ.get("SQLITE_TMPDIR") or tempfile.gettempdir())
-                for directory in {self.path.parent, temp_dir}:
-                    if shutil.disk_usage(directory).free < need:
-                        logger.warning(
-                            "Skipping history database VACUUM: less than %d MiB free in %s",
-                            need // (1024 * 1024), directory,
-                        )
-                        return
+                if not _has_space([(db_dir, size), (temp_dir, size)], "history database VACUUM"):
+                    return
                 db.execute("VACUUM")
                 db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             finally:
@@ -381,15 +431,22 @@ class History:
         if payload == self._last and now - self._written < HEARTBEAT: return
         if self._failed and now - self._failed < HEARTBEAT: return
         try:
-            digest = _payload_hash(payload)
             with self.connect() as db:
-                db.execute(
-                    "INSERT OR IGNORE INTO inventory_payloads(sha256, panes) VALUES (?, ?)",
-                    (digest, payload),
-                )
-                payload_id = db.execute(
-                    "SELECT id FROM inventory_payloads WHERE sha256=?", (digest,),
-                ).fetchone()[0]
+                if self._has_payload_hash:
+                    digest = _payload_hash(payload)
+                    db.execute(
+                        "INSERT OR IGNORE INTO inventory_payloads(sha256, panes) VALUES (?, ?)",
+                        (digest, payload),
+                    )
+                    payload_id = db.execute(
+                        "SELECT id FROM inventory_payloads WHERE sha256=?", (digest,),
+                    ).fetchone()[0]
+                else:
+                    db.execute("INSERT OR IGNORE INTO inventory_payloads(panes) VALUES (?)",
+                               (payload,))
+                    payload_id = db.execute(
+                        "SELECT id FROM inventory_payloads WHERE panes=?", (payload,),
+                    ).fetchone()[0]
                 _extend(db, now, payload_id)
         except (OSError, sqlite3.Error):
             self._failed = now

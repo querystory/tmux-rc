@@ -6,10 +6,12 @@ from datetime import datetime
 import pytest
 
 from openbus.history import (
+    _SPACE_MARGIN,
     BACKFILL_TTL,
     MIGRATIONS,
     History,
     _extend,
+    _hash_inventory_payloads,
     _payload_hash,
     agent_counts,
     state_index,
@@ -530,15 +532,29 @@ def test_lead_cannot_outgrow_the_bucket_budget(tmp_path):
 def _seed_pre_hash_db(path, payloads: list[str]) -> None:
     import sqlite3
 
-    pre = MIGRATIONS[:-1]
+    pre_version = MIGRATIONS.index(_hash_inventory_payloads)
+    assert pre_version == 13
     with sqlite3.connect(path) as db:
         db.execute("PRAGMA journal_mode=WAL")
-        for step in pre:
+        for step in MIGRATIONS[:pre_version]:
             step(db)
-        db.execute(f"PRAGMA user_version={len(pre)}")
+        db.execute(f"PRAGMA user_version={pre_version}")
         for i, payload in enumerate(payloads):
             cur = db.execute("INSERT INTO inventory_payloads(panes) VALUES (?)", (payload,))
             _extend(db, 600 + i * 60, cur.lastrowid)
+        db.commit()
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
+def _autoindex_pages(db) -> int | None:
+    import sqlite3
+
+    try:
+        return db.execute(
+            "SELECT count(*) FROM dbstat WHERE name='sqlite_autoindex_inventory_payloads_1'",
+        ).fetchone()[0]
+    except sqlite3.OperationalError:
+        return None
 
 
 def test_payload_hash_migration_preserves_json_shrinks_index_and_dedups(tmp_path, monkeypatch):
@@ -559,30 +575,34 @@ def test_payload_hash_migration_preserves_json_shrinks_index_and_dedups(tmp_path
         payloads.append(json.dumps({"version": 2, "panes": items},
                                    separators=(",", ":"), sort_keys=True))
     _seed_pre_hash_db(path, payloads)
+    before_size = path.stat().st_size
     with sqlite3.connect(path) as db:
-        before_idx = db.execute(
-            "SELECT count(*) FROM dbstat WHERE name='sqlite_autoindex_inventory_payloads_1'",
-        ).fetchone()[0]
+        before_idx = _autoindex_pages(db)
+        orig_id = db.execute("SELECT payload_id FROM snapshot_intervals WHERE t=600").fetchone()[0]
 
     h = History(path)
     with h.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
         assert db.execute("PRAGMA freelist_count").fetchone()[0] == 0
-        after_idx = db.execute(
-            "SELECT count(*) FROM dbstat WHERE name='sqlite_autoindex_inventory_payloads_1'",
-        ).fetchone()[0]
+        after_idx = _autoindex_pages(db)
         rows = db.execute("SELECT panes FROM snapshots ORDER BY t").fetchall()
-    assert after_idx < before_idx // 4
+    assert path.stat().st_size < before_size * 0.75
+    if before_idx is not None and after_idx is not None:
+        assert after_idx < before_idx // 4
     assert [r[0] for r in rows] == payloads
     assert all(isinstance(r[0], str) and json.loads(r[0])["version"] == 2 for r in rows)
 
-    # Recording an already-migrated inventory hits its existing row; a new state adds one.
+    # Revisiting an already-migrated inventory reuses its payload row AND writes a new interval.
     revisit = [{**p, "activity": "running" if idx == 0 else "idle"}
                for idx, p in enumerate(base_panes)]
     births = {f"%{i}": "10" for i in range(40)}
     h.record(revisit, "srv", 2000, births=births)
     with h.connect() as db:
         assert db.execute("SELECT count(*) FROM inventory_payloads").fetchone()[0] == len(payloads)
+        revisit_row = db.execute(
+            "SELECT payload_id FROM snapshot_intervals WHERE t=2000",
+        ).fetchone()
+    assert revisit_row == (orig_id,)
     h.record([{**p, "activity": "running"} for p in base_panes], "srv", 2060, births=births)
     with h.connect() as db:
         count = db.execute("SELECT count(*) FROM inventory_payloads").fetchone()[0]
@@ -625,7 +645,7 @@ def test_query_memoizes_repeated_payload_ids(tmp_path, monkeypatch):
     assert gaps
 
 
-def test_reclaim_space_skips_safely_on_low_disk_and_memory_path(tmp_path, monkeypatch):
+def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(tmp_path, monkeypatch):
     import shutil
     from pathlib import Path
     from types import SimpleNamespace
@@ -638,15 +658,84 @@ def test_reclaim_space_skips_safely_on_low_disk_and_memory_path(tmp_path, monkey
                          separators=(",", ":"), sort_keys=True)
     _seed_pre_hash_db(path, [payload])
 
+    # Zero headroom: defer hash migration (stay at v13), keep record/query 100% live.
     monkeypatch.setattr(shutil, "disk_usage", lambda _p: SimpleNamespace(free=0))
     h = History(path)
     with h.connect() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 13
+    h.record([pane(activity="idle")], "s", 700)
+    assert h.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
+
+    # Enough for the 1x copy (+ margin) but NOT 2x (+ margin) for VACUUM on the same filesystem.
+    monkeypatch.setenv("SQLITE_TMPDIR", str(tmp_path))
+    size = path.stat().st_size
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda _p: SimpleNamespace(free=size + _SPACE_MARGIN + 1024),
+    )
+    h2 = History(path)
+    with h2.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
         assert db.execute("PRAGMA freelist_count").fetchone()[0] > 0
-    assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
+    assert h2.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
 
     # ":memory:" path must be a safe no-op without calling disk_usage.
     mem = History.__new__(History)
     mem.path = Path(":memory:")
     monkeypatch.setattr(shutil, "disk_usage", lambda _p: (_ for _ in ()).throw(AssertionError))
     mem._reclaim_space()
+
+
+def test_payload_hash_migration_succeeds_with_foreign_keys_enabled(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    path = tmp_path / "h.db"
+    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
+                                                   "tool": "claude", "state": 1,
+                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
+                                                   "background": [0] * 7}]},
+                         separators=(",", ":"), sort_keys=True)
+    _seed_pre_hash_db(path, [payload])
+
+    real_connect = History.connect
+    fk_after = []
+
+    @contextmanager
+    def connect_with_fk(self):
+        with real_connect(self) as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            try:
+                yield db
+            finally:
+                fk_after.append(db.execute("PRAGMA foreign_keys").fetchone()[0])
+
+    monkeypatch.setattr(History, "connect", connect_with_fk)
+    h = History(path)
+    assert fk_after == [1]
+    assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
+
+
+def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "h.db"
+    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
+                                                   "tool": "claude", "state": 1,
+                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
+                                                   "background": [0] * 7}]},
+                         separators=(",", ":"), sort_keys=True)
+    _seed_pre_hash_db(path, [payload])
+
+    # Hold an open read transaction so wal_checkpoint(TRUNCATE) reports busy=1.
+    reader = sqlite3.connect(path, isolation_level=None)
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM inventory_payloads").fetchone()
+        h = History(path)
+    finally:
+        reader.execute("ROLLBACK")
+        reader.close()
+
+    with h.connect() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
+        assert db.execute("PRAGMA freelist_count").fetchone()[0] > 0
+    assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
