@@ -274,7 +274,7 @@ export function renderUsageView(root, all, options) {
     if (card.head !== head) { // against what was written: the DOM re-spells entities, and a rewrite drops focus, so it is put back
       const was = card.headEl.contains(document.activeElement) && document.activeElement.dataset.id;
       card.headEl.innerHTML = card.head = head;
-      if (was) [...card.headEl.querySelectorAll('.uv-pick')].find(b => b.dataset.id === was)?.focus();
+      if (was) [...card.headEl.querySelectorAll('.uv-pick')].find(b => b.dataset.id === was)?.focus({ preventScroll: true }); // never pulls the page back to it
     }
     mark(card.headEl, card.type);
     // The chart in words: what the canvas shows past the heading's numbers.
