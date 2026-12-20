@@ -380,7 +380,7 @@ const prEntries = setupPrEntries({ request, html, text, repaint: () => { renderR
 const prs = setupPrs({ licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
   deliver, mergeTo: (repo) => mergeTo(repo), logo: (img, pane) => markWorking(img, pane, LOGOS),
   pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo, here) => askSend({ pane: !here && mergeTo(repo) || pane, text: line }, "the pull request's button",
-    here ? null : (p) => { mergeTos[repo] = viewerKey(p); try { localStorage.setItem(MERGE_KEY, JSON.stringify(mergeTos)); } catch {} }) });
+    here ? null : (p) => { if (!repo) return; mergeTos[repo] = viewerKey(p); try { localStorage.setItem(MERGE_KEY, JSON.stringify(mergeTos)); } catch {} }) });
 // Who a repository's merges go to, once picked in the sheet: one coordinator, say. It holds while
 // that pane lives; after, they go to the PR's own session again.
 const MERGE_KEY = "tmuxrc-merge-to";

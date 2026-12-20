@@ -88,6 +88,9 @@ def test_a_round_of_qs_review(text, is_):
     # No count of its own, one missing a level, or one that is no number: not clean.
     (f"> <sub>Codex review, round 5: P0 0, P1 0, P2 0</sub>\n> {M}\n\nFixed in abc1234.", True),
     (f"<sub>Codex review, round 7: P0 0, P1 0</sub>\n{M}", True),
+    (f"<sub>Codex review, round 7: P0 0, P1 1, P1 0, P2 0</sub>\n{M}", True),
+    (f"{M}\n### Codex review, round 2\n\n1 findings (P0 0, P1 0, P2 0, P3 0).", True),
+    (f"{M}\n### Codex review, round 2\n\n1 findings (P0 0, P1 0, P2 0, P3 1).", False),
     # A finding's words count for nothing, however they read.
     (("- [P3] see docs/P2/2026.md, P1 3 and P2 \u00b2\n"
       f"<sub>Codex review, round 7: P0 0, P1 0, P2 0</sub>\n{M}"), False),

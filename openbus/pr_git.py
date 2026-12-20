@@ -98,10 +98,11 @@ class Clones:
                 return git(at, "for-each-ref", "refs/remotes/origin", "refs/screenshots", REFS)
             was = refs()
             # As patterns: a ref named outright that isn't there fails the whole fetch. Less
-            # those of a longer number, as pr-7* is pr-70's too.
+            # those of a longer number not asked for, as pr-7* is pr-70's too.
             worked = fetch(at, "+refs/heads/*:refs/remotes/origin/*", *(
                 f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in numbers), *(
-                f"^refs/screenshots/pr-{n}{d}*" for n in numbers for d in range(10)), *(
+                f"^refs/screenshots/pr-{n}{d}*" for n in numbers for d in range(10)
+                if not any(str(m).startswith(f"{n}{d}") for m in numbers)), *(
                 f"+refs/pull/{n}/head*:{REFS}{n}/head*" for n in prs))
             done.put((at, worked, refs() != was))
 

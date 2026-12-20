@@ -12,10 +12,11 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.route("**/api/prs", async (route) => {
       const response = await route.fetch(), data = await response.json();
       Object.assign(data.prs.find((p) => p.number === 377), { pane: null });
+      Object.assign(data.prs.find((p) => p.number === 398), { repo: "example-org/shop-web" }); // 412's too
       await route.fulfill({ json: data });
     }));
     const line = (n) => page.locator("article", { hasText: `#${n}` }), what = () => page.textContent("#send-what");
-    for (const n of [377, 412, 81]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
+    for (const n of [377, 412, 81, 398]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
     await line(377).getByRole("button", { name: "Merge" }).click();
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.match(await what(), /to which session\?$/);
@@ -25,8 +26,9 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
     assert.match(await what(), /to eval harness\?$/);
     await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
     await page.click("#send-cancel");
-    for (const [n, to] of [[412, "eval harness"], [81, "screenshot refresher"]]) { // of its repository, and of another
-      await line(n).getByRole("button", { name: "Merge" }).click();
+    // Merges of its repository, and of another; asking for a review goes to the PR's own session.
+    for (const [n, to, act] of [[412, "eval harness"], [81, "screenshot refresher"], [398, "flaky test hunter", "Ask again"]]) {
+      await line(n).getByRole("button", { name: act || "Merge" }).click();
       assert.ok((await what()).endsWith(`to ${to}?`), await what());
       await page.click("#send-cancel");
     }

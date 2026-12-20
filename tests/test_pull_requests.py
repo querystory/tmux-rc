@@ -319,6 +319,9 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world):
     assert (card["title"], card["why"]) == (f"{REPO}#8", "not in the export yet")
     world.states = []
     assert world.look() == {}
+    world.prs.append(exported(8))  # the export catches up after its pane closed
+    world.write()
+    assert list(world.look()) == [8]
 
 
 def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(world):

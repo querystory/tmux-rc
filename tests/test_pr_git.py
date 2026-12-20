@@ -171,6 +171,10 @@ def test_the_fetch_brings_the_shots_of_the_prs_asked_for(clone, tmp_path):
     clone("push", "-q", str(remote), "HEAD:refs/pull/10/head")
     assert list(clones.refresh({REPO: set()}, Event(), {REPO: {7, 10}})) == [None]  # but 10 is new
     assert clone("rev-parse", f"{pr_lines.REFS}10/head")
+    assert list(clones.refresh({REPO: {7, 70}}, Event(), {REPO: {70}})) == [None]  # both asked
+    assert clone("for-each-ref", "--format=%(refname)", "refs/screenshots/pr-70") == (
+        "refs/screenshots/pr-70")
+    clone("update-ref", "-d", "refs/screenshots/pr-70")
     assert clone("for-each-ref", "--format=%(refname)", "refs/screenshots") == (
         "refs/screenshots/pr-7")
     assert clone("rev-parse", "origin/pushed-since")

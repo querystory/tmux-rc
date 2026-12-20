@@ -62,7 +62,9 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   const merge = (p) => p.head ? `merge ${p.url} with --match-head-commit ${p.head}, once you have checked the review that made it ready (an approval, a clean review round or a Copilot review) is of that commit, or of one it has since only merged its base into cleanly; if not, or its head has moved, stop and tell me` : `merge ${p.url} only once you have checked its head is the commit that was reviewed, or has since only merged its base in cleanly`;
   const move = (p) => p.state === "ready" ? ["Merge", merge(p)] : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`];
   const button = (p) => move(p) ? `<button type="button" class="${p.state === "ready" ? "primary" : ""}" data-act="send">${move(p)[0]}</button>` : "";
-  const ask = (p, to, here) => send(to, move(p)[1], p.repo, here); // `here`: that one, with no other to choose
+  // `here`: that one, with no other to choose. Only a merge names its repository: the session that
+  // merges it may be a coordinator, where asking for a review goes to the PR's own.
+  const ask = (p, to, here) => send(to, move(p)[1], p.state === "ready" ? p.repo : "", here);
   // The session's disc: a link to it, or the closed one's mark.
   const disc = (live) => live ? `<span class="pane-icon"><img alt="${esc(live.tool)}"></span>` : licon("history", 12);
   // A Ready line's session disc stands where its pill would, a tick in select mode; the line opens on its moves.

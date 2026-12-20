@@ -303,10 +303,11 @@ class Board:
                 self._found |= {k: f for k, f in found.items() if f["state"] == "OPEN"}
         self._finished = {k for k, f in found.items() if f["state"] != "OPEN"}
         self._found = {k: f for k, f in found.items() if f["state"] == "OPEN"}
-        # One on no pane that the export doesn't list may be long finished: forgotten, unless
-        # the export couldn't be read.
-        gone = self._finished | (set() if self._failed else
-                                 tracked.keys() - found.keys() - on_panes.keys())
+        # One on no pane that the export doesn't list is forgotten once the export has passed its
+        # number (or there is none to wait for): before, it may be too new for the export.
+        gone = self._finished | (set() if self._failed else {
+            k for k in tracked.keys() - found.keys() - on_panes.keys()
+            if not self.export.source or self.export.ruled_out(*k)})
         keep = {f"{k[0]}#{k[1]}": sid for k, sid in tracked.items() if k not in gone}
         if keep != load(self.store, {}):
             save(self.store, keep)

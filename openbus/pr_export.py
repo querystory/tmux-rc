@@ -2,11 +2,12 @@
 this daemon, so it costs no API quota: two CSV files a job writes, github_prs.csv (a row for each
 pull request) and activity.csv (a row for each review, comment and request).
 
-TMUXRC_PR_EXPORT says where they are: a folder, or gs://bucket/prefix. It is read only while
-someone looks at the page, and only once it has changed."""
+TMUXRC_PR_EXPORT says where they are: a folder, or gs://bucket/prefix. It is read while someone
+looks at the page, and for the titles the watcher puts on panes, and only once it has changed."""
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import logging
 import os
@@ -72,13 +73,17 @@ def to_fix(text: str) -> bool:
                    if line.startswith("<sub>Codex review, round ") and line.endswith("</sub>")]
         heading, counts = [*own[i + 1:i + 3], "", ""][:2]
         many, _, rest = counts.partition(" findings (")
-        under = [rest.removesuffix(").")] if heading.startswith("#") and \
+        under = [(rest.removesuffix(")."), many)] if heading.startswith("#") and \
             "Codex review, round " in heading and many.isdecimal() and rest.endswith(").") else []
-        for fields in footers + under:
-            found = dict(f.split(" ") for f in fields.split(", ") if f.count(" ") == 1)
-            # Read as text: clean is ASCII zeros, and a count missing or unread is not clean.
-            return not all((n := found.get(p, "")).isascii() and n.isdigit() and not n.strip("0")
-                           for p in ("P0", "P1", "P2"))
+        for fields, many in [(f, None) for f in footers] + under:
+            pairs = [f.split(" ") for f in fields.split(", ") if f.count(" ") == 1]
+            # Read as text: clean is each of P0-P2 once, as ASCII zeros, and a total that is all
+            # P3s; a count missing, repeated or unread is not clean.
+            levels = [[n for p, n in pairs if p == level] for level in ("P0", "P1", "P2")]
+            p3 = next((n for p, n in pairs if p == "P3"), "0")
+            return not (all(len(n) == 1 and n[0].isascii() and n[0].isdigit()
+                            and not n[0].strip("0") for n in levels)
+                        and (many is None or many.lstrip("0") == p3.lstrip("0")))
     return True
 
 
@@ -109,7 +114,7 @@ class Export:
     def __init__(self, cache: Path, *, old: bool = False):
         self.source = os.environ.get("TMUXRC_PR_EXPORT", "").strip().rstrip("/")
         # A folder per source: one bucket's old copy never stands in for another's.
-        self.cache = cache / quote(self.source, safe="")
+        self.cache = cache / hashlib.sha256(self.source.encode()).hexdigest()[:16]
         self.prs, self.newest, self.at = {}, {}, None
         self._seen, self._http, self._lock = None, None, threading.Lock()
         self.asked: set[tuple[str, int]] = set()
