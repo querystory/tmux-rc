@@ -2535,8 +2535,8 @@ def test_superseded_ask_keeps_its_link_only_on_screen(history, shown, kept):
 
 @pytest.mark.parametrize("junk", [{"href": ["x"]}, {"href": {"x": 1}}])
 def test_superseded_ask_keeps_its_link_beside_the_rereads(junk):
-    """The last message's links, from the re-read, lead the on-screen one above them, and a
-    malformed link on either read costs nothing else."""
+    """The re-read's links join the on-screen one above them, in screen order, and a
+    malformed link on either read is dropped and costs nothing else."""
     ask = "Open the sign-in link and paste the code here?"
     newest = "Still waiting on the code from the link above; help: https://help.example.com"
     sign_in = {"text": "Sign in", "href": KILN_URL}
@@ -2549,7 +2549,7 @@ def test_superseded_ask_keeps_its_link_beside_the_rereads(junk):
     ])
     capture = _kiln_screen(f"{ask} {KILN_URL}", newest)
     result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
-    assert [link for link in result["links"] if link is not junk] == [help_link, sign_in]
+    assert result["links"] == [sign_in, help_link]
 
 
 @pytest.mark.parametrize("links", [3, True, "Sign in"])

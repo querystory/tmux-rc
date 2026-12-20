@@ -1032,15 +1032,14 @@ def _ground_visible_fields(
         # The first read also saw history, so its links stand only on the visible screen,
         # exactly (a login code differs by case or a dash), as a hidden target or as text
         # the terminal wrapped: a superseded re-read starts at the last message, below a
-        # link that message still points to. They follow the re-read's own links, which
-        # are the last message's and so lead.
-        links, first = (retry or {}).get("links"), result.get("links")
-        links = links if isinstance(links, list) else []
-        hrefs = [link.get("href") for link in links if isinstance(link, dict)]
-        result["links"] = links + [
-            link for link in (first if isinstance(first, list) else [])
-            if isinstance(link, dict) and isinstance(href := link.get("href"), str)
-            and href not in hrefs and _quoted(href, visible, url=True)]
+        # link that message still points to. The re-read's new links follow, in screen order.
+        def urls(read):
+            links = read.get("links") if isinstance(read, dict) else None
+            return [link for link in (links if isinstance(links, list) else [])
+                    if isinstance(link, dict) and isinstance(link.get("href"), str)]
+        kept = [link for link in urls(result) if _quoted(link["href"], visible, url=True)]
+        hrefs = {link["href"] for link in kept}
+        result["links"] = kept + [link for link in urls(retry) if link["href"] not in hrefs]
         if not result["links"]:
             result.pop("links")
         state_fields = ("activity", "waiting_on", "resets", "headline", "question", "rewind",
