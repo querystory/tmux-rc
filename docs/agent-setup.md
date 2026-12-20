@@ -10,8 +10,16 @@ tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), Open
 omp, Freehand (`freehand`), GitHub Copilot CLI (`copilot`), Grok Build (`grok`) and Qwen Code (`qwen`), and the **+** menu
 launches each of them. Devin, Amp, Droid (Factory), Kiro (`kiro-cli`) and Auggie are named and in the
 **+** menu too, but untested, since each needs a vendor account. A `TMUXRC_LAUNCHERS` list (variants
-such as a pinned model) replaces that default menu, so it must name every agent it should offer.
+such as a pinned model) comes first; each known agent it leaves out follows with its default entry
+once its command is on tmux's PATH, so an agent installed later gets its **+** with no config.
 Anything else is read as a shell.
+
+One of these that isn't installed sits under **Try another agent…** at the bottom of the **+**
+menu instead, if this machine has what installs it (npm and Node, uv, or curl and bash).
+Install runs the command its own docs give, shown before you tap, in a tmux session of its
+own, so you watch it, see any error and sign in there. It installs into your home
+(`npm --prefix ~/.local`, `uv tool`, or the vendor's script), never with sudo, and the agent
+joins the menu once its program is on the PATH tmux runs commands with.
 
 ## Why your agent's settings are tmux-rc's business at all
 
