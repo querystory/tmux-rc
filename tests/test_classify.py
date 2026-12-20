@@ -1986,22 +1986,13 @@ def test_a_handed_over_command_gets_no_reply_buttons(replies):
     assert "options" not in shell["question"] and not calls  # a shell reads its own input
 
 
-def test_an_offer_that_is_a_reply_buttons_opening_answer_is_dropped(replies):
+def test_generated_reply_buttons_clear_the_models_free_text(replies):
     make, _ = replies
-    ask = 'You said "No, not yet" before. Say "push" and I will. Should I publish it now?'
-    def read(offers, buttons=("Yes, publish it", "No, wait")):
-        model = {"question": {"prompt": "Should I publish it now?", "answer_style": "text",
-                              "free_text": 1}, "offers": offers}  # no field opens: dropped
-        return classify(_pane("claude"), _auto_screen(ask), _llm(model),
-                        replies_fn=make({"options": list(buttons)}))
-    out = read(["no", "push"])
-    assert out["offers"] == ["push"] and "free_text" not in out["question"]
-    assert "offers" not in read(["No"])
-    assert read(["No, not yet"])["offers"] == ["No, not yet"]  # says more than "No"
-    for buttons in (["Yes, publish it", "No thanks"], ["Yes\u2014publish it", "No\u2014wait"]):
-        classify_mod._replies.clear()  # buttons are cached per question
-        out = read(["no", "push"], buttons)
-        assert (out["question"]["options"], out["offers"]) == (buttons, ["push"])
+    ask, buttons = "Should I publish it now?", ["Yes, publish it", "No, wait"]
+    model = {"question": {"prompt": ask, "answer_style": "text", "free_text": 1}}
+    out = classify(_pane("claude"), _auto_screen(ask), _llm(model),
+                   replies_fn=make({"options": buttons}))
+    assert out["question"]["options"] == buttons and "free_text" not in out["question"]
 
 
 def test_only_an_accept_and_a_decline_are_usable(replies):

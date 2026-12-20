@@ -21,7 +21,7 @@ import subprocess
 import textwrap
 import unicodedata
 from functools import lru_cache
-from itertools import dropwhile, islice, product, takewhile
+from itertools import dropwhile, islice, product
 from pathlib import Path
 from typing import NamedTuple
 
@@ -1225,11 +1225,6 @@ def _words(text: str) -> list[str]:
     return [t.strip(",.;:!?") for t in text.lower().split()]
 
 
-def _opening(text: str) -> str:
-    """The word `text` opens with, lowercased: its leading letters ("yes" in "Yes—go")."""
-    return "".join(takewhile(str.isalpha, text.lower()))
-
-
 def _invited(reply: str, view: str) -> bool:
     """Whether `reply` reads off one paragraph of `view`: its words whole and in order,
     never assembled across the screen ("merge 415" from "PR 415 was merged … merge 416").
@@ -1840,7 +1835,7 @@ def classify(  # noqa: PLR0913
     # An agent's text question the model gave no replies for gets its buttons from their own
     # call; not a shell's (its program reads its own input, "y" rather than "Yes"), nor a
     # handed-over `! command`, whose Send it runs it ("Yes" typed back runs nothing).
-    question, generated = result.get("question"), None
+    question = result.get("question")
     if (isinstance(question, dict) and question.get("answer_style", "text") == "text"
             and not question.get("options") and result.get("tool") != "shell"
             and not any(o.startswith("! ") for o in result.get("offers", ()))
@@ -1848,7 +1843,7 @@ def classify(  # noqa: PLR0913
             # Buttons for the question as the phone prints it, so they read alone as it does.
             and (options := _reply_options(
                 _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn))):
-        question["options"] = generated = options
+        question["options"] = options
         question.pop("free_text", None)  # neither button opens the agent's own text field
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
@@ -2129,13 +2124,6 @@ def classify(  # noqa: PLR0913
         result["working_prs"] = working_prs
     else:
         result.pop("working_prs", None)
-    # A one-word offer that opens a reply button the card still shows ("no" beside "No,
-    # wait") is that answer again; "publish" beside "Yes, publish and notify" is another.
-    shown = result.get("question")
-    if generated and isinstance(shown, dict) and shown.get("options") == generated:
-        heads = [[_opening(o)] for o in generated]
-        if offers := [o for o in result.pop("offers", ()) if _words(o) not in heads]:
-            result["offers"] = offers
     _ground_fresh(result, text, visible)
     result["pane_id"] = pane.id
     # Prefer the agent's own session name (read from the pane by the LLM, e.g.
