@@ -379,11 +379,14 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
 
 
 def _has_words(text: str, words: str) -> bool:
-    """Whether `words` occur in text with no letter or digit right before or after them."""
+    """Whether `words` occur in text other than inside a longer word: a letter or digit
+    right before or after them continues them only where their own end is one ("Planet"
+    is no "Plan", "C++17" is "C++")."""
     at = text.find(words)
     while at >= 0:
         end = at + len(words)
-        if not text[at - 1:at].isalnum() and not text[end:end + 1].isalnum():
+        if not ((words[:1].isalnum() and text[at - 1:at].isalnum())
+                or (words[-1:].isalnum() and text[end:end + 1].isalnum())):
             return True
         at = text.find(words, at + 1)
     return False
