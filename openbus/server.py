@@ -1238,6 +1238,9 @@ async def live_frame(
         # a changed frame onto the client's hash and stall the stream
         changed = h != frame
         if changed or time.monotonic() >= deadline:
+            alt, srv_uid = await asyncio.to_thread(
+                _finish_live_round, pane_id, telemetry.live_configured(),
+            )
             _queue_live_round(
                 request,
                 pane_id,
@@ -1245,14 +1248,25 @@ async def live_frame(
                 time.monotonic() - started,
                 changed,
                 len(text.encode()) if changed else None,
+                pane_uid=f"{srv_uid}:{pane_id}" if srv_uid is not None else None,
             )
-            # changed ⇒ send the new colored frame; else unchanged, client re-holds. Every
-            # answer says whether the app is full screen, so the view's Auto fit follows one
-            # coming and going (openbus/fit.py), even when that leaves the text unchanged.
-            alt = await asyncio.to_thread(fit.alternate, pane_id)
             new = {"text": text, "top": top, "screen": screen} if changed else {}
             return {"frame": h, "alt": alt, **new}
         await asyncio.sleep(LIVE_CHECK_SECONDS)
+
+
+def _finish_live_round(pane_id: str, need_telemetry: bool) -> tuple[bool, str | None]:
+    """Read alternate-screen state for Auto fit and, when live telemetry is configured,
+    snapshot tmux.server_uid() alongside the completed frame so a backed-up telemetry
+    pool cannot attribute old frames to a restarted tmux server."""
+    alt = fit.alternate(pane_id)
+    srv_uid = None
+    if need_telemetry:
+        try:
+            srv_uid = tmux.server_uid()
+        except Exception:  # telemetry must never break the live stream
+            logger.debug("live server_uid lookup failed", exc_info=True)
+    return alt, srv_uid
 
 
 # Older history, on demand (docs/design/live-view.md "Loading earlier history"). A request
@@ -1308,20 +1322,27 @@ def _queue_live_round(
     hold_s: float,
     changed: bool,
     raw_bytes: int | None,
+    *,
+    pane_uid: str | None = None,
 ) -> None:
     """Queue best-effort live telemetry on a dedicated pool off the frame response path,
     rejecting newly completed rounds if the telemetry pool is backed up. Uses a cheap env
-    check on the event loop so OTel SDK/exporter startup runs in the worker pool."""
+    check on the event loop so OTel SDK/exporter startup runs in the worker pool, while
+    snapshotting immutable pane identity (uid/label/tool) at completion time."""
     if (
         not telemetry.live_configured()
         or len(_LIVE_TELEMETRY_TASKS) >= _LIVE_TELEMETRY_MAX_INFLIGHT
     ):
         return
     actor = telemetry.tunnel_user(request) if request else None
+    w = getattr(app.state, "watcher", None)
+    pane_label = w.label_for(pane_id) if w is not None else None
+    tool = w.tool_for(pane_id) if w is not None else None
     fut = asyncio.get_running_loop().run_in_executor(
         _LIVE_TELEMETRY_POOL,
         partial(
-            _emit_live_round, None, pane_id, session, hold_s, changed, raw_bytes, actor=actor,
+            _emit_live_round, None, pane_id, session, hold_s, changed, raw_bytes,
+            actor=actor, pane_uid=pane_uid, pane_label=pane_label, tool=tool,
         ),
     )
     _LIVE_TELEMETRY_TASKS.add(fut)
@@ -1337,6 +1358,9 @@ def _emit_live_round(
     raw_bytes: int | None,
     *,
     actor: str | None = None,
+    pane_uid: str | None = None,
+    pane_label: str | None = None,
+    tool: str | None = None,
 ) -> None:
     """Best-effort telemetry for one completed live round. Off the request's critical
     path (the response is already decided) and fully swallowed, so it can never break
@@ -1350,9 +1374,9 @@ def _emit_live_round(
             # un-attributable by emit_live, NOT collapsed under a shared id that would
             # mis-sum unrelated viewers' watch-time.
             session=session or None,
-            pane_uid=f"{tmux.server_uid()}:{pane_id}",
-            pane_label=w.label_for(pane_id),
-            tool=w.tool_for(pane_id),
+            pane_uid=pane_uid if pane_uid is not None else f"{tmux.server_uid()}:{pane_id}",
+            pane_label=pane_label if pane_label is not None else w.label_for(pane_id),
+            tool=tool if tool is not None else w.tool_for(pane_id),
             hold_s=hold_s,
             changed=changed,
             raw_bytes=raw_bytes,

@@ -630,3 +630,135 @@ def test_side_by_side_stamp_tracks_child_file_changes(tmp_path, monkeypatch):
     page.write_text("<h1>v2 longer</h1>")
     s2 = side_by_side.stamp()
     assert s1 != s2
+
+
+def test_live_round_snapshots_pane_identity_before_telemetry_pool_runs(monkeypatch):
+    """A backed-up telemetry pool must still attribute completed frames to the server
+    and pane identity active when the frame completed, even if tmux restarts before emit."""
+    both_blocked = threading.Barrier(3)
+    release = threading.Event()
+    emitted: list[dict] = []
+    current_uid = ["boot1:100"]
+
+    w = W.Watcher(target=None, use_llm=False)
+    w._tool["%1"] = ("claude", "2026-01-01")
+    w._state["%1"] = {"pane_id": "%1", "label": "old-label"}
+
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4317")
+    telemetry._provider.cache_clear()
+    telemetry._logger.cache_clear()
+    monkeypatch.setattr(telemetry, "live_enabled", lambda: True)
+    monkeypatch.setattr(telemetry, "emit_live", lambda **kw: emitted.append(kw))
+    monkeypatch.setattr(tmux, "server_uid", lambda **_kw: current_uid[0])
+    monkeypatch.setattr(tmux, "capture_live", lambda _pid: ("frame-1", 0, "0:1"))
+    monkeypatch.setattr(S.fit, "alternate", lambda _pid: False)
+    monkeypatch.setattr(S.app.state, "watcher", w, raising=False)
+
+    real_emit_round = S._emit_live_round
+
+    def maybe_block(*a, **kw):
+        if a[1] == "%0":
+            try:
+                both_blocked.wait(timeout=2.0)
+            except threading.BrokenBarrierError:
+                pass
+            release.wait(timeout=5.0)
+            return
+        real_emit_round(*a, **kw)
+
+    monkeypatch.setattr(S, "_emit_live_round", maybe_block)
+
+    async def scenario():
+        try:
+            S._queue_live_round(None, "%0", "s0", 0.1, changed=True, raw_bytes=1)
+            S._queue_live_round(None, "%0", "s0", 0.1, changed=True, raw_bytes=1)
+            await asyncio.to_thread(both_blocked.wait, 2.0)
+
+            await S.live_frame("%1", request=None, frame="", session="s1")
+
+            # Simulate tmux server restart and pane reuse while the telemetry job is queued.
+            current_uid[0] = "boot1:200"
+            w._tool["%1"] = ("codex", "2026-01-02")
+            w._state["%1"] = {"pane_id": "%1", "label": "new-label"}
+        finally:
+            release.set()
+            if S._LIVE_TELEMETRY_TASKS:
+                await asyncio.gather(*list(S._LIVE_TELEMETRY_TASKS), return_exceptions=True)
+
+    asyncio.run(scenario())
+    assert len(emitted) == 1
+    assert emitted[0]["pane_uid"] == "boot1:100:%1"
+    assert emitted[0]["pane_label"] == "old-label"
+    assert emitted[0]["tool"] == "claude"
+
+
+def test_pane_state_preserves_codex_turn_live_alongside_claude(tmp_path, monkeypatch):
+    """When a suspended Claude session and a foreground Codex rollout both exist in a
+    pane, pane_state() must still return Codex's independent turn_live() signal."""
+    claude_file = tmp_path / "claude.jsonl"
+    claude_file.write_text(json.dumps({
+        "type": "assistant",
+        "timestamp": "2026-04-12T10:00:00Z",
+        "message": {"model": "claude-sonnet-4-6", "content": [{"type": "text", "text": "Hi"}]},
+    }) + "\n")
+    codex_file = tmp_path / "codex.jsonl"
+    codex_file.write_text(json.dumps({
+        "type": "event_msg",
+        "payload": {"type": "task_started"},
+    }) + "\n")
+    pane = tmux.Pane("s", "0", "w", "0", "%9", "codex", "t", "/tmp", pid="123")
+    monkeypatch.setattr(transcript, "_claude_file", lambda _p: claude_file)
+    monkeypatch.setattr(transcript, "_codex_file", lambda _p, _t: codex_file)
+
+    rep, live, trn, mod = transcript.pane_state(pane, "screen")
+    assert rep == "Hi"
+    assert live is True
+    assert trn is not None
+    assert mod == "Sonnet 4.6"
+
+
+def test_idle_watcher_wakes_fast_check_on_viewer_arrival_without_full_tick(monkeypatch):
+    """Arriving during an idle sleep enables fast focus polling immediately without
+    forcing a full _tick()."""
+    w = W.Watcher(target=None, use_llm=False)
+    ticks = 0
+    fast_checks = 0
+    tick_done = asyncio.Event()
+    fast_done = asyncio.Event()
+
+    def fake_tick():
+        nonlocal ticks
+        ticks += 1
+        w._evloop.call_soon_threadsafe(tick_done.set)
+
+    def fake_fast():
+        nonlocal fast_checks
+        fast_checks += 1
+        w._evloop.call_soon_threadsafe(fast_done.set)
+
+    monkeypatch.setattr(W, "POLL_SECONDS", 5.0)
+    monkeypatch.setattr(W, "FAST_POLL", 0.05)
+    monkeypatch.setattr(w, "_tick", fake_tick)
+    monkeypatch.setattr(w, "_check_active_fast", fake_fast)
+
+    async def scenario():
+        w._evloop = asyncio.get_running_loop()
+        task = asyncio.create_task(w._loop())
+        try:
+            await asyncio.wait_for(tick_done.wait(), timeout=2.0)
+            await asyncio.sleep(0.05)
+            assert ticks == 1
+            assert fast_checks == 0
+
+            t0 = time.monotonic()
+            w.note_deck_poll()
+            await asyncio.wait_for(fast_done.wait(), timeout=1.0)
+            elapsed = time.monotonic() - t0
+            assert elapsed < 0.5
+            assert ticks == 1  # no forced full tick
+            assert fast_checks >= 1
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())

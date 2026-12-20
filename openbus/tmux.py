@@ -120,19 +120,22 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
         os.close(fd)
 
 
-def _password_prompt(pane_id: str, tty: str, shell_pid: str) -> bool:
+def _password_prompt(pane_id: str, tty: str, shell_pid: str,
+                     *, cursor_capture: str | None = None) -> bool:
     """A quiet reader (above) and the cursor's row ends in a password prompt (see
     Pane.secret). Raises one of _UNREADABLE when it can't tell; each caller picks its
-    own default."""
-    if not _quiet_reader(tty, shell_pid):
-        return False
-    # The cursor's whole line: a narrow pane wraps a long prompt over several rows, which
-    # -J joins. From the top of the screen and a few rows of history, so a prompt's start
-    # is cut off only if the prompt is taller than the pane.
-    y = _run(["display-message", "-p", "-t", pane_id, "#{cursor_y}"]).strip()
-    line = _run(["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", y])
+    own default. When `cursor_capture` is already captured by a batched command (see
+    capture_pane_for_tick), reuse it instead of running extra tmux subprocesses."""
+    if cursor_capture is None:
+        if not _quiet_reader(tty, shell_pid):
+            return False
+        # The cursor's whole line: a narrow pane wraps a long prompt over several rows, which
+        # -J joins. From the top of the screen and a few rows of history, so a prompt's start
+        # is cut off only if the prompt is taller than the pane.
+        y = _run(["display-message", "-p", "-t", pane_id, "#{cursor_y}"]).strip()
+        cursor_capture = _run(["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", y])
     # ECHO again after the screen read: a prompt answered meanwhile left its row behind.
-    return bool(_PASSWORD_PROMPT.search(line.removesuffix("\n").rpartition("\n")[2])) \
+    return bool(_PASSWORD_PROMPT.search(cursor_capture.removesuffix("\n").rpartition("\n")[2])) \
         and _quiet_reader(tty, shell_pid)
 
 
@@ -1176,11 +1179,9 @@ def capture_pane_for_tick(pane: Pane, lines: int = LIVE_ROWS) -> str:
     raw = _run(_marked_args(pane.id, lines, nonce, prompt_nonce=prompt_nonce))
     main_raw, sep, prompt_raw = raw.rpartition(f"{prompt_nonce}\n")
     try:
-        is_secret = bool(
-            sep and _PASSWORD_PROMPT.search(
-                prompt_raw.removesuffix("\n").rpartition("\n")[2]
-            )
-        ) and _quiet_reader(pane.tty, pane.pid)
+        is_secret = bool(sep) and _password_prompt(
+            pane.id, pane.tty, pane.pid, cursor_capture=prompt_raw,
+        )
     except _UNREADABLE:
         is_secret = False
     pane.__dict__["secret"] = is_secret

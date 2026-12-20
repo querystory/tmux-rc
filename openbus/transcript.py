@@ -467,12 +467,15 @@ def _format_model(ran: str | None) -> str | None:
 
 
 def pane_state(pane: Pane, text: str) -> tuple[str | None, bool | None, str | None, str | None]:
-    """Resolve a pane's transcript once and return (reply, turn_live, turn, model)."""
+    """Resolve a pane's transcript once and return (reply, turn_live, turn, model).
+    Preserves turn_live()'s independent Codex lookup even when a suspended Claude
+    descendant is still registered in the same pane."""
     claude = _claude_file(pane)
+    codex = _codex_file(pane, text)
     if claude:
         rep, trn, ran, _ = _tail_summary(claude, _stamp(claude))
-        return rep, None, trn, _format_model(ran)
-    codex = _codex_file(pane, text)
+        live = _follow(codex)[0] if codex else None
+        return rep, live, trn, _format_model(ran)
     if not codex:
         return None, None, None, None
     rep, trn, _, _ = _tail_summary(codex, _stamp(codex))

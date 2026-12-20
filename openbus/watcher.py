@@ -449,6 +449,7 @@ class Watcher:
         self._pane_locks: dict[str, threading.RLock] = {}  # one read per pane at a time
         self._inputs = ThreadPoolExecutor(max_workers=INPUT_WORKERS, thread_name_prefix="input")
         self._wake = asyncio.Event()
+        self._viewer_wake = asyncio.Event()  # idle -> foreground transition: reslice wait only
         self._evloop: asyncio.AbstractEventLoop | None = None  # set in start()
         # State long-poll: a monotonic version bumped only when the DECK-relevant view
         # actually changes (pane switch, add/remove, label/activity, new events), so the
@@ -488,7 +489,10 @@ class Watcher:
         internal observers and hidden tabs leave it False."""
         deadline = time.monotonic() + timeout
         if viewer:
+            was_watching = self.has_any_viewer()
             self._state_waiters += 1
+            if not was_watching:
+                self._wake_viewer()
         try:
             while True:
                 self._state_changed.clear()
@@ -643,22 +647,51 @@ class Watcher:
                 if remaining <= 0:
                     break
                 fast = self.has_any_viewer()
+                if fast:
+                    self._viewer_wake.clear()
+                    try:
+                        await asyncio.wait_for(
+                            self._wake.wait(), timeout=min(FAST_POLL, remaining),
+                        )
+                        self._wake.clear()  # a request_reparse wake — do a full tick now
+                        break
+                    except TimeoutError:
+                        # Fast slice elapsed with no wake: cheap active-pane check, then keep
+                        # slicing until the full-tick deadline.
+                        try:
+                            await asyncio.to_thread(self._check_active_fast)
+                        except Exception:  # a bad fast check must not kill the loop
+                            logger.debug("fast active-pane check failed", exc_info=True)
+                    continue
+                self._viewer_wake.clear()
+                if self.has_any_viewer():
+                    continue
+                wake_task = asyncio.create_task(self._wake.wait())
+                viewer_task = asyncio.create_task(self._viewer_wake.wait())
                 try:
-                    await asyncio.wait_for(
-                        self._wake.wait(),
-                        timeout=min(FAST_POLL, remaining) if fast else remaining,
+                    done, _ = await asyncio.wait(
+                        (wake_task, viewer_task),
+                        timeout=remaining,
+                        return_when=asyncio.FIRST_COMPLETED,
                     )
+                finally:
+                    for t in (wake_task, viewer_task):
+                        if not t.done():
+                            t.cancel()
+                    await asyncio.gather(wake_task, viewer_task, return_exceptions=True)
+                if self._wake.is_set():
                     self._wake.clear()  # a request_reparse wake — do a full tick now
                     break
-                except TimeoutError:
-                    if not fast:
-                        break
-                    # Fast slice elapsed with no wake: cheap active-pane check, then keep
-                    # slicing until the full-tick deadline.
+                if viewer_task in done:
+                    self._viewer_wake.clear()
+                    # A foreground viewer arrived mid-idle: check focus now and reslice
+                    # the remaining wait at FAST_POLL without forcing a full tick.
                     try:
                         await asyncio.to_thread(self._check_active_fast)
-                    except Exception:  # a bad fast check must not kill the loop
+                    except Exception:
                         logger.debug("fast active-pane check failed", exc_info=True)
+                    continue
+                break
 
     def _check_active_fast(self) -> None:
         """Cheap between-ticks check (worker thread): if tmux's focused pane changed,
@@ -1447,15 +1480,31 @@ class Watcher:
     # cleanup (leak-proof, unlike a refcount or beacon-driven registry).
     LIVE_PRESENCE_WINDOW = 60.0
 
+    def _wake_viewer(self) -> None:
+        """Interrupt an idle sleep when a foreground viewer arrives, so fast focus
+        polling starts immediately without forcing a full tick."""
+        loop = getattr(self, "_evloop", None)
+        if loop is not None:
+            try:
+                loop.call_soon_threadsafe(self._viewer_wake.set)
+            except RuntimeError:
+                pass
+
     def note_live_poll(self, pane_id: str) -> None:
+        was_watching = self.has_any_viewer()
         self._live_seen[pane_id] = time.monotonic()
+        if not was_watching:
+            self._wake_viewer()
 
     def has_live_viewer(self, pane_id: str) -> bool:
         seen = self._live_seen.get(pane_id)
         return seen is not None and (time.monotonic() - seen) < self.LIVE_PRESENCE_WINDOW
 
     def note_deck_poll(self) -> None:
+        was_watching = self.has_any_viewer()
         self._deck_seen = time.monotonic()
+        if not was_watching:
+            self._wake_viewer()
 
     def has_any_viewer(self) -> bool:
         """Whether any browser is holding /api/state or polled the deck/live view recently."""
