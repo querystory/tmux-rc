@@ -234,10 +234,10 @@ def test_a_reparse_before_the_answer_is_drawn_reissues_no_token(monkeypatch):
     the old menu, and must keep its consumed generation, or a second tap's digit queues
     behind the first and lands on the next prompt. Output streaming above the menu keeps
     it consumed too; the menu going away ends it."""
-    menu = f"{'▔' * 40}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"  # a widget edge
+    menu = f"{'▔' * 40}\n mkdir s1\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
     frame, clock = [f"● Bash(mkdir s1)\n{menu}"], [1000.0]
     question = {"prompt": "Do you want to proceed?", "answer_style": "menu",
-                "options": ["Yes", "No"]}
+                "options": ["Yes", "No"], "command": "mkdir s1"}
     state = [{"activity": "waiting", "events": [], "tool": "claude", "question": question}]
     w = _harness(monkeypatch, frame, state, clock)
     pane = _Pane()
