@@ -869,7 +869,7 @@ class PushManager:
                 # An answer from the app since this scan sampled the pane defers the push
                 # too: its generation moved, and the next scan starts its quiet window.
                 is_snoozed = getattr(self.watcher, "is_snoozed", None)
-                if (callable(is_snoozed) and is_snoozed(pane_id, self.wall_clock())
+                if ((callable(is_snoozed) and is_snoozed(pane_id, self.wall_clock()))
                         or self.watcher.pane_input_generation(pane_id) != inputs[key][0]):
                     if nonce:
                         with self._lock:
