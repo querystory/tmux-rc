@@ -64,12 +64,15 @@ def _seen(screen, prompt):  # the digest of the capture classify read
 
 def test_the_models_selected_row_binds_the_picker():
     asked = 'Permanently remove "Demo"?'
-    for selected in (0, 1):  # the model's reading stands
-        question = _cursor(SCREEN, asked, ["No", "Yes"], selected)
-        assert question["selected"] == selected
-        assert question["picker"] == _seen(SCREEN, asked)
+    question = _cursor(SCREEN, asked, ["No", "Yes"], 0)
+    assert question["selected"] == 0
+    assert question["picker"] == _seen(SCREEN, asked)
+    # The ❯ row is No: a reading of Yes stands but binds nothing, so a tap cannot press No.
+    question = _cursor(SCREEN, asked, ["No", "Yes"], 1)
+    assert question["selected"] == 1
+    assert "picker" not in question
     # A repeated title is told apart by the model's index alone.
-    assert _cursor(SCREEN, asked, ["No", "Yes", "Yes"], 2)["picker"]
+    assert _cursor(SCREEN, asked, ["No", "No", "Yes"], 1)["picker"]
     # No row, or one whose label is nowhere on screen: nothing to walk from.
     for selected in (None, 2, -1, "0"):
         assert "picker" not in _cursor(SCREEN, asked, ["No", "Yes"], selected)
@@ -247,9 +250,9 @@ def test_a_walk_down_a_counted_picker_is_sent(monkeypatch):
     server.app.state.watcher = SimpleNamespace(request_reparse=reparsed.append, states=[])
     read = {"tool": "claude", "question": {
         "prompt": "Resume session (1 of 12)", "answer_style": "cursor", "options": SESSIONS,
-        "selected": 1, "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
+        "selected": 0, "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
     question = classify(PANE, tmux.capture_pane(PANE.id), lambda s, t: read)["question"]
-    assert question["selected"] == 1  # the model's
+    assert question["selected"] == 0  # the model's
     assert question["prompt"] == "Resume session"  # the count redraws with every move
 
     def send(picker):
