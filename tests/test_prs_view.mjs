@@ -61,9 +61,9 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     await page.waitForFunction(() => document.querySelectorAll(".pr-picked").length === 0);
     assert.ok(await bar.isHidden());
     for (let i = 0; sent.length < 3 && i < 100; i++) await page.waitForTimeout(100); // sent one after another
-    assert.deepEqual(sent.map(([url]) => decodeURIComponent(url).match(/%\d+/)[0]).sort(), ["%48", "%48", "%9"]); // one merge each, to its own session
     const prs = (await page.evaluate(() => fetch("/api/prs").then((r) => r.json()))).prs.filter((p) => [412, 413, 414].includes(p.number));
-    assert.deepEqual(prs.map((p) => sent.filter(([, body]) => body.includes(`${p.url} with --match-head-commit ${p.head}, once`)).length), [1, 1, 1], JSON.stringify(sent)); // each its own PR and pinned head
+    const got = sent.map(([url, body]) => `${decodeURIComponent(url).match(/%\d+/)[0]} ${prs.filter((p) => body.includes(`${p.url} with --match-head-commit ${p.head}, once`)).map((p) => p.number)}`);
+    assert.deepEqual(got.sort(), ["%48 413", "%48 414", "%9 412"]); // each to its own session, with its own PR and pinned head
   } finally { await demo.close(); }
 });
 
