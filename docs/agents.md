@@ -18,7 +18,7 @@ Extras from a higher level, such as plan usage, are listed under what works.
 | Codex | 4 of 4 | Everything | |
 | omp | 3 of 4 | History, resume after a reboot; its use counts toward a matching Claude plan's usage | Several accounts, moves |
 | Freehand | 2 of 4 | Its past conversations are indexed, and side by side resumes one | Back after a reboot: tmux-rc can't yet tell which conversation a pane runs |
-| Antigravity | 3 of 4 | Plan usage, history, resume after a reboot | Several accounts, moves |
+| Antigravity | 4 of 4 | Several accounts, plan usage, history, resume after a reboot, moves | A gcloud (ADC) launcher stays on its own Cloud project, outside the account picker |
 | OpenCode | 2 of 4 | Its past conversations are indexed; Resume opens its own picker | Back after a reboot |
 | Gemini CLI | 2 of 4 | Plan usage; Resume opens its own picker | Indexed history, back after a reboot. Google ended it for consumer plans in June 2026, so no new work is planned |
 | GitHub Copilot CLI | 2 of 4 | Name and icon; Yes and "don't ask again" land | A tapped No may only move the highlight: check it, then press Enter in the Keys row. Side by side misnames it |
