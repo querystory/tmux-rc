@@ -149,8 +149,8 @@ queue, would vanish with nothing to say so).
 
 ## What "clean" means
 
-A review counts only where nothing was written after it, and merging the base in writes nothing
-of the branch's own. The export has no commit for a review, so this goes by time: a commit made
+A review counts only where nothing was written after it, and merging the base in cleanly writes
+nothing of the branch's own (a merge that resolves a conflict, or changes more, does). The export has no commit for a review, so this goes by time: a commit made
 before a review and pushed after it passes unseen. That holds for qs-review too,
 however many rounds it had, and for an approval GitHub still counts: it may keep one past a push,
 and Merge pins the head the page judged, so that head needs a review of its own. As reviews carry

@@ -284,7 +284,7 @@ class Board:
             for key in (k for k in tracked if k[0] == repo):
                 if row := self.export.prs.get(key):
                     if row["state"] == "OPEN" and self.clones.landed(
-                            repo, row["base"], key[1], row["branch"], row["opened_at"]):
+                            repo, row["base"], key[1], row["opened_at"]):
                         row = {**row, "state": "MERGED"}  # the export is minutes behind git
                     found[key] = facts(row, self.clones.facts(repo, row["base"], key[1])
                                        if row["state"] == "OPEN" else None)

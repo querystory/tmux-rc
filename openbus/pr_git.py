@@ -163,13 +163,13 @@ class Clones:
         # GitHub asks for no approval to merge into a branch that is no main one.
         return {**self._facts[key], "stacked": base != heads.get("HEAD", base)}
 
-    def landed(self, repo: str, base: str, number: int, branch: str, since: float) -> bool:
+    def landed(self, repo: str, base: str, number: int, since: float) -> bool:
         """Whether a PR is on its base already, by what the clone fetched: a squash commit there
-        whose subject ends "(#N)", or the branch's head in it. Merged from anywhere, it is
-        known here before the export says so."""
-        heads = self._heads.get(repo) or {}
-        # A fork's PR from its own copy of the base names a branch that is the base here.
-        ours, head, mark = heads.get(base), branch != base and heads.get(branch), f"(#{number})"
+        whose subject ends "(#N)", or GitHub's head of the PR in it (never a branch of its name:
+        a fork's is not this one's). Merged from anywhere, it is known here before the export
+        says so."""
+        ours, mark = (self._heads.get(repo) or {}).get(base), f"(#{number})"
+        head = (self._pulls.get(repo) or {}).get(number)
         if not ours:
             return False
         if (key := (repo, ours, number, head, since)) not in self._landed:
@@ -213,11 +213,14 @@ class Clones:
             size[kind(path)] = [was[0] + lines[0], was[1] + lines[1]]
             area = path.partition("/")[0] if "/" in path else "the top folder"
             areas[area] = areas.get(area, 0) + lines[0] + lines[1]
-        # The last commit that is the branch's own: merging its base in changes nothing of it.
-        wrote = git(at, "log", "-1", "--no-merges", "--first-parent", "--format=%ct",
-                    f"{base}..{head}") or ""
-        return {**changed, "head": head, "size": size,
-                "wrote_at": float(wrote.strip() or 0),
+        # The last commit that is the branch's own: a merge counts only where its tree is not
+        # what merging its parents gives, as a clean merge of the base changes nothing of it.
+        wrote = next((float(stamp) for stamp, tree, *parents in (
+            line.split() for line in (git(at, "log", "--first-parent", "--format=%ct %T %P",
+                                          f"{base}..{head}") or "").splitlines())
+            if len(parents) < 2 or (git(at, "merge-tree", "--write-tree", "--no-messages",
+                                        *parents) or "").strip() != tree), 0.0)
+        return {**changed, "head": head, "size": size, "wrote_at": wrote,
                 "flags": [flag for flag, has in FLAGS.items() if any(
                     has(path.lower()) for path, *_ in changed["files"])],
                 "areas": sorted(areas, key=areas.get, reverse=True),

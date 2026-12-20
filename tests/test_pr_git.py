@@ -82,6 +82,10 @@ def test_a_conflict_a_stack_and_whose_commit_was_last(clone):
     clone("update-ref", "refs/remotes/origin/bed", "HEAD")
     _, got = _facts(clone)
     assert got["wrote_at"] == 1767312000.0  # merging its base in writes nothing of its own
+    (clone.copy / "b.py").write_text("changed in the merge\n")
+    clone("commit", "-q", "-a", "--amend", "--no-edit", date="2026-01-05T00:00:00Z")
+    clone("update-ref", "refs/remotes/origin/bed", "HEAD")
+    assert _facts(clone)[1]["wrote_at"] == 1767571200.0  # but a merge that changes it does
     clone.commit("top", {"a.py": "8\n2\n3\n"})
     assert _facts(clone, "top", "bed")[1]["stacked"]
     clone("checkout", "-q", "main")
@@ -98,23 +102,24 @@ def test_a_pr_has_landed_when_its_squash_or_its_head_is_on_the_base(clone):
     clone("update-ref", "refs/remotes/origin/main", "HEAD")
     clones, _ = _facts(clone)
     since = 1767225600  # 2026-01-01
-    assert not clones.landed(REPO, "main", 8, "bed", since)
+    assert not clones.landed(REPO, "main", 8, since)
     clone("merge", "-q", "--squash", "bed")
     clone("commit", "-q", "-m", "Plant the bed (#8)", date="2026-01-04T00:00:00Z")
     clone("update-ref", "refs/remotes/origin/main", "HEAD")
     clones.look(REPO)
-    assert clones.landed(REPO, "main", 8, "bed", since)
-    assert clones.landed(REPO, "main", 8, "gone", since)  # its branch deleted on merge
-    assert not clones.landed(REPO, "main", 8, "bed", since + 86400 * 5)  # older than the PR
-    assert not clones.landed(REPO, "main", 9, "nowhere", since)
+    assert clones.landed(REPO, "main", 8, since)
+    assert not clones.landed(REPO, "main", 8, since + 86400 * 5)  # older than the PR
+    assert not clones.landed(REPO, "main", 9, since)
     clone("checkout", "-q", "-b", "row", "HEAD~1")
     clone.commit("row", {"d.py": "d\n"}, date="2026-01-05T00:00:00Z")
     clone("checkout", "-q", "main")
     clone("merge", "-q", "--no-edit", "row", date="2026-01-06T00:00:00Z")  # a merge commit
     clone("update-ref", "refs/remotes/origin/main", "HEAD")
+    clone("update-ref", f"{pr_lines.REFS}10/head", "row")
+    clone("update-ref", f"{pr_lines.REFS}11/head", "bed")  # a fork's PR from a branch named row
     clones.look(REPO)
-    assert clones.landed(REPO, "main", 10, "row", since)
-    assert not clones.landed(REPO, "main", 11, "main", since)  # a fork's main is not ours
+    assert clones.landed(REPO, "main", 10, since)
+    assert not clones.landed(REPO, "main", 11, since)  # by its own head, not the name it shares
 
 
 def test_a_clone_is_found_beside_one_a_pane_is_in(clone, tmp_path):
