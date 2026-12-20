@@ -339,6 +339,19 @@ def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
 _STEPPER_RE = re.compile(r"‹ (.*?) ›")
 
 
+def tagged_row(visible: str, prompt: str, options: list, selected: object) -> str | None:
+    """The model's `selected` option, where the live picker's highlighted row is that option
+    with a tag drawn after it ("New", "Recommended"), which highlighted_row reads as more
+    words of a longer label: the model's reading, taken where that option alone opens it."""
+    live = _live_prompt(visible, prompt)
+    row = live and _drawn_row(visible, live)
+    if row is None or type(selected) is not int or not 0 <= selected < len(options):
+        return None
+    opening = [option for option in options
+               if isinstance(option, str) and row["label"].startswith(f"{option} ")]
+    return options[selected] if opening == [options[selected]] else None
+
+
 def _beside(drawn: str, option: str) -> bool:
     """Whether a row as drawn is `option` beside what the widget prints with it, either way
     the model words the option: the option ahead of a value column ("Auto-compact   true")
@@ -1729,7 +1742,8 @@ def classify(  # noqa: PLR0913
         question.pop("picker_layout", None)
         question.pop("picker_line", None)
         if asked and isinstance(rows, list) and (read := picker_read(text, asked)):
-            row = highlighted_row(visible, asked, rows)
+            row = (highlighted_row(visible, asked, rows)
+                   or tagged_row(visible, asked, rows, question.get("selected")))
             if row:
                 question.update(selected=rows.index(row), picker=read.digest)
             # A repeated title is told apart only by its position, so a list with one is

@@ -1162,14 +1162,18 @@ class Watcher:
             b = self._boot.get(s.get("pane_id"))
             if not b:
                 return s
-            s["session_summary"] = b["summary"]
             # Retain the fallback even while an explicit title hides it, so clearing
             # that title on an unchanged screen reveals the semantic name immediately.
             tool = s.get("identity_tool", s.get("tool"))
             if tool not in (None, "unknown"):
                 if tool == "shell" or b.get("tool") not in (None, "unknown", tool):
                     b["name"] = None  # never resurrect it if this tool returns later
+                if b.get("tool") not in (None, "unknown", tool):
+                    # Another program took the pane: the summary told the old one's story
+                    # ("an idle shell prompt" under an agent's menu). Due again next cadence.
+                    b["summary"], b["seq"] = None, -1
                 b["tool"] = tool
+            s["session_summary"] = b["summary"]
             s["bootstrap_title"] = b["name"]
             s["bootstrap_tool"] = b.get("tool")
             _stamp_identity(s, p)

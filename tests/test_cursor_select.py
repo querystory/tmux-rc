@@ -19,7 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from openbus import server, tmux
-from openbus.classify import classify, highlighted_row, picker_digest, picker_read
+from openbus.classify import classify, highlighted_row, picker_digest, picker_read, tagged_row
 from openbus.tmux import Pane
 
 # A user turn that starts with the target's own word, above a box highlighting No.
@@ -542,3 +542,37 @@ def test_ascii_numbered_picker_is_drivable():
     assert question["keymap"]["select"] == "Enter"
     moved = screen.replace(" > 1. Forest", "   1. Forest").replace("   2. Ocean", " > 2. Ocean")
     assert highlighted_row(moved, "Choose a palette:", ["Forest", "Ocean"]) == "Ocean"
+
+
+# A boxed setup menu (invented wording): a tag after the pointer row's label, and a
+# description under every row.
+TAGGED = """┌──────────────────────────────────────┐
+│ Choose a Greenhouse                  │
+│                                      │
+│ › Glass House with Heating New       │
+│   Warm all year, for tender plants   │
+│                                      │
+│   Poly Tunnel                        │
+│   Cheap cover for the veg beds       │
+│                                      │
+│   Cold Frame                         │
+│   Hardens seedlings off in spring    │
+└──────────────────────────────────────┘"""
+
+
+def test_a_tagged_pointer_row_is_the_models_selected_option():
+    asked, rows = "Choose a Greenhouse", ["Glass House with Heating", "Poly Tunnel", "Cold Frame"]
+    assert highlighted_row(TAGGED, asked, rows) is None  # the tag is more words
+    assert tagged_row(TAGGED, asked, rows, 0) == rows[0]  # the model's reading of them
+    assert tagged_row(TAGGED, asked, rows, 1) is None  # the screen disagrees
+    assert tagged_row(TAGGED, asked, ["Glass House", *rows], 1) is None  # two open it
+    assert tagged_row(TAGGED, asked, [*rows, rows[0]], 0) is None  # a repeated title
+
+    def read(selected):
+        model = {"tool": "qwen", "question": {
+            "prompt": asked, "answer_style": "cursor", "options": rows, "selected": selected,
+            "keymap": {"next": "Down", "prev": "Up", "select": "Enter", "search": False}}}
+        return classify(PANE, f"{tmux.VISIBLE_SCREEN}\n{TAGGED}", lambda s, t: model)["question"]
+
+    assert read(0)["picker"] == picker_digest(TAGGED, asked)
+    assert "picker" not in read(2)
