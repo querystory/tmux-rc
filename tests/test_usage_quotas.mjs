@@ -193,3 +193,33 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     assert.match(await reading.evaluate((el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("")), /· Fable/);
   } finally { await api.close(); }
 });
+
+test("Plan usage bands follow whichever quota is fullest now, and a refresh keeps the focused row", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let codexPct = null; // set, Codex's week overtakes Claude's 89%
+    const page = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
+      await demo.editAccounts(p);
+      await p.route("**/api/usage*", async (route) => {
+        const response = await route.fetch(), data = await response.json();
+        if (codexPct != null) for (const w of data.accounts.find((a) => a.provider === "codex").windows) w.pct = codexPct;
+        await route.fulfill({ response, json: data });
+      });
+    });
+    const weekly = page.locator(".uv-card").nth(1), codex = weekly.locator(".uv-pick", { hasText: "Codex" });
+    await weekly.locator(".uv-chart canvas").waitFor();
+    const bold = () => weekly.locator(".uv-chart").evaluate((el) => window.echarts.getInstanceByDom(el).getOption().series
+      .filter((s) => s.type === "line" && s.lineStyle?.width === 3.5).map((s) => s.name));
+    assert.deepEqual(await bold(), ["Claude"]);
+    await codex.focus();
+    codexPct = 99;
+    await page.locator(".uv-bar button", { hasText: "All" }).evaluate((el) => el.click()); // a longer range refetches, focus left where it is
+    await weekly.locator(".uv-read", { hasText: "99%" }).waitFor();
+    assert.deepEqual(await bold(), ["Codex"]);
+    assert.ok(await codex.evaluate((el) => el === document.activeElement), "focus kept over a changed reading");
+    await page.keyboard.press("Enter");
+    assert.equal(await codex.getAttribute("aria-pressed"), "true");
+  } finally {
+    await api.close();
+  }
+});
