@@ -1032,11 +1032,14 @@ def _ground_visible_fields(
         # The first read also saw history, so its links stand only on the visible screen,
         # exactly (a login code differs by case or a dash), as a hidden target or as text
         # the terminal wrapped: a superseded re-read starts at the last message, below a
-        # link that message still points to.
+        # link that message still points to. The re-read's own links join them.
         links, first = (retry or {}).get("links"), result.get("links")
-        result["links"] = links if isinstance(links, list) and links else [
+        links = links if isinstance(links, list) else []
+        hrefs = {link.get("href") for link in links if isinstance(link, dict)}
+        result["links"] = [
             link for link in (first if isinstance(first, list) else [])
-            if isinstance(link, dict) and _quoted(link.get("href"), visible, url=True)]
+            if isinstance(link, dict) and link.get("href") not in hrefs
+            and _quoted(link.get("href"), visible, url=True)] + links
         if not result["links"]:
             result.pop("links")
         state_fields = ("activity", "waiting_on", "resets", "headline", "question", "rewind",

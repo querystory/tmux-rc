@@ -2533,6 +2533,23 @@ def test_superseded_ask_keeps_its_link_only_on_screen(history, shown, kept):
     assert result.get("links") == ([{"text": "Sign in", "href": KILN_URL}] if kept else None)
 
 
+def test_superseded_ask_keeps_its_link_beside_the_rereads():
+    """A link the re-read finds in the last message joins the on-screen one above it."""
+    ask = "Open the sign-in link and paste the code here?"
+    newest = "Still waiting on the code from the link above; help: https://help.example.com"
+    sign_in = {"text": "Sign in", "href": KILN_URL}
+    help_link = {"text": "help", "href": "https://help.example.com"}
+    replies = iter([
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": ask}, "links": [sign_in, help_link]},
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": newest}, "links": [help_link]},
+    ])
+    capture = _kiln_screen(f"{ask} {KILN_URL}", newest)
+    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
+    assert result["links"] == [sign_in, help_link]
+
+
 @pytest.mark.parametrize("links", [3, True, "Sign in"])
 def test_superseded_ask_survives_malformed_first_read_links(links):
     """Only the outer reply is validated: a first read's links that are no list are dropped,
