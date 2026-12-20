@@ -871,10 +871,16 @@ def _ask_view(text: str) -> str:
     return message + visible.removeprefix("\n")
 
 
+def _plain(text: str) -> str:
+    """Text as its words alone, space-separated and links read as their labels."""
+    return " ".join("".join(c if c.isalnum() else " " for c in
+                            _LINK_TARGET_RE.sub(r"\1", text).lower()).split())
+
+
 def _letters(text: str) -> str:
-    """Text as its letters and digits alone, links read as their labels: Markdown, the
-    terminal's wraps (even inside a word) and a link's hidden target all compare alike."""
-    return "".join(c for c in _LINK_TARGET_RE.sub(r"\1", text).lower() if c.isalnum())
+    """Text as its letters and digits alone: Markdown, the terminal's wraps (even inside a
+    word) and a link's hidden target all compare alike."""
+    return _plain(text).replace(" ", "")
 
 
 def _opening_rows(view: str, said: str) -> list[int]:
@@ -900,15 +906,17 @@ def _reply_rows(text: str, reply: str) -> str | None:
     return rows if own and _letters(own).startswith(said) else None
 
 
-def _superseded_ask(question, text: str, reply: str | None) -> str | None:
-    """The rows a Claude question's re-read reads from when the agent has written past
-    it, else None: its words are not in the agent's last message, and on screen they
+def superseded_ask(card: dict, text: str, reply: str | None) -> str | None:
+    """The rows a Claude card's question's re-read reads from when the agent has written
+    past it, else None: its words are not in the agent's last message, and on screen they
     are only above the row that message begins on. A background task's notice or idle
     housekeeping printed under the ask is no message, so the ask is still the last
     message's; a reply the agent wrote to such a notice is newer, so an ask above it is
     history. A last message the screen does not show settles nothing."""
-    prompt = _question_prompt(question)
-    rows = prompt and reply and _letters(prompt) not in _letters(reply) and _reply_rows(text, reply)
+    prompt = (card.get("tool") == "claude" and VISIBLE_SCREEN in text
+              and _question_prompt(card.get("question")))
+    rows = (prompt and reply and f" {_plain(prompt)} " not in f" {_plain(reply)} "
+            and _reply_rows(text, reply))
     return rows if rows and not _last_occurrence(prompt, rows) else None
 
 
@@ -970,10 +978,7 @@ def _ground_visible_fields(
         bool(result.get("question")) and (VISIBLE_SCREEN in text or host_tool == "omp")
         and not _supported_question(result["question"], text, result.get("tool"), pane)
     )
-    superseded = (
-        bool(result.get("question")) and VISIBLE_SCREEN in text
-        and result.get("tool") == "claude" and _superseded_ask(result["question"], text, reply)
-    )
+    superseded = superseded_ask(result, text, reply)
     bad_question = bad_question or bool(superseded)
     bad_rewind = (
         bool(result.get("rewind")) and VISIBLE_SCREEN in text
@@ -1047,11 +1052,11 @@ def _ground_visible_fields(
         else:
             result["activity"] = "unknown"
             result["parse_ok"] = False  # Do not retire this screen after a failed re-read.
-        # A superseded ask's re-read is grounded on its own rows: the old ask is not there.
+        # Whatever sent it, a re-read's ask the agent has written past is no question.
         unsupported_action = (
             result.get("question")
             and (not _supported_question(result["question"], text, result.get("tool"), pane)
-                 or (superseded and _superseded_ask(result["question"], text, reply)))
+                 or superseded_ask(result, text, reply))
         ) or (result.get("rewind") and not _supported_rewind(result["rewind"], visible))
         if unsupported_action:
             for key in state_fields:
