@@ -169,6 +169,8 @@ def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
     assert pr_titles.fetch_pr("Example-Org/garden", 1) == {
         "title": "Bed", "state": "OPEN", "draft": False}
     assert pr_titles.fetch_pr("example-org/garden", 2) is None  # not listed: unknown, not missing
+    with pytest.raises(AssertionError, match="asked GitHub"):  # a repository it has nothing of
+        pr_titles.fetch_pr("elsewhere/shed", 1)
     assert bucket.copied == ["github_prs.csv"]  # the other file, twice its size, is not needed
     bucket.export.look_up(REFS)
     assert bucket.copied == ["github_prs.csv", "activity.csv"]  # and neither is copied twice

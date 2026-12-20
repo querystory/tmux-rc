@@ -153,6 +153,11 @@ class Export:
                     logger.warning("pull request export: %s", e)
             return self._titles[1].get((repo.lower(), number))
 
+    def covers(self, repo: str) -> bool:
+        """Whether the titles read last list any PR of `repo`: one they don't is asked elsewhere."""
+        with self._lock:
+            return any(r == repo.lower() for r, _ in self._titles[1])
+
     def ruled_out(self, repo: str, number: int) -> bool:
         """Whether a number the export doesn't list is no PR of `repo` (a bare "#N" about another
         filed under it, or an issue). The export is late, never missing one: so if it passed the

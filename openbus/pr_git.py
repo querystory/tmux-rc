@@ -89,9 +89,10 @@ class Clones:
         done, due = queue.Queue(), {}
         for repo, numbers in shots.items():
             prs = (heads or {}).get(repo, set())
-            if (at := self._at.get(repo)) and (prs - self._asked.get(at, set()) or (
+            if (at := self._at.get(repo)) and (  # one failing waits its retry, new PRs or not
                     time.time() >= retry if (retry := self._retry.get(at)) else
-                    time.time() - self._fetched.get(at, 0) >= (SOON if repo in soon else FETCH))):
+                    time.time() - self._fetched.get(at, 0) >= (SOON if repo in soon else FETCH)
+                    or prs - self._asked.get(at, set())):
                 due[at] = (repo, numbers, prs)
 
         def one(at: str, numbers: set[int], prs: set[int]) -> None:
