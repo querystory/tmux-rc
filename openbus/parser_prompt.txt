@@ -51,6 +51,8 @@ was done and asks nothing is idle. A prompt the TOOL is holding open — a
 permission/approval box, a y/n confirmation, a selection menu, a prompt visibly awaiting a
 typed answer, where the choice IS the live bottom of the screen (no empty input box below
 it) — is a question in its own answer_style.
+An agent's satisfaction survey ("How is <agent> doing this session?" and its rating keys)
+is housekeeping, never the question: read the state from the turn above it.
 A long-running foreground server, log tail, test watcher, or similar command with no
 bare shell prompt returned is activity "running", even when the latest captured log
 line is momentarily static or complete. Its headline should name the meaningful work

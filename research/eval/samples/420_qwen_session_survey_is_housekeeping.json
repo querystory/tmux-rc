@@ -1,0 +1,18 @@
+{
+  "description": "Invented Qwen Code turn just finished with a long review, then its optional one-key satisfaction survey above the composer. The survey is housekeeping: the pane is idle and asks nothing.",
+  "current_command": "node",
+  "processes": [
+    "node /usr/local/bin/qwen"
+  ],
+  "title": "◇︎ Qwen - harbour-tides",
+  "capture": "\u001e[visible screen]\u001f\n       of scraping published tables, so it\n       works for any station with constants\n       and keeps working when a harbour\n       office changes its site.\n     - Depth of execution. Forty stations\n       ship with constants, each checked\n       against a year of posted times, with\n       a test per station and a plain report\n       of where predictions drift.\n     - The API is small: one call returns\n       the next high and low water for a\n       station and a date, and time zones\n       are handled for you.\n     - Documentation is honest about limits:\n       it says which stations drift in storm\n       season and by how much, rather than\n       hiding it.\n     - It has no runtime dependencies beyond\n       the standard library, so it drops\n       into the harbour page without new\n       packages.\n\n    Weak points\n     - Accuracy depends on the constants.\n       Two of the forty stations use\n       constants from an older survey and\n       drift by up to fourteen minutes at\n       spring tides.\n     - One maintainer wrote nearly all of\n       it, so the bus factor is one and\n       releases come in bursts.\n     - Setup is not one step for new\n       stations: you have to fit constants\n       yourself from a year of observations.\n     - Crowded space: the national tide\n       service offers a free feed that is\n       simpler for a single station; this\n       library wins when you need many\n       stations offline.\n     - Scope has grown from a predictor into\n       a charting and alerting tool; that is\n       a lot of surface for one person to\n       keep coherent.\n\n    Verdict: worth using if you show tides\n    for many harbours and want predictions\n    offline; for a single harbour the\n    national feed is the easier choice.\n\n●︎ How is Qwen doing this session? (optional)\n\n1: Good 2: Bad 3: Fine 0: Dismiss\n\n  ──────────────────────────────────────────────\n  > add a sunrise column next\n  ────────── \u001b[2mAuto mode (shift + tab to cycle)\u001b[22m ──\n  ➜ harbour-tides · qwen3-coder-plus ·\n   256k Context 3.1% used\n  3.1% used\n",
+  "expected": {
+    "tool": "qwen",
+    "activity": "idle",
+    "question": null,
+    "headline": "Reviewed the tide library: solid but a one-person tool"
+  },
+  "prior": [
+    "  > Is the tide library any good\n\n  › Ran 3 commands\u001b[2m · Thought for 640ms\u001b[22m\n\n  ⠼ (6s · esc to cancel)\n  ──────────────────────────────────────────────\n  >   Type your message or @path/to/file\n  ────────── \u001b[2mAuto mode (shift + tab to cycle)\u001b[22m ──\n  ➜ harbour-tides · qwen3-coder-plus ·\n   256k Context 3.1% used\n  Enter to steer · Ctrl+Q to queue\n"
+  ]
+}
