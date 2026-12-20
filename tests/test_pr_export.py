@@ -8,7 +8,7 @@ from openbus.pr_export import Export
 ROW = ("repo_name,pr_number,pr_url,pr_title,pr_state,pr_author,pr_created_at,pr_is_draft,"
        "pr_base_branch,pr_head_branch,pr_additions,pr_deletions,pr_review_thread_count,"
        "pr_resolved_thread_count,pr_requested_reviewers,pr_review_decision\n"
-       "garden,1,https://github.com/example-org/garden/pull/1,Bed,OPEN,sam,,False,main,bed,1,0,"
+       "garden,1,https://github.com/example-org/garden/pull/1,Bed,OPEN,sam,2026-01-01T00:00:00Z,False,main,bed,1,0,"
        ",,[],\n")
 EVENTS = ("event_id,repo_name,parent_type,parent_number,event_type,actor,event_at,detail,url,text\n"
           "1,garden,pr,1,reviewed,ana,2026-01-01T00:00:00Z,APPROVED,,\n"
@@ -158,6 +158,14 @@ def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
         pr_titles.fetch_pr("example-org/garden", 1)
 
 
+def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):
+    assert bucket.export.title("example-org/garden", 1)["title"] == "Bed"
+    monkeypatch.setitem(globals(), "ROW", ROW + "garden,2,https://github.com/example-org/garden/pull/2\n")
+    bucket.generation, bucket.now = 2, bucket.now + 3600
+    assert bucket.export.title("example-org/garden", 1)["title"] == "Bed"
+    assert "github_prs.csv" in bucket.copied[1:]  # it was read again, and failed
+
+
 def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):
     def down(*_, **__): raise OSError("no route")
     monkeypatch.setattr(type(bucket), "get", down)
@@ -199,3 +207,20 @@ def test_a_bucket_that_refuses_is_not_asked_again_at_once(monkeypatch, tmp_path)
         with pytest.raises(OSError, match=r"403|not asked again"):
             export.look_up({("org/app", 1)})
     assert len(asked) == 1
+
+
+def test_a_bucket_rules_out_a_number_named_before_its_repositorys_newest_opened(bucket):
+    """#1 opened at NEW is listed and #2 isn't: named before then, it is no PR of garden. With
+    no time, #2 past #1 may be new; a folder's file proves nothing by its time."""
+    bucket.export.look_up(REFS)
+    new, garden = pr_export.when("2026-01-01T00:00:00Z"), "example-org/garden"
+    assert bucket.export.ruled_out(garden, 2, since=new - 1)
+    assert not bucket.export.ruled_out(garden, 2, since=new + 1)
+    assert not bucket.export.ruled_out(garden, 2)
+    bucket.export.source = "~/export"
+    assert not bucket.export.ruled_out(garden, 2, since=new - 1)
+    bucket.export.source, bucket.export.newest["example-org/orchard"] = "gs://b", (4, "")
+    bucket.export.newest[garden] = (1, "2026-01-0")  # half a date: the numbers decide
+    assert bucket.export.ruled_out(garden, 3, since=new + 1)  # nearer orchard's #4
+    bucket.export.newest[garden] = (1, "2026-01-01T00:00:00Z")  # a date overrides that guess
+    assert not bucket.export.ruled_out(garden, 3, since=new + 1)

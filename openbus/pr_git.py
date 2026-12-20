@@ -26,6 +26,7 @@ FLAGS = {"Prompt changed": lambda p: kind(p) == "code" and "prompt" in p.rpartit
          "Workflow changed": lambda p: p.startswith(".github/workflows/")}
 SIDES = ("base", "head", "diff")  # CI's folders of a PR's screenshots
 FETCH = 300  # seconds between two fetches of one clone, while the page is open
+SOON = 60  # and of one with a merge sent and not landed yet, to see it land
 
 
 def kind(path: str) -> str:
@@ -60,6 +61,7 @@ class Clones:
         self._pulls: dict[str, dict[int, str]] = {}  # repository -> {PR: its head commit}
         self._asked: dict[str, set[int]] = {}  # a clone's git dir -> the PRs whose heads it fetched
         self._facts: dict[tuple[str, str, str], dict] = {}
+        self._landed: dict[tuple, bool] = {}
 
     def find(self, rows: list[dict], repos: set[str]) -> None:
         """Place each of `repos` in a clone: one a pane is in (worktrees.scan's `rows`), else the
@@ -75,18 +77,20 @@ class Clones:
                                    and (github_repository(str(at)) or "").lower() == repo), None)
 
     def refresh(self, shots: dict[str, set[int]], stopping: Event,
-                heads: dict[str, set[int]] | None = None) -> Iterator[None]:
-        """Fetch the clones of these repositories whose last fetch is old, with the screenshots CI
-        pushed for the PRs given and the head of each of `heads` (GitHub's refs/pull/N/head: a
-        fork's branch is in no branch of this remote) into the app's own refs, at once for a PR
-        none fetched before, and yield as each that brought something,
+                heads: dict[str, set[int]] | None = None,
+                soon: frozenset[str] = frozenset()) -> Iterator[None]:
+        """Fetch the clones of these repositories whose last fetch is old (SOON for `soon`), with
+        the screenshots CI pushed for the PRs given and the head of each of `heads` (GitHub's
+        refs/pull/N/head: a fork's branch is in no branch of this remote) into the app's own refs,
+        at once for a PR none fetched before, and yield as each that brought something,
         or works again, is done. All at once: one whose remote or login never answers holds up no
         other. One that fails is logged once while it lasts, and stale() has it."""
         done, due = queue.Queue(), {}
         for repo, numbers in shots.items():
             prs = (heads or {}).get(repo, set())
-            if (at := self._at.get(repo)) and (time.time() - self._fetched.get(at, 0) >= FETCH
-                                               or prs - self._asked.get(at, set())):
+            if (at := self._at.get(repo)) and (
+                    time.time() - self._fetched.get(at, 0) >= (SOON if repo in soon else FETCH)
+                    or prs - self._asked.get(at, set())):
                 due[at] = (repo, numbers, prs)
 
         def one(at: str, numbers: set[int], prs: set[int]) -> None:
@@ -158,6 +162,23 @@ class Clones:
             self._facts[key] = self._measure(self._at[repo], ours, head)
         # GitHub asks for no approval to merge into a branch that is no main one.
         return {**self._facts[key], "stacked": base != heads.get("HEAD", base)}
+
+    def landed(self, repo: str, base: str, number: int, branch: str, since: float) -> bool:
+        """Whether a PR is on its base already, by what the clone fetched: a squash commit there
+        whose subject ends "(#N)", or the branch's head in it. Merged from anywhere, it is
+        known here before the export says so."""
+        heads = self._heads.get(repo) or {}
+        # A fork's PR from its own copy of the base names a branch that is the base here.
+        ours, head, mark = heads.get(base), branch != base and heads.get(branch), f"(#{number})"
+        if not ours:
+            return False
+        if (key := (repo, ours, number, head, since)) not in self._landed:
+            at = self._at[repo]
+            subjects = git(at, "log", "--format=%s", "--fixed-strings", f"--grep={mark}",
+                           f"--since=@{int(since)}", ours) or ""
+            self._landed[key] = any(s.endswith(mark) for s in subjects.splitlines()) or (
+                bool(head) and git(at, "merge-base", "--is-ancestor", head, ours) is not None)
+        return self._landed[key]
 
     def shots(self, repo: str, number: int) -> dict[str, list[str]]:
         """{screenshot: the sides there are of it} CI pushed for a PR."""

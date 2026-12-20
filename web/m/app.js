@@ -378,6 +378,7 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 
 const prEntries = setupPrEntries({ request, html, text, repaint: () => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); } });
 const prs = setupPrs({ licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
+  deliver, mergeTo: (repo) => mergeTo(repo), logo: (img, pane) => markWorking(img, pane, LOGOS),
   pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo, here) => askSend({ pane: !here && mergeTo(repo) || pane, text: line }, "the pull request's button",
     here ? null : (p) => { mergeTos[repo] = viewerKey(p); try { localStorage.setItem(MERGE_KEY, JSON.stringify(mergeTos)); } catch {} }) });
 // Who a repository's merges go to, once picked in the sheet: one coordinator, say. It holds while
@@ -1215,14 +1216,17 @@ function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null
     to.value = pane ? viewerKey(pane) : ""; paintSendTo();
     to.onchange = () => { const p = panes.find((q) => viewerKey(q) === to.value); if (p) { picked(p); aim(p); } };
   }
-  go.onclick = async () => { // still the same agent pane it named (the feed moved on meanwhile), and bound to it
-    $("send-dialog").close();
-    const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes);
-    if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
-    if (await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
-  };
+  go.onclick = () => { $("send-dialog").close(); deliver(pane, line); };
   $("send-edit").onclick = () => { $("send-dialog").close(); navigate(pane.pane_id, "summary", { draft: line }); };
   $("send-dialog").showModal();
+}
+// Send `line` to `pane`: still the same agent pane it named (the feed moved on meanwhile), and bound to it.
+async function deliver(pane, line) {
+  const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes), name = paneName(pane);
+  if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
+  if (!await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) return;
+  prs.refresh(); prEntries.forget(); // a merge sent shows as Merging at once, wherever its PR is
+  notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
 }
 $("send-cancel").onclick = () => $("send-dialog").close();
 // The page leaves the URL: Back to the gallery when the viewer added the entry, else replaced. Straight

@@ -3078,6 +3078,8 @@ async def _compose(pane_id: str, request: Request):
         await _attempt(run, pane.id, *args)
     except push.Held as held:
         raise HTTPException(409, {"message": str(held), "held": True, "birth": pane.pid}) from None
+    if len(segments) == 1 and isinstance(segments[0], str) and hasattr(app.state, "pr_board"):
+        app.state.pr_board.merging(segments[0])  # from any button or typed: shown as Merging
     _audit(request, "compose", pane_id,
            detail="secret" if secret else f"{len(segments)} segments")
     return {"ok": True}
