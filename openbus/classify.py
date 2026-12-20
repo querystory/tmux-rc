@@ -367,11 +367,12 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     at = visible.count("\n", live[0].end(), row.start())
     drawn = [_drawn_forms(line) for line in lines]
     # Another line with the option's words could be its row, unless it is exactly another
-    # option that is not the selected one and more words (those may be a tag, as here).
-    # Spacing is not evidence: the model may collapse a label's double space.
+    # option without those words set apart in it (with them, "Use Local: offline" may be
+    # the selected one beside metadata; "C++17" is not "C++"). Spacing is not evidence:
+    # the model may collapse a label's double space.
     chosen = " ".join(options[selected].split())
-    others = [o for o in options
-              if o != options[selected] and not " ".join(o.split()).startswith(f"{chosen} ")]
+    others = [o for o in options if o != options[selected]
+              and not _has_words(" ".join(o.split()), chosen, apart=True)]
     if any(_has_words(" ".join(form.split()), chosen)
            for number, (line, (_, forms)) in enumerate(zip(lines, drawn, strict=True))
            if number != at and not any(o in forms for o in others)
@@ -386,15 +387,15 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     return options[selected] if rows[selected] == at else None
 
 
-def _has_words(text: str, words: str) -> bool:
+def _has_words(text: str, words: str, *, apart: bool = False) -> bool:
     """Whether `words` occur in text other than inside a longer word: a letter or digit
     right before or after them continues them only where their own end is one ("Planet"
-    is no "Plan", "C++17" is "C++")."""
+    is no "Plan", "C++17" is "C++"), or always, set `apart` ("C++17" is no "C++")."""
     at = text.find(words)
     while at >= 0:
         end = at + len(words)
-        if not ((words[:1].isalnum() and text[at - 1:at].isalnum())
-                or (words[-1:].isalnum() and text[end:end + 1].isalnum())):
+        if not (((apart or words[:1].isalnum()) and text[at - 1:at].isalnum())
+                or ((apart or words[-1:].isalnum()) and text[end:end + 1].isalnum())):
             return True
         at = text.find(words, at + 1)
     return False

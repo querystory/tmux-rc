@@ -598,6 +598,9 @@ def test_a_tagged_pointer_row_is_the_models_selected_option():
     assert tagged_row(versions, "Go?", ["C++", "C++17"], 0) == "C++"
     tagged = "Go?\n❯ 1. Use Local Endpoint\n  2. Use Local New"  # its option may carry a tag
     assert tagged_row(tagged, "Go?", ["Use Local", "Use Local New"], 0) is None
+    for other in ("Use Local: offline", "[offline] Use Local"):
+        quoted = tagged.replace("Use Local New", other)
+        assert tagged_row(quoted, "Go?", ["Use Local", other], 0) is None
     spaced = unnumbered.replace("Use Local—offline", "Use  Local")
     assert tagged_row(spaced, "Go?", ["Use Local", "Local Endpoint"], 0) is None
     cut = "Go?\n❯ 1. Plan New\n     Billed by the seat, see section\n     2.\n  2. Manual"
