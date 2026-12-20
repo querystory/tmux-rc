@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from openbus import tmux, transcript, watcher
+from openbus import google_quota, push, tmux, transcript, watcher
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -42,6 +42,16 @@ def _no_agent_transcripts(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_agent_logins(monkeypatch, tmp_path):
+    """Logins are read in-process (google_quota): never the dev's keyring or token files."""
+    def no_bus(*_, **__):
+        raise OSError("no keyring in tests")
+    monkeypatch.setattr(google_quota, "open_dbus_connection", no_bus)
+    monkeypatch.setattr(google_quota, "_token", lambda path: path.read_bytes()
+                        if path.is_relative_to(tmp_path) and path.exists() else None)
+
+
+@pytest.fixture(autouse=True)
 def _no_enter_settle(monkeypatch):
     """send_keys waits before the Return so a TUI doesn't read it as a newline
     (tmux._ENTER_SETTLE_S). Real time in every send would tax the whole suite for a
@@ -55,3 +65,5 @@ def _no_enter_settle(monkeypatch):
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "1234")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda pane_id: False)
     monkeypatch.setattr(tmux, "_last_paste", {})
+    # No picker is open: a typed message goes (test_push tests the hold itself).
+    monkeypatch.setattr(push, "typed_held", lambda watcher, pane_id: None)

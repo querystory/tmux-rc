@@ -1589,6 +1589,13 @@ def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):
         result = classify(_pane("node"), shown, asked)
         assert "question" not in result and result["copyables"] == code
         assert (result["activity"], result["waiting_on"]) == ("waiting", "external")
+    # Reply buttons made for a question that is then dropped leave its offer standing.
+    said = screen.replace("Welcome", "Say No to skip it.\n\nWelcome", 1)
+    def offered(_system, text):
+        return {**asked(_system, text), "offers": ["No"]}
+    result = classify(_pane("node"), said, offered,
+                      replies_fn=lambda *_: {"options": ["Yes, log in", "No, skip"]})
+    assert "question" not in result and result["offers"] == ["No"]
     # Read as text all the same: no answer_style, or a menu of the numbered steps.
     for style in ({}, {"answer_style": "menu", "options": ["Open this page", "Type in"]}):
         styled = {"question": {"prompt": "Enter code ABCD-12345", **style}}
@@ -1924,10 +1931,9 @@ def _ask(replies_fn, model_q=None, message=ASK):
 
 def test_closing_question_gets_model_replies_accept_then_decline_once(replies):
     make, calls = replies
-    answer = {"options": ["Yes, do both", "Yes, but check before merging", "Hold off", ASK]}
+    answer = {"options": ["Yes, do both", "No, hold off", ASK]}
     for _ in range(2):
-        assert _ask(make(answer))["options"] == [
-            "Yes, do both", "Hold off", "Yes, but check before merging"]
+        assert _ask(make(answer))["options"] == ["Yes, do both", "No, hold off"]
     assert calls == [ASK]  # one call per distinct question, and it sees only the question
 
 
@@ -1980,20 +1986,42 @@ def test_a_handed_over_command_gets_no_reply_buttons(replies):
     assert "options" not in shell["question"] and not calls  # a shell reads its own input
 
 
-def test_decline_survives_the_cap_and_a_lone_option_is_unusable(replies):
+def test_an_offer_that_is_a_reply_buttons_opening_answer_is_dropped(replies):
+    make, _ = replies
+    ask = 'You said "No, not yet" before. Say "push" and I will. Should I publish it now?'
+    def read(offers, buttons=("Yes, publish it", "No, wait")):
+        model = {"question": {"prompt": "Should I publish it now?", "answer_style": "text",
+                              "free_text": 1}, "offers": offers}  # no field opens: dropped
+        return classify(_pane("claude"), _auto_screen(ask), _llm(model),
+                        replies_fn=make({"options": list(buttons)}))
+    out = read(["no", "push"])
+    assert out["offers"] == ["push"] and "free_text" not in out["question"]
+    assert "offers" not in read(["No"])
+    assert read(["No, not yet"])["offers"] == ["No, not yet"]  # says more than "No"
+    for buttons in (["Yes, publish it", "No thanks"], ["Yes\u2014publish it", "No\u2014wait"]):
+        classify_mod._replies.clear()  # buttons are cached per question
+        out = read(["no", "push"], buttons)
+        assert (out["question"]["options"], out["offers"]) == (buttons, ["push"])
+
+
+def test_only_an_accept_and_a_decline_are_usable(replies):
+    """Two replies are asked for: any other count is the model off its task, never picked
+    from by their words."""
     make, calls = replies
-    five = {"options": ["Yes, all", "Check a", "Check b", "Check c", "No"]}
-    assert _ask(make(five))["options"] == ["Yes, all", "No", "Check a", "Check b"]
+    five = {"options": ["Yes, all", "Yes, but check a", "Check b", "Check c", "No"]}
+    assert "options" not in _ask(make(five))
+    late = {"options": ["No", "Yes, publish it", "Yes, but wait for approval"]}
+    assert "options" not in _ask(make(late), message="Should I go?")
     assert "options" not in _ask(make({"options": ["Yes"]}), message="Should I stop?")
     assert "options" not in _ask(make({"options": ["Yes"]}), message="Should I stop?")
     assert "options" not in _ask(make({"options": ["\x1b", ""]}), message="Should I stop?")
-    assert len(calls) == 4  # neither the lone option nor all-junk was cached
+    assert len(calls) == 5  # none of these was cached
 
 
 def test_reply_options_are_sanitized(replies):
     make, _ = replies
-    raw = ["Yes", "yes", "ok\x1b[A", "no\n", "x" * 61, 7, ASK, "Maybe", "Later", "Never", "No"]
-    assert _ask(make({"options": raw}))["options"] == ["Yes", "No", "Maybe", "Later"]
+    raw = ["Yes", "yes", "ok\x1b[A", "x" * 61, 7, ASK, "No"]
+    assert _ask(make({"options": raw}))["options"] == ["Yes", "No"]
 
 
 def test_transcript_code_blocks_beat_the_models_retyping():

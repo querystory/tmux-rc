@@ -15,7 +15,7 @@ import { overscroll, overscrollState, RESIST_PX, IDLE_MS } from "/m/overscroll.j
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { tmuxKey, inputQueue } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
-import { renderUsage, renderStrip, byUrgency, shownUsage, moreUsage, staleUsage, bareChip } from "/m/usage.js";
+import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, logo as providerLogo } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
 import { setupAccounts, bareNames } from "/m/accounts.js";
 import { setupRestore } from "/m/restore.js";
@@ -321,7 +321,7 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
 const report = setupReport({ mount: $("report-section"), request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
-  copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); } });
+  copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: () => openLaunch(true) }); // a new session's agents: this machine's, not a peer's
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
 let shared = null;
@@ -899,10 +899,10 @@ const paintUsage = steady(() => {
   if (page !== "usage") return;
   if (usagePast !== usageDays()) refreshCached(true); // past windows: only this view asks for them
   // Every account's meters, whatever the list's filters: the view picks its own (usage-view.js).
-  // Named and chipped as the list names them.
+  // Named and chipped as the list names them, the provider's logo leading: two logins on one email tell apart.
   const list = bareNames(usage).map((a) => {
     const p = (a.dirs || []).map(accounts.profile).find((p) => p?.signed_in);
-    return { ...a, acct: p, chip: p ? accounts.chip(p) : accounts.profiled(a.provider) ? "" : bareChip(a) };
+    return { ...a, acct: p, chip: p ? accounts.chip(p, providerLogo(a.provider, true)) : accounts.profiled(a.provider) ? "" : bareChip({ ...a, family: null }) }; // the view adds the quota
   }).filter((a) => a.acct || !accounts.profiled(a.provider) || !accounts.list().length); // a removed account drops out, as in accounts.usage()
   renderUsageView(cardView("Plan usage", usageView), list, { refetch: () => refreshCached(true), icon: licon("filter", 16) });
 });
@@ -1186,7 +1186,7 @@ $("viewer-form").onsubmit = async (event) => {
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
   const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // Only on the visit it was sent from, and "Sent" not over a next draft typed meanwhile.
-  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), !sent ? KEPT : value.segments().length ? "" : "Sent");
+  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent ? KEPT : value.segments().length ? "" : "Sent");
 };
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
@@ -1338,9 +1338,9 @@ function render() {
   html($("snooze-pane"), `${licon("clock", 18)}<span>${snoozedPane ? "Wake" : "Snooze…"}</span>`);
   // Which account it runs on, when that needs saying: first on a phone, which ellipsizes the end.
   const account = pane && accounts.badge(pane.pane_id);
-  show("move-pane", !!pane && !onPeer(pane) && accounts.moveTargets(pane.pane_id, pane.tool).length > 0);
+  show("move-pane", !!pane && !onPeer(pane) && accounts.moveTargets(pane).length > 0);
   html($("move-pane"), `${licon("users", 18)}<span>Move to another account…${account ? `<small class="acct-on">Now on ${account}</small>` : ""}</span>`);
-  show("move-agent", !onPeer(pane) && !!OTHER_AGENT[pane?.tool] && accounts.moveTargets(pane.pane_id, pane.tool, OTHER_AGENT[pane.tool]).length > 0);
+  show("move-agent", !onPeer(pane) && !!OTHER_AGENT[pane?.tool] && accounts.moveTargets(pane, OTHER_AGENT[pane.tool]).length > 0);
   html($("move-agent"), `${licon("bot", 18)}<span>Move to another agent…</span>`);
   markEnding($("detail"), pane);
   text($("pane-location"), pane ? [sessionOf(pane), pane.window_name || pane.pane_id].filter(Boolean).join(" / ") : "Waiting for session state");
@@ -1390,6 +1390,15 @@ function render() {
     ({ "plan mode": "Plan mode", "accept edits": "Accept edits", "bypass permissions": "Bypass permissions" })[pane?.mode],
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
   reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
+  // A quota-blocked agy pane's reason, and a restart on gcloud ADC where a launcher sets it up.
+  const next = quotaNext(pane && { ...pane, credits_off: accounts.creditsOff(pane.pane_id) }, usage);
+  show("quota-next", !!(next?.why || next?.launcher)); show("quota-restart", !!next?.launcher);
+  text($("quota-why"), next?.why || "");
+  html($("quota-restart"), next?.launcher ? `${licon("power", 18)}<span>Restart on ${esc(next.launcher)}</span>` : "");
+  $("quota-restart").onclick = async () => {
+    try { await post("/api/windows", { session: pane.session, launcher: next.launcher, replace: [pane.pane_id, pane.birth] }); notice(`Restarting on ${next.launcher}.`, 4000); }
+    catch (error) { notice(`Could not restart: ${error.detail || error.message}`, 6000); }
+  };
   // The card holds a question's answers and a finished turn's offers alike.
   // A snoozed pane still shows its prompt and options here so you can answer or wake it.
   const asking = !!pane?.question && rawNeedsYou(pane), offers = offersOf(pane).filter(isCommand);
@@ -2272,9 +2281,10 @@ function cursorIO(id, committed) {
     committed,
   };
 }
+const same = (a, b) => a.length === b.length && a.every((s, i) => (s.file || s.text) === (b[i].file || b[i].text));
 const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal before retrying.";
 // Send a draft to pane `id`: the pane's own composer and a sidebar card's Reply both come
-// through here, so they share one endpoint and one confirmation. Resolves to delivered.
+// through here, so they share one endpoint and one confirmation. Resolves to delivered, or null when held.
 // `value` is a Composer, or the password input, whose text goes as the one "secret" field.
 // The draft is cleared as it goes, not when the reply lands: typing straight after Enter
 // is the next message, and clearing on the reply erased it. A failed send puts the sent
@@ -2306,17 +2316,24 @@ async function compose(id, value, birth, fields = {}) {
     settle(true); startState();
     return true;
   } catch (error) {
+    // Into whichever composer holds this pane's draft now: opening the pane mid-send moves
+    // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
+    // The viewer's composer keeps its own.
+    const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
     if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
-    else {
-      // Into whichever composer holds this pane's draft now: opening the pane mid-send moves
-      // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
-      // The viewer's composer keeps its own.
-      const owner = [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = owner.segments();
-      owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
-    }
+    else owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
-    notice(KEPT);
-    settle(false); return false; // last: it renders, and a render that throws must not lose the draft
+    // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
+    // into the composer it came from (not a scratch message, whose page and screenshot can
+    // change meanwhile), one more tap sends it into the incarnation the server checked,
+    // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
+    if (!error?.held) notice(KEPT);
+    else {
+      const offer = owner === value && !typed.length && !fields.scratch;
+      if (active === id) text($("draft-status"), "Held");
+      notice(`Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
+    }
+    settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
   } finally { sending = false; render(); }
 }
 $("reply-form").onsubmit = (event) => {
@@ -2915,7 +2932,7 @@ async function openLaunch(fresh, opener, kind) {
 }
 async function loadLaunch(load) {
   launchPick?.remove(); launchPick = null;
-  text($("launch-error"), "Loading agents..."); $("launch-choices").replaceChildren(); $("launch-dirs").replaceChildren();
+  text($("launch-error"), "Loading agents..."); $("launch-choices").replaceChildren(); $("launch-dirs").replaceChildren(); moreAgents([]);
   const machine = launchOn = launchMachine();
   show("launch-several", !machine); // a comparison's worktrees are this machine's
   // Suggestions only (open panes' and past agent sessions' directories); any path works.
@@ -2948,14 +2965,41 @@ async function loadLaunch(load) {
       button.append(logo, label);
       if (!launcher.unavailable) button.insertAdjacentHTML("beforeend", licon("plus"));
       button.disabled = !!launcher.unavailable;
-      button.dataset.provider = launcher.provider || "";
+      button.dataset.provider = launcher.provider || ""; button.dataset.label = launcher.label;
       if (launcher.solo) button.dataset.solo = launcher.solo; // greyed in compare mode; a tap says why
       // Accounts are this machine's (accounts.js): another machine's agents start on its default.
       button.onclick = () => sideBySide.add(launcher) || (machine ? launchWindow(launcher.label, button) : launchPick.pick(launcher.provider, () => launchWindow(launcher.label, button)));
       return button;
     }));
     if (!machine) launchPick = accounts.picker($("launch-choices"), $("launch-session"));
+    moreAgents(data.more || [], machine);
   } catch { if (load === launchLoad) text($("launch-error"), "Could not load launchers. Close and try again."); }
+}
+// Known agents missing here that can be installed now, folded under one row that opens closed
+// every time. A line opens to the command its Install runs, in a session of its own; only the
+// agent's name goes back.
+const SOURCES = { npm: "npm", uv: "uv", script: "official script" };
+function moreAgents(more, machine) {
+  const box = $("launch-more"), head = document.createElement("summary");
+  box.open = false; box.hidden = !more.length;
+  head.append("Try another agent…"); head.insertAdjacentHTML("beforeend", licon("chevronDown"));
+  box.replaceChildren(head, ...more.map((agent) => {
+    const line = document.createElement("details");
+    line.innerHTML = `<summary><img alt=""><span><strong></strong><small></small></span>${agent.login ? "<em>Account</em>" : ""}</summary><code></code><button type="button">${licon("download")}Install</button>`;
+    line.querySelector("img").src = agent.icon;
+    line.querySelector("strong").textContent = agent.label;
+    line.querySelector("small").textContent = `${agent.desc} · ${SOURCES[agent.source]}`;
+    line.querySelector("code").textContent = agent.command;
+    const install = line.querySelector("button");
+    install.onclick = async () => {
+      const load = launchLoad, current = () => load === launchLoad && $("launch-dialog").open; // a reply after a switch is dropped
+      install.disabled = true; text($("launch-error"), `Installing ${agent.label}...`);
+      try { const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {}); if (current()) { $("launch-dialog").close(); openLaunched(data.pane_id, undefined, undefined, "terminal"); } }
+      catch (error) { if (current()) text($("launch-error"), error.detail || "The install could not be confirmed. Check sessions before retrying."); }
+      finally { install.disabled = false; }
+    };
+    return line;
+  }));
 }
 // Compare mode (side-by-side.js): the repository starts as the open pane's folder.
 $("launch-several").onclick = () => { launchPick?.back(); sideBySide.compare(!sideBySide.comparing(), panes.find((p) => p.pane_id === active)?.cwd || $("launch-dir").value); };
@@ -2990,7 +3034,7 @@ let launching = false, launched = null;
 // navigating to it: startState only *starts* a fetch, so the hashchange this triggers
 // reaches render() while `panes` is still the previous poll's, without the pane that was
 // created a moment ago. See awaitingLaunch. `at` is when the daemon reported it.
-function openLaunched(id, at = Date.now(), draft) {
+function openLaunched(id, at = Date.now(), draft, tab = "summary") {
   launched = { id, at };
   // The exemption expires on a clock, but only a render can act on it, and renders are
   // driven by /api/state — which may be parked on a 25s long poll. One scheduled render
@@ -2998,7 +3042,7 @@ function openLaunched(id, at = Date.now(), draft) {
   // extra render is idempotent, and both the pane-appeared and user-moved-on cases are
   // already handled (by the pane being found, and by leaveMissingPane's stillOnPane).
   setTimeout(render, at + LAUNCH_GRACE_MS - Date.now());
-  startState(); navigate(id, "summary", { draft });
+  startState(); navigate(id, tab, { draft });
 }
 async function launchWindow(launcher, button) {
   const session = $("launch-session").value, name = $("launch-name").value.trim() || $("launch-name").placeholder;
@@ -3340,7 +3384,7 @@ $("expunge-pane").onclick = async () => {
 // agent is the same sheet, carrying the conversation to the other agent (with its vendor's
 // consent step) rather than copying it (docs/design/agent-accounts.md).
 // Not while a choice runs: the sheet is where its outcome shows.
-const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"] };
+const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"], antigravity: ["Antigravity", "Google"] };
 $("close-move").onclick = () => $("move-choices").inert || $("move-dialog").close();
 $("move-dialog").addEventListener("cancel", (e) => { if ($("move-choices").inert) e.preventDefault(); });
 const moveSheet = (other) => async () => {
@@ -3350,7 +3394,7 @@ const moveSheet = (other) => async () => {
   const to = other ? OTHER_AGENT[pane.tool] : pane.tool, [name, vendor] = AGENT[to] || [];
   // Which account each pane runs on, fresh: a stale list offers the pane its own.
   if (!await accounts.refresh()) return notice("Could not load the accounts.", 6000);
-  const targets = accounts.moveTargets(pane.pane_id, pane.tool, to);
+  const targets = accounts.moveTargets(pane, to);
   if (!targets.length) return notice(other ? `No signed-in ${name} account to move it to.` : "No other signed-in account to move it to.", 6000);
   // No status means no answer at all: the server may have done it, so never just "could not".
   const failed = (what, maybe, error) => notice(error.status === undefined ? `Connection lost; ${maybe}` : `Could not ${what}: ${error.detail || error.message}`, 6000);
