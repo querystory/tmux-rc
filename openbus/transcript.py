@@ -129,7 +129,7 @@ def _apply_tail_entry(
     if not isinstance(e, dict):
         return reply, reply_off, last_said, last_said_off, claude_model, model_off, None, -1
     etype = e.get("type")
-    if etype is not None and not isinstance(etype, str):
+    if "type" in e and not isinstance(etype, str):
         return reply, reply_off, last_said, last_said_off, claude_model, model_off, None, -1
     who, content = _spoken(e)
     if who == "assistant":

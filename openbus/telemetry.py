@@ -280,7 +280,7 @@ def audit(
         f" keys={keys[:80]!r}" if shown else "",
         "" if outcome == "ok" else f" [{esc(outcome)}]",
     )
-    if emit_action is _EMIT_ACTION and not enabled(_SCOPE):
+    if emit_action is _EMIT_ACTION and _emit_record is _EMIT_RECORD and not enabled(_SCOPE):
         return
     try:
         emit_action(
@@ -388,6 +388,7 @@ def emit_parse(  # noqa: PLR0913
 
 
 _EMIT_ACTION = emit_action
+_EMIT_RECORD = _emit_record
 
 
 def emit_live(
@@ -458,12 +459,16 @@ def live_configured() -> bool:
     """Cheap non-blocking check for the event loop: True when live telemetry is patched
     or an OTLP endpoint is configured, without importing the OTel SDK or building an
     exporter synchronously."""
-    return emit_live is not _EMIT_LIVE or bool(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"))
+    return (
+        emit_live is not _EMIT_LIVE
+        or _emit_record is not _EMIT_RECORD
+        or bool(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"))
+    )
 
 
 def live_enabled() -> bool:
     """True when live-round telemetry should run (OTLP live scope active, or patched)."""
-    return emit_live is not _EMIT_LIVE or enabled(_LIVE_SCOPE)
+    return emit_live is not _EMIT_LIVE or _emit_record is not _EMIT_RECORD or enabled(_LIVE_SCOPE)
 
 
 # PLR0913 suppressed, as emit_parse above — keyword-only fields of one telemetry record.

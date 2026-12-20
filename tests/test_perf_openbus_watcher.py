@@ -127,12 +127,22 @@ def test_server_uid_caches_when_tmux_proc_matches_and_invalidates_on_restart(mon
 
 def test_tick_inventory_batches_server_uid_panes_and_active(monkeypatch):
     row = "work\t0\tclaude\t0\t%5\tnode\tTask\t/tmp\t555\t1\t1\t1000\t1\t/dev/pts/1\t\t"
+    monkeypatch.setattr(tmux, "_boot_id", lambda *, strict=False: "boot-1")
     monkeypatch.setattr(tmux, "_run", lambda args: f"9001\t%5\n{row}\n")
     running, uid, panes, active = tmux.tick_inventory(need_server=True)
     assert running is True
-    assert uid and uid.endswith(":9001")
+    assert uid == "boot-1:9001"
     assert active == "%5"
     assert len(panes) == 1 and panes[0].id == "%5"
+
+    # Missing boot_id (e.g. macOS): need_server=True returns uid=None cleanly.
+    monkeypatch.setattr(
+        tmux, "_boot_id",
+        lambda *, strict=False: (_ for _ in ()).throw(OSError("no boot_id"))
+        if strict else "nobootid",
+    )
+    running_no_boot, uid_no_boot, panes_no_boot, _ = tmux.tick_inventory(need_server=True)
+    assert running_no_boot is True and uid_no_boot is None and len(panes_no_boot) == 1
 
     def no_server(_args):
         raise subprocess.CalledProcessError(1, "tmux", stderr="no server running on /tmp/tmux")
@@ -181,15 +191,16 @@ def test_transcript_incremental_tailer_and_thread_safety(tmp_path):
     rep3, _, _, sat3 = transcript._tail_summary(path, transcript._stamp(path))
     assert rep3 == "third" and sat3 is not None
 
-    # Truncation/rewrite resets cleanly; non-string "type" (e.g. list) is handled safely
-    # as unreadable evidence rather than raising TypeError.
-    path.write_text(msg("user", "fresh", ts2))
-    rep4, _, _, sat4 = transcript._tail_summary(path, transcript._stamp(path))
-    assert rep4 is None and sat4 is not None
-    with path.open("a") as f:
-        f.write(json.dumps({"type": ["not", "a", "string"], "timestamp": ts2}) + "\n")
-    rep_bad, _, _, sat_bad = transcript._tail_summary(path, transcript._stamp(path))
-    assert rep_bad is None and sat_bad is None
+    # Truncation/rewrite resets cleanly; non-string or explicit null "type" is handled
+    # safely as unreadable evidence rather than raising TypeError or preserving old said_at.
+    for bad_type in (["not", "a", "string"], None):
+        path.write_text(msg("user", "fresh", ts2))
+        rep4, _, _, sat4 = transcript._tail_summary(path, transcript._stamp(path))
+        assert rep4 is None and sat4 is not None
+        with path.open("a") as f:
+            f.write(json.dumps({"type": bad_type, "timestamp": ts2}) + "\n")
+        rep_bad, _, _, sat_bad = transcript._tail_summary(path, transcript._stamp(path))
+        assert rep_bad is None and sat_bad is None
 
     # Same-inode overwrite with LONGER non-assistant content must not reuse deleted reply/model.
     ov = tmp_path / "overwrite.jsonl"
