@@ -113,7 +113,10 @@ A review counts only where nothing was written after it, and merging the base in
 of the branch's own. The export has no commit for a review, so this goes by time: a commit made
 before a review and pushed after it passes unseen. That holds for qs-review too,
 however many rounds it had, and for an approval GitHub still counts: it may keep one past a push,
-and Merge pins the head the page judged, so that head needs a review of its own. A round that
+and Merge pins the head the page judged, so that head needs a review of its own. As reviews carry
+no commit here, Merge also asks its agent to confirm, from GitHub, that the review was of that
+head: a commit dated before the review but pushed after it would otherwise pass for reviewed.
+Exporting each review's commit would let the page itself tell. A round that
 counts something to fix keeps a pull request out of Ready even with no thread left open.
 
 A pull request into a branch that is no main one waits for that one: GitHub asks for no approval

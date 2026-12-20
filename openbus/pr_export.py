@@ -48,27 +48,23 @@ def is_round(text: str) -> bool:
 
 def to_fix(text: str) -> bool:
     """Whether a round found something to fix: a P0, P1 or P2 counted above zero on its count
-    line, the footer "<sub>Codex review, round 5: P0 0, P1 0, P2 1</sub>" or "3 findings (P0 0,
-    P1 1, ...)." right under its "Codex review, round" heading. A finding's words never count,
-    nor an example in a fenced block."""
-    fenced, heading = False, False
-    for line in _own(text):
-        if line.startswith("```"):
-            fenced = not fenced
-        if fenced or not line:
-            continue
-        many, _, rest = line.partition(" findings (")
-        if line.startswith("<sub>Codex review, round ") and line.endswith("</sub>"):
-            fields = line.removesuffix("</sub>").partition(": ")[2]
-        elif heading and many.isdecimal() and rest.endswith(")."):
-            fields = rest.removesuffix(").")
-        else:
-            heading = line.startswith("#") and "Codex review, round " in line
-            continue
-        counts = dict(f.split(" ") for f in fields.split(", ") if f.count(" ") == 1)
-        # Read as text: a count is ASCII digits, and any but zeros is something to fix.
-        return any((n := counts.get(p, "0")).isascii() and n.isdigit() and n.strip("0")
-                   for p in ("P0", "P1", "P2"))
+    line, where a round puts it beside its marker: the footer "<sub>Codex review, round 5: P0 0,
+    P1 0, P2 1</sub>" next to it, or "3 findings (P0 0, P1 1, ...)." under the "Codex review,
+    round" heading that follows it. An example anywhere else in the review never counts."""
+    own = [line for line in _own(text) if line]
+    for i in (i for i, line in enumerate(own) if line == QS_REVIEW):
+        footers = [line.removesuffix("</sub>").partition(": ")[2]
+                   for line in own[max(i - 1, 0):i + 2]
+                   if line.startswith("<sub>Codex review, round ") and line.endswith("</sub>")]
+        heading, counts = [*own[i + 1:i + 3], "", ""][:2]
+        many, _, rest = counts.partition(" findings (")
+        under = [rest.removesuffix(").")] if heading.startswith("#") and \
+            "Codex review, round " in heading and many.isdecimal() and rest.endswith(").") else []
+        for fields in footers + under:
+            found = dict(f.split(" ") for f in fields.split(", ") if f.count(" ") == 1)
+            # Read as text: a count is ASCII digits, and any but zeros is something to fix.
+            return any((n := found.get(p, "0")).isascii() and n.isdigit() and n.strip("0")
+                       for p in ("P0", "P1", "P2"))
     return False
 
 
