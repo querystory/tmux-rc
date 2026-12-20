@@ -488,6 +488,95 @@ def test_concurrent_cache_403_during_create_config_skips_caches_create(env, monk
     assert len(fake.deletes) == 0
 
 
+def test_concurrent_cache_403_during_auth_refresh_skips_caches_create(env):
+    fake, clock = env
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    margin = llm._CACHE_MARGIN_S
+    _warm_cache(clock, cached_reads=0)
+    clock.advance(initial_ttl - margin - 20)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"recent-{i}") == {"activity": "idle"}
+        clock.advance(2)
+
+    auth_started = threading.Event()
+    release_auth = threading.Event()
+    calls = []
+
+    def gated_access_token():
+        calls.append(1)
+        if len(calls) == 2:  # 1st call is for caches.update, 2nd is before caches.create
+            auth_started.set()
+            assert release_auth.wait(5), "auth refresh not released"
+        return "example-token"
+
+    fake._api_client = SimpleNamespace(
+        vertexai=True, api_key=None, _access_token=gated_access_token,
+    )
+    fake.update_hook = lambda **_: (_ for _ in ()).throw(_APIError("NOT_FOUND", code=404))
+    clock.advance(20)
+    try:
+        assert llm.classify_text(_LONG_SYSTEM, "trigger-recreate") == {"activity": "idle"}
+        assert auth_started.wait(5)
+
+        def reject_403(**kwargs):
+            if kwargs["config"].cached_content:
+                raise _APIError(
+                    "403 PERMISSION_DENIED on cachedContent",
+                    code=403, status="PERMISSION_DENIED",
+                )
+            return SimpleNamespace(text='{"activity": "idle"}', usage_metadata=None)
+
+        fake.generate_hook = reject_403
+        assert llm.classify_text(_LONG_SYSTEM, "concurrent-403") == {"activity": "idle"}
+    finally:
+        release_auth.set()
+        llm._wait_prompt_caches()
+
+    # Locked check after _warm_cache_auth must abort before calling caches.create.
+    assert len(fake.creates) == 1
+    assert len(fake.deletes) == 0
+
+
+def test_transient_update_timeout_bumps_max_until_without_extending_reads(env):
+    fake, clock = env
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    full_ttl = llm._CACHE_DEFAULT_TTL_S
+    margin = llm._CACHE_MARGIN_S
+    _warm_cache(clock, cached_reads=0)
+    entry = next(iter(llm._prompt_caches.values()))
+    orig_safe_until = entry.live[1]
+
+    clock.advance(initial_ttl - margin - 20)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"use-{i}") == {"activity": "idle"}
+        clock.advance(2)
+
+    fake.update_hook = lambda **_: (_ for _ in ()).throw(TimeoutError("update timed out"))
+    clock.advance(20)
+    t_timeout = clock()
+    assert llm.classify_text(_LONG_SYSTEM, "trigger-timeout") == {"activity": "idle"}
+    llm._wait_prompt_caches()
+    assert entry.live[1] == pytest.approx(orig_safe_until)
+    assert entry.live[2] == pytest.approx(t_timeout + full_ttl)
+
+    # Past orig_safe_until and past 5m cooldown, still inside possible full_ttl extension:
+    # reads run uncached AND do not buy a duplicate replacement.
+    clock.advance(llm._CACHE_RETRY_TEMP_S + margin + 60)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"uncertain-{i}") == {"activity": "idle"}
+        assert fake.generates[-1]["config"].cached_content is None
+        clock.advance(1)
+    llm._wait_prompt_caches()
+    assert len(fake.creates) == 1
+
+    # Past max_until (t_timeout + full_ttl): old cache guaranteed expired -> create resumes.
+    fake.update_hook = None
+    clock.advance(t_timeout + full_ttl + 5 - clock())
+    _warm_cache(clock, use_once=True)
+    assert len(fake.creates) == 2
+    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
+
+
 def test_update_501_keeps_live_cache_and_pauses_renewal_for_1h(env, caplog):
     fake, clock = env
     initial_ttl = llm._CACHE_INITIAL_TTL_S

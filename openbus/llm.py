@@ -627,9 +627,11 @@ def _run_cache_worker(
 
         ttl_str = f"{ttl}s"
         if update_name is not None:
+            update_sent = False
             try:
                 _warm_cache_auth(client)
                 t_send = time.monotonic()
+                update_sent = True
                 updated = caches.update(
                     name=update_name,
                     config=types.UpdateCachedContentConfig(ttl=ttl_str),
@@ -644,6 +646,17 @@ def _run_cache_worker(
                 code = _error_code(e)
                 status = (getattr(e, "status", None) or "").upper()
                 if not (code == 404 or status == "NOT_FOUND" or "NOT_FOUND" in str(e)):
+                    if update_sent and code not in (400, 403, 501):
+                        # Server may have already extended TTL before the timeout/5xx: keep
+                        # safe_until conservative for reads, bump max_until to avoid dups.
+                        possible_until = time.monotonic() + ttl
+                        with _cache_lock:
+                            if entry.live is not None and entry.live[0] == update_name:
+                                entry.live = (
+                                    update_name,
+                                    entry.live[1],
+                                    max(entry.live[2], possible_until),
+                                )
                     _note_cache_failure(entry, e, "update")
                     return
                 logger.warning("Prompt cache update failed (%s)", str(e)[:120])
@@ -652,6 +665,7 @@ def _run_cache_worker(
             create_config = types.CreateCachedContentConfig(
                 system_instruction=system, ttl=ttl_str,
             )
+            _warm_cache_auth(client)
         except Exception as e:  # noqa: BLE001 - cache failure must never break a parse
             _note_cache_failure(entry, e, "create")
             return
@@ -669,9 +683,8 @@ def _run_cache_worker(
             elif paused:
                 return
 
+        t_send = time.monotonic()
         try:
-            _warm_cache_auth(client)
-            t_send = time.monotonic()
             created = caches.create(model=model, config=create_config)
             t_recv = time.monotonic()
         except Exception as e:  # noqa: BLE001 - cache failure must never break a parse
