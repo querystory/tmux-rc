@@ -1022,35 +1022,33 @@ def _widget_text(prompt: str, visible: str) -> str:
 
 
 def _framed(question: dict, visible: str) -> str:
-    """The text from the command the model says the question asks about, or from its prompt
-    row where that is higher, down to its last option: "" unless all are on screen in that
-    order, with the prompt's last whole row and every option inside. An approval names its
-    command, or it has none."""
-    prompt, options, command = (_question_prompt(question), question.get("options"),
-                                question.get("command"))
+    """The rows of the dialog the model's question names: from its top edge above the
+    prompt's last whole row (or that row) down to its last option. "" unless all are on
+    screen in that order, or for an approval with no edge: its command may be anywhere."""
+    prompt, options = _question_prompt(question), question.get("options")
     if not (prompt and isinstance(options, list) and options
             and all(isinstance(o, str) and o.strip() for o in options)):
         return ""
     *_, end = [None, *_occurrences(options[-1], visible)]
     *_, top = [None, *_occurrences(prompt, visible, row=True)]
-    said = _occurrences(command, visible[:end.start()]) if end and isinstance(command, str) else []
-    if not (end and top and top.start() < end.start()) or (
-            (command or is_approval(question)) and not said):
+    if not (end and top and top.start() < end.start()):
         return ""
-    span = visible[min([top.start(), *(m.start() for m in said[-1:])]):end.end()]
+    edges = [m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, top.start())]
+    span = "" if is_approval(question) and not edges else visible[
+        (edges or [top.start()])[-1]:end.end()]
     return span if all(_occurrences(o, span) for o in options) else ""
 
 
 def question_rows(question: dict, text: str) -> str:
     """What a staleness check holds `question` to, verbatim, so "sleep 10s" becoming "sleep
-    20s" changes it: the rows the model names (_framed), so a spinner or countdown outside
-    them may move. Without them a menu, whose digit answers whatever is up, holds the whole
-    screen; "" for anything else and for a key question (a countdown may tick in its rows):
-    the normalized screen is then the frame."""
+    20s" changes it: its dialog's rows (_framed), so a spinner or countdown outside them may
+    move. Without them a menu, whose digit answers whatever is up, holds the whole screen
+    less a spinner cell (still); "" for anything else and for a key question (a countdown
+    may tick in its rows): the normalized screen is then the frame."""
     style, visible = question.get("answer_style"), _visible(text)
     if style == "key":
         return ""
-    return _framed(question, visible) or (visible if style == "menu" else "")
+    return _framed(question, visible) or (still(visible) if style == "menu" else "")
 
 
 # The widget's raw rows are evidence, not something to read on a card: one small cached
@@ -1887,10 +1885,7 @@ def classify(  # noqa: PLR0913
         # under its top edge) is that widget's row, not the agent's own checklist. Rows are
         # compared as checklist labels, spacing and case aside. Claude frames each menu, so
         # its nearest edge is the menu's own; Codex's are unframed.
-        named = _framed(question, visible) if result.get("tool") == "claude" else ""
-        end = visible.rfind(named) + len(named)
-        *_, top = [end, *(m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, end))]
-        widget = named and visible[top:end]
+        widget = _framed(question, visible) if result.get("tool") == "claude" else ""
         if widget and isinstance(tasks := result.get("tasks"), list):
             def seen(task, view):
                 label = task.get("text")

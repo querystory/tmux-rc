@@ -505,10 +505,10 @@ def evaluate(sample: Sample, classify_llm, judge_llm) -> Result:
     when structured already failed) run the free-text judge. Pass = both."""
     candidate = run_classifier(sample, classify_llm)
     struct_ok, diffs = score_structured(candidate, sample.expected)
-    # Opt-in: the rows a tap is held to (the model's quotes, found on screen) must hold the
-    # command the question approves.
+    # Opt-in: the rows a tap is held to (classify.question_rows) must hold the command the
+    # question approves.
     held, q = (sample.expected.get("question") or {}).get("rows_hold"), candidate.get("question")
-    if held and held not in classify_mod._framed(q or {}, classify_mod._visible(sample.capture)):
+    if held and held not in classify_mod.question_rows(q or {}, sample.capture):
         struct_ok, diffs = False, [*diffs, f"question: its rows lack {held!r}: {q!r}"]
     judge_ok, reason = judge_freetext(sample, candidate, judge_llm)
     return Result(

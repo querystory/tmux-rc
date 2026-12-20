@@ -885,7 +885,7 @@ def test_send_ignores_output_streaming_above_the_menu_s_edge(monkeypatch, _scree
                 " ❯ 1. Yes, switch to Opus 5.5\n   2. No, go back\n")
 
     question = {"prompt": "Switch model?", "answer_style": "menu",
-                "options": ["Yes, switch to Opus 5.5", "No, go back"], "command": "Switch model?"}
+                "options": ["Yes, switch to Opus 5.5", "No, go back"]}
     watcher = Watcher()
     watcher.states = [waiting(question, screen("Searching related issues"))]
     _screen[0] = screen("Reading related issue 4640")  # streamed on; reparse not landed

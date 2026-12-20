@@ -68,7 +68,7 @@ def test_output_streaming_above_a_menu_does_not_hold_it(monkeypatch):
     # The recapture is compared on the menu's own rows, not the whole screen.
     menu = "{}\n────────\nDo you want to proceed?\n\n  make\n\n  1. Yes\n  2. No"
     ask = {**ASK, "question": {"prompt": "Do you want to proceed?", "answer_style": "menu",
-                               "options": ["Yes", "No"], "command": "make"}}
+                               "options": ["Yes", "No"]}}
     w = _harness(monkeypatch, ["working", menu.format("out 1"), menu.format("out 2")], [WORK, ask])
     _tick(w)
     assert _tick(w)["question"] == ask["question"]

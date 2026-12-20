@@ -1,7 +1,8 @@
 """An agent may keep a spinner, a timer or a countdown moving around a question it holds.
 The question must still reach the phone (Watcher._confirmed) and take its tap (/send), and
 both must still refuse once anything the question is made of has changed: the rows from
-the command or prompt the model quotes down to its last option, or the whole screen."""
+its dialog's edge or the prompt the model quotes down to its last option, or the whole
+screen."""
 
 import pytest
 
@@ -44,8 +45,8 @@ ROUND = """\
 ── {spin} Run this pump? · {secs}s"""
 QUESTIONS = {
     KEYED: {"answer_style": "key", "options": ["Run", "Skip"], "keys": ["y", "n"]},
-    SQUARE: {"answer_style": "menu", "options": ["Run once", "Skip"], "command": "sleep 10s"},
-    ROUND: {"answer_style": "cursor", "options": ["Run once", "Skip"], "command": "sleep 10s"},
+    SQUARE: {"answer_style": "menu", "options": ["Run once", "Skip"]},
+    ROUND: {"answer_style": "cursor", "options": ["Run once", "Skip"]},
 }
 LAYOUTS = pytest.mark.parametrize("layout", QUESTIONS, ids=["keyed", "square", "round"])
 CHANGES = [("$ drain pond", "$ drain lake"), ("│ sleep 10s", "│ sleep 20s"),
@@ -149,6 +150,6 @@ def test_a_box_drawn_under_the_question_s_box_is_not_left_out():
 def test_a_menu_whose_named_rows_are_off_screen_holds_the_whole_screen():
     ask = question(SQUARE)
     frame_fp = Watcher().frame_fp
-    for unframed in ({**ask, "command": "sleep 99s"}, {**ask, "prompt": "Drain it?"}):
+    for unframed in ({**ask, "options": ["Run once", "Flood"]}, {**ask, "prompt": "Drain it?"}):
         assert frame_fp(frame(SQUARE, 0), unframed) != frame_fp(frame(SQUARE, 1), unframed)
     assert frame_fp(frame(SQUARE, 0), ask) == frame_fp(frame(SQUARE, 1), ask)
