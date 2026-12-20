@@ -206,14 +206,18 @@ const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc"
   ["website-compare", WIDE, "light", "#view=compare", showcase],
   ["website-compare-read", WIDE, "light", "#view=compare", (page) => showcase(page, true)],
   ["website-compare-phone", PHONE, "light", "#view=compare", (page) => showcase(page, true)]];
-// The showcase run itself with a page on each of its three cards, every thumbnail there is loaded
-// (CI's demo shoots none), and `read`, its quick read. A base tree from before it has no such shot.
+// The showcase run itself with a page on each of its three cards, and `read`, its quick read. The
+// published shots (`make screenshots`, no diff side) need each card's thumbnail loaded; a diff
+// needs only those shown, as CI's demo shoots none. A base tree from before it has no such shot.
 async function showcase(page, read = false) {
   const run = () => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype";
   if (IS_BASE && !await page.waitForFunction(run, null, { timeout: 5000 }).catch(() => false)) return SKIP;
-  await loud(page.waitForFunction(() => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype"
+  await loud(page.waitForFunction((side) => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype"
     && [...document.querySelectorAll(".sbs-entry")].filter((e) => e.querySelector(".sbs-pages a")).length === 3
-    && [...document.querySelectorAll(".sbs-pages img:not([hidden])")].every((i) => i.complete && i.naturalWidth)), "the showcase run, a page on each card");
+    && [...document.querySelectorAll(".sbs-pages img:not([hidden])")].every((i) => i.complete && i.naturalWidth)
+    && (side || [...document.querySelectorAll(".sbs-entry")].every((e) => e.querySelector(".sbs-pages img:not([hidden])"))),
+  process.env.TMUXRC_SHOT_SIDE || ""),
+  "the showcase run, a page on each card, with its thumbnail when published");
   if (read && await readRun(page) === SKIP) return SKIP;
   // Its three groups, as the phone or the wide table names them, and both splits, in the
   // layout on screen (the other is hidden).
