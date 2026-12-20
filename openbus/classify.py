@@ -1045,10 +1045,11 @@ def question_rows(question: dict, text: str) -> str:
     """What a staleness check holds `question` to, verbatim, so "sleep 10s" becoming "sleep
     20s" changes it: its dialog's rows (_framed), so a spinner or countdown outside them may
     move. Without them a menu, whose digit answers whatever is up, holds the whole screen
-    less a spinner cell (still); "" for anything else and for a key question (a countdown
-    may tick in its rows): the normalized screen is then the frame."""
-    style, visible = question.get("answer_style"), _visible(text)
-    if style == "key":
+    less a spinner cell (still); "" for anything else, for a key question (a countdown may
+    tick in its rows) and for a typed one (its reply buttons are no dialog, and an approval
+    opening below would take its Enter): the normalized screen is then the frame."""
+    style, visible = question.get("answer_style", "text"), _visible(text)
+    if style in ("key", "text"):
         return ""
     return _framed(question, visible) or (still(visible) if style == "menu" else "")
 
