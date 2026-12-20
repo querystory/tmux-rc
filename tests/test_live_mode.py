@@ -560,6 +560,28 @@ def test_a_card_survives_its_connection_dropping(monkeypatch, ok, drop):
     assert refreshes == []  # no update tells the new model of an action it never took
 
 
+def test_a_reconnected_send_that_is_held_says_so(monkeypatch):
+    """The model that could explain a hold went with the old connection: the phone that
+    tapped Send is told that nothing was sent."""
+    L._parked.clear()
+    typed = []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
+    monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: None)
+
+    async def go():
+        proposal = await _drop_while_proposed(monkeypatch)
+        monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.PICKS)
+        ws = _ScriptedWS([{"action": "approve", "id": proposal, "ok": True}, {"action": "stop"}])
+        await L._forward_client(ws, _Session(), _chat())
+        return ws
+
+    ws = _run(go())
+    assert typed == []
+    assert ws.sent[-1] == {"type": "transcript", "role": "note", "text": (
+        "Not sent to work: held, as it is showing choices to pick from, and "
+        "Enter would pick the highlighted one")}
+
+
 @pytest.mark.parametrize("how", ["cancel", "race"])
 def test_a_superseded_card_stays_superseded_over_a_drop(monkeypatch, how):
     """A new message answered the card, and its "decided" died with the socket: a later

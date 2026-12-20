@@ -551,13 +551,20 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
                     del meter.reached[next(iter(meter.reached))]
     finally:
         _audit_call(meter, fc.name if known else "unknown_tool", result, started, rec)
-    if known and not meter.text and fc.name in _CONSENT and result["status"] in _NOT_DONE:
+    if known and not meter.text:
         # The phone shows what the voice did not do too: the voice may not say so (GPT-Live's
-        # stays quiet while its backend retries). A reason's first clause is the user's.
+        # stays quiet while its backend retries).
+        await _not_sent(websocket, watcher, call, result)
+    await session.send_tool_result(fc, result)
+
+
+async def _not_sent(websocket, watcher, call, result: dict) -> None:
+    """Tell the phone a consented action did not happen, in its reason's first clause,
+    which is the user's."""
+    if call.name in _CONSENT and result["status"] in _NOT_DONE:
         name = _labels(watcher).get(_pane_arg(call)) or "a window"
         await websocket.send_json({"type": "transcript", "role": "note", "text": (
             f"Not sent to {name}: {result['reason'].split(';')[0]}")})
-    await session.send_tool_result(fc, result)
 
 
 REQUESTS_KEPT = 32  # requests whose pane is remembered: far more than can still be running
@@ -794,6 +801,8 @@ async def _resume(websocket: WebSocket, proposal: str, parked: tuple, ok: bool,
             raise
         result = await _focusing(session, watcher, rec,
                                  _act(websocket, None, call, watcher, meter, rec, ok, pid))
+        if ok:  # the model that could explain a refusal went with the old connection
+            await _not_sent(websocket, watcher, call, result)
     finally:
         _audit_call(meter, call.name, result, started, rec)
 
