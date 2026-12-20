@@ -516,8 +516,8 @@ def test_update_501_keeps_live_cache_and_pauses_renewal_for_1h(env, caplog):
     assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
     assert len(fake.update_attempts) == 1 and len(fake.creates) == 1
 
-    # Just before 1h after the 501 (t=+3550s, well past expiry and 5m window): still paused.
-    clock.advance(llm._CACHE_RETRY_PERM_S - 55)
+    # Just before 1h after the 501 (literal +3550s elapsed): still paused.
+    clock.advance(3545)
     for i in range(llm._CACHE_MIN_HITS):
         assert llm.classify_text(_LONG_SYSTEM, f"cd-{i}") == {"activity": "idle"}
         clock.advance(1)
@@ -525,9 +525,9 @@ def test_update_501_keeps_live_cache_and_pauses_renewal_for_1h(env, caplog):
     assert fake.generates[-1]["config"].cached_content is None
     assert len(fake.creates) == 1
 
-    # Past 1h after the 501 (t=+3613s): cache creation resumes cleanly.
+    # Past 1h after the 501 (literal +3610s elapsed): cache creation resumes cleanly.
     fake.update_hook = None
-    clock.advance(60)
+    clock.advance(57)
     _warm_cache(clock, use_once=True)
     assert len(fake.creates) == 2
     assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
@@ -535,27 +535,37 @@ def test_update_501_keeps_live_cache_and_pauses_renewal_for_1h(env, caplog):
 
 def test_server_expire_time_drives_cache_expiry_on_create_and_update(env, monkeypatch):
     fake, clock = env
-    wall = _Clock(1_800_000_000.0)
+    # Host wall clock skewed +120s fast relative to the server's clock.
+    wall = _Clock(1_800_000_120.0)
     monkeypatch.setattr(llm.time, "time", wall)
-    stamps: dict[str, float] = {}
+    stamps: dict[str, object] = {}
 
     def create_with_expire(*, model, config):
-        # Simulate a 30s credential refresh before Vertex returns expire_time = now + 400s.
+        # Simulate a 30s credential refresh before Vertex returns server timestamps.
         clock.advance(30)
         wall.advance(30)
         stamps["created"] = clock()
         fake.creates.append((model, config))
-        exp = datetime.fromtimestamp(wall(), tz=UTC) + timedelta(seconds=400)
-        return SimpleNamespace(name="projects/test/locations/global/cachedContents/1",
-                               expire_time=exp)
+        server_now = datetime.fromtimestamp(wall() - 120.0, tz=UTC)
+        stamps["server_create"] = server_now
+        return SimpleNamespace(
+            name="projects/test/locations/global/cachedContents/1",
+            create_time=server_now,
+            expire_time=server_now + timedelta(seconds=400),
+        )
 
     def update_with_expire(*, name, config):
         clock.advance(15)
         wall.advance(15)
         stamps["updated"] = clock()
         fake.updates.append((name, config))
-        exp = datetime.fromtimestamp(wall(), tz=UTC) + timedelta(seconds=1200)
-        return SimpleNamespace(name=name, expire_time=exp)
+        server_now = datetime.fromtimestamp(wall() - 120.0, tz=UTC)
+        return SimpleNamespace(
+            name=name,
+            create_time=stamps["server_create"],
+            update_time=server_now,
+            expire_time=server_now + timedelta(seconds=1200),
+        )
 
     fake.create_hook = create_with_expire
     fake.update_hook = update_with_expire

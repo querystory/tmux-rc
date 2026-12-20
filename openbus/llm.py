@@ -530,12 +530,16 @@ def _note_cache_failure(entry: _CacheEntry, exc: Exception, op: str) -> None:
     )
 
 
-def _cache_expiry(res, t_start: float, ttl: int) -> float:
+def _cache_expiry(res, ttl: int) -> float:
+    """Derive monotonic expiry from server-clock timestamps so host wall-clock skew and
+    slow pre-request credential refreshes never miscompute cache lifetime."""
     expire = getattr(res, "expire_time", None)
-    ts = getattr(expire, "timestamp", None)
-    if callable(ts):
-        return time.monotonic() + max(0.0, ts() - time.time())
-    return t_start + ttl
+    origin = getattr(res, "update_time", None) or getattr(res, "create_time", None)
+    exp_ts = getattr(expire, "timestamp", None)
+    orig_ts = getattr(origin, "timestamp", None)
+    if callable(exp_ts) and callable(orig_ts):
+        return time.monotonic() + max(0.0, exp_ts() - orig_ts())
+    return time.monotonic() + ttl
 
 
 def _record_stamp(stamps: list[float], now: float) -> list[float]:
@@ -608,13 +612,12 @@ def _run_cache_worker(
 
         ttl_str = f"{ttl}s"
         if update_name is not None:
-            t_start = time.monotonic()
             try:
                 updated = caches.update(
                     name=update_name,
                     config=types.UpdateCachedContentConfig(ttl=ttl_str),
                 )
-                expires_at = _cache_expiry(updated, t_start, ttl)
+                expires_at = _cache_expiry(updated, ttl)
                 with _cache_lock:
                     if entry.live is not None and entry.live[0] == update_name:
                         entry.live = (update_name, expires_at)
@@ -648,7 +651,6 @@ def _run_cache_worker(
             elif paused:
                 return
 
-        t_start = time.monotonic()
         try:
             created = caches.create(model=model, config=create_config)
         except Exception as e:  # noqa: BLE001 - cache failure must never break a parse
@@ -658,7 +660,7 @@ def _run_cache_worker(
         if not name:
             _note_cache_failure(entry, RuntimeError("cache create returned no name"), "create")
             return
-        expires_at = _cache_expiry(created, t_start, ttl)
+        expires_at = _cache_expiry(created, ttl)
         discarded = False
         with _cache_lock:
             if entry.retry_after is None or time.monotonic() >= entry.retry_after:
