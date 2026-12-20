@@ -316,22 +316,20 @@ def test_a_tracked_pr_outlives_its_pane_and_the_daemon_until_it_ends(world):
     assert world.look() == {}  # forgotten: nothing here works on it
 
 
-def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world):
+def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypatch):
+    asked, refresh = [], world.board.clones.refresh
+    monkeypatch.setattr(world.board.clones, "refresh", lambda shots, stopping, heads, soon: (
+        asked.append(heads.get(REPO, set())), refresh(shots, stopping, heads, soon))[1])
     world.pane(8)
     card = world.look()[8]
     assert (card["title"], card["why"]) == (f"{REPO}#8", "not in the export yet")
-    world.states = []
+    world.states, asked[:] = [], []
     assert world.look() == {}
+    assert asked and not any(8 in heads for heads in asked)  # kept, but neither shown nor fetched
     world.prs.append(exported(8))  # the export catches up after its pane closed
     world.write()
     assert list(world.look()) == [8]
-    world.states = [{"pane_id": "%1", "prs": [{"repo": "elsewhere/shed", "number": 3}]}]
-    world.look()
-    assert "elsewhere/shed#3" in json.loads(world.board.store.read_text())
-    world.states = []
-    assert list(world.look()) == [8]  # a repository the export has nothing of yet: kept, not shown
-    assert "elsewhere/shed#3" in json.loads(world.board.store.read_text())
-    assert ("elsewhere/shed", 3) not in world.board._found  # so nothing is fetched for it
+    assert 8 in asked[-1]
 
 
 def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(world):
@@ -452,7 +450,7 @@ def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch,
     ran = []
     monkeypatch.setattr(pr_git, "git", lambda _at, *args: "c\trefs/screenshots/pr-4\nc\trefs/x/pr-4"
                         if args[0] == "ls-remote" else None)
-    monkeypatch.setattr(pr_git, "fetch", lambda _at, *refs: ran.append(refs))
+    monkeypatch.setattr(pr_git, "fetch", lambda _at, *refs: ran.append(refs) or True)
     clones = pr_git.Clones(tmp_path / "fetched.json")
     clones._at[REPO] = "/x/.git"
     list(clones.refresh({REPO: {4}}, Event()))
@@ -461,6 +459,20 @@ def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch,
     assert not any("refs/pull" in a for a in args)
     assert [a for a in args if a.startswith("+refs/screenshots")] == [  # that PR's, not everyone's
         "+refs/screenshots/pr-4:refs/screenshots/pr-4"]
+
+
+def test_a_failed_screenshot_listing_is_tried_again_in_a_minute(monkeypatch, tmp_path):
+    ran, now = [], [1000.0]
+    monkeypatch.setattr(pr_git, "git", lambda *_a: None)  # the listing times out
+    monkeypatch.setattr(pr_git, "fetch", lambda _at, *refs: ran.append(refs) or True)
+    monkeypatch.setattr(pr_git.time, "time", lambda: now[0])
+    clones = pr_git.Clones(tmp_path / "fetched.json")
+    clones._at[REPO] = "/x/.git"
+    list(clones.refresh({REPO: {4}}, Event()))
+    assert clones.stale() == {REPO: 0}  # the page says so
+    now[0] += pr_git.SOON
+    list(clones.refresh({REPO: {4}}, Event()))
+    assert len(ran) == 2
 
 
 def test_resume_opens_the_session_or_says_why_not(monkeypatch):

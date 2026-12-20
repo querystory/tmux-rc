@@ -78,19 +78,17 @@ def to_fix(text: str) -> bool:
     footer "<sub>Codex review, round 5: P0 0, P1 0, P2 1</sub>" next to it, or "3 findings (P0 0,
     P1 1, ...)." under the "Codex review, round" heading that follows it. An example anywhere
     else in the review never counts."""
-    own = [line for line in _own(text) if line]
+    own, summaries = [line for line in _own(text) if line], []
     for i in (i for i, line in enumerate(own) if line == QS_REVIEW):
-        footers = [line.removesuffix("</sub>").partition(": ")[2]
-                   for line in own[max(i - 1, 0):i + 2]
-                   if line.startswith("<sub>Codex review, round ") and line.endswith("</sub>")]
+        summaries += [(line.removesuffix("</sub>").partition(": ")[2], None)
+                      for line in own[max(i - 1, 0):i + 2]
+                      if line.startswith("<sub>Codex review, round ") and line.endswith("</sub>")]
         heading, counts = [*own[i + 1:i + 3], "", ""][:2]
-        many, _, rest = counts.partition(" findings (")
-        under = [(rest.removesuffix(")."), many)] if heading.startswith("#") and \
-            "Codex review, round " in heading and many.isdecimal() and rest.endswith(").") else []
-        # Every count beside the marker must read clean: one that differs is not unambiguous.
-        if summaries := [(f, None) for f in footers] + under:
-            return not all(_clean(*summary) for summary in summaries)
-    return True
+        many, found, rest = counts.partition(" findings (")
+        if found and heading.startswith("#") and "Codex review, round " in heading:
+            summaries.append((rest.removesuffix(")."), many))  # cut short, it reads unclean
+    # Every count beside every marker must read clean: one that differs is not unambiguous.
+    return not (summaries and all(_clean(*summary) for summary in summaries))
 
 
 def bot(login: str) -> bool:

@@ -120,7 +120,8 @@ class Clones:
                 continue
             left -= 1
             last, fine = self._went.get(at, (0, True))
-            if not worked:
+            if not worked:  # tried again in a minute, not at the next ordinary fetch
+                self._fetched[at] = time.time() - FETCH + SOON
                 self._note(at, last, worked=False)
                 if fine:
                     logger.warning("pull requests: %s can't be fetched, so its lines may be old",
