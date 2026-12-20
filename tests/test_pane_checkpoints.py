@@ -330,3 +330,28 @@ def test_a_restart_keeps_the_fast_retries_spent_after_a_program_switch(monkeypat
     first._tick()
     w, _ = daemon(monkeypatch, db, now=10_100.0)
     assert w._boot["%1"]["tries"] == 2
+
+
+def test_a_program_switch_is_summarized_once_on_the_tick_it_is_seen(monkeypatch, tmp_path):
+    """The switch clears the summary before the tick's deep read, so that read, which
+    already sees the new program, is kept rather than thrown away for another."""
+    w, calls = daemon(monkeypatch, tmp_path / "h.db")
+    monkeypatch.setattr(W, "classify", lambda pane, text, **_kwargs: {
+        "pane_id": pane.id, "activity": "waiting", "tool": "qwen",
+        "events": [{"text": "opened the provider menu"}]})
+    w._boot["%1"]["ts"] = 0  # a refresh is due anyway: new events, cadence passed
+    w.request_reparse("%1")
+    w._tick()
+    w._tick()
+    assert calls.count("bootstrap") == 2
+    assert card(w)["session_summary"] == "Hunting a flaky test"
+
+
+def test_a_read_under_way_at_a_switch_lands_in_the_old_record(monkeypatch, tmp_path):
+    w, _ = daemon(monkeypatch, tmp_path / "h.db")
+    pane = W.tmux.list_panes()[0]
+    old = w._boot["%1"]
+    w._boot_for({"pane_id": "%1", "tool": "qwen"})  # an input-driven read saw the switch
+    old.update(summary="the shell's story", seq=99)  # the stale read finishing late
+    assert w._finish({"pane_id": "%1", "tool": "qwen"}, pane)["session_summary"] is None
+    assert w._boot["%1"]["seq"] == -1

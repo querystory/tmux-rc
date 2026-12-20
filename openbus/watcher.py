@@ -77,7 +77,7 @@ DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 207
+CARD_VERSION = 208
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -1110,6 +1110,9 @@ class Watcher:
         # counter, not length — see _events_seq) so the client knows when to
         # (re)fetch /api/panes/{id}/events.
         if self.use_llm:
+            for s, p in zip(states, panes, strict=True):  # a switch is no stale read's
+                with self._pane_lock(p.id):
+                    self._boot_for(s)
             self._maybe_bootstrap(panes)
         for s, p in zip(states, panes, strict=True):
             self._finish(s, p)
@@ -1159,26 +1162,33 @@ class Watcher:
                 said = {"headline": s.get("headline"),
                         "summary": (self._boot.get(s.get("pane_id")) or {}).get("summary")}
                 s["stale"]["verdict"] = stale.verdict(s["stale"], said) if self.use_llm else None
-            b = self._boot.get(s.get("pane_id"))
+            b = self._boot_for(s)
             if not b:
                 return s
-            # Retain the fallback even while an explicit title hides it, so clearing
-            # that title on an unchanged screen reveals the semantic name immediately.
-            tool = s.get("identity_tool", s.get("tool"))
-            if tool not in (None, "unknown"):
-                if tool == "shell" or b.get("tool") not in (None, "unknown", tool):
-                    b["name"] = None  # never resurrect it if this tool returns later
-                if b.get("tool") not in (None, "unknown", tool):
-                    # Another program took the pane: the summary told the old one's story
-                    # ("an idle shell prompt" under an agent's menu). The next read, due at
-                    # once, starts after this card saw the new one, so it tells the new one's.
-                    b.update(summary=None, seq=-1, ts=0, tries=0)
-                b["tool"] = tool
             s["session_summary"] = b["summary"]
             s["bootstrap_title"] = b["name"]
             s["bootstrap_tool"] = b.get("tool")
             _stamp_identity(s, p)
             return s
+
+    def _boot_for(self, s: dict) -> dict | None:
+        """The pane's bootstrap record, stamped with card `s`'s tool. Its name is never
+        resurrected once the tool changes (an explicit title hides it meanwhile, so clearing
+        that title on an unchanged screen shows it at once). Another program taking the pane
+        replaces the record: its summary told the old one's story ("an idle shell prompt"
+        under an agent's menu), a read of it still under way lands in the detached one, and
+        the next read, due at once, starts after the card saw the new program."""
+        pid = s.get("pane_id")
+        b, tool = self._boot.get(pid), s.get("identity_tool", s.get("tool"))
+        if not b or tool in (None, "unknown"):
+            return b
+        if b.get("tool") not in (None, "unknown", tool):
+            b = self._boot[pid] = {**b, "name": None, "summary": None, "seq": -1, "ts": 0,
+                                   "tries": 0}
+        elif tool == "shell":
+            b["name"] = None
+        b["tool"] = tool
+        return b
 
     def _publish_states(self, states: list[dict], *, record_history: bool = True,
                         history_server: str | None = None, unread: set = frozenset()) -> None:
