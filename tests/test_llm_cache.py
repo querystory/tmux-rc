@@ -434,6 +434,88 @@ def test_discarded_replacement_created_during_cooldown_is_deleted(env):
     assert len(fake.deletes) == 1 and fake.deletes[0].endswith("/cachedContents/2")
 
 
+def test_concurrent_cache_403_during_create_config_skips_caches_create(env, monkeypatch):
+    fake, clock = env
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    margin = llm._CACHE_MARGIN_S
+    _warm_cache(clock, cached_reads=0)
+    clock.advance(initial_ttl - margin - 20)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"recent-{i}") == {"activity": "idle"}
+        clock.advance(2)
+
+    real_types = llm.genai_types()
+    config_started = threading.Event()
+    release_config = threading.Event()
+
+    def slow_create_config(**kwargs):
+        config_started.set()
+        assert release_config.wait(5), "config construction not released"
+        return real_types.CreateCachedContentConfig(**kwargs)
+
+    fake.update_hook = lambda **_: (_ for _ in ()).throw(_APIError("NOT_FOUND", code=404))
+    wrapped_types = SimpleNamespace(
+        GenerateContentConfig=real_types.GenerateContentConfig,
+        UpdateCachedContentConfig=real_types.UpdateCachedContentConfig,
+        CreateCachedContentConfig=slow_create_config,
+        ThinkingConfig=real_types.ThinkingConfig,
+        Part=real_types.Part,
+    )
+    monkeypatch.setattr(llm, "genai_types", lambda: wrapped_types)
+    clock.advance(20)
+    try:
+        assert llm.classify_text(_LONG_SYSTEM, "trigger-recreate") == {"activity": "idle"}
+        assert config_started.wait(5)
+
+        # Concurrent generation gets cache-403 while CreateCachedContentConfig is being built.
+        def reject_403(**kwargs):
+            if kwargs["config"].cached_content:
+                raise _APIError(
+                    "403 PERMISSION_DENIED on cachedContent",
+                    code=403, status="PERMISSION_DENIED",
+                )
+            return SimpleNamespace(text='{"activity": "idle"}', usage_metadata=None)
+
+        fake.generate_hook = reject_403
+        assert llm.classify_text(_LONG_SYSTEM, "concurrent-403") == {"activity": "idle"}
+    finally:
+        release_config.set()
+        llm._wait_prompt_caches()
+
+    # Locked check right after config construction must abort before calling caches.create.
+    assert len(fake.creates) == 1
+    assert len(fake.deletes) == 0
+
+
+def test_update_501_clears_cache_and_sets_1h_cooldown_without_recreate(env):
+    fake, clock = env
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    margin = llm._CACHE_MARGIN_S
+    _warm_cache(clock, cached_reads=0)
+    clock.advance(initial_ttl - margin - 20)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"use-{i}") == {"activity": "idle"}
+        clock.advance(2)
+
+    fake.update_hook = lambda **_: (_ for _ in ()).throw(_APIError("UNIMPLEMENTED", code=501))
+    clock.advance(20)
+    assert llm.classify_text(_LONG_SYSTEM, "p-upd-501") == {"activity": "idle"}
+    llm._wait_prompt_caches()
+    assert len(fake.update_attempts) == 1
+    assert len(fake.creates) == 1  # must NOT fall through to caches.create on 501
+    assert not llm.backing_off()
+    entry = next(iter(llm._prompt_caches.values()))
+    assert entry.live is None
+
+    # Past 5m transient window (still inside 1h permanent cooldown): stays paused.
+    clock.advance(llm._CACHE_RETRY_TEMP_S + 60)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"cd-{i}") == {"activity": "idle"}
+        clock.advance(1)
+    llm._wait_prompt_caches()
+    assert len(fake.creates) == 1
+
+
 def test_update_404_recreates_and_update_503_cools_down_without_backoff(env):
     fake, clock = env
     initial_ttl = llm._CACHE_INITIAL_TTL_S

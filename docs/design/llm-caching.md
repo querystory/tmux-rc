@@ -137,11 +137,13 @@ operational guardrails for real multi-agent fleets:
   naturally instead of paying for an extension.
 - **Fail-open error isolation**: cache creation failures cool down per key and leave reads
   running inline without arming the shared backoff. Transient renewal failures (timeouts,
-  429, 5xx) pause renewal attempts while continuing to serve the existing live cache until
-  expiry. Non-transient renewal failures (404) on an active, un-paused entry recreate the
-  replacement directly at full `TMUXRC_LLM_CACHE_TTL_S` (and if a concurrent rejection arms
-  cooldown while creation is in flight, the unused replacement is discarded and best-effort
-  deleted). Mid-flight 404/400/403 cache rejections on generation evict the entry, retry
-  once inline with `system_instruction`, and apply per-key cooldowns (1h for
+  429, 5xx other than 501) apply a 5m renewal cooldown while continuing to serve the
+  existing live cache until expiry. Permanent renewal failures (`400`/`403`/`501`) clear
+  the entry and apply a 1h cooldown without calling `caches.create`. Only `404` /
+  `NOT_FOUND` on renewal falls through to recreate the replacement directly at full
+  `TMUXRC_LLM_CACHE_TTL_S` (rechecking pause/eviction immediately before `caches.create`,
+  and best-effort deleting the unused replacement if a concurrent rejection arrives while
+  creation is in flight). Mid-flight 404/400/403 cache rejections on generation evict the
+  entry, retry once inline with `system_instruction`, and apply per-key cooldowns (1h for
   unsupported/permission 400/403; 5m if a newly created cache fails before serving a single
   request).

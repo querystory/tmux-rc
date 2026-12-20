@@ -605,29 +605,44 @@ def _run_cache_worker(
                     if entry.live is not None and entry.live[0] == update_name:
                         entry.live = (update_name, t_start + ttl)
                 return
-            except Exception as e:  # noqa: BLE001 - recreate unless service is slow/throttling
+            except Exception as e:  # noqa: BLE001 - recreate only on 404 / NOT_FOUND
                 code = _error_code(e)
-                if (isinstance(e, TimeoutError) or "Timeout" in type(e).__name__
-                        or code == 429 or (code is not None and code >= 500 and code != 501)):
+                status = (getattr(e, "status", None) or "").upper()
+                if not (code == 404 or status == "NOT_FOUND" or "NOT_FOUND" in str(e)):
+                    if code in (400, 403, 501):
+                        with _cache_lock:
+                            if entry.live is not None and entry.live[0] == update_name:
+                                entry.live = None
+                                entry.used = False
+                                entry.cached_hits.clear()
                     _note_cache_failure(entry, e, "update")
                     return
                 logger.warning("Prompt cache update failed (%s)", str(e)[:120])
-                with _cache_lock:
-                    paused = entry.retry_after is not None and time.monotonic() < entry.retry_after
-                    evicted = entry.live is None or entry.live[0] != update_name
-                    if not evicted:
-                        entry.live = None
-                        entry.used = False
-                        entry.cached_hits.clear()
-                    if paused or evicted:
-                        return
+
+        try:
+            create_config = types.CreateCachedContentConfig(
+                system_instruction=system, ttl=ttl_str,
+            )
+        except Exception as e:  # noqa: BLE001 - cache failure must never break a parse
+            _note_cache_failure(entry, e, "create")
+            return
+
+        with _cache_lock:
+            paused = entry.retry_after is not None and time.monotonic() < entry.retry_after
+            if update_name is not None:
+                evicted = entry.live is None or entry.live[0] != update_name
+                if not evicted:
+                    entry.live = None
+                    entry.used = False
+                    entry.cached_hits.clear()
+                if paused or evicted:
+                    return
+            elif paused:
+                return
 
         t_start = time.monotonic()
         try:
-            created = caches.create(
-                model=model,
-                config=types.CreateCachedContentConfig(system_instruction=system, ttl=ttl_str),
-            )
+            created = caches.create(model=model, config=create_config)
         except Exception as e:  # noqa: BLE001 - cache failure must never break a parse
             _note_cache_failure(entry, e, "create")
             return
