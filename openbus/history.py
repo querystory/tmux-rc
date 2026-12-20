@@ -379,14 +379,14 @@ class History:
         ran_hash = False
         for step in MIGRATIONS[version:]:
             if step is _hash_inventory_payloads:
+                if not allow_hash:
+                    break
                 has_rows = (
                     db.execute("SELECT 1 FROM inventory_payloads LIMIT 1").fetchone() is not None
                 )
-                if has_rows and (
-                    not allow_hash or not _has_space(
-                        [(self.path.resolve().parent, self.path.stat().st_size)],
-                        "history payload hash migration",
-                    )
+                if has_rows and not _has_space(
+                    [(self.path.resolve().parent, self.path.stat().st_size)],
+                    "history payload hash migration",
                 ):
                     break
                 step(db)
@@ -459,10 +459,14 @@ class History:
         if self._failed and now - self._failed < HEARTBEAT: return
         try:
             with self.connect() as db:
-                if not self._has_payload_hash and db.execute(
-                    "SELECT 1 FROM pragma_table_info('inventory_payloads') WHERE name='sha256'",
-                ).fetchone():
-                    self._has_payload_hash = True
+                if not self._has_payload_hash:
+                    # Take the write lock before inspecting the schema so another process
+                    # cannot upgrade inventory_payloads between the check and insert.
+                    db.execute("BEGIN IMMEDIATE")
+                    if db.execute(
+                        "SELECT 1 FROM pragma_table_info('inventory_payloads') WHERE name='sha256'",
+                    ).fetchone():
+                        self._has_payload_hash = True
                 if self._has_payload_hash:
                     digest = _payload_hash(payload)
                     db.execute(

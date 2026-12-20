@@ -535,6 +535,7 @@ def _seed_pre_hash_db(path, payloads: list[str]) -> None:
     pre_version = MIGRATIONS.index(_hash_inventory_payloads)
     assert pre_version == 13
     with sqlite3.connect(path) as db:
+        db.execute("PRAGMA auto_vacuum=NONE")
         db.execute("PRAGMA page_size=4096")
         db.execute("PRAGMA journal_mode=WAL")
         for step in MIGRATIONS[:pre_version]:
@@ -745,34 +746,64 @@ def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path):
 
 def test_payload_hash_migration_recovers_from_disk_full_mid_copy(tmp_path, monkeypatch):
     import sqlite3
+    from contextlib import contextmanager
 
     from openbus import history as history_mod
 
     path = tmp_path / "h.db"
-    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
-                                                   "tool": "claude", "state": 1,
-                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
-                                                   "background": [0] * 7}]},
-                         separators=(",", ":"), sort_keys=True)
-    _seed_pre_hash_db(path, [payload])
+    payloads = [
+        json.dumps({"version": 2, "panes": [
+            {"uid": f"srv:%{i}:10", "session": f"demo-{k}", "tool": "claude", "state": 1,
+             "foreground": [0, 1, 0, 0, 0, 0, 0], "background": [0] * 7}
+            for i in range(40)
+        ]}, separators=(",", ":"), sort_keys=True)
+        for k in range(6)
+    ]
+    _seed_pre_hash_db(path, payloads)
+    with sqlite3.connect(path) as db:
+        pages = db.execute("PRAGMA page_count").fetchone()[0]
 
-    def boom(_payload):
-        raise sqlite3.OperationalError("database or disk is full")
+    monkeypatch.setattr(history_mod, "_has_space", lambda *_a, **_kw: True)
+    real_connect = History.connect
+    capped = False
 
-    monkeypatch.setattr(history_mod, "_payload_hash", boom)
+    @contextmanager
+    def capped_connect(self):
+        nonlocal capped
+        with real_connect(self) as db:
+            if not capped:
+                capped = True
+                # Leave room for metadata/user_version on retry, not for copying payloads.
+                db.execute(f"PRAGMA max_page_count={pages + 2}")
+            yield db
+
+    monkeypatch.setattr(History, "connect", capped_connect)
+    seen_full = []
+    real_is_disk_full = history_mod._is_disk_full
+
+    def spy_disk_full(exc):
+        hit = real_is_disk_full(exc)
+        seen_full.append((hit, getattr(exc, "sqlite_errorcode", None)))
+        return hit
+
+    monkeypatch.setattr(history_mod, "_is_disk_full", spy_disk_full)
+
     h = History(path)
+    assert seen_full == [(True, sqlite3.SQLITE_FULL)]
     with h.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 13
         temp_tables = db.execute(
             "SELECT name FROM sqlite_master WHERE name='inventory_payloads_new'",
         ).fetchall()
     assert temp_tables == []
-    h.record([pane(activity="idle")], "s", 700)
-    assert h.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
+    h.record([pane(activity="idle")], "s", 1200)
+    assert h.query("all", now=1200)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
 
 
 def test_deferred_history_adopts_concurrent_hash_upgrade(tmp_path, monkeypatch):
     import shutil
+    import sqlite3
+    from contextlib import contextmanager
     from types import SimpleNamespace
 
     path = tmp_path / "h.db"
@@ -790,10 +821,26 @@ def test_deferred_history_adopts_concurrent_hash_upgrade(tmp_path, monkeypatch):
 
     # Another process upgrades the DB once disk space returns.
     monkeypatch.setattr(shutil, "disk_usage", real_disk_usage)
-    History(path)
+    with sqlite3.connect(path) as upgrader:
+        _hash_inventory_payloads(upgrader)
+        upgrader.execute(f"PRAGMA user_version={len(MIGRATIONS)}")
 
-    # The already-open deferred instance detects sha256 and records cleanly.
+    # Verify deferred.record() takes BEGIN IMMEDIATE before checking pragma_table_info,
+    # then adopts sha256 and records cleanly.
+    real_connect = History.connect
+    traced = []
+
+    @contextmanager
+    def tracing_connect(self):
+        with real_connect(self) as db:
+            db.set_trace_callback(traced.append)
+            yield db
+
+    monkeypatch.setattr(History, "connect", tracing_connect)
     deferred.record([pane(activity="idle")], "s", 700)
+    begin_i = next(i for i, sql in enumerate(traced) if "BEGIN IMMEDIATE" in sql)
+    check_i = next(i for i, sql in enumerate(traced) if "pragma_table_info" in sql)
+    assert begin_i < check_i
     assert deferred._has_payload_hash
     assert deferred.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
 
@@ -802,6 +849,7 @@ def test_query_ignores_dangling_payload_interval(tmp_path):
     h = History(tmp_path / "h.db")
     h.record([pane(activity="running")], "s", 600)
     with h.connect() as db:
+        db.execute("PRAGMA foreign_keys=OFF")
         db.execute("INSERT INTO snapshot_intervals VALUES (660, 660, 999999)")
     samples = h.query("all", now=660)["samples"]
     assert samples[-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
