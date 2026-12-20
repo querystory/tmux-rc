@@ -349,9 +349,13 @@ def test_a_program_switch_is_summarized_once_on_the_tick_it_is_seen(monkeypatch,
 
 def test_a_read_under_way_at_a_switch_lands_in_the_old_record(monkeypatch, tmp_path):
     w, _ = daemon(monkeypatch, tmp_path / "h.db")
-    pane = W.tmux.list_panes()[0]
-    old = w._boot["%1"]
-    w._boot_for({"pane_id": "%1", "tool": "qwen"})  # an input-driven read saw the switch
-    old.update(summary="the shell's story", seq=99)  # the stale read finishing late
-    assert w._finish({"pane_id": "%1", "tool": "qwen"}, pane)["session_summary"] is None
-    assert w._boot["%1"]["seq"] == -1
+    w._boot["%1"]["ts"] = 0  # a refresh is due
+    w._events_seq["%1"] += 1
+
+    def late_read(*_args, **_kwargs):  # an input-driven read sees the switch meanwhile
+        w._boot_for({"pane_id": "%1", "tool": "qwen"})
+        return {"summary": "the old program's story", "name": None, "events": []}
+
+    monkeypatch.setattr(W, "bootstrap", late_read)
+    w._maybe_bootstrap(W.tmux.list_panes())
+    assert (w._boot["%1"]["summary"], w._boot["%1"]["seq"]) == (None, -1)
