@@ -1688,32 +1688,6 @@ def classify(  # noqa: PLR0913
     prompt = ""
     if llm_fn:
         prompt = parser_prompt() + agents.hint(process_tool, report=True)
-        # Keep other agents' prompts stable: adding a new tool must not change their reads.
-        if _host_tool(pane) == "antigravity":
-            prompt += ("\nThis pane runs Antigravity CLI (agy). Include antigravity among the "
-                       "allowed tool values and report tool=antigravity. The selected model "
-                       "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
-                       "A numbered widget's own rows go in \"options\" alone, each row's "
-                       "words after its digit, wrapped lines and all. "
-                       'A picker it commits with enter ("enter Select") ignores digits, so '
-                       "a list whose rows carry digits under a > highlight there is still "
-                       'answer_style "cursor", selected on the > row. Its permission box '
-                       "(\"Run this command?\") commits on a row's digit wherever the "
-                       'highlight sits: it is "menu".\n')
-        if process_tool == "freehand":
-            prompt += (
-                "\nThis pane runs Freehand (Microsoft Research's coding agent CLI). Include "
-                "freehand among the allowed tool values and report tool=freehand. The selected "
-                "model (GPT, Claude, Opus, Sonnet, Gemini, etc.) is its backend, not the host "
-                "agent. Its welcome banner shows a braille script 'f' beside 'Freehand v…' and "
-                "'Give the model a freehand!'. Its composer is a '› ' row between two '─' rules "
-                "above a footer ('model · effort · ? for shortcuts' and context bar/cost). "
-                "While working, an activity line above the composer shows '● <status>…  <time> "
-                "· esc to interrupt', optional '$ <cmd>' output, and queued outgoing user "
-                "messages prefixed with '↳ … · at the next step' (never agent questions). "
-                "Modal pickers (/resume, /model, /effort, confirmations) mark the highlighted "
-                'row with "❯ " and are arrow-driven (answer_style "cursor").\n'
-            )
         if re.search(
             r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
         ):
