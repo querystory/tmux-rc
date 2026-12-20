@@ -352,7 +352,8 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     words of a longer label: the model's reading, taken only where highlighted_row found no
     option at all (never two it could not tell apart), that option alone opens the row, and
     the picker's rows open with every option in the model's order, the highlighted row
-    being the selected one's. Lines between them (descriptions) open with none in turn."""
+    being the selected one's, and no other row is that option: lines between the rows
+    (descriptions) open with none in turn."""
     live = _live_prompt(visible, prompt)
     row = live and _drawn_row(visible, live)
     if (row is None or type(selected) is not int or not 0 <= selected < len(options)
@@ -364,21 +365,25 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     if [option for option in options if any(f.startswith(f"{option} ") for f in forms)] != [
             options[selected]]:
         return None
+    lines = visible[live[0].end():live[1]].split("\n")
+    at = visible.count("\n", live[0].end(), row.start())
+    if any(_opens(line, options[selected], exact=True) for i, line in enumerate(lines) if i != at):
+        return None
     found = []
-    for number, line in enumerate(visible[live[0].end():live[1]].split("\n")):
+    for number, line in enumerate(lines):
         if len(found) < len(options) and _opens(line, options[len(found)]):
             found.append(number)
-    at = visible.count("\n", live[0].end(), row.start())
     return options[selected] if len(found) == len(options) and found[selected] == at else None
 
 
-def _opens(line: str, option: str) -> bool:
-    """Whether a row as drawn is `option`, or opens with it, past its marks, frame and any
-    row number, read either way a stepper row is."""
+def _opens(line: str, option: str, *, exact: bool = False) -> bool:
+    """Whether a row as drawn is `option` (exact), or opens with it, past its marks, frame
+    and any row number and the gap after it, read either way a stepper row is."""
     text = line[_label_at(line, len(line)):].rstrip(" \t│┃╎")
     end = next((i for i, c in enumerate(text) if not c.isdecimal()), len(text))
-    texts = (text, text[end + 2:]) if end and text[end:end + 2] in (". ", ") ") else (text,)
-    return any(form == option or form.startswith(f"{option} ")
+    numbered = end and text[end:end + 1] in (".", ")") and text[end + 1:end + 2] in (" ", "\t")
+    texts = (text, text[end + 1:].lstrip(" \t")) if numbered else (text,)
+    return any(form == option or (not exact and form.startswith(f"{option} "))
                for t in texts for form in (t, _STEPPER_RE.sub(r"\1", t)))
 
 

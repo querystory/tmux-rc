@@ -154,3 +154,12 @@ def test_a_program_switch_reads_the_summary_again_at_once(monkeypatch):
     w._maybe_bootstrap([qwen])  # within the cadence, and no new events: due all the same
     assert calls["n"] == 1
     assert w._finish(dict(card), qwen)["session_summary"] == "new story"
+
+
+def test_a_failed_read_after_a_switch_retries_soon(monkeypatch):
+    w, calls = _watcher(monkeypatch, [None, {"summary": "new story", "name": None, "events": []}])
+    w._boot["%1"] = {"summary": None, "name": None, "tool": "qwen", "ts": 0, "seq": -1}
+    w._maybe_bootstrap([_Pane()])  # fails
+    w._boot["%1"]["ts"] -= W.BOOTSTRAP_RETRY_SECONDS + 1
+    w._maybe_bootstrap([_Pane()])
+    assert calls["n"] == 2 and w._boot["%1"]["summary"] == "new story"

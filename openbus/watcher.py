@@ -1332,7 +1332,9 @@ class Watcher:
         for p in panes:
             boot = self._boot.get(p.id)
             if boot is not None:
-                refresh = (SUMMARY_REFRESH_SECONDS if self.has_viewer(p.id)
+                # None: a program switch dropped it, so a failed read retries soon.
+                refresh = (BOOTSTRAP_RETRY_SECONDS if boot.get("summary") is None
+                           else SUMMARY_REFRESH_SECONDS if self.has_viewer(p.id)
                            else SUMMARY_UNVIEWED_SECONDS)
                 if (
                     now - boot["ts"] < refresh
