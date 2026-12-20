@@ -75,7 +75,7 @@ def test_the_two_account_state_is_fictional_and_splits_the_sessions(tmp_path):
     profiles = demo.accounts(two=True)
     assert not PRIVATE.findall(json.dumps([report, profiles]))
     dirs = sorted(p["dir"] for p in profiles["profiles"])
-    assert sorted(d for a in report if a["provider"] != "antigravity" for d in a["dirs"]) == dirs
+    assert sorted({d for a in report for d in a["dirs"]}) == dirs
     personal, work = (next(p for p in profiles["profiles"] if p["dir"] == d)
                       for d in ("~/.claude-personal", "~/.claude"))
     assert personal["panes"] and work["panes"] and not set(personal["panes"]) & set(work["panes"])

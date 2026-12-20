@@ -1,6 +1,6 @@
 import pytest
 
-from openbus import push, tmux, transcript, watcher
+from openbus import google_quota, push, tmux, transcript, watcher
 
 
 @pytest.fixture(autouse=True)
@@ -24,6 +24,16 @@ def _vertex_project(monkeypatch):
 def _no_agent_transcripts(monkeypatch, tmp_path):
     """The watcher reads agent transcripts from these homes; never the dev's real ones."""
     monkeypatch.setattr(transcript, "_home", lambda pane, tool: tmp_path / tool)
+
+
+@pytest.fixture(autouse=True)
+def _no_agent_logins(monkeypatch, tmp_path):
+    """Logins are read in-process (google_quota): never the dev's keyring or token files."""
+    def no_bus(*_, **__):
+        raise OSError("no keyring in tests")
+    monkeypatch.setattr(google_quota, "open_dbus_connection", no_bus)
+    monkeypatch.setattr(google_quota, "_token", lambda path: path.read_bytes()
+                        if path.is_relative_to(tmp_path) and path.exists() else None)
 
 
 @pytest.fixture(autouse=True)

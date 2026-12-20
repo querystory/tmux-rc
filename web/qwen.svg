@@ -1,0 +1,5 @@
+<!-- A plain letter Q drawn for tmux-rc, not Qwen's mark: its Apache licence grants no trademark use. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="64" height="64" role="img" aria-label="Qwen Code">
+<rect width="24" height="24" rx="5.4" fill="#4c5a8f"/>
+<path d="M12 6.4a5.4 5.4 0 1 0 0 10.8a5.4 5.4 0 1 0 0-10.8M13.6 13.6l4 4" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/>
+</svg>
