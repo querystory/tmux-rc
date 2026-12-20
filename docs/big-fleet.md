@@ -33,9 +33,10 @@ one meter per agent vendor: Claude, Codex, Antigravity (as two pools, "Gemini" a
 in view while you work.
 
 - **One chart per kind of limit**: 5-hour, Weekly, and Daily for Gemini CLI. Every plan is
-  a line on it, because the comparison you make is across plans on the same limit. A quota
-  for one model (Claude's weekly Fable limit, Antigravity's two pools) is another line in
-  its account's colour, dotted or dashed, and its row names it: "Work · Fable".
+  a line on it, because the comparison you make is across plans on the same limit. A
+  separate quota within a plan (Claude's weekly Fable limit, Antigravity's Gemini and
+  Claude & GPT pools) is another line in its account's colour, each quota with its own
+  pattern (solid, dotted, dashed), and its row names it: "Work · Fable".
 - **Tap a row** to pick its quota out of a busy chart; tap again to let go.
 - **Each plan's row** gives the percent used, the time to its reset, and, when the
   current pace would fill the window before then, a forecast in red: "full Fri 3:36a".
