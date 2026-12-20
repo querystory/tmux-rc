@@ -857,14 +857,17 @@ def test_only_a_menu_question_carries_an_answer_token(monkeypatch, _screen):
 
 def test_a_prompt_ending_a_paragraph_frames_its_dialog():
     """The model quotes the question out of the paragraph it ends: the dialog's rows hold,
-    so a timer ticking above its edge leaves the frame alone."""
-    def screen(timer):
-        return (f"✻ Baking… ({timer})\n{'─' * 40}\n Pruning is done. What should I do?\n\n"
+    so a timer ticking above its edge leaves the frame alone. With no edge, where the
+    paragraph starts is unknown, so the context before the question still counts."""
+    def screen(timer, done="Pruning", edge="─" * 40):
+        return (f"✻ Baking… ({timer})\n{edge}\n {done} is done. What should I do?\n\n"
                 " ❯ 1. Water the beds\n   2. Rest\n")
 
     question = {"prompt": "What should I do?", "answer_style": "menu",
                 "options": ["Water the beds", "Rest"]}
     assert question_rows(question, screen("1m 12s")) == question_rows(question, screen("1m 13s"))
+    assert question_rows(question, screen("1m", edge="")) != question_rows(
+        question, screen("1m", "Weeding", edge=""))
 
 
 def test_send_compares_a_menu_without_widget_rows_losslessly_too(monkeypatch, _screen):
