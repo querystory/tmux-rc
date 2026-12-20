@@ -516,12 +516,16 @@ def _error_code(exc: BaseException) -> int | None:
 def _note_cache_failure(entry: _CacheEntry, exc: Exception, op: str) -> None:
     code = _error_code(exc)
     cooldown = _CACHE_RETRY_PERM_S if code in (400, 403, 404, 501) else _CACHE_RETRY_TEMP_S
-    until = time.monotonic() + cooldown
+    now = time.monotonic()
     with _cache_lock:
-        entry.retry_after = max(entry.retry_after or 0.0, until)
+        entry.retry_after = max(entry.retry_after or 0.0, now + cooldown)
+        keep_live = op == "update" and entry.live is not None and now < entry.live[1]
+    effect = (
+        "pausing renewal (keeping live cache until expiry)"
+        if keep_live else "falling back uncached"
+    )
     logger.warning(
-        "Prompt cache %s failed (%s); falling back uncached for %ds",
-        op, str(exc)[:120], cooldown,
+        "Prompt cache %s failed (%s); %s for %ds", op, str(exc)[:120], effect, cooldown,
     )
 
 
@@ -609,12 +613,6 @@ def _run_cache_worker(
                 code = _error_code(e)
                 status = (getattr(e, "status", None) or "").upper()
                 if not (code == 404 or status == "NOT_FOUND" or "NOT_FOUND" in str(e)):
-                    if code in (400, 403, 501):
-                        with _cache_lock:
-                            if entry.live is not None and entry.live[0] == update_name:
-                                entry.live = None
-                                entry.used = False
-                                entry.cached_hits.clear()
                     _note_cache_failure(entry, e, "update")
                     return
                 logger.warning("Prompt cache update failed (%s)", str(e)[:120])

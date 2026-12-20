@@ -487,7 +487,7 @@ def test_concurrent_cache_403_during_create_config_skips_caches_create(env, monk
     assert len(fake.deletes) == 0
 
 
-def test_update_501_clears_cache_and_sets_1h_cooldown_without_recreate(env):
+def test_update_501_keeps_live_cache_and_pauses_renewal_for_1h(env, caplog):
     fake, clock = env
     initial_ttl = llm._CACHE_INITIAL_TTL_S
     margin = llm._CACHE_MARGIN_S
@@ -499,20 +499,29 @@ def test_update_501_clears_cache_and_sets_1h_cooldown_without_recreate(env):
 
     fake.update_hook = lambda **_: (_ for _ in ()).throw(_APIError("UNIMPLEMENTED", code=501))
     clock.advance(20)
-    assert llm.classify_text(_LONG_SYSTEM, "p-upd-501") == {"activity": "idle"}
-    llm._wait_prompt_caches()
+    with caplog.at_level(logging.WARNING, logger="openbus.llm"):
+        assert llm.classify_text(_LONG_SYSTEM, "p-upd-501") == {"activity": "idle"}
+        llm._wait_prompt_caches()
     assert len(fake.update_attempts) == 1
     assert len(fake.creates) == 1  # must NOT fall through to caches.create on 501
     assert not llm.backing_off()
-    entry = next(iter(llm._prompt_caches.values()))
-    assert entry.live is None
+    assert "pausing renewal (keeping live cache until expiry)" in caplog.text
+    assert "falling back uncached" not in caplog.text
 
-    # Past 5m transient window (still inside 1h permanent cooldown): stays paused.
-    clock.advance(llm._CACHE_RETRY_TEMP_S + 60)
+    # Before expiry, existing live cache still serves reads without retrying renewal.
+    clock.advance(5)
+    assert llm.classify_text(_LONG_SYSTEM, "p-still-live-501") == {"activity": "idle"}
+    llm._wait_prompt_caches()
+    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
+    assert len(fake.update_attempts) == 1 and len(fake.creates) == 1
+
+    # After expiry and past 5m transient window (still inside 1h permanent cooldown): stays paused.
+    clock.advance(llm._CACHE_RETRY_TEMP_S + margin + 60)
     for i in range(llm._CACHE_MIN_HITS):
         assert llm.classify_text(_LONG_SYSTEM, f"cd-{i}") == {"activity": "idle"}
         clock.advance(1)
     llm._wait_prompt_caches()
+    assert fake.generates[-1]["config"].cached_content is None
     assert len(fake.creates) == 1
 
 
