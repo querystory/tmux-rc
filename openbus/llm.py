@@ -530,16 +530,20 @@ def _note_cache_failure(entry: _CacheEntry, exc: Exception, op: str) -> None:
     )
 
 
-def _cache_expiry(res, ttl: int) -> float:
-    """Derive monotonic expiry from server-clock timestamps so host wall-clock skew and
-    slow pre-request credential refreshes never miscompute cache lifetime."""
+def _cache_expiry(res, t_send: float, ttl: int) -> float:
+    """Derive monotonic expiry from server-clock timestamps while bounding reply-leg delay.
+
+    `remaining` uses only the server's clock (immune to host wall-clock skew). Subtracting
+    `min(elapsed, _TIMEOUT_MS / 1000, remaining / 2)` stays conservative under slow HTTP
+    replies without letting a long pre-request ADC refresh mark a fresh cache expired."""
+    t_recv = time.monotonic()
     expire = getattr(res, "expire_time", None)
     origin = getattr(res, "update_time", None) or getattr(res, "create_time", None)
     exp_ts = getattr(expire, "timestamp", None)
     orig_ts = getattr(origin, "timestamp", None)
-    if callable(exp_ts) and callable(orig_ts):
-        return time.monotonic() + max(0.0, exp_ts() - orig_ts())
-    return time.monotonic() + ttl
+    remaining = max(0.0, exp_ts() - orig_ts()) if callable(exp_ts) and callable(orig_ts) else ttl
+    reply_delay = min(max(0.0, t_recv - t_send), _TIMEOUT_MS / 1000, remaining / 2)
+    return t_recv + max(0.0, remaining - reply_delay)
 
 
 def _record_stamp(stamps: list[float], now: float) -> list[float]:
@@ -612,12 +616,13 @@ def _run_cache_worker(
 
         ttl_str = f"{ttl}s"
         if update_name is not None:
+            t_send = time.monotonic()
             try:
                 updated = caches.update(
                     name=update_name,
                     config=types.UpdateCachedContentConfig(ttl=ttl_str),
                 )
-                expires_at = _cache_expiry(updated, ttl)
+                expires_at = _cache_expiry(updated, t_send, ttl)
                 with _cache_lock:
                     if entry.live is not None and entry.live[0] == update_name:
                         entry.live = (update_name, expires_at)
@@ -651,6 +656,7 @@ def _run_cache_worker(
             elif paused:
                 return
 
+        t_send = time.monotonic()
         try:
             created = caches.create(model=model, config=create_config)
         except Exception as e:  # noqa: BLE001 - cache failure must never break a parse
@@ -660,7 +666,7 @@ def _run_cache_worker(
         if not name:
             _note_cache_failure(entry, RuntimeError("cache create returned no name"), "create")
             return
-        expires_at = _cache_expiry(created, ttl)
+        expires_at = _cache_expiry(created, t_send, ttl)
         discarded = False
         with _cache_lock:
             if entry.retry_after is None or time.monotonic() >= entry.retry_after:
