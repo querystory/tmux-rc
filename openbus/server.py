@@ -89,6 +89,7 @@ from . import (  # noqa: E402
     accounts,
     agent_history,
     agent_move,
+    agents,
     antigravity,
     export,
     expunge,
@@ -96,6 +97,7 @@ from . import (  # noqa: E402
     google_quota,
     mentions,
     plan_usage,
+    push,
     quick_read,
     report,
     restore,
@@ -534,7 +536,14 @@ def _launchers() -> list[dict]:
     # has visibly reverted sends you to the config and the log line waiting there. The Live
     # model table needs the same rule for a stronger reason (a mis-parsed entry must never
     # be offered at a made-up price), and one rule for both is one thing to know.
-    return json_list("TMUXRC_LAUNCHERS", [_launcher(e) for e in _DEFAULT_LAUNCHERS], _launcher)
+    # Every known agent the configured list leaves out follows it, as its default entry
+    # (`auto`): one installed later gets its + with no config. /api/launchers hides the ones
+    # that can't run.
+    stock = [_launcher(e) | {"auto": True} for e in _DEFAULT_LAUNCHERS]
+    mine = json_list("TMUXRC_LAUNCHERS", stock, _launcher)
+    icons, labels = {m["icon"] for m in mine}, {m["label"] for m in mine}  # a label is a key
+    return mine + [e for e in stock if e["icon"] in AGENTS.keys() - icons
+                   and e["label"] not in labels]
 
 
 class ClientErrorBody(BaseModel):
@@ -1306,12 +1315,41 @@ def _pane_input(pane_id: str, *, invalidate: bool = True, watcher=None, reply: b
                       invalidate=invalidate, reply=reply)
 
 
-def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: bool = False):
+def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: bool = False,
+                   typed: bool = False, stop: threading.Event | None = None):
     """deliver(*args) inside _pane_input, synchronously: run it in a worker thread whole.
     Cancelling an await does not stop the thread behind it, so a context held around
-    `await asyncio.to_thread(...)` would reparse while the delivery is still typing."""
-    with _pane_input(pane_id, watcher=watcher, reply=reply):
-        return deliver(*args)
+    `await asyncio.to_thread(...)` would reparse while the delivery is still typing.
+    `typed`, a message and its Enter: push.Held, and nothing sent, if the pane shows choices
+    (push.typed_held), checked under the send lock its keys then go in under, so no other
+    sender of ours lands in between; ahead of pane_input, as a hold sends nothing. A set
+    `stop` (_attempt) sends nothing either."""
+    def stopped() -> None:  # its caller gave up while it waited
+        if stop is not None and stop.is_set():
+            raise asyncio.CancelledError
+
+    watcher = watcher or getattr(app.state, "watcher", None)
+    with tmux._pane_lock(pane_id):  # noqa: SLF001 - reentrant; the delivery retakes it
+        stopped()
+        if typed and (why := push.typed_held(watcher, pane_id)):
+            raise push.Held(why)
+        stopped()
+        with _pane_input(pane_id, watcher=watcher, reply=reply):
+            return deliver(*args)
+
+
+async def _attempt(attempt: Callable, *args, **kwargs):
+    """attempt(*args, **kwargs) (_input_attempt, _draft_attempt) in a worker thread, stopped
+    if the await is cancelled (Live Chat ending) before its keys start; once they have, they
+    finish. Shielded, so a worker still queued behind a busy executor runs anyway, sees `stop`
+    and drops what it staged; its late outcome is consumed."""
+    stop = threading.Event()
+    work = asyncio.ensure_future(asyncio.to_thread(partial(attempt, *args, stop=stop, **kwargs)))
+    work.add_done_callback(lambda t: t.cancelled() or t.exception())
+    try:
+        return await asyncio.shield(work)
+    finally:
+        stop.set()
 
 
 @app.post("/api/panes/{pane_id}/send")
@@ -1530,23 +1568,117 @@ def _mouse(action: str, pane_id: str, detail: str, request: Request,
 
 @app.get("/api/launchers")
 def launchers():
-    """The dock '+' menu's entries — labels/icons only. Commands never leave the daemon:
-    the phone posts a label back and the lookup happens server-side (see new_window)."""
+    """The dock '+' menu's entries — labels/icons only. Launcher commands never leave the
+    daemon: the phone posts a label back and the lookup happens server-side (see new_window).
+    `more` carries each missing agent's install command, for display only: its Install posts
+    the agent's name back (install_agent)."""
     # `unavailable` (absent when the command resolves) lets the dialog say WHY a
     # configured launcher can't run instead of offering a button that opens a window
     # which dies in milliseconds. Never hide the entry: the user configured it, so the
-    # reason has to be visible.
+    # reason has to be visible. The exception is a default entry nobody configured that
+    # can't run: hidden beside a configured list, and in the stock one when the agent has an
+    # installer, which Try another agent offers when the programs it needs are found.
+    # Single-pane mode installs nothing.
     out = []
     path = tmux.server_path()  # once: the same answer for every entry
+    ipath = _install_path(path)
+    missing = [name for name in AGENTS if agents.install(name) and _missing(name, ipath)]
+    more = [] if os.environ.get("TMUXRC_TARGET") else _more_agents(missing, ipath)
+    stock = not os.environ.get("TMUXRC_LAUNCHERS")
+    # With no server, a window runs on the login PATH alone, as create_session checks.
+    booted = path is not None or ipath is None
     for e in _launchers():
+        why = _unavailable(e["command"], path if booted else ipath, daemon_path=booted)
+        if why and e.get("auto") and (not stock or e["icon"] in missing):
+            continue
         item = {"label": e["label"], "icon": e["icon"], "provider": e.get("provider", "")}
-        why = _unavailable(e["command"], path)
         if why:
             item["unavailable"] = why
         if why := side_by_side.solo(e):
             item["solo"] = why  # why it cannot join a side-by-side run
         out.append(item)
-    return {"launchers": out}
+    return {"launchers": out, "more": more}
+
+
+def _missing(name: str, path: str | None) -> bool:
+    """Whether none of the agent's commands is on `path`, the PATH its pane would get; not
+    when that can't be told."""
+    return all(_unavailable(c, path, daemon_path=False) for c in AGENTS[name]["commands"])
+
+
+def _more_agents(names: list[str], path: str | None) -> list[dict]:
+    """New session's Try another agent: each of the missing agents `names` that can be
+    installed now (its installer's programs are found and no install of it still runs), with
+    the command that installs it."""
+    panes = _panes() if names else []
+    return [{"name": name, "label": a["label"], "desc": a["desc"], "icon": a["icon"],
+             "source": source, "command": line, "login": bool(a.get("login"))}
+            for name in names
+            for a, (source, tools, line) in [(AGENTS[name], agents.install(name))]
+            if not (_busy(name, panes) or _needs(tools, path))]
+
+
+def _panes() -> list:
+    """Every pane, or none when there is no tmux server to ask."""
+    try:
+        return tmux.list_panes()
+    except (subprocess.CalledProcessError, OSError):
+        return []
+
+
+def _busy(name: str, panes: list) -> str | None:
+    """Why agent `name` can't be installed again yet: its installer still runs, as the pane's
+    process is still the `sh -c` that runs the command rather than the shell it ends in."""
+    line = agents.install(name)[2]
+    session = next((p.session for p in panes if p.session.startswith(f"install-{name}")
+                    and line in tmux.proc_read(p.pid, "cmdline")), None)
+    return session and f"Still installing, in session {session}."
+
+
+def _install_path(path: str | None) -> str | None:
+    """The PATH an install pane gets: the tmux server's, or with no server running, the login
+    shell's that new_session starts one with; None when tmux can't say either way."""
+    try:
+        return path if path is not None or tmux.server_running() else tmux.server_env().get("PATH")
+    except (subprocess.CalledProcessError, OSError):  # a wedged server, no tmux: don't know
+        return None
+
+
+def _needs(tools: tuple[str, ...], path: str | None) -> str | None:
+    """Why an install can't run: a program it needs is not where the pane will look."""
+    missing = [t for t in tools if _unavailable(t, path, daemon_path=False)]
+    return f"Needs {' and '.join(missing)}, which tmux can't find on its PATH." if missing else None
+
+
+@app.post("/api/agents/{name}/install")
+def install_agent(name: str, request: Request):
+    """Install a known agent in a tmux session of its own, so the user watches it, sees any
+    error and signs in there. The request names a registry key and nothing else: the command
+    is the registry's (agents.install). Once it succeeds the agent starts there, so the user
+    lands in it, and a shell stays open after either ends. A second try gets a session of
+    its own, beside the first."""
+    refuse = partial(_refuse, request, "install_agent", f"agent={name[:40]!r}")
+    _single_pane(refuse, "an install")
+    if not (how := agents.install(name)):
+        refuse(404, "unknown agent")
+    path, panes = _install_path(tmux.server_path()), _panes()
+    if path is not None and not _missing(name, path):
+        refuse(409, f"{AGENTS[name]['label']} is already installed.")
+    if why := _busy(name, panes):
+        refuse(409, why)
+    if why := _needs(how[1], path):
+        refuse(400, why)
+    taken = {p.session for p in panes}
+    session = next(s for n in itertools.count(1)
+                   if (s := f"install-{name}" + (f"-{n}" if n > 1 else "")) not in taken)
+    # An npm install (--prefix ~/.local) puts the agent in ~/.local/bin, which a login
+    # profile adds to PATH only where it existed at login.
+    run = f'PATH="$HOME/.local/bin:$PATH" {AGENTS[name]["commands"][0]}'
+    pane_id = tmux.new_session(session, str(Path.home()),
+                               ["/bin/sh", "-c", f'{how[2]} && {run}; exec "${{SHELL:-sh}}"'],
+                               AGENTS[name]["label"])
+    _audit(request, "install_agent", pane_id, f"agent={name!r}")
+    return _opened(pane_id)
 
 
 @app.post("/api/windows")
@@ -2713,22 +2845,23 @@ async def send_image(pane_id: str, file: UploadFile, request: Request):
 
 
 async def attach_image(
-    pane_id: str, expected_pid: str, data: bytes, mime: str, caption: str | None = None
+    pane_id: str, expected_pid: str, data: bytes, mime: str, caption: str | None = None,
+    watcher=None,
 ) -> tuple[str, str]:
     """Stage an already-validated image and deliver it to the pane, bound to the process
     the caller saw there (PaneChangedError if it changed). Returns (path, mode). The one
     delivery path for the pane composer's endpoint and Live Chat's send_image_to_pane.
     With a caption (even ""), the image, the caption and the submitting Enter go in as one
-    composer draft under a single pane lock, so no other sender can land between them."""
+    composer draft under a single pane lock, so no other sender can land between them.
+    Live Chat passes its `watcher`: under `python -m`, this module's app is not the one
+    serving."""
     path = _stage_file(data, mime)
     # Delivery blocks (Pillow/subprocess waits), so run it outside the event loop.
     if caption is None:
         return path, await asyncio.to_thread(
             _input_attempt, pane_id, _deliver_image, pane_id, data, path, expected_pid)
     segments = [(data, path), *([caption] if caption else [])]
-    return path, await asyncio.to_thread(
-        partial(_input_attempt, reply=True),
-        pane_id, _deliver_composer, pane_id, expected_pid, segments)
+    return path, await _attempt(_draft_attempt, pane_id, expected_pid, segments, watcher=watcher)
 
 
 def _stage_file(data: bytes, mime: str, filename: str | None = None) -> str:
@@ -2822,6 +2955,7 @@ async def _compose(pane_id: str, request: Request):
     if pane is None:
         raise HTTPException(404, "pane not found")
     segments, secret, birth, page, shot, view, head = [], None, None, None, None, "", b""
+    anyway = False
     # Multipart parsing finishes before delivery. Limits also bound the time a single
     # draft can occupy the pane lock; no client round trips happen inside that lock.
     async with request.form(max_files=16, max_fields=128, max_part_size=UPLOAD_MAX_BYTES) as form:
@@ -2858,6 +2992,8 @@ async def _compose(pane_id: str, request: Request):
                 shot = re.fullmatch(r"(\d{2,4})x(\d{2,4})@([1-3])( dark)?", value)  # WxH@dpr
             elif kind == "view" and isinstance(value, str):  # its path and query in the folder
                 view = value
+            elif kind == "anyway" and value == "1":  # the user saw it held, and sends it
+                anyway = True
             elif kind == "secret" and isinstance(value, str) and secret is None:
                 if len(value.encode()) > 4095:  # the tty's line, less its newline
                     raise HTTPException(413, "password too long")
@@ -2885,12 +3021,37 @@ async def _compose(pane_id: str, request: Request):
         png, height, full = drawn or (None, 0, 0)
         cut = [f" (screenshot cut at {height} of {full} px) "] if full > height else []
         segments[:0] = [line, *([(png, _stage_file(png, "image/png")), *cut] if png else [])]
-    deliver = ((tmux.send_secret, pane, secret) if secret else
-               (_deliver_composer, pane.id, birth or pane.pid, segments))
-    await asyncio.to_thread(partial(_input_attempt, reply=True), pane.id, *deliver)
+    # A message and its Enter at a picker answer it (push.typed_held): held (a rendered
+    # screenshot too: checked after it, as the screen may change meanwhile), and the phone
+    # says why and offers to send it anyway, into the pane it checked. A password is the
+    # answer its prompt asks for.
+    run, *args = ((partial(_input_attempt, reply=True), tmux.send_secret, pane, secret) if secret
+                  else (partial(_draft_attempt, typed=not anyway), birth or pane.pid, segments))
+    try:
+        await _attempt(run, pane.id, *args)
+    except push.Held as held:
+        raise HTTPException(409, {"message": str(held), "held": True, "birth": pane.pid}) from None
     _audit(request, "compose", pane_id,
            detail="secret" if secret else f"{len(segments)} segments")
     return {"ok": True}
+
+
+def _draft_attempt(pane_id: str, expected_pid: str, segments: list, *, typed: bool = True,
+                   **kwargs):
+    """A composer draft and its Enter as one `typed` _input_attempt (its `watcher`, `stop`).
+    Its staged files are dropped if it ends before its keys start: held, stopped, or its
+    check failed."""
+    started = []
+    def deliver() -> str | None:
+        started.append(True)
+        return _deliver_composer(pane_id, expected_pid, segments)
+    try:
+        return _input_attempt(pane_id, deliver, reply=True, typed=typed, **kwargs)
+    except BaseException:
+        for staged in () if started else segments:
+            if isinstance(staged, tuple):
+                Path(staged[1]).unlink(missing_ok=True)
+        raise
 
 
 def _deliver_composer(pane_id: str, expected_pid: str, segments: list) -> str | None:

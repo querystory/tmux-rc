@@ -88,9 +88,10 @@ Tapping the panel opens the usage view, below.
 Every meter climbs toward 100% and drops to zero at its reset, so over weeks it is a
 sawtooth, and the questions the view answers are about that shape: am I using more than
 last week, how often do I hit the 5h wall, when does this window run out. So the view
-(#view=usage) draws one chart per window type (5-hour, Weekly, Weekly <model>), stacked
-to fill the page, with each account a series in its chip's colour. Codex's week sits in
-Weekly beside Claude's, since it is the same question. Past windows are the earlier teeth,
+(#view=usage) draws one chart per window the accounts report (5-hour, Weekly, and Daily for a
+Gemini CLI login), stacked to fill the page, with
+each account's quota a series in its chip's colour. Codex's week sits in Weekly beside
+Claude's, since it is the same question, and so do the model-specific quotas (below). Past windows are the earlier teeth,
 muted; the current one is bold and runs dashed on to its reset at the fitted pace. A red
 triangle marks each time a window hit the limit, and a hollow one where the current window
 will at this pace. Each chart's heading keeps the numbers the strip shows: the chip, the
@@ -102,7 +103,46 @@ logo names the provider in its alt, and its chip's label does too, so a screen r
 tells them apart as well; a Google login's chip already says its tool in words. The colour
 dot stays after the logo, since it is the series' colour on the chart; an account without a
 profile (a Google login) takes its colour from its place in the list, the same in the menu
-as on the chart whatever is picked.
+as on the chart whatever is picked, and a colour no profile has while one is left (with
+all six taken by profiles, colours repeat).
+
+**A quota type is a series, not a chart.** Some plans meter a model on its own: Claude's
+weekly limit for Fable beside the plain weekly one, and an Antigravity login's two pools
+(Gemini, and Claude with GPT), each its own quota. The first view gave Fable a chart of its
+own ("Weekly Fable") and drew each Antigravity pool as if it were a second account, so one
+login showed up twice with the same chip. Both were wrong for the same reason a pool was
+not a window (Antigravity, below): the question is still "which plan has room this week?",
+and one chart answers it. So every quota of a window is one more series on that window's
+chart, and an account's quotas share its colour, so one account reads as one family. They
+are told apart twice over, never by colour alone: the row says the quota ("Work · Fable"), and
+the line's pattern differs. A provider with one account does not name it: its chip says the
+quota beside the provider's logo ("Gemini", "Claude & GPT"), or the provider for its plain one
+("Codex"), as its row in the account menu does; an email repeated on every row said nothing and
+truncated differently on each. A provider with several keeps each account's chip, its quota
+after it. Each row leads with its line, so the lines align whatever the chips' widths. The
+patterns: an account's quotas
+take solid, dotted, dash-dot, long dashes, then dash-dot-dot in order (`DASHES`), the plain quota first, so it is the solid one
+(Antigravity has none, so its "Claude & GPT" is solid and "Gemini" dotted). Each row draws its
+line as its key. The account filter still saves its picks by row, a Google login with its
+family ("<login> Gemini"), and its menu picks or drops a login's rows together; a login counts
+as picked by any family's key saved for it, reported now or not. So a pick
+saved before this still works, with nothing to migrate. One kind cannot be read once its row is
+gone: an old pick of a dir-named Gemini CLI login's family with a "/" in it (a resource-style
+model name), which from the key alone looks like a login in a dir inside that one's; it applies
+again when that row reports, and is not guessed at meanwhile. A pick made now saves the same row keys
+the old view read (a rollback keeps every pick whose row the old view finds reported), plus the
+login's own id, so it holds while the login reports only an error, and, in a second key, which
+rows it was picked with, so dropping it drops them all even while they are not reported. Migrating saved picks to one id per login was tried first and dropped: each way of
+reading a family off the end of an id guessed wrong in some case. The quota comes from what `/api/usage` already says, a Google row's `family` or the
+model after a window's length ("7d Fable"), so no server field was added. Splitting Claude's
+row by model on the server, as Google's are, was rejected: the strip and the dashboard name
+a meter by its window and would have needed the same change for no gain there.
+
+**A tap picks one quota out.** With every quota on one chart a busy week is a tangle, so a
+tap on a row (the chip, or anywhere on a phone's row) picks its quota out: its lines go bold,
+the bands follow it, every other series and row fades, and the touch reading and tooltip
+name it alone. A second tap lets go. The same tap works with a mouse, and there is no hover
+state to learn. The account filter still decides which accounts are drawn at all.
 
 **One range control, not arrows per chart.** The first version stepped each meter back
 one window at a time with arrows in its corner. A week's trend at a time cannot show a
@@ -118,9 +158,9 @@ six hours), so the forecasts show without a short range spending its width on th
 light blue from its start to its reset (not amber, which the app uses for "needs you"), and the windows before it alternate clear
 and grey (clear first, against the blue), so "where we are in this window, and how it is going" reads before any line does.
 A chart holds several accounts whose windows start and end at different times, and bands
-for all of them overlapped into mush, so the bands follow one account per chart: the
-fullest by default, or the one whose chip was clicked. That account's lines go bold and
-the others step back, and its chip is filled. A window's band runs from its start to its
+for all of them overlapped into mush, so the bands follow one quota per chart: the
+fullest by default, or the one picked out (above). Its lines go bold and the others step
+back. A window's band runs from its start to its
 reset, but a quota sometimes resets early: when the samples fall from well up to near 0
 before the scheduled reset, the band ends at the fall and a fresh one starts there. A
 stretch with no known window (a 5h quota not yet opened, a gap in the history) is left
@@ -132,7 +172,8 @@ accounts" when none is), several at once and open while picking. It keeps its ow
 selection, per browser, rather than the list's `acct=`. Sharing it was tried first, so one
 choice scoped both, and it was wrong in use: narrowing the charts to one plan to read it
 also hid every other account's panes from the list, which is not what anyone picking a
-chart meant. A chart the pick empties (Weekly Fable with only Codex picked) collapses to
+chart meant. The menu lists an account once, however many quotas it has. A chart the pick
+empties (5-hour with only a weekly-only Codex picked) collapses to
 one line saying so, rather than vanishing and shifting the others, and band focus picks
 among the shown accounts only. On a phone this button sits in the view's title bar, where every
 other card view puts the list's filter, and the list's filter is left out: two funnels, one of
@@ -152,8 +193,9 @@ side. The tooltip interpolates each meter at the pointer's time instead.
 behind window tabs. That was a control where none was needed, and each chart came out tall
 and thin, the wrong shape for time. Now the charts stack as they do on a wide screen and
 the page scrolls. Each chart is landscape, about 180px tall at 390px wide, with its
-legend as a small table above it: a row per account with the chip, the %, and one status.
-5-hour and Weekly fit on the first screen, and Weekly Fable is a scroll away. A drag on a
+legend as a small table above it: a row per quota with the chip, the quota, its line, the %, and one
+status (the filter menu, by contrast, lists each account once).
+5-hour fits on the first screen and Weekly is a scroll away. A drag on a
 phone's chart scrolls the page rather than panning it, because a stray pan once pushed
 the charts into the empty forecast. Zooming on a phone is the range control and the slider
 under the last chart.
