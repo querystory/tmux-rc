@@ -284,10 +284,11 @@ def picker_read(text: str, prompt: str) -> PickerRead | None:
     if not live:
         return None
     row = _drawn_row(visible, live)
-    # With no glyph row the highlight is a mark (marked_row), and an edgeless dialog's
-    # command sits above its prompt row: from the screen's top then.
+    # With no glyph row the highlight is a mark (marked_row), and nothing marks where its
+    # dialog starts: a rule above the prompt may sit between it and its command, so the
+    # whole screen is held.
     edges = (m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, live[0].start()))
-    *_, top = [live[0].start() if row else 0, *edges]
+    top = max(edges, default=live[0].start()) if row else 0
     box = _box(visible, live[0].end())
     held = box and row and row.end() < box.stop and not _box_below(visible, box.stop)
     widget = slice(top, box.stop if held else None)

@@ -627,3 +627,7 @@ def test_an_unconfirmed_index_gets_no_picker(screen, options, selected):
 def test_a_marked_walk_is_held_to_the_command_above_its_prompt():
     prompt = "May the helper ring the bell?"
     assert picker_digest(RADIO, prompt) != picker_digest(RADIO.replace("touch", "rm"), prompt)
+    # A rule between the command and the prompt is no dialog edge a mark can vouch for.
+    ruled = "$ preview chimes\n" + ARROW
+    assert picker_digest(ruled, "Ring the bell?") != picker_digest(
+        ruled.replace("preview", "delete"), "Ring the bell?")
