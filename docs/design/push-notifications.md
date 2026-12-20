@@ -119,8 +119,8 @@ fingerprint**. This is deliberately
 while parsing is temporarily stale and remains unanswered should fire when valid
 state resumes. Pure edge-triggering misses that case; the
 notified-set makes "fire once, whenever conditions first allow" fall out naturally.
-Fingerprints are forgotten when the question clears, so a *re*-blocked pane can
-notify again.
+A cleared question frees its turn, so a *re*-blocked pane can notify again, unless
+it shows the same ask inside that ask's cooldown (below), which outlives the clearing.
 
 What counts as a new occurrence is the pane's *turn* (the last transcript entry, or
 the screen for a pane with no transcript), so the same ask in a later conversation

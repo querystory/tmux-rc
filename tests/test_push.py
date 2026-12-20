@@ -1336,6 +1336,14 @@ def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
     settle(held("cat"), "t4")
     assert len(sender.payloads) == 2
     clock[0] += push.ANSWERED_QUIET_SECONDS
+    clock[0] += push.ANSWERED_QUIET_SECONDS
+    # Answered from the app after the scan sampled the pane, just before its push went out.
+    watcher.is_snoozed = lambda pane, _now: watcher.invalidate_input_actions(pane)
+    settle(held("cat"), "t5")
+    assert len(sender.payloads) == 2
+    del watcher.is_snoozed
+    service.evaluate()  # the next scan sees that answer and starts its quiet window
+    clock[0] += push.ANSWERED_QUIET_SECONDS
     settle(held("cat"), "t5")  # still asking once the answer has had its time: news
     assert len(sender.payloads) == 3
     # A plain wait whose turn a "Ready" covered stays told after both quiet windows end.
