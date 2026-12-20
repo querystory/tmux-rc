@@ -104,8 +104,10 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
 
 - **An export** (`TMUXRC_PR_EXPORT`): two CSV files some job keeps fresh, `github_prs.csv` with a
   row for each pull request and `activity.csv` with one for each review and comment. It is a lookup by
-  repository and number for what the panes brought, never a source of pull requests. A folder
-  is read when its files change; a bucket is looked at every two minutes at most, and copied
+  repository and number for what the panes brought, never a source of pull requests. The job
+  publishes each file whole (written beside, then renamed over the old one): read half written,
+  activity could lack the round that keeps a pull request from Ready. A folder is read when its
+  files change; a bucket is looked at every two minutes at most, and copied
   only when its generation is new, so a look at an unchanged file costs one small request. The watcher's own lookup of titles reads the same export, and asks GitHub only of a repository the export has nothing of.
 - **Local git**, in the clones the panes work in or beside them: sizes, conflicts, and when the
   branch was last written to, after one ordinary fetch every five minutes at most. What the clones
