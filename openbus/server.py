@@ -540,8 +540,9 @@ def _launchers() -> list[dict]:
     # that can't run.
     stock = [_launcher(e) | {"auto": True} for e in _DEFAULT_LAUNCHERS]
     mine = json_list("TMUXRC_LAUNCHERS", stock, _launcher)
-    taken = {m["icon"] for m in mine} | {m["label"] for m in mine}  # new_window: label is key
-    return mine + [e for e in stock if e["icon"] in AGENTS and not {e["icon"], e["label"]} & taken]
+    icons, labels = {m["icon"] for m in mine}, {m["label"] for m in mine}  # a label is a key
+    return mine + [e for e in stock if e["icon"] in AGENTS.keys() - icons
+                   and e["label"] not in labels]
 
 
 class ClientErrorBody(BaseModel):

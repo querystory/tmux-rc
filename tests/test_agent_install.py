@@ -56,6 +56,8 @@ def test_an_installed_agent_never_doubles_a_configured_label(monkeypatch):
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([{"label": "Gemini", "command": "gem"}]))
     labels = [e["label"] for e in S._launchers()]
     assert labels.count("Gemini") == 1 and labels[0] == "Gemini"
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([{"label": "gemini", "command": "gem"}]))
+    assert {"gemini", "Gemini"} <= {e["label"] for e in S._launchers()}  # no cross-match
 
 
 def test_nothing_more_when_every_agent_is_installed(_host):
