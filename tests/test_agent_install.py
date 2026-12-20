@@ -11,6 +11,8 @@ import openbus.tmux as T
 from openbus import agents
 
 PATH = "/tmux-path-for-tests"
+# The known agents the host below has installed: each follows a configured list, by default.
+INSTALLED = [a["label"] for name, a in agents.AGENTS.items() if name not in {"codex", "opencode"}]
 
 
 @pytest.fixture(autouse=True)
@@ -46,7 +48,8 @@ def test_a_launcher_by_its_own_path_stays(monkeypatch, tmp_path):
     mine = {"label": "Mine", "command": str(exe), "icon": "codex"}
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([mine]))
     got = TestClient(S.app).get("/api/launchers").json()
-    assert [e["label"] for e in got["launchers"]] == ["Mine"] and got["more"][0]["name"] == "codex"
+    assert [e["label"] for e in got["launchers"]] == ["Mine", *INSTALLED]
+    assert got["more"][0]["name"] == "codex"
 
 
 def test_nothing_more_when_every_agent_is_installed(_host):
@@ -60,7 +63,7 @@ def test_install_runs_the_registry_command_in_its_own_session(_host):
     [argv] = [a for a in _host[1] if a[0] == "new-session"]
     assert argv[argv.index("-s") + 1] == "install-codex"
     npm = "npm install -g --prefix ~/.local @openai/codex"
-    assert argv[-3:] == ["/bin/sh", "-c", f'{npm}; exec "${{SHELL:-sh}}"']
+    assert argv[-3:] == ["/bin/sh", "-c", f'{npm} && codex; exec "${{SHELL:-sh}}"']
     assert "rm -rf" not in " ".join(argv)
 
 
@@ -129,7 +132,7 @@ def test_a_wedged_tmux_offers_nothing_and_still_lists_launchers(monkeypatch):
 def test_a_configured_launcher_stays_even_if_it_matches_a_default(monkeypatch):
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([{"label": "Codex", "command": "codex"}]))
     got = TestClient(S.app).get("/api/launchers").json()
-    assert [e["label"] for e in got["launchers"]] == ["Codex"]
+    assert [e["label"] for e in got["launchers"]] == ["Codex", *INSTALLED]
     assert "codex" in got["launchers"][0]["unavailable"]
 
 

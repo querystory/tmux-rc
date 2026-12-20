@@ -17,7 +17,7 @@ test("Try another agent folds the missing agents under one row", { skip: !demo &
     assert.equal(await more.locator(":scope > summary").textContent(), "Try another agent…");
     assert.equal(await more.evaluate((d) => d.open), false);
     // The demo configures its menu (TMUXRC_LAUNCHERS, for its gcloud entry), which is left whole.
-    assert.deepEqual(await page.locator("#launch-choices strong").allTextContents(), ["Claude", "Codex", "OpenCode", "omp", "Freehand", "Gemini", "Antigravity", "Grok", "Shell", "Antigravity (gcloud)"]);
+    assert.deepEqual(await page.locator("#launch-choices strong").allTextContents(), ["Claude", "Codex", "OpenCode", "omp", "Freehand", "Gemini", "Antigravity", "Copilot", "Grok", "Qwen Code", "Devin", "Amp", "Droid", "Kiro", "Auggie", "Shell", "Antigravity (gcloud)"]);
     await more.locator(":scope > summary").click();
     await more.locator("details summary", { hasText: "Gemini" }).click();
     assert.equal(await more.locator(":scope > details[open] > code").textContent(), "npm install -g --prefix ~/.local @google/gemini-cli");

@@ -535,7 +535,12 @@ def _launchers() -> list[dict]:
     # has visibly reverted sends you to the config and the log line waiting there. The Live
     # model table needs the same rule for a stronger reason (a mis-parsed entry must never
     # be offered at a made-up price), and one rule for both is one thing to know.
-    return json_list("TMUXRC_LAUNCHERS", [_launcher(e) for e in _DEFAULT_LAUNCHERS], _launcher)
+    # Every known agent the configured list leaves out follows it, as its default entry
+    # (`auto`): one installed later gets its + with no config. /api/launchers hides the ones
+    # that can't run.
+    stock = [_launcher(e) | {"auto": True} for e in _DEFAULT_LAUNCHERS]
+    mine = json_list("TMUXRC_LAUNCHERS", stock, _launcher)
+    return mine + [e for e in stock if e["icon"] in AGENTS.keys() - {m["icon"] for m in mine}]
 
 
 class ClientErrorBody(BaseModel):
@@ -1538,9 +1543,9 @@ def launchers():
     # `unavailable` (absent when the command resolves) lets the dialog say WHY a
     # configured launcher can't run instead of offering a button that opens a window
     # which dies in milliseconds. Never hide the entry: the user configured it, so the
-    # reason has to be visible. The exception is a stock entry (TMUXRC_LAUNCHERS unset) that
-    # can't run, of an agent with an installer: nobody configured it, and Try another agent
-    # offers it when this machine can install it. Single-pane mode installs nothing.
+    # reason has to be visible. The exception is a default entry nobody configured that
+    # can't run: hidden beside a configured list, and in the stock one when Try another
+    # agent can install it. Single-pane mode installs nothing.
     out = []
     path = tmux.server_path()  # once: the same answer for every entry
     ipath = _install_path(path)
@@ -1551,7 +1556,7 @@ def launchers():
     booted = path is not None or ipath is None
     for e in _launchers():
         why = _unavailable(e["command"], path if booted else ipath, daemon_path=booted)
-        if why and stock and e["icon"] in missing:
+        if why and e.get("auto") and (not stock or e["icon"] in missing):
             continue
         item = {"label": e["label"], "icon": e["icon"], "provider": e.get("provider", "")}
         if why:
@@ -1616,8 +1621,9 @@ def _needs(tools: tuple[str, ...], path: str | None) -> str | None:
 def install_agent(name: str, request: Request):
     """Install a known agent in a tmux session of its own, so the user watches it, sees any
     error and signs in there. The request names a registry key and nothing else: the command
-    is the registry's (agents.install), and the shell stays open once it ends. A second try
-    gets a session of its own, beside the first."""
+    is the registry's (agents.install). Once it succeeds the agent starts there, so the user
+    lands in it, and a shell stays open after either ends. A second try gets a session of
+    its own, beside the first."""
     refuse = partial(_refuse, request, "install_agent", f"agent={name[:40]!r}")
     _single_pane(refuse, "an install")
     if not (how := agents.install(name)):
@@ -1632,8 +1638,9 @@ def install_agent(name: str, request: Request):
     taken = {p.session for p in panes}
     session = next(s for n in itertools.count(1)
                    if (s := f"install-{name}" + (f"-{n}" if n > 1 else "")) not in taken)
+    run = AGENTS[name]["commands"][0]
     pane_id = tmux.new_session(session, str(Path.home()),
-                               ["/bin/sh", "-c", f'{how[2]}; exec "${{SHELL:-sh}}"'],
+                               ["/bin/sh", "-c", f'{how[2]} && {run}; exec "${{SHELL:-sh}}"'],
                                AGENTS[name]["label"])
     _audit(request, "install_agent", pane_id, f"agent={name!r}")
     return _opened(pane_id)
