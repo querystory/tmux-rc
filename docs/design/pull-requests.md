@@ -1,6 +1,7 @@
 # Pull requests
 
-Status: the list and what a change does are built. Deciding on it from the page comes next.
+Status: the list, what a change does, and the one move each line offers (Merge, Ask again, Check
+threads, drafted to the session that works on it) are built. Assign and Adopt come next.
 
 ## What it lists
 
@@ -97,7 +98,10 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
   restart; an agent may have fetched since, so the page says "may be old". Git is asked
   by one module for this and for pr-lines, so what keeps a clone safe is written once. Only the
   base differs: the export names the branch a pull request goes into, so one that conflicts,
-  which GitHub makes no test merge of, still has its size here.
+  which GitHub makes no test merge of, still has its size here. The head is GitHub's own ref of the
+  pull request, fetched into the app's refs, never a branch of the export's name: a fork's `main`
+  is not the base repository's, and a ref in the user's namespace is theirs to keep. A pull
+  request seen for the first time is fetched at once rather than after the five minutes.
 
 Both only while someone looks. The export is minutes old, which the page says, and has no word
 on CI, which it says too rather than guess. The first answer is the panes' list as the watcher

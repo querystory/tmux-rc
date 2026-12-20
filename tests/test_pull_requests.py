@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from openbus import agent_history, pr_export, pr_git, pull_requests, server, tmux
+from openbus import agent_history, pr_export, pr_git, pr_lines, pull_requests, server, tmux
 from openbus.pull_requests import Board, facts, place, status
 
 REPO = "example-org/garden"
@@ -143,7 +143,7 @@ def world(tmp_path, monkeypatch):
             git("commit", "-q", "--allow-empty", "-m", name)
             git("update-ref", f"refs/remotes/origin/{name}", "HEAD")
             if name.startswith("bed-"):  # bed-N is PR N's branch: GitHub's ref of it follows
-                git("update-ref", f"refs/pull/{name[4:]}/head", "HEAD")
+                git("update-ref", f"{pr_lines.REFS}{name[4:]}/head", "HEAD")
             return git("rev-parse", "HEAD")
 
         def write(self):
@@ -488,3 +488,16 @@ def test_a_pane_asks_for_its_own_prs_without_a_look_each_time(world):
     assert world.board._looking is looked
     world.client.get("/api/prs")  # the page itself is due one
     assert world.board._looking is not looked
+
+
+def test_activity_goes_to_the_repository_its_link_names(world):
+    """Two owners' garden#1: the link says whose a review is, and one without a link is no one's."""
+    other = "other-org/garden"
+    world.prs = [exported(1), exported(1, repo=other)]
+    world.events = [event(1, actor="ana", text="", detail="APPROVED",
+                          url=f"https://github.com/{other}/pull/1#pullrequestreview-1"),
+                    event(1, actor="bo", text="", detail="APPROVED")]
+    world.write()
+    got = pr_export._read(world.folder, {(REPO, 1), (other, 1)})
+    assert [r["who"] for r in got[other, 1]["reviews"]] == ["ana"]
+    assert got[REPO, 1]["reviews"] == []

@@ -56,7 +56,7 @@ def _facts(clone, branch="bed", base="main"):
     clones = Clones(clone.copy.parent / "fetched.json")
     clones.find([{"key": str(clone.copy / ".git"), "path": str(clone.copy)}], {REPO})
     if clone("for-each-ref", f"refs/remotes/origin/{branch}"):  # GitHub's ref of PR 1, as fetched
-        clone("update-ref", "refs/pull/1/head", f"refs/remotes/origin/{branch}")
+        clone("update-ref", f"{pr_lines.REFS}1/head", f"refs/remotes/origin/{branch}")
     clones.look(REPO)
     return clones, clones.facts(REPO, base, 1)
 
@@ -127,7 +127,11 @@ def test_the_fetch_brings_the_shots_of_the_prs_asked_for(clone, tmp_path):
     clone("remote", "set-url", "origin", str(remote))
     # CI's refs go once a PR closes: 9's is not there
     assert list(clones.refresh({REPO: {7, 9}}, Event(), {REPO: {7, 9}})) == [None]
-    assert clone("for-each-ref", "--format=%(refname)", "refs/pull") == "refs/pull/7/head"
+    assert clone("for-each-ref", "--format=%(refname)", pr_lines.REFS) == f"{pr_lines.REFS}7/head"
+    assert list(clones.refresh({REPO: set()}, Event(), {REPO: {7}})) == []  # fetched not long ago
+    clone("push", "-q", str(remote), "HEAD:refs/pull/10/head")
+    assert list(clones.refresh({REPO: set()}, Event(), {REPO: {7, 10}})) == [None]  # but 10 is new
+    assert clone("rev-parse", f"{pr_lines.REFS}10/head")
     assert clone("for-each-ref", "--format=%(refname)", "refs/screenshots") == (
         "refs/screenshots/pr-7")
     assert clone("rev-parse", "origin/pushed-since")

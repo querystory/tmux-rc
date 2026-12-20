@@ -13,7 +13,7 @@ from threading import Event, Thread
 
 from PIL import Image
 
-from .pr_lines import changes, fetch, git
+from .pr_lines import REFS, changes, fetch, git
 from .repository import github_repository
 from .scratch import load, save
 
@@ -56,7 +56,9 @@ class Clones:
                                        if isinstance(went, list) and len(went) == 2}
         self._at: dict[str, str | None] = {}  # repository, lowercase -> its clone's git dir
         self._fetched: dict[str, float] = {}
-        self._heads: dict[str, dict[str, str]] = {}
+        self._heads: dict[str, dict[str, str]] = {}  # repository -> {branch: commit}
+        self._pulls: dict[str, dict[int, str]] = {}  # repository -> {PR: its head commit}
+        self._asked: dict[str, set[int]] = {}  # a clone's git dir -> the PRs whose heads it fetched
         self._facts: dict[tuple[str, str, str], dict] = {}
 
     def find(self, rows: list[dict], repos: set[str]) -> None:
@@ -76,27 +78,30 @@ class Clones:
                 heads: dict[str, set[int]] | None = None) -> Iterator[None]:
         """Fetch the clones of these repositories whose last fetch is old, with the screenshots CI
         pushed for the PRs given and the head of each of `heads` (GitHub's refs/pull/N/head: a
-        fork's branch is in no branch of this remote), and yield as each that brought something,
+        fork's branch is in no branch of this remote) into the app's own refs, at once for a PR
+        none fetched before, and yield as each that brought something,
         or works again, is done. All at once: one whose remote or login never answers holds up no
         other. One that fails is logged once while it lasts, and stale() has it."""
-        done, due = queue.Queue(), {
-            at: (repo, numbers, (heads or {}).get(repo, set()))
-            for repo, numbers in shots.items()
-            if (at := self._at.get(repo)) and time.time() - self._fetched.get(at, 0) >= FETCH}
+        done, due = queue.Queue(), {}
+        for repo, numbers in shots.items():
+            prs = (heads or {}).get(repo, set())
+            if (at := self._at.get(repo)) and (time.time() - self._fetched.get(at, 0) >= FETCH
+                                               or prs - self._asked.get(at, set())):
+                due[at] = (repo, numbers, prs)
 
         def one(at: str, numbers: set[int], prs: set[int]) -> None:
             def refs() -> str | None:
-                return git(at, "for-each-ref", "refs/remotes/origin", "refs/screenshots",
-                           "refs/pull")
+                return git(at, "for-each-ref", "refs/remotes/origin", "refs/screenshots", REFS)
             was = refs()
             # As patterns: a ref named outright that isn't there fails the whole fetch.
             worked = fetch(at, "+refs/heads/*:refs/remotes/origin/*", *(
                 f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in numbers), *(
-                f"+refs/pull/{n}/head*:refs/pull/{n}/head*" for n in prs))
+                f"+refs/pull/{n}/head*:{REFS}{n}/head*" for n in prs))
             done.put((at, worked, refs() != was))
 
         for at, (_, numbers, prs) in due.items():
             self._fetched[at] = time.time()
+            self._asked.setdefault(at, set()).update(prs)
             Thread(target=one, args=(at, numbers, prs), daemon=True).start()
         left = len(due)
         while left and not stopping.is_set():
@@ -130,23 +135,23 @@ class Clones:
     def look(self, repo: str) -> str | None:
         """Read the branches the clone has, for the facts() that follow. Returns the clone's git
         folder, if it has one here."""
-        self._heads[repo] = {}
+        self._heads[repo], self._pulls[repo] = {}, {}
         if not (at := self._at.get(repo)):
             return None
         for line in (git(at, "for-each-ref", "--format=%(objectname) %(refname) %(symref:lstrip=3)",
-                         "refs/remotes/origin", "refs/pull/*/head") or "").splitlines():
+                         "refs/remotes/origin", f"{REFS}*/head") or "").splitlines():
             oid, ref, main = line.split(" ")
-            # A branch by its name, origin/HEAD naming the default one; a PR's head as "#N".
-            name = ref.removeprefix("refs/remotes/origin/") if ref.startswith("refs/remotes/") \
-                else f"#{ref.split('/')[2]}"
-            self._heads[repo][name] = main or oid
+            if ref.startswith(REFS):
+                self._pulls[repo][int(ref.removeprefix(REFS).partition("/")[0])] = oid
+            else:  # origin/HEAD names the default branch
+                self._heads[repo][ref.removeprefix("refs/remotes/origin/")] = main or oid
         return at
 
     def facts(self, repo: str, base: str, number: int) -> dict | None:
         """What PR `number` changes over its base; None where no clone has both. Its head is
         GitHub's ref of the PR, never a branch of that name: a fork's `main` is not this one's."""
         heads = self._heads.get(repo) or {}
-        ours, head = heads.get(base), heads.get(f"#{number}")
+        ours, head = heads.get(base), (self._pulls.get(repo) or {}).get(number)
         if not (ours and head):
             return None
         if (key := (repo, ours, head)) not in self._facts:

@@ -14,7 +14,6 @@ import threading
 import time
 from datetime import datetime
 from functools import cache
-from itertools import pairwise
 from pathlib import Path
 from urllib.parse import quote
 
@@ -49,13 +48,21 @@ def is_round(text: str) -> bool:
 
 def to_fix(text: str) -> bool:
     """Whether a round found something to fix: a P0, P1 or P2 counted above zero on its count
-    line ("Codex review, round 5: P0 0, P1 0, P2 1", or "3 findings (P0 0, P1 1, ...)"), never
-    in a finding's own words."""
-    counts = [line for line in _own(text)
-              if "Codex review, round " in line or " findings (P0 " in line]
-    words = "".join(c if c.isalnum() else " " for c in "\n".join(counts)).split()
-    return any(w in ("P0", "P1", "P2") and n.isascii() and n.isdigit() and int(n) > 0
-               for w, n in pairwise(words))
+    line, "<sub>Codex review, round 5: P0 0, P1 0, P2 1</sub>" or "3 findings (P0 0, P1 1, ...).",
+    whole; a finding's own words never count."""
+    for line in _own(text):
+        many, _, rest = line.partition(" findings (")
+        if line.startswith("<sub>Codex review, round ") and line.endswith("</sub>"):
+            fields = line.removesuffix("</sub>").partition(": ")[2]
+        elif many.isdecimal() and rest.endswith(")."):
+            fields = rest.removesuffix(").")
+        else:
+            continue
+        counts = dict(f.split(" ") for f in fields.split(", ") if f.count(" ") == 1)
+        # Read as text: a count is ASCII digits, and any but zeros is something to fix.
+        return any((n := counts.get(p, "0")).isascii() and n.isdigit() and n.strip("0")
+                   for p in ("P0", "P1", "P2"))
+    return False
 
 
 def bot(login: str) -> bool:
@@ -230,19 +237,33 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dic
                 else int(total or 0) - int(resolved or 0),
                 "asked": json.loads(r["pr_requested_reviewers"] or "[]"),
                 "decision": r["pr_review_decision"] or None, "reviews": [], "moved": None}
-    by_name = {(repo.rpartition("/")[2], str(number)): pr for (repo, number), pr in prs.items()}
+    # Activity names its repository without its owner; its link has both. Where it has no link,
+    # a name two tracked PRs share is no one's: someone else's approval could make one Ready.
+    by_name, shared = {}, set()
+    for (repo, number), pr in prs.items():
+        name = (repo.rpartition("/")[2], number)
+        if name in by_name:
+            shared.add(name)
+        by_name[name] = pr
     if not prs:
         return prs
     with (folder / FILES[1]).open(newline="", encoding="utf-8") as lines:
         # Positions, not a dict for each row: nearly all of a hundred thousand are skipped.
         rows = csv.reader(lines)
         at = {name: i for i, name in enumerate(next(rows))}
-        repo, kind, number, event, actor, stamp, detail, text = (at[name] for name in (
+        repo, kind, number, event, actor, stamp, detail, text, url = (at[name] for name in (
             "repo_name", "parent_type", "parent_number", "event_type", "actor", "event_at",
-            "detail", "text"))
+            "detail", "text", "url"))
         for r in rows:
             if r[event] not in ("reviewed", "commented") or r[kind] != "pr" \
-                    or not (pr := by_name.get((r[repo].lower(), r[number]))):
+                    or not r[number].isdecimal():
+                continue
+            n, full = int(r[number]), r[url].split("/")[3:5]
+            if r[url].startswith("https://github.com/") and len(full) == 2:
+                pr = prs.get(("/".join(full).lower(), n))
+            else:
+                pr = None if (name := (r[repo].lower(), n)) in shared else by_name.get(name)
+            if not pr:
                 continue
             if r[event] == "reviewed":
                 round_ = is_round(r[text])
