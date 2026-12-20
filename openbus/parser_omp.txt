@@ -4,7 +4,8 @@
   ("⠦ 14s >") replace the π: running, including while it waits on its own subagents.
   Like OpenCode, the model it names is only the selected backend.
   Text right-aligned just above the row is the session title, never a question.
-  The tmux-supplied omp live run state is CURRENT evidence, not a transcript label.
+  Its tmux title "π <glyph> <label>" is its CURRENT run state: ">" idle, "!" waiting on
+  the user, any other glyph a working spinner frame; pi titles "π - <folder>" always.
   Ask result cards retain ○ unchosen / ● chosen answers after submission. With newer
   assistant/tool work and the normal composer restored, they are historical receipts.
   A pending Ask uses a separate bottom dialog with cursor/navigation/select controls.

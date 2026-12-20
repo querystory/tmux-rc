@@ -208,20 +208,6 @@ def test_opencode_standalone_checkboxes_own_their_line_and_done_state():
 
 
 
-@pytest.mark.parametrize(("cmd", "title", "tool"), [
-    ("omp", "t", "omp"),  # the native binary names itself
-    ("bun", "π ⠋ Fix the parser", "omp"),  # a bun install is proven by omp's title
-    ("bun", "π: titles off", "omp"),
-    ("bun", "π", "omp"),  # titles off and no session label yet
-    ("bun", "π calculator", "opencode"),  # a word after π is not a state separator
-    ("bun", "πr² calculator", "opencode"),  # no omp separator: the model's read stands
-    ("bash", "π > stale title", "opencode"),  # omp has exited; its title lingers
-])
-def test_omp_identity_comes_from_process_or_title(cmd, title, tool):
-    r = classify(_pane(cmd, title), "…", _llm({"tool": "opencode", "activity": "running"}))
-    assert r["tool"] == tool
-
-
 @pytest.mark.parametrize(("spend", "cost"), [
     ("S0.09 (+0.18)", "$0.09 (+$0.18) (sub)"),  # subscription spend plus subagent spend
     ("$0.05", "$0.05"),  # metered
@@ -236,39 +222,34 @@ def test_omp_status_row_sets_cost_and_context(spend, cost, bar):
     assert r["working"] == {"verb": "Delegating", "elapsed": "1m 3s"}
 
 
-@pytest.mark.parametrize(("command", "title", "child", "tool"), [
-    # omp behind a shell is proven by its title plus a live omp process
-    ("bash", "π ⠧ x", "bun\0/home/x/.bun/bin/omp\0--model\0x\0", "omp"),  # `omp …; exec bash`
-    ("bash", "π ⠧ x", "/usr/local/bin/omp\0", "omp"),
-    ("bash", "π ⠧ x", "vim\0notes.txt\0", "opencode"),  # omp has exited; its title lingers
-    ("bash", "x", "/usr/local/bin/codex\0", "opencode"),  # no title: a stopped agent proves nothing
+@pytest.mark.parametrize(("command", "child", "tool"), [
+    ("bash", "/usr/local/bin/codex\0", "opencode"),  # a stopped agent behind a shell proves nothing
     # an npm-installed agent's foreground is `node`; the script it runs names the agent
-    ("node", "x", "node\0/opt/nvm/bin/codex\0", "codex"),
-    ("node", "x", "node\0/opt/nvm/bin/claude\0--resume\0", "claude"),
-    ("node", "x", "node\0server.js\0", "opencode"),  # not an agent: the model decides
-    ("node", "x", "node\0--eval=setInterval(()=>{},1000)\0freehand\0", "opencode"),  # not walked
+    ("node", "node\0/opt/nvm/bin/codex\0", "codex"),
+    ("node", "node\0/opt/nvm/bin/claude\0--resume\0", "claude"),
+    ("node", "node\0server.js\0", "opencode"),  # not an agent: the model decides
+    ("node", "node\0--eval=setInterval(()=>{},1000)\0freehand\0", "opencode"),  # not walked
     # a pip/uv-installed Python agent runs as python/python3; the script or -m module names it
-    ("python3", "x", "python3\0/opt/venv/bin/freehand\0", "freehand"),
-    ("python3.13", "x", "python3.13\0-m\0freehand\0", "freehand"),
-    ("python3", "x", "python3\0-u\0/opt/venv/bin/freehand\0", "freehand"),  # switches first
-    ("python3", "x", "python3\0-I\0-W\0ignore\0-m\0freehand\0", "freehand"),
-    ("python3", "x", "python3\0-mfreehand\0", "freehand"),  # a switch's value attached
-    ("python3", "x", "python3\0-W\0\0freehand\0", "freehand"),  # an empty value is one
-    ("python3", "x", "python3\0-umfreehand\0", "freehand"),  # switches sharing one dash
-    ("python3", "x", "python3\0-c\0import freehand\0", "opencode"),  # inline code: no program
-    ("python3", "x", "python3\0-\0freehand\0", "opencode"),  # a script on stdin
-    ("python3", "x", "python3\0--\0-m\0freehand\0", "opencode"),  # runs a file named -m
-    ("python3", "x", "python3\0--check-hash-based-pycs\0always\0/opt/venv/bin/freehand\0",
+    ("python3", "python3\0/opt/venv/bin/freehand\0", "freehand"),
+    ("python3.13", "python3.13\0-m\0freehand\0", "freehand"),
+    ("python3", "python3\0-u\0/opt/venv/bin/freehand\0", "freehand"),  # switches first
+    ("python3", "python3\0-I\0-W\0ignore\0-m\0freehand\0", "freehand"),
+    ("python3", "python3\0-mfreehand\0", "freehand"),  # a switch's value attached
+    ("python3", "python3\0-W\0\0freehand\0", "freehand"),  # an empty value is one
+    ("python3", "python3\0-umfreehand\0", "freehand"),  # switches sharing one dash
+    ("python3", "python3\0-c\0import freehand\0", "opencode"),  # inline code: no program
+    ("python3", "python3\0-\0freehand\0", "opencode"),  # a script on stdin
+    ("python3", "python3\0--\0-m\0freehand\0", "opencode"),  # runs a file named -m
+    ("python3", "python3\0--check-hash-based-pycs\0always\0/opt/venv/bin/freehand\0",
      "freehand"),
-    ("python3", "x", "python3\0--check-hash-based-pycs\0always\0-m\0freehand\0", "freehand"),
-    ("python3", "x", "python3\0server.py\0", "opencode"),  # not an agent: the model decides
-    ("python3", "π ⠧ x", "python3\0server.py\0", "opencode"),  # omp title only applies to bun/node
+    ("python3", "python3\0--check-hash-based-pycs\0always\0-m\0freehand\0", "freehand"),
+    ("python3", "python3\0server.py\0", "opencode"),  # not an agent: the model decides
 ])
-def test_host_tool_from_the_process_tree(monkeypatch, command, title, child, tool):
+def test_host_tool_from_the_process_tree(monkeypatch, command, child, tool):
     proc = {("10", "cmdline"): "bash\0", ("10", "task/10/children"): "11 ",
             ("11", "cmdline"): child}
     monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
-    pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10")
+    pane = Pane("work", "0", "bash", "0", "%0", command, "x", "/x", pid="10")
     r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
     assert r["tool"] == tool
 
@@ -283,119 +264,6 @@ def test_host_tool_walks_only_the_foreground_group(monkeypatch):
     pane = Pane("work", "0", "bash", "0", "%0", "python3", "x", "/x", pid="10")
     r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
     assert r["tool"] == "opencode"
-
-
-@pytest.mark.parametrize("parsed", [
-    {"tool": "omp", "activity": "waiting", "waiting_on": "external"},
-    {"tool": "omp", "activity": "idle", "subagents": [{"label": "a", "state": "running"}]},
-    None,  # failed parse: the title alone is the read
-])
-def test_omp_idle_title_retires_stale_job_rows(parsed):
-    r = classify(
-        _pane("bun", "π > omp-play"),
-        "ⓘ waiting on 1 of 2 jobs 1 done\n π > ◒ GPT-5.5 > 🌳 tmux-rc",
-        _llm(parsed),
-    )
-    assert (r["activity"], r.get("waiting_on"), r.get("parse_ok"), r["agents"]) == (
-        "idle", None, None, 0)
-
-
-@pytest.mark.parametrize(("command", "front", "child", "stopped", "running"), [
-    ("pi", "", "", "", False),
-    ("node", "", "", "", False),  # under its runtime's name
-    ("bash", "pi\0", "", "", False),  # `pi; exec bash`
-    ("bash", "", "", "", False),  # nothing readable: the screen decides
-    ("bash", "vim\0", "", "omp\0", False),  # a suspended omp is not what shows
-    ("bash", "node\0/opt/bin/pi\0", "bun\0helper.js\0", "", False),  # pi's own helper
-    ("bash", "bun\0helper.js\0", "node\0/opt/bin/pi\0", "", False),  # whichever came first
-    ("bun", "bun\0/opt/bin/pi\0", "", "", False),
-    ("bun", "", "", "", True),
-    ("bun", "bun\0/opt/bin/omp\0pi\0", "", "", True),  # "pi" is its prompt
-    ("bash", "omp\0", "", "", True),  # `omp; exec bash`
-    ("bash", "bun\0--no-env-file\0/opt/omp/cli.js\0", "", "", True),
-    ("node", "node\0launch.js\0", "bun\0/opt/bin/omp\0", "", True),
-    ("omp", "omp\0", "", "", True),
-    ("omp", "omp\0", "node\0/opt/bin/pi\0", "", False),  # pi that omp started
-])
-def test_pi_title_is_not_an_omp_spinner_frame(
-        monkeypatch, command, front, child, stopped, running):
-    """pi's "π - folder" never changes; omp's ASCII spinner passes through the same "-"."""
-    proc = {("10", "stat"): "10 (bash) S 1 12 10 0 12", ("10", "cmdline"): "bash\0",
-            ("10", "task/10/children"): "12 11",
-            ("11", "stat"): "11 (x) T 10 11 10 0 12", ("11", "cmdline"): stopped,
-            ("12", "stat"): "12 (x) S 10 12 10 0 12", ("12", "cmdline"): front,
-            ("12", "task/12/children"): "13",
-            ("13", "stat"): "13 (x) S 12 12 10 0 12", ("13", "cmdline"): child}
-    monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
-    pane = Pane("work", "0", "w", "0", "%0", command, "π - seed-list", "/x", pid="10")
-    screen = "\x1e[visible screen]\x1f\nDelete the old labels?\n → Yes\n   No\n"
-    r = classify(pane, screen, _llm({
-        "tool": "omp", "activity": "waiting", "waiting_on": "user",
-        "question": {"prompt": "Delete the old labels?", "options": ["Yes", "No"],
-                     "answer_style": "cursor"}}))
-    assert r["activity"] == ("running" if running else "waiting")
-    assert bool(r.get("question")) is not running
-
-
-@pytest.mark.parametrize("parsed", [
-    {"tool": "omp", "activity": "idle"},
-    {"tool": "omp", "activity": "waiting", "waiting_on": "external"},  # its own jobs
-    None,  # failed parse
-])
-def test_omp_working_title_is_running(parsed):
-    r = classify(_pane("bun", "π ⠋ Fix the parser"), "…", _llm(parsed))
-    assert (r["activity"], r.get("parse_ok")) == ("running", None)
-
-
-@pytest.mark.parametrize(("parsed", "prev", "accepted"), [
-    ({"tool": "omp"}, None, True),  # the parse missed the question
-    (None, "running", True),  # failed parse: surface the new wait
-    (None, "waiting", False),  # failed parse: keep the card that has the answer controls
-])
-def test_omp_attention_title_is_a_user_wait(parsed, prev, accepted):
-    r = classify(_pane("bun", "π ! Pick a color"), "…", _llm(parsed), prev_activity=prev)
-    assert (r["activity"], r["waiting_on"]) == ("waiting", "user")
-    assert r.get("parse_ok", True) is accepted
-
-
-def test_omp_idle_title_keeps_a_closing_question():
-    question = {"prompt": "Should I merge this?", "answer_style": "text"}
-    r = classify(
-        _pane("bun", "π > omp-play"),
-        "Done. Should I merge this?\n π > ◒ GPT-5.5 > 🌳 tmux-rc",
-        _llm({"tool": "omp", "activity": "idle", "question": question,
-              "subagents": [{"label": "a", "state": "running"}]}),
-    )
-    assert (r["activity"], r["waiting_on"], r["question"]["prompt"], r["agents"]) == (
-        "waiting", "user", "Should I merge this?", 0)
-
-
-@pytest.mark.parametrize(("state", "activity", "active"), [
-    ("⠋", "running", False),
-    (">", "idle", False),
-    ("!", "waiting", True),
-])
-def test_omp_old_ask_cannot_override_current_input_state(state, activity, active):
-    prompt = "Which color do you prefer?"
-    screen = (
-        f"\x1e[visible screen]\x1f\n? Ask\n{prompt}\n○ Red\n● Green\n\n"
-        "Read web/m/app.js\nTable rendering uses headers and rows.\n\n"
-        "  ⎋ Reading table renderer\n ⠋ 2m > ◒ GPT-5.5 > 🌳 tmux-rc\n╰─\n"
-    )
-    if active:
-        screen = _sample("62_omp_ask_picker")
-    # The provider repeats the same wrong receipt on a bounded retry.
-    result = classify(_pane("bun", f"π {state} Table renderer"), screen, _llm({
-        "tool": "omp", "activity": "waiting", "waiting_on": "user",
-        "question": {"prompt": prompt, "answer_style": "cursor", "options": ["Red", "Green"]},
-        "tables": [{"headers": ["Option"], "rows": [["Red"], ["Green"]]}],
-    }))
-    assert result["activity"] == activity
-    assert result.get("parse_ok", True) is True
-    if active:
-        assert result["waiting_on"] == "user" and result["question"]["prompt"] == prompt
-    else:
-        assert not any(result.get(key) for key in ("question", "waiting_on", "tables"))
 
 
 @pytest.mark.parametrize("state", ["⠋", ">"])
@@ -484,17 +352,6 @@ def test_screen_inferred_omp_drops_a_rejected_questions_tables():
     assert not result.get("question") and not result.get("tables")
 
 
-def test_omp_idle_session_label_is_not_a_question():
-    label = "Ask Preferred Color Choice"
-    result = classify(
-        _pane("bun", "π > omp-play"), _sample("60_omp_bun_idle"),
-        _llm({"tool": "omp", "activity": "waiting", "waiting_on": "user",
-              "question": {"prompt": label, "answer_style": "text"}}),
-    )
-    assert result["activity"] == "idle"
-    assert not any(result.get(key) for key in ("question", "waiting_on"))
-
-
 @pytest.mark.parametrize(
     ("checked", "unchecked"), [("☑", "☐"), ("[x]", "[ ]"), ("\uf14a", "\uf096")],
 )
@@ -574,7 +431,7 @@ def test_payload_supplies_repository_for_semantic_pr_classification():
         return {"tool": "codex", "activity": "running"}
 
     classify(_pane(cmd="codex"), "working", llm, repository="querystory/tmux-rc")
-    assert "GitHub repository is 'querystory/tmux-rc'" in seen["text"].splitlines()[0]
+    assert "its title is 't'; GitHub repository is 'querystory/tmux-rc'" in seen["text"]
     assert "other local checkouts" not in seen["text"]
     classify(_pane(cmd="codex"), "working", llm, repository="querystory/tmux-rc",
              known=("example-org/widgets", "querystory/tmux-rc", "example-org/gears"))

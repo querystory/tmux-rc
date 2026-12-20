@@ -31,14 +31,11 @@ from .config import summary_language_prompt
 from .tmux import (
     DIM_CLOSE,
     DIM_OPEN,
-    INTERPRETERS,
-    OMP_TITLE_RE,
     PLACEHOLDER_CLOSE,
     PLACEHOLDER_OPEN,
     PROMPT_GLYPHS,
     VISIBLE_SCREEN,
     Pane,
-    executable,
     is_interpreter,
     proc_stat,
     processes,
@@ -505,48 +502,23 @@ _OMP_NOT_ASKING_RE = re.compile(
 # prevents. The exact executable names are agents.PROCESS_TOOLS.
 #
 # An agent installed through npm or bun runs as `node`/`bun`, so the foreground executable
-# proves nothing; the agent that interpreter runs, found under the pane, does. omp's title
-# (OMP_TITLE_RE) proves it outright under bun. Launched behind a wrapper (`omp …; exec
-# bash`, a script, `uv run`) the foreground is a shell, and the title alone can't be
-# trusted there because it outlives omp, but the title plus a live omp process under the
-# pane can. Other agents get no such shell walk: without a title to corroborate it, a
-# suspended or backgrounded agent under an idle shell would claim the pane. For the same
-# reason an interpreter's walk counts only the terminal's foreground group, so a stopped
-# agent beside a foreground `python3 server.py` proves nothing.
+# proves nothing; the agent that interpreter runs, found under the pane, does. That walk
+# counts only the terminal's foreground group, so a stopped agent beside a foreground
+# `python3 server.py` proves nothing. Behind a shell no walk is made, since a suspended
+# agent there would claim the pane; the model reads such a pane's screen and title.
 def _programs(pid: str, group: str | None = None) -> set[str]:
     """Programs among `pid` and its descendants, only those in process `group` if given."""
     return {program(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
 
 
-def _omp_title(pane: Pane) -> re.Match | None:
-    """The pane's title as omp's, or None. pi titles itself "π - folder" in every state, and
-    "-" is also a frame of omp's ASCII spinner, so "-" is omp's only where the foreground group
-    holds omp, or the bun that runs it, and no pi: to mistake pi for omp hides its questions,
-    while omp's lost frame leaves the screen to say the same."""
-    title = OMP_TITLE_RE.match(pane.title)
-    if title and title["state"] == "-":
-        found = {pane.current_command}
-        if pane.pid and "pi" not in found:
-            group = proc_stat(pane.pid)[5:6]
-            found |= {name(p) for p in processes(pane.pid) if proc_stat(p)[2:3] == group
-                      for name in (executable, program)}
-        if "pi" in found or not found & {"omp", "bun"}:
-            return None
-    return title
-
-
 def _host_tool(pane: Pane) -> str | None:
-    """The agent the pane's process or title proves it is running, else None."""
+    """The agent the pane's process proves it is running, else None."""
     if tool := PROCESS_TOOLS.get(pane.current_command):
         return tool
-    omp_title = _omp_title(pane)
-    hosted = is_interpreter(pane.current_command)
-    if pane.current_command in INTERPRETERS and omp_title:
-        return "omp"
-    if not pane.pid or not (hosted or omp_title):
+    if not pane.pid or not is_interpreter(pane.current_command):
         return None
-    group = proc_stat(pane.pid)[5:6] if hosted else []  # the terminal's foreground group
-    found = _programs(pane.pid, *group) & (PROCESS_TOOLS.keys() if hosted else {"omp"})
+    group = proc_stat(pane.pid)[5:6]  # the terminal's foreground group
+    found = _programs(pane.pid, *group) & PROCESS_TOOLS.keys()
     return PROCESS_TOOLS[found.pop()] if len(found) == 1 else None
 
 
@@ -860,23 +832,12 @@ def _ask_view(text: str) -> str:
     return message + visible.removeprefix("\n")
 
 
-def _supported_question(question, text: str, tool, pane: Pane) -> bool:
+def _supported_question(question, text: str, tool) -> bool:
     visible = _ask_view(text) if tool == "claude" else _visible(text)
     prompt = _question_prompt(question)
     if prompt is None:
         return False
     if tool == "omp":
-        state = (omp := _omp_title(pane)) and omp["state"]
-        # A held Ask/approval uses "!"; working titles cannot hold an old Ask open.
-        if state and state not in (">", "!"):
-            return False
-        if state == ">" and question.get("answer_style") in ("menu", "cursor"):
-            return False
-        if state == ">" and re.search(
-            rf"(?m)^ {{2,}}{re.escape(prompt.strip())}\s*\n[ \t]*π >",
-            visible,
-        ):
-            return False  # Right-aligned label above the idle footer, not assistant prose.
         visible = _omp_asking_view(text)
     found = _last_occurrence(prompt, visible)
     if tool == "shell" and _answered_prompt(question, visible):
@@ -915,7 +876,7 @@ def _ground_visible_fields(
     identity = text  # Keep the boundary: only explicit rename events may come from history.
     bad_question = (
         bool(result.get("question")) and (VISIBLE_SCREEN in text or host_tool == "omp")
-        and not _supported_question(result["question"], text, result.get("tool"), pane)
+        and not _supported_question(result["question"], text, result.get("tool"))
     )
     bad_rewind = (
         bool(result.get("rewind")) and VISIBLE_SCREEN in text
@@ -937,9 +898,7 @@ def _ground_visible_fields(
     box = _EMPTY_INPUT_RE.search(visible)
     evidence = (visible[:box.end()] if box else visible) if bad_action else identity_chrome
     receipt = None
-    if bad_question and host_tool == "omp" and (
-        (omp := _omp_title(pane)) and omp["state"] not in (None, "!")
-    ):
+    if bad_question and host_tool == "omp":
         # Read beyond an answered Ask receipt; any other rejected text keeps the viewport.
         asked, kind = _question_prompt(result["question"]), "Ask receipt"
         *_, receipt = [None, *(m for m in _OMP_RECEIPT_RE.finditer(visible)
@@ -956,7 +915,7 @@ def _ground_visible_fields(
         evidence = f"{evidence}\n\n{identity_chrome}"
     # With no status chrome, an identity re-read has nothing to read a title from.
     retry = llm_fn(
-        prompt, f"{_parser_context(pane, None, host_tool, visible)}\n\n{evidence}"
+        prompt, f"{_parser_context(pane, None, visible)}\n\n{evidence}"
         f"{_auto_mode_trailer(visible) if bad_action else ''}",
     ) if llm_fn and (bad_action or identity_chrome) else None
     retry = dict(retry) if isinstance(retry, dict) else None
@@ -987,7 +946,7 @@ def _ground_visible_fields(
             result["parse_ok"] = False  # Do not retire this screen after a failed re-read.
         unsupported_action = (
             result.get("question")
-            and not _supported_question(result["question"], text, result.get("tool"), pane)
+            and not _supported_question(result["question"], text, result.get("tool"))
         ) or (result.get("rewind") and not _supported_rewind(result["rewind"], visible))
         if unsupported_action:
             for key in state_fields:
@@ -1392,20 +1351,17 @@ def _auto_mode_trailer(visible: str) -> str:
             "another pane or tool are no offer]")
 
 
-def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
+def _parser_context(pane: Pane, repository: str | None,
                     visible: str = "", known: tuple[str, ...] = ()) -> str:
     context = f"[tmux: this pane's foreground process is '{pane.current_command}'"
+    if pane.title:
+        context += f"; its title is '{pane.title}'"
     if repository:
         context += f"; GitHub repository is '{repository}'"
     if others := sorted(set(known) - {repository}):
         context += f"; other local checkouts' GitHub repositories are {', '.join(others)}"
     if mode := claude_mode(visible):
         context += f"; Claude Code's status line shows its mode: '{mode}'"
-    # The title's live state must reach the model before an old Ask card can override it.
-    if host_tool == "omp" and (omp := _omp_title(pane)) and omp["state"]:
-        state = omp["state"]
-        state = "idle" if state == ">" else "waiting" if state == "!" else "running"
-        context += f"; omp live run state is '{state}'"
     return context + "]"
 
 
@@ -1477,7 +1433,7 @@ def bootstrap(
     historical=True (reconstructed, not observed — the UI dims them). Returns None on
     any failure so the caller can retry later."""
     host = _host_tool(pane)
-    payload = f"{_parser_context(pane, repository, host, known=known)}\n\n{text}"
+    payload = f"{_parser_context(pane, repository, known=known)}\n\n{text}"
     result = llm_fn(bootstrap_prompt() + agents.hint(host, report=False), payload)
     summary = result.get("summary") if isinstance(result, dict) else None
     if not isinstance(summary, str) or not summary.strip():
@@ -1682,7 +1638,7 @@ def classify(  # noqa: PLR0913
     # Ground truth the model can't hallucinate past: tmux's foreground process for the
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
     # log printing gemini-… lines is not the Gemini CLI).
-    payload = (f"{_parser_context(pane, repository, process_tool, visible, known)}\n\n{payload}"
+    payload = (f"{_parser_context(pane, repository, visible, known)}\n\n{payload}"
                f"{_auto_mode_trailer(visible)}")
     result = None
     prompt = ""
@@ -1798,31 +1754,6 @@ def classify(  # noqa: PLR0913
         result["tasks"] = validated
     if result.get("tasks") == []:
         result.pop("tasks")
-    # omp's title is its run state (title-generator.ts), and the title is itself a read,
-    # so it stands even after a failed parse. "π >": the turn is over, so job rows still on
-    # screen are finished history, and so are its workers (any omp still tracks stay
-    # counted by its row's "👥 N"). A parsed question or rewind still decides the activity:
-    # a turn that ends asking "Should I merge?" is idle to omp but a user-wait to us.
-    # "π !": its ask or approval prompt, a user wait even if the parse missed the question.
-    # A failed parse surfaces that wait, unless the last card was already one: that card
-    # has the answer controls, so it is kept and the screen retried. Any
-    # other separator is its working spinner: running, including while it waits on its own
-    # jobs (a parsed question still makes a user wait below); only compacting is finer.
-    omp = result.get("tool") == "omp" and _omp_title(pane)
-    state = omp and omp["state"]
-    if state == ">":
-        result.pop("subagents", None)
-        if not (result.get("question") or result.get("rewind")):
-            result["activity"] = "idle"
-            result.pop("waiting_on", None)
-            result.pop("parse_ok", None)
-    elif state == "!":
-        result.update(activity="waiting", waiting_on="user")
-        if prev_activity != "waiting":
-            result.pop("parse_ok", None)
-    elif state and result.get("activity") != "compacting":
-        result["activity"] = "running"
-        result.pop("parse_ok", None)
     # A turn Codex's own rollout has open is running: its "Working" row hides while a message
     # prints mid-turn, which reads as a finished turn on screen. A failed parse stays one,
     # to be retried: the open turn may be waiting on an approval the parse missed.

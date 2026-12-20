@@ -127,7 +127,7 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
         pane_index="0",
         id="%0",
         current_command=sample.current_command,
-        title=sample.title or sample.name,
+        title=sample.title or "",
         pid="0" if procs else "",
     )
     with patch.dict(os.environ, {
