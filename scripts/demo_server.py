@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import json
 import os
 import shutil
 import subprocess
@@ -21,6 +22,7 @@ import sys
 import tempfile
 import time
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,10 +45,11 @@ atexit.register(shutil.rmtree, RUN, ignore_errors=True)
 # Before openbus.server loads .env: an existing variable wins over the file, so an empty
 # one keeps a checkout's real telemetry endpoint from receiving demo traffic and its own
 # launcher menu (labels, icons) out of the shots — empty means the shipped
-# defaults. The tab titles name an invented host, not this machine. The agent-history root
-# points nowhere so New session's directory suggestions never carry real paths. Scratch's
-# mount is decided at import, so its dir must exist now (install() fills it).
-os.environ.update(OTEL_EXPORTER_OTLP_ENDPOINT="", TMUXRC_LAUNCHERS="",
+# defaults — and its single-pane target from hiding New session's installers. The tab
+# titles name an invented host, not this machine. The agent-history root points nowhere
+# so New session's directory suggestions never carry real paths. Scratch's mount is
+# decided at import, so its dir must exist now (install() fills it).
+os.environ.update(OTEL_EXPORTER_OTLP_ENDPOINT="", TMUXRC_LAUNCHERS="", TMUXRC_TARGET="",
                   TMUXRC_HOST_NAME="kestrel", AGENT_HISTORY_DIR="/nonexistent-demo-agent-history",
                   TMUXRC_SCRATCH_DIR=tempfile.mkdtemp(prefix="scratch-", dir=RUN))
 
@@ -75,6 +78,11 @@ except ImportError:
     restore = None
 
 from . import demo_fleet as demo
+
+# The shipped launchers and a gcloud one, which a blocked agy pane is offered (demo_fleet.AGY),
+# on both sides of a screenshot diff.
+os.environ["TMUXRC_LAUNCHERS"] = json.dumps([*server._DEFAULT_LAUNCHERS, {  # noqa: SLF001
+    "label": "Antigravity (gcloud)", "command": "AGY_ADC_AUTH=true agy", "icon": "antigravity"}])
 
 
 def _no_tmux(args, *_a, **_kw):
@@ -105,12 +113,13 @@ class DemoWatcher:
         self.events_log = demo.events_log()
         self.snapshots = {}
         self.tmux_running = True
+        self._version = 1
 
     @property
     def states(self):
         return list(FLEET.values()) + ([SIGN_IN] if _signing_in else [])
 
-    def state_version(self): return 1
+    def state_version(self): return self._version
     def pane_birth(self, _pane_id): return None
     def is_stale(self): return False
     def booted(self): return True
@@ -118,6 +127,8 @@ class DemoWatcher:
     def snapshot_text(self, *_): return None
     def note_live_poll(self, *_): pass
     def note_deck_poll(self): pass
+    def nudge(self): pass
+    def request_reparse(self, _pane_id): pass
     def label_for(self, pane_id): return pane_id
     def tool_for(self, _pane_id): return None
 
@@ -181,7 +192,18 @@ def install() -> None:
     if accounts:  # the fleet's own accounts, never a scan of this machine's config dirs
         accounts.report = lambda *_: {**demo.accounts(TWO_ACCOUNTS, _since_sign_in()),
                                       "shared": accounts.SHARED}
+        accounts.find = lambda config, provider=None: next(
+            (p for p in accounts.report()["profiles"] if p["dir"] == config
+             and provider in (None, p["provider"])), None)
     tmux.capture_pane = _capture
+    # The agents New session offers to install (TMUXRC_DEMO_MISSING, comma-separated), never
+    # what this machine has.
+    known = getattr(server, "AGENTS", {})  # a base before the agent registry has none
+    gone = {c for name in os.environ.get("TMUXRC_DEMO_MISSING", "").split(",")
+            for c in known.get(name, {}).get("commands", ())}
+    found = server._unavailable  # noqa: SLF001
+    server._unavailable = lambda command, *a, **k: (  # noqa: SLF001
+        f"{command} is not installed" if command.split()[0] in gone else found(command, *a, **k))
     tmux.capture_live = lambda pane_id: (_capture(pane_id), 0, "120")  # no history to page back
     if restore and hasattr(demo, "restore_seams"):
         for name, seam in demo.restore_seams().items():
@@ -192,17 +214,34 @@ def install() -> None:
         server.stale.read = lambda sid, n, _path=None: demo.stale_read(sid, n, FLEET.values())
     inodes = {}  # of the fleet's pages as seeded: one archived or deleted since is no error
     if hasattr(server, "side_by_side"):  # the fleet's one run; its repositories are invented
+        asked = {}  # run -> what Compare these was asked for, and got
+        def seen(e: dict) -> dict:
+            return e | {"server": tmux.server_uid(),
+                        "made": {n: inodes[n] for n in e.get("made", ())}}
         server.side_by_side.runs = lambda: [
-            r | {"entries": [e | {"server": tmux.server_uid(), "made": {
-                n: inodes[n] for n in e.get("made", ())}} for e in r["entries"]]}
+            r | {"entries": [seen(e) for e in r["entries"]], **deepcopy(asked.get(r["id"], {}))}
             for r in demo.side_by_side_runs()]
+        if hasattr(server, "quick_read"):  # its model and its agent are the fleet's too
+            server.quick_read.unset, server.quick_read.cents = lambda: None, lambda: 1
+            def quick(run_id: str, states: list, _nudge) -> None:
+                found = [server.side_by_side.produced(e, states)
+                         for e in server.side_by_side.get(run_id)["entries"]]
+                asked.setdefault(run_id, {})["read"] = demo.quick_read() | {
+                    "seen": [server.side_by_side.made_of(*f) for f in found]}
+            def review(run_id: str, launcher: dict, model: str | None, _config, *,
+                       transcripts: bool, usual: object) -> dict:  # noqa: ARG001
+                asked.setdefault(run_id, {})["review"] = seen(
+                    demo.review(launcher, model, transcripts=transcripts))
+                return asked[run_id]
+            server.quick_read.read, server.side_by_side.review = quick, review
         server.side_by_side.facts = lambda _run, n: demo.side_by_side_facts(n)
         server.side_by_side.source = lambda _cwd: {"repo": "/work/shop-api", "base": "7be41c09d2",
                                                    "from": "main", "uncommitted": 2, "inside": "",
                                                    "submodules": False,
                                                    "ignored": [".env", "dist/"]}
         server.side_by_side.stamp = lambda: "demo"
-        server.side_by_side.models = lambda _e, _cwd: ["example/large-2", "example/small-2"]
+        server.side_by_side.starts_on = lambda _repo: {"claude": "~/.claude", "codex": "~/.codex"}
+        server.side_by_side.models = lambda *_: ["example/large-2", "example/small-2"]
         server.side_by_side.observe = lambda _states: None
         server.side_by_side.repos = lambda _dirs: ["/work/shop-api", "/work/docs-site"]
     if hasattr(server, "report"):  # no transcript, index or GitHub is read
@@ -250,7 +289,8 @@ def install() -> None:
         path = request.url.path
         if request.method in ("GET", "HEAD") or path in (
                 "/api/scratch", "/api/launchers/models", "/api/side-by-side/source") or (
-                path.startswith("/api/side-by-side/") and path[-1].isdigit()):
+                path.startswith("/api/side-by-side/")
+                and (path[-1].isdigit() or path.endswith(("/read", "/review")))):
             return await call_next(request)
         if request.url.path == "/api/accounts" and request.method == "POST":  # the add flow
             return JSONResponse({"dir": (await request.json())["dir"], "existed": False})
@@ -259,6 +299,20 @@ def install() -> None:
         if request.url.path == "/api/accounts/login" and SIGN_IN:
             _signing_in.setdefault("at", time.time())
             return JSONResponse({"ok": True, "pane_id": SIGN_IN["pane_id"], "pid": "1"})
+        if request.url.path.startswith("/api/panes/") and request.url.path.endswith("/snooze"):
+            pane_id = request.url.path.removeprefix("/api/panes/").removesuffix("/snooze")
+            pane = FLEET.get(pane_id)
+            if pane is None:
+                return JSONResponse({"detail": "pane not found"}, status_code=404)
+            if request.method == "POST":
+                body = await request.json()
+                pane["snooze"] = {"until": body.get("until")}
+                server.app.state.watcher._version += 1  # noqa: SLF001
+                return JSONResponse({"ok": True, "snooze": pane["snooze"]})
+            if request.method == "DELETE":
+                pane.pop("snooze", None)
+                server.app.state.watcher._version += 1  # noqa: SLF001
+                return JSONResponse({"ok": True})
         return JSONResponse({"ok": True})
 
 

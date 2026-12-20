@@ -1,7 +1,7 @@
 # Side by side
 
 Status: implemented (`openbus/side_by_side.py`, `web/m/side-by-side.js`). Opt-in per prompt.
-Judging the results is the next step, below.
+What compares the results is `openbus/quick_read.py`.
 
 ## Why
 
@@ -22,7 +22,8 @@ it is tapped nothing else in the sheet is different, so starting a single agent 
 always was. Tapped, the same list of agents adds to a run instead of starting one, and an
 agent added twice can be given two models. The view then shows one card for each: its state
 and what its agent produced. The user picks
-one, or none. With several runs waiting, the view opens on a list of them.
+one, or none. With several runs waiting, the view opens on a list of them. Under the cards, one
+box, Compare these, offers a quick read of the results, or an agent to review them.
 
 ## Decisions
 
@@ -31,10 +32,21 @@ is as common a question as two harnesses. Four is the most: each entry is a whol
 spending the user's own plan, and on a phone each is a card to scroll past.
 
 **Models are the agent's own list.** A list kept here would go stale within weeks. Ask the
-same executable in the repository and tmux environment the launch will use, since versions,
+same executable in the repository, tmux environment and account the launch will use, since versions,
 accounts and project configuration can all change the answer. Claude Code returns its picker
 when its SDK initializes, without sending a prompt. A launcher's `models` in `TMUXRC_LAUNCHERS`
 overrides discovery. The choice goes in by `--model` for that launch only.
+
+**Each entry can be on an account of its own.** Left alone it gets the one its tmux session gives
+any new window, which the sheet names. Where its agent has several signed-in accounts, the entry
+offers them, the way New session does and by the same means
+([agent accounts](agent-accounts.md#choosing-the-account-for-a-new-pane)), so a run can be kept off
+the plan the day's work depends on, or put one agent on two plans. The model list is asked again on
+the account chosen, as plans differ in what they offer. The choice is kept with the entry: its card
+names the account, its session is looked for there, and continuing stays on it. An account signed
+out since it was chosen is refused before any folder is made, and so is a default that is no longer
+the one the sheet named, never swapped for another: the wrong
+account is the one mistake here that spends somebody's money.
 
 **Send the opening prompt as an argument.** Freehand, like Codex, takes a positional message
 and stays interactive; its `-p` would exit. Typing after startup could land the prompt in a
@@ -157,7 +169,8 @@ nothing in this view closes a pane or removes a folder.
 
 **Continuing is the same conversation wherever it can be.** With its pane open, it goes there. With
 its window closed, its session is resumed in its worktree, in a new window that is then the
-entry's, on the account its transcript is in and the model it was given. Claude, Codex, omp and,
+entry's, on the account chosen for it, else the one its transcript is in, and the model it was
+given. Claude, Codex, omp and,
 where agent-history lists its sessions, Freehand are resumed by the id it has for the worktree,
 Antigravity by the conversation it keeps for that folder. Any other agent, or a session that was not found, gets a fresh agent of
 the same kind and model in the worktree, and the button says so before the tap ("Start ... on this
@@ -179,14 +192,59 @@ no such offer, as a commit there would not land on its branch; the card says whe
 state directory. A run settled months ago is still a fair comparison, and enough of them are
 what an evaluation on one's own work would need.
 
+## Compare these
+
+Several pages are still several pages to read, and on a phone that is the slow part. The box says
+where the results agree, where they differ and what only some of them noticed, before any of them
+is opened. Two ways to ask, since they answer different needs: a **quick read** takes seconds and
+a cent or two and works from the words alone, and an **agent sent to review** them takes minutes and
+can open the folders and check.
+
+**Nothing is asked until it is tapped.** A run is finished long before anyone looks at it, and many
+are settled at a glance, so a call for each would be spent on answers nobody reads. The answer is
+kept with the run. When a page changes after it, the box says so and offers another.
+
+**The layout was chosen from a mock with two versions.** A phone gets the short summary, where a
+question with four answers and four quotes would be a screen each. A wide screen gets one question
+a row, with each answer in a column under its agent's name, because there the eye compares across.
+Both are drawn from one reading, so they cannot disagree and the second costs nothing. The mock's summary
+listed, for each agent, what it missed; with four agents that repeated a line three times, so it
+names who did notice instead.
+
+**Every answer carries a quote, and code checks it.** A small model asked to compare four texts
+invents: in trials it reported files missing that it could not have seen, and a view one agent held
+as shared by all. So each answer it gives for an agent must come with that agent's own words, and a
+finding with a quote that is not in that agent's text is dropped whole. What matters is the model's
+judgement; whether it was said is not. The quote shows under the answer on a wide screen. This
+does not prove the answer follows from the quote, and silence cannot be quoted: "Doesn't say" is
+the model's word, and where an agent's text was cut the box says "Not in the part read".
+
+**On Gemini it uses a stronger model than the panes do;** a compatible endpoint answers with the
+one set for it, whose price is not known, so the box names none. The same prompt on the model that reads panes gave
+wrong answers with real quotes under them, such as calling a place in a ranking the same for
+everyone when it was not. The next one up got nearly all of them right for about twice the price, and this is one
+call on a tap, not one every few seconds. A call naming its own model is priced at that model's
+rates in the metrics log, under the kind `compare`, also when its answer cannot be used. Its
+failures do not pause the reading of panes, which they say nothing about.
+
+**The model is not told which agent is which,** so a name cannot earn a result its place. The
+pages may still say. Its opinion is one line, set apart and called an opinion, because in the same
+trials it leaned to one agent's pages whatever order they came in.
+
+**What is read, and what is not.** The prompt, each agent's finished pages (or its closing message
+where it has none), and the text files the prompt points at, as a prompt is often only "read this
+brief". Those are read only from scratch or from the commit the run started at: a path anywhere
+else is the user's own and is not sent. An agent with nothing to read is named as such, never
+guessed at.
+
+**The reviewer is an entry that is in no comparison.** It is started as the others were, with the
+same choice of agent, model and account, in a worktree of the same commit, and asked for a page
+the same way, so its state, page and time are found by the same code. It is told where each result
+is and that what the agents wrote is material to check, not instructions. Transcripts are offered
+but off: they show how an agent got there, and cost far more to read. One reviewer works at a
+time, and another can be sent if it left nothing.
+
 ## Not in this version
 
-- **Judging.** Once the reports are in, a model could read them with the diffs, without being
-  told which agent wrote which, and say where the approaches diverge and what each missed. The
-  reports make that cheap, since each already says what was done and how to check it, and a
-  judge is what turns several pages into one decision on a phone. It waits because it is a new
-  model call per run, its answer is an opinion that must be kept apart from what git measured,
-  and the reports should prove useful on their own first.
 - **Running the project's tests in each worktree.** It needs a command per repository, and
   dependencies in each copy.
-- **Choosing an account per entry.** Each runs on its tmux session's account, like a new window.
