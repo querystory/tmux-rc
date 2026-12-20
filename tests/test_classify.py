@@ -1931,7 +1931,7 @@ def _ask(replies_fn, model_q=None, message=ASK):
 
 def test_closing_question_gets_model_replies_accept_then_decline_once(replies):
     make, calls = replies
-    answer = {"options": ["Yes, do both", "No, hold off", "Yes, but check before merging", ASK]}
+    answer = {"options": ["Yes, do both", "No, hold off", ASK]}
     for _ in range(2):
         assert _ask(make(answer))["options"] == ["Yes, do both", "No, hold off"]
     assert calls == [ASK]  # one call per distinct question, and it sees only the question
@@ -2004,21 +2004,23 @@ def test_an_offer_that_is_a_reply_buttons_opening_answer_is_dropped(replies):
         assert (out["question"]["options"], out["offers"]) == (buttons, ["push"])
 
 
-def test_only_the_accept_and_decline_survive_and_a_lone_option_is_unusable(replies):
+def test_only_an_accept_and_a_decline_are_usable(replies):
+    """Two replies are asked for: any other count is the model off its task, never picked
+    from by their words."""
     make, calls = replies
     five = {"options": ["Yes, all", "Yes, but check a", "Check b", "Check c", "No"]}
-    assert _ask(make(five))["options"] == ["Yes, all", "No"]
+    assert "options" not in _ask(make(five))
     late = {"options": ["No", "Yes, publish it", "Yes, but wait for approval"]}
-    assert _ask(make(late), message="Should I go?")["options"] == ["Yes, publish it", "No"]
+    assert "options" not in _ask(make(late), message="Should I go?")
     assert "options" not in _ask(make({"options": ["Yes"]}), message="Should I stop?")
     assert "options" not in _ask(make({"options": ["Yes"]}), message="Should I stop?")
     assert "options" not in _ask(make({"options": ["\x1b", ""]}), message="Should I stop?")
-    assert len(calls) == 5  # neither the lone option nor all-junk was cached
+    assert len(calls) == 5  # none of these was cached
 
 
 def test_reply_options_are_sanitized(replies):
     make, _ = replies
-    raw = ["Yes", "yes", "ok\x1b[A", "no\n", "x" * 61, 7, ASK, "Maybe", "Later", "Never", "No"]
+    raw = ["Yes", "yes", "ok\x1b[A", "x" * 61, 7, ASK, "No"]
     assert _ask(make({"options": raw}))["options"] == ["Yes", "No"]
 
 

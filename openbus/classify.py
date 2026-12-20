@@ -1183,17 +1183,13 @@ _replies: dict[str, list[str]] = {}  # by question text: one call per question, 
 def _reply_options(prompt: str, replies_fn) -> list[str]:
     """The model's reply buttons for `prompt`, or [] without a model or on an unusable
     answer (not cached: retried when the screen next changes or the daemon restarts, since
-    an unchanged screen is never re-parsed). Only an accept starting "Yes" and a decline
-    starting "No" are asked for, so those are what is kept, in that order."""
+    an unchanged screen is never re-parsed). Two are asked for, an accept and a decline:
+    any other count is unusable, as is an all-junk answer."""
     if prompt not in _replies and replies_fn:
         reply = replies_fn(_REPLIES_SYSTEM, prompt)
         if isinstance(reply, dict) and isinstance(reply.get("options"), list):
             got = _clean_options(reply["options"], prompt)
-            firsts: dict[str, str] = {}
-            for option in got:
-                firsts.setdefault(_opening(option), option)
-            got = [firsts[w] for w in ("yes", "no") if w in firsts]
-            if len(got) != 1 and (got or not reply["options"]):  # lone or all-junk: unusable
+            if len(got) in (0, 2) and (got or not reply["options"]):
                 if len(_replies) > 256:
                     _replies.clear()
                 _replies[prompt] = got
