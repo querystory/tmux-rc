@@ -67,6 +67,7 @@ def test_a_handed_over_command_keeps_its_bash_prefix():
     screen = "● Run it yourself:\n\n  ! gh pr merge 7 --squash\n\n❯ "
     offered = classify_mod.screen_offers(["gh pr merge 7 --squash", "ship it"], screen)
     assert offered == ["! gh pr merge 7 --squash"]  # "ship it" is not on the screen
+    assert classify_mod.screen_offers(["no"], "● Should I publish it now?\n\n❯ ") == []
     # Only a whole handed-over row: not part of one, prose punctuation, or shell negation.
     for row, offer in (("! make deploy --dry-run", "make deploy"),
                        ("Shipped! make tea", "make tea"),
@@ -2235,10 +2236,11 @@ def test_an_offer_the_screen_cut_is_the_replys_whole_command():
     shown = _auto_screen("Run it:\n\n  ! terraform apply\n  /tmp/demo/p.tfplan\n\n  Then tell me.")
     reply = "Run it:\n\n```\n! terraform apply /tmp/demo/p.tfplan\n```\n\nThen tell me."
     for offer, sent in (("! terraform apply", "! terraform apply /tmp/demo/p.tfplan"),
-                        ("! terraform", "! terraform apply /tmp/demo/p.tfplan"),
-                        ("! terra", "! terra")):  # not a word boundary: kept as the model gave it
+                        ("! terraform", "! terraform apply /tmp/demo/p.tfplan")):
         assert classify(_pane("claude"), shown, _llm({"offers": [offer]}), reply=reply)[
             "offers"] == [sent]
+    # Part of a word is not on the screen.
+    assert "offers" not in classify(_pane("claude"), shown, _llm({"offers": ["! terra"]}))
 
 
 def test_copyables_the_model_marks_to_send_here_are_offers_in_its_order():
