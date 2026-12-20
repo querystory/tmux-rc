@@ -97,12 +97,13 @@ class Clones:
             def refs() -> str | None:
                 return git(at, "for-each-ref", "refs/remotes/origin", "refs/screenshots", REFS)
             was = refs()
-            # As patterns: a ref named outright that isn't there fails the whole fetch. Less
-            # those of a longer number not asked for, as pr-7* is pr-70's too.
+            # A ref named outright that isn't there fails the whole fetch: so only those the
+            # remote has, by their exact names (a pattern pr-7* is pr-70's too).
+            shots = {f"refs/screenshots/pr-{n}" for n in numbers}
+            there = shots & {line.partition("\t")[2] for line in (
+                git(at, "ls-remote", "origin", *shots) or "").splitlines()} if shots else set()
             worked = fetch(at, "+refs/heads/*:refs/remotes/origin/*", *(
-                f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in numbers), *(
-                f"^refs/screenshots/pr-{n}{d}*" for n in numbers for d in range(10)
-                if not any(str(m).startswith(f"{n}{d}") for m in numbers)), *(
+                f"+{ref}:{ref}" for ref in sorted(there)), *(
                 f"+refs/pull/{n}/head*:{REFS}{n}/head*" for n in prs))
             done.put((at, worked, refs() != was))
 

@@ -7,7 +7,8 @@ threads, drafted to the session that works on it) are built. Assign and Adopt co
 
 The pull requests that come from the panes: those on a pane's own list (the watcher's), and
 those a session open in a pane opened (the agent-history index's). One stays after its pane
-closes, until it merges or closes, so work isn't lost when a session ends. It is never a list of
+closes, until it merges or closes, so work isn't lost when a session ends (one the export
+doesn't list yet returns once it does). It is never a list of
 everything open under the user's name: with many open, old drafts bury the few that matter.
 
 The open part is the user's move: a pull request on a pane's list that is Ready or Your call,

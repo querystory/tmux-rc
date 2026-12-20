@@ -322,6 +322,12 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world):
     world.prs.append(exported(8))  # the export catches up after its pane closed
     world.write()
     assert list(world.look()) == [8]
+    world.states = [{"pane_id": "%1", "prs": [{"repo": "elsewhere/shed", "number": 3}]}]
+    world.look()
+    assert "elsewhere/shed#3" in json.loads(world.board.store.read_text())
+    world.states = []
+    world.look()  # a repository the export covers nothing of: not waited for
+    assert "elsewhere/shed#3" not in json.loads(world.board.store.read_text())
 
 
 def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(world):
@@ -440,7 +446,8 @@ def test_the_rows_are_new_before_the_warning_goes(world, monkeypatch):
 
 def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch, tmp_path):
     ran = []
-    monkeypatch.setattr(pr_git, "git", lambda *_a: None)
+    monkeypatch.setattr(pr_git, "git", lambda _at, *args: "c\trefs/screenshots/pr-4\nc\trefs/x/pr-4"
+                        if args[0] == "ls-remote" else None)
     monkeypatch.setattr(pr_git, "fetch", lambda _at, *refs: ran.append(refs))
     clones = pr_git.Clones(tmp_path / "fetched.json")
     clones._at[REPO] = "/x/.git"
@@ -449,7 +456,7 @@ def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch,
     (args,) = ran
     assert not any("refs/pull" in a for a in args)
     assert [a for a in args if a.startswith("+refs/screenshots")] == [  # that PR's, not everyone's
-        "+refs/screenshots/pr-4*:refs/screenshots/pr-4*"]
+        "+refs/screenshots/pr-4:refs/screenshots/pr-4"]
 
 
 def test_resume_opens_the_session_or_says_why_not(monkeypatch):

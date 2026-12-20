@@ -76,14 +76,15 @@ def to_fix(text: str) -> bool:
         under = [(rest.removesuffix(")."), many)] if heading.startswith("#") and \
             "Codex review, round " in heading and many.isdecimal() and rest.endswith(").") else []
         for fields, many in [(f, None) for f in footers] + under:
-            pairs = [f.split(" ") for f in fields.split(", ") if f.count(" ") == 1]
-            # Read as text: clean is each of P0-P2 once, as ASCII zeros, and a total that is all
-            # P3s; a count missing, repeated or unread is not clean.
-            levels = [[n for p, n in pairs if p == level] for level in ("P0", "P1", "P2")]
-            p3 = next((n for p, n in pairs if p == "P3"), "0")
-            return not (all(len(n) == 1 and n[0].isascii() and n[0].isdigit()
-                            and not n[0].strip("0") for n in levels)
-                        and (many is None or many.lstrip("0") == p3.lstrip("0")))
+            # Read as text: clean is every field a level P0-P3 once with ASCII digits, P0-P2
+            # there and zero, and a total that is all P3s. Anything else is not clean.
+            parts = fields.split(", ")
+            found = dict(f.split(" ") for f in parts if f.count(" ") == 1)
+            return not (len(found) == len(parts) and {"P0", "P1", "P2"} <= set(found)
+                        <= {"P0", "P1", "P2", "P3"}
+                        and all(n.isascii() and n.isdigit() for n in found.values())
+                        and not any(found[p].strip("0") for p in ("P0", "P1", "P2"))
+                        and (many is None or many.lstrip("0") == found.get("P3", "0").lstrip("0")))
     return True
 
 
