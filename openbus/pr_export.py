@@ -39,9 +39,10 @@ def _own(text: str) -> list[str]:
     example of one is in a fenced block."""
     own, fence = [], ""
     for raw in (raw for raw in text.splitlines() if not raw.lstrip().startswith(">")):
-        line = raw.strip()  # a fence is indented less than four spaces; more is a fence's text
+        # A fence is indented less than four columns (a tab is four); more is a fence's text.
+        line, cols = raw.strip(), raw.expandtabs(4)
         mark = line[:len(line) - len(line.lstrip(line[:1]))] \
-            if line[:1] in "`~" and len(raw) - len(raw.lstrip(" ")) < 4 else ""
+            if line[:1] in "`~" and len(cols) - len(cols.lstrip(" ")) < 4 else ""
         if fence and mark.startswith(fence) and mark == line:  # as long, or longer, and alone
             fence = ""
         elif not fence and len(mark) >= 3:  # a fence is three or more
