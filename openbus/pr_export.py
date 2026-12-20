@@ -48,15 +48,22 @@ def is_round(text: str) -> bool:
 
 def to_fix(text: str) -> bool:
     """Whether a round found something to fix: a P0, P1 or P2 counted above zero on its count
-    line, "<sub>Codex review, round 5: P0 0, P1 0, P2 1</sub>" or "3 findings (P0 0, P1 1, ...).",
-    whole; a finding's own words never count."""
+    line, the footer "<sub>Codex review, round 5: P0 0, P1 0, P2 1</sub>" or "3 findings (P0 0,
+    P1 1, ...)." right under its "Codex review, round" heading. A finding's words never count,
+    nor an example in a fenced block."""
+    fenced, heading = False, False
     for line in _own(text):
+        if line.startswith("```"):
+            fenced = not fenced
+        if fenced or not line:
+            continue
         many, _, rest = line.partition(" findings (")
         if line.startswith("<sub>Codex review, round ") and line.endswith("</sub>"):
             fields = line.removesuffix("</sub>").partition(": ")[2]
-        elif many.isdecimal() and rest.endswith(")."):
+        elif heading and many.isdecimal() and rest.endswith(")."):
             fields = rest.removesuffix(").")
         else:
+            heading = line.startswith("#") and "Codex review, round " in line
             continue
         counts = dict(f.split(" ") for f in fields.split(", ") if f.count(" ") == 1)
         # Read as text: a count is ASCII digits, and any but zeros is something to fix.
@@ -218,10 +225,12 @@ def _titles(folder: Path) -> dict[tuple[str, int], dict]:
 
 
 def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dict]:
-    prs = {}
+    prs, owners = {}, {}  # (a repository's name, a number) -> the repositories that have it
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
         for r in csv.DictReader(rows):
             repo = "/".join(r["pr_url"].split("/")[3:5])
+            owners.setdefault((repo.rpartition("/")[2].lower(), int(r["pr_number"])), set()).add(
+                repo.lower())
             if (repo.lower(), int(r["pr_number"])) not in refs:
                 continue
             total, resolved = r["pr_review_thread_count"], r["pr_resolved_thread_count"]
@@ -238,13 +247,9 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dic
                 "asked": json.loads(r["pr_requested_reviewers"] or "[]"),
                 "decision": r["pr_review_decision"] or None, "reviews": [], "moved": None}
     # Activity names its repository without its owner; its link has both. Where it has no link,
-    # a name two tracked PRs share is no one's: someone else's approval could make one Ready.
-    by_name, shared = {}, set()
-    for (repo, number), pr in prs.items():
-        name = (repo.rpartition("/")[2], number)
-        if name in by_name:
-            shared.add(name)
-        by_name[name] = pr
+    # a name two PRs of the export share is no one's: another's approval could make one Ready.
+    by_name = {(repo.rpartition("/")[2], number): pr for (repo, number), pr in prs.items()
+               if len(owners[repo.rpartition("/")[2], number]) == 1}
     if not prs:
         return prs
     with (folder / FILES[1]).open(newline="", encoding="utf-8") as lines:
@@ -262,7 +267,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dic
             if r[url].startswith("https://github.com/") and len(full) == 2:
                 pr = prs.get(("/".join(full).lower(), n))
             else:
-                pr = None if (name := (r[repo].lower(), n)) in shared else by_name.get(name)
+                pr = by_name.get((r[repo].lower(), n))
             if not pr:
                 continue
             if r[event] == "reviewed":

@@ -108,10 +108,10 @@ def _status(f: dict) -> tuple[str, str]:
         return "fix", "its latest review found something to fix"
     if f["stacked"]:  # GitHub asks no approval to merge there, so it looks ready
         return "wait", f"goes into {f['base']}, which merges first"
-    # GitHub's own decision settles whether an approval still stands; where it makes none,
-    # one given before the latest commits does not.
-    if f["decision"] == "APPROVED" or (
-            f["decision"] is None and not f["asked"] and f["stands"] & set(approved)):
+    # An approval stands only for the commits written before it, the head Merge pins: GitHub may
+    # keep one past a push. With GitHub's word it is enough; with none, so is no review asked for.
+    if f["stands"] & set(approved) and (
+            f["decision"] == "APPROVED" or (f["decision"] is None and not f["asked"])):
         return "ready", f"approved by {', '.join(approved) or 'review'}"
     if f["asked"]:
         return "wait", f"review by {', '.join(f['asked'])}"

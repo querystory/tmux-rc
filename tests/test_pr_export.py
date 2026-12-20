@@ -92,7 +92,11 @@ def test_a_round_of_qs_review(text, is_):
     (("- [P3] Document why Codex review, round 6 links to docs/P2/2026.md\n"
       f"<sub>Codex review, round 8: P0 0, P1 0, P2 0, P3 1</sub>\n{M}"), False),
     (f"<sub>Codex review, round 9: P0 0, P1 {'9' * 5000}</sub>\n{M}", True),
-    (f"<sub>Codex review, round 9: P0 0, P1 \u00b2</sub>\n{M}", False)])
+    (f"<sub>Codex review, round 9: P0 0, P1 \u00b2</sub>\n{M}", False),
+    # An example quoted in a finding, fenced or not, before the real footer.
+    (("- [P3] the summary reads\n```\n3 findings (P0 0, P1 1, P2 2, P3 0).\n"
+      "<sub>Codex review, round 2: P1 1</sub>\n```\n3 findings (P0 0, P1 1, P2 2, P3 0).\n"
+      f"<sub>Codex review, round 10: P0 0, P1 0, P2 0, P3 1</sub>\n{M}"), False)])
 def test_a_round_found_something_to_fix(text, fix):
     assert pr_export.to_fix(text) is fix
 

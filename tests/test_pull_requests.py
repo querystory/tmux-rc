@@ -52,11 +52,12 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(reviews=[{**ROUND, "fix": True}]), clone(), "fix", "latest review found something"),
     (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0}]), clone(),
      "ready", "no approval needed"),
-    # A review stands only for commits written before it; GitHub settles what it decides.
+    # A review stands only for commits written before it, whatever GitHub still counts.
     (row(), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
     (row(reviews=[review("APPROVED")]), clone(wrote_at=300.0), "call", "ana reviewed an earlier"),
     (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(wrote_at=300.0),
-     "ready", "approved by ana"),
+     "call", "ana reviewed an earlier"),  # GitHub kept it past a push: Merge would pin the new head
+    (row(reviews=[review("APPROVED")], decision="APPROVED"), None, "call", "ana reviewed"),
     # However many rounds it had: the newest commits are what would merge.
     (row(reviews=[ROUND] * 3), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
     (row(), None, "wait", "in no clone here"),
@@ -501,3 +502,4 @@ def test_activity_goes_to_the_repository_its_link_names(world):
     got = pr_export._read(world.folder, {(REPO, 1), (other, 1)})
     assert [r["who"] for r in got[other, 1]["reviews"]] == ["ana"]
     assert got[REPO, 1]["reviews"] == []
+    assert pr_export._read(world.folder, {(REPO, 1)})[REPO, 1]["reviews"] == []  # untracked, still
