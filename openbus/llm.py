@@ -454,7 +454,7 @@ class _CacheEntry:
     __slots__ = ("cached_hits", "hits", "inflight", "live", "retry_after", "used")
 
     def __init__(self) -> None:
-        self.live: tuple[str, float] | None = None  # (resource name, monotonic expiry)
+        self.live: tuple[str, float, float] | None = None  # (name, safe_until, max_until)
         self.used = False                           # True once current live cache served a call
         self.inflight = False                       # True while background create/update runs
         self.retry_after: float | None = None
@@ -530,20 +530,30 @@ def _note_cache_failure(entry: _CacheEntry, exc: Exception, op: str) -> None:
     )
 
 
-def _cache_expiry(res, t_send: float, ttl: int) -> float:
-    """Derive monotonic expiry from server-clock timestamps while bounding reply-leg delay.
+def _warm_cache_auth(client) -> None:
+    """Refresh Vertex ADC credentials before stamping t_send so a slow token refresh does
+    not widen the [t_send, t_recv] expiry uncertainty interval."""
+    api = getattr(client, "_api_client", None)
+    if api is None or not getattr(api, "vertexai", False) or getattr(api, "api_key", None):
+        return
+    token_fn = getattr(api, "_access_token", None)
+    if callable(token_fn):
+        token_fn()
 
-    `remaining` uses only the server's clock (immune to host wall-clock skew). Subtracting
-    `min(elapsed, _TIMEOUT_MS / 1000, remaining / 2)` stays conservative under slow HTTP
-    replies without letting a long pre-request ADC refresh mark a fresh cache expired."""
-    t_recv = time.monotonic()
+
+def _cache_expiry(res, ttl: int, t_send: float, t_recv: float) -> tuple[float, float]:
+    """Return (safe_until, max_until) monotonic bounds from server-clock timestamps.
+
+    Because Gemini executed the create/update at some instant in [t_send, t_recv], its
+    true expiry lies in [t_send + remaining, t_recv + remaining]. Reads stop at
+    safe_until (never hitting an expired cache), while replacements wait until max_until
+    (never buying a duplicate cache while the old one could still be alive)."""
     expire = getattr(res, "expire_time", None)
     origin = getattr(res, "update_time", None) or getattr(res, "create_time", None)
     exp_ts = getattr(expire, "timestamp", None)
     orig_ts = getattr(origin, "timestamp", None)
     remaining = max(0.0, exp_ts() - orig_ts()) if callable(exp_ts) and callable(orig_ts) else ttl
-    reply_delay = min(max(0.0, t_recv - t_send), _TIMEOUT_MS / 1000, remaining / 2)
-    return t_recv + max(0.0, remaining - reply_delay)
+    return t_send + remaining, t_recv + remaining
 
 
 def _record_stamp(stamps: list[float], now: float) -> list[float]:
@@ -608,7 +618,8 @@ def _run_cache_worker(
 ) -> None:
     try:
         try:
-            caches = getattr(_client(), "caches", None)
+            client = _client()
+            caches = getattr(client, "caches", None)
         except Exception:  # noqa: BLE001 - _generate surfaces any client config error
             return
         if caches is None:
@@ -616,16 +627,18 @@ def _run_cache_worker(
 
         ttl_str = f"{ttl}s"
         if update_name is not None:
-            t_send = time.monotonic()
             try:
+                _warm_cache_auth(client)
+                t_send = time.monotonic()
                 updated = caches.update(
                     name=update_name,
                     config=types.UpdateCachedContentConfig(ttl=ttl_str),
                 )
-                expires_at = _cache_expiry(updated, t_send, ttl)
+                t_recv = time.monotonic()
+                safe_until, max_until = _cache_expiry(updated, ttl, t_send, t_recv)
                 with _cache_lock:
                     if entry.live is not None and entry.live[0] == update_name:
-                        entry.live = (update_name, expires_at)
+                        entry.live = (update_name, safe_until, max_until)
                 return
             except Exception as e:  # noqa: BLE001 - recreate only on 404 / NOT_FOUND
                 code = _error_code(e)
@@ -656,9 +669,11 @@ def _run_cache_worker(
             elif paused:
                 return
 
-        t_send = time.monotonic()
         try:
+            _warm_cache_auth(client)
+            t_send = time.monotonic()
             created = caches.create(model=model, config=create_config)
+            t_recv = time.monotonic()
         except Exception as e:  # noqa: BLE001 - cache failure must never break a parse
             _note_cache_failure(entry, e, "create")
             return
@@ -666,11 +681,11 @@ def _run_cache_worker(
         if not name:
             _note_cache_failure(entry, RuntimeError("cache create returned no name"), "create")
             return
-        expires_at = _cache_expiry(created, t_send, ttl)
+        safe_until, max_until = _cache_expiry(created, ttl, t_send, t_recv)
         discarded = False
         with _cache_lock:
             if entry.retry_after is None or time.monotonic() >= entry.retry_after:
-                entry.live = (name, expires_at)
+                entry.live = (name, safe_until, max_until)
                 entry.used = False
                 entry.cached_hits.clear()
             else:
@@ -746,8 +761,10 @@ def _get_prompt_cache(model: str, system: str, types) -> tuple[_CacheEntry | Non
                     _spawn_cache_worker(entry, model, system, types, full_ttl, live[0])
             return entry, live[0]
 
-        if entry.inflight:
-            return entry, None  # leave entry.live intact until the in-flight worker resolves
+        if entry.inflight or (live is not None and now < live[2]):
+            # Leave entry.live intact while a worker is in flight or inside the
+            # [safe_until, max_until) expiry uncertainty window (no duplicate creates).
+            return entry, None
         if live is not None:
             entry.live = None
             entry.used = False

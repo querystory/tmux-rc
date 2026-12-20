@@ -538,17 +538,16 @@ def test_server_expire_time_drives_cache_expiry_on_create_and_update(env, monkey
     # Host wall clock skewed +120s fast relative to the server's clock.
     wall = _Clock(1_800_000_120.0)
     monkeypatch.setattr(llm.time, "time", wall)
-    monkeypatch.setattr(llm, "_TIMEOUT_MS", 20_000)
     stamps: dict[str, object] = {}
 
     def create_with_expire(*, model, config):
-        # 30s elapsed (> 20s timeout): reply delay caps at 20s -> expires at t_recv + 380s.
-        clock.advance(30)
-        wall.advance(30)
-        stamps["created"] = clock()
-        fake.creates.append((model, config))
+        stamps["create_send"] = clock()
         server_now = datetime.fromtimestamp(wall() - 120.0, tz=UTC)
         stamps["server_create"] = server_now
+        clock.advance(5)
+        wall.advance(5)
+        stamps["create_recv"] = clock()
+        fake.creates.append((model, config))
         return SimpleNamespace(
             name="projects/test/locations/global/cachedContents/1",
             create_time=server_now,
@@ -556,12 +555,12 @@ def test_server_expire_time_drives_cache_expiry_on_create_and_update(env, monkey
         )
 
     def update_with_expire(*, name, config):
-        # 15s elapsed (<= 20s timeout): reply delay = 15s -> expires at t_recv + 1185s.
-        clock.advance(15)
-        wall.advance(15)
-        stamps["updated"] = clock()
-        fake.updates.append((name, config))
+        stamps["update_send"] = clock()
         server_now = datetime.fromtimestamp(wall() - 120.0, tz=UTC)
+        clock.advance(3)
+        wall.advance(3)
+        stamps["update_recv"] = clock()
+        fake.updates.append((name, config))
         return SimpleNamespace(
             name=name,
             create_time=stamps["server_create"],
@@ -578,80 +577,125 @@ def test_server_expire_time_drives_cache_expiry_on_create_and_update(env, monkey
             wall.advance(1)
     llm._wait_prompt_caches()
     entry = next(iter(llm._prompt_caches.values()))
-    assert entry.live[1] == pytest.approx(stamps["created"] + 380.0)
+    assert entry.live[1] == pytest.approx(stamps["create_send"] + 400.0)
+    assert entry.live[2] == pytest.approx(stamps["create_recv"] + 400.0)
 
     # Drive 3 cached reads inside the renewal recency window, then enter refresh margin.
-    clock.advance(250)
-    wall.advance(250)
+    clock.advance(270)
+    wall.advance(270)
     for i in range(llm._CACHE_MIN_HITS):
         assert llm.classify_text(_LONG_SYSTEM, f"use-{i}") == {"activity": "idle"}
         clock.advance(1)
         wall.advance(1)
-    clock.advance(20)  # now 273s after create (within 120s margin of 380s remaining)
+    clock.advance(20)
     wall.advance(20)
     assert llm.classify_text(_LONG_SYSTEM, "p-renew") == {"activity": "idle"}
     llm._wait_prompt_caches()
     assert len(fake.updates) == 1
-    assert entry.live[1] == pytest.approx(stamps["updated"] + 1185.0)
+    assert entry.live[1] == pytest.approx(stamps["update_send"] + 1200.0)
+    assert entry.live[2] == pytest.approx(stamps["update_recv"] + 1200.0)
 
 
-def test_expiry_accounts_for_reply_delay_and_survives_slow_cred_refresh(env, monkeypatch):
+def test_expiry_handles_reply_delay_and_slow_cred_refresh(env, monkeypatch):
     fake, clock = env
-    wall = _Clock(1_800_000_120.0)  # +120s host skew
+    wall = _Clock(1_800_000_120.0)  # +120s host wall-clock skew
     monkeypatch.setattr(llm.time, "time", wall)
-    monkeypatch.setattr(llm, "_TIMEOUT_MS", 20_000)
     monkeypatch.setenv("TMUXRC_LLM_CACHE_TTL_S", "60")
 
-    # Case 1: 60s cache with 12s reply delay -> expires at t_send + 60s (not t_recv + 60s).
-    delay = [12.0]
-
-    def create_delayed(*, model, config):
-        clock.advance(delay[0])
-        wall.advance(delay[0])
-        fake.creates.append((model, config))
+    # Case 1: 25s reply delay AFTER Gemini creates a 60s cache (server expires at t0+60s).
+    def create_with_reply_delay(*, model, config):
         server_now = datetime.fromtimestamp(wall() - 120.0, tz=UTC)
+        exp = server_now + timedelta(seconds=60)
+        clock.advance(25)
+        wall.advance(25)
+        fake.creates.append((model, config))
         return SimpleNamespace(
             name=f"projects/test/locations/global/cachedContents/{len(fake.creates)}",
             create_time=server_now,
-            expire_time=server_now + timedelta(seconds=60),
+            expire_time=exp,
         )
 
-    fake.create_hook = create_delayed
-    t_send_1 = clock() + 2  # 3rd hit happens after two 1s advances
+    fake.create_hook = create_with_reply_delay
+    t0 = clock() + 2  # 3rd hit happens after two 1s advances
     for i in range(llm._CACHE_MIN_HITS):
         assert llm.classify_text(_LONG_SYSTEM, f"c1-{i}") == {"activity": "idle"}
         if i < llm._CACHE_MIN_HITS - 1:
             clock.advance(1)
             wall.advance(1)
     llm._wait_prompt_caches()
-    entry = next(iter(llm._prompt_caches.values()))
-    assert entry.live[1] == pytest.approx(t_send_1 + 60.0)
 
-    # Read at t_send + 61s runs uncached instead of hitting an expired cache.
-    clock.advance(t_send_1 + 61.0 - clock())
-    assert llm.classify_text(_LONG_SYSTEM, "after-61s") == {"activity": "idle"}
+    # Reads use the cache up to t0+59s (safe_until = t0+60s).
+    clock.advance(t0 + 59.0 - clock())
+    assert llm.classify_text(_LONG_SYSTEM, "at-59s") == {"activity": "idle"}
+    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
+
+    # At t0+60.5s (past safe_until), reads run uncached; 3+ reads in [61..80s] must NOT
+    # buy a duplicate replacement before max_until (t0+85s).
+    clock.advance(1.5)
+    assert llm.classify_text(_LONG_SYSTEM, "at-60.5s") == {"activity": "idle"}
     assert fake.generates[-1]["config"].cached_content is None
+    for s in (61.0, 70.0, 80.0):
+        clock.advance(t0 + s - clock())
+        assert llm.classify_text(_LONG_SYSTEM, f"at-{s}s") == {"activity": "idle"}
+        assert fake.generates[-1]["config"].cached_content is None
     llm._wait_prompt_caches()
+    assert len(fake.creates) == 1
 
-    # Case 2: 60s cache with 70s pre-request credential refresh -> reply delay caps at 20s,
-    # leaving 40s live after t_recv without discarding the fresh cache or buying a duplicate.
+    # Past max_until (t0+86s): old cache guaranteed expired -> replacement allowed.
+    clock.advance(t0 + 86.0 - clock())
+    assert llm.classify_text(_LONG_SYSTEM, "at-86s") == {"activity": "idle"}
+    llm._wait_prompt_caches()
+    assert len(fake.creates) == 2
+
+    # Case 2: 70s credential refresh in _api_client._access_token() BEFORE caches.create()
+    # on a 60s cache -> full 60s usable through t+129s, stops at t+130.5s, 0 duplicate creates.
     llm._clear_prompt_caches()
     fake.creates.clear()
-    delay[0] = 70.0
+    auth_calls = []
+
+    def slow_access_token():
+        auth_calls.append(1)
+        clock.advance(70)
+        wall.advance(70)
+        return "example-token"
+
+    fake._api_client = SimpleNamespace(
+        vertexai=True, api_key=None, _access_token=slow_access_token,
+    )
+
+    def create_after_auth(*, model, config):
+        server_now = datetime.fromtimestamp(wall() - 120.0, tz=UTC)
+        fake.creates.append((model, config))
+        return SimpleNamespace(
+            name="projects/test/locations/global/cachedContents/1",
+            create_time=server_now,
+            expire_time=server_now + timedelta(seconds=60),
+        )
+
+    fake.create_hook = create_after_auth
+    t_auth_start = clock() + 2
     for i in range(llm._CACHE_MIN_HITS):
         assert llm.classify_text(_LONG_SYSTEM, f"c2-{i}") == {"activity": "idle"}
         if i < llm._CACHE_MIN_HITS - 1:
             clock.advance(1)
             wall.advance(1)
     llm._wait_prompt_caches()
-    t_recv_2 = clock()
-    entry2 = next(iter(llm._prompt_caches.values()))
-    assert entry2.live[1] == pytest.approx(t_recv_2 + 40.0)
+    assert len(auth_calls) == 1
+    assert len(fake.creates) == 1
 
-    clock.advance(1)
-    assert llm.classify_text(_LONG_SYSTEM, "fresh-after-refresh") == {"activity": "idle"}
+    # Stays live right through t_auth_start + 129s (70s refresh + 59s cache lifetime)
+    # with zero early expiry or duplicate creates.
+    clock.advance(t_auth_start + 129.0 - clock())
+    assert llm.classify_text(_LONG_SYSTEM, "at-129s") == {"activity": "idle"}
+    llm._wait_prompt_caches()
     assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
     assert len(fake.creates) == 1
+
+    # Stops using the expired cache at t_auth_start + 130.5s (70s refresh + 60.5s).
+    clock.advance(1.5)
+    assert llm.classify_text(_LONG_SYSTEM, "at-130.5s") == {"activity": "idle"}
+    assert fake.generates[-1]["config"].cached_content is None
+    llm._wait_prompt_caches()
 
 
 def test_note_cache_failure_logs_effective_remaining_pause(env, caplog):
@@ -794,7 +838,7 @@ def test_404_eviction_does_not_clobber_newer_cache(env):
     entry = next(iter(llm._prompt_caches.values()))
     old_name = entry.live[0]
 
-    entry.live = ("projects/test-project/locations/global/cachedContents/99", 9999.0)
+    entry.live = ("projects/test-project/locations/global/cachedContents/99", 9999.0, 9999.0)
     llm._evict_cache(entry, old_name)
     assert entry.live[0].endswith("/cachedContents/99")
 
