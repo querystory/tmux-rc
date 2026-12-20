@@ -1,7 +1,6 @@
 # Design: prompt caching — where the classifier bill actually goes, and how to cut it
 
-Status: **option 1 implemented** (`openbus/llm.py`; `TMUXRC_LLM_CACHE=0` disables for A/B,
-`TMUXRC_LLM_CACHE_TTL_S` defaults to 1800s). Companion to
+Status: **option 1 implemented** (`openbus/llm.py`; see [Shipped policy](#shipped-policy)). Companion to
 [parse-cadence.md](parse-cadence.md), which decides *when* we call the LLM; this doc
 decides *what each call should cost*. Everything here is grounded in live probes run
 against the production model (Vertex `gemini-3.1-flash-lite`, 2026-08-15) and the fleet
@@ -107,3 +106,29 @@ summary already fires), keeping the cadence as a floor.
 3. Transition-triggered summary refresh (parse-cadence.md follow-up, ~10 lines).
 4. Revisit the transcript hybrid and/or a provider A/B only with cached-token telemetry
    in hand and a bill that justifies the complexity.
+
+## Shipped policy
+
+The measurements above reflect the August 2026 probe (when `parser_prompt.txt` was ~6k
+tokens and a single-variant 1h cache was sketched). The implementation in `openbus/llm.py`
+keeps the same explicit `CachedContent` design with operational guardrails for real fleets:
+
+- **Enabled by default on Gemini backends** (Vertex and Gemini API; compatible endpoints
+  and plain-text `one_sentence()` calls are untouched). Set `TMUXRC_LLM_CACHE=0` (`false`,
+  `off`, `no`) to disable for A/B comparison against the GCP billing export.
+- **Multi-cache keying**: entries are keyed by `(provider, project, location, model,
+  sha256(system))`, so agent-specific prompt variants, `TMUXRC_SUMMARY_LANGUAGE`, and
+  model overrides each keep an isolated cache without invalidating one another.
+- **Non-blocking background lifecycle**: `caches.create` and `caches.update` run on a
+  small bounded daemon pool isolated from the generation concurrency semaphore, so a slow
+  or stalled cache RPC never adds latency to pane reads, starves generation slots, or arms
+  the global backoff.
+- **Sparse-traffic guard and TTL ramp**: only prompts at or above 16,000 characters
+  (~4,096-token Gemini 3.x cache floor) and seen at least 3 times within 10 minutes create
+  a cache. New caches start at a 10-minute TTL (breaking even on ~2 cached hits) and
+  extend via `caches.update` to the full TTL (`TMUXRC_LLM_CACHE_TTL_S`, default 1800s,
+  minimum 60s) when still active within 2 minutes of expiry.
+- **Fail-open error isolation**: cache creation/update errors and mid-flight 404/400/403
+  cache rejections evict and fall back transparently to uncached `system_instruction` with
+  per-key cooldowns (including a 5-minute cooldown if a newly created cache fails before
+  serving a single request), without breaking parses or arming the shared backoff.

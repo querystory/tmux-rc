@@ -1,6 +1,7 @@
 """Explicit Vertex/Gemini context caching in openbus/llm.py."""
 
 import json
+import logging
 import threading
 from types import SimpleNamespace
 
@@ -86,16 +87,27 @@ class _FakeGemini:
         return SimpleNamespace(text='{"activity": "idle"}', usage_metadata=usage)
 
 
+def _warm_cache(clock: _Clock, system: str = _LONG_SYSTEM, *, use_once: bool = True) -> None:
+    """Drive a prompt through the 3-hit gate + background create (+ optional first cached hit)."""
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(system, f"warm-{i}") == {"activity": "idle"}
+        clock.advance(1)
+    llm._wait_prompt_caches()
+    if use_once:
+        assert llm.classify_text(system, "warm-hit") == {"activity": "idle"}
+        clock.advance(1)
+
+
 @pytest.fixture
 def env(monkeypatch):
     llm._clear_prompt_caches()
     llm._backoff.update(delay=0.0, until=0.0, armed=0.0, reason="")
     llm.last_error["msg"] = None
+    monkeypatch.setattr(llm, "_bad_ttl_warned", None)
     monkeypatch.delenv("TMUXRC_LLM_CACHE", raising=False)
+    monkeypatch.delenv("TMUXRC_LLM_CACHE_TTL_S", raising=False)
     monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
     monkeypatch.delenv("VERTEX_AI_REGION_GEMINI", raising=False)
-    monkeypatch.setattr(llm, "_CACHE_TTL_S", 1800)
-    monkeypatch.setattr(llm, "_CACHE_MARGIN_S", 120)
     for var in ("TMUXRC_LLM_API", "TMUXRC_LLM_BASE_URL", "TMUXRC_LLM_MODEL", "TMUXRC_LLM_API_KEY"):
         monkeypatch.delenv(var, raising=False)
     clock = _Clock()
@@ -106,28 +118,37 @@ def env(monkeypatch):
     monkeypatch.setattr(llm._metrics, "info", lambda *_a: None)
     monkeypatch.setattr(llm, "_emit", lambda *_a, **_k: None)
     yield fake, clock
+    llm._wait_prompt_caches()
     llm._clear_prompt_caches()
     llm._backoff.update(delay=0.0, until=0.0, armed=0.0, reason="")
     llm.last_error["msg"] = None
 
 
-def test_second_hit_creates_and_reuses_cache(env):
+def test_third_hit_creates_in_background_and_subsequent_calls_reuse(env):
     fake, clock = env
-    assert llm.classify_text(_LONG_SYSTEM, "pane 1", thinking="minimal") == {"activity": "idle"}
+    for i in range(2):
+        assert llm.classify_text(_LONG_SYSTEM, f"pane {i}", thinking="minimal") == {
+            "activity": "idle",
+        }
+        clock.advance(5)
+    llm._wait_prompt_caches()
     assert len(fake.creates) == 0
-    assert fake.generates[0]["config"].cached_content is None
-    assert fake.generates[0]["config"].system_instruction == _LONG_SYSTEM
 
-    clock.advance(5)
+    # 3rd hit within 10m runs uncached immediately and kicks off background create at 10m TTL.
     assert llm.classify_text(_LONG_SYSTEM, "pane 2", thinking="minimal") == {"activity": "idle"}
+    assert fake.generates[2]["config"].cached_content is None
+    llm._wait_prompt_caches()
     assert len(fake.creates) == 1
     model, create_cfg = fake.creates[0]
     assert model == llm._MODEL
     assert create_cfg.system_instruction == _LONG_SYSTEM
     assert create_cfg.contents is None
-    assert create_cfg.ttl == f"{llm._CACHE_TTL_S}s"
+    assert create_cfg.ttl == f"{llm._CACHE_INITIAL_TTL_S}s"
 
-    gen_cfg = fake.generates[1]["config"]
+    # 4th & 5th hits reuse the cache with no extra create/update.
+    clock.advance(5)
+    assert llm.classify_text(_LONG_SYSTEM, "pane 3", thinking="minimal") == {"activity": "idle"}
+    gen_cfg = fake.generates[3]["config"]
     assert gen_cfg.cached_content.endswith("/cachedContents/1")
     assert gen_cfg.system_instruction is None
     assert gen_cfg.response_mime_type == "application/json"
@@ -135,170 +156,154 @@ def test_second_hit_creates_and_reuses_cache(env):
     assert gen_cfg.thinking_config is not None
 
     clock.advance(10)
-    assert llm.classify_text(_LONG_SYSTEM, "pane 3") == {"activity": "idle"}
-    assert len(fake.creates) == 1
-    assert len(fake.updates) == 0
-    assert fake.generates[2]["config"].cached_content == gen_cfg.cached_content
+    assert llm.classify_text(_LONG_SYSTEM, "pane 4") == {"activity": "idle"}
+    assert len(fake.creates) == 1 and len(fake.updates) == 0
+    assert fake.generates[4]["config"].cached_content == gen_cfg.cached_content
+
+
+def test_sparse_traffic_outside_hit_window_never_creates_cache(env):
+    fake, clock = env
+    for i in range(5):
+        assert llm.classify_text(_LONG_SYSTEM, f"sparse-{i}") == {"activity": "idle"}
+        clock.advance(llm._CACHE_HIT_WINDOW_S // 2 + 10)  # <= 2 hits in any 10m window
+    llm._wait_prompt_caches()
+    assert len(fake.creates) == 0
 
 
 def test_cache_key_isolates_prompt_model_and_destination(env, monkeypatch):
     fake, clock = env
     other_prompt = _LONG_SYSTEM + "\nExtra variant rules."
-    for prompt in (_LONG_SYSTEM, _LONG_SYSTEM, other_prompt, other_prompt):
-        assert llm.classify_text(prompt, "pane") == {"activity": "idle"}
-        clock.advance(1)
+    _warm_cache(clock, _LONG_SYSTEM)
+    _warm_cache(clock, other_prompt)
     assert len(fake.creates) == 2
-    assert fake.generates[1]["config"].cached_content != fake.generates[3]["config"].cached_content
+    assert fake.generates[3]["config"].cached_content != fake.generates[7]["config"].cached_content
 
     monkeypatch.setenv("VERTEX_AI_REGION_GEMINI", "us-central1")
-    for _ in range(2):
-        assert llm.classify_text(_LONG_SYSTEM, "pane") == {"activity": "idle"}
-        clock.advance(1)
+    _warm_cache(clock, _LONG_SYSTEM)
     assert len(fake.creates) == 3
 
     monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "example-key")
-    for _ in range(2):
-        assert llm.classify_text(_LONG_SYSTEM, "pane") == {"activity": "idle"}
-        clock.advance(1)
+    _warm_cache(clock, _LONG_SYSTEM)
     assert len(fake.creates) == 4
 
 
-def test_single_flight_concurrency_creates_once_without_blocking_other_keys(env):
-    fake, _ = env
+def test_hung_background_create_never_blocks_panes_or_starves_generation_slots(env, monkeypatch):
+    fake, clock = env
     create_started = threading.Event()
-    allow_create = threading.Event()
+    release_hang = threading.Event()
     other_prompt = _LONG_SYSTEM + "\nSeparate prompt key."
 
-    def gated_create(*, model, config):
+    def hang_prompt_a(*, model, config):
         if config.system_instruction == _LONG_SYSTEM:
             create_started.set()
-            assert allow_create.wait(5), "timed out waiting for release"
+            assert release_hang.wait(5), "hung create was not released"
 
-    fake.create_hook = gated_create
+    fake.create_hook = hang_prompt_a
+    # Exhaust a 1-slot cache pool with hung key A while keeping 1 generation slot.
+    monkeypatch.setattr(llm, "_cache_slots", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(llm, "_slots", threading.BoundedSemaphore(1))
+    try:
+        for i in range(llm._CACHE_MIN_HITS):
+            assert llm.classify_text(_LONG_SYSTEM, f"init-{i}") == {"activity": "idle"}
+            clock.advance(1)
+        assert create_started.wait(5), "background create should have started"
 
-    # Prime both keys past the 1st-hit gate.
-    assert llm.classify_text(_LONG_SYSTEM, "warm-a") == {"activity": "idle"}
-    assert llm.classify_text(other_prompt, "warm-b") == {"activity": "idle"}
+        # With _cache_slots exhausted and only 1 generation slot, pane reads still succeed
+        # immediately uncached (proving hung cache workers consume zero _slots).
+        assert llm.classify_text(_LONG_SYSTEM, "single-slot-a") == {"activity": "idle"}
+        for i in range(llm._CACHE_MIN_HITS):
+            assert llm.classify_text(other_prompt, f"other-{i}") == {"activity": "idle"}
 
-    results = []
-    barrier = threading.Barrier(8)
+        # 8 concurrent calls for key A complete immediately uncached with no duplicate creates.
+        monkeypatch.setattr(llm, "_slots", threading.BoundedSemaphore(8))
+        barrier = threading.Barrier(8)
+        results = []
 
-    def worker(i: int):
-        barrier.wait()
-        results.append(llm.classify_text(_LONG_SYSTEM, f"pane-{i}"))
+        def worker(i: int):
+            barrier.wait()
+            results.append(llm.classify_text(_LONG_SYSTEM, f"pane-{i}"))
 
-    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
-    for t in threads:
-        t.start()
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(5)
+        assert len(results) == 8 and all(r == {"activity": "idle"} for r in results)
+        assert not llm.backing_off()
+    finally:
+        release_hang.set()
+        llm._wait_prompt_caches()
 
-    assert create_started.wait(5), "first worker should enter caches.create"
-    # While key A is blocked in caches.create, key B must complete immediately (global lock free).
-    assert llm.classify_text(other_prompt, "pane-b") == {"activity": "idle"}
-    allow_create.set()
-    for t in threads:
-        t.join(5)
-
-    assert len(results) == 8 and all(r == {"activity": "idle"} for r in results)
-    creates_a = [c for c in fake.creates if c[1].system_instruction == _LONG_SYSTEM]
-    creates_b = [c for c in fake.creates if c[1].system_instruction == other_prompt]
-    assert len(creates_a) == 1
-    assert len(creates_b) == 1
-    cached_a = [g for g in fake.generates if g["contents"][0].startswith("pane-")]
-    assert len(cached_a) == 9
-    assert all(g["config"].cached_content is not None for g in cached_a)
-
-
-def test_cold_startup_burst_creates_at_most_one_cache(env):
-    fake, _ = env
-    barrier = threading.Barrier(8)
-    results = []
-
-    def worker(i: int):
-        barrier.wait()
-        results.append(llm.classify_text(_LONG_SYSTEM, f"cold-{i}"))
-
-    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(5)
-
-    assert len(results) == 8 and all(r == {"activity": "idle"} for r in results)
-    assert len(fake.creates) == 1
-    cached = [g for g in fake.generates if g["config"].cached_content is not None]
-    uncached = [g for g in fake.generates if g["config"].cached_content is None]
-    assert len(uncached) == 1 and len(cached) == 7
+    # Exactly one cache created for key A; key B skipped spawning while _cache_slots was full.
+    assert [c[1].system_instruction for c in fake.creates] == [_LONG_SYSTEM]
 
 
-def test_ttl_refresh_via_update_and_recreation_after_expiry(env):
+def test_ttl_ramps_from_initial_to_full_on_update_and_resets_after_idle(env):
     fake, clock = env
-    ttl = llm._CACHE_TTL_S
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    full_ttl = llm._CACHE_DEFAULT_TTL_S
     margin = llm._CACHE_MARGIN_S
 
-    # Create cache at t=1000 (expires at 1000 + ttl).
-    assert llm.classify_text(_LONG_SYSTEM, "p1") == {"activity": "idle"}
-    assert llm.classify_text(_LONG_SYSTEM, "p2") == {"activity": "idle"}
+    _warm_cache(clock)  # creates 10m cache at t=1002 (expires at 1602)
     assert len(fake.creates) == 1 and len(fake.updates) == 0
+    assert fake.creates[0][1].ttl == f"{initial_ttl}s"
 
-    # Inside refresh margin -> caches.update extends TTL without creating a new cache.
-    clock.advance(ttl - margin + 10)
-    assert llm.classify_text(_LONG_SYSTEM, "p3") == {"activity": "idle"}
+    # Inside refresh margin -> returns live cache immediately & triggers background 30m update.
+    clock.advance(initial_ttl - margin + 10)
+    assert llm.classify_text(_LONG_SYSTEM, "p-refresh") == {"activity": "idle"}
+    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
+    llm._wait_prompt_caches()
     assert len(fake.creates) == 1 and len(fake.updates) == 1
     assert fake.updates[0][0].endswith("/cachedContents/1")
-    assert fake.updates[0][1].ttl == f"{ttl}s"
+    assert fake.updates[0][1].ttl == f"{full_ttl}s"
 
-    # Still warm after update -> no extra update/create.
-    clock.advance(margin + 50)
-    assert llm.classify_text(_LONG_SYSTEM, "p4") == {"activity": "idle"}
+    # Still warm well past original 10m expiry -> no extra update/create.
+    clock.advance(initial_ttl + 50)
+    assert llm.classify_text(_LONG_SYSTEM, "p-warm") == {"activity": "idle"}
+    llm._wait_prompt_caches()
     assert len(fake.creates) == 1 and len(fake.updates) == 1
 
-    # Expired after short idle (< ttl since last seen) -> recreates immediately.
-    clock.advance(ttl - 10)
-    assert llm.classify_text(_LONG_SYSTEM, "p5") == {"activity": "idle"}
-    assert len(fake.creates) == 2
-    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
-
-    # Expired after overnight idle (>= ttl since last seen) -> waits for 2nd hit again.
-    clock.advance(ttl + 500)
-    assert llm.classify_text(_LONG_SYSTEM, "morning-1") == {"activity": "idle"}
-    assert len(fake.creates) == 2
+    # Expired after overnight idle (>= 10m since last hit) -> resets to 3-hit gate.
+    clock.advance(full_ttl + 500)
+    for i in range(2):
+        assert llm.classify_text(_LONG_SYSTEM, f"morning-{i}") == {"activity": "idle"}
+        clock.advance(2)
+    llm._wait_prompt_caches()
+    assert len(fake.creates) == 1
     assert fake.generates[-1]["config"].cached_content is None
 
-    clock.advance(5)
     assert llm.classify_text(_LONG_SYSTEM, "morning-2") == {"activity": "idle"}
-    assert len(fake.creates) == 3
-    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/3")
+    llm._wait_prompt_caches()
+    assert len(fake.creates) == 2
 
 
 def test_update_404_recreates_and_update_503_cools_down_without_backoff(env):
     fake, clock = env
-    ttl = llm._CACHE_TTL_S
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
     margin = llm._CACHE_MARGIN_S
+    _warm_cache(clock)
 
-    assert llm.classify_text(_LONG_SYSTEM, "p1") == {"activity": "idle"}
-    assert llm.classify_text(_LONG_SYSTEM, "p2") == {"activity": "idle"}
-
-    # 404 on update (server evicted early) -> falls through to caches.create seamlessly.
+    # 404 on background update -> falls through to caches.create seamlessly.
     fake.update_hook = lambda **_: (_ for _ in ()).throw(_APIError("NOT_FOUND", code=404))
-    clock.advance(ttl - margin + 5)
-    assert llm.classify_text(_LONG_SYSTEM, "p3") == {"activity": "idle"}
+    clock.advance(initial_ttl - margin + 5)
+    assert llm.classify_text(_LONG_SYSTEM, "p-upd-404") == {"activity": "idle"}
+    llm._wait_prompt_caches()
     assert len(fake.creates) == 2
-    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
+    assert fake.creates[1][1].ttl == f"{llm._CACHE_DEFAULT_TTL_S}s"
 
-    # 503 on update -> transient cooldown, falls back uncached without calling create or _backoff.
+    # 503 on background update -> transient cooldown, no recreate, no _backoff.
     fake.update_hook = lambda **_: (_ for _ in ()).throw(_APIError("UNAVAILABLE", code=503))
-    clock.advance(ttl - margin + 5)
-    assert llm.classify_text(_LONG_SYSTEM, "p4") == {"activity": "idle"}
+    clock.advance(llm._CACHE_DEFAULT_TTL_S - margin + 5)
+    assert llm.classify_text(_LONG_SYSTEM, "p-upd-503") == {"activity": "idle"}
+    llm._wait_prompt_caches()
     assert len(fake.creates) == 2
-    assert fake.generates[-1]["config"].cached_content is None
     assert not llm.backing_off()
 
 
-def test_404_on_generate_evicts_and_retries_once_uncached(env):
-    fake, _ = env
-    assert llm.classify_text(_LONG_SYSTEM, "p1") == {"activity": "idle"}
-    assert llm.classify_text(_LONG_SYSTEM, "p2") == {"activity": "idle"}
+def test_404_on_established_cache_evicts_retries_uncached_and_rebuilds(env):
+    fake, clock = env
+    _warm_cache(clock, use_once=True)  # cache has served >= 1 successful call
     assert len(fake.creates) == 1
 
     raised = []
@@ -310,35 +315,57 @@ def test_404_on_generate_evicts_and_retries_once_uncached(env):
         return SimpleNamespace(text='{"activity": "working"}', usage_metadata=None)
 
     fake.generate_hook = fail_once_on_cached
-    assert llm.classify_text(_LONG_SYSTEM, "p3") == {"activity": "working"}
-    assert len(raised) == 1
-    assert not llm.backing_off()
-    # Last call was the uncached retry with system_instruction.
+    assert llm.classify_text(_LONG_SYSTEM, "p-404") == {"activity": "working"}
+    assert len(raised) == 1 and not llm.backing_off()
     assert fake.generates[-1]["config"].cached_content is None
     assert fake.generates[-1]["config"].system_instruction == _LONG_SYSTEM
 
-    # Next call recreates the cache cleanly.
-    assert llm.classify_text(_LONG_SYSTEM, "p4") == {"activity": "working"}
+    # Established cache gets 0 cooldown -> next call triggers immediate rebuild.
+    assert llm.classify_text(_LONG_SYSTEM, "p-rebuild") == {"activity": "working"}
+    llm._wait_prompt_caches()
     assert len(fake.creates) == 2
+    assert llm.classify_text(_LONG_SYSTEM, "p-reused") == {"activity": "working"}
     assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
 
 
-def test_404_eviction_does_not_clobber_newer_cache(env):
-    assert llm.classify_text(_LONG_SYSTEM, "p1") == {"activity": "idle"}
-    assert llm.classify_text(_LONG_SYSTEM, "p2") == {"activity": "idle"}
-    entry = next(iter(llm._prompt_caches.values()))
-    old_name = entry.live[0]
+@pytest.mark.parametrize("exc", [
+    _APIError("CachedContent not found", code=404, status="NOT_FOUND"),
+    _APIError("INVALID_ARGUMENT: CachedContent has expired", code=400),
+])
+def test_fresh_unused_cache_rejected_triggers_cooldown_to_prevent_loop(env, exc):
+    fake, clock = env
+    _warm_cache(clock, use_once=False)  # cache created, NEVER successfully used yet
+    assert len(fake.creates) == 1
 
-    # Simulate another thread having already replaced the cache before our stale 404 arrives.
-    entry.live = ("projects/test-project/locations/global/cachedContents/99", 9999.0)
-    llm._evict_cache(entry, old_name)
-    assert entry.live[0].endswith("/cachedContents/99")
+    def fail_cached(**kwargs):
+        if kwargs["config"].cached_content:
+            raise exc
+        return SimpleNamespace(text='{"activity": "idle"}', usage_metadata=None)
+
+    fake.generate_hook = fail_cached
+    assert llm.classify_text(_LONG_SYSTEM, "first-use") == {"activity": "idle"}
+    assert not llm.backing_off()
+    assert fake.generates[-1]["config"].cached_content is None
+
+    # Must NOT immediately recreate while in 300s cooldown (breaks create->404->create loop).
+    clock.advance(60)
+    assert llm.classify_text(_LONG_SYSTEM, "during-cooldown") == {"activity": "idle"}
+    llm._wait_prompt_caches()
+    assert len(fake.creates) == 1
+
+    # After cooldown expires, rebuild resumes.
+    fake.generate_hook = None
+    clock.advance(llm._CACHE_RETRY_TEMP_S)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"after-cd-{i}") == {"activity": "idle"}
+        clock.advance(1)
+    llm._wait_prompt_caches()
+    assert len(fake.creates) == 2
 
 
-def test_400_cache_expired_retries_uncached_and_recreates_without_cooldown(env):
-    fake, _ = env
-    assert llm.classify_text(_LONG_SYSTEM, "p1") == {"activity": "idle"}
-    assert llm.classify_text(_LONG_SYSTEM, "p2") == {"activity": "idle"}
+def test_400_expired_on_established_cache_rebuilds_without_cooldown(env):
+    fake, clock = env
+    _warm_cache(clock, use_once=True)
 
     expired_once = []
 
@@ -349,37 +376,78 @@ def test_400_cache_expired_retries_uncached_and_recreates_without_cooldown(env):
         return SimpleNamespace(text='{"activity": "idle"}', usage_metadata=None)
 
     fake.generate_hook = expire_once
-    assert llm.classify_text(_LONG_SYSTEM, "p3") == {"activity": "idle"}
-    assert len(expired_once) == 1
-    assert not llm.backing_off()
-    assert fake.generates[-1]["config"].cached_content is None
+    assert llm.classify_text(_LONG_SYSTEM, "p-exp") == {"activity": "idle"}
+    assert len(expired_once) == 1 and not llm.backing_off()
 
-    # Transient expiry must NOT impose a 1h cooldown: next call recreates immediately.
-    assert llm.classify_text(_LONG_SYSTEM, "p4") == {"activity": "idle"}
+    assert llm.classify_text(_LONG_SYSTEM, "p-rebuild") == {"activity": "idle"}
+    llm._wait_prompt_caches()
     assert len(fake.creates) == 2
-    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
 
 
-def test_400_cache_rejected_on_generate_retries_uncached_and_cools_down(env):
+def test_404_eviction_does_not_clobber_newer_cache(env):
+    _, clock = env
+    _warm_cache(clock)
+    entry = next(iter(llm._prompt_caches.values()))
+    old_name = entry.live[0]
+
+    entry.live = ("projects/test-project/locations/global/cachedContents/99", 9999.0)
+    llm._evict_cache(entry, old_name)
+    assert entry.live[0].endswith("/cachedContents/99")
+
+
+@pytest.mark.parametrize("exc", [
+    _APIError("INVALID_ARGUMENT: cached content not supported", code=400),
+    _APIError(
+        "403 PERMISSION_DENIED: aiplatform.cachedContents.use denied on cachedContent",
+        code=403, status="PERMISSION_DENIED",
+    ),
+])
+def test_permanent_cache_400_and_403_retry_uncached_and_cool_down(env, exc):
     fake, clock = env
-    assert llm.classify_text(_LONG_SYSTEM, "p1") == {"activity": "idle"}
-    assert llm.classify_text(_LONG_SYSTEM, "p2") == {"activity": "idle"}
+    _warm_cache(clock)
 
     def reject_cached(**kwargs):
         if kwargs["config"].cached_content:
-            raise _APIError("INVALID_ARGUMENT: cached content not supported", code=400)
+            raise exc
         return SimpleNamespace(text='{"activity": "idle"}', usage_metadata=None)
 
     fake.generate_hook = reject_cached
-    assert llm.classify_text(_LONG_SYSTEM, "p3") == {"activity": "idle"}
+    assert llm.classify_text(_LONG_SYSTEM, "p-rej") == {"activity": "idle"}
     assert not llm.backing_off()
     assert fake.generates[-1]["config"].cached_content is None
 
     # During 1h cooldown, stays uncached without trying caches.create again.
     clock.advance(60)
-    assert llm.classify_text(_LONG_SYSTEM, "p4") == {"activity": "idle"}
+    assert llm.classify_text(_LONG_SYSTEM, "p-cd") == {"activity": "idle"}
+    llm._wait_prompt_caches()
     assert len(fake.creates) == 1
-    assert fake.generates[-1]["config"].cached_content is None
+
+
+def test_unrelated_403_and_429_are_not_retried_and_keep_cache(env):
+    fake, clock = env
+    _warm_cache(clock)
+    entry = next(iter(llm._prompt_caches.values()))
+    live_before = entry.live
+
+    # Unrelated generation 403 must NOT retry or evict cache.
+    fake.generate_hook = lambda **_: (_ for _ in ()).throw(
+        _APIError("403 PERMISSION_DENIED: aiplatform.endpoints.predict",
+                  code=403, status="PERMISSION_DENIED"),
+    )
+    gen_before = len(fake.generates)
+    assert llm.classify_text(_LONG_SYSTEM, "p-403") is None
+    assert len(fake.generates) == gen_before + 1
+    assert entry.live == live_before
+    assert not llm.backing_off()
+
+    # 429 must NOT retry, keeps cache, and arms _backoff.
+    fake.generate_hook = lambda **_: (_ for _ in ()).throw(
+        _APIError("429 RESOURCE_EXHAUSTED", code=429, status="RESOURCE_EXHAUSTED"),
+    )
+    assert llm.classify_text(_LONG_SYSTEM, "p-429") is None
+    assert len(fake.generates) == gen_before + 2
+    assert entry.live == live_before
+    assert llm.backing_off()
 
 
 @pytest.mark.parametrize(("exc", "cooldown"), [
@@ -395,66 +463,68 @@ def test_create_failure_cools_down_without_arming_backoff(env, exc, cooldown):
         raise exc
 
     fake.create_hook = fail_create
-    assert llm.classify_text(_LONG_SYSTEM, "p1") == {"activity": "idle"}
-    assert llm.classify_text(_LONG_SYSTEM, "p2") == {"activity": "idle"}
-    assert len(attempts) == 1
-    assert not llm.backing_off()
-    assert fake.generates[-1]["config"].system_instruction == _LONG_SYSTEM
+    _warm_cache(clock, use_once=False)
+    assert len(attempts) == 1 and not llm.backing_off()
 
     # Inside cooldown: no retry of caches.create, parses keep succeeding uncached.
     clock.advance(cooldown - 10)
-    assert llm.classify_text(_LONG_SYSTEM, "p3") == {"activity": "idle"}
+    assert llm.classify_text(_LONG_SYSTEM, "p-cd") == {"activity": "idle"}
+    llm._wait_prompt_caches()
     assert len(attempts) == 1
 
-    # After cooldown expires: cache creation can succeed again (after warm-up if > ttl).
+    # After cooldown expires: cache creation can succeed again once hit gate is met.
     fake.create_hook = None
     clock.advance(20)
-    assert llm.classify_text(_LONG_SYSTEM, "p4") == {"activity": "idle"}
-    assert llm.classify_text(_LONG_SYSTEM, "p5") == {"activity": "idle"}
+    _warm_cache(clock, use_once=True)
     assert len(fake.creates) == 1
     assert fake.generates[-1]["config"].cached_content is not None
 
 
-def test_small_prompts_and_opt_out_env_and_one_sentence_skip_cache(env, monkeypatch):
+def test_invalid_ttl_env_warns_once_and_falls_back_cleanly(env, monkeypatch, caplog):
+    monkeypatch.setenv("TMUXRC_LLM_CACHE_TTL_S", "30m")
+    with caplog.at_level(logging.WARNING, logger="openbus.llm"):
+        assert llm._cache_ttl_s() == llm._CACHE_DEFAULT_TTL_S
+        assert llm._cache_ttl_s() == llm._CACHE_DEFAULT_TTL_S
+    warnings = [r for r in caplog.records if "TMUXRC_LLM_CACHE_TTL_S" in r.message]
+    assert len(warnings) == 1
+
+    monkeypatch.setenv("TMUXRC_LLM_CACHE_TTL_S", "")
+    assert llm._cache_ttl_s() == llm._CACHE_DEFAULT_TTL_S
+    monkeypatch.setenv("TMUXRC_LLM_CACHE_TTL_S", "15")
+    assert llm._cache_ttl_s() == 60
+
+
+def test_small_prompts_opt_out_and_long_one_sentence_skip_cache(env, monkeypatch):
     fake, _ = env
-    for _ in range(3):
+    for _ in range(5):
         assert llm.classify_text("short system prompt", "pane") == {"activity": "idle"}
+    llm._wait_prompt_caches()
     assert len(fake.creates) == 0
 
     for val in ("0", "false", "OFF", "no"):
         monkeypatch.setenv("TMUXRC_LLM_CACHE", val)
-        for _ in range(3):
+        for _ in range(4):
             assert llm.classify_text(_LONG_SYSTEM, "pane") == {"activity": "idle"}
+    llm._wait_prompt_caches()
     assert len(fake.creates) == 0
 
+    # Repeated long (>16k-char) one_sentence() summaries must NEVER enter cache.
     monkeypatch.delenv("TMUXRC_LLM_CACHE", raising=False)
-    assert llm.one_sentence("Summarize this burst.") == '{"activity": "idle"}'
+    for _ in range(4):
+        assert llm.one_sentence(_LONG_SYSTEM) == '{"activity": "idle"}'
+    llm._wait_prompt_caches()
     assert len(fake.creates) == 0
+    for call in fake.generates[-4:]:
+        assert call["contents"][0].startswith(_LONG_SYSTEM[:80])
+        assert call["config"].system_instruction is None
+        assert call["config"].cached_content is None
 
 
 def test_client_without_caches_attribute_falls_back_silently(env, monkeypatch):
-    fake, _ = env
+    fake, clock = env
     monkeypatch.setattr(llm, "_client", lambda: SimpleNamespace(models=fake.models))
-    for _ in range(3):
-        assert llm.classify_text(_LONG_SYSTEM, "pane") == {"activity": "idle"}
-    assert len(fake.creates) == 0
-    assert not llm.backing_off()
-
-
-def test_non_cache_error_on_generate_keeps_cache_and_arms_backoff(env):
-    fake, _ = env
-    assert llm.classify_text(_LONG_SYSTEM, "p1") == {"activity": "idle"}
-    assert llm.classify_text(_LONG_SYSTEM, "p2") == {"activity": "idle"}
-    entry = next(iter(llm._prompt_caches.values()))
-    live_before = entry.live
-
-    fake.generate_hook = lambda **_: (_ for _ in ()).throw(
-        _APIError("429 RESOURCE_EXHAUSTED", code=429, status="RESOURCE_EXHAUSTED"),
-    )
-    assert llm.classify_text(_LONG_SYSTEM, "p3") is None
-    assert len(fake.generates) == 3  # no uncached retry on 429
-    assert entry.live == live_before
-    assert llm.backing_off()
+    _warm_cache(clock, use_once=False)
+    assert len(fake.creates) == 0 and not llm.backing_off()
 
 
 def test_ask_uses_cache_and_billing_discounts_cached_tokens(env, monkeypatch):
@@ -463,26 +533,29 @@ def test_ask_uses_cache_and_billing_discounts_cached_tokens(env, monkeypatch):
     monkeypatch.setattr(llm._metrics, "info", lambda line: metrics_lines.append(json.loads(line)))
     monkeypatch.setattr(llm, "_emit", lambda *a, **k: emitted.append((a, k)))
 
-    # classify_text on _MODEL: 1st uncached (0 cached), 2nd cached (10k of 10.5k cached).
-    assert llm.classify_text(_LONG_SYSTEM, "p1") == {"activity": "idle"}
-    clock.advance(1)
-    assert llm.classify_text(_LONG_SYSTEM, "p2") == {"activity": "idle"}
-    assert fake.generates[1]["config"].cached_content is not None
+    _warm_cache(clock, use_once=True)  # 3 uncached + 1 cached
+    assert fake.generates[3]["config"].cached_content is not None
 
     in_rate, out_rate = llm.rates(None)
     uncached_cost = (10_500 / 1e6) * in_rate + (100 / 1e6) * out_rate
     cached_cost = ((500 + 10_000 * 0.1) / 1e6) * in_rate + (100 / 1e6) * out_rate
     assert metrics_lines[0]["cached"] == 0
     assert metrics_lines[0]["cost"] == pytest.approx(round(uncached_cost, 6))
-    assert metrics_lines[1]["cached"] == 10_000
-    assert metrics_lines[1]["cost"] == pytest.approx(round(cached_cost, 6))
-    assert llm.usage_totals()["parser_cost"] == pytest.approx(uncached_cost + cached_cost)
-    assert emitted[1][0][3][1] == 10_000  # usage.cached passed to _emit
+    assert metrics_lines[3]["cached"] == 10_000
+    assert metrics_lines[3]["cost"] == pytest.approx(round(cached_cost, 6))
+    assert llm.usage_totals()["parser_cost"] == pytest.approx(3 * uncached_cost + cached_cost)
+    assert emitted[3][0][3][1] == 10_000
 
     # ask() on QUALITY creates its own cache under QUALITY and bills at QUALITY's rates.
-    assert llm.ask(_LONG_SYSTEM, "q1", kind="compare", model=llm.QUALITY) == {"activity": "idle"}
-    clock.advance(1)
-    assert llm.ask(_LONG_SYSTEM, "q2", kind="compare", model=llm.QUALITY) == {"activity": "idle"}
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.ask(_LONG_SYSTEM, f"q-{i}", kind="compare", model=llm.QUALITY) == {
+            "activity": "idle",
+        }
+        clock.advance(1)
+    llm._wait_prompt_caches()
+    assert llm.ask(_LONG_SYSTEM, "q-hit", kind="compare", model=llm.QUALITY) == {
+        "activity": "idle",
+    }
     assert [m for m, _ in fake.creates] == [llm._MODEL, llm.QUALITY]
     assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
 
@@ -502,6 +575,6 @@ def test_compatible_endpoint_never_touches_gemini_cache(env, monkeypatch):
         llm.llm_compatible, "complete",
         lambda *_a, **_k: ('{"activity": "idle"}', (500, 0, 20)),
     )
-    for _ in range(3):
+    for _ in range(4):
         assert llm.classify_text(_LONG_SYSTEM, "pane") == {"activity": "idle"}
     assert not llm._prompt_caches
