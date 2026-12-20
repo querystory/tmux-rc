@@ -346,6 +346,81 @@ def _named(label: str, options: list) -> str | None:
 _STEPPER_RE = re.compile(r"‹ (.*?) ›")
 
 
+def tagged_row(visible: str, prompt: str, options: list, selected: object) -> str | None:
+    """The model's `selected` option, where the live picker's highlighted row is that option
+    with a tag drawn after it ("New", "Recommended"), which highlighted_row reads as more
+    words of a longer label: the model's reading, taken only where highlighted_row found no
+    option at all (never two it could not tell apart), no other line of the picker carries
+    that option's words (it could be that row), and the rows name each option once, in the
+    model's order, the highlighted one the selected option. The rows are the lines that name
+    an option; where the highlighted row is numbered, exactly the numbered lines. Any other
+    line (a description) names none, and one that does leaves the row unread."""
+    live = _live_prompt(visible, prompt)
+    row = live and _drawn_row(visible, live)
+    if (row is None or type(selected) is not int or not 0 <= selected < len(options)
+            or not all(isinstance(option, str) for option in options)):
+        return None
+    forms = (row["label"], _STEPPER_RE.sub(r"\1", row["label"]))
+    if any(drawn == option or _beside(drawn, option) for drawn in forms for option in options):
+        return None
+    lines = visible[live[0].end():live[1]].split("\n")
+    at = visible.count("\n", live[0].end(), row.start())
+    drawn = [_drawn_forms(line) for line in lines]
+    # Another line with the option's words could be its row, unless it is exactly another
+    # option without those words set apart in it (with them, "Use Local: offline" may be
+    # the selected one beside metadata; "C++17" is not "C++"). Spacing is not evidence:
+    # the model may collapse a label's double space.
+    chosen = " ".join(options[selected].split())
+    others = [o for o in options if o != options[selected]
+              and not _has_words(" ".join(o.split()), chosen, apart=True)]
+    if any(_has_words(" ".join(form.split()), chosen)
+           for number, (line, (_, forms)) in enumerate(zip(lines, drawn, strict=True))
+           if number != at and not any(o in forms for o in others)
+           for form in (line, _STEPPER_RE.sub(r"\1", line))):
+        return None
+    names = [_names(forms, options) for _, forms in drawn]
+    rows = [number for number, named in enumerate(names) if named]
+    numbered = [number for number, (is_numbered, _) in enumerate(drawn) if is_numbered]
+    if ([names[n] for n in rows] != [[i] for i in range(len(options))]
+            or (drawn[at][0] and rows != numbered)):
+        return None
+    return options[selected] if rows[selected] == at else None
+
+
+def _has_words(text: str, words: str, *, apart: bool = False) -> bool:
+    """Whether `words` occur in text other than inside a longer word: a letter or digit
+    right before or after them continues them only where their own end is one ("Planet"
+    is no "Plan", "C++17" is "C++"), or always, set `apart` ("C++17" is no "C++")."""
+    at = text.find(words)
+    while at >= 0:
+        end = at + len(words)
+        if not (((apart or words[:1].isalnum()) and text[at - 1:at].isalnum())
+                or ((apart or words[-1:].isalnum()) and text[end:end + 1].isalnum())):
+            return True
+        at = text.find(words, at + 1)
+    return False
+
+
+def _drawn_forms(line: str) -> tuple[bool, list[str]]:
+    """Whether a line is numbered, and its text past its marks and frame, with and without
+    its row number and the gap after it, each read either way a stepper row is."""
+    text = line[_label_at(line, len(line)):].rstrip(" \t│┃╎")
+    end = next((i for i, c in enumerate(text) if not c.isdecimal()), len(text))
+    numbered = (bool(end) and text[end:end + 1] in (".", ")")
+                and text[end + 1:end + 2] in (" ", "\t"))
+    texts = (text, text[end + 1:].lstrip(" \t")) if numbered else (text,)
+    return numbered, [form for t in texts for form in (t, _STEPPER_RE.sub(r"\1", t))]
+
+
+def _names(forms: list[str], options: list[str]) -> list[int]:
+    """The options a line drawn as `forms` names: those it is exactly, else those it opens
+    with before a space or a separator ("Plan New", "Plan: offline", never "Plan/Pro")."""
+    exact = [i for i, option in enumerate(options) if option in forms]
+    return exact or [i for i, option in enumerate(options) if any(
+        form.startswith(option) and form[len(option):len(option) + 1] in (" ", "\t", ":", "·")
+        for form in forms)]
+
+
 def marked_row(visible: str, prompt: str, options: list) -> int | None:
     """The option whose row alone carries a mark, in a live picker whose highlight is no
     prompt glyph (a radio dot, an arrow): each option names one row of its own, and every
@@ -1404,8 +1479,9 @@ def bootstrap(
     host = _host_tool(pane)
     payload = f"{_parser_context(pane, repository, host, known=known)}\n\n{text}"
     result = llm_fn(bootstrap_prompt() + agents.hint(host, report=False), payload)
-    if not isinstance(result, dict) or not isinstance(result.get("summary"), str):
-        return None
+    summary = result.get("summary") if isinstance(result, dict) else None
+    if not isinstance(summary, str) or not summary.strip():
+        return None  # a blank summary is no read either: it is retried
     events = [
         {"text": str(e["text"]), "historical": True}
         for e in (result.get("events") or [])
@@ -1793,7 +1869,8 @@ def classify(  # noqa: PLR0913
         question.pop("picker_layout", None)
         question.pop("picker_line", None)
         if asked and isinstance(rows, list) and (read := picker_read(text, asked)):
-            row = highlighted_row(visible, asked, rows)
+            row = (highlighted_row(visible, asked, rows)
+                   or tagged_row(visible, asked, rows, question.get("selected")))
             if row:
                 question.update(selected=rows.index(row), picker=read.digest)
             # No prompt glyph marks the highlight: the model's index, where the screen agrees.

@@ -19,7 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from openbus import server, tmux
-from openbus.classify import classify, highlighted_row, picker_digest, picker_read
+from openbus.classify import classify, highlighted_row, picker_digest, picker_read, tagged_row
 from openbus.tmux import Pane
 
 # A user turn that starts with the target's own word, above a box highlighting No.
@@ -542,6 +542,84 @@ def test_ascii_numbered_picker_is_drivable():
     assert question["keymap"]["select"] == "Enter"
     moved = screen.replace(" > 1. Forest", "   1. Forest").replace("   2. Ocean", " > 2. Ocean")
     assert highlighted_row(moved, "Choose a palette:", ["Forest", "Ocean"]) == "Ocean"
+
+
+# A boxed setup menu (invented wording): a tag after the pointer row's label, and a
+# description under every row.
+TAGGED = """┌──────────────────────────────────────┐
+│ Choose a Greenhouse                  │
+│                                      │
+│ › Glass House with Heating New       │
+│   Warm all year, for tender plants   │
+│                                      │
+│   Poly Tunnel                        │
+│   Cheap cover for the veg beds       │
+│                                      │
+│   Cold Frame                         │
+│   Hardens seedlings off in spring    │
+└──────────────────────────────────────┘"""
+
+
+def test_a_tagged_pointer_row_is_the_models_selected_option():
+    asked, rows = "Choose a Greenhouse", ["Glass House with Heating", "Poly Tunnel", "Cold Frame"]
+    assert highlighted_row(TAGGED, asked, rows) is None  # the tag is more words
+    assert tagged_row(TAGGED, asked, rows, 0) == rows[0]  # the model's reading of them
+    assert tagged_row(TAGGED, asked, rows, 1) is None  # the screen disagrees
+    assert tagged_row(TAGGED, asked, ["Glass House", *rows], 1) is None  # two open it
+    assert tagged_row(TAGGED, asked, [*rows, rows[0]], 0) is None  # a repeated title
+    column = "Go?\n❯ Wait ‹ 30s ›  timeout"  # the row that highlighted_row finds ambiguous
+    assert tagged_row(column, "Go?", ["Start", "Wait", "Wait 30s"], 1) is None
+    wrapped = "Go?\n❯ Wait ‹ 30s › ·"  # and one it finds ambiguous with a cut description
+    assert tagged_row(wrapped, "Go?", ["Wait", "Wait 30s · timeout"], 0) is None
+    split = "Go?\n❯ Use Local Endpoint\n  ○ Use Local"  # a row of its own may be the option
+    assert tagged_row(split, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    numbered = "Go?\n❯ 1. Use Local Endpoint\n     Local Endpoint connects\n  2. Use Local"
+    assert tagged_row(numbered, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    padded = "Go?\n❯ 1.  Plan New\n  2.\tManual"  # any gap after a row number
+    assert tagged_row(padded, "Go?", ["Plan", "Manual"], 0) == "Plan"
+    decorated = ("Go?\n❯ 1. Use Local Endpoint\n     Local Endpoint connects\n"
+                 "  2.  Use Local  · offline")
+    assert tagged_row(decorated, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    colon = decorated.replace("  Use Local  · offline", "Use Local: offline")
+    assert tagged_row(colon, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    mixed = "Go?\n❯ 1. Use Local Endpoint\n  2. Local Endpoint\n  ○ Use Local"
+    assert tagged_row(mixed, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    dashed = "Go?\n❯ 1. Use Local Endpoint\n  2. Use Local—offline\n  3. Local Endpoint"
+    assert tagged_row(dashed, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    unnumbered = "Go?\n❯ Use Local Endpoint\n    Local Endpoint connects\n  Use Local—offline"
+    assert tagged_row(unnumbered, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    badged = unnumbered.replace("Use Local—offline", "[offline] Use Local")
+    assert tagged_row(badged, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    planet = "Go?\n❯ Plan New\n    Pick a plan\n  Planet"  # a longer word is no mention
+    assert tagged_row(planet, "Go?", ["Plan", "Planet"], 0) == "Plan"
+    cpp = "Go?\n❯ C++ With Unsafe Extensions\n  C++17\n  Cancel"
+    assert tagged_row(cpp, "Go?", ["C++", "Cancel"], 0) is None
+    versions = "Go?\n❯ 1. C++ New\n     Fast\n  2. C++17"  # exactly another option
+    assert tagged_row(versions, "Go?", ["C++", "C++17"], 0) == "C++"
+    tagged = "Go?\n❯ 1. Use Local Endpoint\n  2. Use Local New"  # its option may carry a tag
+    assert tagged_row(tagged, "Go?", ["Use Local", "Use Local New"], 0) is None
+    for other in ("Use Local: offline", "[offline] Use Local"):
+        quoted = tagged.replace("Use Local New", other)
+        assert tagged_row(quoted, "Go?", ["Use Local", other], 0) is None
+    spaced = unnumbered.replace("Use Local—offline", "Use  Local")
+    assert tagged_row(spaced, "Go?", ["Use Local", "Local Endpoint"], 0) is None
+    cut = "Go?\n❯ 1. Plan New\n     Billed by the seat, see section\n     2.\n  2. Manual"
+    assert tagged_row(cut, "Go?", ["Plan", "Manual"], 0) == "Plan"  # "2." alone is no row
+    assert tagged_row("Go?\n❯ Read/write access\n  Cancel", "Go?", ["Read", "Cancel"], 0) is None
+    shared = "Go?\n❯ Plan New\n    Pick a plan\n  Manual\n    By hand\n  Manual Setup"
+    assert tagged_row(shared, "Go?", ["Plan", "Manual", "Manual Setup"], 0) == "Plan"
+    # A description that opens with a label could be a row: unread, never misread.
+    echoed = TAGGED.replace("Warm all year, for tender plants", "Glass House with Heating is")
+    assert tagged_row(echoed, asked, rows, 0) is None
+
+    def read(selected):
+        model = {"tool": "qwen", "question": {
+            "prompt": asked, "answer_style": "cursor", "options": rows, "selected": selected,
+            "keymap": {"next": "Down", "prev": "Up", "select": "Enter", "search": False}}}
+        return classify(PANE, f"{tmux.VISIBLE_SCREEN}\n{TAGGED}", lambda s, t: model)["question"]
+
+    assert read(0)["picker"] == picker_digest(TAGGED, asked)
+    assert "picker" not in read(2)
 
 
 # Highlights drawn with no prompt glyph (invented wording): a radio dot under a ◆ prompt
