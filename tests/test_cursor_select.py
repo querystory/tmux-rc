@@ -1,25 +1,23 @@
-"""A cursor picker's highlight is read off the screen, not trusted from the model: the
-parse's `selected` is grounded on the last ❯/› row, and /send takes a walk's key only
-while the picker hashes as it did in the frame the step was computed from. The
+"""A cursor picker's highlighted row is the model's `selected`, bound to the screen
+wherever that row's label is on it, and /send takes a walk's key only while the screen
+hashes as it did in the frame the step was computed from. The
 end-to-end case drives a fake digitless No/Yes menu (the shape of Claude Code's
 artifact-delete prompt) in a private tmux server reached only by its own -L socket,
 never $TMUX, and closes it by the pane id it created."""
 
-import json
 import os
 import shutil
 import subprocess
 import sys
 import time
 import uuid
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from openbus import server, tmux
-from openbus.classify import classify, highlighted_row, picker_digest, picker_read, tagged_row
+from openbus.classify import classify, picker_digest
 from openbus.tmux import Pane
 
 # A user turn that starts with the target's own word, above a box highlighting No.
@@ -53,131 +51,52 @@ PANEL = f"""▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ◐ med
 PANE = Pane("work", "0", "claude", "0", "%0", "claude", "t", "/home/x/proj")
 
 
-def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
-    no_yes = ["No", "Yes"]
-    assert highlighted_row(SCREEN, 'Permanently remove "Demo"?', no_yes) == "No"
-    box = "│ Which color?   │\n│ ❯ ○ Red        │\n│   ○ Green      │"
-    assert highlighted_row(box, "Which color?", ["Red", "Green"]) == "Red"
-    assert highlighted_row("Effort?\n› 2. Medium\n  3. High", "Effort?", ["Medium"]) == "Medium"
-    # No glyph under the prompt: the ❯ turn above it is history, not the cursor.
-    assert highlighted_row("❯ Yes\nProceed?\n  No\n  Yes", "Proceed?", no_yes) is None
-    assert highlighted_row(SCREEN, "Some other prompt?", no_yes) is None
-    assert highlighted_row(SCREEN, "  ", no_yes) is None  # no prompt is no anchor
-    # A picker that has closed: the live input box below it is not its highlight.
-    closed = "Proceed?\n  No\n  Yes\n────────\n❯ Yes\n────────"
-    assert highlighted_row(closed, "Proceed?", no_yes) is None
-    # A search box between the prompt and the list is not the widget's edge, and a row
-    # names its option ahead of a value column (Claude Code's /resume and /config).
-    names = ["Auto-compact", "Thinking mode"]
-    assert highlighted_row(PANEL, "Search settings…", names) == "Auto-compact"
-    resume = PANEL.replace(TABS, "Resume session")
-    assert highlighted_row(resume, "Resume session", names) == "Auto-compact"
-    # A label's own double space is kept: only the whole label, or the label then a gap.
-    title, pick = "Fix  login bug", "Pick?\n❯ Fix  login bug"
-    assert highlighted_row(pick, "Pick?", [title]) == title
-    assert highlighted_row(pick, "Pick?", ["Fix", title]) == title  # the row exactly first
-    # The prompt's words again inside its own widget (an option, a footer) are not its anchor.
-    assert highlighted_row("Pick?\n❯ No\n  Pick?", "Pick?", no_yes) == "No"
-    old = "Pick?\n❯ Yes\n────────\nPick?\n  No\n  Yes"  # an earlier widget's match is history
-    assert highlighted_row(old, "Pick?", no_yes) is None
-    # The prompt is a whole row: a longer one heads a different picker.
-    assert highlighted_row("Pick a target?\n❯ No", "Pick", no_yes) is None
-    # A picker above a later one (or above the input box) is history, not the live widget.
-    stacked = "│ Old?   │\n│ ❯ No   │\n╰───────╯\n│ New?   │\n│ ❯ Keep │\n╰───────╯"
-    assert highlighted_row(stacked, "Old?", no_yes) is None
-    assert highlighted_row(stacked, "New?", ["Keep"]) == "Keep"
-    # A description after a separator ("Pro plan · Billed monthly"), wrapped to a bare "·"
-    # in a narrow pane, is not part of the option; more words of a longer label are.
-    plans = "Choose a plan:\n\n❯ 1. Pro plan ·\n     Billed monthly\n  2. Team plan · Shared"
-    assert highlighted_row(plans, "Choose a plan:", ["Pro plan", "Team plan"]) == "Pro plan"
-    # The model may also join each description into its option: the wrapped row is its start.
-    joined = ["Pro plan · Billed monthly", "Team plan · Shared"]
-    assert highlighted_row(plans, "Choose a plan:", joined) == joined[0]
-    assert highlighted_row("Go?\n❯ Yes", "Go?", ["Yes please", "Yes"]) == "Yes"
-    # Cut mid-description, the row still shows its separator; with none on the row, a
-    # longer label is never inferred from a shorter row.
-    cut = "Choose a plan:\n❯ Pro plan · Billed\n   monthly"
-    assert highlighted_row(cut, "Choose a plan:", joined) == joined[0]
-    assert highlighted_row("Go?\n❯ Yes", "Go?", ["Yes please", "No"]) is None
-    assert highlighted_row(plans, "Choose a plan:", ["Pro plan Plus", "Team plan"]) is None
-    # A stepper row's arrow-less option is an exact match, so it wins over a prefix of it.
-    stepper = "Go?\n❯ Wait ‹ 30s ›"
-    assert highlighted_row(stepper, "Go?", ["Start", "Wait", "Wait 30s"]) == "Wait 30s"
-    # Beside a value column, the row could be either: it names neither.
-    column = "Go?\n❯ Wait ‹ 30s ›  timeout"
-    assert highlighted_row(column, "Go?", ["Start", "Wait", "Wait 30s"]) is None
-    assert highlighted_row("Go?\n❯ Yes please", "Go?", ["Yes", "No"]) is None
-    # Only a row that opens with a frame loses a closing bar; a label's own bar is kept.
-    assert highlighted_row("Pick?\n❯ Fix │", "Pick?", ["Fix │"]) == "Fix │"
-    assert highlighted_row("│ Pick?   │\n│ ❯ a │   │", "Pick?", ["a │"]) == "a │"
+def _cursor(screen, prompt, options, selected, pane=PANE):
+    model = {"tool": pane.current_command, "question": {
+        "prompt": prompt, "answer_style": "cursor", "options": options, "selected": selected,
+        "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
+    return classify(pane, f"{tmux.VISIBLE_SCREEN}\n{screen}", lambda s, t: model)["question"]
 
 
-def test_classify_overrides_a_misread_anchor():
-    misread = {"tool": "claude", "question": {
-        "prompt": 'Permanently remove "Demo"?', "answer_style": "cursor",
-        "options": ["No", "Yes"], "selected": 1,
-        "keymap": {"next": "Down", "prev": "Up", "select": "Enter"},
-    }}
-    result = classify(PANE, f"{tmux.VISIBLE_SCREEN}\n{SCREEN}", lambda s, t: misread)
-    assert result["question"]["selected"] == 0  # grounded off the screen
-    assert result["question"]["picker"] == picker_digest(SCREEN, 'Permanently remove "Demo"?')
-    # A colour-only highlight hashes alike whichever row it is on: no walk is held to it.
-    plain = SCREEN.replace(" ❯ No", "   No")
-    result = classify(PANE, f"{tmux.VISIBLE_SCREEN}\n{plain}", lambda s, t: misread)
-    assert "picker" not in result["question"]
+def _seen(screen, prompt):  # the digest of the capture classify read
+    return picker_digest(f"{tmux.VISIBLE_SCREEN}\n{screen}", prompt)
 
 
-# A stepper row (invented wording, Claude Code's shape): its value sits between ←/→ arrows
-# the option leaves out, and the footer adds ←/→ to the usual ↑/↓ and enter.
-STEPPER = """────────────────────
- Lower the timeout?
-
-   Shorter waits fail faster, and retry more often.
-
-   Want a 30s timeout instead? Switch back any time.
-
-   ❯ Keep default (2m)
-     Timeout at ‹ 30s › per call
-
-   ↑/↓ choose · ←/→ change length · enter confirm · esc not now"""
-
-
-def test_a_stepper_row_is_read_as_its_option():
-    """Either row of a stepper picker grounds the highlight, so a walk can drive it."""
-    asked, rows = "Want a 30s timeout instead?", ["Keep default (2m)", "Timeout at 30s per call"]
-    on = STEPPER.replace("❯ Keep", "  Keep").replace("  Timeout at", "❯ Timeout at")
-    def model(system, text):
-        return {"tool": "claude", "question": {"prompt": asked, "answer_style": "cursor",
-                "options": rows, "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
-    for screen, at in ((STEPPER, 0), (on, 1)):
-        question = classify(PANE, f"{tmux.VISIBLE_SCREEN}\n{screen}", model)["question"]
-        assert (question["selected"], question["picker"]) == (at, picker_digest(screen, asked))
-    # Literal arrows in a label stay literal: the row as drawn names its own option.
-    literal = ["Keep default (2m)", "Timeout at ‹ 30s › per call", rows[1]]
-    assert highlighted_row(on, asked, literal) == literal[1]
+def test_the_models_selected_row_binds_the_picker():
+    asked = 'Permanently remove "Demo"?'
+    for selected in (0, 1):  # the model's reading stands
+        question = _cursor(SCREEN, asked, ["No", "Yes"], selected)
+        assert question["selected"] == selected
+        assert question["picker"] == _seen(SCREEN, asked)
+    # A repeated title is told apart by the model's index alone.
+    assert _cursor(SCREEN, asked, ["No", "Yes", "Yes"], 2)["picker"]
+    # No row, or one whose label is nowhere on screen: nothing to walk from.
+    for selected in (None, 2, -1, "0"):
+        assert "picker" not in _cursor(SCREEN, asked, ["No", "Yes"], selected)
+    assert "picker" not in _cursor(SCREEN, asked, ["No", "Maybe"], 1)
 
 
 def test_a_picker_digest_changes_with_anything_drawn_from_its_prompt_down():
     """What /send holds a walk's keys to: the parse's own record of the picker."""
     wait = "Delay?\n❯ Wait 30s\n  Now"
-    assert picker_digest(wait, "Delay?") == picker_digest("old output\n" + wait, "Delay?")
+    assert picker_digest(wait, "Delay?") != picker_digest("old output\n" + wait, "Delay?")
+    # A spinner's mark above the picker is no change to it, its words are.
+    assert picker_digest("✻ Done\n" + wait, "Delay?") == picker_digest("✶ Done\n" + wait, "Delay?")
     assert picker_digest(wait, "Delay?") != picker_digest(wait.replace("30s", "60s"), "Delay?")
     # A replacement drawn with a colour highlight (no glyph) below the old picker.
     assert picker_digest(wait, "Delay?") != picker_digest(wait + "\nNew?\n  Red", "Delay?")
     assert picker_digest(wait, "Other?") is None
-    # A generic prompt approves whatever its widget shows above it: that is part of it,
-    # and the conversation above the widget's edge is not.
+    # A generic prompt approves whatever its widget shows above it: that is part of it.
     asked = "Do you want to proceed?"
     dialog = SCREEN.replace('Permanently remove "Demo"?', asked)
     other = dialog.replace("────────────────────", "────────────────────\n rm -rf build")
     assert picker_digest(dialog, asked) != picker_digest(other, asked)
     long = dialog.replace("────────────────────", "────────────────────" + "\n echo step" * 20)
     assert picker_digest(long, asked) != picker_digest(long.replace("echo", "rm -rf"), asked)
-    # A command's own rule-like row is indented: the dialog's edge is still the one above.
-    ruled = dialog.replace("────────────────────", "────────────────────\n cat x\n   ─────")
-    assert picker_digest(ruled, asked) != picker_digest(ruled.replace("cat x", "rm -rf"), asked)
-    above = dialog.replace("remove it", "drop it")  # a user turn above the widget's edge
-    assert picker_digest(dialog, asked) == picker_digest(above, asked)
+    # A box with none below ends the picker: a countdown may tick under it.
+    box = "╭────╮\n│ Delay? │\n│ ❯ Now │\n╰────╯\n"
+    ticks = {picker_digest(f"{box}Working ({n}s)", "Delay?") for n in (3, 4)}
+    assert len(ticks) == 1
 
 
 # Claude Code's /resume: a live count after the prompt that the model reads as chrome.
@@ -197,7 +116,6 @@ SESSIONS = ["Tune the lighthouse scheduler", "Draft the harbor release notes"]
 
 
 def test_a_picker_prompt_may_close_on_a_count():
-    assert highlighted_row(RESUME, "Resume session", SESSIONS) == SESSIONS[0]
     assert picker_digest(RESUME, "Resume session") is not None
     assert picker_digest(RESUME, "Resume session (1 of 12)") is not None
     # More words, outside a parenthetical, are still a different picker.
@@ -227,15 +145,8 @@ TRUST = """───────────────────────
 def test_a_prompt_sentence_may_open_a_wrapped_paragraph():
     sentence = "Quick safety check: Is this a project you created or one you trust?"
     rows = ["No, exit", "Yes, I trust this folder"]
-    for asked in (sentence, "Accessing workspace:"):
-        assert highlighted_row(TRUST, asked, rows) == rows[0]
     assert picker_digest(TRUST, sentence) == picker_digest(TRUST, "Accessing workspace:")
-    misread = {"tool": "claude", "question": {
-        "prompt": sentence, "answer_style": "cursor", "options": rows, "selected": 1,
-        "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
-    question = classify(PANE, f"{tmux.VISIBLE_SCREEN}\n{TRUST}", lambda s, t: misread)["question"]
-    assert question["selected"] == 0
-    assert question["picker"] == picker_digest(TRUST, sentence)
+    assert _cursor(TRUST, sentence, rows, 0)["picker"] == _seen(TRUST, sentence)
     # Only a whole sentence may run on: a phrase cut mid-sentence is not the prompt.
     assert picker_digest(TRUST, "Quick safety check: Is this a project") is None
     assert picker_digest(TRUST, "Quick safety check:") is None  # a colon introduces more
@@ -257,7 +168,7 @@ Enter to select · Tab/Arrow keys to navigate · Esc"""
 def test_a_quoted_prompt_is_read_across_its_bars():
     asked = "The north bed gets about two hours of sun. Should I move the herbs there?"
     rows = ["Yes, swap them", "No, keep the draft"]
-    assert highlighted_row(TABBED, asked, rows) == rows[0]
+    assert picker_digest(TABBED, asked)
     read = {"tool": "claude", "activity": "waiting", "waiting_on": "user",
             "question": {"prompt": asked, "answer_style": "menu", "options": rows}}
     state = classify(PANE, f"{tmux.VISIBLE_SCREEN}\n{TABBED}", lambda s, t: dict(read))
@@ -290,12 +201,13 @@ def test_a_codex_trust_dialog_read_as_a_cursor_list_is_walked():
     asked, rows = "Trust this folder?", ["Trust and continue", "Back to Agent Command Center"]
     keymap = {"next": "Down", "prev": "Up", "select": "Enter", "search": False}
     model = {"tool": "codex", "question": {
-        "prompt": asked, "answer_style": "cursor", "options": rows, "keymap": keymap}}
+        "prompt": asked, "answer_style": "cursor", "options": rows, "selected": 0,
+        "keymap": keymap}}
     text = f"{tmux.VISIBLE_SCREEN}\n{CODEX_TRUST}"
     question = classify(CODEX_PANE, text, lambda s, t: model)["question"]
     assert question["answer_style"] == "cursor" and question["keymap"] == keymap
     assert question["selected"] == 0
-    assert question["picker"] == picker_digest(CODEX_TRUST, asked)
+    assert question["picker"] == _seen(CODEX_TRUST, asked)
 
 
 def test_a_menu_answer_the_screen_ignores_is_reported(monkeypatch):
@@ -337,7 +249,7 @@ def test_a_walk_down_a_counted_picker_is_sent(monkeypatch):
         "prompt": "Resume session (1 of 12)", "answer_style": "cursor", "options": SESSIONS,
         "selected": 1, "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
     question = classify(PANE, tmux.capture_pane(PANE.id), lambda s, t: read)["question"]
-    assert question["selected"] == 0  # off the screen
+    assert question["selected"] == 1  # the model's
     assert question["prompt"] == "Resume session"  # the count redraws with every move
 
     def send(picker):
@@ -356,93 +268,6 @@ def test_a_walk_down_a_counted_picker_is_sent(monkeypatch):
         closing.setattr(tmux, "capture_pane", lambda *a, **k: subprocess.check_output("false"))
         assert send(question["picker"]) == 409
 
-
-
-@pytest.mark.parametrize("alternate_layout", [False, True])
-def test_quoted_rows_distinguish_duplicate_titles(monkeypatch, alternate_layout):
-    sample = Path(__file__).resolve().parents[1] / (
-        "research/eval/samples/333_codex_resume_duplicate_titles.json"
-    )
-    second = json.loads(sample.read_text())["capture"]
-    first = second.replace("  › 2d", "    2d").replace("    2d", "  › 2d", 1)
-    if alternate_layout:
-        first = first.replace("  › ", "  > ").replace("ago      ●", "ago  | saved |")
-        second = second.replace("  › ", "  > ").replace("ago      ●", "ago  | saved |")
-    options = ["Sort garden seeds", "Sort garden seeds", "Repair the greenhouse"]
-
-    def question(screen, rows, selected, quotes=None):
-        if quotes is None:
-            quotes = [line.strip() for line in screen.splitlines() if "ago" in line]
-        read = {"tool": "codex", "question": {"prompt": "Resume a previous session",
-                "answer_style": "cursor", "options": options, "selected": 0}}
-        reread = {"options": rows, "selected": selected, "rows": quotes}
-        calls = iter((read, reread))
-        return classify(CODEX_PANE, screen, lambda *_: next(calls))["question"]
-
-    before = question(first, options, 0)
-    after = question(second, options, 1)
-    assert (before["selected"], after["selected"]) == (0, 1)
-    assert before["picker"] != after["picker"]
-    assert before["picker_layout"] == after["picker_layout"]
-    quotes = [line.strip() for line in second.splitlines() if "ago" in line]
-    assert "picker" not in question(second, options[1:], 0, quotes[1:])  # the reread omitted a row
-    assert "picker" not in question(second, options[::-1], 1)  # the model reordered labels
-    assert "picker" not in question(second, options, 0)  # the model miscounted the cursor
-    assert "picker" not in question(second, options, 1, ["fabricated"] * 3)
-
-    monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: second)
-    body = server.SendBody(keys="Down", prompt=before["prompt"], picker=before["picker"])
-    readback = server._picker_after(CODEX_PANE.id, body)
-    assert (readback["picker"], readback["layout"], readback["line"]) == (
-        after["picker"], before["picker_layout"], before["picker_line"] + 1,
-    )
-
-
-def test_a_counted_pickers_layout_survives_a_move():
-    first = picker_read("Resume session (1 of 2)\n  › Sow basil\n    Sow basil", "Resume session")
-    second = picker_read("Resume session (2 of 2)\n    Sow basil\n  › Sow basil", "Resume session")
-    assert first.digest != second.digest
-    assert first.position.layout == second.position.layout
-    assert second.position.line == first.position.line + 1
-
-
-def test_quoted_picker_rows_preserve_whitespace_inside_labels():
-    prompt = "Resume a previous session"
-    screen = f"{prompt}\n  › Saved | Sow basil\n    Saved | Sow  basil"
-    rows = ["› Saved | Sow basil", "Saved | Sow  basil"]
-
-    def question(options):
-        answers = iter((
-            {"tool": "codex", "question": {"prompt": prompt, "answer_style": "cursor",
-                                           "options": options}},
-            {"options": options, "rows": rows, "selected": 0},
-        ))
-        return classify(CODEX_PANE, screen, lambda *_: next(answers))["question"]
-
-    assert question(["Sow basil", "Sow  basil"]).get("picker")
-    assert "picker" not in question(["Sow  basil", "Sow basil"])
-
-
-def test_unambiguous_highlight_keeps_the_picker_when_other_titles_repeat():
-    screen = ("Resume a previous session\n  › Sort garden seeds\n"
-              "    Water seedlings\n    Water seedlings")
-    response = {"tool": "codex", "question": {
-        "prompt": "Resume a previous session", "answer_style": "cursor",
-        "options": ["Sort garden seeds", "Water seedlings", "Water seedlings"],
-    }}
-    rows = [line.strip() for line in screen.splitlines()[1:]]
-
-    def read(reread):
-        answers = iter([response, reread])
-        return classify(CODEX_PANE, screen, lambda *_: next(answers))
-
-    unquoted = read({})  # an unquotable reread keeps the highlight's own grounding
-    assert unquoted["question"]["selected"] == 0 and "parse_ok" not in unquoted
-    assert unquoted["question"].get("picker") and "picker_layout" not in unquoted["question"]
-    # A tap on either repeated title needs the rows bound to the screen from the start.
-    bound = read({"options": response["question"]["options"], "rows": rows, "selected": 0})
-    assert bound["question"]["picker_layout"]
-    assert read(None)["parse_ok"] is False  # a failed call is retried, not retired
 
 
 MENU = """
@@ -514,7 +339,7 @@ def test_a_step_goes_only_to_the_screen_it_was_read_off(tmp_path, monkeypatch):
         assert refused.status_code == 409
         assert "changed" in refused.json()["detail"]
         # /send read the screen its key made back: the next step is held to that, no parse.
-        assert moved.json()["row"] == "Yes"
+        assert moved.json()["picker"] != parsed["question"]["picker"]
         parsed["question"]["picker"] = moved.json()["picker"]
         assert not dropped  # a move leaves the question up
         assert send("Enter").status_code == 200
@@ -532,7 +357,7 @@ def test_ascii_numbered_picker_is_drivable():
         Pane("demo", "0", "agy", "0", "%0", "agy", "demo"), screen,
         lambda s, t: {"tool": "antigravity", "question": {
             "prompt": "Choose a palette:", "answer_style": "cursor",
-            "options": ["Forest", "Ocean"], "keymap": {"select": "Enter"},
+            "options": ["Forest", "Ocean"], "selected": 0, "keymap": {"select": "Enter"},
         }},
     )
     question = result["question"]
@@ -540,8 +365,6 @@ def test_ascii_numbered_picker_is_drivable():
     assert question["selected"] == 0
     assert question["picker"] == picker_digest(screen, "Choose a palette:")
     assert question["keymap"]["select"] == "Enter"
-    moved = screen.replace(" > 1. Forest", "   1. Forest").replace("   2. Ocean", " > 2. Ocean")
-    assert highlighted_row(moved, "Choose a palette:", ["Forest", "Ocean"]) == "Ocean"
 
 
 # A boxed setup menu (invented wording): a tag after the pointer row's label, and a
@@ -562,68 +385,11 @@ TAGGED = """┌─────────────────────�
 
 def test_a_tagged_pointer_row_is_the_models_selected_option():
     asked, rows = "Choose a Greenhouse", ["Glass House with Heating", "Poly Tunnel", "Cold Frame"]
-    assert highlighted_row(TAGGED, asked, rows) is None  # the tag is more words
-    assert tagged_row(TAGGED, asked, rows, 0) == rows[0]  # the model's reading of them
-    assert tagged_row(TAGGED, asked, rows, 1) is None  # the screen disagrees
-    assert tagged_row(TAGGED, asked, ["Glass House", *rows], 1) is None  # two open it
-    assert tagged_row(TAGGED, asked, [*rows, rows[0]], 0) is None  # a repeated title
-    column = "Go?\n❯ Wait ‹ 30s ›  timeout"  # the row that highlighted_row finds ambiguous
-    assert tagged_row(column, "Go?", ["Start", "Wait", "Wait 30s"], 1) is None
-    wrapped = "Go?\n❯ Wait ‹ 30s › ·"  # and one it finds ambiguous with a cut description
-    assert tagged_row(wrapped, "Go?", ["Wait", "Wait 30s · timeout"], 0) is None
-    split = "Go?\n❯ Use Local Endpoint\n  ○ Use Local"  # a row of its own may be the option
-    assert tagged_row(split, "Go?", ["Use Local", "Local Endpoint"], 0) is None
-    numbered = "Go?\n❯ 1. Use Local Endpoint\n     Local Endpoint connects\n  2. Use Local"
-    assert tagged_row(numbered, "Go?", ["Use Local", "Local Endpoint"], 0) is None
-    padded = "Go?\n❯ 1.  Plan New\n  2.\tManual"  # any gap after a row number
-    assert tagged_row(padded, "Go?", ["Plan", "Manual"], 0) == "Plan"
-    decorated = ("Go?\n❯ 1. Use Local Endpoint\n     Local Endpoint connects\n"
-                 "  2.  Use Local  · offline")
-    assert tagged_row(decorated, "Go?", ["Use Local", "Local Endpoint"], 0) is None
-    colon = decorated.replace("  Use Local  · offline", "Use Local: offline")
-    assert tagged_row(colon, "Go?", ["Use Local", "Local Endpoint"], 0) is None
-    mixed = "Go?\n❯ 1. Use Local Endpoint\n  2. Local Endpoint\n  ○ Use Local"
-    assert tagged_row(mixed, "Go?", ["Use Local", "Local Endpoint"], 0) is None
-    dashed = "Go?\n❯ 1. Use Local Endpoint\n  2. Use Local—offline\n  3. Local Endpoint"
-    assert tagged_row(dashed, "Go?", ["Use Local", "Local Endpoint"], 0) is None
-    unnumbered = "Go?\n❯ Use Local Endpoint\n    Local Endpoint connects\n  Use Local—offline"
-    assert tagged_row(unnumbered, "Go?", ["Use Local", "Local Endpoint"], 0) is None
-    badged = unnumbered.replace("Use Local—offline", "[offline] Use Local")
-    assert tagged_row(badged, "Go?", ["Use Local", "Local Endpoint"], 0) is None
-    planet = "Go?\n❯ Plan New\n    Pick a plan\n  Planet"  # a longer word is no mention
-    assert tagged_row(planet, "Go?", ["Plan", "Planet"], 0) == "Plan"
-    cpp = "Go?\n❯ C++ With Unsafe Extensions\n  C++17\n  Cancel"
-    assert tagged_row(cpp, "Go?", ["C++", "Cancel"], 0) is None
-    versions = "Go?\n❯ 1. C++ New\n     Fast\n  2. C++17"  # exactly another option
-    assert tagged_row(versions, "Go?", ["C++", "C++17"], 0) == "C++"
-    tagged = "Go?\n❯ 1. Use Local Endpoint\n  2. Use Local New"  # its option may carry a tag
-    assert tagged_row(tagged, "Go?", ["Use Local", "Use Local New"], 0) is None
-    for other in ("Use Local: offline", "[offline] Use Local"):
-        quoted = tagged.replace("Use Local New", other)
-        assert tagged_row(quoted, "Go?", ["Use Local", other], 0) is None
-    spaced = unnumbered.replace("Use Local—offline", "Use  Local")
-    assert tagged_row(spaced, "Go?", ["Use Local", "Local Endpoint"], 0) is None
-    cut = "Go?\n❯ 1. Plan New\n     Billed by the seat, see section\n     2.\n  2. Manual"
-    assert tagged_row(cut, "Go?", ["Plan", "Manual"], 0) == "Plan"  # "2." alone is no row
-    assert tagged_row("Go?\n❯ Read/write access\n  Cancel", "Go?", ["Read", "Cancel"], 0) is None
-    shared = "Go?\n❯ Plan New\n    Pick a plan\n  Manual\n    By hand\n  Manual Setup"
-    assert tagged_row(shared, "Go?", ["Plan", "Manual", "Manual Setup"], 0) == "Plan"
-    # A description that opens with a label could be a row: unread, never misread.
-    echoed = TAGGED.replace("Warm all year, for tender plants", "Glass House with Heating is")
-    assert tagged_row(echoed, asked, rows, 0) is None
-
-    def read(selected):
-        model = {"tool": "qwen", "question": {
-            "prompt": asked, "answer_style": "cursor", "options": rows, "selected": selected,
-            "keymap": {"next": "Down", "prev": "Up", "select": "Enter", "search": False}}}
-        return classify(PANE, f"{tmux.VISIBLE_SCREEN}\n{TAGGED}", lambda s, t: model)["question"]
-
-    assert read(0)["picker"] == picker_digest(TAGGED, asked)
-    assert "picker" not in read(2)
+    assert _cursor(TAGGED, asked, rows, 0)["picker"] == _seen(TAGGED, asked)
 
 
 # Highlights drawn with no prompt glyph (invented wording): a radio dot under a ◆ prompt
-# row, and an arrow. The model's index is used only where that mark alone confirms it.
+# row, and an arrow.
 RADIO = """  ▸ shell
     command: touch beacon.txt
 
@@ -641,31 +407,16 @@ ARROW = """────────────────────
 BELL = ["Ring", "Ring always", "Leave it"]
 
 
-def _marked_question(screen, prompt, options, selected):
-    model = {"tool": "unknown", "question": {
-        "prompt": prompt, "answer_style": "cursor", "options": options, "selected": selected,
-        "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
-    return classify(PANE, f"{tmux.VISIBLE_SCREEN}\n{screen}", lambda s, t: model)["question"]
-
-
 @pytest.mark.parametrize(("screen", "prompt", "options", "selected"), [
     (RADIO, "May the helper ring the bell?", BELL, 1),
     (ARROW, "Ring the bell?", ["Yes", "No"], 1),
     (ARROW.replace("   Yes\n → No", " → 1. Yes\n   2. No"), "Ring the bell?", ["Yes", "No"], 0),
-    (ARROW.replace("   Yes\n → No", "│ → Yes │\n│   No  │"), "Ring the bell?", ["Yes", "No"], 0),
-    (ARROW.replace("   Yes\n → No", " → 1 hour\n   2 hours"), "Ring the bell?",
-     ["1 hour", "2 hours"], 0),
-    (ARROW.replace("   Yes\n → No", " → 1. 1 hour\n   2. 2 hours"), "Ring the bell?",
-     ["1 hour", "2 hours"], 0),
-    (ARROW.replace("   Yes\n → No", " → ١. Yes\n   ٢. No"), "Ring the bell?", ["Yes", "No"], 0),
-    (ARROW.replace("   Yes\n → No", " → -1 hour\n   2 hours"), "Ring the bell?",
-     ["-1 hour", "2 hours"], 0),
 ])
-def test_a_mark_that_confirms_the_models_index_lets_the_walk_send(monkeypatch, screen, prompt,
-                                                                   options, selected):
-    question = _marked_question(screen, prompt, options, selected)
+def test_a_models_index_on_a_marked_picker_lets_the_walk_send(monkeypatch, screen, prompt,
+                                                              options, selected):
+    question = _cursor(screen, prompt, options, selected)
     assert question["selected"] == selected
-    assert question["picker"] == picker_digest(f"{tmux.VISIBLE_SCREEN}\n{screen}", prompt)
+    assert question["picker"] == _seen(screen, prompt)
     sent = []
     monkeypatch.setattr(tmux, "find_pane", lambda p: PANE)
     monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: f"{tmux.VISIBLE_SCREEN}\n{screen}")
@@ -679,33 +430,9 @@ def test_a_mark_that_confirms_the_models_index_lets_the_walk_send(monkeypatch, s
     assert any("Down" in args for args in sent)
 
 
-@pytest.mark.parametrize(("screen", "options", "selected"), [
-    (RADIO, BELL, 0),                                     # the index disagrees with the mark
-    (RADIO.replace("○ Leave", "● Leave"), BELL, 1),       # two rows marked
-    (RADIO.replace("●", "○"), BELL, 1),                   # no mark: a colour-only highlight
-    (RADIO.replace("○ Leave it\n", ""), BELL[:2], 1),     # two rows, two marks: either may be it
-    (RADIO.replace("│  ○ Ring (ring it once)\n", ""), BELL, 1),  # an option with no row
-    (RADIO, ["Ring always", "Ring", "Leave it"], 1),     # the options in another order
-    (f"{RADIO}\n◆  Mute it?\n│  ● Mute\n│  ○ Keep\n└", BELL, 1),  # a later picker's below
-    (RADIO.replace("│  ●", "│→ ●") + "\n◆  Mute it?\n│  ○ Mute\n│→ ● Keep\n└",
-     BELL, 1),                                            # with a mark of two parts too
-    # A decimal is no row number: "5 hours" is not the row "1.5 hours".
-    (RADIO.replace("○ Ring (ring it once)", "○ 1.5 hours"), ["5 hours", *BELL[1:]], 1),
-    # A sign is the label's, not a mark: "1 hour" is not the row "-1 hour".
-    (RADIO.replace("● Ring always", "● -1 hour"), [BELL[0], "1 hour", BELL[2]], 1),
-    # Every option on one row, the highlight in colour alone (Crush's permission box).
-    (RADIO.replace("│  ○ Ring (ring it once)\n│  ● Ring always\n│  ○ Leave it",
-                   "│     Ring      Ring always      Leave it"), BELL, 0),
-])
-def test_an_unconfirmed_index_gets_no_picker(screen, options, selected):
-    question = _marked_question(screen, "May the helper ring the bell?", options, selected)
-    assert "picker" not in question
-
-
 def test_a_marked_walk_is_held_to_the_command_above_its_prompt():
     prompt = "May the helper ring the bell?"
     assert picker_digest(RADIO, prompt) != picker_digest(RADIO.replace("touch", "rm"), prompt)
-    # A rule between the command and the prompt is no dialog edge a mark can vouch for.
     ruled = "$ preview chimes\n" + ARROW
     assert picker_digest(ruled, "Ring the bell?") != picker_digest(
         ruled.replace("preview", "delete"), "Ring the bell?")

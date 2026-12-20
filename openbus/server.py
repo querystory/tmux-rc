@@ -113,7 +113,7 @@ from . import (  # noqa: E402
 )
 from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
-from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
+from .classify import picker_digest, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
@@ -1389,9 +1389,8 @@ def send(pane_id: str, body: SendBody, request: Request):
 
     def same_picker() -> None:
         # The whole guard on a cursor walk, under the send lock: the picker, from its
-        # dialog's top edge down (the command a generic "Proceed?" approves included), must
-        # hash exactly as in the frame the step was computed from. That frame's highlight
-        # was read off the screen (classify), so the step is right for that screen and
+        # screen (the command a generic "Proceed?" approves included), must hash exactly as
+        # in the frame the step was computed from, so the step is right for that screen and
         # for no other: a replaced or redrawn picker, a moved highlight, another pane under
         # a recycled id all change it. A screen that hashes the same takes the key as the
         # walk meant it, which is why nothing about the key, row or pane is checked apart.
@@ -1469,35 +1468,31 @@ def _is_reply(w, pane_id: str, body: SendBody) -> bool:
 
 
 def _picker_after(pane_id: str, body: SendBody) -> dict:
-    """The screen a walk's key made, read off a capture as soon as it redraws (or a second
-    on, for a key that moved nothing): the digest the next step is held to and the row
-    now highlighted. The walk plans its next step off this at once instead of waiting
-    seconds for the model's parse; null where the picker can no longer be found."""
-    read = None
+    """The digest of the screen a walk's key made, read off a capture as soon as it redraws
+    (or a second on, for a key that moved nothing): the next step is held to it, and an
+    unchanged one says the key moved nothing. Null where the picker can no longer be found."""
+    digest = None
     for _ in range(PICKER_SETTLE_POLLS):
         time.sleep(PICKER_SETTLE_S)
         try:
             screen = tmux.capture_pane(pane_id, mark_dim=True)
         except subprocess.CalledProcessError:  # the pane closed: nothing to read
-            return {"picker": None, "row": None}
-        read = picker_read(screen, body.prompt)
-        if not read or read.digest != body.picker:  # redrawn, or the picker is gone
+            return {"picker": None}
+        digest = picker_digest(screen, body.prompt)
+        if digest != body.picker:  # redrawn, or the picker is gone
             break
     # Answered and erased: the card leaves Needs you now, not a model parse later. Gone
     # from two frames apart, so a repaint caught blank in between does not count.
-    if not read and prompt_gone(screen, body.prompt):
+    if not digest and prompt_gone(screen, body.prompt):
         time.sleep(PICKER_SETTLE_S * 3)
         try:
             screen = tmux.capture_pane(pane_id, mark_dim=True)
         except subprocess.CalledProcessError:  # closed: its card is going anyway
-            return {"picker": None, "row": None}
-        read = picker_read(screen, body.prompt)  # repainted: the walk goes on from this
-        if not read and prompt_gone(screen, body.prompt):
+            return {"picker": None}
+        digest = picker_digest(screen, body.prompt)  # repainted: the walk goes on from this
+        if not digest and prompt_gone(screen, body.prompt):
             app.state.watcher.drop_question(pane_id, body.prompt)
-    result = {"picker": read and read.digest, "row": read and read.row}
-    if read and read.position:
-        result.update(layout=read.position.layout, line=read.position.line)
-    return result
+    return {"picker": digest}
 
 
 @app.post("/api/panes/{pane_id}/click")
