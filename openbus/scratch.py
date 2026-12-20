@@ -150,86 +150,36 @@ def _when(stamp: str | None) -> float | None:
         return None
 
 
-_FIND_BATCH_BYTES = 64 * 1024  # stay well below OS ARG_MAX for large galleries
-_FIND_BATCH_MAX = 256
-
-
-def _find_files(root: Path, tops: list[Path]) -> dict[str, list[tuple[float, str]]]:
-    """Run bounded-batch `find` across `tops` (scratch or selected folders), never
-    descending into a hidden directory (.git) nor following a directory link, and keeping
-    a file link only if it resolves inside its folder. Preserves GIL avoidance for large
-    directory trees while staying well below OS ARG_MAX; falls back to in-process walking
-    if `find` cannot be launched."""
-    out: dict[str, list[tuple[float, str]]] = defaultdict(list)
-    if not tops:
-        return out
-    batches: list[list[Path]] = []
-    cur: list[Path] = []
-    cur_bytes = 0
-    for top in tops:
-        size = len(os.fsencode(str(top))) + 1
-        if cur and (len(cur) >= _FIND_BATCH_MAX or cur_bytes + size > _FIND_BATCH_BYTES):
-            batches.append(cur)
-            cur, cur_bytes = [], 0
-        cur.append(top)
-        cur_bytes += size
-    if cur:
-        batches.append(cur)
-    start = len(str(root)) + 1  # strings, not Paths: thousands of them, under the GIL too
-    pending: list[list[Path]] = list(reversed(batches))
-    while pending:
-        batch = pending.pop()
-        try:
-            listed = subprocess.run(
-                ["find", *(str(t) for t in batch), "-mindepth", "1", "-name", ".*", "-prune",
-                 "-o", "(", "-type", "f", "-o", "-type", "l", ")", "-printf", r"%y %T@ %p\0"],
-                capture_output=True, check=False).stdout
-        except OSError as e:  # E2BIG or missing find: split if possible, else walk in-process
-            if e.errno == errno.E2BIG and len(batch) > 1:
-                mid = len(batch) // 2
-                pending.append(batch[mid:])
-                pending.append(batch[:mid])
-                continue
-            logger.warning("scratch: cannot list %s: %s", batch[0], e)
-            for top in batch:
-                if top != root:
-                    out[top.name].extend(_folder_files(top))
-            continue
-        for row in listed.split(b"\0")[:-1]:
-            kind, at, path = os.fsdecode(row).split(" ", 2)
-            name, sub, _ = path[start:].partition("/")
-            if not sub:  # a loose file of scratch, or a folder link, which find never enters
-                continue
-            if kind == "f" or (inside(Path(path), root / name) and os.path.isfile(path)):
-                out[name].append((float(at), path))
-    return out
-
-
 def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
     """{name: [(mtime, path)]} of every file in the folders of scratch under `top` (scratch
-    or one folder). One `find` for them all."""
-    return _find_files(root, [top])
-
-
-def files_for(root: Path, names: list[str]) -> dict[str, list[tuple[float, str]]]:
-    """Batch `{name: [(mtime, path)]}` for a subset of folders under `root` in bounded
-    `find` invocations instead of spawning `find` per folder."""
-    tops = []
-    for name in names:
-        if name.startswith("."):
+    or one folder), never descending into a hidden directory (.git) nor following a
+    directory link, and a file link only to a file still in its folder. One `find` for
+    them all: walked in Python, each stat waited on the GIL behind the daemon's threads,
+    ten times slower. Its exit status is not checked: a file deleted mid-walk fails it,
+    and what it listed is still right."""
+    out: dict[str, list[tuple[float, str]]] = defaultdict(list)
+    try:
+        listed = subprocess.run(
+            ["find", str(top), "-mindepth", "1", "-name", ".*", "-prune", "-o", "(",
+             "-type", "f", "-o", "-type", "l", ")", "-printf", r"%y %T@ %p\0"],
+            capture_output=True, check=False).stdout
+    except OSError as e:  # no find: an empty gallery, not a 500
+        logger.warning("scratch: cannot list %s: %s", top, e)
+        listed = b""
+    start = len(str(root)) + 1  # strings, not Paths: thousands of them, under the GIL too
+    for row in listed.split(b"\0")[:-1]:
+        kind, at, path = os.fsdecode(row).split(" ", 2)
+        name, sub, _ = path[start:].partition("/")
+        if not sub:  # a loose file of scratch, or a folder link, which find never enters
             continue
-        folder = root / name
-        try:
-            if not folder.is_symlink() and folder.is_dir():
-                tops.append(folder)
-        except OSError:
-            continue
-    return _find_files(root, tops)
+        if kind == "f" or (inside(Path(path), root / name) and os.path.isfile(path)):
+            out[name].append((float(at), path))
+    return out
 
 
 def _folder_files(folder: Path) -> list[tuple[float, str]]:
     """In-process walk of one folder for single-folder endpoints (`version()`), avoiding a
-    `find` subprocess spawn on every 5s viewer poll while matching `_find_files` rules."""
+    `find` subprocess spawn on every 5s viewer poll while matching `_files` rules."""
     out: list[tuple[float, str]] = []
     stack = [str(folder)]
     while stack:

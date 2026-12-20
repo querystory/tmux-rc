@@ -10,7 +10,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from openbus import agent_history, push, scratch, side_by_side, telemetry, tmux, transcript
+from openbus import agent_history, scratch, side_by_side, telemetry, tmux, transcript
 from openbus import server as S
 from openbus import watcher as W
 
@@ -181,10 +181,15 @@ def test_transcript_incremental_tailer_and_thread_safety(tmp_path):
     rep3, _, _, sat3 = transcript._tail_summary(path, transcript._stamp(path))
     assert rep3 == "third" and sat3 is not None
 
-    # Truncation/rewrite resets cleanly.
+    # Truncation/rewrite resets cleanly; non-string "type" (e.g. list) is handled safely
+    # as unreadable evidence rather than raising TypeError.
     path.write_text(msg("user", "fresh", ts2))
-    rep4, _, _, _ = transcript._tail_summary(path, transcript._stamp(path))
-    assert rep4 is None
+    rep4, _, _, sat4 = transcript._tail_summary(path, transcript._stamp(path))
+    assert rep4 is None and sat4 is not None
+    with path.open("a") as f:
+        f.write(json.dumps({"type": ["not", "a", "string"], "timestamp": ts2}) + "\n")
+    rep_bad, _, _, sat_bad = transcript._tail_summary(path, transcript._stamp(path))
+    assert rep_bad is None and sat_bad is None
 
     # Same-inode overwrite with LONGER non-assistant content must not reuse deleted reply/model.
     ov = tmp_path / "overwrite.jsonl"
@@ -570,12 +575,11 @@ def test_agent_history_entries_cache_and_invalidation(tmp_path, monkeypatch):
     assert opens == 2
 
 
-def test_scratch_files_for_batches_find_and_version_avoids_subprocess(tmp_path, monkeypatch):
-    for name in ("alpha", "beta", "gamma"):
-        d = tmp_path / name
-        d.mkdir()
-        (d / "index.html").write_text("<h1>hi</h1>")
-        (d / "meta.json").write_text(json.dumps({"title": name}))
+def test_scratch_version_avoids_subprocess(tmp_path, monkeypatch):
+    d = tmp_path / "alpha"
+    d.mkdir()
+    (d / "index.html").write_text("<h1>hi</h1>")
+    (d / "meta.json").write_text(json.dumps({"title": "alpha"}))
 
     runs = 0
     real_run = subprocess.run
@@ -587,24 +591,13 @@ def test_scratch_files_for_batches_find_and_version_avoids_subprocess(tmp_path, 
         return real_run(args, *a, **kw)
 
     monkeypatch.setattr(subprocess, "run", counted_run)
-    batched = scratch.files_for(tmp_path, ["alpha", "beta", "gamma"])
-    assert set(batched.keys()) == {"alpha", "beta", "gamma"}
-    assert runs == 1  # 1 find for all 3 folders
-
-    # Large galleries split into bounded batches so ARG_MAX is never exceeded.
-    monkeypatch.setattr(scratch, "_FIND_BATCH_MAX", 2)
-    runs = 0
-    split = scratch.files_for(tmp_path, ["alpha", "beta", "gamma"])
-    assert set(split.keys()) == {"alpha", "beta", "gamma"}
-    assert runs == 2
-
     # scratch.version() runs in-process without spawning find.
     v = scratch.version(tmp_path, "alpha")
     assert v is not None and ":index.html:" in v
-    assert runs == 2
+    assert runs == 0
 
 
-def test_side_by_side_stamp_and_push_landed(tmp_path, monkeypatch):
+def test_side_by_side_stamp_tracks_child_file_changes(tmp_path, monkeypatch):
     sbs_root = tmp_path / "sbs"
     sbs_root.mkdir()
     scratch_root = tmp_path / "scratch"
@@ -626,92 +619,3 @@ def test_side_by_side_stamp_and_push_landed(tmp_path, monkeypatch):
     page.write_text("<h1>v2 longer</h1>")
     s2 = side_by_side.stamp()
     assert s1 != s2
-
-    # Drive PushManager.landed() across multiple folders: verifies 1 batched find, page
-    # detection, E2BIG split, and OSError in-process fallback (matching main semantics).
-    for name in ("p1", "p2"):
-        d = scratch_root / name
-        d.mkdir()
-        (d / "meta.json").write_text(json.dumps({"title": name, "created": "2026-12-19T18:00:00Z"}))
-
-    class FakeSender:
-        def __init__(self):
-            self.sent: list[dict] = []
-
-        def send(self, payload: dict) -> bool:
-            self.sent.append(payload)
-            return True
-
-    sender = FakeSender()
-    mgr = push.PushManager(
-        W.Watcher(target=None, use_llm=False),
-        store=push.PushStore(tmp_path / "subs.json"),
-        sender=sender,
-        scratch=scratch_root,
-    )
-
-    real_run = subprocess.run
-    find_calls = 0
-
-    def counted_run(args, *a, **kw):
-        nonlocal find_calls
-        if args and args[0] == "find":
-            find_calls += 1
-        return real_run(args, *a, **kw)
-
-    monkeypatch.setattr(subprocess, "run", counted_run)
-    mgr.landed()
-    assert find_calls == 1
-    assert any(k[0] == "p1" for k in mgr._waiting) and any(k[0] == "p2" for k in mgr._waiting)
-
-    # Landing both index.html files triggers batched detection and Ready notifications.
-    (scratch_root / "p1" / "index.html").write_text("<h1>p1</h1>")
-    (scratch_root / "p2" / "index.html").write_text("<h1>p2</h1>")
-    find_calls = 0
-    mgr.landed()
-    assert find_calls == 1
-    assert len(sender.sent) == 2
-    assert {s["title"] for s in sender.sent} == {"Ready: p1", "Ready: p2"}
-
-    # E2BIG on multi-folder batch splits cleanly; missing find falls back to in-process walk
-    # so healthy folders are still discovered and settled rather than silently dropped.
-    import errno
-
-    scratch2 = tmp_path / "scratch2"
-    scratch2.mkdir()
-    for name in ("healthy", "healthy2"):
-        d = scratch2 / name
-        d.mkdir()
-        (d / "index.html").write_text(f"<h1>{name}</h1>")
-        (d / "meta.json").write_text(json.dumps({"title": name}))
-
-    split_calls = 0
-
-    def e2big_multi(args, *a, **kw):
-        nonlocal split_calls
-        if args and args[0] == "find":
-            split_calls += 1
-            if sum(1 for x in args[1:] if str(scratch2) in x) > 1:
-                raise OSError(errno.E2BIG, "Argument list too long")
-        return real_run(args, *a, **kw)
-
-    monkeypatch.setattr(subprocess, "run", e2big_multi)
-    res_e2big = scratch.files_for(scratch2, ["healthy", "healthy2"])
-    assert set(res_e2big.keys()) == {"healthy", "healthy2"}
-    assert split_calls == 3
-
-    settled_items: list[dict] = []
-    mgr2 = push.PushManager(
-        W.Watcher(target=None, use_llm=False),
-        store=push.PushStore(tmp_path / "subs2.json"),
-        sender=FakeSender(),
-        scratch=scratch2,
-        settled=settled_items.append,
-    )
-    monkeypatch.setattr(
-        subprocess, "run",
-        lambda args, *a, **kw: (_ for _ in ()).throw(FileNotFoundError("no find"))
-        if args and args[0] == "find" else real_run(args, *a, **kw),
-    )
-    mgr2.landed()
-    assert {i["name"] for i in settled_items} == {"healthy", "healthy2"}
