@@ -350,8 +350,9 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     """The model's `selected` option, where the live picker's highlighted row is that option
     with a tag drawn after it ("New", "Recommended"), which highlighted_row reads as more
     words of a longer label: the model's reading, taken where that option alone opens it,
-    read either way a stepper row is (so "Wait ‹ 30s ›  timeout" opens "Wait 30s" too), and
-    only where highlighted_row found no option at all, never two it could not tell apart."""
+    read either way a stepper row is (so "Wait ‹ 30s ›  timeout" opens "Wait 30s" too), only
+    where highlighted_row found no option at all, never two it could not tell apart, and
+    never where another row of the picker opens with that option: that row may be it."""
     live = _live_prompt(visible, prompt)
     row = live and _drawn_row(visible, live)
     if row is None or type(selected) is not int or not 0 <= selected < len(options):
@@ -361,7 +362,12 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     if any(drawn == option or _beside(drawn, option) for drawn in forms for option in labels):
         return None
     opening = [option for option in labels if any(form.startswith(f"{option} ") for form in forms)]
-    return options[selected] if opening == [options[selected]] else None
+    chosen = options[selected]
+    others = (visible[live[0].end():row.start()] + visible[row.end():live[1]]).split("\n")
+    if any((label := line[_label_at(line, len(line)):].rstrip(" \t│┃╎")) == chosen
+           or label.startswith(f"{chosen} ") for line in others):
+        return None
+    return chosen if opening == [chosen] else None
 
 
 def marked_row(visible: str, prompt: str, options: list) -> int | None:

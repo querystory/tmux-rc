@@ -571,6 +571,8 @@ def test_a_tagged_pointer_row_is_the_models_selected_option():
     assert tagged_row(column, "Go?", ["Start", "Wait", "Wait 30s"], 1) is None
     wrapped = "Go?\n❯ Wait ‹ 30s › ·"  # and one it finds ambiguous with a cut description
     assert tagged_row(wrapped, "Go?", ["Wait", "Wait 30s · timeout"], 0) is None
+    split = "Go?\n❯ Use Local Endpoint\n  ○ Use Local"  # a row of its own may be the option
+    assert tagged_row(split, "Go?", ["Use Local", "Local Endpoint"], 0) is None
 
     def read(selected):
         model = {"tool": "qwen", "question": {
