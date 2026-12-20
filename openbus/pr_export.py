@@ -31,6 +31,7 @@ IMPACT = {"Complexity": {"lower", "same", "higher", "unclear"},
 CI_SHOTS = "<!-- screenshots-diff -->"  # heads the comment of the CI run that shot the app twice
 QS_REVIEW = "<!-- qs-review -->"  # on a line of each qs-review round, its app's or the author's
 COPILOT = "copilot-pull-request-reviewer"
+LEVELS = ("P0", "P1", "P2")  # what a round counts that keeps a PR from Ready
 BOTS = {COPILOT, "qs-review", "github-actions", "github-advanced-security"}
 csv.field_size_limit(16_000_000)  # a description or a comment is one field
 
@@ -60,6 +61,17 @@ def is_round(text: str) -> bool:
     return QS_REVIEW in own and any("Codex review, round " in line for line in own)
 
 
+def _clean(fields: str, many: str | None) -> bool:
+    """Read as text: clean is every field a level P0-P3 once with ASCII digits, P0-P2 there and
+    zero, and a total (`many`, if given) that is all P3s. Anything else is not clean."""
+    parts = fields.split(", ")
+    found = dict(f.split(" ") for f in parts if f.count(" ") == 1)
+    return (len(found) == len(parts) and set(LEVELS) <= set(found) <= {*LEVELS, "P3"}
+            and all(n.isascii() and n.isdigit() for n in found.values())
+            and not any(found[p].strip("0") for p in LEVELS)
+            and (many is None or many.lstrip("0") == found.get("P3", "0").lstrip("0")))
+
+
 def to_fix(text: str) -> bool:
     """Whether a round found something to fix, or can't be read as clean: anything but a zero
     for each of P0, P1 and P2 on its count line, where a round puts it beside its marker: the
@@ -75,16 +87,9 @@ def to_fix(text: str) -> bool:
         many, _, rest = counts.partition(" findings (")
         under = [(rest.removesuffix(")."), many)] if heading.startswith("#") and \
             "Codex review, round " in heading and many.isdecimal() and rest.endswith(").") else []
-        for fields, many in [(f, None) for f in footers] + under:
-            # Read as text: clean is every field a level P0-P3 once with ASCII digits, P0-P2
-            # there and zero, and a total that is all P3s. Anything else is not clean.
-            parts = fields.split(", ")
-            found = dict(f.split(" ") for f in parts if f.count(" ") == 1)
-            return not (len(found) == len(parts) and {"P0", "P1", "P2"} <= set(found)
-                        <= {"P0", "P1", "P2", "P3"}
-                        and all(n.isascii() and n.isdigit() for n in found.values())
-                        and not any(found[p].strip("0") for p in ("P0", "P1", "P2"))
-                        and (many is None or many.lstrip("0") == found.get("P3", "0").lstrip("0")))
+        # Every count beside the marker must read clean: one that differs is not unambiguous.
+        if summaries := [(f, None) for f in footers] + under:
+            return not all(_clean(*summary) for summary in summaries)
     return True
 
 

@@ -221,7 +221,7 @@ class Board:
                     self._fill(tracked, rows, states)
             self._complete = True
             # The network after all of that, so nothing known here waits for it.
-            for _ in self._fetched(tracked, states):
+            for _ in self._fetched(states):
                 self._fill(tracked, rows, states)
         except Exception:
             logger.warning("pull requests: can't be read", exc_info=True)
@@ -251,11 +251,12 @@ class Board:
         return {k[1] for k, row in self.export.prs.items() if k[0] == repo and k in on_panes
                 and row["moved"] and row["state"] == "OPEN"}
 
-    def _fetched(self, tracked: dict[tuple[str, int], str | None],
-                 states: list[dict]) -> Iterator[None]:
-        repos = {repo for repo, _ in tracked} if self.export.source else set()
+    def _fetched(self, states: list[dict]) -> Iterator[None]:
+        """Fetch for the open PRs shown: a tracked one the export doesn't list yet waits."""
+        shown = set(self._found)
+        repos = {repo for repo, _ in shown} if self.export.source else set()
         return self.clones.refresh({repo: self._shown(repo, states) for repo in repos},
-                                   self._stopping, {repo: {n for r, n in tracked if r == repo}
+                                   self._stopping, {repo: {n for r, n in shown if r == repo}
                                                     for repo in repos},
                                    frozenset(repo for repo, _ in self._pending()))
 
@@ -304,11 +305,11 @@ class Board:
         self._finished = {k for k, f in found.items() if f["state"] != "OPEN"}
         self._found = {k: f for k, f in found.items() if f["state"] == "OPEN"}
         # One on no pane that the export doesn't list is forgotten once the export has passed its
-        # number, or covers no PR of its repository at all (or there is no export to wait for):
-        # before, it may be too new for the export.
+        # number (or there is no export to wait for): before, it may be too new for the export.
+        # Kept, it is neither shown nor fetched for.
         gone = self._finished | (set() if self._failed else {
             k for k in tracked.keys() - found.keys() - on_panes.keys()
-            if k[0] not in self.export.newest or self.export.ruled_out(*k)})
+            if not self.export.source or self.export.ruled_out(*k)})
         keep = {f"{k[0]}#{k[1]}": sid for k, sid in tracked.items() if k not in gone}
         if keep != load(self.store, {}):
             save(self.store, keep)

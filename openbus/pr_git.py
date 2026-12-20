@@ -99,12 +99,13 @@ class Clones:
             was = refs()
             # A ref named outright that isn't there fails the whole fetch: so only those the
             # remote has, by their exact names (a pattern pr-7* is pr-70's too).
+            # A list that fails is a fetch that failed, though the branches came.
             shots = {f"refs/screenshots/pr-{n}" for n in numbers}
-            there = shots & {line.partition("\t")[2] for line in (
-                git(at, "ls-remote", "origin", *shots) or "").splitlines()} if shots else set()
+            listed = git(at, "ls-remote", "origin", *shots) if shots else ""
+            there = shots & {line.partition("\t")[2] for line in (listed or "").splitlines()}
             worked = fetch(at, "+refs/heads/*:refs/remotes/origin/*", *(
                 f"+{ref}:{ref}" for ref in sorted(there)), *(
-                f"+refs/pull/{n}/head*:{REFS}{n}/head*" for n in prs))
+                f"+refs/pull/{n}/head*:{REFS}{n}/head*" for n in prs)) and listed is not None
             done.put((at, worked, refs() != was))
 
         for at, (_, numbers, prs) in due.items():

@@ -52,6 +52,9 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(reviews=[{**ROUND, "fix": True}]), clone(), "fix", "latest review found something"),
     (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0}]), clone(),
      "ready", "no approval needed"),
+    (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0, "fix": pr_export.to_fix(
+        f"<sub>Codex review, round 2: P0 0</sub>\n{pr_export.QS_REVIEW}")}]), clone(),
+     "fix", "latest review found something"),  # nor does one whose count can't be read
     # A review stands only for commits written before it, whatever GitHub still counts.
     (row(), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
     (row(reviews=[review("APPROVED")]), clone(wrote_at=300.0), "call", "ana reviewed an earlier"),
@@ -326,8 +329,9 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world):
     world.look()
     assert "elsewhere/shed#3" in json.loads(world.board.store.read_text())
     world.states = []
-    world.look()  # a repository the export covers nothing of: not waited for
-    assert "elsewhere/shed#3" not in json.loads(world.board.store.read_text())
+    assert list(world.look()) == [8]  # a repository the export has nothing of yet: kept, not shown
+    assert "elsewhere/shed#3" in json.loads(world.board.store.read_text())
+    assert ("elsewhere/shed", 3) not in world.board._found  # so nothing is fetched for it
 
 
 def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(world):
