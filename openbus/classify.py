@@ -367,11 +367,14 @@ def tagged_row(visible: str, prompt: str, options: list, selected: object) -> st
     at = visible.count("\n", live[0].end(), row.start())
     drawn = [_drawn_forms(line) for line in lines]
     # Another line with the option's words could be its row, unless it is exactly another
-    # option. Spacing is not evidence: the model may collapse a label's double space.
+    # option that is not the selected one and more words (those may be a tag, as here).
+    # Spacing is not evidence: the model may collapse a label's double space.
     chosen = " ".join(options[selected].split())
+    others = [o for o in options
+              if o != options[selected] and not " ".join(o.split()).startswith(f"{chosen} ")]
     if any(_has_words(" ".join(form.split()), chosen)
            for number, (line, (_, forms)) in enumerate(zip(lines, drawn, strict=True))
-           if number != at and not any(o in forms for o in options if o != options[selected])
+           if number != at and not any(o in forms for o in others)
            for form in (line, _STEPPER_RE.sub(r"\1", line))):
         return None
     names = [_names(forms, options) for _, forms in drawn]
