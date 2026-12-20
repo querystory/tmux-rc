@@ -855,6 +855,18 @@ def test_only_a_menu_question_carries_an_answer_token(monkeypatch, _screen):
         token()
 
 
+def test_a_prompt_ending_a_paragraph_frames_its_dialog():
+    """The model quotes the question out of the paragraph it ends: the dialog's rows hold,
+    so a timer ticking above its edge leaves the frame alone."""
+    def screen(timer):
+        return (f"✻ Baking… ({timer})\n{'─' * 40}\n Pruning is done. What should I do?\n\n"
+                " ❯ 1. Water the beds\n   2. Rest\n")
+
+    question = {"prompt": "What should I do?", "answer_style": "menu",
+                "options": ["Water the beds", "Rest"]}
+    assert question_rows(question, screen("1m 12s")) == question_rows(question, screen("1m 13s"))
+
+
 def test_send_compares_a_menu_without_widget_rows_losslessly_too(monkeypatch, _screen):
     """A menu with no widget edge has no context, so its frame takes the viewport down to
     its last option verbatim: the command in the conversation above still counts."""

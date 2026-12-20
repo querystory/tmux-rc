@@ -1023,14 +1023,15 @@ def _widget_text(prompt: str, visible: str) -> str:
 
 def _framed(question: dict, visible: str) -> str:
     """The rows of the dialog the model's question names: from its top edge above the
-    prompt's last whole row (or that row) down to its last option. "" unless all are on
+    prompt's last whole row, or its last sentence in a paragraph (or that row or sentence),
+    down to its last option. "" unless all are on
     screen in that order, or for an approval with no edge: its command may be anywhere."""
     prompt, options = _question_prompt(question), question.get("options")
     if not (prompt and isinstance(options, list) and options
             and all(isinstance(o, str) and o.strip() for o in options)):
         return ""
     *_, end = [None, *_occurrences(options[-1], visible)]
-    *_, top = [None, *_occurrences(prompt, visible, row=True)]
+    *_, top = [None, *(_occurrences(prompt, visible, row=True) or _occurrences(prompt, visible))]
     if not (end and top and top.start() < end.start()):
         return ""
     edges = [m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, top.start())]
