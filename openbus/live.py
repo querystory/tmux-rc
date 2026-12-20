@@ -551,13 +551,20 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
                     del meter.reached[next(iter(meter.reached))]
     finally:
         _audit_call(meter, fc.name if known else "unknown_tool", result, started, rec)
-    if known and not meter.text and fc.name in _CONSENT and result["status"] in _NOT_DONE:
+    if known and not meter.text:
         # The phone shows what the voice did not do too: the voice may not say so (GPT-Live's
-        # stays quiet while its backend retries). A reason's first clause is the user's.
+        # stays quiet while its backend retries).
+        await _not_sent(websocket, watcher, call, result)
+    await session.send_tool_result(fc, result)
+
+
+async def _not_sent(websocket, watcher, call, result: dict) -> None:
+    """Tell the phone a consented action did not happen, in its reason's first clause,
+    which is the user's."""
+    if call.name in _CONSENT and result["status"] in _NOT_DONE:
         name = _labels(watcher).get(_pane_arg(call)) or "a window"
         await websocket.send_json({"type": "transcript", "role": "note", "text": (
             f"Not sent to {name}: {result['reason'].split(';')[0]}")})
-    await session.send_tool_result(fc, result)
 
 
 REQUESTS_KEPT = 32  # requests whose pane is remembered: far more than can still be running
@@ -794,6 +801,8 @@ async def _resume(websocket: WebSocket, proposal: str, parked: tuple, ok: bool,
             raise
         result = await _focusing(session, watcher, rec,
                                  _act(websocket, None, call, watcher, meter, rec, ok, pid))
+        if ok:  # the model that could explain a refusal went with the old connection
+            await _not_sent(websocket, watcher, call, result)
     finally:
         _audit_call(meter, call.name, result, started, rec)
 
@@ -976,6 +985,8 @@ async def _dispatch(
 
     label = labels[pane_id]
     try:
+        if fc.name == "type_in_pane" and submitted and (held := await _held(watcher, pane_id)):
+            return held
         await asyncio.to_thread(
             _input_attempt, pane_id, lambda: tmux.send_keys(*send_args, expected_pid=expected_pid),
             watcher=watcher, reply=submitted)
@@ -1063,6 +1074,18 @@ def _closes_last(text: str) -> bool:
     return False
 
 
+async def _held(watcher, pane_id: str) -> dict | None:
+    """Refuse a message with its Enter to a pane showing choices (push.typed_held): the
+    picker ignores the words and the Enter picks its highlighted row. An option's own
+    number or key without Enter, or press_key, is a deliberate pick, and goes. A screen that
+    could not be read gets no pick advice: what is on it is unknown."""
+    why = await asyncio.to_thread(push.typed_held, watcher, pane_id)
+    return why and {"status": "rejected", "reason": f"held, as {why[0].lower()}{why[1:-1]}; " + (
+        "to pick the option the user named, type its number or key with press_enter false, "
+        "or move with press_key and press Enter; otherwise tell them to pick it on the "
+        "window's card" if why == push.PICKS else "nothing was sent: try again")}
+
+
 def _typed(args: dict) -> tuple[str, bool] | None:
     """A well-formed type_in_pane's (text, press_enter), else None. Never coerce press_enter:
     bool("false") is True and would submit an unsent command, so a non-bool is malformed."""
@@ -1117,6 +1140,8 @@ async def _send_image(websocket, args: dict, watcher, rec: dict, expected_pid, m
     rec["detail"] = f"{mime} {len(data)}B into {labels[pane_id]}"
     rec["keys"] = caption  # speech, like typed text
     try:
+        if held := await _held(watcher, pane_id):
+            return held
         _, mode = await attach_image(pane_id, expected_pid, data, mime, caption)
     except Exception as e:  # report, don't kill the session
         rec["detail"] += f" ({type(e).__name__})"

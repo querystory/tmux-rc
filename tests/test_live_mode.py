@@ -7,6 +7,7 @@ tool call may touch a real terminal — the context builder and the reject paths
 import asyncio
 import dataclasses
 import logging
+import subprocess
 import time
 from types import SimpleNamespace
 
@@ -232,6 +233,31 @@ def test_typing_dispatches_and_logs(monkeypatch):
     assert "don't press Enter again" in payload["note"]  # its Enter went with it
     # the tool result never carries screen content (echo-loop guard)
     assert "screen" not in str(payload)
+
+
+def test_typing_with_enter_at_choices_is_held_but_a_key_goes(monkeypatch):
+    """Typed text and its Enter would pick a picker's highlighted row: refused, with why.
+    An option's number without Enter, or a key, is the model's deliberate pick, and goes."""
+    monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.PICKS)
+    _, _, session, typed = _dispatch(
+        _FC(args={"pane_id": "%1", "text": "no, leave it", "press_enter": True}), monkeypatch)
+    assert typed == []
+    assert session.responses[0][1]["status"] == "rejected"
+    assert "press_key" in session.responses[0][1]["reason"]
+    monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.UNREAD)
+    _, _, session, typed = _dispatch(
+        _FC(args={"pane_id": "%1", "text": "no, leave it", "press_enter": True}), monkeypatch)
+    assert typed == []
+    assert session.responses[0][1] == {"status": "rejected", "reason": (
+        "held, as its screen could not be read to check for choices; "
+        "nothing was sent: try again")}
+    monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.PICKS)
+    _, _, _, typed = _dispatch(
+        _FC(args={"pane_id": "%1", "text": "2", "press_enter": False}), monkeypatch)
+    assert typed == [("%1", "2", False, True)]
+    _, _, _, typed = _dispatch(_FC(name="press_key", args={"pane_id": "%1", "key": "Enter"}),
+                               monkeypatch)
+    assert typed == [("%1", "Enter", False, False)]
 
 
 @pytest.mark.parametrize("text", [False, True])
@@ -532,6 +558,28 @@ def test_a_card_survives_its_connection_dropping(monkeypatch, ok, drop):
     assert audits[-1]["consent"] == ("approved" if ok else "declined")
     assert L._parked == {}  # answered once
     assert refreshes == []  # no update tells the new model of an action it never took
+
+
+def test_a_reconnected_send_that_is_held_says_so(monkeypatch):
+    """The model that could explain a hold went with the old connection: the phone that
+    tapped Send is told that nothing was sent."""
+    L._parked.clear()
+    typed = []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
+    monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: None)
+
+    async def go():
+        proposal = await _drop_while_proposed(monkeypatch)
+        monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.PICKS)
+        ws = _ScriptedWS([{"action": "approve", "id": proposal, "ok": True}, {"action": "stop"}])
+        await L._forward_client(ws, _Session(), _chat())
+        return ws
+
+    ws = _run(go())
+    assert typed == []
+    assert ws.sent[-1] == {"type": "transcript", "role": "note", "text": (
+        "Not sent to work: held, as it is showing choices to pick from, and "
+        "Enter would pick the highlighted one")}
 
 
 @pytest.mark.parametrize("how", ["cancel", "race"])
@@ -1330,6 +1378,25 @@ def test_forwarding_an_image_waits_for_send_and_binds_to_the_pane(monkeypatch):
     assert len(audits) == 1 and audits[0]["consent"] == "approved"
     assert audits[0]["detail"] == "image/png 3B into work via path"
     assert b"PNG" not in repr(audits).encode()  # type and size, never the bytes
+
+
+@pytest.mark.parametrize("check", [lambda _w, _p: L.push.PICKS, None])
+def test_forwarding_an_image_to_choices_is_held(monkeypatch, check):
+    """Its draft ends in Enter, which would pick the highlighted row; a check that fails
+    (None: tmux timed out) is a failed send, and the session goes on."""
+    meter, ws, events, _ = _forwarding(monkeypatch, ok=True)
+    monkeypatch.setattr(L.push, "typed_held", check or _timeout)
+    assert _forward(meter, ws)["status"] == ("rejected" if check else "error")
+    assert events == []
+    if not check:
+        *_, session, typed = _dispatch(
+            _FC(args={"pane_id": "%1", "text": "hi", "press_enter": True}), monkeypatch)
+        assert session.responses[0][1]["status"] == "error"
+        assert typed == []
+
+
+def _timeout(*_a):
+    raise subprocess.CalledProcessError(1, "tmux")
 
 
 def test_cancelling_an_image_card_sends_nothing(monkeypatch):

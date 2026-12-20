@@ -1,6 +1,6 @@
 import pytest
 
-from openbus import google_quota, tmux, transcript, watcher
+from openbus import google_quota, push, tmux, transcript, watcher
 
 
 @pytest.fixture(autouse=True)
@@ -50,3 +50,5 @@ def _no_enter_settle(monkeypatch):
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "1234")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda pane_id: False)
     monkeypatch.setattr(tmux, "_last_paste", {})
+    # No picker is open: a typed message goes (test_push tests the hold itself).
+    monkeypatch.setattr(push, "typed_held", lambda watcher, pane_id: None)
