@@ -6,6 +6,8 @@ new events since the last read + cadence elapsed ⇒ re-read replaces the summar
 WITHOUT re-seeding events (a re-seed would duplicate the log); an idle pane never
 re-reads."""
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -142,12 +144,15 @@ def test_refresh_does_not_reseed_events(monkeypatch):
 
 
 def test_a_summary_read_after_another_program_took_the_pane_is_kept(monkeypatch):
-    """A refresh that lands on the tick a new program shows is that program's story."""
+    """A refresh read after a new program's screen was parsed is that program's story."""
     w, _ = _watcher(monkeypatch, [{"summary": "new story", "name": None, "events": []}])
     p = Pane("work", "0", "qwen", "0", "%1", "node", "t", "/x")
     w._boot["%1"] = {"summary": "old story", "name": None, "tool": "shell", "ts": 0, "seq": 0}
     w._events_seq["%1"] = 1
+    parsed = time.time()
     w._maybe_bootstrap([p])
-    assert w._finish({"pane_id": "%1", "tool": "qwen"}, p)["session_summary"] == "new story"
-    w._boot["%1"]["tool"] = "shell"  # and once used, a later switch drops it again
-    assert w._finish({"pane_id": "%1", "tool": "qwen"}, p)["session_summary"] is None
+    card = {"pane_id": "%1", "tool": "qwen", "parsed_at": parsed}
+    assert w._finish(dict(card), p)["session_summary"] == "new story"
+    # Read before the new program's screen was parsed: the old program's story, dropped.
+    w._boot["%1"]["tool"] = "shell"
+    assert w._finish({**card, "parsed_at": time.time() + 1}, p)["session_summary"] is None

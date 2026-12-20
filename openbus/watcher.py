@@ -1168,13 +1168,13 @@ class Watcher:
             if tool not in (None, "unknown"):
                 if tool == "shell" or b.get("tool") not in (None, "unknown", tool):
                     b["name"] = None  # never resurrect it if this tool returns later
-                # Another program took the pane: a summary read before then told the old
-                # one's story ("an idle shell prompt" under an agent's menu). One read off
-                # the screen since the last card (fresh) is already the new one's.
-                if b.get("tool") not in (None, "unknown", tool) and not b.pop("fresh", False):
+                # Another program took the pane: a summary read before its screen was
+                # parsed told the old one's story ("an idle shell prompt" under an agent's
+                # menu). One read since then is already the new one's.
+                if (b.get("tool") not in (None, "unknown", tool)
+                        and not s.get("parsed_at", float("inf")) <= b.get("read", 0)):
                     b["summary"], b["seq"] = None, -1
                 b["tool"] = tool
-                b.pop("fresh", None)
             s["session_summary"] = b["summary"]
             s["bootstrap_title"] = b["name"]
             s["bootstrap_tool"] = b.get("tool")
@@ -1371,7 +1371,7 @@ class Watcher:
                 if result and boot is not None:
                     # Refresh takes only the narration; keep the old name if the model
                     # dropped it this round.
-                    boot["summary"], boot["fresh"] = result["summary"], True
+                    boot["summary"], boot["read"] = result["summary"], now
                     boot["name"] = result["name"] or boot["name"]
                     if result["name"] and boot.get("tool") in (None, "unknown"):
                         current = self._state.get(p.id, {})

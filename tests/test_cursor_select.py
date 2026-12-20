@@ -569,6 +569,8 @@ def test_a_tagged_pointer_row_is_the_models_selected_option():
     assert tagged_row(TAGGED, asked, [*rows, rows[0]], 0) is None  # a repeated title
     column = "Go?\n❯ Wait ‹ 30s ›  timeout"  # the row that highlighted_row finds ambiguous
     assert tagged_row(column, "Go?", ["Start", "Wait", "Wait 30s"], 1) is None
+    wrapped = "Go?\n❯ Wait ‹ 30s › ·"  # and one it finds ambiguous with a cut description
+    assert tagged_row(wrapped, "Go?", ["Wait", "Wait 30s · timeout"], 0) is None
 
     def read(selected):
         model = {"tool": "qwen", "question": {
