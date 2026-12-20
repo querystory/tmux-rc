@@ -949,11 +949,15 @@ def _ground_visible_fields(
             result.get("question")
             and not _supported_question(result["question"], text, result.get("tool"))
         ) or (result.get("rewind") and not _supported_rewind(result["rewind"], visible))
+        # The re-read's own activity stands, unless it waits on the user: that wait rested on
+        # the question just dropped, so the screen is read again.
         if unsupported_action:
-            for key in state_fields:
+            wait = result.get("activity") in (None, "waiting", "unknown")
+            for key in state_fields if wait else ("question", "rewind", "waiting_on", "tables"):
                 result.pop(key, None)
-            result["activity"] = "unknown"
-            result["parse_ok"] = False
+            if wait:
+                result["activity"] = "unknown"
+                result["parse_ok"] = False
     if bad_session:
         result.pop("session", None)
         # A missing title is safe; rejecting identity must not freeze otherwise

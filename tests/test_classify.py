@@ -1005,7 +1005,7 @@ def test_question_retry_cannot_resurrect_stale_rewind():
         lambda _prompt, _text: next(replies),
     )
     assert not any(key in result for key in ("question", "rewind", "waiting_on"))
-    assert result["activity"] == "unknown" and result["parse_ok"] is False
+    assert result["activity"] == "idle"  # the re-read's own activity stands
 
 
 def test_non_codex_session_requires_visible_evidence():
