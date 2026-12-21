@@ -196,12 +196,12 @@ _MAX_CALLS = 8
 _slots = threading.BoundedSemaphore(_MAX_CALLS)
 
 
-def _generate(**kwargs):
+def _generate(deadline: float | None = None, **kwargs):
     """generate_content under the overall deadline (see _DEADLINE_S)."""
-    return _with_deadline(lambda: _client().models.generate_content(**kwargs), "vertex")
+    return _with_deadline(lambda: _client().models.generate_content(**kwargs), "vertex", deadline)
 
 
-def _with_deadline(request, backend: str):
+def _with_deadline(request, backend: str, deadline: float | None = None):
     slots = _slots  # the one this call took, released by this call's thread
     if not slots.acquire(blocking=False):
         raise TimeoutError
@@ -220,7 +220,7 @@ def _with_deadline(request, backend: str):
     except RuntimeError:
         slots.release()
         raise
-    return future.result(timeout=_DEADLINE_S)
+    return future.result(timeout=deadline or _DEADLINE_S)
 
 
 _client_lock = threading.Lock()
@@ -437,7 +437,10 @@ def _complete(
     image_png: bytes | None = None,
     thinking: str | None = None,
     model: str | None = None,
+    timeout: float | None = None,
 ) -> tuple[str, tuple[int, int, int, float]]:
+    # A `timeout` other than the panes' (the client's own) moves the overall deadline too.
+    deadline = timeout and timeout + 10
     if endpoint is not None:
         def priced(in_tok, cached, out_tok):
             return in_tok, cached, out_tok, (
@@ -445,8 +448,8 @@ def _complete(
         try:
             answer, usage = _with_deadline(partial(
                 llm_compatible.complete, endpoint, system, text, image_png=image_png,
-                timeout=_TIMEOUT_MS / 1000,
-            ), endpoint.api)
+                timeout=timeout or _TIMEOUT_MS / 1000,
+            ), endpoint.api, deadline)
         except llm_compatible.InvalidCompletionError as e:
             e.usage = e.usage and priced(*e.usage)
             raise
@@ -459,8 +462,10 @@ def _complete(
     if system is not None:
         config.update(system_instruction=system, response_mime_type="application/json",
                       thinking_config=_thinking_config(thinking, types))
+    if timeout:
+        config["http_options"] = types.HttpOptions(timeout=int(timeout * 1000))
     resp = _generate(model=model or _MODEL, contents=parts,
-                     config=types.GenerateContentConfig(**config))
+                     config=types.GenerateContentConfig(**config), deadline=deadline)
     answer = resp.text
     usage = _tokens_cost(resp, model)
     if not isinstance(answer, str) or not answer.strip():
@@ -542,9 +547,6 @@ def classify_text(
     epoch = _trace_epoch
     who = pane_label
     backend, model, usage = "configuration", None, None
-    # Handoff calls carry off-screen transcript history: never write their content to the
-    # trace log or OTLP debug exports (TMUXRC_QSDEBUG=1), keeping only numeric metrics.
-    private = kind == "handoff"
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
@@ -552,47 +554,49 @@ def classify_text(
         answer, usage = _complete(endpoint, system, text, image_png=image_png, thinking=thinking)
         if endpoint is not None and endpoint.api == "anthropic":
             answer = _unwrap_json_fence(answer)
-        result = _parse_json(answer, epoch, redact=private)
-        if not private:
-            _trace(epoch, f"IN{'+img' if image_png else ''} [{who}]: {text[-500:]!r}",
-                   f"OUT: {json.dumps(result)}")
+        result = _parse_json(answer, epoch)
+        _trace(epoch, f"IN{'+img' if image_png else ''} [{who}]: {text[-500:]!r}",
+               f"OUT: {json.dumps(result)}")
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
-        if not private:
-            _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
+        _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
         usage = usage or getattr(e, "usage", None)
         if usage:  # an answer that would not parse was still billed
             _record(usage, backend, model, kind)
         msg = _failure(e, t0, backend, kind, epoch)
         if model is not None:
             _emit(
-                "" if private else text, None, time.time() - t0, usage, changed, pane_uid,
-                pane_label, msg, kind, backend, model,
+                text, None, time.time() - t0, usage, changed, pane_uid, pane_label, msg,
+                kind, backend, model,
             )
         return None
     _record(usage, backend, model, kind)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _emit(
-        "" if private else text, None if private else result, time.time() - t0, usage, changed,
-        pane_uid, pane_label, None, kind, backend, model,
+        text, result, time.time() - t0, usage, changed, pane_uid, pane_label, None,
+        kind, backend, model,
     )
     _success(t0)
     return result
 
 
-def ask(system: str, text: str, *, kind: str, model: str, thinking: str | None = None) -> dict:
-    """One call a person asked for, on `model` (one of _RATES; a compatible endpoint answers with
-    its own): the parsed object, else a ValueError saying why. Unlike classify_text's, its
-    failures are told to who asked: they say nothing of the panes' model, so they neither pause
-    the panes' calls nor show as theirs, and a pause of those does not stop it."""
+def ask(system: str, text: str, *, kind: str, model: str | None = None,
+        thinking: str | None = None, timeout: float | None = None) -> dict:
+    """One call a person asked for, on `model` (one of _RATES, else the panes'; a compatible
+    endpoint answers with its own): the parsed object, else a ValueError saying why. Unlike
+    classify_text's, its failures are told to who asked: they say nothing of the panes' model,
+    so they neither pause the panes' calls nor show as theirs, and a pause of those does not
+    stop it. `timeout`: a long input may need longer than a pane read."""
     t0, epoch = time.time(), _trace_epoch
     backend, used, usage = "configuration", model, None
     try:
         endpoint = llm_compatible.classifier_endpoint()
-        backend, used = (endpoint.api, endpoint.model) if endpoint else (provider(), model)
-        answer, usage = _complete(endpoint, system, text, thinking=thinking, model=model)
+        backend, used = (endpoint.api, endpoint.model) if endpoint else (provider(),
+                                                                         model or _MODEL)
+        answer, usage = _complete(endpoint, system, text, thinking=thinking, model=model,
+                                  timeout=timeout)
         if endpoint is not None and endpoint.api == "anthropic":
             answer = _unwrap_json_fence(answer)
-        result, msg = _parse_json(answer, epoch), None
+        result, msg = _parse_json(answer, epoch, redact=True), None
     except Exception as e:  # noqa: BLE001 - whatever it was, the person is told
         result, msg = None, _handle_llm_error(e, 0, backend)  # at 0: before any pause, so none
         usage = usage or getattr(e, "usage", None)

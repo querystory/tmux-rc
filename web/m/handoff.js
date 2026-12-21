@@ -1,392 +1,159 @@
-// Cross-harness session handoff sheet (docs/design/cross-harness-handoff.md):
-// an AI-compacted, editable brief for any agent, or the full transcript for Claude <-> Codex,
-// which offers the brief when it fails.
+// Move to another agent (docs/design/cross-harness-handoff.md): an AI-written brief the person
+// edits, for any agent that takes an opening prompt, or the full transcript between Claude Code
+// and Codex. The server's options name the targets, so the sheet never offers one it refuses.
 import { esc } from "./pane-model.js";
 
 export const BRIEF_LIMIT = 10_000;
-const utf8Bytes = (s) => new TextEncoder().encode(String(s || "")).length;
-
 export const byteLabel = (n) => (n < 1e6 ? `${Math.max(1, Math.ceil(n / 1e3))} kB` : `${(n / 1e6).toFixed(1)} MB`);
+// What the server will start: a brief opening with "-" gets a heading (handoff.launch_argv).
+export const briefBytes = (s) => { const t = s.trim(); return new TextEncoder().encode(t.startsWith("-") ? `Handoff:\n\n${t}` : t).length; };
 
-export function vendorSummary(sourceLabel, target, compactor, daemonVendor, size, evidenceKind = "transcript") {
-  const what = evidenceKind === "transcript"
-    ? (size > 0 ? `a ${byteLabel(size)} transcript` : "the saved transcript")
-    : "the pane's visible screen plus up to 2,000 scrollback rows, capped at 32,000 characters";
-  if (compactor === "daemon" && daemonVendor) {
-    return `Extracts ${what} from ${sourceLabel}, summarizes it via ${daemonVendor}, and lets you review and edit the brief before launching ${target.label} (${target.vendor}). Zero tokens are spent on the source account.`;
-  }
-  return `Extracts ${what} from ${sourceLabel} and compacts it directly with ${target.label} (${target.vendor}) in no-persist mode — no third vendor sees the transcript. You review and edit the brief before launch.`;
+// The consent line: what is read, who writes the brief, and who gets it, before anything is sent.
+export function consent(o, t, account) {
+  const what = o.evidence_kind === "transcript"
+    ? `the first request, your later messages and the newest turns of this ${byteLabel(o.size)} transcript (at most about 160,000 characters)`
+    : "this pane's screen and up to 2,000 rows of scrollback (at most 32,000 characters)";
+  return `Sends ${what} from ${o.source_label} to ${o.daemon_vendor}, which writes a brief you can edit. Then starts ${t.label}${account ? ` on ${account.name}` : ""}, which sends it to ${t.vendor}. No tokens are spent on the source account.`;
 }
 
-const acctSub = (p) => p.sub || [
-  p.who !== p.name && p.who,
-  [p.who, p.name].some((s) => s?.includes(p.login)) ? "" : p.login,
-  p.tilde,
-].filter(Boolean).join(" · ");
-
-export function targetChoices(options, offeredProfiles) {
-  return (options.targets || []).map((t) => {
-    const accts = t.profiled
-      ? (offeredProfiles(t.key) || []).map((p) => ({ ...p, sub: acctSub(p) }))
-      : [];
-    let reason = "";
-    if (!t.available) reason = `${t.binary} not on PATH`;
-    else if (t.profiled && !accts.length) reason = `No signed-in ${t.label} account`;
-    return { ...t, accounts: accts, disabled: !!reason, reason };
+// Each target with its accounts and, when it can't be picked, why.
+export function targetChoices(o, signedInTo) {
+  return o.targets.map((t) => {
+    const accounts = t.profiled ? signedInTo(t.key) : [], native = o.native_targets.includes(t.key);
+    const reason = !t.available ? `${t.binary} is not on PATH`
+      : t.profiled && !accounts.length ? `No signed-in ${t.label} account`
+      : !o.daemon_vendor && !native ? "AI Handoff needs the daemon's model, which is off" : "";
+    return { ...t, accounts, native, reason };
   });
 }
 
 export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, openLaunched, NO_TIMEOUT }) {
   const $ = (id) => document.getElementById(id);
-  const dlg = $("move-dialog");
-  let box = $("move-handoff");
-  if (!box) {
-    box = document.createElement("div");
-    box.id = "move-handoff";
-    box.hidden = true;
-    $("move-choices").after(box);
-  }
-  let S = null;
-  let seq = 0;
-
-  const setBusy = (on) => {
-    $("move-choices").inert = on;
-    box.inert = on;
-  };
-  const reset = () => {
-    S = null;
-    seq++;
-    box.hidden = true;
-    box.replaceChildren();
-    $("move-choices").hidden = false;
-    setBusy(false);
-  };
+  const dlg = $("move-dialog"), list = $("move-choices"), box = document.createElement("div");
+  box.id = "move-handoff";
+  list.after(box);
+  let S = null, seq = 0;
+  const busy = (on) => { list.inert = box.inert = on; };
+  const reset = () => { S = null; seq++; box.hidden = true; box.replaceChildren(); list.hidden = false; busy(false); };
   dlg.addEventListener("close", reset);
+  reset();
+  const title = (s) => { $("move-title").textContent = s; };
+  const errorLine = () => (S.error ? `<p class="acct-msg err" role="alert">${esc(S.error)}</p>` : "");
+  const why = (error, lost) => (error.status === undefined ? lost : error.detail || error.message);
 
-  const failed = (what, maybe, error) =>
-    notice(error.status === undefined ? `Connection lost; ${maybe}` : `Could not ${what}: ${error.detail || error.message}`, 6000);
-
-  const go = (id) => {
-    dlg.close();
-    openLaunched(id);
-  };
-
-  function showChoices(what, rows) {
+  function choices(what, rows) {
     box.hidden = true;
-    box.replaceChildren();
-    $("move-choices").hidden = false;
+    list.hidden = false;
     $("move-what").textContent = what;
-    $("move-choices").replaceChildren(...rows.map(([label, sub, act, disabled]) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.disabled = !!disabled;
-      btn.innerHTML = `<span><strong>${label}</strong><small></small></span>${disabled ? "" : licon("chevron")}`;
-      btn.querySelector("small").textContent = sub || "";
-      if (!disabled && act) {
-        btn.onclick = async () => {
-          if ($("move-choices").inert) return;
-          setBusy(true);
-          try { await act(); } finally {
-            setBusy(false);
-            $("move-choices").firstElementChild?.focus();
-          }
-        };
-      }
-      return btn;
+    list.replaceChildren(...rows.map(([label, sub, act]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.disabled = !act;
+      b.innerHTML = `<span><strong>${label}</strong><small></small></span>${act ? licon("chevron") : ""}`;
+      b.querySelector("small").textContent = sub || "";
+      b.onclick = act;
+      return b;
     }));
   }
-
-  async function loadModels(target, acct, mine) {
-    if (!target.launcher || !S?.options?.cwd) return;
-    try {
-      const r = await post("/api/launchers/models", {
-        launcher: target.launcher,
-        cwd: S.options.cwd,
-        account: acct?.dir || null,
-      });
-      if (mine !== seq || !S || S.target?.key !== target.key) return;
-      S.models = Array.isArray(r.models) ? r.models : [];
-      if (S.step === "configure" && S.mode === "handoff") renderConfigure();
-    } catch { /* default model always stays available */ }
+  // A step drawn in the sheet's own box; `on` binds its buttons by data attribute.
+  function panel(html, on) {
+    $("move-what").textContent = "";
+    list.hidden = true;
+    box.hidden = false;
+    box.innerHTML = html;
+    for (const [sel, fn] of Object.entries(on)) box.querySelectorAll(`[data-${sel}]`).forEach((b) => { b.onclick = () => fn(b); });
+  }
+  // A request the sheet waits on, dropped if the sheet moved on meanwhile.
+  async function run(call, done, failed) {
+    const mine = seq;
+    S.error = "";
+    busy(true);
+    try { const r = await call(); if (mine === seq) done(r); }
+    catch (error) { if (mine === seq) failed(error); }
+    finally { if (mine === seq) busy(false); }
   }
 
-  function renderTargets() {
-    S.step = "targets";
-    const items = targetChoices(S.options, accounts.offered);
-    $("move-title").textContent = "Move to another agent";
-    showChoices("Pick the agent to continue this work in a new window. This window keeps running until you exit it.", items.map((t) => {
-      const sub = t.disabled ? t.reason
-        : t.accounts.length > 1 ? `${t.vendor} · ${t.accounts.length} accounts`
-        : t.accounts.length === 1 ? `${t.vendor} · ${t.accounts[0].name}` : t.vendor;
-      return [esc(t.label), sub, () => pickTarget(t), t.disabled];
-    }));
+  function targets() {
+    title("Move to another agent");
+    choices("Pick the agent to continue this work in a new window. This window keeps running until you exit it.",
+      targetChoices(S.options, accounts.signedInTo).map((t) => [esc(t.label), t.reason || (t.accounts.length === 1 ? `${t.vendor} · ${t.accounts[0].name}` : t.vendor), !t.reason && (() => pick(t))]));
   }
 
-  function pickTarget(t) {
-    S.target = t;
-    S.models = [];
-    S.model = "";
-    S.focus = "";
-    S.brief = "";
-    S.preview = null;
-    S.nativeError = "";
-    S.canNative = (S.options.native_targets || []).includes(t.key);
-    S.mode = "handoff";
-    const daemonOk = !!S.options.daemon_vendor;
-    S.compactor = daemonOk ? "daemon" : (t.target_compact ? "target" : "daemon");
-    if (t.accounts.length > 1) return renderAccounts();
-    S.account = t.accounts[0] || null;
-    loadModels(t, S.account, ++seq);
-    renderConfigure();
-  }
-
-  function renderAccounts() {
-    S.step = "account";
-    $("move-title").textContent = `Move to ${S.target.label}`;
-    showChoices(`Which ${S.target.label} account should it move to?`, [
-      ...S.target.accounts.map((p) => [accounts.chip(p), p.sub, () => {
-        S.account = p;
-        S.model = "";
-        S.models = [];
-        loadModels(S.target, p, ++seq);
-        renderConfigure();
-      }]),
-      ["Back", "Pick a different agent", () => renderTargets()],
+  function pick(t) {
+    Object.assign(S, { target: t, account: t.accounts[0] || null, mode: S.options.daemon_vendor ? "handoff" : "native", error: "" });
+    if (t.accounts.length < 2) return configure();
+    title(`Move to ${t.label}`);
+    choices(`Which ${t.label} account should it move to?`, [
+      ...t.accounts.map((p) => [accounts.chip(p), p.sub, () => { S.account = p; configure(); }]),
+      ["Back", "Pick a different agent", targets],
     ]);
   }
+  const back = () => (S.target.accounts.length > 1 ? pick(S.target) : targets());
 
-  function renderConfigure() {
-    S.step = "configure";
-    const t = S.target, acct = S.account, opts = S.options;
-    const daemonOk = !!opts.daemon_vendor, targetOk = !!t.target_compact;
-    $("move-title").textContent = `Move to ${t.label}`;
-    $("move-what").textContent = "";
-    $("move-choices").hidden = true;
-    box.hidden = false;
-    const modeRow = S.canNative
-      ? `<div class="hf-sec"><span class="hf-label">Method</span><div class="acct-seg">`
-        + `<button type="button" data-mode="handoff" aria-pressed="${S.mode === "handoff"}">AI Handoff</button>`
-        + `<button type="button" data-mode="native" aria-pressed="${S.mode === "native"}">Full transcript</button></div></div>`
-      : "";
-    if (S.mode === "native") {
-      const sizeTxt = opts.size ? ` (a ${byteLabel(opts.size)} transcript)` : "";
-      const trimNote = t.key === "claude"
-        ? " A long conversation keeps its first request and the newest turns that fit, and a very long turn only its start."
-        : "";
-      const canFallback = daemonOk || targetOk;
-      box.innerHTML = modeRow
-        + `<p class="acct-note">Sends this conversation, tool output included${sizeTxt}, to ${esc(t.vendor)} and resumes it in ${esc(t.label)}${acct ? ` on ${esc(acct.name)}` : ""}, in a new window in ${esc(S.pane.session)}. Messages carry over word for word; tool calls and output as notes cut to 4,000 characters; reasoning stays behind.${trimNote} This window keeps running until you exit it.</p>`
-        + (S.nativeError ? `<p class="acct-msg err" role="alert">${esc(S.nativeError)}</p>` : "")
-        + `<div class="acct-btns"><button type="button" class="ghost" data-back>Back</button>`
-        + (S.nativeError && canFallback ? `<button type="button" class="primary" data-fallback>Fall back to AI Handoff</button>` : "")
-        + `<button type="button" class="${S.nativeError && canFallback ? "" : "primary"}" data-native-go>Send to ${esc(t.vendor)} and start</button></div>`;
-    } else {
-      const modelRow = S.models.length
-        ? `<label class="hf-label" for="hf-model">Model (optional)</label><select id="hf-model"><option value="">Default model</option>`
-          + S.models.map((m) => `<option value="${esc(m)}"${m === S.model ? " selected" : ""}>${esc(m)}</option>`).join("") + `</select>`
-        : "";
-      const compWhy = !daemonOk && !targetOk
-        ? `<p class="acct-msg err">No compactor is available: daemon LLM is disabled and ${esc(t.label)} does not support verified tool-free compaction.</p>`
-        : !targetOk ? `<small class="acct-else">Target-only is unavailable for ${esc(t.label)}.</small>`
-        : !daemonOk ? `<small class="acct-else">Daemon LLM is unavailable; using ${esc(t.label)} directly.</small>` : "";
-      const canBuild = (S.compactor === "daemon" && daemonOk) || (S.compactor === "target" && targetOk);
-      box.innerHTML = modeRow
-        + `<label class="hf-label" for="hf-focus">Focus note (optional)</label>`
-        + `<input id="hf-focus" class="hf-input" maxlength="1000" value="${esc(S.focus)}" placeholder="e.g. Skip exploration, finish the failing test">`
-        + modelRow
-        + `<div class="hf-sec"><span class="hf-label">Compactor</span><div class="acct-seg">`
-        + `<button type="button" data-comp="daemon" aria-pressed="${S.compactor === "daemon"}"${daemonOk ? "" : " disabled"}>Daemon LLM</button>`
-        + `<button type="button" data-comp="target" aria-pressed="${S.compactor === "target"}"${targetOk ? "" : " disabled"}>Target only</button></div>${compWhy}</div>`
-        + `<p class="acct-note">${esc(vendorSummary(opts.source_harness || "source", t, S.compactor, opts.daemon_vendor, opts.size, opts.evidence_kind))}</p>`
-        + (S.error ? `<p class="acct-msg err" role="alert">${esc(S.error)}</p>` : "")
-        + `<div class="acct-btns"><button type="button" class="ghost" data-back>Back</button>`
-        + `<button type="button" class="primary" data-preview${canBuild ? "" : " disabled"}>Build handoff brief</button></div>`;
-    }
-    bindConfigure();
-  }
-
-  function bindConfigure() {
-    box.querySelectorAll("[data-mode]").forEach((b) => {
-      b.onclick = () => { S.mode = b.dataset.mode; S.error = ""; renderConfigure(); };
-    });
-    box.querySelectorAll("[data-comp]").forEach((b) => {
-      b.onclick = () => { S.compactor = b.dataset.comp; S.error = ""; renderConfigure(); };
-    });
-    const focus = box.querySelector("#hf-focus");
-    if (focus) focus.oninput = () => { S.focus = focus.value; };
-    const model = box.querySelector("#hf-model");
-    if (model) model.onchange = () => { S.model = model.value; };
-    const back = box.querySelector("[data-back]");
-    if (back) back.onclick = () => (S.target.accounts.length > 1 ? renderAccounts() : renderTargets());
-    const preview = box.querySelector("[data-preview]");
-    if (preview) preview.onclick = buildPreview;
-    const nativeGo = box.querySelector("[data-native-go]");
-    if (nativeGo) nativeGo.onclick = runNative;
-    // Fallback opens the AI Handoff configuration first so the user sees the compactor
-    // recipient before any transcript is sent to another vendor.
-    const fb = box.querySelector("[data-fallback]");
-    if (fb) fb.onclick = () => {
-      S.mode = "handoff";
-      S.error = "";
-      if (S.compactor === "daemon" && !S.options.daemon_vendor && S.target.target_compact) S.compactor = "target";
-      renderConfigure();
-    };
+  function configure() {
+    const t = S.target, o = S.options, acct = S.account, native = S.mode === "native";
+    title(`Move to ${t.label}`);
+    const seg = (mode, label, ok) => `<button type="button" data-mode="${mode}" aria-pressed="${S.mode === mode}"${ok ? "" : " disabled"}>${label}</button>`;
+    panel((t.native ? `<div class="acct-seg">${seg("handoff", "AI Handoff", o.daemon_vendor)}${seg("native", "Full transcript", true)}</div>` : "")
+      + `<p class="acct-note">${esc(native
+        ? `Sends this conversation, tool output included (a ${byteLabel(o.size)} transcript), to ${t.vendor} and resumes it in ${t.label}${acct ? ` on ${acct.name}` : ""}, in a new window in ${S.pane.session}. Messages carry over word for word; tool calls and output as notes cut to 4,000 characters; reasoning stays behind.${t.key === "claude" ? " A long conversation keeps its first request and the newest turns that fit, and a very long turn only its start." : ""} This window keeps running until you exit it.`
+        : consent(o, t, acct))}</p>${errorLine()}`
+      + `<div class="acct-btns"><button type="button" class="ghost" data-back>Back</button><button type="button" class="primary" data-go>${native ? `Send to ${esc(t.vendor)} and start` : "Write the brief"}</button></div>`,
+    { mode: (b) => { S.mode = b.dataset.mode; S.error = ""; configure(); }, back, go: native ? moveNative : writeBrief });
   }
 
   // What the sheet was drawn for: the server refuses if the pane holds anything else by now.
-  const bound = () => ({
-    birth: S.pane.birth,
-    agent: S.target.key,
-    dir: S.account?.dir || "",
-    agent_token: S.options.agent_token,
-    session_id: S.options.session_id,
-    source_account: S.options.source_account,
-  });
+  const bound = () => ({ birth: S.pane.birth, agent: S.target.key, dir: S.account?.dir || "", agent_token: S.options.agent_token, session_id: S.options.session_id, source_account: S.options.source_account });
 
-  async function buildPreview() {
-    const mine = seq;
-    S.error = "";
-    setBusy(true);
-    const btn = box.querySelector("[data-preview]");
-    if (btn) btn.textContent = "Building brief…";
-    try {
-      const r = await post(paneUrl(S.pane.pane_id, "handoff/preview"), {
-        ...bound(),
-        expected_evidence: S.options.evidence_kind,
-        compactor: S.compactor,
-        daemon_vendor: S.options.daemon_vendor,
-        focus: S.focus,
-      }, NO_TIMEOUT);
-      if (mine !== seq || !S) return;
-      S.preview = r;
-      S.brief = r.brief;
-      renderReview();
-    } catch (error) {
-      if (mine !== seq || !S) return;
-      S.error = error.status === undefined ? "Connection lost while building the brief." : (error.detail || error.message);
-      renderConfigure();
-    } finally {
-      if (mine === seq) setBusy(false);
-    }
-  }
+  const writeBrief = () => run(
+    () => post(paneUrl(S.pane.pane_id, "handoff/preview"), { ...bound(), expected_evidence: S.options.evidence_kind, daemon_vendor: S.options.daemon_vendor }, NO_TIMEOUT),
+    (r) => { S.brief = r.brief; S.meta = r.used_screen ? "From the screen" : `From the transcript · ${r.source_turns} turns`; review(); },
+    (error) => { S.error = why(error, "Connection lost while writing the brief."); configure(); });
 
-  function renderReview() {
-    S.step = "review";
-    const p = S.preview, t = S.target;
-    const srcMeta = p.used_screen ? "From screen capture" : `From transcript · ${p.source_turns} turns`;
-    const meta = [srcMeta, p.truncated ? "trimmed to budget" : "", p.vendors?.join(" → ")].filter(Boolean).join(" · ");
-    $("move-title").textContent = `Review brief for ${t.label}`;
-    $("move-what").textContent = "";
-    $("move-choices").hidden = true;
-    box.hidden = false;
-    box.innerHTML = `<p class="acct-note">${esc(meta)}</p>`
-      + `<label class="hf-label" for="hf-brief">Editable handoff brief <small id="hf-size"></small></label>`
-      + `<textarea id="hf-brief" class="hf-brief" rows="12" spellcheck="false"></textarea>`
-      + `<p id="hf-over" class="acct-msg err" role="alert" hidden>Shorten the brief to ${byteLabel(BRIEF_LIMIT)} or less before starting.</p>`
-      + (S.error ? `<p class="acct-msg err" role="alert">${esc(S.error)}</p>` : "")
-      + `<div class="acct-btns"><button type="button" class="ghost" data-back>Back</button>`
-      + `<button type="button" data-rebuild>Rebuild</button>`
-      + `<button type="button" class="primary" data-launch>Start in ${esc(t.label)}</button></div>`;
-    const area = box.querySelector("#hf-brief");
-    const sizeEl = box.querySelector("#hf-size");
-    const overEl = box.querySelector("#hf-over");
-    const launchBtn = box.querySelector("[data-launch]");
-    area.value = S.brief;
-    const updateCount = () => {
+  function review() {
+    const t = S.target;
+    title(`Review the brief for ${t.label}`);
+    panel(`<p class="acct-note">${esc(S.meta)}</p><label class="hf-label" for="hf-brief">The brief <small id="hf-size"></small></label>`
+      + `<textarea id="hf-brief" class="hf-brief" rows="12" spellcheck="false"></textarea>${errorLine()}`
+      + `<div class="acct-btns"><button type="button" class="ghost" data-back>Back</button><button type="button" data-again>Write again</button><button type="button" class="primary" data-go>Start in ${esc(t.label)}</button></div>`,
+    { back: configure, again: writeBrief, go: start });
+    const area = box.querySelector("#hf-brief"), go = box.querySelector("[data-go]");
+    const count = () => {
       S.brief = area.value;
-      const trimmed = S.brief.trim();
-      const effective = trimmed.startsWith("-") ? `Handoff:\n\n${trimmed}` : trimmed;
-      const n = utf8Bytes(effective);
-      const over = n > BRIEF_LIMIT;
-      sizeEl.textContent = `${byteLabel(n)} / ${byteLabel(BRIEF_LIMIT)}`;
-      if (overEl) overEl.hidden = !over;
-      launchBtn.disabled = !trimmed || over;
+      const n = briefBytes(S.brief), over = n > BRIEF_LIMIT;
+      box.querySelector("#hf-size").textContent = over ? `${byteLabel(n)}: shorten it to ${byteLabel(BRIEF_LIMIT)}` : `${byteLabel(n)} / ${byteLabel(BRIEF_LIMIT)}`;
+      go.disabled = !S.brief.trim() || over;
     };
-    updateCount();
-    area.oninput = updateCount;
-    box.querySelector("[data-back]").onclick = renderConfigure;
-    box.querySelector("[data-rebuild]").onclick = buildPreview;
-    launchBtn.onclick = launchHandoff;
+    area.value = S.brief;
+    area.oninput = count;
+    count();
   }
 
-  async function launchHandoff() {
-    const mine = seq;
-    S.error = "";
-    setBusy(true);
-    const btn = box.querySelector("[data-launch]");
-    if (btn) btn.textContent = "Starting…";
-    try {
-      const r = await post(paneUrl(S.pane.pane_id, "handoff"), {
-        ...bound(),
-        brief: S.brief,
-        model: S.model || null,
-      }, NO_TIMEOUT);
-      if (mine !== seq || !S) return;
-      renderDone(r.pane_id, r.started !== false);
-    } catch (error) {
-      if (mine !== seq || !S) return;
-      S.error = error.status === undefined ? "Connection lost; check for a new window before trying again." : (error.detail || error.message);
-      renderReview();
-    } finally {
-      if (mine === seq) setBusy(false);
-    }
-  }
+  const start = () => run(() => post(paneUrl(S.pane.pane_id, "handoff"), { ...bound(), brief: S.brief }, NO_TIMEOUT), done,
+    (error) => { S.error = why(error, "Connection lost; look for a new window before trying again."); review(); });
+  const moveNative = () => run(() => post(paneUrl(S.pane.pane_id, "move"), { dir: S.account?.dir || "", birth: S.pane.birth, session_id: S.options.session_id, agent: S.target.key }, NO_TIMEOUT), done,
+    (error) => { S.error = error.status === undefined ? "Connection lost; the move may have completed. Look for its new window before trying again." : `The transcript could not be carried over (${why(error)}).${S.options.daemon_vendor ? " AI Handoff may still work." : ""}`; configure(); });
 
-  async function runNative() {
-    const mine = seq;
-    S.nativeError = "";
-    setBusy(true);
-    const btn = box.querySelector("[data-native-go]");
-    if (btn) btn.textContent = "Moving…";
-    try {
-      const r = await post(paneUrl(S.pane.pane_id, "move"), {
-        dir: S.account?.dir || "",
-        birth: S.pane.birth,
-        session_id: S.options.session_id,
-        agent: S.target.key,
-      }, NO_TIMEOUT);
-      if (mine !== seq || !S) return;
-      renderDone(r.pane_id, r.started !== false);
-    } catch (error) {
-      if (mine !== seq || !S) return;
-      S.nativeError = error.status === undefined
-        ? "Connection lost; the move may have completed. Look for its new window before falling back."
-        : `Native import failed (${error.detail || error.message}). You can switch to AI Handoff instead.`;
-      renderConfigure();
-    } finally {
-      if (mine === seq) setBusy(false);
-    }
-  }
-
-  function renderDone(newPaneId, started = true) {
-    const t = S.target, acct = S.account;
-    $("move-title").textContent = started ? `Moved to ${t.label}` : `Starting ${t.label}`;
-    // Cross-harness moves always leave the source pane untouched for manual close so an unsent
-    // draft in the source composer is never submitted by automated keystrokes.
-    const lead = started
-      ? `${t.label} is open${acct ? ` on ${acct.name}` : ""} in a new window. It may first ask whether to trust this folder. Close the old window manually once it has picked up the work.`
-      : `${t.label} was opened${acct ? ` on ${acct.name}` : ""} in a new window, but has not finished starting yet. Check the new window before closing the old one manually.`;
-    showChoices(lead, [["Go to the new window", "", () => go(newPaneId)]]);
+  // The old pane is closed by hand: typing /exit into it could submit a draft left there.
+  function done(r) {
+    const t = S.target, on = S.account ? ` on ${S.account.name}` : "", started = r.started !== false;
+    title(started ? `Moved to ${t.label}` : `Starting ${t.label}`);
+    choices(started ? `${t.label} is open${on} in a new window. It may first ask whether to trust this folder. Close the old window once it has picked up the work.`
+      : `${t.label} was opened${on} in a new window but has not finished starting. Check it before closing the old window.`,
+    [["Go to the new window", "", () => { dlg.close(); openLaunched(r.pane_id); }]]);
   }
 
   async function open(pane) {
     if (!pane) return;
     reset();
-    const mine = ++seq;
-    if (!await accounts.refresh() || mine !== seq) {
-      if (mine === seq) notice("Could not load the accounts.", 6000);
-      return;
-    }
+    const mine = seq;
+    if (!await accounts.refresh()) return mine === seq && notice("Could not load the accounts.", 6000);
     let options;
-    try {
-      options = await request(`${paneUrl(pane.pane_id, "handoff/options")}?birth=${encodeURIComponent(pane.birth ?? "")}`);
-    } catch (error) {
-      if (mine === seq) failed("load handoff options", "nothing was moved.", error);
-      return;
-    }
+    try { options = await request(`${paneUrl(pane.pane_id, "handoff/options")}?birth=${encodeURIComponent(pane.birth ?? "")}`); }
+    catch (error) { return mine === seq && notice(`Could not open Move: ${why(error, "connection lost")}`, 6000); }
     if (mine !== seq) return;
-    S = { pane, options, step: "targets" };
-    renderTargets();
+    S = { pane, options };
+    targets();
     dlg.showModal();
   }
 

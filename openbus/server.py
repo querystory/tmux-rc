@@ -282,12 +282,9 @@ class StaleBody(BaseModel):
     session_id: str
 
 
-AgentTarget = Literal["claude", "codex", "omp", "opencode", "freehand", "gemini", "antigravity"]
-
-
 class HandoffBody(BaseModel):  # bound to the pane incarnation, agent, session and account shown
     birth: str
-    agent: AgentTarget  # the agent to carry it to
+    agent: Literal[handoff.TARGETS]  # the agent to carry it to
     dir: str = ""  # its profile's config dir, for one that has accounts
     agent_token: str
     session_id: str = ""  # none when the source is the pane's screen
@@ -296,14 +293,11 @@ class HandoffBody(BaseModel):  # bound to the pane incarnation, agent, session a
 
 class HandoffPreviewBody(HandoffBody):
     expected_evidence: Literal["transcript", "screen"]
-    compactor: Literal["daemon", "target"] = "daemon"
-    daemon_vendor: str | None = None  # who the sheet said the daemon's compactor sends to
-    focus: str = Field(default="", max_length=1000)
+    daemon_vendor: str  # who the sheet said the daemon's model sends to
 
 
 class HandoffLaunchBody(HandoffBody):
     brief: str = Field(max_length=20_000)
-    model: str | None = Field(default=None, max_length=120)
 
 
 class MoveBody(ExpungeBody):  # bound to the pane incarnation and session, likewise
@@ -2705,16 +2699,12 @@ def _handoff_extract(pane, live, session) -> handoff.Source:
     # Only PRs known to be this conversation's: an untagged one may be the pane's last one's.
     prs = [f"{p['repo']}#{p['number']}" for p in watcher.session_prs(pane.id, session.session_id)
            if p.get("session") and p.get("repo") and p.get("number")] if session else []
-    try:
-        return handoff.extract_source(pane, live.tool, state.get("title") or pane.title, session,
-                                      prs)
-    except (OSError, ValueError, subprocess.SubprocessError) as e:  # its type: it may hold a path
-        raise HTTPException(409, f"the source can't be read ({type(e).__name__})") from e
+    return handoff.extract_source(pane, live.tool, state.get("title") or pane.title, session, prs)
 
 
 def _handoff_profile(body: HandoffBody) -> dict | None:
     """The signed-in account a target with accounts starts on; None for one without."""
-    if body.agent not in accounts.ENV:
+    if body.agent not in accounts.PROVIDERS:
         return None
     profile = accounts.find(body.dir, body.agent)
     if not (profile and profile["signed_in"]):
@@ -2734,60 +2724,62 @@ def _session_path(session: str) -> str | None:
     return env["PATH"] if "PATH" in env else tmux.server_path()
 
 
+def _on_path(agent: str, path: str | None) -> bool:
+    return path is None or shutil.which(AGENTS[agent]["commands"][0], path=path) is not None
+
+
 @app.get("/api/panes/{pane_id}/handoff/options")
 def handoff_options(pane_id: str, birth: str):
     """The agents this pane's work can move to, and what would be read from it."""
     pane, live, session, account = _handoff_source(pane_id, birth)
-    source = _handoff_extract(pane, live, session)
-    path = _session_path(pane.session)
-    launchers = {e["icon"]: e["label"] for e in _launchers() if e.get("icon")}
-    vendor = None
+    try:  # its type only: it may hold a path
+        size = sum(p.stat().st_size for p in handoff.transcript_paths(session))
+    except (OSError, ValueError) as e:
+        raise HTTPException(409, f"the transcript can't be read ({type(e).__name__})") from e
+    vendor, path = None, _session_path(pane.session)
     if os.environ.get("TMUXRC_NO_LLM") != "1":
-        with suppress(ValueError, RuntimeError):  # a misconfigured endpoint: target-only stays
+        with suppress(ValueError, RuntimeError):  # a misconfigured endpoint: Full transcript stays
             vendor = handoff.daemon_vendor()
     return {
-        "source_harness": live.tool,
+        "source_label": handoff.label(live.tool),
         "agent_token": live.token,
         "session_id": session.session_id if session else "",
         "source_account": account,
-        "evidence_kind": source.evidence_kind,
-        "size": source.raw_bytes,
-        "cwd": pane.cwd,
+        "evidence_kind": "transcript" if size else "screen",
+        "size": size,
         "native_targets": [{"claude": "codex", "codex": "claude"}[live.tool]] if session else [],
         "daemon_vendor": vendor,
         "targets": [{
-            "key": key, "label": spec.label, "vendor": spec.vendor, "binary": spec.binary,
-            "available": path is None or shutil.which(spec.binary, path=path) is not None,
-            "target_compact": bool(spec.target_compact), "profiled": key in accounts.ENV,
-            "launcher": launchers.get(key),
-        } for key, spec in handoff.HARNESSES.items() if key != live.tool],
+            "key": key, "label": handoff.label(key), "vendor": handoff.vendor(key),
+            "binary": AGENTS[key]["commands"][0], "available": _on_path(key, path),
+            "profiled": key in accounts.PROVIDERS,
+        } for key in handoff.TARGETS if key != live.tool],
     }
 
 
 @app.post("/api/panes/{pane_id}/handoff/preview")
 def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
     """Write the brief for the person to review; nothing is launched."""
-    detail = f"agent={body.agent} compactor={body.compactor}"
+    detail = f"agent={body.agent}"
     try:
-        profile = _handoff_profile(body)
+        _handoff_profile(body)
         pane, live, session, _ = _handoff_source(pane_id, body.birth, body)
         source = _handoff_extract(pane, live, session)
         _handoff_source(pane_id, body.birth, body)  # still the one read, before it is sent
-        _require(source.evidence_kind == body.expected_evidence, 409,
+        # A transcript with no turn yet falls back to the screen, never the other way round.
+        _require(source.evidence_kind == "screen" or body.expected_evidence == "transcript", 409,
                  "what would be sent changed since it was shown: open Move again")
-        _require(body.compactor != "daemon" or body.daemon_vendor == handoff.daemon_vendor(), 409,
+        _require(body.daemon_vendor == handoff.daemon_vendor(), 409,
                  "who would read it changed since it was shown: open Move again")
-        preview = handoff.build_preview(
-            source, body.agent, Path(profile["dir"]) if profile else None,
-            compactor=body.compactor, focus=body.focus, path=_session_path(pane.session))
+        preview = handoff.build_preview(source)
     except HTTPException as e:
         _refuse(request, "handoff_preview", detail, e.status_code, e.detail)
-    except (LookupError, ValueError) as e:
-        _refuse(request, "handoff_preview", detail, 409, str(e))
-    except (RuntimeError, OSError, subprocess.SubprocessError) as e:  # its type: it may hold a path
+    except RuntimeError as e:  # the model's failure, which carries no transcript text
+        _audit(request, "handoff_preview", pane_id, detail, outcome="error: model")
+        raise HTTPException(502, f"the brief could not be written: {e}") from e
+    except (OSError, ValueError, subprocess.SubprocessError) as e:  # its type: it may hold a path
         _audit(request, "handoff_preview", pane_id, detail, outcome=f"error: {type(e).__name__}")
-        raise HTTPException(502, "the brief could not be written; try again or the other "
-                                 "compactor") from e
+        raise HTTPException(409, f"the source can't be read ({type(e).__name__})") from e
     _audit(request, "handoff_preview", pane.id, detail)
     return preview
 
@@ -2796,17 +2788,15 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
 def handoff_launch(pane_id: str, body: HandoffLaunchBody, request: Request):
     """Start the target agent on the reviewed brief, in a new window of the same session and
     cwd. The source pane is left as it is."""
-    detail = f"agent={body.agent}"
-    spec = handoff.HARNESSES[body.agent]
+    detail, name = f"agent={body.agent}", handoff.label(body.agent)
     try:
         profile = _handoff_profile(body)
-        argv = handoff.launch_argv(body.agent, body.brief, profile and profile["dir"], body.model)
+        argv = handoff.launch_argv(body.agent, body.brief, profile and profile["dir"])
         with _MOVES:
             pane, *_ = _handoff_source(pane_id, body.birth, body)
-            path = _session_path(pane.session)
-            _require(path is None or shutil.which(spec.binary, path=path), 400,
-                     f"{spec.binary} is not on the tmux session's PATH, so no window could "
-                     "start it")
+            _require(_on_path(body.agent, _session_path(pane.session)), 400,
+                     f"{AGENTS[body.agent]['commands'][0]} is not on the tmux session's PATH, "
+                     "so no window could start it")
             _require(os.path.isdir(pane.cwd), 409, "the agent's working directory no longer exists")
             title = next((s.get("title") for s in app.state.watcher.states
                           if s.get("pane_id") == pane.id), None) or pane.title
@@ -2822,7 +2812,7 @@ def handoff_launch(pane_id: str, body: HandoffLaunchBody, request: Request):
         raise HTTPException(500, "the handoff window could not be opened") from e
     if status == "exited":
         _audit(request, "handoff", new, f"from={pane.id} {detail}", outcome="error: agent exited")
-        raise HTTPException(500, f"{spec.label} exited immediately and did not start")
+        raise HTTPException(500, f"{name} exited immediately and did not start")
     _audit(request, "handoff", new, f"from={pane.id} {detail} status={status}")
     return {**_opened(new), "started": status == "started"}
 
