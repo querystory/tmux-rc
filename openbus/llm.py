@@ -69,12 +69,7 @@ if not _metrics.handlers:
     _mpath = metrics_log()
     try:  # private, as History requires of the folder it shares, and so is the file
         _mpath.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        _fd = os.open(_mpath, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        try:  # an older ledger keeps the mode it was made with: narrow it (not /dev/null)
-            if stat.S_ISREG(os.fstat(_fd).st_mode):
-                os.fchmod(_fd, 0o600)
-        finally:
-            os.close(_fd)
+        os.close(os.open(_mpath, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
         _mh = logging.FileHandler(_mpath)
     except OSError as e:  # an unwritable ledger must not stop the daemon starting
         logger.warning("cost ledger %s unavailable: %s", _mpath, e)
