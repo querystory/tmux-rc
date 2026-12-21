@@ -1,6 +1,7 @@
 """History must distinguish no panes, no evidence, and reconstructed evidence."""
 import json
 import socket
+import time
 from datetime import datetime
 
 import pytest
@@ -348,6 +349,9 @@ def test_legacy_snapshot_migration_preserves_history_and_gaps(tmp_path):
         assert samples[-1]["n"] == [0, 0, 0, 0, 0, 0, 0]
         assert samples[-1]["foreground"] is None
         assert samples[-1]["background"] is None
+        assert h.pane_runs(600, now=1060)["panes"] == [{"uid": "s:%1", "session": "work",
+                                                        "tool": "claude",
+                                                        "runs": [[0, 180, 1], [400, 460, 1]]}]
     # A newly measured empty fleet must not extend the legacy empty interval.
     h.record([], "s", 1120)
     samples = History(path).query("all", now=1120)["samples"]
@@ -717,3 +721,35 @@ def test_query_payload_cache_is_scoped_per_call(tmp_path):
     second = [s for s in h.query("1h", now=1140)["samples"] if s["source"] == "daemon"]
     assert second[0]["n"] == [0, 1, 0, 0, 0, 0, 0]
     assert second[0]["groups"][0]["n"] == [0, 1, 0, 0, 0, 0, 0]
+
+
+def test_pane_runs_collapse_ticks_and_leave_outages_blank(tmp_path, monkeypatch):
+    h = History(tmp_path / "h.db")
+    for t in (1000, 1060, 1120):
+        h.record([pane(), pane("%2", "idle")], "s", t)
+    h.record([pane(activity="idle"), pane("%2", "idle")], "s", 1150)
+    h.record([pane("%2", "idle")], "s", 1500)  # the daemon was down from 1270; %1 ended
+    h.record([pane("%2", "idle", session="moved")], "s", 1520)
+    data = h.pane_runs(900, now=1530)
+    runs = {(p["uid"], p["session"]): p["runs"] for p in data["panes"]}
+    assert runs == {("s:%1:unknown", "work"): [[100, 250, 1], [250, 370, 2]],
+                    ("s:%2:unknown", "work"): [[100, 370, 2], [600, 620, 2]],
+                    ("s:%2:unknown", "moved"): [[620, 630, 2]]}  # a pane that moved splits
+    assert data["covered"] == [[100, 370], [600, 630]]
+    h2 = History(tmp_path / "h2.db")  # a state held under a second rounds to nothing: dropped
+    h2.record([pane()], "s", 1000.2)
+    h2.record([pane(activity="idle")], "s", 1000.4)
+    assert [p["runs"] for p in h2.pane_runs(900, now=1060)["panes"]] == [[[100, 160, 2]]]
+    # The run open at `since` starts there.
+    assert h.pane_runs(1100, now=1530)["panes"][0]["runs"][0] == [0, 50, 1]
+    with pytest.raises(ValueError):
+        h.pane_runs(1530 - 27 * 3600, now=1530)
+    from fastapi.testclient import TestClient
+
+    from openbus.server import app
+
+    monkeypatch.setitem(app.state._state, "history", h)
+    since = (time.time() - 60) * 1000
+    assert TestClient(app).get(f"/api/history/panes?since={since}").json()["panes"] == []
+    assert TestClient(app).get("/api/history/panes?since=1e18").status_code == 400
+    assert TestClient(app).get("/api/history/panes?since=nan").status_code == 400

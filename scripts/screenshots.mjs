@@ -82,6 +82,8 @@ const SHOTS = [
   ["mobile-heatmap", PHONE, "light", "#view=dashboard", heatCard],
   // A card's own view: its head is the phone's bar (Back, icon, title, filter).
   ["mobile-heatmap-view", PHONE, "dark", "#view=heat", heatCell],
+  ["mobile-activity-by-pane", PHONE, "light", "#view=panes", byPane],
+  ["wide-activity-by-pane", WIDE, "light", "#view=panes", byPane],
   ["mobile-pane", PHONE, "light", "#pane=%259"],
   ["mobile-terminal", PHONE, "light", "#pane=%259&view=terminal"],
   ["mobile-password", PHONE, "dark", "#pane=%2529&view=terminal"],
@@ -510,6 +512,21 @@ async function heatSettled(page) {
     if (now === days) return;
     days = now;
   }
+}
+// Activity by pane, a stretch's tip open. A base tree from before it has no such view.
+async function byPane(page) {
+  const rows = page.waitForSelector("#dash-page .af-row");
+  if (IS_BASE && !await rows.catch(() => false)) return SKIP;
+  await loud(rows, "Activity by pane drew no rows");
+  await loud((async () => {
+    // The middle of the second row's last Running stretch: its tip must name it.
+    const { x, y } = await page.evaluate(() => {
+      const box = [...document.querySelectorAll("#dash-page .af-row")[1].querySelectorAll('rect[fill="var(--chart-s1)"]')].at(-1).getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    });
+    await page.mouse.click(x, y);
+    await page.locator("#dash-page .af-tip").filter({ hasText: /\sRunning \d/ }).waitFor({ state: "visible" });
+  })(), "tapping a Running stretch did not read it");
 }
 // The heatmap's own view, one cell's tip open.
 async function heatCell(page) {

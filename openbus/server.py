@@ -999,6 +999,15 @@ def get_history(window: str = "24h", lead: str | None = None, before: float | No
                                  "(24h, 7d) up to 90 days") from None
 
 
+@app.get("/api/history/panes")
+def get_pane_runs(since: float):
+    """Each pane's states since `since` (epoch ms; the client's midnight): history.pane_runs."""
+    try:
+        return _history().pane_runs(since / 1000)
+    except ValueError:
+        raise HTTPException(400, "since is epoch milliseconds within the last 26 hours") from None
+
+
 class GoalBody(BaseModel):
     goal: int | None = Field(..., ge=1, le=999)  # required; an explicit null clears it
 

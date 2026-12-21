@@ -269,7 +269,7 @@ export function paneName(pane) {
 // then the host, the order a narrow tab keeps them in as it cuts from the right. Dialogs
 // (Settings, Chat) sit over a view and leave its title alone, but for the scratch viewer
 // (`viewing`): its page is the subject, by its title and its meta.json icon.
-const PAGE_TITLES = { heat: "Running by hour", usage: "Plan usage", restore: "Restore", stale: "Stale sessions", compare: "Side by side", scratch: "Scratch", graph: "Graph", prs: "Pull requests" };
+const PAGE_TITLES = { heat: "Running by hour", usage: "Plan usage", restore: "Restore", stale: "Stale sessions", compare: "Side by side", scratch: "Scratch", graph: "Graph", prs: "Pull requests", panes: "Activity by pane" };
 export function tabTitle({ pane, page, dashboard, filter, viewing }, panes, count, host) {
   const open = pane && panes.find((p) => p.pane_id === pane);
   const subject = viewing?.title || (pane ? (open ? paneName(open) : "Loading pane") : PAGE_TITLES[page] || (dashboard ? "Dashboard" : String(filter) === "attention" ? "Needs you" : "Sessions"));
@@ -279,7 +279,7 @@ export function tabTitle({ pane, page, dashboard, filter, viewing }, panes, coun
 // app's own mark for the sessions home), and the state of the tab's own subject. A pane shows
 // its own, "done" while it finished with the tab hidden (`away`); the home a dot while anything
 // needs you; a view of the fleet none, the title's count covers it.
-const PAGE_GLYPHS = { heat: "activity", usage: "gauge", restore: "history", scratch: "files", graph: "network", prs: "pullRequest" };
+const PAGE_GLYPHS = { heat: "activity", usage: "gauge", restore: "history", scratch: "files", graph: "network", prs: "pullRequest", panes: "activity" };
 export function tabIconKey({ pane, page, dashboard, viewing }, panes, asks, away) {
   const open = pane && panes.find((p) => p.pane_id === pane);
   if (viewing) return `${viewing.glyph}:`;

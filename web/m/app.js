@@ -1,6 +1,7 @@
 import { AGENTS } from "/m/agents.js";
 import { headerPicker, dismissable } from "/m/header-picker.js";
 import { renderAtlas, renderFleet, refreshAtlasHistory, renderHeatView, detailCard, pageHead } from '/m/atlas.js';
+import { renderPanesView } from '/m/field.js';
 import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal.js";
 import { setupLiveMode } from "/m/live.js";
 import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block, quoteOf, tooBig, uploads } from "/m/composer.js";
@@ -84,6 +85,7 @@ const LUCIDE = {
   ellipsis: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
   menu: '<path d="M4 5h16M4 12h16M4 19h16"/>',
   play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+  pause: '<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>',
   power: '<path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
   trash: '<path d="M10 11v6M14 11v6M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
@@ -222,7 +224,7 @@ let viewerTo = null, viewerSent = null; const viewerDrafts = new Map(), viewerSh
 // page: a dashboard card's own view (url-state.js PAGES), which replaces the page; leaving
 // it lands on its card (CARDS).
 let dashboard = false, page = null;
-const CARDS = { heat: "heat-card", usage: "usage-panel", graph: "graph-card" };
+const CARDS = { heat: "heat-card", usage: "usage-panel", graph: "graph-card", panes: "activity-card" };
 const dashboardVisible = () => !active && (WIDE.matches || dashboard);
 let panes = [], statePanes = [], paneIds = null, accountsAt = 0, active = null, view = "summary", filter = [], loaded = false, booted = false, tmuxRunning = true;
 let stateStale = false;
@@ -765,6 +767,7 @@ const renderLanding = steady(() => {
   if (own) { if (!$("dash-page").contains(own)) $("dash-page").replaceChildren(own); return own; }
   if (page === "heat") return renderHeatView($("dash-page"), $("session-atlas")._scope || {}, licon, closePage);
   if (page === "usage") return paintUsage();
+  if (page === "panes") return renderPanesView($("dash-page"), panes, { request, icon: licon, logos: LOGOS, back: closePage, scope, changed: renderLanding });
   if (page === "scratch") return scratchPage();
   if (page === "prs") { const shown = prs.card.isConnected; cardView("Pull requests", prs.card); if (!shown) prs.refresh(); return prs.render(); }
   if (page === "graph") return renderGraphView(cardView("Fleet graph", graphView), panes.filter(inScope), graphCtx); // the account and machine filters scope it, as the atlas
@@ -783,7 +786,7 @@ const renderLanding = steady(() => {
     renderList();
     navigate();
     $("sessions").scrollTop = $("sb-scroll").scrollTop = $("side-list").scrollTop = 0;
-  }, licon, [$("landing-cards")], $("heat-card"), () => openPage("heat"), $("radar-card"), accounts.sessionBadge);
+  }, licon, [$("landing-cards")], $("heat-card"), openPage, $("radar-card"), accounts.sessionBadge);
   renderGraphCard($("graph-card"), panes.filter(inScope), graphCtx);
 });
 

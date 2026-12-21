@@ -31,6 +31,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET /api/panes/{id}/live` | Current colored frame; long-polls with `?frame=` |
 | `GET /api/panes/{id}/history` | Colored scrollback rows above a live frame (`?before=&lines=`) |
 | `GET /api/history` | Fleet activity over time; `?before=<epoch ms>` pages back |
+| `GET /api/history/panes?since=<epoch ms>` | Each pane's state runs since then, within a day ([design](design/activity-by-pane.md)) |
 | `GET /api/usage` | Each Claude and Codex account's plan windows, trend and projection ([design](design/plan-usage.md)) |
 | `GET /api/prs` | The pull requests that come from the panes ([design](design/pull-requests.md)); `of`, a link, repeated, for only those |
 | `GET /api/prs/diff` | The changed lines of one file of one, out of local git |
