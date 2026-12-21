@@ -1044,7 +1044,7 @@ def test_question_retry_rereads_a_wait_on_a_dropped_rewind(offers, kept):
                       "Old approval?\n\x1e[visible screen]\x1f\nSay \"push\" and I'll push.\n› ",
                       lambda _prompt, _text: next(replies))
     assert "rewind" not in result
-    assert (result["activity"] == "unknown", bool(result.get("offers"))) == (not kept, kept)
+    assert (result.get("parse_ok") is False, bool(result.get("offers"))) == (not kept, kept)
 
 
 def test_question_retry_keeps_an_external_wait():

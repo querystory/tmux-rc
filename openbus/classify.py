@@ -648,7 +648,7 @@ def _ground_visible_fields(
         unsupported = set()
         if result.get("question") and not _supported_question(
                 result["question"], text, result.get("tool")):
-            unsupported |= {"question", "tables"}
+            unsupported |= {"question", "tables"} if result.get("tool") == "omp" else {"question"}
         if result.get("rewind") and not _supported_rewind(result["rewind"], visible):
             unsupported.add("rewind")
         # Each unsupported action goes alone and the re-read's activity stands, unless that
