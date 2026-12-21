@@ -154,9 +154,11 @@ _WORD = frozenset((string.ascii_letters + string.digits + "_-").encode())
 
 def mentions(pane: Pane, session: str, number: int) -> bool | None:
     """Whether the conversation of `session`, a Claude or Codex one, has `number` anywhere in
-    it; None when no transcript of it can be read. An agent's status line is never written
-    there, so a number only that shows is nowhere in it."""
-    files = [*(_home(pane, "claude") / "projects").glob(f"*/{session}.jsonl"),
+    it, a Claude subagent's included (a background agent writes only there); None when no
+    transcript of it can be read. An agent's status line is never written there, so a number
+    only that shows is nowhere in it."""
+    claude = _home(pane, "claude") / "projects"
+    files = [*claude.glob(f"*/{session}.jsonl"), *claude.glob(f"*/{session}/subagents/*.jsonl"),
              *(_home(pane, "codex") / "sessions").glob(f"*/*/*/rollout-*-{session}*.jsonl")]
     told = set()
     for path in files:

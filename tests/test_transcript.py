@@ -248,6 +248,10 @@ def test_a_number_counts_only_where_the_conversation_names_it(homes):
                  "https://github.com/example-org/garden/pull/418", '{"number":418}'):
         path.write_text(_line(text))
         assert transcript.mentions(pane, SID, 418) is True, text
+    path.write_text(_line("plan the beds"))  # the work went to a background subagent
+    (sub := path.with_suffix("") / "subagents/agent-1.jsonl").parent.mkdir(parents=True)
+    sub.write_text(_line("opened PR 418"))
+    assert transcript.mentions(pane, SID, 418) is True
 
 
 def test_a_missing_number_is_looked_for_again_only_in_what_is_new(homes, monkeypatch):
