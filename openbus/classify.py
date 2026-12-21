@@ -512,6 +512,7 @@ def _fold(text: str, quote: str = "") -> tuple[str, list[tuple[str, int, str, st
         gap, link = "", url or link
         size = len(link) + 2
         if (c == ")" and link and seen[-size - 1:][0][2] == link
+                and all(x[2] in ("", link) for x in seen[-size:])
                 and "".join(x[3] * (x[3].count("\n") != 1) + x[0] for x in seen[-size:]).lstrip()
                 == (address := f"({link})")
                 and address.lower() not in quote):

@@ -2520,12 +2520,21 @@ def test_a_long_url_wrapped_across_a_bar_is_one_word():
     assert not classify_mod._occurrences("yes", "y\nes")
 
 
-def test_a_links_repeated_address_wrapped_across_rows_is_still_that_link():
+def test_a_links_repeated_address_wrapped_across_rows_is_still_that_link(monkeypatch):
     """Codex's "label (url)" in a narrow pane: the repeated address wraps mid-token onto the
-    next row, and still says nothing new, so the question quoted without it is on screen."""
+    next row, and still says nothing new, so the question quoted without it is on screen;
+    each of its fragments must link where the label does."""
+    monkeypatch.setattr(classify_mod, "_host_tool", lambda _pane: "codex")
+    screen = _sample("421_codex_linked_question_address_wraps")
     url = "https://example-org.github.io/kettle/docs/brewing-guide/"
-    rows = (f"  Read the [guide]({url})\n  ([https://example-org.github.io/kettle/docs/brew]({url})"
-            f"\n  [ing-guide/]({url}))?")
-    assert classify_mod._occurrences("Read the guide?", rows)
-    assert classify_mod._occurrences(f"Read the guide ({url})?", rows)
-    assert not classify_mod._occurrences("Read the guide?", rows.replace("\n  [ing", "\n\n  [ing"))
+    wrong = "https://example-org.github.io/kettle/docs/brew"  # the first fragment's own
+    misled = f"[brewing guide]({url}) ([{wrong}]({wrong})[ing-guide/]({url}))"
+    for prompt, kept in (("Should I publish the brewing guide?", True),
+                         (f"Should I publish the brewing guide ({url})?", True),
+                         (f"Should I publish the {misled}?", False)):
+        asked = {"tool": "codex", "activity": "waiting", "waiting_on": "user",
+                 "question": {"prompt": prompt, "answer_style": "text"}}
+        result = classify(_pane("node"), screen, lambda _s, _t, asked=asked: dict(asked))
+        assert ("question" in result) is kept, prompt
+    rows = screen.replace("\n  [ing", "\n\n  [ing")  # a blank row between: two things
+    assert not classify_mod._occurrences("Should I publish the brewing guide?", rows)
