@@ -35,7 +35,7 @@ from pydantic import (
 )
 
 from . import scratch, tmux, transcript
-from .history import AGENT_TOOLS
+from .agents import AGENTS
 from .pr_titles import run_gh
 
 HERE = Path(__file__).parent
@@ -711,7 +711,7 @@ def main(args: list[str]) -> str | None:
     url = args[2] if args[2:] else "http://127.0.0.1:18030"
     with urllib.request.urlopen(f"{url}/api/state", timeout=30) as reply:
         states = json.load(reply)["panes"]
-    panes = {s["pane_id"]: s for s in states if s.get("tool") in AGENT_TOOLS}
+    panes = {s["pane_id"]: s for s in states if s.get("tool") in AGENTS}
     own = scratch.load(folder / "meta.json", {}).get("pane")
     listed, unsure = deciding(url)
     if wrong := problems(data, panes, own) + unplaced(data, listed):
