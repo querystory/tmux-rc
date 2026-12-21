@@ -25,7 +25,6 @@ import { setupReport } from "/m/report.js";
 import { setupPrs } from "/m/prs.js";
 import { setupPrEntries, plainPr, plain } from "/m/pr-entry.js";
 import { setupMoves, mover, failure, carries, OTHER_AGENT, AGENT, MAYBE_MOVED } from "/m/move.js";
-import { setupPrLines } from "/m/pr-lines.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
 import { noteMachines, hasPeers, hubName, machineNames, machineChip, peerOf, onMachines, accountOnMachines, dirsOnMachines } from "/m/machines.js";
 
