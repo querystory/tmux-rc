@@ -239,7 +239,7 @@ def test_a_brief_runs_while_every_pane_slot_is_taken(monkeypatch, endpoint):
 
 
 def test_a_reply_that_cannot_be_encoded_still_makes_a_brief(monkeypatch):
-    monkeypatch.setattr(llm, "ask", lambda *_a, **_kw: {"goal": "Fix \ud800 it"})
+    monkeypatch.setattr(llm, "ask", lambda *_a, **_kw: {"goal": "Fix \ud800 \x00it"})
     assert "Fix ? it" in handoff.build_preview(_source())["brief"]
 
 
@@ -347,6 +347,11 @@ def test_options_describe_the_source_and_every_other_target(desk, tmp_path):
     assert targets.keys() == set(handoff.TARGETS) - {"claude"}
     assert targets["omp"]["available"] and not targets["gemini"]["available"]
     assert targets["antigravity"]["profiled"] and targets["codex"]["vendor"] == "OpenAI"
+
+
+def test_single_pane_mode_offers_no_handoff(desk, monkeypatch):
+    monkeypatch.setenv("TMUXRC_TARGET", "%9")
+    assert desk.options().status_code == 409
 
 
 def test_a_misconfigured_daemon_model_leaves_full_transcript(desk, monkeypatch):

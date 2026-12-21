@@ -2731,6 +2731,7 @@ def _on_path(agent: str, path: str | None) -> bool:
 @app.get("/api/panes/{pane_id}/handoff/options")
 def handoff_options(pane_id: str, birth: str):
     """The agents this pane's work can move to, and what would be read from it."""
+    _single_pane(partial(_require, None), "a handoff's new window")
     pane, live, session, account = _handoff_source(pane_id, birth)
     try:  # its type only: it may hold a path
         size = sum(p.stat().st_size for p in handoff.transcript_paths(session))
