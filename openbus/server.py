@@ -2440,6 +2440,13 @@ def pin_session(pane_id: str, body: PinBody, request: Request) -> dict:
     detail = f"unpin={body.unpin}"
     session = None
     if not body.unpin:
+        try:  # the pane itself must be proven live, whatever its conversation lookup finds
+            live = tmux.find_pane(pane_id)
+        except (OSError, subprocess.CalledProcessError):
+            live = None
+        if not (live and live.pid == body.birth):
+            _refuse(request, "pin_session", detail, 409 if live else 404,
+                    "this is a different window now" if live else "pane not found")
         try:
             pane, s, _ = _pane_session(pane_id, body.birth)
             # Not one suspended behind the shell in front, which restore doesn't count either.
@@ -2448,9 +2455,7 @@ def pin_session(pane_id: str, body: PinBody, request: Request) -> dict:
         except HTTPException as e:
             if not isinstance(e.__cause__, expunge.Refused):  # the pane is gone, or another's
                 _refuse(request, "pin_session", detail, e.status_code, e.detail)
-        except subprocess.CalledProcessError:  # tmux itself is gone: so is the pane
-            _refuse(request, "pin_session", detail, 404, "pane not found")
-        except OSError:
+        except (OSError, subprocess.CalledProcessError):
             pass  # no session that can be told: the pane is pinned
     try:
         found = app.state.watcher.pin(pane_id, body.birth, session, body.unpin)

@@ -30,9 +30,7 @@ def pane(pane_id, pid, server=BOOT, tool="claude"):
 
 
 def shown(pins, panes, sessions=None, server=BOOT, sampled=NEVER):
-    """`sessions` by (pane id, birth) on `server`, or by a whole pane_key (another server's)."""
-    sessions = {pane_key(server, *k) if isinstance(k, tuple) else k: v
-                for k, v in (sessions or {}).items()}
+    sessions = {pane_key(server, *k): v for k, v in (sessions or {}).items()}
     pins.resolve(server, panes, sessions, sampled)
     return sorted((p.id for p in panes if pins.at(p.card)), key=lambda i: next(
         pins.at(p.card) for p in panes if p.id == i))
@@ -120,10 +118,10 @@ def test_a_session_sampled_just_before_its_pane_closed_is_the_one_waited_for(pin
     assert shown(pins, [B, C], {("%2", "20"): "s-a", ("%3", "30"): "s-cleared"}) == ["%3"]
 
 
-def test_a_session_sampled_just_before_tmux_ended_is_the_one_waited_for(pins):
-    resumed = pane("%2", "99", "boot:2")  # the sample is the old server's, the panes the new's
-    assert shown(pins, [resumed], {A.uid: "s-cleared"}, "boot:2") == []
-    assert shown(pins, [resumed], {("%2", "99"): "s-cleared"}, "boot:2") == ["%2"]
+def test_a_sample_from_before_the_pin_moves_it_nowhere():
+    pins = SessionPins()
+    pins.pin(A.uid, A.card, "s-a")  # resumed in A after B's last sample, which still has s-a
+    assert shown(pins, [B], {("%2", "20"): "s-a"}, sampled=1) == []
 
 
 def test_unpin_from_the_card_of_a_pane_the_pin_has_left(pins):
@@ -207,7 +205,8 @@ def test_a_pin_outlives_the_daemon_and_the_tmux_server(agents, tmp_path, monkeyp
     w._tick()
     assert pinned(w) == pinned(daemon(tmp_path)) == [keep]
     agents.live["s-cleared"] = agents.live.pop("s-keep")  # /clear: the same process
-    w = daemon(tmp_path)
+    w._recorder.due()
+    w._tick()  # samples s-cleared; the server ends before a tick puts it on the pin
     assert pinned(w) == [keep]
 
     for p in (keep, other):  # the tmux server ends with its last pane
@@ -215,6 +214,11 @@ def test_a_pin_outlives_the_daemon_and_the_tmux_server(agents, tmp_path, monkeyp
     agents.live.clear()
     agents.serve()  # and the new one hands the same ids to the sessions in another order
     assert [agents.open("s-other"), agents.open("s-cleared")] == [keep, other]
+    w._tick()  # the same daemon puts its sample, the old server's, on the pin
+    w._recorder.due()
+    w._tick()  # samples the new server, which the next tick moves the pin by
+    w._tick()
+    assert pinned(w) == [other]
     w = daemon(tmp_path)
     assert pinned(w) == [other]
     client.post(f"/api/panes/{other.replace('%', '%25')}/pin",

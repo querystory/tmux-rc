@@ -67,12 +67,13 @@ class SessionPins:
             taken, pins = {p["pane"] for p in saved} & here.keys(), []
             for pin in saved:
                 uid, session = pin["pane"], pin["session"]
+                # A sample older than the pin says nothing of it: not its session, nor its home.
                 if sampled >= pin["at"]:  # a pane closed since the sample, too
                     session = sessions.get(uid, session)
-                if uid not in here and (home := homes.get(session)):
-                    if home in taken:
-                        continue
-                    taken.add(uid := home)
+                    if uid not in here and (home := homes.get(session)):
+                        if home in taken:
+                            continue
+                        taken.add(uid := home)
                 pins.append({**pin, "pane": uid, "session": session})
             self._shown = {here[p["pane"]]: p["at"] for p in pins if p["pane"] in here}
             if pins != saved:
