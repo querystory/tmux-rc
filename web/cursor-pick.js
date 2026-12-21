@@ -10,9 +10,9 @@
 //   io.parsedAt()   → parsed_at of the frame that question() came from (seconds, float)
 //   io.sendKey(k, q) → send ONE tmux key-name, no Enter, only to the very picker screen
 //                     question q was read off (the server compares q.picker, see /send).
-//                     Resolves truthy only if DELIVERED: { picker, row }, the digest and
-//                     highlighted row of the screen the key made (/send reads them back),
-//                     or true where it read none. STALE if refused unsent because the
+//                     Resolves truthy only if DELIVERED: { picker }, the digest of the
+//                     screen the key made (/send reads it back), or true where it
+//                     read none. STALE if refused unsent because the
 //                     card's picker lags the screen (the refusal asks for a reparse).
 //   io.sendText(t, q) → type literal text, NO Enter appended. Same contract.
 //   io.note(msg)    → say something to the user
@@ -155,40 +155,13 @@ function bindings(q) {
   };
 }
 
-// A row as drawn that is option o beside a value column or a " · description", or o with
-// its description cut where the row wraps ("Pro plan ·"), which only a separator drawn on
-// the row evidences; never more words of a longer label (classify's _beside).
-const beside = (drawn, o) => (drawn.startsWith(`${o} `) && !/^[\p{L}\p{N}]/u.test(drawn.slice(o.length + 1)))
-  || (o.startsWith(`${drawn} `) && drawn.split(/\s+/).some((w) => w && !/[\p{L}\p{N}]/u.test(w)));
-
-// The one option a highlighted row as drawn names, else null, as classify's highlighted_row
-// grounds it: the option it is exactly, or failing that the one it is beside. Identical
-// duplicates stay unresolved: a label alone can't say which one it is. A stepper row's
-// value sits between ‹ › arrows its option leaves out, read so only where the row as drawn
-// names no option. Any exact match wins first, so "Wait ‹ 30s ›" is "Wait 30s", not "Wait";
-// a looser match reads both forms at once, and two options it could be name nothing.
-function rowIndex(options, label) {
-  if (typeof label !== "string") return null;
-  const at = (named) => options.flatMap((o, i) => (typeof o === "string" && named(o) ? [i] : []));
-  const forms = [label, label.replace(/‹ (.*?) ›/g, "$1")];
-  const named = [at((o) => o === forms[0]), at((o) => o === forms[1]),
-    at((o) => forms.some((drawn) => beside(drawn, o)))].find((found) => found.length);
-  return named?.length === 1 ? named[0] : null;
-}
-
-// The next frame a walk plans off: the screen a delivered key made, as /send read it back,
-// so no step waits on the model's parse. An unchanged digest is a key that moved nothing.
-// Null where it read none, or a row this list does not name (scrolled past it): then the
-// walk waits for the parse instead.
-function after(q, sent) {
+// The frame a delivered move made, as /send read its digest back, so no step waits on the
+// model's parse: a changed digest is the highlight one row on, toward the target; an
+// unchanged one is a move that did nothing. Null where it read none: the walk then waits
+// for the parse.
+function after(q, sent, step) {
   if (!sent?.picker) return null;
-  if (q.picker_layout) {
-    if (sent.layout !== q.picker_layout || !Number.isInteger(sent.line)) return null;
-    return { ...q, picker: sent.picker, picker_line: sent.line,
-      selected: q.selected + (sent.line - q.picker_line) };
-  }
-  const at = sent.picker === q.picker ? q.selected : rowIndex(q.options, sent.row);
-  return at === null ? null : { ...q, picker: sent.picker, selected: at };
+  return { ...q, picker: sent.picker, selected: q.selected + (sent.picker === q.picker ? 0 : step) };
 }
 
 // A delivered select: true, or null where /send read the very screen it went to back
@@ -202,7 +175,7 @@ const typable = (text) => !/[\x00-\x1f\x7f]/.test(text);
 // Same rows, same order — i.e. the list has not renumbered under us.
 const sameRows = (a, b) => a.length === b.length && a.every((row, i) => row === b[i]);
 
-async function walk(io, targetText, targetIndex, bound) {
+async function walk(io, targetText, targetIndex) {
   // The rows as of the previous pass. A long picker shows a WINDOW onto its list and
   // scrolls it as the highlight leaves the edge, so the options array can renumber between
   // two passes of this loop — see the identity check below for why that matters.
@@ -215,14 +188,11 @@ async function walk(io, targetText, targetIndex, bound) {
   // constant says.
   let read = null; // the screen the last key made, read back by /send
   let stale = 0, arrowed = false; // the last delivered key was a move
+  let before = 0; // parsed_at as the last key went
   for (let moves = 0; moves <= CURSOR_MAX_STEPS; moves++) {
     const live = picker(io);
     if (!live) return false;
     const q = read || live;
-    // A reparse can quote a different span of the same screen, including duplicate titles.
-    if (bound && (q.picker_layout !== bound.picker_layout
-        || q.picker_line - q.selected !== bound.picker_line - bound.selected
-        || !sameRows(q.options, bound.options))) return false;
     // A read-back grounds the row, never the bindings: those are the widget's, not its
     // highlight's, so no move changes them, and the latest parse is the one to trust.
     const km = bindings(live);
@@ -250,11 +220,16 @@ async function walk(io, targetText, targetIndex, bound) {
     if (want < 0) return false; // gone, or two rows wear the title and neither is "the" one
     if (at === null) return false; // no trustworthy anchor — walking blind picks a row
     if (at !== want && moves === CURSOR_MAX_STEPS) return false; // budget spent; only looked
-    // Arrived by moving: let the last arrow age past the widget's misfire guard, then re-read.
-    if (at === want && arrowed) { arrowed = false; await sleep(ARM_MS); moves--; continue; }
+    // Arrived by moving: the model's parse of that very screen confirms a row reckoned from
+    // digests alone, and the last arrow ages past the widget's misfire guard.
+    if (at === want && arrowed) {
+      arrowed = false;
+      if (read && !(await waitForFrame(io, before, (f) => f.picker === read.picker))) return false;
+      read = null; await sleep(ARM_MS); moves--; continue;
+    }
     const key = at === want ? km.select : at < want ? km.next : km.prev;
     if (!key) return false; // the widget never advertised this key — don't invent one
-    const before = io.parsedAt();
+    before = io.parsedAt();
     const sent = await io.sendKey(key, q);
     // Refused and unsent: the card lags the screen (the reparse after a move takes a few
     // seconds, a tap can beat it). Plan again off the frame that refusal's reparse brings.
@@ -265,14 +240,12 @@ async function walk(io, targetText, targetIndex, bound) {
     }
     if (!sent) return false; // undelivered: the anchor is now a lie
     if (at === want) return took(sent, q.picker);
-    read = after(q, sent);
+    read = after(q, sent, Math.sign(want - at));
     arrowed = true;
     if (read) {
-      // A positional move must reach the adjacent visible row in the same layout.
-      if (bound ? read.selected !== at + Math.sign(want - at) : read.selected === at) return false;
+      if (read.selected === at) return false; // the key moved nothing
       continue;
     }
-    if (bound) return false; // the position is no longer corroborated by the screen
     // A move that landed MOVED the highlight. A frame still reporting the old anchor is
     // either one that predates the key or a move that did nothing (the end of the list, a
     // binding the widget doesn't really have) — and both mean this walk cannot continue.
@@ -320,13 +293,6 @@ export async function pickCursorRow(io, targetText, targetIndex) {
 
 async function pick(io, targetText, targetIndex) {
   const first = picker(io), sole = first ? soleIndex(first.options, targetText) : -1;
-  // A repeated title is identified by its index alone, so its walk stays tied to the same
-  // layout throughout, stale retries included. A unique title keeps its search below.
-  if (first?.picker_layout && sole < 0) {
-    const done = await walk(io, targetText, targetIndex, first);
-    if (done === false) io.note(STUCK);
-    return done;
-  }
   const far = sole >= 0 && bindings(first).search && typable(targetText)
     && !(Math.abs(sole - first.selected) <= NEAR);
   // Each walk's answer stands unless it is false: null, an ignored select, is final too.
@@ -360,12 +326,6 @@ async function pick(io, targetText, targetIndex) {
   if (typed === STALE && await waitForFrame(io, before, () => true)) {
     const again = await walk(io, targetText, targetIndex);
     if (again !== false) return again;
-  }
-  // Read back on the row already: commit it off that read, with no parse in between.
-  // Named against the whole list, so "Fix  login bug" is never taken for "Fix".
-  if (typed?.picker && rowIndex(q.options, typed.row) === soleIndex(q.options, targetText)) {
-    const done = await io.sendKey(km.select, { ...q, picker: typed.picker });
-    if (done !== STALE) return took(done, typed.picker); // undelivered: never press it twice
   }
   const filtered = typed && typed !== STALE
     && await waitForFrame(io, before, (f) => !sameRows(was, f.options) || f.selected !== wasAt);
