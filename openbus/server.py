@@ -115,7 +115,7 @@ from . import (  # noqa: E402
 )
 from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
-from .classify import picker_digest, prompt_gone  # noqa: E402
+from .classify import _host_tool, picker_digest, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
@@ -2814,7 +2814,8 @@ async def client_error(request: Request):
 @app.post("/api/panes/{pane_id}/image")
 async def send_image(pane_id: str, file: UploadFile, request: Request):
     """Attach an image to the pane: clipboard + Ctrl-V so the agent embeds it INLINE,
-    falling back to typing the staged file's path when no clipboard tool works.
+    falling back to typing the staged file's path when no clipboard tool works. A
+    Freehand pane always gets the path, as a paste (see _deliver_image_locked).
 
     The clipboard offer is ALWAYS normalized to PNG — paste handlers ask the clipboard
     for image/png, so an offer in the upload's own mime (a phone JPEG) reads as empty
@@ -3108,11 +3109,18 @@ def _deliver_image_locked(pane_id: str, data: bytes, path: str, identity: str) -
     Clipboard-first: normalize to PNG and Ctrl-V for the inline embed. But a LOCKED
     session means the pane's app cannot read the clipboard (GNOME blocks unfocused
     reads) and the Ctrl-V would silently paste nothing — exactly the remote/phone
-    case — so deliver by typed path instead; inline embeds are a desk luxury."""
+    case — so deliver by typed path instead; inline embeds are a desk luxury.
+
+    Freehand reads the clipboard only through the display its own environment names
+    (wl-paste when WAYLAND_DISPLAY is set, else xclip on DISPLAY), and an agent started
+    in a tmux server launched outside the desktop has neither, so its Ctrl-V finds no
+    image. It attaches an image file pasted as its path, so it gets the path, pasted."""
     tools: list[str] = []
+    pane = tmux.find_pane(pane_id)
+    by_path = pane is not None and _host_tool(pane) == "freehand"
     # Only a known image's bytes arrive here (compose keeps no others): anything else is
     # the agent's to open by path, and never goes through Pillow.
-    if data and not tmux.session_locked():
+    if data and not by_path and not tmux.session_locked():
         try:
             png = data if data[:8] == b"\x89PNG\r\n\x1a\n" else _to_png(data)
             tools = tmux.set_clipboard_image(png)
@@ -3130,7 +3138,7 @@ def _deliver_image_locked(pane_id: str, data: bytes, path: str, identity: str) -
     else:
         # Spaces both sides: the client may have just typed draft text into the
         # pane, and the path must not concatenate onto it (agents trim the space).
-        tmux.send_keys(pane_id, f" {path} ", enter=False, literal=True)
+        tmux.send_keys(pane_id, f" {path} ", enter=False, literal=True, paste=by_path)
     return f"clipboard:{'+'.join(tools)}" if tools else "path"
 
 
