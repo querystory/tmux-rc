@@ -3,7 +3,7 @@ import { headerPicker, dismissable } from "/m/header-picker.js";
 import { renderAtlas, renderFleet, refreshAtlasHistory, renderHeatView, detailCard, pageHead } from '/m/atlas.js';
 import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal.js";
 import { setupLiveMode } from "/m/live.js";
-import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block, quoteOf } from "/m/composer.js";
+import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block, quoteOf, tooBig, uploads } from "/m/composer.js";
 import { answerBody, pickCursorRow, chordTap, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
@@ -155,6 +155,23 @@ const keyPrefix = () => panes.find((p) => p.pane_id === active)?.prefix ?? prefi
 // Accounts (accounts.js) and Scratch are each machine's own: a peer's pane gets neither from the hub.
 const onPeer = (p) => String(p?.pane_id || "").includes(":");
 const onMachine = (url, machine) => machine ? `${url}?machine=${encodeURIComponent(machine)}` : url;
+// A peer's pane uploads to that machine, under its own cap (its /api/version), not the hub's.
+// Until its answer is in, none is presumed: the peer still refuses an oversized send with a 413.
+// Seen offline, its answer is forgotten: it may come back restarted under another cap. An ask
+// in flight holds its own token, so an answer from before the peer went offline is dropped.
+const peerLimits = new Map();
+const uploadLimit = (id) => { const peer = peerOf(id), cap = peer && peerLimits.get(peer.name); return !peer ? uploads.limit : typeof cap === "number" ? cap : Infinity; };
+function askPeerLimits() {
+  for (const { name, online } of machines.slice(1)) {
+    if (!online) { peerLimits.delete(name); continue; }
+    if (peerLimits.has(name)) continue;
+    const ask = {}, current = () => peerLimits.get(name) === ask;
+    peerLimits.set(name, ask);
+    request(onMachine("/api/version", name)).then((data) => {
+      if (current() && Number.isFinite(data.upload_max_bytes)) { peerLimits.set(name, data.upload_max_bytes); updateComposer(); }
+    }, () => { if (current()) peerLimits.delete(name); }); // asked again on the next state
+  }
+}
 const NO_TMUX = "tmux is not running on this host (it does not survive a reboot).";
 // What an empty list says was filtered: "No Personal panes are working."
 const STATE_VERB = { attention: "need you", working: "are working", blocked: "are quota blocked", snoozed: "are snoozed", finished: "just finished", stale: "are stale", idle: "are idle" };
@@ -284,7 +301,7 @@ const liveSession = (() => {
 })();
 
 function draft(id = active) {
-  if (!drafts.has(id)) drafts.set(id, new Composer(() => { text($("draft-status"), "Draft"); updateComposer(); }, notice));
+  if (!drafts.has(id)) drafts.set(id, new Composer(() => { text($("draft-status"), "Draft"); updateComposer(); }, notice, { limit: () => uploadLimit(id) }));
   return drafts.get(id);
 }
 
@@ -554,7 +571,7 @@ function updateRow(button, pane) {
   html(button.querySelector(".row-acct"), chipsOf(pane.pane_id));
   text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
 }
-const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: chipsOf,
+const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, uploadLimit, badge: chipsOf,
   active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
@@ -1143,7 +1160,7 @@ async function findMaker(href) {
 }
 function useMaker(to) {
   const key = viewerKey({ pane_id: to.pane, birth: to.birth });
-  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
+  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply", limit: () => uploadLimit(to.pane) }));
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
 }
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
@@ -1220,7 +1237,7 @@ $("viewer-form").onsubmit = async (event) => {
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
   const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // Only on the visit it was sent from, and "Sent" not over a next draft typed meanwhile.
-  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent ? KEPT : value.segments().length ? "" : "Sent");
+  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent ? compose.why : value.segments().length ? "" : "Sent");
 };
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
@@ -2048,7 +2065,7 @@ async function pollState(signal) {
       const ids = (data.panes || []).map((p) => `${p.pane_id}:${p.birth}:${p.tool}`).join(); // birth: a recycled id is a new pane
       if (ids !== paneIds || Date.now() - accountsAt > 20000) { paneIds = ids; accountsAt = Date.now(); accounts.refresh(); }
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
-      scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || []; noteMachines(machines);
+      scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || []; noteMachines(machines); askPeerLimits();
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
       // The notice says which machines are down now: it changes as they do, and goes once all answer.
       const said = ["notice", "viewer-notice"].some((id) => !$(id).hidden && $(id).textContent.startsWith("Can't reach ")); // notice() shows it in either
@@ -2128,7 +2145,7 @@ const online = () => $("connection").classList.contains("online");
 function sendWhy() {
   const pane = panes.find((p) => p.pane_id === active), value = draft();
   const secret = !!pane?.secret, empty = secret ? !$("secret").value : !value.segments().length;
-  return sendBlock({ sending, available: paneDeliverable(panes, active, launched, Date.now(), staleFor(active)), online: online(), secret, empty });
+  return sendBlock({ sending, available: paneDeliverable(panes, active, launched, Date.now(), staleFor(active)), online: online(), secret, empty, big: secret ? "" : tooBig(files(value.segments()), uploadLimit(active)) });
 }
 // A greyed button (block()) says why when tapped. A submit is left to its form, which asks
 // afresh (sendWhy), so a stale look can never refuse a send that may go.
@@ -2320,6 +2337,7 @@ function cursorIO(id, committed) {
 }
 const same = (a, b) => a.length === b.length && a.every((s, i) => (s.file || s.text) === (b[i].file || b[i].text));
 const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal before retrying.";
+const files = (segments) => segments.flatMap((segment) => segment.file ? [segment.file] : []);
 // Send a draft to pane `id`: the pane's own composer and a sidebar card's Reply both come
 // through here, so they share one endpoint and one confirmation. Resolves to delivered, or null when held.
 // `value` is a Composer, or the password input, whose text goes as the one "secret" field.
@@ -2328,12 +2346,16 @@ const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal be
 // draft back in front of whatever was typed since (a password only into an empty field).
 // A reply to a pane that needs you holds its card as a tapped answer does.
 // `birth`: the pane's incarnation the user confirmed; the server types nothing into another.
+// A failed send says why in a notice, and leaves it in compose.why for the viewer's status line.
 // `fields`: from the scratch viewer, `scratch` (the folder, which the server names at the
 // message's start) and `shot` and `view` (the size, theme and page to attach a screenshot of).
 async function compose(id, value, birth, fields = {}) {
+  const secret = value === $("secret"), sent = secret ? value.value : value.segments();
+  // Too big for one send: say so and keep the draft, rather than lose it to a proxy's cap.
+  const big = !secret && tooBig(files(sent), uploadLimit(id));
+  if (big) { notice(compose.why = big); return false; }
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && rawNeedsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
-  const secret = value === $("secret"), sent = secret ? value.value : value.segments();
   if (secret) value.value = "";
   else value.replace([]);
   sending = true;
@@ -2342,7 +2364,8 @@ async function compose(id, value, birth, fields = {}) {
     // In the pane's input queue from Send on, so keys typed during the uploads follow the draft;
     // bound to the pane as Send saw it, so one recycled meanwhile gets nothing.
     await paneInput.run(id, async () => {
-      const form = secret ? new FormData() : await draftForm(sent, (upload, slice) => request(paneUrl(id, `uploads/${upload}`), { method: "POST", body: slice }, 45000));
+      // Each slice gets 1 s per 100 kB on top, so a slow uplink isn't cut off mid-upload.
+      const form = secret ? new FormData() : await draftForm(sent, (upload, slice) => request(paneUrl(id, `uploads/${upload}`), { method: "POST", body: slice }, 45000 + slice.size / 100));
       if (birth || pane?.birth) form.append("birth", birth || pane.birth);
       for (const [name, field] of Object.entries(fields)) form.append(name, field);
       if (secret) form.append("secret", sent);
@@ -2364,7 +2387,8 @@ async function compose(id, value, birth, fields = {}) {
     // into the composer it came from (not a scratch message, whose page and screenshot can
     // change meanwhile), one more tap sends it into the incarnation the server checked,
     // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
-    if (!error?.held) notice(KEPT);
+    // A 413, from the daemon or a proxy in front of it, is a refusal before anything was typed.
+    if (!error?.held) notice(compose.why = error?.status === 413 ? `Not sent: ${error.detail || "too large to upload"}. Draft kept.` : KEPT);
     else {
       const offer = owner === value && !typed.length && !fields.scratch;
       if (active === id) text($("draft-status"), "Held");
@@ -3574,7 +3598,7 @@ setupPush($("push"), notice, licon("bell"));
 // /api/state; a stale one whose pane has since closed takes the normal gone-pane path.
 const openOffered = (id, at) => !panes.some((p) => p.pane_id === id) && awaitingLaunch({ id, at }, id)
   ? openLaunched(id, at) : navigate(id);
-const live = setupLiveMode({ request, session: liveSession, licon, wide: WIDE, open: openOffered, onLink: openLink, report: reportError, onVersion: observeVersion, onChat: () => renderList(), account: accounts.consent, panes: () => panes, logos: LOGOS });
+const live = setupLiveMode({ request, session: liveSession, licon, wide: WIDE, open: openOffered, onLink: openLink, report: reportError, onVersion: observeVersion, onUploadLimit: (bytes) => { uploads.limit = bytes; updateComposer(); }, onChat: () => renderList(), account: accounts.consent, panes: () => panes, logos: LOGOS });
 // Wide, the top bar's Chat and Voice open New session on that tab, beside the sidebar; nothing
 // starts or docks until something is asked. A conversation already running is just brought back.
 for (const [id, kind] of [["chat", "chat"], ["live-mode", "voice"]]) {
