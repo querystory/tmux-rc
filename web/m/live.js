@@ -31,7 +31,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   $("live-mode").innerHTML = $("voice-mute").innerHTML = mic;
   $("voice-end").innerHTML = licon("x");
   $("chat").innerHTML = licon("message");
-  let run = null, enabled = false, sequence = 0, fetching = false, modelSignature = null, menu = [], unread = false, composing = false;
+  let run = null, ended = false, enabled = false, sequence = 0, fetching = false, modelSignature = null, menu = [], unread = false, composing = false;
   // Voice comes from the mic button, through the model picker. Chat (typed turns and
   // written replies, no mic and no playback) comes from the chat button, straight in.
   let mode = "voice";
@@ -115,14 +115,14 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (run) run.scroll = { top: log.scrollTop, follow: following() };
   }
   const hide = () => { minimize(); dialog.close(); };
-  chatComposer($("voice-compose"), {
+  const typed = chatComposer($("voice-compose"), {
     session: () => run,
     licon, error: (message) => add("error", message),
     busy: (value) => { composing = value; paintStarters(); },
-    send: sendText,
+    send: sendText, why: () => !run && why(true),
   });
   function sendText(frame, thumbnails = []) {
-    if (!run && mode === "text") start();
+    if (!run && mode === "text") { if (why(true)) return false; start(); }
     if (run?.text && !run.listening) { run.pending.push([frame, thumbnails]); run.hasTurn = true; paintStarters(); return; } // sent once it is
     if (!run?.listening || run.ws?.readyState !== WebSocket.OPEN) return false;
     run.ws.send(JSON.stringify(frame));
@@ -418,6 +418,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function stop(message = "Session ended") {
     const current = run; run = null; sequence++;
     if (current) {
+      ended = spoken(current);
       expire(current);
       // Turns queued for a chat that never connected: shown, so nothing typed vanishes.
       for (const [frame, thumbs] of current.pending) add("error", `Not sent: ${frame.text}`, false, thumbs);
@@ -640,7 +641,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function openChat(now = true) {
     const models = chatModels(), model = models.find((entry) => entry.label === saved(CHAT_MODEL_KEY)) || models[0];
     show(); // first, so a new chat's handshake says it opened in view
-    if (!run && model) { mode = "text"; $("voice-model").value = model.label; if (now) start(); else { log.replaceChildren(); status(""); paint(); } } // not an ended chat's
+    if (!run && model) { mode = "text"; $("voice-model").value = model.label; if (now) start(); else { ended = false; log.replaceChildren(); status(""); paint(); } } // not an ended chat's
   }
   $("live-mode").onclick = voice;
   $("chat").onclick = () => docked() ? hide() : openChat(); // a docked panel toggles: nothing covers the button
@@ -736,6 +737,16 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   });
   window.addEventListener("focus", pullTaps);
   paint(); capabilities(); pullTaps();
+  // What a reload would lose, each with the way to it (app.js words a voice call itself). A conversation lives in this
+  // page alone, so one with a turn in it goes for good; so does one that `ended` with its log
+  // still on screen.
+  const spoken = (chat) => chat.text && (chat.hasTurn || chat.pending.length > 0);
+  function unsaved() {
+    const chat = run ? spoken(run) : dialog.open && ended, doing = run?.proposals.size ? " (waiting for your OK)" : run?.turns ? " (still answering)" : "";
+    // An ended chat is only brought back: openChat would clear its log. Unsent text shows with no chat model too.
+    return [[chat && `your chat with the assistant${doing}`, show],
+      [typed.unsent(" for the assistant"), run || chat ? show : () => { openChat(false); mode = "text"; paint(); status(why(true)); }]];
+  }
   // kind: the mode a running conversation is in (open[] of the other one only brings it back).
-  return { isActive: () => !!run, kind: () => run && (run.text ? "chat" : "voice"), refresh: capabilities, ask, why, open: { chat: openChat, voice } };
+  return { isActive: () => !!run, unsaved, kind: () => run && (run.text ? "chat" : "voice"), refresh: capabilities, ask, why, open: { chat: openChat, voice } };
 }
