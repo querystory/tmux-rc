@@ -208,6 +208,21 @@ def test_a_refused_cache_is_dropped_even_when_the_retry_fails(vertex):
     assert next(iter(llm._caches.values()))["name"] is None
 
 
+def test_a_cache_is_kept_when_the_uncached_retry_is_refused_the_same_way(vertex):
+    read()
+    settle()
+    vertex.read_error = RefusedError(403)
+    send = vertex.generate_content
+
+    def denied(**kw):
+        if not kw["config"].cached_content:
+            raise RefusedError(403)
+        return send(**kw)
+    vertex.generate_content = denied
+    assert read() is None
+    assert next(iter(llm._caches.values()))["name"] == "caches/1"
+
+
 def test_a_rate_limit_is_not_blamed_on_the_cache(vertex):
     read()
     settle()
