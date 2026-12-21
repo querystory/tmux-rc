@@ -1,5 +1,6 @@
 // The Help page's behaviour (help_page.py draws it). A scratch page is sandboxed, so all it can
-// do to the app is ask: open this pane, or send this line, which the app shows first.
+// do to the app is ask: open this pane, send this line, which the app shows first, or snooze this
+// pane, which opens the app's own snooze sheet; the page changes no alert itself.
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const data = (id) => JSON.parse(document.getElementById(id)?.textContent || "[]");
@@ -13,6 +14,7 @@ document.addEventListener("click", (e) => {
     e.preventDefault();
     document.getElementById(decodeURIComponent(a.hash.slice(1))).scrollIntoView({ behavior: "smooth", block: "center" });
   } else if (framed && a.matches(".send")) go({ intent: "send", pane: a.dataset.pane, text: a.dataset.text, asked: a.dataset.asked, birth: a.dataset.birth });
+  else if (framed && a.matches(".snz")) go({ snooze: a.dataset.pane, asked: a.dataset.asked, birth: a.dataset.birth, ask: a.dataset.ask });
   else if (framed && a.getAttribute("href").startsWith("/m/#pane=")) go({ pane: new URLSearchParams(a.hash.slice(1)).get("pane") });
 });
 // A decision is answered once every waiting pane it names, and every pane its buttons send to,
@@ -24,10 +26,14 @@ const watches = [...new Set(watched.map(seen))];
 if (framed && watches.length) parent.postMessage({ watch: watches.map((w) => JSON.parse(w)) }, "*");
 addEventListener("message", ({ source, data }) => {
   if (source !== parent || !Array.isArray(data?.moved)) return;
+  const snoozed = data.snoozed || [];
   for (const dec of all(".dec")) {
     const mine = all("[data-asked]", dec), wt = dec.querySelector(".wt"), done = !!mine.length && mine.every((a) => data.moved[watches.indexOf(seen(a))] === true);
+    // every session it still waits on, by a Snooze or a button: one waiting when drawn, not moved on since
+    const open = mine.filter((a) => a.dataset.ask && data.moved[watches.indexOf(seen(a))] !== true);
+    const resting = !done && !!open.length && open.every((a) => snoozed[watches.indexOf(seen(a))] === true);
     wt.dataset.was ??= wt.textContent;
-    wt.textContent = done ? "Answered" : wt.dataset.was;
+    wt.textContent = done ? "Answered" : resting ? "Snoozed" : wt.dataset.was;
     for (const n of [dec, document.getElementById(`n-${dec.id.slice(2)}`)]) n?.classList.toggle("done", done);
   }
 });

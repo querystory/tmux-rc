@@ -163,7 +163,15 @@ buttons send to and the waiting sessions it names, such as one showing a picker 
 answer. Moved on is a new process, another question (by the watcher's id for it, so the same
 words asking something new count), or none. Nothing records the tap, because a question is as often
 answered in the terminal or from another page, and the pane's own state already says so. The
-page names what it was made for and the app answers only which of those moved on, so a page
+page names what it was made for and the app answers only which of those moved on or are snoozed, so a page
 learns nothing about panes it did not name. The wording caveat above makes this a hint, not a
 verdict: a reworded question reads as answered, which is why the decision is dimmed rather than
 hidden.
+
+Each waiting session a decision names gets a Snooze. The page can only ask, as with a send: the
+app opens its own snooze sheet for that pane, and the person picks how long, so a page never
+changes alerts by itself. The ask carries the question the page showed, and the app refuses it
+once the pane has moved on, so a tap never silences a question nobody has seen. While a sheet is
+open, another ask is ignored, so the choice applies to the pane it names. The app also tells the
+page which of its panes are snoozed, and a decision reads Snoozed once every session it still
+waits on is.

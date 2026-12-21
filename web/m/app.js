@@ -7,7 +7,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed as inScope, internal, INTERNAL, newestFirst, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, snoozeIntent, pageMoved, catchUp, CATCH_UP_PAGE, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -569,7 +569,7 @@ function renderList() {
   // it), unless the state filter leaves Needs you out or the setting is off.
   const pin = pinNeeds && (!filter.length || filter.includes("attention"));
   outside = new Set(pin ? panes.filter((p) => needsYou(p) && !(accounts.matches(p) && ofAgent(p) && matchesSearch(p, query))).map((p) => p.pane_id) : []);
-  const subset = panes.filter((p) => outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && inScope(p, scope.session) && matchesFilter(p, filter) && matchesSearch(p, query));
+  const subset = panes.filter((p) => outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && listed(p, scope.session) && matchesFilter(p, filter) && matchesSearch(p, query));
   // The menu's Agent and Session groups: the kinds of pane and the tmux sessions there are.
   const counts = {}; // not Object.groupBy: iOS 16.4–17.3 lack it
   for (const p of panes.filter(accounts.matches)) counts[p.tool || "other"] = (counts[p.tool || "other"] || 0) + 1;
@@ -950,14 +950,15 @@ try { scratchView = localStorage.getItem("tmuxrc-scratch-view") || "grid"; } cat
 const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
 // The page the viewer opened may name what it was made for, as its send buttons do ({ pane, asked,
-// birth }): it hears, now and on each state, which of those panes moved on since (pageMoved), and no more.
+// birth }): it hears, now and on each state, which of those panes moved on since (pageMoved) and which are snoozed, and no more.
 const tellMoved = () => {
   const f = viewer.querySelector("iframe");
-  if (loaded && f?.watch) f.contentWindow?.postMessage({ moved: f.watch.map((w) => pageMoved(w, panes.find((p) => p.pane_id === w.pane), booted && peerOf(w.pane)?.booted !== false)) }, "*");
+  const of = (w) => panes.find((p) => p.pane_id === w.pane);
+  if (loaded && f?.watch) f.contentWindow?.postMessage({ moved: f.watch.map((w) => pageMoved(w, of(w), booted && peerOf(w.pane)?.booted !== false)), snoozed: f.watch.map((w) => !!of(w) && isSnoozed(of(w))) }, "*");
 };
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
-// in progress links the pane making it) may open a pane, with a draft for its composer, and nothing else: its origin is opaque,
+// in progress links the pane making it) may open a pane, with a draft for its composer, or ask to send or snooze (below), and nothing else: its origin is opaque,
 // so the placeholder can't be told from another page, and a pane opened is only navigation.
 addEventListener("message", (e) => {
   const { pane, view, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
@@ -968,6 +969,12 @@ addEventListener("message", (e) => {
   // is the page the sheet names. Its origin is opaque, so "null".
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
   if (typeof e.data?.selected === "string" && e.source === shown?.contentWindow) { shown.quote = quoteOf(e.data.selected); paintViewerForm(); } // its Quote chip: that document's
+  // It may also ask to snooze one of its panes, only ask: the app's own sheet opens on the pane it
+  // showed, and the person picks how long. While a sheet is open, its target stays the one shown.
+  if (typeof e.data?.snooze === "string" && e.source === shown?.contentWindow && e.origin === "null" && viewer.open && !$("snooze-dialog").open) {
+    const target = snoozeIntent(e.data, panes);
+    return target ? openSnooze(target.pane_id) : notice("Its question has changed since this page was made. Open the session to see it.", 6000);
+  }
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
   if (Array.isArray(e.data?.watch) && e.source === shown?.contentWindow && e.origin === "null") { shown.watch = e.data.watch.slice(0, 1000).map((w) => ({ pane: String(w?.pane), asked: w?.asked, birth: w?.birth, ask: w?.ask })); return tellMoved(); }
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
@@ -3483,19 +3490,19 @@ const openLink = (url) => {
 // opens, the newest first, unless the screen changed meanwhile (an iOS that did open it, or
 // the user). A failed lookup keeps the list and the time away for the next read to try again.
 const TAP_READ_MS = 1000;
-let away = null, retry = null, visit = 0, listed = { tags: [], at: -Infinity }, reading = Promise.resolve(), tapReads = 0;
+let away = null, retry = null, visit = 0, shade = { tags: [], at: -Infinity }, reading = Promise.resolve(), tapReads = 0;
 async function readTaps(left, seen) {
   const current = () => seen === visit && !document.hidden; // a read from an earlier visit does nothing
   const registration = await navigator.serviceWorker.ready, held = await registration.pushManager.getSubscription();
   if (Notification.permission !== "granted" || !held || !current()) return;
   const shown = { tags: (await registration.getNotifications()).map((n) => n.tag), at: Date.now() }, href = left?.href ?? location.href;
   if (!current()) return;
-  if (!left && listed.tags.every((tag) => shown.tags.includes(tag))) { listed = shown; return; } // nothing left the list
+  if (!left && shade.tags.every((tag) => shown.tags.includes(tag))) { shade = shown; return; } // nothing left the list
   // Only to a subscription the daemon still sends to: one it dropped never got the pushes.
   const asked = Date.now(), answer = await request("/api/push/sent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: held.endpoint }) });
-  const { url, fresh } = tappedPush(answer, (asked + Date.now()) / 2, shown.tags, listed, left); // the answer's time, halfway
+  const { url, fresh } = tappedPush(answer, (asked + Date.now()) / 2, shown.tags, shade, left); // the answer's time, halfway
   if (!current()) return;
-  listed = shown;
+  shade = shown;
   if (url && href === location.href) openLink(url);
   else if (fresh) throw new Error("a push sent while away may still be on its way: read again");
 }

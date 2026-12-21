@@ -73,7 +73,8 @@ decisions   what the person must decide, the one that frees most first (at most 
   question    the same as a question (80)
   advice      what you would do (140)
   panes       the sessions it is about, ["%12"]
-  asked       {"%12": its question's `prompt` as you read it}, for each of them that has one
+  asked       {"%12": its question's `prompt` as you read it}, for each of them, and each
+              session a button sends to, that has one
   facts       up to five [label, text] rows: label 16, text 240
   progress    optional counts to draw: [{"label", "count", "kind"}], kind "done", "failed",
               "yours" for what only the person can do, or "rest". Count the work itself

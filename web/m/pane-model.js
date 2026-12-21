@@ -24,6 +24,13 @@ export const movedOn = (pane, { asked, birth } = {}) => !pane ? "It is gone." : 
 // one missing has, once `listed` (its machine has listed its panes). The watcher's id for what
 // it waited on (`ask`) tells a new question in the same words apart, and is gone once it stops
 // waiting, an offer with no question too.
+// A page's Snooze (Catch up): the pane, while it still asks what the page showed, or null, so a
+// tap never silences a question the person has not seen.
+export const snoozeIntent = ({ snooze, asked, birth, ask } = {}, panes = []) => {
+  const pane = panes.find((p) => p.pane_id === snooze);
+  return pane && rawNeedsYou(pane) && typeof asked === "string" && !!ask && ask === pane.ask_id
+    && !movedOn(pane, { asked, birth }) ? pane : null;
+};
 export const pageMoved = ({ asked, birth, ask }, pane, listed) => !pane ? listed
   : panePending(pane) || pane.activity === "unknown" ? !!movedOn(pane, { birth })
   : !!movedOn(pane, { asked, birth }) || !!ask && ask !== pane.ask_id;
