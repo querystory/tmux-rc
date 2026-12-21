@@ -34,3 +34,11 @@ def test_ledger_defaults_to_the_users_private_state_folder(tmp_path):
 def test_an_unwritable_ledger_does_not_stop_the_import(tmp_path):
     (tmp_path / "file").touch()
     _import_llm(tmp_path, XDG_STATE_HOME=str(tmp_path / "file"))
+
+
+def test_an_older_ledger_is_made_private(tmp_path):
+    old = tmp_path / "metrics.jsonl"
+    old.touch(mode=0o644)
+    old.chmod(0o644)
+    _import_llm(tmp_path, TMUXRC_METRICS_LOG=str(old))
+    assert old.stat().st_mode & 0o777 == 0o600
