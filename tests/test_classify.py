@@ -313,6 +313,15 @@ def test_omp_rejected_queue_text_keeps_the_whole_viewport_for_the_retry():
     assert "Completed Ask receipt" not in retry and "Reviewing the documentation" in retry
 
 
+def test_omp_answered_ask_is_marked_for_the_retry_without_process_proof():
+    seen = []
+    classify(_pane("bash"), f"\x1e[visible screen]\x1f\n{_RECEIPT}Reading files\n",
+             lambda system, text: seen.append(text) or {
+                 "tool": "omp", "activity": "waiting", "waiting_on": "user",
+                 "question": {"prompt": "Which color do you prefer?"}})
+    assert "Completed Ask receipt" in seen[-1]
+
+
 @pytest.mark.parametrize(("closing", "kept"), [
     ("", False), ("\nDone. Should I merge this?\n", True),
 ])
@@ -439,12 +448,13 @@ def test_payload_supplies_repository_for_semantic_pr_classification():
             "example-org/widgets]") in seen["text"].splitlines()[0]
 
 
-@pytest.mark.parametrize(("title", "hint"), [
-    ("π ⠋ x", "running"), ("π > x", "idle"), ("π ! x", "waiting"), ("π - seeds", None),
+@pytest.mark.parametrize(("command", "title", "hint"), [
+    ("omp", "π ⠋ x", "running"), ("omp", "π > x", "idle"), ("bun", "π ! x", "waiting"),
+    ("omp", "π - seeds", None), ("codex", "π ! x", None),  # a title codex inherited
 ])
-def test_omp_title_glyph_is_named_for_the_model(title, hint):
+def test_omp_title_glyph_is_named_for_the_model(command, title, hint):
     seen = []
-    classify(_pane("omp", title), "…", lambda _s, text: seen.append(text) or {"tool": "omp"})
+    classify(_pane(command, title), "…", lambda _s, text: seen.append(text) or {"tool": "omp"})
     named = f"omp live run state is '{hint}'" if hint else "omp live run state"
     assert (named in seen[0].splitlines()[0]) is bool(hint)
 
@@ -1006,6 +1016,16 @@ def test_question_retry_cannot_resurrect_stale_rewind():
     )
     assert not any(key in result for key in ("question", "rewind", "waiting_on"))
     assert result["activity"] == "idle"  # the re-read's own activity stands
+
+
+def test_question_retry_keeps_an_external_wait():
+    replies = iter([{"tool": "codex", "question": {"prompt": "Old approval?"}},
+                    {"tool": "codex", "activity": "waiting", "waiting_on": "external",
+                     "question": {"prompt": "Old approval?"}}])
+    result = classify(_pane("codex"), "Old approval?\n\x1e[visible screen]\x1f\n› Ready",
+                      lambda _prompt, _text: next(replies))
+    assert "question" not in result
+    assert (result["activity"], result["waiting_on"]) == ("waiting", "external")
 
 
 def test_non_codex_session_requires_visible_evidence():

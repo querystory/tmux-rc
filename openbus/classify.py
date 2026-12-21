@@ -899,7 +899,7 @@ def _ground_visible_fields(
     box = _EMPTY_INPUT_RE.search(visible)
     evidence = (visible[:box.end()] if box else visible) if bad_action else identity_chrome
     receipt = None
-    if bad_question and host_tool == "omp":
+    if bad_question and result.get("tool") == "omp":
         # Read beyond an answered Ask receipt; any other rejected text keeps the viewport.
         asked, kind = _question_prompt(result["question"]), "Ask receipt"
         *_, receipt = [None, *(m for m in _OMP_RECEIPT_RE.finditer(visible)
@@ -952,8 +952,9 @@ def _ground_visible_fields(
         # The re-read's own activity stands, unless it waits on the user: that wait rested on
         # the question just dropped, so the screen is read again.
         if unsupported_action:
-            wait = result.get("activity") in (None, "waiting", "unknown")
-            for key in state_fields if wait else ("question", "rewind", "waiting_on", "tables"):
+            wait = result.get("activity") in (None, "unknown") or (
+                result.get("activity") == "waiting" and result.get("waiting_on") != "external")
+            for key in state_fields if wait else ("question", "rewind", "tables"):
                 result.pop(key, None)
             if wait:
                 result["activity"] = "unknown"
@@ -1367,8 +1368,10 @@ def _parser_context(pane: Pane, repository: str | None,
         context += f"; other local checkouts' GitHub repositories are {', '.join(others)}"
     if mode := claude_mode(visible):
         context += f"; Claude Code's status line shows its mode: '{mode}'"
-    # omp's title glyph is its run state, named for the model; pi's "π - folder" says nothing.
-    if (omp := OMP_TITLE_RE.match(pane.title)) and omp["state"] not in (None, "-"):
+    # omp's title glyph is its run state, named for the model; pi's "π - folder" says nothing,
+    # nor does a title another agent's process inherited.
+    if ((omp := OMP_TITLE_RE.match(pane.title)) and omp["state"] not in (None, "-")
+            and PROCESS_TOOLS.get(pane.current_command, "omp") == "omp"):
         state = {">": "idle", "!": "waiting"}.get(omp["state"], "running")
         context += f"; omp live run state is '{state}'"
     return context + "]"
