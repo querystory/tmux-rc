@@ -213,14 +213,15 @@ test("a scratch draft whose session has closed, or whose page moved or was archi
   assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`);
   await tap(page, DRAFT);
   await says(page, "#viewer-reply", "use the second"); // to read or copy with no pane
+  await page.locator("#viewer-send").waitFor(); // once the server has said where it goes
   await page.click("#viewer-send", { force: true }); // greyed, it says why
   assert.equal(await page.locator("#viewer-status").textContent(), "Choose the pane to send to.");
   await closeViewer(page);
 
   to = { about: null, pane: null, birth: null }; // archived or deleted
   await reload(page); await tap(page, DRAFT);
-  await says(page, "#viewer-reply", "use the second");
-  assert.match(await page.locator("#viewer-status").textContent(), /^This page takes no messages now\./);
+  await says(page, "#viewer-reply", "use the second"); // at once, before the server says where it goes
+  await page.waitForFunction(() => /^This page takes no messages now\./.test(document.getElementById("viewer-status").textContent));
   assert.equal(await page.locator("#viewer-about").isVisible(), false); // nor can the page be moved
   await closeViewer(page);
 
