@@ -2867,3 +2867,33 @@ def test_omp_question_above_its_footer_is_not_a_title():
     assert asks(ask, "  Should I publish the release\n  notes now?")
     assert asks("Use this marker?", "  Use this marker? π > means idle.")
     assert not asks(ask, f"          {ask}")
+
+
+def test_a_long_url_wrapped_across_a_bar_is_one_word():
+    """A narrow pane hard-wraps a long URL mid-token, across its frame's bar: inside a long
+    token one row break is no word break, while a short word or a blank row still splits."""
+    prompt = "Open the draft at https://docs.example.org/meadow/spring-planting.html now?"
+    rows = " │  Open the draft at https://docs.example.org/meadow/sp\n │  ring-planting.html now?"
+    assert classify_mod._occurrences(prompt, rows)
+    assert not classify_mod._occurrences(prompt, rows.replace("\n", "\n │\n"))
+    assert not classify_mod._occurrences("yes", "y\nes")
+
+
+def test_a_links_repeated_address_wrapped_across_rows_is_still_that_link(monkeypatch):
+    """Codex's "label (url)" in a narrow pane: the repeated address wraps mid-token onto the
+    next row, and still says nothing new, so the question quoted without it is on screen;
+    each of its fragments must link where the label does."""
+    monkeypatch.setattr(classify_mod, "_host_tool", lambda _pane: "codex")
+    screen = _sample("421_codex_linked_question_address_wraps")
+    url = "https://example-org.github.io/kettle/docs/brewing-guide/"
+    wrong = "https://example-org.github.io/kettle/docs/brew"  # the first fragment's own
+    misled = f"[brewing guide]({url}) ([{wrong}]({wrong})[ing-guide/]({url}))"
+    for prompt, kept in (("Should I publish the brewing guide?", True),
+                         (f"Should I publish the brewing guide ({url})?", True),
+                         (f"Should I publish the {misled}?", False)):
+        asked = {"tool": "codex", "activity": "waiting", "waiting_on": "user",
+                 "question": {"prompt": prompt, "answer_style": "text"}}
+        result = classify(_pane("node"), screen, lambda _s, _t, asked=asked: dict(asked))
+        assert ("question" in result) is kept, prompt
+    rows = screen.replace("\n  [ing", "\n\n  [ing")  # a blank row between: two things
+    assert not classify_mod._occurrences("Should I publish the brewing guide?", rows)
