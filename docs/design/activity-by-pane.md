@@ -31,8 +31,8 @@ ended shows when ("ended 14:36"). On a phone the tool's logo stands in for its n
 **Blank means the row has no run there.** A run ends where the daemon stopped covering it
 (the same COVERAGE the Activity chart uses for its gaps), so a restart or a sleeping laptop
 shows as a blank, never as a state carried forward. A blank also follows a pane that closed,
-or precedes one not yet open; a tap tells them apart: Not open where the daemon was watching,
-No observation where it was not, and the session a pane that moved went to.
+or precedes one not yet open; a tap tells them apart: Not open here where the daemon was watching (the
+pane was closed, or in another session or tool), No observation where it was not.
 
 **Opens at the busiest minute.** The cursor starts where the most panes were running, the
 moment most worth reading; play rewinds to midnight from the end.

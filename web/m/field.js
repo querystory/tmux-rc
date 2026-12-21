@@ -34,7 +34,10 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   // Drawn and read to the second; the slider steps by the minute, read at its middle, and playback
   // by five, so the day plays in about 13 s.
   const E = Math.max(1, (d.now - d.since) / 1000), N = Math.ceil(E / 60), sample = k => Math.min(k * 60 + 30, E - 0.5);
-  const TINY = E / 300, tick = (r, s) => r.runs.find(([a, b]) => b - a < TINY && Math.abs((a + b) / 2 - s) < TINY);
+  // A run under two pixels wide also gets a 2px tick at its middle, drawn over the bars once laid
+  // out; a tap on a tick reads its run, the last drawn first, as the eye sees it.
+  const px = r => E / r.bar.getBoundingClientRect().width; // seconds a pixel
+  const tick = (r, s, p = px(r)) => r.runs.findLast(([a, b]) => b - a < 2 * p && Math.abs((a + b) / 2 - s) <= p);
   const time = (s, second) => clock(d.since + s * 1000, second);
   const all = d.panes.filter(p => (!scope.tools?.length || scope.tools.includes(p.tool)) && (!scope.session || p.session === scope.session)).map(p => ({
     ...p, busy: p.runs.reduce((t, [a, b, s]) => t + (s === IDLE ? 0 : b - a), 0),
@@ -61,12 +64,8 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
     label.title = r.title ? r.name : `${r.name} · ended ${time(r.end)}`;
     if (logo) label.append(Object.assign(el('img'), { src: logo, alt: '' }));
     label.append(el('b', logo ? 'af-tool' : '', r.tool), r.title ? el('span', '', r.title) : el('i', '', `ended ${time(r.end)}`), r.dot = el('span', 'af-dot'));
-    // Each run at its recorded width, never widened into time no run covered. One too short to
-    // see (TINY: about a pixel on a phone) gets a 2px tick at its middle too, which a tap reads.
-    for (const [a, b, s] of r.runs) {
-      r.bar.append(svg('rect', { x: a, y: 0, width: b - a, height: 1, fill: `var(--chart-s${s})` }));
-      if (b - a < TINY) r.bar.append(svg('line', { x1: (a + b) / 2, x2: (a + b) / 2, y1: 0, y2: 1, stroke: `var(--chart-s${s})`, 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }));
-    }
+    // Each run at its recorded width, never widened into time no run covered (ticks: below).
+    for (const [a, b, s] of r.runs) r.bar.append(svg('rect', { x: a, y: 0, width: b - a, height: 1, fill: `var(--chart-s${s})` }));
     r.bar.dataset.row = i;
     field.append(label, r.bar);
   });
@@ -86,13 +85,14 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
     for (const r of rows) { const v = stateAt(r, cursor); r.dot.style.setProperty('--state-color', v === null ? 'transparent' : `var(--chart-s${v})`); }
   };
   // The stretch under second s of a row: its run, or the gap between two, split where the
-  // daemon's watch began or ended (watched, the pane was not open; else nothing was seen).
+  // daemon's watch began or ended (watched, the pane was not open in this row's session and tool,
+  // closed or moved; else nothing was seen).
   const read = (r, s) => {
-    const run = within(r.runs, s), watched = within(d.covered, s), moved = !run && all.find(x => x.uid === r.uid && within(x.runs, s));
+    const run = within(r.runs, s), watched = within(d.covered, s);
     const a = run ? run[0] : Math.max(0, ...r.runs.filter(x => x[1] <= s).map(x => x[1]), ...d.covered.flat().filter(t => t <= s));
     const b = run ? run[1] : Math.min(E, ...r.runs.filter(x => x[0] > s).map(x => x[0]), ...d.covered.flat().filter(t => t > s));
     const short = b - a < 120; // a stretch under two minutes reads to the second
-    tip.textContent = `${r.name}\n${run ? STATES[run[2]] : moved ? `In ${moved.session}` : watched ? 'Not open' : 'No observation'} ${time(a, short)}–${b >= Math.floor(E) ? 'now' : time(b, short)}`;
+    tip.textContent = `${r.name}\n${run ? STATES[run[2]] : watched ? 'Not open here' : 'No observation'} ${time(a, short)}–${b >= Math.floor(E) ? 'now' : time(b, short)}`;
     tip.hidden = false;
     const fb = field.getBoundingClientRect(), box = r.bar.getBoundingClientRect();
     tip.style.top = `${box.bottom - fb.top + 6}px`;
@@ -133,6 +133,8 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   if (!all.length) panel.append(el('p', 'muted', timeline ? 'No panes today.' : 'Nothing recorded today.'));
   const focused = root.contains(document.activeElement) && document.activeElement.matches('.af-range, .af-play') && document.activeElement.className;
   root.replaceChildren(head, el('p', 'muted af-sub', `Today to ${clock(d.now)} · ${panes.size} panes`), ...timeline ? [now] : [], panel);
+  const p = rows.length && px(rows[0]); // every bar is as wide: read once, before any tick is drawn
+  for (const r of rows) for (const [a, b, v] of r.runs) if (b - a < 2 * p) r.bar.append(svg('line', { x1: (a + b) / 2, x2: (a + b) / 2, y1: 0, y2: 1, stroke: `var(--chart-s${v})`, 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }));
   if (focused) root.querySelector(`.${focused}`).focus({ preventScroll: true }); // a refetch keeps the keyboard's place
   const reading = inspected && rows.find(r => [r.uid, r.session, r.tool].every((v, i) => v === inspected[i])); // and the tip its stretch
   if (reading) read(reading, Math.min(inspected[3], E - 0.5));
