@@ -6,8 +6,8 @@ name: qs-review
 # repo cannot call a reusable workflow kept in a private one.
 #
 # A pull_request run executes the PR's own copy of this file, so it only dispatches a run of the
-# copy on main. The runner group accepts jobs from this file on main only, and fork PR workflows
-# need approval, so a fork that edits the file still cannot reach the runner.
+# copy on main. The runner group accepts jobs from this file on main only, so a fork that edits the
+# file still cannot reach the runner (Actions also requires approval for every outside contributor).
 
 on:
   pull_request:
@@ -37,7 +37,7 @@ jobs:
   review:
     if: >-
       github.event_name == 'workflow_dispatch' || (github.event.issue.pull_request &&
-      contains(github.event.comment.body, '/qs-review') &&
+      startsWith(github.event.comment.body, '/qs-review') &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     # Public repos get their own runner account: a public review must not see a private checkout.
     runs-on: [self-hosted, "${{ github.event.repository.private && 'qs-review' || 'qs-review-public' }}"]
