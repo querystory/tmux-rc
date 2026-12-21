@@ -87,6 +87,9 @@ strictness is correct:
   says what the question decides. Scored by presence.
 - `question.context` — opt-in exact string: the widget rows classify() reads around a
   menu's prompt (deterministic, so pinned exactly).
+- `question.rows_hold` — opt-in string: the rows a tap is held to (classify.question_rows,
+  from the dialog's edge above the prompt the model quotes down to its last option) must
+  hold it: the command an approval asks about.
 - `copyable_texts` — opt-in exact list of copyable texts, for payloads lifted from the
   agent's transcript (`reply`), which are deterministic.
 - `copyables_include` — opt-in list of texts that must each be a copyable, compared with

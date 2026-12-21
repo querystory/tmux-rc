@@ -19,11 +19,9 @@ import logging
 import re
 import subprocess
 import textwrap
-import unicodedata
 from functools import lru_cache
-from itertools import dropwhile, islice, product, takewhile
+from itertools import islice, product
 from pathlib import Path
-from typing import NamedTuple
 
 from . import agents
 from .agents import AGENTS, PROCESS_TOOLS
@@ -144,51 +142,10 @@ def _tabbed_panel_open(visible: str) -> bool:
                 and _PANEL_FOOTER_RE.search(body.rsplit("\n", 1)[-1]))
 
 
-# A picker's highlighted row: the last prompt-glyph row below its own prompt, read past
-# the frame, a radio and a digit. The model reads the highlight too but can misplace it
-# (it took a ❯ user turn above Claude's digitless No/Yes box for the cursor, so a tap on
-# Yes pressed Enter on No), so the screen decides wherever it shows one. Only between the
-# prompt and the widget's bottom edge (a ─── rule or a ╰ corner), so neither a turn in the
-# scrollback nor the input box under a picker that has closed is ever the cursor. A box
-# with no highlight in it is the search field above the list (/resume, /config), not its
-# edge, so it is passed over. Returns the one option the row names: itself, or itself
-# ahead of a value column ("Auto-compact      true"). Only a row that opens with a frame
-# loses one closing bar: a label's own bar is content.
-_HIGHLIGHT_RE = re.compile(
-    rf"^[ \t]*(?P<frame>│)?[ \t│]*(?P<cursor>[{PROMPT_GLYPHS}>])[ \t]*(?:[○●◉◯✔✓✘][ \t]*)?"
-    r"(?P<digit>\d+[.)][ \t]+)?(?P<label>.*?)(?(frame)[ \t]*[│┃╎])[ \t]*$", re.MULTILINE)
 # A picker heading's live count ("Resume session (1 of 47)"): it redraws with every move
 # and filter while the picker stays the same, so it is never part of the prompt.
 _LIVE_COUNT = r"\(\d+ of \d+\)"
 _LIVE_COUNT_RE = re.compile(rf"\s*{_LIVE_COUNT}\s*$")
-_WIDGET_END_RE = re.compile(r"^\s*(?:(?P<rule>[─━]{3,})|╰)", re.MULTILINE)
-
-
-def _widget_end(visible: str, start: int) -> int:
-    box = _box(visible, start)
-    if box and visible[box.start] == "┌":
-        return box.stop
-    return next((edge.start() for edge in _WIDGET_END_RE.finditer(visible, start)
-                 if edge["rule"] or _HIGHLIGHT_RE.search(visible, start, edge.start())),
-                len(visible))
-
-
-def _live_prompt(visible: str, prompt: str) -> tuple[re.Match, int] | None:
-    """The live picker's prompt row, and where its widget ends, or None."""
-    # A whole row only: a longer prompt ("… for deployment") is a different picker.
-    found = prompt.strip() and _occurrences(prompt, visible, row=True)  # "" matches anywhere
-    if not found:
-        return None
-    # The last match's widget is the live one, but the prompt is its first match there: a
-    # later one inside the same widget is an option or footer repeating the prompt's words.
-    asked = next(m for m in found if _widget_end(visible, m.end()) > found[-1].start())
-    end = _widget_end(visible, asked.end())
-    # Past an unframed picker's end nothing is drawn: a supported agent erases or redraws
-    # a picker once it is answered, so no later one ever sits below it in its range.
-    if _HIGHLIGHT_RE.search(visible, end):  # a later picker, or the input box, is live:
-        return None                         # this one is history in the scrollback
-    return asked, end
-
 
 # A dialog's own top edge, drawn from column 0 (▔▔▔, ───, ╭): a command's rule-like row
 # inside a dialog is indented, so it never stands in for the edge.
@@ -207,108 +164,6 @@ def still(text: str) -> str:
     return "\n".join(rows)
 
 
-def _unmarked(text: str) -> str:
-    """The rows above a question's box, each less the symbols set apart before its words (a
-    spinner of any style, a blinking ■): a command there may be what the box asks about."""
-    def words(row: str) -> str:
-        rest = "".join(dropwhile(lambda c: c == " " or unicodedata.category(c) == "So", row))
-        marks = row[:len(row) - len(rest)]
-        return rest if marks.strip() and marks.endswith(" ") else row
-    return "\n".join(map(words, text.split("\n")))
-
-
-def _box(visible: str, at: int) -> slice | None:
-    """The closed box, drawn from column 0, that offset `at` is inside: a half-drawn one, or
-    one that closed above, frames nothing here."""
-    rows = visible.split("\n")
-    top = end = visible.count("\n", 0, at)
-    while top and rows[top].startswith(("│", "├")):
-        top -= 1
-    while end < len(rows) - 1 and rows[end].startswith(("│", "├")):
-        end += 1
-    if top == end or not rows[top].startswith(("╭", "┌")) or not rows[end].startswith(("╰", "└")):
-        return None
-    return slice(len("\n".join([*rows[:top], ""])), len("\n".join(rows[:end + 1])))
-
-
-def _box_below(visible: str, at: int) -> bool:
-    """Whether a box, whole or half-drawn, starts below offset `at`: it may replace one above."""
-    return any(row.startswith(("╭", "┌")) for row in visible[at:].split("\n"))
-
-
-def _drawn_row(visible: str, live: tuple[re.Match, int]) -> re.Match | None:
-    *_, row = [None, *_HIGHLIGHT_RE.finditer(visible, live[0].end(), live[1])]
-    return row
-
-
-class PickerPosition(NamedTuple):
-    layout: str
-    line: int
-    body: list[str]
-
-
-class PickerRead(NamedTuple):
-    digest: str
-    row: str | None
-    position: PickerPosition | None
-
-
-def _quoted_picker_rows(read: PickerRead, options: list, rows: object, selected: object) -> bool:
-    """Check the model's option-to-screen mapping against the actual cursor line."""
-    position = read.position
-    if (position is None or not isinstance(rows, list) or len(rows) != len(options)
-            or type(selected) is not int or not 0 <= selected < len(rows)
-            or not all(isinstance(item, str) and item.strip() for item in (*options, *rows))):
-        return False
-    first = position.line - selected
-    if first < 0:
-        return False
-    quotes = [row.strip() for row in rows]
-    seen = position.body[first:first + len(rows)]
-    labels = [option.strip() for option in options]
-    return ([line.strip() for line in seen] == quotes
-            and all(label in quote for label, quote in zip(labels, quotes, strict=True)))
-
-
-def picker_read(text: str, prompt: str) -> PickerRead | None:
-    """Read the digest, highlighted label and any screen-grounded position of a live picker.
-
-    /send holds every key to the digest from the dialog's top edge (with none, its prompt
-    row) to the screen's end, or to the bottom of the box that holds it (a countdown may
-    tick under that). Where no glyph marks the highlight (marked_row) it holds the whole
-    screen, edge or not: a rule may sit between the command and its prompt. The digest
-    includes the command a generic approval prompt refers to and changes on any repaint of
-    the widget, including a move to a row with the same title.
-    """
-    visible = _visible(text)
-    live = _live_prompt(visible, prompt)
-    if not live:
-        return None
-    row = _drawn_row(visible, live)
-    # With no glyph row the highlight is a mark (marked_row), and nothing marks where its
-    # dialog starts: a rule above the prompt may sit between it and its command, so the
-    # whole screen is held.
-    edges = (m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, live[0].start()))
-    top = max(edges, default=live[0].start()) if row else 0
-    box = _box(visible, live[0].end())
-    held = box and row and row.end() < box.stop and not _box_below(visible, box.stop)
-    widget = slice(top, box.stop if held else None)
-    position = None
-    if row:
-        # The rows under the prompt row, cursor blanked: both it and a heading's live count
-        # redraw with a move. The prompt row is matched above, and the digest holds sends.
-        body_start, cursor = live[0].end(), row.start("cursor")
-        layout = visible[body_start:cursor] + " " + visible[cursor + 1:widget.stop]
-        line = visible.count("\n", body_start, row.start())
-        position = PickerPosition(hashlib.sha256(layout.encode()).hexdigest(),
-                                  line, visible[body_start:live[1]].split("\n"))
-    # Held to a box, the rows above it still count, less the marks that open them: a square
-    # box's command may be there.
-    seen = _unmarked(visible[top:box.start]) + visible[box] if held else visible[widget]
-    digest = hashlib.sha256(seen.encode()).hexdigest()
-    return PickerRead(digest, row and row["label"], position)
-
-
 def prompt_gone(text: str, prompt: str) -> bool:
     """Whether no words on the screen ask `prompt` any longer: its dialog was answered and
     erased, which needs no model to tell. Words left anywhere (an echo in the transcript)
@@ -317,170 +172,14 @@ def prompt_gone(text: str, prompt: str) -> bool:
 
 
 def picker_digest(text: str, prompt: str) -> str | None:
-    read = picker_read(text, prompt)
-    return read and read.digest
-
-
-def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
-    """The one option the live picker's highlighted row under prompt names, or None."""
-    live = _live_prompt(visible, prompt)
-    row = live and _drawn_row(visible, live)
-    return None if row is None else _named(row["label"], options)
-
-
-def _named(label: str, options: list) -> str | None:
-    """The one option a row as drawn names, or None."""
-    # A stepper row draws its value between ←/→ arrows ("Autocompact at ‹ 400k › tokens")
-    # that its option leaves out; read so only where the row as drawn names no option. Any
-    # exact match wins before a looser one: "Yes" is not also the start of "Yes please", nor
-    # "Wait ‹ 30s ›" the "Wait" it starts with when "Wait 30s" is an option. A looser match
-    # reads both forms at once, so two options it could be leave the row unnamed.
-    labels = [option for option in options if isinstance(option, str)]
-    forms = (label, _STEPPER_RE.sub(r"\1", label))
-    named = ([option for option in labels if option == forms[0]]
-             or [option for option in labels if option == forms[1]]
-             or [option for option in labels if any(_beside(drawn, option) for drawn in forms)])
-    return named[0] if len(named) == 1 else None
-
-
-_STEPPER_RE = re.compile(r"‹ (.*?) ›")
-
-
-def tagged_row(visible: str, prompt: str, options: list, selected: object) -> str | None:
-    """The model's `selected` option, where the live picker's highlighted row is that option
-    with a tag drawn after it ("New", "Recommended"), which highlighted_row reads as more
-    words of a longer label: the model's reading, taken only where highlighted_row found no
-    option at all (never two it could not tell apart), no other line of the picker carries
-    that option's words (it could be that row), and the rows name each option once, in the
-    model's order, the highlighted one the selected option. The rows are the lines that name
-    an option; where the highlighted row is numbered, exactly the numbered lines. Any other
-    line (a description) names none, and one that does leaves the row unread."""
-    live = _live_prompt(visible, prompt)
-    row = live and _drawn_row(visible, live)
-    if (row is None or type(selected) is not int or not 0 <= selected < len(options)
-            or not all(isinstance(option, str) for option in options)):
+    """The screen /send holds a cursor walk's keys to, or None where `prompt` is no whole row
+    of it. The whole screen counts, so a moved highlight, a redrawn or replaced picker and
+    the command a generic approval refers to all change it."""
+    visible = _visible(text)
+    found = prompt.strip() and _occurrences(prompt, visible, row=True)  # "" matches anywhere
+    if not found:
         return None
-    forms = (row["label"], _STEPPER_RE.sub(r"\1", row["label"]))
-    if any(drawn == option or _beside(drawn, option) for drawn in forms for option in options):
-        return None
-    lines = visible[live[0].end():live[1]].split("\n")
-    at = visible.count("\n", live[0].end(), row.start())
-    drawn = [_drawn_forms(line) for line in lines]
-    # Another line with the option's words could be its row, unless it is exactly another
-    # option without those words set apart in it (with them, "Use Local: offline" may be
-    # the selected one beside metadata; "C++17" is not "C++"). Spacing is not evidence:
-    # the model may collapse a label's double space.
-    chosen = " ".join(options[selected].split())
-    others = [o for o in options if o != options[selected]
-              and not _has_words(" ".join(o.split()), chosen, apart=True)]
-    if any(_has_words(" ".join(form.split()), chosen)
-           for number, (line, (_, forms)) in enumerate(zip(lines, drawn, strict=True))
-           if number != at and not any(o in forms for o in others)
-           for form in (line, _STEPPER_RE.sub(r"\1", line))):
-        return None
-    names = [_names(forms, options) for _, forms in drawn]
-    rows = [number for number, named in enumerate(names) if named]
-    numbered = [number for number, (is_numbered, _) in enumerate(drawn) if is_numbered]
-    if ([names[n] for n in rows] != [[i] for i in range(len(options))]
-            or (drawn[at][0] and rows != numbered)):
-        return None
-    return options[selected] if rows[selected] == at else None
-
-
-def _has_words(text: str, words: str, *, apart: bool = False) -> bool:
-    """Whether `words` occur in text other than inside a longer word: a letter or digit
-    right before or after them continues them only where their own end is one ("Planet"
-    is no "Plan", "C++17" is "C++"), or always, set `apart` ("C++17" is no "C++")."""
-    at = text.find(words)
-    while at >= 0:
-        end = at + len(words)
-        if not (((apart or words[:1].isalnum()) and text[at - 1:at].isalnum())
-                or ((apart or words[-1:].isalnum()) and text[end:end + 1].isalnum())):
-            return True
-        at = text.find(words, at + 1)
-    return False
-
-
-def _drawn_forms(line: str) -> tuple[bool, list[str]]:
-    """Whether a line is numbered, and its text past its marks and frame, with and without
-    its row number and the gap after it, each read either way a stepper row is."""
-    text = line[_label_at(line, len(line)):].rstrip(" \t│┃╎")
-    end = next((i for i, c in enumerate(text) if not c.isdecimal()), len(text))
-    numbered = (bool(end) and text[end:end + 1] in (".", ")")
-                and text[end + 1:end + 2] in (" ", "\t"))
-    texts = (text, text[end + 1:].lstrip(" \t")) if numbered else (text,)
-    return numbered, [form for t in texts for form in (t, _STEPPER_RE.sub(r"\1", t))]
-
-
-def _names(forms: list[str], options: list[str]) -> list[int]:
-    """The options a line drawn as `forms` names: those it is exactly, else those it opens
-    with before a space or a separator ("Plan New", "Plan: offline", never "Plan/Pro")."""
-    exact = [i for i, option in enumerate(options) if option in forms]
-    return exact or [i for i, option in enumerate(options) if any(
-        form.startswith(option) and form[len(option):len(option) + 1] in (" ", "\t", ":", "·")
-        for form in forms)]
-
-
-def marked_row(visible: str, prompt: str, options: list) -> int | None:
-    """The option whose row alone carries a mark, in a live picker whose highlight is no
-    prompt glyph (a radio dot, an arrow): each option names one row of its own, and every
-    other row draws the same marks ahead of its label (a frame, nothing at all). With two
-    rows the other draws none: two different marks do not say which is the highlight. Only
-    characters count, never colour: the digest /send holds a walk to has none, so a moved
-    colour highlight would hash alike. The model's index is acted on only where it agrees
-    with this, as its index alone is wrong once such a highlight moves."""
-    live = _live_prompt(visible, prompt)
-    if (not live or not all(isinstance(option, str) for option in options)
-            or len(set(options)) != len(options)):
-        return None
-    marks: dict[int, list[str]] = {}
-    lines, last = [row.rstrip(" \t│┃╎") for row in visible[live[0].end():].split("\n")], 0
-    for number, line in enumerate(lines[:visible.count("\n", live[0].end(), live[1]) + 1]):
-        # Its label from its first character that is no mark ("1 hour", "-1 hour"), else
-        # from past a row number and its space ("1. Yes", "1. 1 hour", not "1.5 hours").
-        at = _label_at(line, len(line))
-        end = next((i for i in range(at, len(line)) if not line[i].isdecimal()), len(line))
-        numbered = end > at and line[end:end + 1] in (".", ")") and line[end + 1:end + 2].isspace()
-        start, named = next(((s, n) for s in (at, end + 1)[:1 + numbered]
-                             if (n := _named(line[s:].lstrip(), options))), (0, None))
-        if named is not None:  # its marks, less the spaces, a frame and a row number
-            last = number
-            marks.setdefault(options.index(named), []).append(_marks(line[:start]))
-    # Every option once, in the order the screen draws them: the index is the model's.
-    if list(marks) != list(range(len(options))) or any(len(m) > 1 for m in marks.values()):
-        return None
-    drawn = [m for (m,) in marks.values()]
-    alone = [i for i, mark in enumerate(drawn) if mark and drawn.count(mark) == 1
-             and len({*drawn[:i], *drawn[i + 1:]}) == 1 and (len(drawn) > 2 or not drawn[1 - i])]
-    # The same mark on a row below this picker is a later one's highlight: this one is history.
-    later = (_marks(row[:_label_at(row, 0)]) for row in lines[last + 1:])
-    if len(alone) != 1 or drawn[alone[0]] in later:
-        return None
-    return alone[0]
-
-
-def _label_at(row: str, default: int) -> int:
-    """Where a row's label starts: its first letter or digit, or the sign of a number
-    ("-1 hour"), which is the label's and never a mark."""
-    return next((i for i, c in enumerate(row) if c.isalnum()
-                 or (c in "-+−" and row[i + 1:i + 2].isdecimal())), default)
-
-
-def _marks(text: str) -> str:
-    """The marks ahead of a row's label, less the spaces, a frame and a row number."""
-    return "".join(c for c in text if not (c.isspace() or c.isdigit() or c in ".)│┃╎"))
-
-
-def _beside(drawn: str, option: str) -> bool:
-    """Whether a row as drawn is `option` beside what the widget prints with it, either way
-    the model words the option: the option ahead of a value column ("Auto-compact   true")
-    or a separated description ("Pro plan · Billed monthly"), or an option that carries its
-    description cut where the row wraps ("Pro plan ·" for "Pro plan · Billed monthly"),
-    which only a separator drawn on the row evidences. Never more words of a longer label:
-    "Yes please" is not "Yes", nor "Pro plan Plus" "Pro plan ·"."""
-    return ((drawn.startswith(f"{option} ") and not drawn[len(option) + 1:][:1].isalnum())
-            or (option.startswith(f"{drawn} ")
-                and any(not any(c.isalnum() for c in word) for word in drawn.split())))
+    return hashlib.sha256(visible.encode()).hexdigest()
 
 
 # The last prompt row, when empty (its greyed suggestion already stripped): an agent idle
@@ -1061,59 +760,37 @@ def _widget_text(prompt: str, visible: str) -> str:
     return textwrap.dedent(text).strip("\n")
 
 
+def _framed(question: dict, visible: str) -> str:
+    """The rows of the dialog the model's question names: from its top edge above the
+    prompt's last whole row, or its last sentence in a paragraph (or that row), down to its
+    last option. "" unless all are on screen in that order, and with no edge for an approval
+    (its command may be anywhere) or a sentence (the paragraph's start is unknown)."""
+    prompt, options = _question_prompt(question), question.get("options")
+    if not (prompt and isinstance(options, list) and options
+            and all(isinstance(o, str) and o.strip() for o in options)):
+        return ""
+    *_, end = [None, *_occurrences(options[-1], visible)]
+    rows = _occurrences(prompt, visible, row=True)
+    *_, top = [None, *(rows or _occurrences(prompt, visible))]
+    if not (end and top and top.start() < end.start()):
+        return ""
+    edges = [m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, top.start())]
+    span = "" if (is_approval(question) or not rows) and not edges else visible[
+        (edges or [top.start()])[-1]:end.end()]
+    return span if all(_occurrences(o, span) for o in options) else ""
+
+
 def question_rows(question: dict, text: str) -> str:
-    """The rows a menu `question` reads off capture `text`, verbatim, so a command or an
-    option that differs only in a duration or a cost still differs: from its widget's top
-    edge (Claude draws ▔▔▔ or ─── from column 0; an indented rule is a command's own row)
-    down to the screen's last numbered row and the rows indented under it (its wrapped
-    label or description), or with no edge the whole viewport down to there, less any
-    spinner above the prompt (still). The last numbered row, not the question's own last
-    option: a replacement menu with one more option, or a new one drawn below, must change
-    the rows. Never the rows above an edge, where an agent still working behind its dialog
-    streams output, nor below, where an input box or status line animates.
-
-    That relies on an invariant: a supported agent erases or redraws its dialog once it
-    is answered, so an old menu never stays on screen, row for row, above a new plain
-    question. Were one drawn that way, the stale digit would type into a text prompt,
-    which approves nothing until someone presses Enter.
-
-    A key question has none: a duration in its rows could be a countdown or a command's
-    argument, so it keeps the whole normalized screen. Any other's are the box that holds
-    its prompt and options, and the rows above it. "" where there are none: the whole
-    screen is then the frame."""
-    visible = _visible(text)
-    style, prompt = question.get("answer_style"), _question_prompt(question) or ""
-    asked = _occurrences(prompt, visible) if prompt else []
-    options = question.get("options")
-    options = [str(option) for option in options] if isinstance(options, list) else []
-    if style == "key" or (style == "menu" and not options):
+    """What a staleness check holds `question` to, verbatim, so "sleep 10s" becoming "sleep
+    20s" changes it: its dialog's rows (_framed), so a spinner or countdown outside them may
+    move. Without them a menu, whose digit answers whatever is up, holds the whole screen
+    less a spinner cell (still); "" for anything else, for a key question (a countdown may
+    tick in its rows) and for a typed one (its reply buttons are no dialog, and an approval
+    opening below would take its Enter): the normalized screen is then the frame."""
+    style, visible = question.get("answer_style", "text"), _visible(text)
+    if style in ("key", "text"):
         return ""
-    if style != "menu":
-        # A status row under the box may name the prompt too.
-        held = [box for m in asked if (box := _box(visible, m.end()))
-                and all(_occurrences(option, visible[box]) for option in options)]
-        # A box or the prompt's own row under it may be its replacement: the whole screen then.
-        if not held or _box_below(visible, held[-1].stop) or _occurrences(
-                prompt, visible[held[-1].stop:], row=True):
-            return ""
-        return _unmarked(visible[:held[-1].start]) + visible[held[-1]]
-    if not (drawn := list(_OPTION_ROW_RE.finditer(visible))):
-        return ""
-    last = drawn[-1]
-    under = re.match(rf"(?:\n[ \t│┃]{{{len(last[1]) + 1},}}\S.*)*", visible[last.end():])
-    rows = visible[:last.end() + under.end()]
-    # The edge above its first option: Claude's AskUserQuestion also rules off its last row
-    # ("5. Chat about this"), and from there down is no question or options at all.
-    first = [m.start() for m in _FIRST_OPTION_RE.finditer(rows)]
-    head = rows[:first[-1] if first else drawn[0].start()]
-    *_, top = [None, *(m.start() for m in _DIALOG_TOP_RE.finditer(head))]
-    box = _box(visible, len(head))
-    if box and visible[box.start] == "┌":  # not an edge to stop at: the command may be above
-        return _unmarked(rows[top or 0:box.start]) + rows[box.start:]
-    if top is not None:
-        return rows[top:]
-    above = max((m.start() for m in asked if m.start() < len(head)), default=0)
-    return still(rows[:above]) + rows[above:]
+    return _framed(question, visible) or (still(visible) if style == "menu" else "")
 
 
 # The widget's raw rows are evidence, not something to read on a card: one small cached
@@ -1200,11 +877,12 @@ def _parses(command: str) -> bool:
         return False
 
 
-def _quoted(text, visible: str, *, rows: bool = False) -> int:
+def _quoted(text, visible: str, *, rows: bool = False, whole: bool = False) -> int:
     """How often the model's quote of the screen is on it (0: it is not): its exact text,
     the terminal's wraps allowed for (a wrap may fall at a space or inside a word) and the
     bars framing a transcript row ignored. `rows`: the quote fills its rows, start to end,
-    and a blank row (or the screen's end) follows, so no wrapped remainder was left out."""
+    and a blank row (or the screen's end) follows, so no wrapped remainder was left out.
+    `whole`: it is whole words there ("no" is not on a screen that only says "now")."""
     if not isinstance(text, str) or not text.strip():
         return 0
     # One row break at most between two characters, never a blank row: a word may wrap
@@ -1217,17 +895,14 @@ def _quoted(text, visible: str, *, rows: bool = False) -> int:
         for part in re.split(r"( +)", text.strip()))
     if rows:
         exact = rf"^[ \t]*{exact}[ \t]*(?:\n[ \t]*$|\Z)"
+    elif whole:
+        exact = rf"(?<!\w){exact}(?!\w)"
     return len(re.findall(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
 
 
 def _words(text: str) -> list[str]:
     """`text`'s words, lowercased, without the marks prose puts after them."""
     return [t.strip(",.;:!?") for t in text.lower().split()]
-
-
-def _opening(text: str) -> str:
-    """The word `text` opens with, lowercased: its leading letters ("yes" in "Yes—go")."""
-    return "".join(takewhile(str.isalpha, text.lower()))
 
 
 def _invited(reply: str, view: str) -> bool:
@@ -1278,8 +953,8 @@ def screen_offers(offers: object, text: str) -> list[str]:
     # A reply is the user's own words for the final message's ask ("merge PR #5144" for
     # "Approvals to merge PR #5385 and PR #5144"), read off one paragraph (_invited). A
     # `! command` the agent wrote without its "!" is on the screen as the command alone.
-    shown = lambda o: _quoted(o, visible) or (  # noqa: E731
-        o.startswith("! ") and _quoted(o[2:], visible)) or (
+    shown = lambda o: _quoted(o, visible, whole=True) or (  # noqa: E731
+        o.startswith("! ") and _quoted(o[2:], visible, whole=True)) or (
         not o.startswith("!") and _invited(o, visible))
     kept = [o for o in dict.fromkeys(whole)
             if shown(o) and not (o.startswith("! ") and (o.endswith("\\") or not _parses(o[2:])))]
@@ -1688,32 +1363,6 @@ def classify(  # noqa: PLR0913
     prompt = ""
     if llm_fn:
         prompt = parser_prompt() + agents.hint(process_tool, report=True)
-        # Keep other agents' prompts stable: adding a new tool must not change their reads.
-        if _host_tool(pane) == "antigravity":
-            prompt += ("\nThis pane runs Antigravity CLI (agy). Include antigravity among the "
-                       "allowed tool values and report tool=antigravity. The selected model "
-                       "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
-                       "A numbered widget's own rows go in \"options\" alone, each row's "
-                       "words after its digit, wrapped lines and all. "
-                       'A picker it commits with enter ("enter Select") ignores digits, so '
-                       "a list whose rows carry digits under a > highlight there is still "
-                       'answer_style "cursor", selected on the > row. Its permission box '
-                       "(\"Run this command?\") commits on a row's digit wherever the "
-                       'highlight sits: it is "menu".\n')
-        if process_tool == "freehand":
-            prompt += (
-                "\nThis pane runs Freehand (Microsoft Research's coding agent CLI). Include "
-                "freehand among the allowed tool values and report tool=freehand. The selected "
-                "model (GPT, Claude, Opus, Sonnet, Gemini, etc.) is its backend, not the host "
-                "agent. Its welcome banner shows a braille script 'f' beside 'Freehand v…' and "
-                "'Give the model a freehand!'. Its composer is a '› ' row between two '─' rules "
-                "above a footer ('model · effort · ? for shortcuts' and context bar/cost). "
-                "While working, an activity line above the composer shows '● <status>…  <time> "
-                "· esc to interrupt', optional '$ <cmd>' output, and queued outgoing user "
-                "messages prefixed with '↳ … · at the next step' (never agent questions). "
-                "Modal pickers (/resume, /model, /effort, confirmations) mark the highlighted "
-                'row with "❯ " and are arrow-driven (answer_style "cursor").\n'
-            )
         if re.search(
             r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
         ):
@@ -1840,7 +1489,7 @@ def classify(  # noqa: PLR0913
     # An agent's text question the model gave no replies for gets its buttons from their own
     # call; not a shell's (its program reads its own input, "y" rather than "Yes"), nor a
     # handed-over `! command`, whose Send it runs it ("Yes" typed back runs nothing).
-    question, generated = result.get("question"), None
+    question = result.get("question")
     if (isinstance(question, dict) and question.get("answer_style", "text") == "text"
             and not question.get("options") and result.get("tool") != "shell"
             and not any(o.startswith("! ") for o in result.get("offers", ()))
@@ -1848,7 +1497,7 @@ def classify(  # noqa: PLR0913
             # Buttons for the question as the phone prints it, so they read alone as it does.
             and (options := _reply_options(
                 _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn))):
-        question["options"] = generated = options
+        question["options"] = options
         question.pop("free_text", None)  # neither button opens the agent's own text field
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
@@ -1862,35 +1511,19 @@ def classify(  # noqa: PLR0913
         rows, asked = question.get("options"), _question_prompt(question)
         if asked:  # the walk and /send hold the prompt across moves, which redraw the count
             question["prompt"] = asked = _LIVE_COUNT_RE.sub("", asked)
-        # The screen /send holds a walk's keys to, read off it and never passed through, and
-        # only where it shows which row is highlighted: a colour-only highlight is invisible
-        # to the digest, so no walk is held to a screen that hashes alike whichever row it is.
+        # The screen /send holds a walk's keys to, read off it and never passed through: the
+        # model's highlighted row is trusted wherever its label is on that screen.
         question.pop("picker", None)
-        question.pop("picker_layout", None)
-        question.pop("picker_line", None)
-        if asked and isinstance(rows, list) and (read := picker_read(text, asked)):
-            row = (highlighted_row(visible, asked, rows)
-                   or tagged_row(visible, asked, rows, question.get("selected")))
-            if row:
-                question.update(selected=rows.index(row), picker=read.digest)
-            # No prompt glyph marks the highlight: the model's index, where the screen agrees.
-            elif (read.position is None and type(question.get("selected")) is int
-                  and marked_row(visible, asked, rows) == question["selected"]):
-                question["picker"] = read.digest
-            # A repeated title is told apart only by its position, so a list with one is
-            # bound to the screen wherever the highlight sits, a unique title included.
-            if (read.position is not None and llm_fn
-                    and not (row and all(rows.count(option) == 1 for option in rows))):
-                body = "\n".join(read.position.body).rstrip()
-                # Let the model resolve repeated labels and metadata columns from this widget.
-                answer = llm_fn(_load_prompt("parser_cursor.txt"), f"{asked}\n{body}")
-                if not isinstance(answer, dict):  # the call failed: retry, not retire, it
-                    result["parse_ok"] = False
-                elif (answer.get("options") == rows and _quoted_picker_rows(
-                        read, rows, answer.get("rows"), answer.get("selected"))):
-                    question.update(selected=answer["selected"], picker=read.digest,
-                                    picker_layout=read.position.layout,
-                                    picker_line=read.position.line)
+        selected = question.get("selected")
+        # Where a ❯ row below the prompt marks the highlight, it must hold the model's label
+        # (Claude's trust dialog highlights No while the model reads Yes); else none binds.
+        below = (found := asked and _occurrences(asked, visible, row=True)) and found[-1].end()
+        pointer = next((r for r in visible[below or 0:].split("\n") if "❯" in r), None)
+        if (asked and isinstance(rows, list) and type(selected) is int
+                and 0 <= selected < len(rows) and _quoted(rows[selected], visible)
+                and (pointer is None or rows[selected] in pointer)
+                and (digest := picker_digest(text, asked))):
+            question["picker"] = digest
     if isinstance(question, dict):
         # The widget's rows and their restatement are read here, never passed through. A
         # text question's ask is the model's own wording of its prompt for the phone, where
@@ -1947,11 +1580,13 @@ def classify(  # noqa: PLR0913
             if is_approval(question) and (ask := _restate(question, replies_fn)):
                 question["ask"] = ask
         # A task the model read only off the menu it asks through (a picker's header tabs
-        # under its top edge, which question_rows starts on) is that widget's row, not the
-        # agent's own checklist. Rows are compared as checklist labels, spacing and case aside.
-        # Claude frames each menu, so its nearest edge is the menu's own; Codex's are unframed.
-        widget = question_rows(question, text) if result.get("tool") == "claude" else ""
-        if widget[:1] in ("─", "━", "▔", "╭") and isinstance(tasks := result.get("tasks"), list):
+        # under its top edge) is that widget's row, not the agent's own checklist. Rows are
+        # compared as checklist labels, spacing and case aside. Claude frames each menu, so
+        # its nearest edge is the menu's own; Codex's are unframed. A typed question's reply
+        # buttons are no widget.
+        claude_menu = result.get("tool") == "claude" and style != "text"
+        widget = _framed(question, visible) if claude_menu else ""
+        if widget and isinstance(tasks := result.get("tasks"), list):
             def seen(task, view):
                 label = task.get("text")
                 return isinstance(label, str) and _quoted(_checklist_text(label), "\n".join(
@@ -2129,13 +1764,6 @@ def classify(  # noqa: PLR0913
         result["working_prs"] = working_prs
     else:
         result.pop("working_prs", None)
-    # A one-word offer that opens a reply button the card still shows ("no" beside "No,
-    # wait") is that answer again; "publish" beside "Yes, publish and notify" is another.
-    shown = result.get("question")
-    if generated and isinstance(shown, dict) and shown.get("options") == generated:
-        heads = [[_opening(o)] for o in generated]
-        if offers := [o for o in result.pop("offers", ()) if _words(o) not in heads]:
-            result["offers"] = offers
     _ground_fresh(result, text, visible)
     result["pane_id"] = pane.id
     # Prefer the agent's own session name (read from the pane by the LLM, e.g.

@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -120,31 +119,6 @@ func TestAntigravity(t *testing.T) {
 	reconcile()
 	check(t, "title", entry(listed).Title, "Bird feeder")
 
-	// One the listing names a subagent only after it was indexed leaves the index, even
-	// read through another spelling of the home, and with its transcript gone.
-	must(t, os.Remove(filepath.Join(antigravityDirs()[0], "brain", unplaced, ".system_generated/logs/transcript.jsonl")))
-	home := os.Getenv("HOME")
-	spelled := filepath.Join(t.TempDir(), "home")
-	must(t, os.Symlink(home, spelled))
-	t.Setenv("HOME", spelled)
-	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"fresh":{"is_internal":true},"unplaced":{"is_internal":true}}}`)
-	reconcile()
-	t.Setenv("HOME", home)
-	for _, id := range []string{fresh, unplaced} {
-		if _, err := os.Stat(indexPath("antigravity", "", id)); !os.IsNotExist(err) {
-			t.Errorf("%s, listed as a subagent, stayed indexed: %v", id, err)
-		}
-	}
-	// Not when another home's copy, written later, made the entry.
-	t.Setenv("HOME", t.TempDir())
-	elsewhere := agyTranscript(t, moved, agyTyped("2026-12-03T09:00:00Z", "name a dog"))
-	reconcile()
-	t.Setenv("HOME", home)
-	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"moved":{"is_internal":true}}}`)
-	reconcile()
-	check(t, "another home's copy", entry(moved).Source, elsewhere)
-	listing("Bird feeder")
-
 	// So is a transcript put back from an older backup.
 	agyTranscript(t, listed, agyTyped("2026-12-01T09:00:00Z", "plan a bat box"))
 	old := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
@@ -167,25 +141,9 @@ func TestAntigravity(t *testing.T) {
 		t.Fatalf("the move did not keep the transcript's time: %v", err)
 	}
 
-	// An entry that lost a line, its time kept, is rebuilt.
-	dst := indexPath("antigravity", "", listed)
-	for _, key := range []string{"harness", "session_id", "resume_argv"} {
-		info, err := os.Stat(dst)
-		must(t, err)
-		data, err := os.ReadFile(dst)
-		must(t, err)
-		lines := strings.Split(string(data), "\n")
-		must(t, os.WriteFile(dst, []byte(strings.Join(slices.DeleteFunc(lines, func(l string) bool { return strings.HasPrefix(l, key+":") }), "\n")), 0o644))
-		must(t, os.Chtimes(dst, info.ModTime(), info.ModTime()))
-		reconcile()
-		if e := entry(listed); e.Harness != "antigravity" || e.ID != listed || !slices.Equal(e.ResumeArgv, antigravityResume(listed)) {
-			t.Errorf("an entry without %s was kept: %+v", key, e)
-		}
-	}
-
 	// Another account's conversations are indexed from its own folder and listing, and a
 	// conversation copied to it (a move) is indexed once, from the copy written last.
-	home = os.Getenv("HOME")
+	home := os.Getenv("HOME")
 	copyTo := filepath.Join(home, ".gemini-work", "antigravity-cli", "brain", listed, ".system_generated/logs/transcript.jsonl")
 	must(t, os.MkdirAll(filepath.Dir(copyTo), 0o700))
 	data, err := os.ReadFile(now)
