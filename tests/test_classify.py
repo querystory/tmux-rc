@@ -67,6 +67,7 @@ def test_a_handed_over_command_keeps_its_bash_prefix():
     screen = "● Run it yourself:\n\n  ! gh pr merge 7 --squash\n\n❯ "
     offered = classify_mod.screen_offers(["gh pr merge 7 --squash", "ship it"], screen)
     assert offered == ["! gh pr merge 7 --squash"]  # "ship it" is not on the screen
+    assert classify_mod.screen_offers(["no"], "● Should I publish it now?\n\n❯ ") == []
     # Only a whole handed-over row: not part of one, prose punctuation, or shell negation.
     for row, offer in (("! make deploy --dry-run", "make deploy"),
                        ("Shipped! make tea", "make tea"),
@@ -1986,22 +1987,13 @@ def test_a_handed_over_command_gets_no_reply_buttons(replies):
     assert "options" not in shell["question"] and not calls  # a shell reads its own input
 
 
-def test_an_offer_that_is_a_reply_buttons_opening_answer_is_dropped(replies):
+def test_generated_reply_buttons_clear_the_models_free_text(replies):
     make, _ = replies
-    ask = 'You said "No, not yet" before. Say "push" and I will. Should I publish it now?'
-    def read(offers, buttons=("Yes, publish it", "No, wait")):
-        model = {"question": {"prompt": "Should I publish it now?", "answer_style": "text",
-                              "free_text": 1}, "offers": offers}  # no field opens: dropped
-        return classify(_pane("claude"), _auto_screen(ask), _llm(model),
-                        replies_fn=make({"options": list(buttons)}))
-    out = read(["no", "push"])
-    assert out["offers"] == ["push"] and "free_text" not in out["question"]
-    assert "offers" not in read(["No"])
-    assert read(["No, not yet"])["offers"] == ["No, not yet"]  # says more than "No"
-    for buttons in (["Yes, publish it", "No thanks"], ["Yes\u2014publish it", "No\u2014wait"]):
-        classify_mod._replies.clear()  # buttons are cached per question
-        out = read(["no", "push"], buttons)
-        assert (out["question"]["options"], out["offers"]) == (buttons, ["push"])
+    ask, buttons = "Should I publish it now?", ["Yes, publish it", "No, wait"]
+    model = {"question": {"prompt": ask, "answer_style": "text", "free_text": 1}}
+    out = classify(_pane("claude"), _auto_screen(ask), _llm(model),
+                   replies_fn=make({"options": buttons}))
+    assert out["question"]["options"] == buttons and "free_text" not in out["question"]
 
 
 def test_only_an_accept_and_a_decline_are_usable(replies):
@@ -2234,10 +2226,11 @@ def test_an_offer_the_screen_cut_is_the_replys_whole_command():
     shown = _auto_screen("Run it:\n\n  ! terraform apply\n  /tmp/demo/p.tfplan\n\n  Then tell me.")
     reply = "Run it:\n\n```\n! terraform apply /tmp/demo/p.tfplan\n```\n\nThen tell me."
     for offer, sent in (("! terraform apply", "! terraform apply /tmp/demo/p.tfplan"),
-                        ("! terraform", "! terraform apply /tmp/demo/p.tfplan"),
-                        ("! terra", "! terra")):  # not a word boundary: kept as the model gave it
+                        ("! terraform", "! terraform apply /tmp/demo/p.tfplan")):
         assert classify(_pane("claude"), shown, _llm({"offers": [offer]}), reply=reply)[
             "offers"] == [sent]
+    # Part of a word is not on the screen.
+    assert "offers" not in classify(_pane("claude"), shown, _llm({"offers": ["! terra"]}))
 
 
 def test_copyables_the_model_marks_to_send_here_are_offers_in_its_order():
