@@ -266,6 +266,7 @@ actually hit:
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
 | `372_codex_auto_review_row_is_running` | synthetic: Codex's "Reviewing approval request (…)" row over the command its own reviewer weighs, no menu → running, no question |
 | `341_freehand_setup_picker` | synthetic: Freehand's setup cursor picker under its welcome banner, with a heading row above a two-sentence wrapped intro paragraph → `question.prompt` quotes the heading row so `question.picker` is grounded |
+| `348_freehand_wrapped_url_in_question` | synthetic: a narrow Freehand finished turn whose closing question has a PR URL hard-wrapped across Freehand's `│` border bar → `parse_ok: true`, text user-wait question preserved |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.
