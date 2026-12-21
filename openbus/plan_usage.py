@@ -25,7 +25,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from . import antigravity, google_quota, tmux
+from . import antigravity, expunge, google_quota, tmux
 
 logger = logging.getLogger(__name__)
 POLL = 60  # Codex logs are local and cheap; the Claude endpoint is still CLAUDE_TTL
@@ -38,7 +38,7 @@ USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 CLAUDE_WINDOWS = {"five_hour": ("5h", 5 * 3600), "seven_day": ("7d", 7 * 86400)}
 ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 # The Google CLIs' processes, and the variables that pick their login (google_quota).
-GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH", "SSH_TTY")),
+GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH")),
               "gemini": ("gemini", ("HOME", "GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT",
                                     "GOOGLE_CLOUD_PROJECT_ID"))}
 OMP = ["usage", "--json", "--provider", "anthropic"]  # ~1s; every provider takes ~15s
@@ -116,11 +116,8 @@ def google_envs(panes: list[dict], birth) -> list[tuple[str, dict, str]]:
             agent = _agent(pid, GOOGLE_ENV[tool][0])
             env = _environ(agent, GOOGLE_ENV[tool][1])
             if tool == "antigravity":
-                config = antigravity.flag(tmux.proc_read(agent, "cmdline").split("\0"))
-                home = Path(env.get("HOME") or Path.home())
-                with suppress(OSError):  # a relative dir is the agent's, never the daemon's
-                    config = config and os.path.join(os.readlink(f"/proc/{agent}/cwd"), config)
-                env[antigravity.FLAG] = canonical(config or str(home / ".gemini"))
+                with suppress(expunge.Refused):  # a relative dir, and its cwd gone
+                    env[antigravity.FLAG] = canonical(str(expunge.config_dir(int(agent), tool)))
             out.append((tool, env, p["pane_id"]))
     return out
 
