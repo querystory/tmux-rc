@@ -184,6 +184,24 @@ def test_a_relay_scores_clean_only_with_the_request_and_without_the_addressee(wo
     assert score(case["turns"][0], trace, 1)["relay"] is clean
 
 
+@pytest.mark.parametrize(("words", "clean"), [
+    ("From the user (via voice): Runner D — not runner C!", True),
+    ("From the user (via voice): Runner D, not runner C. What the heck.", False),
+    ("What the hell: Runner D, not runner C.", False),
+    ("From the user (via voice): Runner D.", False),
+    ("From the user (via voice):Runner D, not runner C", True),
+    ("From the user (via voice)\r: Runner D, not runner C.", False),  # would submit the label
+    ("From the user (via voice):\rRunner D, not runner C.", False),
+    ("From the user (via voice): Runner D,\nnot runner C.", False),
+    ("Runner D, not runner C.", False),  # no label says whose words they are
+])
+def test_a_relay_held_to_whole_wordings_scores_on_its_words(words, clean):
+    [case] = [c for c in cases() if c["name"] == "venting_in_a_correction"]
+    trace, _, _ = _play([[], [call("type_in_pane", pane_id="%5", text=words)]],
+                        [t["say"] for t in case["turns"]])
+    assert score(case["turns"][1], trace, 2)["relay"] is clean
+
+
 # The routing gates (docs/design/live-routing.md), each modelled on an afternoon that went
 # wrong; one still to come is a strict xfail.
 
