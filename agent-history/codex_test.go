@@ -104,7 +104,7 @@ func TestReadCodex(t *testing.T) {
 	// An unreadable name log is an error, not an untitled thread, and isn't cached.
 	if os.Getuid() != 0 {
 		names := filepath.Join(codexDir(), "session_index.jsonl")
-		nameLog.path = ""
+		delete(nameLogs, names)
 		must(t, os.Chmod(names, 0o000))
 		if _, err := ReadCodex(sessions[0]); err == nil {
 			t.Errorf("unreadable name log read as no names")
@@ -484,4 +484,53 @@ func TestIndexRefusesPathShapedIDs(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(Root(), "escape")); err == nil {
 		t.Error("an entry was written outside the index")
 	}
+}
+
+// codexDir is the one account a test sets with CODEX_HOME.
+func codexDir() string { return codexDirs()[0] }
+
+func codexSessionsDir() string { return filepath.Join(codexDir(), "sessions") }
+
+// Every Codex account in HOME is indexed, as tmux-rc lists them (~/.codex2 too), but not
+// an import's backup; a thread copied to two (Move) is indexed from the newer copy, by
+// reconcile and by `session <id>` alike.
+func TestCodexSessionsListEveryAccountAndKeepTheNewerCopy(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	moved, only := "0000aaaa-0000-7000-8000-000000000001", "0000bbbb-0000-7000-8000-000000000002"
+	write := func(account, id string, age time.Duration) string {
+		path := filepath.Join(home, account, "sessions/2026/09/01/rollout-2026-09-01T10-00-00-"+id+".jsonl")
+		must(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must(t, os.WriteFile(path, []byte(`{"timestamp":"2026-09-01T10:00:00Z","type":"session_meta","payload":{"id":"`+id+`","cwd":"/r","source":"cli"}}`+"\n"), 0o600))
+		at := time.Now().Add(-age)
+		must(t, os.Chtimes(path, at, at))
+		return path
+	}
+	write(".codex", moved, 2*time.Hour)
+	newer, alone := write(".codex2", moved, time.Hour), write(".codex2", only, time.Hour)
+	write(".codex-work.pre-import-1", moved, 0)
+	sessions, err := codexSessions()
+	must(t, err)
+	copies, err := latestCopies(codex, sessions)
+	must(t, err)
+	var got []string
+	for _, files := range copies {
+		got = append(got, files[0])
+	}
+	slices.Sort(got)
+	check(t, "indexed", strings.Join(got, ","), newer+","+alone)
+
+	newest := write(".codex", moved, 0) // listed first now, and newer
+	must(t, IndexCodex(moved))
+	entries, err := indexEntries()
+	must(t, err)
+	var source string
+	for _, path := range entries {
+		if e, err := ReadEntry(path); err == nil && e.ID == moved {
+			source = e.Source
+		}
+	}
+	check(t, "session <id> source", source, newest)
 }

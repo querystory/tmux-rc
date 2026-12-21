@@ -52,8 +52,9 @@ def _run(*args: str, env: dict | None = None) -> dict | None:
     if not exe:
         return None
     try:
-        out = subprocess.run(
-            [exe, *args], capture_output=True, text=True, timeout=_TIMEOUT, check=True, env=env
+        out = subprocess.run(  # every Codex account unless told: get's `running` too
+            [exe, *args], capture_output=True, text=True, timeout=_TIMEOUT, check=True,
+            env=_every_codex(os.environ) if env is None else env
         )
         return json.loads(out.stdout)
     except (subprocess.SubprocessError, OSError, ValueError):
@@ -71,8 +72,11 @@ def get(session_id: str, account: str | None = None) -> dict | None:
     """One session by id, with `running` when a process has it open; None if unknown. Only
     the threads of one CODEX_HOME are seen open, and of Claude's those of the dirs `scans`
     says, so one elsewhere is asked after in its own, and is `running_unknown` when that
-    fails. With `account`, the copy there is meant: one open in another account is not it."""
+    fails. With `account`, the copy there is meant: one open in another account is not it.
+    Without, one already seen open (on any Codex account) needs no second look."""
     found = _run("get", session_id) or {}
+    if found.get("running") and not account:
+        return found
     home = (account or account_of(found)) if found else None
     var = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}.get(found.get("harness"))
     if not (home and var) or (
@@ -174,7 +178,8 @@ def reconcile(codex_home: str | None = None, claude_home: str | None = None) -> 
         try:  # a stale index judges worse, but must not fail the offer
             # Every harness: named, it would wait for another's, where this skips its turn.
             subprocess.run([exe, "reconcile"], capture_output=True, timeout=60, check=False,
-                           env={**os.environ, **({"CODEX_HOME": codex_home} if codex_home else {}),
+                           env={**_every_codex(os.environ),
+                                **({"CODEX_HOME": codex_home} if codex_home else {}),
                                 **({"CLAUDE_CONFIG_DIR": claude_home} if claude_home else {})})
         except (subprocess.SubprocessError, OSError):
             pass
@@ -182,8 +187,9 @@ def reconcile(codex_home: str | None = None, claude_home: str | None = None) -> 
 
 def _every_account() -> dict[str, str]:
     """The daemon's env minus an inherited CLAUDE_CONFIG_DIR, which would narrow the
-    binary's liveness scan to that one account: a writer under another looks exited."""
-    return {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+    binary's liveness scan to that one account: a writer under another looks exited.
+    A covered CODEX_HOME goes too, for the same reason (see _every_codex)."""
+    return {k: v for k, v in _every_codex(os.environ).items() if k != "CLAUDE_CONFIG_DIR"}
 
 
 def refresh(harness: str, session_id: str, transcript: Path, home: Path, root: Path) -> None:
@@ -195,6 +201,16 @@ def refresh(harness: str, session_id: str, transcript: Path, home: Path, root: P
             subprocess.run([exe, "session", which], capture_output=True, timeout=60, check=False,
                            env={**os.environ, "AGENT_HISTORY_DIR": str(root),
                                 **({"CODEX_HOME": str(home)} if harness == "codex" else {})})
+
+
+def _every_codex(env) -> dict[str, str]:
+    """`env` without a CODEX_HOME the binary's own scan covers (~/.codex and each
+    ~/.codex<name>), which would narrow its index and liveness to that one account; one
+    elsewhere is kept, as no scan would see it."""
+    home = Path(env.get("CODEX_HOME") or "/").expanduser()
+    covered = home.parent == Path.home() and home.name.startswith(".codex") \
+        and ".pre-import-" not in home.name
+    return {k: v for k, v in env.items() if not (covered and k == "CODEX_HOME")}
 
 
 @functools.cache  # once per path, not every snapshot: the fix is a rebuild, not a retry
@@ -308,8 +324,9 @@ def recent_dirs(limit: int = 30) -> list[str]:
 def _transcripts(e: dict) -> list[str]:
     """Every file of an entry's conversation. A resumed Codex thread continues in a new
     rollout under the same ID, sessions/<y>/<m>/<d>/rollout-<time>-<id>[_<n>].jsonl, and its
-    entry's source is only the latest one (agent-history/codex.go). A Freehand source is
-    the session's metadata; its conversation is the transcript.json beside it.
+    entry's source is only the latest one (agent-history/codex.go), in one account. A
+    Freehand source is the session's metadata; its conversation is the transcript.json
+    beside it.
     An opencode source is one database shared by every session, which can't say whose a
     match is, so it has none."""
     source, sid = Path(e["source"]), glob.escape(str(e.get("session_id")))
@@ -317,9 +334,13 @@ def _transcripts(e: dict) -> list[str]:
         return []
     if e.get("harness") == "freehand":
         return [str(source.parent / "transcript.json")]
-    if e.get("harness") != "codex" or len(source.parents) < 4:
+    if e.get("harness") != "codex" or len(source.parents) < 6 \
+            or source.parents[3].name != "sessions":  # not in a sessions tree: no copies
         return [e["source"]]
-    return sorted({e["source"], *map(str, source.parents[3].glob(f"*/*/*/*-{sid}*.jsonl"))})
+    # Every account's copy (Move leaves one in each): the page may be in the older's. Not
+    # an import's backup of an account (accounts.in_home leaves those out too).
+    return sorted({e["source"], *(str(p) for p in source.parents[4].parent.glob(
+        f"*/sessions/*/*/*/rollout-*-{sid}*.jsonl") if ".pre-import-" not in p.parts[-6])})
 
 
 def _root(e: dict, by_id: dict) -> dict:

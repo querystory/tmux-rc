@@ -177,42 +177,52 @@ type codexName struct {
 }
 
 // nameLog caches Codex's thread-name log, parsed once per version of the file.
-var nameLog struct {
-	path  string
+type nameLog struct {
 	mtime time.Time
 	names map[string]codexName
 }
 
+var nameLogs = map[string]nameLog{} // by path: each account keeps its own
+
 // codexThreadName is the thread's name and when it was last set. Codex keeps names
 // outside the rollout, in an append-only log where the last entry for an ID wins, so
-// the rename time also dates the entry: renaming an idle thread rebuilds only it.
+// the rename time also dates the entry: renaming an idle thread rebuilds only it. Each
+// account has its own log; a thread copied to another (Move) takes its latest name.
 func codexThreadName(id string) (codexName, error) {
-	path := filepath.Join(codexDir(), "session_index.jsonl")
-	info, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return codexName{}, nil // no thread has been named yet
-	}
-	if err != nil {
-		return codexName{}, err
-	}
-	if path != nameLog.path || !info.ModTime().Equal(nameLog.mtime) {
-		names := map[string]codexName{}
-		err := scanLines(path, func(line []byte) error {
-			var e struct {
-				ID string `json:"id"`
-				codexName
-			}
-			if json.Unmarshal(line, &e) == nil {
-				names[e.ID] = e.codexName
-			}
-			return nil
-		})
-		if err != nil {
-			return codexName{}, err // cache only a complete read
+	var latest codexName
+	for _, dir := range codexDirs() {
+		path := filepath.Join(dir, "session_index.jsonl")
+		info, err := os.Stat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // no thread has been named yet
 		}
-		nameLog.path, nameLog.mtime, nameLog.names = path, info.ModTime(), names
+		if err != nil {
+			return codexName{}, err
+		}
+		cached, ok := nameLogs[path]
+		if !ok || !info.ModTime().Equal(cached.mtime) {
+			names := map[string]codexName{}
+			err := scanLines(path, func(line []byte) error {
+				var e struct {
+					ID string `json:"id"`
+					codexName
+				}
+				if json.Unmarshal(line, &e) == nil {
+					names[e.ID] = e.codexName
+				}
+				return nil
+			})
+			if err != nil {
+				return codexName{}, err // cache only a complete read
+			}
+			cached = nameLog{info.ModTime(), names}
+			nameLogs[path] = cached
+		}
+		if n, ok := cached.names[id]; ok && !n.Renamed.Before(latest.Renamed) {
+			latest = n
+		}
 	}
-	return nameLog.names[id], nil
+	return latest, nil
 }
 
 func codexRenamed(id string) (time.Time, error) {
@@ -226,18 +236,24 @@ func codexRenamed(id string) (time.Time, error) {
 // tmux-rc's Expunge removes the thread and every entry under it, but not its subagents'
 // rollouts, and indexing those again would undo it. Codex's own retention keeps the
 // thread's entry, so its subagents stay.
+// Every account is listed, a thread copied to two (Move) once in each: latestCopies
+// indexes the newer.
 func codexSessions() ([][]string, error) {
-	files, err := find(codexSessionsDir(), ".jsonl", 4)
 	var out [][]string
+	var errs []error
 	at := map[string]int{}
-	for _, f := range files {
-		id := codexThreadID(f)
-		if i, ok := at[id]; ok {
-			out[i] = append(out[i], f)
-			continue
+	for _, dir := range codexDirs() {
+		files, err := find(filepath.Join(dir, "sessions"), ".jsonl", 4)
+		errs = append(errs, err)
+		for _, f := range files {
+			id := filepath.Join(dir, codexThreadID(f))
+			if i, ok := at[id]; ok {
+				out[i] = append(out[i], f)
+				continue
+			}
+			at[id] = len(out)
+			out = append(out, []string{f})
 		}
-		at[id] = len(out)
-		out = append(out, []string{f})
 	}
 	parents := make(map[string]string, len(out))
 	for _, files := range out {
@@ -257,7 +273,7 @@ func codexSessions() ([][]string, error) {
 		}
 		entry, _ := find(filepath.Join(Root(), "index", "codex"), id+".md", 1, 2)
 		return len(entry) == 0
-	}), err
+	}), errors.Join(errs...)
 }
 
 // IndexCodex indexes one thread under CODEX_HOME now, and the work it delegated.
@@ -273,10 +289,11 @@ func IndexCodex(id string) error {
 			}
 		}
 	}
-	for _, files := range sessions {
-		if family[codexThreadID(files[0])] {
-			errs = append(errs, indexFile(codex, files, recordedFormat() != Format))
-		}
+	mine := slices.DeleteFunc(sessions, func(files []string) bool { return !family[codexThreadID(files[0])] })
+	copies, err := latestCopies(codex, mine) // a thread in two accounts: the newer copy
+	errs = append(errs, err)
+	for _, files := range copies {
+		errs = append(errs, indexFile(codex, files, recordedFormat() != Format))
 	}
 	return errors.Join(errs...)
 }
@@ -289,7 +306,19 @@ func IndexCodex(id string) error {
 // names its pane when it can (codexProcess). A fresh thread (`codex` with no ID) stays
 // live with no process until the daemon exits.
 func RunningCodex() (map[string]Running, error) {
-	return openTranscripts("codex", ".jsonl", codexProcess, codexThreadID, codexSessionsDir())
+	out := map[string]Running{}
+	for _, dir := range codexDirs() {
+		found, err := openTranscripts("codex", ".jsonl", codexProcess, codexThreadID, filepath.Join(dir, "sessions"))
+		if err != nil {
+			return nil, err
+		}
+		for id, r := range found { // a thread in two accounts (Move): the copy in a pane
+			if had, ok := out[id]; !ok || had.TmuxPane == "" {
+				out[id] = r
+			}
+		}
+	}
+	return out, nil
 }
 
 // codexProcess reads a codex command line: the app-server daemon holds every client's
@@ -329,13 +358,3 @@ func pane(pid int) string {
 	}
 	return ""
 }
-
-func codexDir() string {
-	if dir := os.Getenv("CODEX_HOME"); dir != "" {
-		return dir
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".codex")
-}
-
-func codexSessionsDir() string { return filepath.Join(codexDir(), "sessions") }

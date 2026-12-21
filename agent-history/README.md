@@ -5,9 +5,11 @@ Live Mode can find past work across projects and resume it. It is independent of
 tmux-rc daemon: it indexes sessions that never ran in a pane (subagents, IDE sessions,
 headless runs), and runs whether or not the daemon is up.
 
-Status: Claude Code, Codex, omp, opencode, Freehand and Antigravity CLI. Summaries follow. Claude
-sessions are read from every account in HOME (`~/.claude` and each `~/.claude-<name>`),
-or from `CLAUDE_CONFIG_DIR` alone when it is set; Codex reads `CODEX_HOME` only.
+Status: Claude Code, Codex, omp, opencode, Freehand and Antigravity CLI. Summaries follow.
+Claude and Codex sessions are read from every account in HOME (`~/.claude` and each
+`~/.claude-<name>`, `~/.codex` and each `~/.codex-<name>`), or from `CLAUDE_CONFIG_DIR`
+or `CODEX_HOME` alone when it is set: a thread on a second Codex account is found and
+resumed like one on the first.
 
 ## Why an index and not a copy
 
@@ -55,8 +57,7 @@ detached child and returns in milliseconds. `agent-history reconcile` repairs wh
 hooks missed (hard reboot, killed session, hooks not yet installed); hooks run one
 themselves when the last is more than six hours old, so no timer is needed.
 
-Codex, omp and Antigravity have no such hook here, so their sessions (`~/.codex/sessions` or
-`$CODEX_HOME`; `~/.omp/agent/sessions` or `$PI_CODING_AGENT_DIR/sessions`; `~/.gemini/antigravity-cli` and each `~/.gemini-*/antigravity-cli`) arrive with reconcile, which `resolve` also starts in the background when one is due.
+Codex, omp and Antigravity have no such hook here, so their sessions (each Codex account's `sessions/`; `~/.omp/agent/sessions` or `$PI_CODING_AGENT_DIR/sessions`; `~/.gemini/antigravity-cli` and each `~/.gemini-*/antigravity-cli`) arrive with reconcile, which `resolve` also starts in the background when one is due.
 `agent-history session <transcript|codex-thread-id>` indexes one session and its subagents now
 (a Codex thread from `$CODEX_HOME`) and nothing else, for tmux-rc's session report. No search waits for a reconcile, so a search after a long idle period answers from the index as
 it was and starts the refresh; a later search sees the result.
