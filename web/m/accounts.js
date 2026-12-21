@@ -111,13 +111,13 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
 
   // Only the newest answer counts: an older one landing late would undo a change. A caller
   // whose request was overtaken gets the newer one's outcome: true once the data is fresh.
-  let asked = 0, newest;
+  let asked = 0, newest, known = false; // known: they have loaded once
   const refresh = () => newest = load(++asked);
   async function load(mine) {
     const data = await request("/api/accounts").catch(() => null);
     if (mine !== asked) return newest; // whether this one failed or not
     if (!data) return false;
-    ({ profiles, sessions: defaults, shared } = data);
+    ({ profiles, sessions: defaults, shared } = data); known = true;
     paintFilter(); repaint();
     if (dlg.open && F.step === "list" && !F.renaming) render();
     return true;
@@ -482,7 +482,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // An omp pane can be on several (plan_usage.py): it matches any of them.
   function matches(pane) { const on = active(); return !on.length || on.some((p) => p.panes.includes(pane.pane_id)); }
   return {
-    refresh, usage, strip, groups, picker, pill, paintFilter, any, filter: filterGroup, on: () => active().map((p) => p.name), // the accounts filtered on, by name
+    refresh, known: () => known, ready: async () => await newest || refresh(), // ready: what the last request says, or a new one if it failed
+    usage, strip, groups, picker, pill, paintFilter, any, filter: filterGroup, on: () => active().map((p) => p.name), // the accounts filtered on, by name
     // Settings' list: each account, who it is and where, its sheet a click away.
     rows: () => profiles.map((p) => `<div class="set-row">${p.signed_in ? dot(p) : '<i class="acct-dot none"></i>'}<span><b>${esc(p.name)}</b><small>${who(p)}</small></span></div>`).join(""),
     // The URL's accounts in, and out for the next URL; follow says whether they changed.
