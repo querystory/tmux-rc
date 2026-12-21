@@ -119,6 +119,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // --- Compare these: one box under the results. ---
   const everyone = (run) => [...run.entries, ...(run.review ? [run.review] : [])]; // as the daemon's: the reviewer last
   const ready = (e) => e.pages?.some((x) => !x.pending) || e.reply;
+  const promptNamed = (run) => !run.entries.some((e) => e.name || e.pages?.some((x) => !x.pending && x.title)); // named by its prompt, as _name() falls back to
   // The shortest name that tells the entries apart: the agent, else its model, else both.
   function shortNames(run) {
     const all = [(e) => e.label, (e) => modelOf(run, e) || e.label, (e) => named(run, e)].map((f) => run.entries.map(f));
@@ -215,7 +216,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     // A repaint keeps the keyboard's place, or the heading when its control is gone.
     const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
     const prompt = `${run.id}/prompt`;
-    card.innerHTML = `<div class="landing-head">${runs.length > 1 ? `<button type="button" class="icon-button" data-act="runs" aria-label="All comparisons">${licon("back", 18)}</button>` : ""}<h2 tabindex="-1"${run.name === run.prompt.split("\n")[0] ? ' class="sbs-asked"' : ""}>${esc(run.name)}</h2></div>
+    card.innerHTML = `<div class="landing-head">${runs.length > 1 ? `<button type="button" class="icon-button" data-act="runs" aria-label="All comparisons">${licon("back", 18)}</button>` : ""}<h2 tabindex="-1"${promptNamed(run) ? ' class="sbs-asked"' : ""}>${esc(run.name)}</h2></div>
       <details class="sbs-prompt" data-file="${esc(prompt)}"${opened.has(prompt) ? " open" : ""}><summary>Prompt</summary><p>${esc(run.prompt)}</p></details>
       <p class="muted" title="${esc(run.repo)}">${esc(repoOf(run))} · ${esc(run.from)} <code>${esc(run.base.slice(0, 7))}</code> · ${esc(since({ state_since: run.created }))} ago</p>
       <div class="sbs-grid">${run.entries.map((e, n) => [n !== run.pick, entry(run, e, n)]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).join("")}</div>${comparison(run)}

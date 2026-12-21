@@ -152,10 +152,12 @@ test("a run named by its long prompt keeps its title to two lines", { skip }, as
   const api = await demo.startDemo();
   try {
     const long = "Sort the rows of the table by date, newest first, and keep ties in their order. ".repeat(8);
-    // a session's own title shows whole, even one the prompt starts with
-    for (const [name, prompt, clamped] of [[long, long, true], [long, `${long} Then sum each column.`, false]]) {
+    // a session's own title shows whole, even one the same as the prompt's line
+    for (const [session, clamped] of [[null, true], [long, false]]) {
       const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, (page) => page.route("**/api/side-by-side", async (r) => {
-        const d = await (await r.fetch()).json(); Object.assign(d.runs.find((x) => x.pick == null), { name, prompt }); await r.fulfill({ json: d }); }));
+        const d = await (await r.fetch()).json(), run = d.runs.find((x) => x.pick == null);
+        Object.assign(run, { name: long, prompt: long, entries: run.entries.map((e, n) => ({ ...e, name: n ? null : session, pages: (e.pages || []).map((x) => ({ ...x, pending: true })) })) });
+        await r.fulfill({ json: d }); }));
       // measured in one go on the heading shown, as a repaint can replace it meanwhile
       const [height, line] = await (await page.waitForFunction(() => { const h = [...document.querySelectorAll(".sbs-card .landing-head h2")].find((x) => x.textContent.startsWith("Sort the rows") && x.clientHeight > 0);
         return h && [h.clientHeight, parseFloat(getComputedStyle(h).lineHeight)]; })).jsonValue();
