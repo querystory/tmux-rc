@@ -357,11 +357,10 @@ def build_preview(source: Source) -> dict:
     except ValueError as e:
         raise RuntimeError(f"the model failed: {e}") from e
     # What JSON allows but no command line takes: a lone surrogate becomes "?", a NUL goes.
-    out = json.loads(json.dumps(out, ensure_ascii=False).replace("\\u0000", "")
-                     .encode("utf-8", "replace"))
+    out = json.loads(json.dumps(out, ensure_ascii=False).encode("utf-8", "replace"))
     if not any(out.get(k) for k in ("goal", "state", "next_step")):
         raise RuntimeError("the model did not return a handoff brief")
-    return {"brief": render_brief(source, git_context(source.cwd), out),
+    return {"brief": render_brief(source, git_context(source.cwd), out).replace("\x00", ""),
             "source_turns": len(source.turns), "used_screen": not source.turns}
 
 

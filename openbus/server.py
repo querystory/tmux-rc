@@ -2669,7 +2669,8 @@ def _handoff_started(pane_id: str, to: str) -> str:
 def _handoff_source(pane_id: str, birth: str, expected: HandoffBody | None = None):
     """The pane (at its agent's own cwd), its live agent, the Claude or Codex session it is
     running (None: read the screen) and that session's account, resolved through any link;
-    refused if they are not the ones `expected` names."""
+    refused if they are not the ones `expected` names, or in single-pane mode."""
+    _single_pane(partial(_require, None), "a handoff's new window")
     pane = tmux.find_pane(pane_id)
     if pane is None:
         raise HTTPException(404, "pane not found")
@@ -2731,7 +2732,6 @@ def _on_path(agent: str, path: str | None) -> bool:
 @app.get("/api/panes/{pane_id}/handoff/options")
 def handoff_options(pane_id: str, birth: str):
     """The agents this pane's work can move to, and what would be read from it."""
-    _single_pane(partial(_require, None), "a handoff's new window")
     pane, live, session, account = _handoff_source(pane_id, birth)
     try:  # its type only: it may hold a path
         size = sum(p.stat().st_size for p in handoff.transcript_paths(session))
