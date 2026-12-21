@@ -271,6 +271,10 @@ def test_a_moved_session_opens_on_the_note(tmp_path, monkeypatch, to):
                           "-c", str(cwd), "sleep 60"], check=True, capture_output=True,
                          text=True).stdout.split()
     s = expunge.Session(frm, sid, root, tmp_path, int(old[1]), "")
+    for _ in range(100):  # the forked pane enters its folder a moment after tmux returns
+        if os.readlink(f"/proc/{s.pid}/cwd") == str(cwd):
+            break
+        time.sleep(0.05)
     pane, new = T.Pane("work", "0", "w", "0", old[0], "sleep", "t"), None
     monkeypatch.setattr(S, "_pane_session", lambda *_: (pane, s, None))
     monkeypatch.setattr(T, "pane_pid", PANE_PID)
