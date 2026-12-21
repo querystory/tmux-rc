@@ -642,7 +642,7 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   const byPane = el('button', 'atlas-reset-zoom atlas-by-pane', 'By pane ›');
   byPane.dataset.key = 'details:Activity';
   pulse.onclick = event => {
-    if (!root._compact) return void (event.target.closest('select, input, canvas, button:not(.atlas-by-pane)') || openPage('panes'));
+    if (!root._compact) return void (event.target.closest('select, input, .fleet-chart, button:not(.atlas-by-pane)') || openPage('panes'));
     const box = byPane.getBoundingClientRect(), hit = event && event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
     if (hit) return openPage('panes');
     compact(false);
