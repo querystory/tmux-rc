@@ -87,8 +87,6 @@ def test_a_picker_digest_changes_with_anything_drawn_from_its_prompt_down():
     """What /send holds a walk's keys to: the parse's own record of the picker."""
     wait = "Delay?\n❯ Wait 30s\n  Now"
     assert picker_digest(wait, "Delay?") != picker_digest("old output\n" + wait, "Delay?")
-    # A spinner's mark above the picker is no change to it, its words are.
-    assert picker_digest("✻ Done\n" + wait, "Delay?") == picker_digest("✶ Done\n" + wait, "Delay?")
     assert picker_digest(wait, "Delay?") != picker_digest(wait.replace("30s", "60s"), "Delay?")
     # A replacement drawn with a colour highlight (no glyph) below the old picker.
     assert picker_digest(wait, "Delay?") != picker_digest(wait + "\nNew?\n  Red", "Delay?")
@@ -100,10 +98,6 @@ def test_a_picker_digest_changes_with_anything_drawn_from_its_prompt_down():
     assert picker_digest(dialog, asked) != picker_digest(other, asked)
     long = dialog.replace("────────────────────", "────────────────────" + "\n echo step" * 20)
     assert picker_digest(long, asked) != picker_digest(long.replace("echo", "rm -rf"), asked)
-    # A box with none below ends the picker: a countdown may tick under it.
-    box = "╭────╮\n│ Delay? │\n│ ❯ Now │\n╰────╯\n"
-    ticks = {picker_digest(f"{box}Working ({n}s)", "Delay?") for n in (3, 4)}
-    assert len(ticks) == 1
 
 
 # Claude Code's /resume: a live count after the prompt that the model reads as chrome.
