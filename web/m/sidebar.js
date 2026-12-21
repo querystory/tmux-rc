@@ -217,7 +217,7 @@ export function setupSidebar(ctx) {
     const form = node.querySelector("form");
     // Pasted images are object URLs: release them with the draft, as pruneDrafts does.
     const done = (id) => { drafts.get(id)?.files.forEach((_, chip) => URL.revokeObjectURL(chip.src)); drafts.delete(id); if (replyTo === id) replyTo = null; repaint(); };
-    form.querySelector("[type=button]").onclick = () => done(node._p.pane_id);
+    form.querySelector("[type=button]").onclick = () => { ctx.notice(); done(node._p.pane_id); }; // the draft, and any offer to send it anyway
     enterSubmits(form, (target) => !!draft()?.editor.contains(target));
     form.onsubmit = async (event) => {
       event.preventDefault();

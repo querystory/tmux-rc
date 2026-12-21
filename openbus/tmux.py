@@ -28,6 +28,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import cached_property
 
+from .agents import PROCESS_TOOLS
+
 logger = logging.getLogger(__name__)
 
 _HOST = socket.gethostname()
@@ -248,14 +250,7 @@ _GENERIC_NAMES = {
     # agents self-names into a wall of "claude" / "codex" rows that identify nothing.
     # Someone who genuinely wants a window called "claude" is better served by the
     # qualified fallback than by three rows sharing one heading.
-    "claude",
-    "codex",
-    "gemini",
-    "agy",
-    "antigravity",
-    "opencode",
-    "omp",
-    "freehand",
+    *PROCESS_TOOLS,
     "aider",
 }
 
@@ -607,14 +602,17 @@ def new_window(session: str, name: str, command: str | list[str], cwd: str | Non
     ).strip()
 
 
+def respawn(pane_id: str, command: str | list[str], cwd: str, pid: str) -> bool:
+    """Restart the pane on `command` in `cwd`, killing what runs in it (-k): the same pane,
+    so its place and card stay. Only while `pid` still owns it, checked and restarted in one
+    command as kill_window does, so a second tap cannot kill the restarted agent. False when
+    it declined."""
+    restart = shlex.join(["respawn-pane", "-k", "-c", cwd, "-t", pane_id, "--",
+                          *([command] if isinstance(command, str) else command)])
+    guard = f"#{{==:#{{pane_pid}},{int(pid)}}}"
+    return "kept" not in _run(["if-shell", "-F", "-t", pane_id, guard, restart,
+                               "display-message -p kept"])
 
-def respawn(pane: str, pid: str, command: list[str], cwd: str) -> None:
-    """Replace the process in `pane` with `command` in `cwd`, keeping the pane, its id and its
-    options, so a link to it still opens it. Only while `pid` still runs there: tmux reuses
-    %N, and this must never end someone else's process."""
-    if pane_pid(pane) != pid:
-        raise PaneChangedError(f"{pane} no longer runs {pid}")
-    _run(["respawn-pane", "-k", "-t", pane, "-c", cwd, "--", *_argv(command)])
 
 # What a tmux server this daemon STARTS may inherit. The server's environment becomes every
 # future shell's, and the daemon's is not a user's: `uv run` puts the daemon's virtualenv
@@ -1259,6 +1257,11 @@ INTERPRETERS = ("bun", "node")  # an agent installed through npm or bun runs as 
 def is_interpreter(cmd: str) -> bool:
     """Whether `cmd` is a runtime (bun, node, python/python3/python3.x) that may host an agent."""
     return cmd in INTERPRETERS or cmd == "python" or cmd.startswith("python3")
+
+
+def executable(pid: int | str) -> str:
+    """The name a process runs under, as tmux's pane_current_command gives the foreground's."""
+    return os.path.basename(proc_read(pid, "cmdline").partition("\0")[0])
 
 
 def program(pid: int | str) -> str:

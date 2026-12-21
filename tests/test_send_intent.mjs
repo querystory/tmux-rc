@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sendIntent, snoozeIntent, movedOn, pageMoved } from "../web/m/pane-model.js";
 
-const panes = [{ pane_id: "%1", tool: "claude" }, { pane_id: "%2", tool: null }, { pane_id: "%3", tool: "codex" }];
+const panes = [{ pane_id: "%1", tool: "claude" }, { pane_id: "%2", tool: null }, { pane_id: "%3", tool: "codex" },
+  { pane_id: "%4", tool: "constructor" }, { pane_id: "%5", tool: ["claude"] }];
 const ask = (text, pane = "%1", intent = "send") => sendIntent({ intent, pane, text }, panes);
 
 test("a line to an agent pane is asked, trimmed", () => {
@@ -13,6 +14,8 @@ test("a line to an agent pane is asked, trimmed", () => {
 
 test("anything else is dropped", () => {
   assert.equal(ask("merge #12", "%2"), null); // a plain shell would run it
+  assert.equal(ask("merge #12", "%4"), null); // every object's word, no agent's name
+  assert.equal(ask("merge #12", "%5"), null); // not a name at all
   assert.equal(ask("merge #12", "%9"), null); // not in the feed
   assert.equal(ask("merge #12", "%1", "keys"), null);
   for (const bad of ["merge\n#12", "rm -rf /\r", "\u001b[2J", "ok‮", "a\u0000", "é".repeat(501), "  ", 12, null, undefined])
