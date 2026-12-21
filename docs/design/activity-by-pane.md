@@ -13,8 +13,8 @@ press play, drag the slider or tap across the rows, and each row's dot and a lin
 counts show the moment under it. A tap on a stretch reads it ("session · tool · title,
 Running 11:50–12:45").
 
-It opens from the Activity card, by its **By pane ›** link or a tap on the card outside its
-controls and chart, as Running by hour opens from its card. The idea came from Agensh's
+It opens from the Activity card, by its **By pane ›** link or, once the card is open, a tap on it
+outside its controls and chart (folded to the bottom strip, a tap elsewhere unfolds it), as Running by hour opens from its card. The idea came from Agensh's
 "agent activity field".
 
 ## Decisions

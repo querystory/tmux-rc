@@ -18,7 +18,7 @@ const within = (spans, s) => spans.find(([a, b]) => a <= s && s < b); // spans i
 let data = null, at = 0, asked = 0, loading = false, busy = false, cursor = -1, inspected = null; // inspected: the stretch a tip reads
 
 export function renderPanesView(root, live, { request, icon, logos, back, scope, changed }) {
-  if (data && data.since !== midnight()) { data = null; at = 0; cursor = -1; } // a new day
+  if (data && data.since !== midnight()) { data = null; at = 0; cursor = -1; busy = false; inspected = null; } // a new day ends yesterday's
   if (!root.querySelector('.af-field')) busy = false; // a fresh visit: no drag or playback outlives its view
   if (!loading && !busy && !document.hidden && (Date.now() - at > MIN || asked !== midnight())) {
     loading = true; at = Date.now(); asked = midnight();
@@ -33,6 +33,9 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   const d = data; // this view's day: a later fetch or midnight reaches its handlers only by a rebuild
   // Drawn and read to the second; the slider and playback step by the minute, read at its middle.
   const E = Math.max(1, (d.now - d.since) / 1000), N = Math.ceil(E / 60), sample = k => Math.min(k * 60 + 30, E - 0.5);
+  // A stretch of seconds draws W wide, a pixel or two on a phone, so it shows and takes a tap:
+  // a tap on it reads it (hit), as the last drawn of those under the pointer is the one seen.
+  const W = E / 200, hit = (r, s) => r.runs.findLast(([a, b]) => a <= s && s < a + Math.max(b - a, W));
   const time = (s, second) => clock(d.since + s * 1000, second);
   const all = d.panes.filter(p => (!scope.tools?.length || scope.tools.includes(p.tool)) && (!scope.session || p.session === scope.session)).map(p => ({
     ...p, busy: p.runs.reduce((t, [a, b, s]) => t + (s === IDLE ? 0 : b - a), 0),
@@ -59,8 +62,7 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
     label.title = r.title ? r.name : `${r.name} · ended ${time(r.end)}`;
     if (logo) label.append(Object.assign(el('img'), { src: logo, alt: '' }));
     label.append(el('b', logo ? 'af-tool' : '', r.tool), r.title ? el('span', '', r.title) : el('i', '', `ended ${time(r.end)}`), r.dot = el('span', 'af-dot'));
-    // At least a pixel or two wide, so a stretch of seconds still shows (and takes a tap) on a phone.
-    for (const [a, b, s] of r.runs) r.bar.append(svg('rect', { x: a, y: 0, width: Math.max(b - a, E / 400), height: 1, fill: `var(--chart-s${s})` }));
+    for (const [a, b, s] of r.runs) r.bar.append(svg('rect', { x: a, y: 0, width: Math.max(b - a, W), height: 1, fill: `var(--chart-s${s})` }));
     r.bar.dataset.row = i;
     field.append(label, r.bar);
   });
@@ -95,7 +97,7 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   const settle = () => { if (busy && !timer && !held && !sliding) { busy = false; changed(); } };
   const stop = () => { clearInterval(timer); timer = null; play.innerHTML = icon('play', 16); play.ariaLabel = 'Play the day'; settle(); };
   const second = e => { const box = held.bar.getBoundingClientRect(); return Math.max(0, Math.min(E - 0.5, (e.clientX - box.left) / box.width * E)); };
-  const point = e => { const s = second(e); set(s); read(held, s); inspected = [held.uid, held.session, held.tool, s]; };
+  const point = e => { const run = hit(held, second(e)), s = run ? Math.min(Math.max(second(e), run[0]), run[1] - 0.5) : second(e); set(s); read(held, s); inspected = [held.uid, held.session, held.tool, s]; };
   const unread = () => { tip.hidden = true; inspected = null; };
   range.oninput = () => { stop(); unread(); set(sample(+range.value)); };
   range.onpointerdown = () => { sliding = busy = true; };
