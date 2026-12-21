@@ -60,6 +60,8 @@ def vertex(monkeypatch):
     fake = Vertex()
     monkeypatch.delenv("TMUXRC_PROMPT_CACHE", raising=False)  # on by default
     monkeypatch.setattr(llm, "_client", lambda: fake)
+    monkeypatch.setattr(llm, "_MODEL", "gemini-3.1-flash-lite")  # whatever the shell names
+    monkeypatch.setattr(llm, "_CACHE_PER_M_H", 1.0)
     monkeypatch.setattr(llm, "_caches", {})
     llm._backoff.update(delay=0.0, until=0.0, armed=0.0, reason="")
     yield fake
@@ -127,10 +129,10 @@ def test_what_the_cache_bills_goes_on_the_ledger(vertex, monkeypatch):
                      if d["kind"] == "prompt-cache"]
     # Made: 1000 tokens written at the input rate, and an hour of storage.
     assert made == ("prompt-cache", 1000, 1000, pytest.approx(
-        1000 * (llm._IN_PER_M + float(llm._CACHE_PER_M_H)) / 1e6, rel=0.01))
+        1000 * (llm._IN_PER_M + llm._CACHE_PER_M_H) / 1e6, rel=0.01))
     # Renewed half an hour before expiry: half an hour more storage, nothing written.
     assert renewed == ("prompt-cache", 0, 1000, pytest.approx(
-        1000 * float(llm._CACHE_PER_M_H) / 2 / 1e6, rel=0.01))
+        1000 * llm._CACHE_PER_M_H / 2 / 1e6, rel=0.01))
 
 
 def test_a_failed_create_is_not_retried_on_every_read(vertex):
@@ -225,6 +227,23 @@ def test_only_pane_reads_of_the_classifier_model_with_a_known_storage_price(vert
     read()
     settle()
     assert vertex.calls == []
+
+
+def test_storage_is_priced_only_where_the_price_is_known():
+    assert llm._storage_price("gemini-3.1-flash-lite", None) == 1.0
+    assert llm._storage_price("another-model", None) is None
+    assert llm._storage_price("another-model", "4.5") == 4.5
+    assert llm._storage_price("gemini-3.1-flash-lite", "typo") is None
+
+
+def test_a_cache_without_usage_details_is_still_used(vertex, monkeypatch):
+    cache = vertex.cache
+    monkeypatch.setattr(vertex, "cache", lambda *a: SimpleNamespace(
+        **{**vars(cache(*a)), "usage_metadata": None}))
+    read()
+    settle()
+    read()
+    assert vertex.sent[-1] == ("caches/1", None)
 
 
 def test_a_prompt_that_will_not_load_leaves_the_read_uncached(vertex, monkeypatch):

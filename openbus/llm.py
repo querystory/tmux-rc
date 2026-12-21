@@ -298,10 +298,20 @@ def _build_client():
 # for it, and one it fails goes out again uncached. Unused, it expires on its own.
 _CACHE_TTL_S = 3600
 _CACHE_RETRY_S = 300  # between attempts while the cache can't be made or used
-# Storage, USD per 1M tokens per hour, for _MODEL: Flash-Lite's list price (Dec 2026), else
-# TMUXRC_CACHE_PER_M_H. A model with neither is not cached, rather than priced by a guess.
-_CACHE_PER_M_H = os.environ.get("TMUXRC_CACHE_PER_M_H") or (
-    "1.00" if _MODEL == "gemini-3.1-flash-lite" else None)
+
+
+def _storage_price(model: str, raw: str | None) -> float | None:
+    """USD per 1M tokens per hour a cache of `model` is stored: `raw` (TMUXRC_CACHE_PER_M_H),
+    else Flash-Lite's list price (Dec 2026) for Flash-Lite. None, and so no cache, for a model
+    with neither or a price that is not a number, rather than a guess the ledger would repeat."""
+    try:
+        return float(raw) if raw else (1.00 if model == "gemini-3.1-flash-lite" else None)
+    except ValueError:
+        logger.warning("TMUXRC_CACHE_PER_M_H=%r is not a number: prompt cache off", raw)
+        return None
+
+
+_CACHE_PER_M_H = _storage_price(_MODEL, os.environ.get("TMUXRC_CACHE_PER_M_H"))
 _caches: dict[str, dict] = {}  # hash of the prompt -> {name, until, next, expires, busy}
 _caches_lock = threading.Lock()
 
@@ -347,17 +357,19 @@ def _refresh_cache(entry: dict, live: str | None, key: str, model: str, system: 
         else:
             got = caches.create(model=model, config={
                 "display_name": f"tmux-rc-{key}", "system_instruction": system, "ttl": ttl})
-        expires, held = got.expire_time.timestamp(), got.usage_metadata.total_token_count
-        written = 0 if live else held
-        hours = (expires - (entry["expires"] if live else t0)) / 3600
-        cost = (held * hours * float(_CACHE_PER_M_H) + written * _IN_PER_M) / 1e6
-        _record((written, held, 0, cost), "vertex", model, "prompt-cache", call=False)
-        # Counted from before the request, less a minute, so it is never used past its end.
-        fresh = {"name": got.name, "until": min(expires, t0 + _CACHE_TTL_S) - 60,
-                 "next": t0 + _CACHE_TTL_S / 2, "expires": expires}
+        expires = got.expire_time.timestamp()
     except Exception as e:  # noqa: BLE001 - reads go on uncached
         logger.warning("Prompt cache unavailable, retrying in %ds: %s", _CACHE_RETRY_S, e)
         fresh = {"next": time.time() + _CACHE_RETRY_S}
+    else:
+        # Counted from before the request, less a minute, so it is never used past its end.
+        fresh = {"name": got.name, "until": min(expires, t0 + _CACHE_TTL_S) - 60,
+                 "next": t0 + _CACHE_TTL_S / 2, "expires": expires}
+        if held := getattr(got.usage_metadata, "total_token_count", None):  # else unmetered
+            written = 0 if live else held
+            hours = (expires - (entry["expires"] if live else t0)) / 3600
+            cost = (held * hours * _CACHE_PER_M_H + written * _IN_PER_M) / 1e6
+            _record((written, held, 0, cost), "vertex", model, "prompt-cache", call=False)
     with _caches_lock:
         if not live or entry["name"] == live:  # unless it renewed a cache refused meanwhile
             entry.update(fresh)

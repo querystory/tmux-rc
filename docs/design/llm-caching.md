@@ -76,18 +76,20 @@ How it behaves, and why:
   as its token prices need `TMUXRC_IN_PER_M`. A guessed price would make the ledger lie.
 - **What the cache bills is on the ledger**, as kind `prompt-cache`: the tokens written at
   the input rate when it is made, and storage for every stretch its expiry is pushed out,
-  at that storage price. Storage at Flash-Lite's list price costs what about four and a half reads
-  save, so a cache pays for itself at a few reads an hour and an idle host pays for at most
-  the hour after its last read. The reads' own lines price their cached tokens at 10%.
-- **Why on by default.** On the same eval inputs, made unique per read as pane text is, the
-  cached prompt billed at 10% as expected, which on eval-sized inputs (mostly prompt) cut cost
-  per read by about four fifths; pane reads in use carry more screen text, so they save a
-  smaller share. The full eval scored the same with the cache on and off within its noise
-  (the samples that differed flip both ways when rerun either way), and the reads the A/B
-  compared answered the same. A setting nobody turns on saves
-  nothing, so it is on wherever the provider is Vertex, with one setting to turn it off.
-  Usage metadata confirms the hits; that they bill at the discount is confirmed only by the
-  billing export, which remains the final check.
+  at that storage price. Storage at Flash-Lite's list price costs what about four and a
+  half reads save, so a cache pays for itself at a few reads an hour and an idle host pays
+  for at most the hour after its last read. The reads' own lines price their cached tokens
+  at 10%.
+- **Why on by default.** On the same eval inputs, made unique per read as pane text is,
+  usage metadata reported the whole prompt cached on every read. Priced at the 10% rate,
+  that is an estimated cut of about four fifths in cost per read on eval-sized inputs, which
+  are mostly prompt; pane reads in use carry more screen text, so they save a smaller share.
+  The full eval scored the same with the cache on and off within its noise (the samples that
+  differed flip both ways when rerun either way), and the reads the A/B compared answered
+  the same. A setting nobody turns on saves nothing, so it is on wherever the provider is
+  Vertex, with one setting to turn it off. These savings are estimates from usage metadata;
+  that cached tokens bill at the discount is not yet confirmed on the billing export, which
+  remains the final check.
 
 ### 2. Conversation-shaped calls (append-only transcript per pane) — deferred
 
