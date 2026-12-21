@@ -871,12 +871,14 @@ def tail_marked(text: str, max_chars: int) -> str:
         head = cut[: first[0]] if first else cut
         if "⟪" in head or "⟫" in head:
             cut = cut[first[0] :] if first else cut[max(cut.rfind("⟪"), cut.rfind("⟫")) + 1 :]
-    # If the tail opens inside a marked run (a close comes before any open), re-open it
-    # with the matching open so the run stays balanced for the LLM.
+    return _reopened(cut)
+
+
+def _reopened(cut: str) -> str:
+    """A tail of marked text that opens inside a marked run (a close comes before any
+    open), re-opened with the matching open so the run stays balanced for the LLM."""
     first = _first_marker(cut)
-    if first and first[1] in _CLOSES:
-        cut = _OPENS[_CLOSES.index(first[1])] + cut
-    return cut
+    return _OPENS[_CLOSES.index(first[1])] + cut if first and first[1] in _CLOSES else cut
 
 
 def _mark_dim(text: str) -> str:
@@ -938,6 +940,29 @@ def _mark_dim(text: str) -> str:
 # rows count for nothing: Claude Code pins its input box to the window's bottom, and the
 # empty rows it leaves above must not push the reply just written into history.
 VIEWPORT_ROWS = 150
+# The parser reads the visible screen whole, and as many history rows above it as fit in
+# LLM_ROWS inked rows. History is context for the headline, not the live screen, and a
+# tall window's viewport already has 150 rows: sending all 500 of the window's rows, plus
+# 200 of tmux history, in each of a read's three frames (with the prior ones) made a tall
+# pane's read cost several times a short one's. A 52-row window keeps 148 of its 200
+# history rows.
+LLM_ROWS = 200
+
+
+def llm_view(text: str) -> str:
+    """A marked capture as the model reads it: the history above the VISIBLE_SCREEN
+    boundary (and its side panel) cut so the inked rows sent total at most LLM_ROWS.
+    Without a boundary all of it is the screen, sent whole."""
+    head, mark, screen = text.rpartition(VISIBLE_SCREEN)
+    head, panel, side = head.rpartition(SIDE_PANEL)
+    head, side = (head, side) if panel else (side, "")
+    room = LLM_ROWS - sum(map(bool, map(str.strip, screen.split("\n"))))
+    rows = head.split("\n")
+    inked = [i for i, row in enumerate(rows) if row.strip()]
+    if len(inked) <= max(room, 0):
+        return text
+    kept = "\n".join(rows[inked[-room]:] if room > 0 else [""])
+    return _reopened(kept + panel + side + mark + screen)
 
 
 def _bottom_viewport(out: str, width: int) -> str:

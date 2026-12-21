@@ -39,6 +39,7 @@ from .tmux import (
     Pane,
     executable,
     is_interpreter,
+    llm_view,
     proc_stat,
     processes,
     program,
@@ -1071,8 +1072,9 @@ def _with_prior(text: str, prior: list[str]) -> str:
     """Prepend recent prior captures (oldest→newest) as labeled context, so the model
     sees the trajectory. This keeps classification STABLE when content trickles in one
     line at a time (no re-deciding from scratch each frame → no flicker) and gives it
-    material to describe what JUST happened. Prompt tokens are cheap, so this is nearly
-    free. The LAST block is the current screen — the one to report state for."""
+    material to describe what JUST happened. Each frame costs its tokens again, which is
+    why classify bounds them with tmux.llm_view. The LAST block is the current screen — the
+    one to report state for."""
     if not prior:
         return text
     blocks = [f"[earlier frame -{len(prior) - i}]\n{p}" for i, p in enumerate(prior)]
@@ -1410,7 +1412,8 @@ def classify(  # noqa: PLR0913
     heuristic dict."""
     visible = _visible(text)
     process_tool = _host_tool(pane)
-    payload = _with_recent_events(_with_prior(text, prior or []), recent_events or [])
+    payload = _with_prior(llm_view(text), [*map(llm_view, prior or [])])
+    payload = _with_recent_events(payload, recent_events or [])
     # Ground truth the model can't hallucinate past: tmux's foreground process for the
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
     # log printing gemini-… lines is not the Gemini CLI).
