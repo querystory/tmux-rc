@@ -119,7 +119,8 @@ def types(prompt, border, status):
     (types(4, 2, 3), 1), (types(5, 4, 1), 1),  # the two differ: the fewer rows
     ({"keyboard": "picks", "prompt": None, "border": 3, "status": 2}, 0),
     ({"keyboard": "other"}, 0), (types(1, None, 2), 0),  # status above the input is none below
-    (types(2, 4, 1), None), (types(4, 3, -100), None), (types(4, -1, 2), None),
+    (types(2, 4, 1), None), (types(5, 5, 3), None),  # a closing border on the input line
+    (types(4, 3, -100), None), (types(4, -1, 2), None),
     (types(40, 3, 2), None), (types("4", 3, 2), None),
     ({}, None), (None, None)])
 def test_only_an_answer_that_adds_up_is_used(monkeypatch, answer, count):

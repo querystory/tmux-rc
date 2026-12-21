@@ -272,7 +272,10 @@ class PeerProxy:
         if not fleet or not scope["path"].startswith("/api/"):
             return await self.app(scope, receive, send)
         request = Request(scope, receive)
-        query = [(k, v) for k, v in request.query_params.multi_items() if k != "machine"]
+        # A foreign page's terminal is sent its frames, never read by the peer's model: the
+        # browser headers that would tell the peer so are not forwarded (Fleet.forward).
+        query = [(k, v) for k, v in request.query_params.multi_items()
+                 if k != "machine" and not (k == "footer" and scope.get("foreign"))]
         path, body, named = scope["path"], None, {}  # machine name -> its Peer; "" the hub
         pane, slash, rest = path.removeprefix("/api/panes/").partition("/")
         # Only a pane id: "lab:0.0" is still the hub's own session lab, window 0, pane 0.

@@ -146,8 +146,9 @@ rows changed how the pane read judged unrelated screens, such as a finished turn
 running. A scroll position is not worth a wrong card.
 
 **When it is read.** Only for a pane whose terminal is open, off the frames already being
-captured for it. Output above the footer never causes a read, since only the footer's own
-rows are compared. While some of those rows are still in place (a timer ticked), or the first
+captured for it. Output farther up never causes a read, since only the footer's own rows,
+and the row right above them where the input ends, are compared: a changed input boundary
+(a picker opening over the same status rows) is read again. While some of those rows are still in place (a timer ticked), or the first
 has only moved down (a list shrank), the count stands, and a read confirms it at a gap that
 doubles from 5 to 60 seconds while the answer repeats. Otherwise, as when a menu took their
 place or the agent exited to a shell below them, it is read at once. A pane with no

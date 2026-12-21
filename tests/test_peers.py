@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from openbus import peers
+from openbus.browser_security import BrowserOriginMiddleware
 
 TREE = {"key": "/src/app/.git", "path": "/src/app"}
 STATE = {"version": 7, "prefix": "C-a",
@@ -262,3 +263,18 @@ def test_hold_wakes_on_either_machine_or_times_out():
     assert asyncio.run(local_change()) < 1  # a change here
     assert asyncio.run(held(asyncio.sleep(10), poke=peers.Fleet._bump)) < 1  # a peer's change
     assert 0.05 <= asyncio.run(held(asyncio.sleep(0.05))) < 1  # neither: the watcher's timeout
+
+
+def test_a_foreign_pages_terminal_is_not_read_by_the_peer():
+    """Its frames reach the peer; its footer query, which would send them to the peer's
+    model, does not, since the browser headers that would tell the peer are not forwarded."""
+    seen = []
+
+    def peer(request):
+        seen.append(dict(request.url.params))
+        return httpx.Response(200, json={})
+    client = hub(fleet_with(peer))
+    client.app.add_middleware(BrowserOriginMiddleware)
+    for site in ("cross-site", "same-origin"):
+        client.get("/api/panes/lab%3A%253/live?footer=0", headers={"Sec-Fetch-Site": site})
+    assert seen == [{}, {"footer": "0"}]

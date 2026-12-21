@@ -75,13 +75,21 @@ def test_a_page_that_sends_no_count_still_holds(monkeypatch):
 
 
 def test_a_screen_is_not_read_for_a_viewer_who_left(monkeypatch):
+    """They leave while the screen is captured: the capture ran, its screen is not read."""
+    left = []
+
     class Gone:
         async def is_disconnected(self):
-            return True
+            return bool(left)
 
-    monkeypatch.setattr(server.tmux, "capture_live", lambda pid: ("since", 0, "80"))
+    def capture(pid):
+        left.append(pid)
+        return "since", 0, "80"
+
+    monkeypatch.setattr(server.tmux, "capture_live", capture)
     monkeypatch.setattr(server.footers, "count", lambda *_: pytest.fail("read for nobody"))
     assert _run(server.live_frame("%1", request=Gone(), footer=0)) == {}
+    assert left == ["%1"]
 
 
 @pytest.mark.parametrize(("pane", "site"), [("%1", "cross-site"), ("%9", "same-origin")])

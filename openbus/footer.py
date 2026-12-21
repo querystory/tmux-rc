@@ -62,7 +62,7 @@ def read(rows: list[str], command: str, pane_id: str = "") -> int | None:
         return 0
     prompt, border, status = (n if type(n := out.get(k)) is int else 0
                               for k in ("prompt", "border", "status"))
-    if not 0 < prompt <= len(rows) or border > prompt or min(border, status) < 0:
+    if not 0 < prompt <= len(rows) or border >= prompt or min(border, status) < 0:
         return None
     if 0 < border < prompt:
         return min(border - 1, status)

@@ -1691,7 +1691,7 @@ $("tall-rows").onchange = (e) => {
   e.target.value = tallRows; store("tmuxrc-tall-rows", tallRows); refitNow();
 };
 
-function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = footerRows = 0; resetEarlier(); }
+function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = footerRows = paintedRows = 0; resetEarlier(); }
 // The tail is where the user types: the status rows the daemon finds under it (`footer`, with
 // each frame) are on the chips and card already, so they stay a scroll below. The count
 // comes late, and goes while a menu is up, so the one the view was last put by (tailRows)
@@ -1702,7 +1702,9 @@ function clearCapture() { $("capture").replaceChildren(); captureLines = []; cap
 // settled at (termHeight), which a resize (the session chips landing after the frame)
 // leaves behind until the observer sees it. A box that grew (the keyboard closing) may have
 // had its position clamped by then, so the last one scrolled to (termTop) stands in.
-let termHeight = 0, termTop = 0, tailRows = 0, footerRows = 0, rowsPast = 0;
+// Reading the rows, the view is measured from the input of the frame on screen (paintedRows,
+// its count) and put back by the frame painted: rows that arrive keep their place below it.
+let termHeight = 0, termTop = 0, tailRows = 0, footerRows = 0, paintedRows = 0, rowsPast = 0;
 function tailTop(rows, height) {
   const s = $("terminal-scroll"), row = rows > 0 && captureLines[shown.kept.findIndex((i) => i >= shown.count - rows)];
   return Math.max(0, (row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight) - height);
@@ -1714,13 +1716,13 @@ function following(top = $("terminal-scroll").scrollTop) {
   const s = $("terminal-scroll"), height = termHeight || s.clientHeight, tops = [tailTop(footerRows, height), tailTop(tailRows, height)];
   if (top < Math.min(...tops) - FOLLOW_SLACK_PX) return "";
   if (top <= Math.max(...tops) + 1) return "input";
-  rowsPast = top - tops[1];
+  rowsPast = top - tailTop(paintedRows, height);
   return top + height >= s.scrollHeight - 1 ? "end" : "rows";
 }
 function toTail(at = "input") {
   const s = $("terminal-scroll");
   if (at === "input") { tailRows = footerRows; s.scrollTop = tailTop(tailRows, s.clientHeight); }
-  else s.scrollTop = at === "end" ? s.scrollHeight : tailTop(tailRows, s.clientHeight) + rowsPast;
+  else s.scrollTop = at === "end" ? s.scrollHeight : tailTop(footerRows, s.clientHeight) + rowsPast;
   termHeight = s.clientHeight;
 }
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
@@ -1781,6 +1783,7 @@ function paintCapture(force = false) {
   paintLines(lines);
   paintedFrame = latestFrame; shownTop = top; shown = lines;
   if (follow) toTail(follow);
+  paintedRows = footerRows;
   loadEarlier();
 }
 function resetEarlier(top = 0, screen = "") {
@@ -1805,6 +1808,7 @@ function holdView(change, ifAbove = false) {
   change();
   if (tail) toTail(tail);
   else if (hold) box.scrollTop += mark.getBoundingClientRect().top - y;
+  paintedRows = footerRows;
 }
 const backingOff = () => performance.now() - (earlier.failed ?? -Infinity) < 3000; // after a failed request
 const selected = (node) => { const s = getSelection(); return !!s?.rangeCount && !s.isCollapsed && s.getRangeAt(0).intersectsNode(node); };
