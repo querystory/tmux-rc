@@ -12,6 +12,18 @@ import pytest
 from openbus import google_quota, llm, push, tmux, transcript, watcher
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _no_github(tmp_path_factory):
+    """A gh that fails stands before the real one, for everything a test starts, so a run of the
+    suite makes no API call."""
+    stub = tmp_path_factory.mktemp("bin") / "gh"
+    stub.write_text("#!/bin/sh\nexit 1\n")
+    stub.chmod(0o755)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
+        yield
+
+
 @pytest.fixture(autouse=True)
 def _test_client_host(monkeypatch):
     """TestClient uses a fictional hostname; production never implicitly trusts it."""
@@ -26,6 +38,7 @@ def _vertex_project(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)  # likewise: never the dev's key
     monkeypatch.delenv("TMUXRC_SCRATCH_DIR", raising=False)  # nor the scratch agent shells export
     monkeypatch.delenv("TMUXRC_SUMMARY_LANGUAGE", raising=False)  # nor the dev's summary language
+    monkeypatch.delenv("TMUXRC_PR_EXPORT", raising=False)  # nor the dev's pull requests
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")  # nor recordings in the dev's state dir
     monkeypatch.delenv("TMUXRC_LLM_CAPTURE", raising=False)  # nor the dev's replay capture
     monkeypatch.setattr(llm, "_CAPTURE", "")

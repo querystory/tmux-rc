@@ -97,6 +97,8 @@ from . import (  # noqa: E402
     google_quota,
     mentions,
     plan_usage,
+    pr_export,
+    pull_requests,
     push,
     quick_read,
     report,
@@ -633,6 +635,8 @@ async def lifespan(app: FastAPI):
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota(hidden=accounts.hidden))
     app.state.worktrees = Worktrees()
+    app.state.pr_board = pull_requests.Board(
+        accounts.store_path().with_name("pr-tracked.json"), _REPO_ROOT, pr_export.shared())
     app.state.pr_lines = PrLines()
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
@@ -651,6 +655,7 @@ async def lifespan(app: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+        app.state.pr_board.close()
         await app.state.push.stop()
         await app.state.watcher.stop()
         if app.state.fleet:
@@ -1038,6 +1043,48 @@ def _live(pane_id: str) -> tuple[str, int, str, str | None]:
     text, top, screen, marked = tmux.capture_live(pane_id, marked=True)
     shown = w.frame_fp(marked, question) == s.get("frame")
     return text, top, screen, _answer_token(s) if shown else None
+
+
+@app.get("/api/prs")
+def get_prs(of: Annotated[list[str] | None, Query(max_length=64)] = None):
+    """The Pull requests page (pull_requests.py): the PRs that come from the panes. Answers at
+    once with what was last read; asking is what keeps it fresh. `of`, links to a few of them,
+    is for a pane that shows those: it has them looked up again far less often."""
+    states, held = app.state.watcher.states, getattr(app.state, "worktrees", None)
+    read = app.state.pr_board.read(states, held.rows if held and held.scanned else None, *(
+        [pull_requests.INDEX] if of else []))
+    return pull_requests.report(
+        read, states, {key for link in of if (key := pull_requests.key_of(link))} if of else None)
+
+
+@app.get("/api/prs/diff")
+def get_pr_diff(repo: str, number: int, at: str, path: str):
+    """The changed lines of one file of a PR the page has, out of local git."""
+    diff = app.state.pr_board.diff(repo, number, at, path)
+    if diff is None:
+        raise HTTPException(404, "no such file in a pull request here")
+    return diff
+
+
+@app.get("/api/prs/shot")
+def get_pr_shot(repo: str, number: int, side: str, name: str, wide: bool = False):
+    """A screenshot CI took of a PR, out of local git: before (base), after (head) or diff."""
+    shot = app.state.pr_board.clones.shot(repo.lower(), number, side, name, 900 if wide else 120)
+    if shot is None:
+        raise HTTPException(404, "no such screenshot here")
+    return Response(shot, media_type="image/webp")
+
+
+@app.post("/api/prs/resume")
+async def resume_pr_session(body: StaleBody, request: Request):
+    """Resume the closed session a PR came from, in a new window, as Chat does."""
+    rec: dict = {}
+    result = await live.resume(body.session_id, app.state.watcher, rec)
+    detail = f"session={body.session_id[:64]}"
+    if not result.get("pane_id"):
+        _refuse(request, "pr_resume", detail, 409, result["reason"])
+    _audit(request, "pr_resume", result["pane_id"], detail)
+    return _opened(result["pane_id"])
 
 
 @app.get("/api/state")
@@ -3113,6 +3160,8 @@ async def _compose(pane_id: str, request: Request):
         await _attempt(run, pane.id, *args)
     except push.Held as held:
         raise HTTPException(409, {"message": str(held), "held": True, "birth": pane.pid}) from None
+    if len(segments) == 1 and isinstance(segments[0], str) and hasattr(app.state, "pr_board"):
+        app.state.pr_board.merging(segments[0])  # from any button or typed: shown as Merging
     _audit(request, "compose", pane_id,
            detail="secret" if secret else f"{len(segments)} segments")
     return {"ok": True}
