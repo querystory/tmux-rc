@@ -1365,6 +1365,37 @@ _resume_lock = asyncio.Lock()
 _resumed: dict[str, tuple[str, str, dict, str | None]] = {}
 
 
+def resumed_at(sid: str) -> tuple[str, str] | None:
+    """The pane resume opened `sid` in and its process, while that same process lives there
+    (tmux reuses pane ids, and a pane it keeps after its program left still reports the old
+    pid). Blocking (it asks tmux)."""
+    if not (held := _resumed.get(sid)):
+        return None
+    pane, pid = held[:2]
+    return (pane, pid) if tmux.pane_pid(pane) == pid and not tmux.pane_dead(pane) else None
+
+
+def resumed_pane(sid: str) -> str | None:
+    """resumed_at's pane."""
+    return (at := resumed_at(sid)) and at[0]
+
+
+def refusal(entry: dict, *, alone: bool = False) -> str | None:
+    """Why resume would neither open agent-history `entry` nor find it running, or None:
+    shared with what offers Resume, so it offers only what resume will do. `alone` is
+    resume's."""
+    if entry.get("running_unknown") and not alone:
+        return "can't tell whether it's already running"
+    if entry.get("running"):
+        return None
+    argv = entry.get("resume_argv") or []
+    if not argv or argv[0] not in agent_history.RESUMABLE:
+        return "session can't be resumed"
+    if not os.path.isdir(entry.get("cwd") or ""):
+        return "session directory is gone"
+    return None
+
+
 def running_pane(entry: dict, watcher, account: str | None = None) -> str | None:
     """The pane a running agent-history session is in, in THIS tmux server, or None.
     Blocking (it may ask tmux): the scratch gallery shares it. A Codex thread is in the pane
@@ -1449,14 +1480,10 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
     caller's word that nothing has it open, where its harness can't tell, and `account` the
     config dir to resume it in, where Move may have left a copy in another."""
     if sid in _resumed and account in (None, _resumed[sid][3]):  # else another account's copy
-        pane, pid, launched, _ = _resumed[sid]
-        # Held while that same process lives in the pane (tmux reuses pane ids).
-        # A pane tmux keeps after its program left still reports the old pid.
-        if await asyncio.to_thread(tmux.pane_pid, pane) == pid and not (
-                await asyncio.to_thread(tmux.pane_dead, pane)):
-            rec.update({**launched, **rec}, detail="resumed moments ago")  # this call's id
+        if pane := await asyncio.to_thread(resumed_pane, sid):
+            rec.update({**_resumed[sid][2], **rec}, detail="resumed moments ago")  # this call's id
             return {"status": "already_running", "pane_id": pane}
-        _resumed.pop(sid)  # that pane is gone; fall through to the registry
+        _resumed.pop(sid, None)  # that pane is gone; fall through to the registry
     entry = await asyncio.to_thread(agent_history.get, sid, account)
     if entry is None:
         return {"status": "rejected", "reason": "unknown session"}
@@ -1466,7 +1493,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
     # Never start a second process on a live session's transcript — including when
     # agent-history couldn't tell whether one is running.
     if entry.get("running_unknown") and not alone:
-        return {"status": "error", "reason": "can't tell whether it's already running"}
+        return {"status": "error", "reason": refusal(entry)}
     running = entry.get("running")
     if running:
         # The registry, not the watcher's last tick, is what says which pane it's in.
@@ -1479,10 +1506,8 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
             watcher.request_reparse(pane)  # publish it before the model types there
         return {"status": "already_running", "pane_id": pane, "pane": labels.get(pane, pane)}
 
-    if not argv or argv[0] not in agent_history.RESUMABLE:
-        return {"status": "rejected", "reason": "session can't be resumed"}
-    if not os.path.isdir(cwd):
-        return {"status": "rejected", "reason": "session directory is gone"}
+    if why := refusal(entry, alone=True):
+        return {"status": "rejected", "reason": why}
 
     argv = [*accounts.resume_command(entry, account), *(["--model", model] if model else [])]
     title = entry.get("title") or entry["session_id"][:8]

@@ -506,6 +506,21 @@ def _free(name: str, taken: set[str]) -> str:
     return f"{name}-restored{n if n > 1 else ''}"
 
 
+async def ready(watcher, pane: str, alive=lambda: True) -> None:
+    """Wait for a just-resumed agent to reach its prompt in `pane`, READY seconds at most,
+    or till `alive` (blocking) says its process has left. Waiting on something external is
+    still busy. One read is asked for now; the watcher's own polling sees what follows,
+    where a forced read each second would spend a model call on an unchanged screen."""
+    watcher.request_reparse(pane)
+    for _ in range(READY):
+        state = next((s for s in watcher.states if s.get("pane_id") == pane), {})
+        at_prompt = state.get("activity") in ("idle", "waiting") and \
+            state.get("tool") in AGENTS and state.get("waiting_on") != "external"
+        if at_prompt or not await asyncio.to_thread(alive):
+            return
+        await asyncio.sleep(1)
+
+
 async def launch(built: list[tuple[str, dict]], watcher, audit) -> None:
     """Resume each bound agent in its prebuilt pane, PACE at a time: waiting on the user
     first, then working, then by recency. Each resume is typed into the pane's shell, so
@@ -540,13 +555,7 @@ async def launch(built: list[tuple[str, dict]], watcher, audit) -> None:
             await asyncio.to_thread(tmux.run, "send-keys", "-t", pane, "-l", line)
             await asyncio.to_thread(tmux.run, "send-keys", "-t", pane, "Enter")
             audit("restore_resume", pane, sid, "ok")
-            for _ in range(READY):  # its slot passes on at its prompt, or after READY
-                state = next((s for s in watcher.states if s.get("pane_id") == pane), {})
-                if state.get("activity") in ("idle", "waiting") and \
-                        state.get("tool") in AGENTS:
-                    return
-                watcher.request_reparse(pane)
-                await asyncio.sleep(1)
+            await ready(watcher, pane)  # its slot passes on at its prompt, or after READY
 
     agents = sorted(((p, e) for p, e in built if e.get("binding")), key=rank)
     await asyncio.gather(*(one(p, e) for p, e in agents))
