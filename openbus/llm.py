@@ -448,6 +448,13 @@ _CACHE_RETRY_TEMP_S = 300
 _CACHE_MAX_WORKERS = 4
 _cache_slots = threading.BoundedSemaphore(_CACHE_MAX_WORKERS)
 _bad_ttl_warned: str | None = None
+_BOOTTIME = getattr(time, "CLOCK_BOOTTIME", None)
+
+
+def _cache_now() -> float:
+    """Monotonic clock that advances across host suspend (Linux CLOCK_BOOTTIME), so cache
+    expiry bounds stay aligned with Gemini's server clock across host sleep."""
+    return time.clock_gettime(_BOOTTIME) if _BOOTTIME is not None else time.monotonic()
 
 
 class _CacheEntry:
@@ -529,7 +536,7 @@ def _error_code(exc: BaseException) -> int | None:
 def _note_cache_failure(entry: _CacheEntry, exc: Exception, op: str) -> None:
     code = _error_code(exc)
     cooldown = _CACHE_RETRY_PERM_S if code in (400, 403, 404, 501) else _CACHE_RETRY_TEMP_S
-    now = time.monotonic()
+    now = _cache_now()
     with _cache_lock:
         entry.retry_after = max(entry.retry_after or 0.0, now + cooldown)
         remaining = round(max(0.0, entry.retry_after - now))
@@ -562,7 +569,7 @@ def _note_probe_failure(entry: _CacheEntry, exc: Exception, *, permanent: bool =
         _CACHE_RETRY_PERM_S if (permanent or code in (400, 403, 404, 501))
         else _CACHE_RETRY_TEMP_S
     )
-    now = time.monotonic()
+    now = _cache_now()
     with _cache_lock:
         entry.probe_retry_after = max(entry.probe_retry_after, now + cooldown)
         remaining = round(max(0.0, entry.probe_retry_after - now))
@@ -599,7 +606,7 @@ def _record_stamp(stamps: list[float], now: float) -> list[float]:
 
 
 def _mark_cache_used(entry: _CacheEntry, cache_name: str) -> None:
-    now = time.monotonic()
+    now = _cache_now()
     with _cache_lock:
         if entry.live is not None and entry.live[0] == cache_name:
             entry.used = True
@@ -624,7 +631,7 @@ def _evict_cache(entry: _CacheEntry, cache_name: str, *, permanent: bool = False
             else (_CACHE_RETRY_TEMP_S if not was_used else 0.0)
         )
         if cooldown > 0:
-            until = time.monotonic() + cooldown
+            until = _cache_now() + cooldown
             entry.retry_after = max(entry.retry_after or 0.0, until)
 
 
@@ -717,13 +724,13 @@ def _run_cache_worker(
             update_sent = False
             try:
                 _warm_cache_auth(client)
-                t_send = time.monotonic()
+                t_send = _cache_now()
                 update_sent = True
                 updated = caches.update(
                     name=target_name,
                     config=types.UpdateCachedContentConfig(ttl=ttl_str),
                 )
-                t_recv = time.monotonic()
+                t_recv = _cache_now()
                 server_exp, safe_until, max_until = _cache_expiry(updated, ttl, t_send, t_recv)
                 with _cache_lock:
                     if entry.live is not None and entry.live[0] == target_name:
@@ -740,7 +747,7 @@ def _run_cache_worker(
                     if is_ambiguous:
                         # Server may have already extended TTL before the timeout/5xx: keep
                         # safe_until conservative for reads, bump max_until to avoid dups.
-                        possible_until = time.monotonic() + ttl
+                        possible_until = _cache_now() + ttl
                         with _cache_lock:
                             if entry.live is not None and entry.live[0] == target_name:
                                 orig_max = entry.live[2]
@@ -764,7 +771,7 @@ def _run_cache_worker(
             return
 
         with _cache_lock:
-            paused = entry.retry_after is not None and time.monotonic() < entry.retry_after
+            paused = entry.retry_after is not None and _cache_now() < entry.retry_after
             if target_name is not None:
                 evicted = entry.live is None or entry.live[0] != target_name
                 if not evicted:
@@ -779,10 +786,10 @@ def _run_cache_worker(
             elif paused:
                 return
 
-        t_send = time.monotonic()
+        t_send = _cache_now()
         try:
             created = caches.create(model=model, config=create_config)
-            t_recv = time.monotonic()
+            t_recv = _cache_now()
         except Exception as e:  # noqa: BLE001 - cache failure must never break a parse
             _note_cache_failure(entry, e, "create")
             return
@@ -793,7 +800,7 @@ def _run_cache_worker(
         server_exp, safe_until, max_until = _cache_expiry(created, ttl, t_send, t_recv)
         discarded = False
         with _cache_lock:
-            if entry.retry_after is None or time.monotonic() >= entry.retry_after:
+            if entry.retry_after is None or _cache_now() >= entry.retry_after:
                 entry.live = (name, safe_until, max_until)
                 entry.used = False
                 entry.ambiguous_update = None
@@ -856,7 +863,7 @@ def _get_prompt_cache(model: str, system: str, types) -> tuple[_CacheEntry | Non
     initial_ttl = min(full_ttl, _CACHE_INITIAL_TTL_S)
     margin = min(_CACHE_MARGIN_S, initial_ttl / 3)
     renew_window = min(_CACHE_RENEW_WINDOW_S, initial_ttl / 2)
-    now = time.monotonic()
+    now = _cache_now()
 
     with _cache_lock:
         entry = _prompt_caches.get(key)

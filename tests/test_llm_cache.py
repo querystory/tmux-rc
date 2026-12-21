@@ -139,7 +139,7 @@ def env(monkeypatch):
         monkeypatch.delenv(var, raising=False)
     clock = _Clock()
     fake = _FakeGemini()
-    monkeypatch.setattr(llm.time, "monotonic", clock)
+    monkeypatch.setattr(llm, "_cache_now", clock)
     monkeypatch.setattr(llm, "_client", lambda: fake)
     monkeypatch.setattr(llm, "_totals", dict.fromkeys(llm._totals, 0))
     monkeypatch.setattr(llm._metrics, "info", lambda *_a: None)
@@ -706,16 +706,30 @@ def test_probe_missing_expire_time_holds_conservatively(env, monkeypatch):
     initial_ttl = llm._CACHE_INITIAL_TTL_S
     margin = llm._CACHE_MARGIN_S
 
+    def create_with_ts(*, model, config):
+        server_now = datetime.fromtimestamp(wall(), tz=UTC)
+        fake.creates.append((model, config))
+        return SimpleNamespace(
+            name="projects/test/locations/global/cachedContents/1",
+            create_time=server_now,
+            expire_time=server_now + timedelta(seconds=initial_ttl),
+        )
+
+    fake.create_hook = create_with_ts
     _warm_cache(clock, cached_reads=0)
     entry = next(iter(llm._prompt_caches.values()))
+    assert entry.server_expire is not None
     orig_safe = entry.live[1]
 
     clock.advance(initial_ttl - margin - 20)
+    wall.advance(initial_ttl - margin - 20)
     for i in range(llm._CACHE_MIN_HITS):
         assert llm.classify_text(_LONG_SYSTEM, f"u-{i}") == {"activity": "idle"}
         clock.advance(2)
+        wall.advance(2)
     fake.update_hook = lambda **_: (_ for _ in ()).throw(TimeoutError("update timed out"))
     clock.advance(20)
+    wall.advance(20)
     assert llm.classify_text(_LONG_SYSTEM, "t-out") == {"activity": "idle"}
     llm._wait_prompt_caches()
 
@@ -723,14 +737,132 @@ def test_probe_missing_expire_time_holds_conservatively(env, monkeypatch):
     # keeps conservative hold, does NOT advance safe_until or clear ambiguous_update.
     fake.get_hook = lambda *, name: SimpleNamespace(name=name)
     clock.advance(llm._CACHE_RETRY_TEMP_S + 10)
+    wall.advance(llm._CACHE_RETRY_TEMP_S + 10)
     for i in range(llm._CACHE_MIN_HITS):
         assert llm.classify_text(_LONG_SYSTEM, f"p-{i}") == {"activity": "idle"}
         assert fake.generates[-1]["config"].cached_content is None
         clock.advance(1)
+        wall.advance(1)
     llm._wait_prompt_caches()
     assert len(fake.gets) == 1
     assert entry.live[1] == pytest.approx(orig_safe)
     assert entry.ambiguous_update is not None
+
+
+def test_cache_now_uses_boottime_and_stays_aligned_across_host_suspend(monkeypatch):
+    # Verify _cache_now() uses CLOCK_BOOTTIME when available and falls back to monotonic().
+    boottime_calls = []
+    monkeypatch.setattr(llm, "_BOOTTIME", 7)
+    monkeypatch.setattr(
+        llm.time, "clock_gettime", lambda cid: (boottime_calls.append(cid), 42.5)[1],
+    )
+    assert llm._cache_now() == 42.5
+    assert boottime_calls == [7]
+
+    monkeypatch.setattr(llm, "_BOOTTIME", None)
+    monkeypatch.setattr(llm.time, "monotonic", lambda: 99.25)
+    assert llm._cache_now() == 99.25
+
+    # Simulate a 60s host suspend: monotonic() freezes while CLOCK_BOOTTIME & Gemini advance 60s.
+    llm._clear_prompt_caches()
+    llm._backoff.update(delay=0.0, until=0.0, armed=0.0, reason="")
+    monkeypatch.delenv("TMUXRC_LLM_CACHE", raising=False)
+    monkeypatch.delenv("TMUXRC_LLM_CACHE_TTL_S", raising=False)
+    monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
+    for var in ("TMUXRC_LLM_API", "TMUXRC_LLM_BASE_URL", "TMUXRC_LLM_MODEL", "TMUXRC_LLM_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
+    boottime = _Clock(1000.0)
+    monotonic_clock = _Clock(500.0)
+    server_wall = _Clock(1_800_000_000.0)
+    monkeypatch.setattr(llm, "_BOOTTIME", 7)
+    monkeypatch.setattr(llm.time, "clock_gettime", lambda _cid: boottime())
+    monkeypatch.setattr(llm.time, "monotonic", monotonic_clock)
+    fake = _FakeGemini()
+    monkeypatch.setattr(llm, "_client", lambda: fake)
+    monkeypatch.setattr(llm, "_totals", dict.fromkeys(llm._totals, 0))
+    monkeypatch.setattr(llm._metrics, "info", lambda *_a: None)
+    monkeypatch.setattr(llm, "_emit", lambda *_a, **_k: None)
+
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    full_ttl = llm._CACHE_DEFAULT_TTL_S
+    margin = llm._CACHE_MARGIN_S
+    stamps: dict[str, object] = {}
+
+    def create_with_ts(*, model, config):
+        now_srv = datetime.fromtimestamp(server_wall(), tz=UTC)
+        stamps["create_exp"] = now_srv + timedelta(seconds=initial_ttl)
+        fake.creates.append((model, config))
+        return SimpleNamespace(
+            name="projects/test/locations/global/cachedContents/1",
+            create_time=now_srv,
+            expire_time=stamps["create_exp"],
+        )
+
+    fake.create_hook = create_with_ts
+    try:
+        for i in range(llm._CACHE_MIN_HITS):
+            assert llm.classify_text(_LONG_SYSTEM, f"s-{i}") == {"activity": "idle"}
+            boottime.advance(1)
+            monotonic_clock.advance(1)
+            server_wall.advance(1)
+        llm._wait_prompt_caches()
+        entry = next(iter(llm._prompt_caches.values()))
+        orig_safe, orig_max = entry.live[1], entry.live[2]
+
+        # Active reads, then ambiguous update timeout.
+        step = initial_ttl - margin - 20
+        boottime.advance(step)
+        monotonic_clock.advance(step)
+        server_wall.advance(step)
+        for i in range(llm._CACHE_MIN_HITS):
+            assert llm.classify_text(_LONG_SYSTEM, f"u-{i}") == {"activity": "idle"}
+            boottime.advance(2)
+            monotonic_clock.advance(2)
+            server_wall.advance(2)
+        fake.update_hook = lambda **_: (_ for _ in ()).throw(TimeoutError("update timed out"))
+        boottime.advance(20)
+        monotonic_clock.advance(20)
+        server_wall.advance(20)
+        server_at_update = datetime.fromtimestamp(server_wall(), tz=UTC)
+        assert llm.classify_text(_LONG_SYSTEM, "t-out") == {"activity": "idle"}
+        llm._wait_prompt_caches()
+
+        # 60s host suspend: monotonic_clock freezes while boottime & server_wall advance 60s!
+        boottime.advance(60)
+        server_wall.advance(60)
+        # Advance past 5m cooldown (boottime & server_wall advance; monotonic stays 60s behind).
+        boottime.advance(llm._CACHE_RETRY_TEMP_S)
+        monotonic_clock.advance(llm._CACHE_RETRY_TEMP_S)
+        server_wall.advance(llm._CACHE_RETRY_TEMP_S)
+
+        new_exp = server_at_update + timedelta(seconds=full_ttl)
+        expected_delta = (new_exp - stamps["create_exp"]).total_seconds()
+        fake.get_hook = lambda *, name: SimpleNamespace(
+            name=name, update_time=server_at_update, expire_time=new_exp,
+        )
+        for i in range(llm._CACHE_MIN_HITS):
+            assert llm.classify_text(_LONG_SYSTEM, f"probe-{i}") == {"activity": "idle"}
+            boottime.advance(1)
+            monotonic_clock.advance(1)
+            server_wall.advance(1)
+        llm._wait_prompt_caches()
+        assert entry.live[1] == pytest.approx(orig_safe + expected_delta)
+        assert entry.live[2] == pytest.approx(orig_max + expected_delta)
+        # Right before server's exact expiry: still cached; right after: stops cleanly!
+        rem = new_exp.timestamp() - server_wall()
+        boottime.advance(rem - 1.0)
+        server_wall.advance(rem - 1.0)
+        assert llm.classify_text(_LONG_SYSTEM, "before-exp") == {"activity": "idle"}
+        assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
+        boottime.advance(2.0)
+        server_wall.advance(2.0)
+        assert llm.classify_text(_LONG_SYSTEM, "after-exp") == {"activity": "idle"}
+        assert fake.generates[-1]["config"].cached_content is None
+    finally:
+        llm._wait_prompt_caches()
+        llm._clear_prompt_caches()
+        llm._backoff.update(delay=0.0, until=0.0, armed=0.0, reason="")
 
 
 @pytest.mark.parametrize("probe_exc", [
