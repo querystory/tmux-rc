@@ -500,6 +500,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     consent: (paneId) => { const p = ofPane(paneId); return p ? `<small class="voice-meta acct-on">on ${badge(p)}</small>` : ""; },
     // A provider's accounts, to choose from.
     offered: (provider) => provider in ENV ? signedIn().filter((p) => p.provider === provider) : [],
+    // Every signed-in account of a provider, with its line under the name (Move to another agent).
+    signedInTo: (provider) => signedIn().filter((p) => p.provider === provider).map((p) => ({ ...p, sub: sub(p) })),
     profile: byDir, list: () => profiles, creditsOff: (id) => !!owning(id)?.credits_off, chip: (p, lead) => badge(p, "", lead), owner: owning, // the Fleet graph's Account lens
     // A browser Codex sign-in window's own card (one this daemon opened, by the server's
     // word): the same paste field as the sheet's waiting step. Drawn once per pane, so a

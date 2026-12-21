@@ -18,14 +18,15 @@ import { tmuxKey, inputQueue } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
 import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, readingClock, logo as providerLogo } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
-import { setupAccounts, bareNames, onAccount } from "/m/accounts.js";
+import { setupAccounts, bareNames } from "/m/accounts.js";
+import { setupHandoff } from "/m/handoff.js";
 import { setupRestore } from "/m/restore.js";
 import { setupStale } from "/m/stale.js";
 import { setupSideBySide } from "/m/side-by-side.js";
 import { setupReport } from "/m/report.js";
 import { setupPrs } from "/m/prs.js";
 import { setupPrEntries, plainPr, plain, needsLines } from "/m/pr-entry.js";
-import { setupMoves, mover, failure, carries, OTHER_AGENT, AGENT, MAYBE_MOVED } from "/m/move.js";
+import { setupMoves, mover, failure, AGENT, MAYBE_MOVED } from "/m/move.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
 import { noteMachines, hasPeers, hubName, machineNames, machineChip, peerOf, onMachines, accountOnMachines, dirsOnMachines } from "/m/machines.js";
 
@@ -1564,7 +1565,7 @@ function render() {
   const account = pane && accounts.badge(pane.pane_id);
   show("move-pane", !!pane && accounts.moveTargets(pane).length > 0);
   html($("move-pane"), `${licon("users", 18)}<span>Move to another account…${account ? `<small class="acct-on">Now on ${account}</small>` : ""}</span>`);
-  show("move-agent", !!pane && !!OTHER_AGENT[pane?.tool] && accounts.moveTargets(pane, OTHER_AGENT[pane.tool]).length > 0);
+  show("move-agent", !!pane && !onPeer(pane) && AGENT_TOOLS.has(pane.tool));
   html($("move-agent"), `${licon("bot", 18)}<span>Move to another agent…</span>`);
   markEnding($("detail"), pane);
   text($("pane-location"), pane ? [sessionOf(pane), pane.window_name || pane.pane_id].filter(Boolean).join(" / ") : "Waiting for session state");
@@ -3785,24 +3786,23 @@ $("expunge-pane").onclick = async () => {
 };
 // Move to another account: copy the pane's agent session into another account's dir and
 // resume it there in a new window; this pane and the original are left alone. Move to another
-// agent is the same sheet, carrying the conversation to the other agent (with its vendor's
-// consent step) rather than copying it (docs/design/agent-accounts.md).
+// agent is handoff.js's, in the same dialog (docs/design/agent-accounts.md).
 // Not while a choice runs: the sheet is where its outcome shows.
 $("close-move").onclick = () => $("move-choices").inert || $("move-dialog").close();
 $("move-dialog").addEventListener("cancel", (e) => { if ($("move-choices").inert) e.preventDefault(); });
-const moveSheet = (other) => async () => {
+$("move-pane").onclick = async () => {
+  handoff.reset();
   closePaneMenu();
   const pane = panes.find((p) => p.pane_id === active);
   if (!pane) return;
-  const to = other ? OTHER_AGENT[pane.tool] : pane.tool, [name, vendor] = AGENT[to] || [];
   // Which account each pane runs on, fresh: a stale list offers the pane its own.
   if (!await accounts.refresh()) return notice("Could not load the accounts.", 6000);
-  const targets = accounts.moveTargets(pane, to);
-  if (!targets.length) return notice(other ? `No signed-in ${name} account to move it to.` : "No other signed-in account to move it to.", 6000);
+  const targets = accounts.moveTargets(pane);
+  if (!targets.length) return notice("No other signed-in account to move it to.", 6000);
   const failed = (what, maybe, error) => notice(failure(`Could not ${what}`, maybe, error), 6000);
   // The session it runs now, which every request below is bound to (Expunge's preview names it).
-  let session_id, size;
-  try { ({ session_id, size } = await sessionMover.look(pane)); }
+  let session_id;
+  try { ({ session_id } = await sessionMover.look(pane)); }
   catch (error) { return failed("move this session", "nothing was moved.", error); }
   if (!session_id) return notice("This window has no saved conversation to move.", 6000);
   const sheet = (what, choices) => {
@@ -3826,7 +3826,7 @@ const moveSheet = (other) => async () => {
   const move = async (p, flags = {}) => {
     try {
       const r = await sessionMover.move(pane, session_id, p, flags);
-      sheet(other ? `${name} is running it${onAccount(p)} in a new window. This window still runs it here until it exits.` : `It is running on ${p.name} in a new window. This window still runs it on this account until it exits.`, [
+      sheet(`It is running on ${p.name} in a new window. This window still runs it on this account until it exits.`, [
         ["Go to the new window", "", () => go(r.pane_id)],
         ["Exit the old pane", "Types /exit here, then goes to the new window", async () => {
           try { await sessionMover.exit(pane, session_id); }
@@ -3841,17 +3841,13 @@ const moveSheet = (other) => async () => {
       failed("move the session", MAYBE_MOVED, error);
     }
   };
-  // To another agent the conversation leaves its vendor, so the last step says so and what goes.
-  const consent = (p) => sheet(`Sends this conversation, tool output included (a ${bytes(size)} transcript), from ${AGENT[pane.tool][1]} to ${vendor}, and resumes it in ${name}${targets.length > 1 ? ` on ${p.name}` : ""}, in a new window in ${pane.session}. ${carries(to)} The git branch and the names of uncommitted files go too. ${name} is told where the full transcript is and may search it right away, so uncut output and any saved reasoning it reads there also go to ${vendor}. It is asked to check where things stand, which takes one turn, then wait for you. This window keeps running until you exit it.`,
-    [[`Send to ${vendor} and start`, "", () => move(p)]]);
-  text($("move-title"), other ? `Move to ${name}` : "Move to another account");
-  if (other && targets.length === 1) consent(targets[0]);
-  else sheet(other ? `Which ${name} account should it move to?` : `Copies this ${AGENT[pane.tool][0]} session to the account you pick and resumes it there, in a new window in ${pane.session}. It is a copy, never a move: the original stays readable on this account, and this window keeps running until you exit it. An account that has never opened this folder asks you to trust it first.`,
-    targets.map((p) => [accounts.chip(p), p.sub, () => other ? consent(p) : move(p)]));
+  text($("move-title"), "Move to another account");
+  sheet(`Copies this ${AGENT[pane.tool][0]} session to the account you pick and resumes it there, in a new window in ${pane.session}. It is a copy, never a move: the original stays readable on this account, and this window keeps running until you exit it. An account that has never opened this folder asks you to trust it first.`,
+    targets.map((p) => [accounts.chip(p), p.sub, () => move(p)]));
   $("move-dialog").showModal();
 };
-$("move-pane").onclick = moveSheet(false);
-$("move-agent").onclick = moveSheet(true);
+const handoff = setupHandoff({ request, post, accounts, licon, notice, paneUrl, openLaunched, NO_TIMEOUT });
+$("move-agent").onclick = () => { closePaneMenu(); handoff.open(panes.find((p) => p.pane_id === active)); };
 window.addEventListener("hashchange", route);
 // An address to show, routed like any move: a news notice's Open, or a tapped push (sw.js,
 // through live.js). Pushed, not set on location.hash, so the bare-list "/m" routes too; the
