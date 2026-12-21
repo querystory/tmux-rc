@@ -19,7 +19,7 @@ test("a signed-out pane's /login is a button in the desktop sidebar", { skip: !d
       await r.fulfill({ response: resp, json });
     }));
     const login = page.locator(".sb-card", { hasText: "alert tuning" }).locator(".sb-replies button", { hasText: "/login" });
-    const [sent] = await Promise.all([page.waitForRequest((r) => r.method() === "POST"), login.click()]);
+    const [sent] = await Promise.all([page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/send")), login.click()]);
     assert.equal(new URL(sent.url()).pathname, `/api/panes/${encodeURIComponent(id)}/send`);
     assert.deepEqual((({ keys, enter, literal }) => ({ keys, enter, literal }))(sent.postDataJSON()),
       { keys: "/login", enter: true, literal: true }); // typed whole and submitted
