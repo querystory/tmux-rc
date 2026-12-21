@@ -347,14 +347,12 @@ def session_defaults(sessions) -> dict[str, dict[str, str | None]]:
     """Each session's account per provider: the dir a new window there inherits from tmux,
     the session's environment over the global one; None when nothing sets it (unset, or
     removed with -r), so it falls back to the provider's default dir. Under "": a new
-    session's, from the global environment alone. agy has no account default, but is
-    "gcloud" where AGY_ADC_AUTH puts it on a project, which no account pick changes."""
+    session's, from the global environment alone."""
     glob = tmux.show_env()
     out = {}
     for session in ["", *sessions]:
         env = {**glob, **(tmux.show_env(session) if session else {})}
         out[session] = {t: _canonical(v) if (v := env.get(ENV[t])) else None for t in ENV}
-        out[session]["antigravity"] = "gcloud" if google_quota.adc("antigravity", env) else None
     return out
 
 
@@ -368,35 +366,19 @@ def report(states: list[dict], birth) -> dict:
     panes = [(pane_id, tool, plan_usage.home(tool, env))
              for tool, env, pane_id in plan_usage.pane_envs(states, birth, claude)
              if env.get(ENV[tool]) or _canonical(env.get("HOME") or mine) == _canonical(mine)]
-    agy = [(pane_id, env) for tool, env, pane_id in plan_usage.google_envs(states, birth)
-           if tool == "antigravity"]
-    # agy's by the dir whose login it runs on, as its meter goes; none on ADC, billing a project.
-    panes += [(pane_id, "antigravity", at) for pane_id, env in agy
-              if not google_quota.adc("antigravity", env)
-              and (at := google_quota.login_dir("antigravity", env))]
+    panes += [(pane_id, tool, google_quota.login_dir(tool, env))  # agy's by its dir
+              for tool, env, pane_id in plan_usage.google_envs(states, birth)
+              if tool == "antigravity"]
     listed = profiles([(tool, config) for _, tool, config in panes])
     by_dir = {p["dir"]: p for p in listed}
     for pane_id, _, config in panes:
         if profile := by_dir.get(_canonical(str(config))):
             profile["panes"].append(pane_id)
-    for p in listed:  # agy's panes by the dir their conversation is in, which Move can't copy to
-        if p["provider"] == "antigravity":
-            p["holds"] = [pane_id for pane_id, env in agy if _same(env[antigravity.FLAG], p["dir"])]
     several = any(sum(p["provider"] == t and p["signed_in"] for p in listed) > 1
                   for t in PROVIDERS)
     sessions = sorted({s["session"] for s in states if s.get("session")})
     return {"profiles": listed, "sessions": session_defaults(sessions) if several else {},
-            "shared": SHARED,
-            # The personal agy panes whose own dir, listed or not, leaves the credits unused.
-            "credits_off": [pane_id for pane_id, env in agy if not google_quota.adc(
-                "antigravity", env) and google_quota.credits_off(env[antigravity.FLAG])]}
-
-
-def _same(a: str, b: str) -> bool:
-    """Whether two paths are one dir, through a link or a bind mount, as Move checks."""
-    with contextlib.suppress(OSError):  # gone meanwhile
-        return os.path.samefile(a, b)
-    return False
+            "shared": SHARED}
 
 
 def add(provider: str, config: str, label: str, link: list[str]) -> dict:
@@ -546,7 +528,7 @@ def running(s: Session, target: Path, pids: list[str] | None = None) -> bool:
             return True
     dst, held = target.resolve(), {str(p.resolve()) for p in _tree(files(s, target))}
     if s.harness == "antigravity":  # or its lock, which is what says it is open (expunge)
-        held.add(str((dst / antigravity.DATA / "presence" / f"{s.session_id}.lock").resolve()))
+        held.add(str((dst / antigravity.PRESENCE / f"{s.session_id}.lock").resolve()))
     for pid in filter(str.isdigit, os.listdir("/proc") if pids is None else pids):
         if int(pid) == s.pid:
             continue
@@ -603,26 +585,18 @@ def _snapshot(src: Path, dst: Path) -> None:
         raise OSError(f"the conversation's database could not be read: {e}") from e
 
 
-class Kept(OSError):  # noqa: N818 - an outcome: the older copy is kept, not lost
-    """A failed replace left some of the older copy in its staging folder, which it names."""
-
-
 def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str]:
     """Copy the session's files into another account's dir, at the same relative paths, so
     the agent there resumes it; the original stays. Refuses, copying nothing, when there
     is no transcript yet, when either dir holds the other or a folder on the way links out
     of the target, or when the target already has the session, unless `replace`: then that
-    session's files there, and nothing else, are deleted, once the new copy is whole and the
-    session is still not open there. A copy that fails partway changes nothing. The caller
-    runs one at a time (server._MOVES), so two moves can never both pass the check and then
-    overwrite each other's copy."""
+    session's files there, and nothing else, are deleted once the new copy is whole. The
+    copy is made in a staging folder in the target and renamed into place, so one that fails
+    partway changes nothing. The caller runs one at a time (server._MOVES)."""
     src, dst = s.root.resolve(), target.resolve()
     if src.is_relative_to(dst) or dst.is_relative_to(src) or src.samefile(dst):  # a bind mount
         raise ValueError("one account's dir is inside the other's")
-    def state() -> list:  # the target's copy as it stands: every file, and when it changed
-        return sorted((str(p), st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
-                      for p in _tree(files(s, target)) for st in [p.lstat()])
-    before, paths, old = state(), files(s, s.root), files(s, target)
+    paths, old = files(s, s.root), files(s, target)
     if not resumable(paths):  # a session only registered so far
         raise LookupError("this session has no transcript to resume yet")
     confined([*old, *(target / p.relative_to(s.root) for p in paths)], target)
@@ -630,13 +604,10 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
         raise ValueError("the session's files include a link, which could lead out of the account")
     if old and not replace:
         raise FileExistsError("that account already has this session")
-    # All of it is copied into a fresh private folder in the target first, the older copy
-    # moved aside into it, and the new one put in place, so a failure at any step (a file
-    # or database that can't be read, a full disk) leaves the older copy where it was.
+    moved = [p for p in paths if not p.name.endswith(("-wal", "-shm"))]  # in a snapshot
     stage = Path(tempfile.mkdtemp(prefix=".incoming-", dir=target))
     new, aside, done = stage / "new", stage / "old", []
     try:
-        moved = [p for p in paths if not p.name.endswith(("-wal", "-shm"))]  # in a snapshot
         for src in moved:
             dst = new / src.relative_to(s.root)
             dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -649,8 +620,7 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
             logs = dst.glob(LOGS.get(s.harness, "**/*.jsonl")) if src.is_dir() else [dst]
             for log in (p for p in logs if p.suffix == ".jsonl"):
                 _whole_records(log)
-        if running(s, target) or state() != before:  # opened, written or copied there meanwhile
-            raise FileExistsError("that account's copy changed meanwhile: nothing was replaced")
+        # The older copy aside, then the new one in place: a failure puts the older one back.
         for here, there in [*((p, aside / p.relative_to(target)) for p in old),
                             *((new / p.relative_to(s.root), target / p.relative_to(s.root))
                               for p in moved)]:
@@ -658,20 +628,9 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
             here.replace(there)
             done.append((here, there))
     except OSError:
-        left = []  # where each step that could not be undone left its file
-        for here, there in reversed(done):  # the older copy back where it was, the new gone
-            try:
-                there.replace(here)
-                left = [p for p in left if p != here]  # what was left there is back as it was
-            except OSError:
-                left.append(there)
-        if left:
-            if any(p.is_relative_to(aside) for p in left):
-                stage = None  # holds what of the older copy could not go back
-            raise Kept("the move stopped partway, and these are left where it put them: "
-                       + ", ".join(tilde(str(p)) for p in left)) from None
+        for here, there in reversed(done):  # one that cannot go back keeps the stage
+            there.replace(here)
+        shutil.rmtree(stage, ignore_errors=True)
         raise
-    finally:
-        if stage:
-            shutil.rmtree(stage, ignore_errors=True)
+    shutil.rmtree(stage, ignore_errors=True)  # the older copy, now replaced
     return [p.name for p in moved]
