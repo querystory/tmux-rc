@@ -2734,18 +2734,18 @@ def handoff_options(pane_id: str, birth: str):
     pane, live, session, account = _handoff_source(pane_id, birth)
     try:  # its type only: it may hold a path
         size = sum(p.stat().st_size for p in handoff.transcript_paths(session))
+        kind = handoff.evidence_kind(session)
     except (OSError, ValueError) as e:
         raise HTTPException(409, f"the transcript can't be read ({type(e).__name__})") from e
     vendor, path = None, _session_path(pane.session)
-    if os.environ.get("TMUXRC_NO_LLM") != "1":
-        with suppress(ValueError, RuntimeError):  # a misconfigured endpoint: Full transcript stays
-            vendor = handoff.daemon_vendor()
+    with suppress(ValueError, RuntimeError):  # a misconfigured endpoint: Full transcript stays
+        vendor = handoff.daemon_vendor()
     return {
         "source_label": handoff.label(live.tool),
         "agent_token": live.token,
         "session_id": session.session_id if session else "",
         "source_account": account,
-        "evidence_kind": "transcript" if size else "screen",
+        "evidence_kind": kind,
         "size": size,
         "native_targets": [{"claude": "codex", "codex": "claude"}[live.tool]] if session else [],
         "daemon_vendor": vendor,
@@ -2766,8 +2766,7 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
         pane, live, session, _ = _handoff_source(pane_id, body.birth, body)
         source = _handoff_extract(pane, live, session)
         _handoff_source(pane_id, body.birth, body)  # still the one read, before it is sent
-        # A transcript with no turn yet falls back to the screen, never the other way round.
-        _require(source.evidence_kind == "screen" or body.expected_evidence == "transcript", 409,
+        _require(source.evidence_kind == body.expected_evidence, 409,
                  "what would be sent changed since it was shown: open Move again")
         _require(body.daemon_vendor == handoff.daemon_vendor(), 409,
                  "who would read it changed since it was shown: open Move again")

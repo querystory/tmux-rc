@@ -194,15 +194,17 @@ _TIMEOUT_MS = int(os.environ.get("TMUXRC_LLM_TIMEOUT_MS", "20000"))
 _DEADLINE_S = _TIMEOUT_MS / 1000 + 10
 _MAX_CALLS = 8
 _slots = threading.BoundedSemaphore(_MAX_CALLS)
+_ask_slots = threading.BoundedSemaphore(2)  # ask's own: a person's call never takes a pane's
 
 
-def _generate(deadline: float | None = None, **kwargs):
+def _generate(deadline: float | None = None, slots=None, **kwargs):
     """generate_content under the overall deadline (see _DEADLINE_S)."""
-    return _with_deadline(lambda: _client().models.generate_content(**kwargs), "vertex", deadline)
+    return _with_deadline(lambda: _client().models.generate_content(**kwargs), "vertex", deadline,
+                          slots)
 
 
-def _with_deadline(request, backend: str, deadline: float | None = None):
-    slots = _slots  # the one this call took, released by this call's thread
+def _with_deadline(request, backend: str, deadline: float | None = None, slots=None):
+    slots = slots or _slots  # the one this call took, released by this call's thread
     if not slots.acquire(blocking=False):
         raise TimeoutError
     future = Future()
@@ -438,6 +440,7 @@ def _complete(
     thinking: str | None = None,
     model: str | None = None,
     timeout: float | None = None,
+    slots=None,
 ) -> tuple[str, tuple[int, int, int, float]]:
     # A `timeout` other than the panes' (the client's own) moves the overall deadline too.
     deadline = timeout and timeout + 10
@@ -449,7 +452,7 @@ def _complete(
             answer, usage = _with_deadline(partial(
                 llm_compatible.complete, endpoint, system, text, image_png=image_png,
                 timeout=timeout or _TIMEOUT_MS / 1000,
-            ), endpoint.api, deadline)
+            ), endpoint.api, deadline, slots)
         except llm_compatible.InvalidCompletionError as e:
             e.usage = e.usage and priced(*e.usage)
             raise
@@ -465,7 +468,8 @@ def _complete(
     if timeout:
         config["http_options"] = types.HttpOptions(timeout=int(timeout * 1000))
     resp = _generate(model=model or _MODEL, contents=parts,
-                     config=types.GenerateContentConfig(**config), deadline=deadline)
+                     config=types.GenerateContentConfig(**config), deadline=deadline,
+                     slots=slots)
     answer = resp.text
     usage = _tokens_cost(resp, model)
     if not isinstance(answer, str) or not answer.strip():
@@ -593,23 +597,26 @@ def ask(system: str, text: str, *, kind: str, model: str | None = None,
         backend, used = (endpoint.api, endpoint.model) if endpoint else (provider(),
                                                                          model or _MODEL)
         answer, usage = _complete(endpoint, system, text, thinking=thinking, model=model,
-                                  timeout=timeout)
+                                  timeout=timeout, slots=_ask_slots)
         if endpoint is not None and endpoint.api == "anthropic":
             answer = _unwrap_json_fence(answer)
         result, msg = _parse_json(answer, epoch, redact=True), None
+        logged = None
     except Exception as e:  # noqa: BLE001 - whatever it was, the person is told
         result, msg = None, _handle_llm_error(e, 0, backend)  # at 0: before any pause, so none
         usage = usage or getattr(e, "usage", None)
+        # Its words are a person's pages, not the pane text the logs are for: an unknown
+        # error, whose text may echo them, is logged by its type alone.
+        logged = type(e).__name__ if msg == str(e)[:200] else msg
     if usage:  # an answer of no use was still billed
         _record(usage, backend, used, kind)
     if msg:
         _totals["errors"] += 1
         _metrics.info(json.dumps(
-            {"ts": time.time(), "kind": kind, "provider": backend, "error": msg}))
-    _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s {msg or 'ok'}")
-    # Its words are a person's pages, not the pane text the debug export is for.
+            {"ts": time.time(), "kind": kind, "provider": backend, "error": logged}))
+    _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s {logged or 'ok'}")
     _emit("", None, time.time() - t0, usage, changed=True, pane_uid="", pane_label="",
-          error=msg, kind=kind, backend=backend, model=used)
+          error=logged, kind=kind, backend=backend, model=used)
     if msg:
         raise ValueError(msg)
     return result

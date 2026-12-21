@@ -169,41 +169,54 @@ class _Turns:
                                                           *self._recent])]
 
 
-def _claude_turns(path: Path) -> list[tuple[str, str]]:
-    """Stream bounded (role, text) turns from a Claude Code JSONL transcript."""
-    buf = _Turns()
+def _claude_items(path: Path) -> Iterator[tuple[str, str]]:
+    """(role, text) per record of a Claude Code JSONL transcript, streamed."""
     for e in _iter_json_lines(path):
         msg = e.get("message")
         content = msg.get("content") if isinstance(msg, dict) else None
         if e.get("isSidechain") or e.get("isMeta"):
             continue
         if e.get("type") == "user" and transcript._typed(e):  # noqa: SLF001 - shared predicate
-            buf.add("user", transcript._words(content) or "")  # noqa: SLF001
+            yield "user", transcript._words(content) or ""  # noqa: SLF001
         elif e.get("type") == "user" and isinstance(content, list):
-            buf.add("assistant", "\n".join(
+            yield "assistant", "\n".join(
                 ("[tool error] " if b.get("is_error") else "[tool] ") + text[:TOOL_RESULT_CHARS]
                 for b in content if isinstance(b, dict) and b.get("type") == "tool_result"
-                and (text := (transcript._words(b.get("content")) or "").strip())))  # noqa: SLF001
+                and (text := (transcript._words(b.get("content")) or "").strip()))  # noqa: SLF001
         elif e.get("type") == "assistant" and isinstance(content, str):
-            buf.add("assistant", content)
+            yield "assistant", content
         elif e.get("type") == "assistant" and isinstance(content, list):
-            buf.add("assistant", "\n".join(filter(None, (
+            yield "assistant", "\n".join(filter(None, (
                 b["text"].strip() if b.get("type") == "text" and isinstance(b.get("text"), str)
                 else transcript._tool_line(b)  # noqa: SLF001
-                for b in content if isinstance(b, dict)))))
-    return buf.finish()
+                for b in content if isinstance(b, dict))))
 
 
-def _codex_turns(rollouts: list[Path]) -> list[tuple[str, str]]:
-    """Stream bounded (role, text) turns from a Codex thread's rollout segments."""
-    buf = _Turns()
+def _codex_items(rollouts: list[Path]) -> Iterator[tuple[str, str]]:
+    """(role, text) per item of a Codex thread's rollout segments, streamed."""
     for log in rollouts:
         for role, kind, body, name in agent_move.codex_items(_iter_json_lines(log)):
-            if kind == "call":
-                buf.add(role, f"> {name} {body[:200]}")
-            else:
-                buf.add(role, f"[tool] {body[:TOOL_RESULT_CHARS]}" if kind else body)
+            yield role, (f"> {name} {body[:200]}" if kind == "call"
+                         else f"[tool] {body[:TOOL_RESULT_CHARS]}" if kind else body)
+
+
+def _items(session: expunge.Session, paths: list[Path]) -> Iterator[tuple[str, str]]:
+    return _claude_items(paths[0]) if session.harness == "claude" else _codex_items(paths)
+
+
+def _turns(items: Iterator[tuple[str, str]]) -> list[tuple[str, str]]:
+    buf = _Turns()
+    for role, text in items:
+        buf.add(role, text)
     return buf.finish()
+
+
+def evidence_kind(session: expunge.Session | None) -> str:
+    """What a handoff would read: "transcript" once the session has a turn, read only up to
+    that turn, else "screen"."""
+    paths = transcript_paths(session)
+    return "transcript" if paths and any(t.strip() for _, t in _items(session, paths)) \
+        else "screen"
 
 
 def transcript_paths(session: expunge.Session | None) -> list[Path]:
@@ -226,8 +239,7 @@ def extract_source(
     """The pane's conversation, read-only: its session's transcript, else (another agent, or
     no turn saved yet) its screen and scrollback."""
     paths = transcript_paths(session)
-    turns = ((_claude_turns(paths[0]) if session.harness == "claude" else _codex_turns(paths))
-             if paths else [])
+    turns = _turns(_items(session, paths)) if paths else []
     screen = "" if turns else tmux.capture_pane(pane.id, SCREEN_LINES)[-SCREEN_CHARS:]
     return Source(harness, pane.cwd, _clean_line(title, 120), tuple(paths), tuple(turns), screen,
                   tuple(dict.fromkeys(prs or ())))
@@ -267,15 +279,18 @@ def git_context(cwd: str) -> dict[str, str]:
         out["head"] = _clean_line(
             git("log", "-1", "--no-show-signature", "--pretty=%h %s").strip(), 160)
         inert = side_by_side._inert(cwd)  # noqa: SLF001
-        out["status"] = lines(
-            git("status", "--short", "--ignore-submodules=dirty", env=inert), 40)
+        out["status"] = lines(git("status", "--short", "--untracked-files=normal",
+                                  "--ignore-submodules=dirty", env=inert), 40)
         out["diff_stat"] = lines(git("diff", "--no-ext-diff", "--no-textconv", "--stat",
                                      "--ignore-submodules=dirty", env=inert), 30)
     return out
 
 
-def daemon_vendor() -> str:
-    """Who the daemon's model is, for the consent line: where a handoff's evidence goes."""
+def daemon_vendor() -> str | None:
+    """Who the daemon's model is, for the consent line: where a handoff's evidence goes. None
+    while the model is off."""
+    if os.environ.get("TMUXRC_NO_LLM") == "1":
+        return None
     endpoint = llm_compatible.classifier_endpoint()
     if endpoint is not None:
         return f"{endpoint.base_url.netloc or endpoint.api} ({endpoint.model})"

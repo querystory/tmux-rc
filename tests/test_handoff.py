@@ -54,7 +54,7 @@ CODEX_ROWS = [
 
 
 def test_claude_turns_are_the_conversation_and_its_tools(tmp_path):
-    turns = handoff._claude_turns(_jsonl(tmp_path / "a.jsonl", CLAUDE_ROWS))
+    turns = handoff._turns(handoff._claude_items(_jsonl(tmp_path / "a.jsonl", CLAUDE_ROWS)))
     assert [r for r, _ in turns] == ["user", "assistant"]
     assert turns[0][1] == "Check the pump"
     assert "pump.py" in turns[1][1] and "[tool error] psi = 12" in turns[1][1]
@@ -63,7 +63,7 @@ def test_claude_turns_are_the_conversation_and_its_tools(tmp_path):
 
 def test_codex_turns_read_by_the_native_moves_parser(tmp_path):
     log = _jsonl(tmp_path / "r.jsonl", CODEX_ROWS)
-    assert handoff._codex_turns([log]) == [
+    assert handoff._turns(handoff._codex_items([log])) == [
         ("user", "Check the fan"),
         ("assistant", "> shell cat fan.py\n\n[tool] rpm = 9\n\nIt is slow.")]
     assert [r for r, _ in agent_move.codex_turns([log])] == ["user", "assistant"]
@@ -72,7 +72,7 @@ def test_codex_turns_read_by_the_native_moves_parser(tmp_path):
 def test_an_oversized_record_is_skipped(tmp_path):
     log = _jsonl(tmp_path / "a.jsonl", [{"blob": "x" * (handoff.MAX_JSONL_LINE + 70_000)},
                                         *CLAUDE_ROWS])
-    assert handoff._claude_turns(log)[0] == ("user", "Check the pump")
+    assert handoff._turns(handoff._claude_items(log))[0] == ("user", "Check the pump")
 
 
 def _long(n, size):
@@ -190,6 +190,9 @@ def test_git_facts_run_none_of_the_repositorys_programs(tmp_path):
     assert facts["branch"] == "vent-fix" and facts["head"].endswith("first valve")
     assert "valve.py" in facts["status"] and "valve.py" in facts["diff_stat"]
     assert not ran.exists()
+    git("config", "status.showUntrackedFiles", "no")
+    (repo / "pump.py").write_text("rpm = 9\n")
+    assert "pump.py" in handoff.git_context(str(repo))["status"]  # new work is never hidden
     assert handoff.git_context(str(tmp_path)) == handoff.git_context("") == {}
 
 
@@ -231,17 +234,22 @@ def test_a_brief_is_a_call_of_its_own_never_the_panes(monkeypatch):
     for name in ("_emit", "_trace"):
         monkeypatch.setattr(llm, name, lambda *a, **kw: seen.append((a, kw)))
 
-    def complete(*_a, timeout, **_kw):
+    def complete(*_a, timeout, slots, **_kw):
         waits.append(timeout)
-        if len(waits) > 1:
+        assert slots is not llm._slots  # never one a pane read needs
+        if len(waits) == 2:
             raise TimeoutError
+        if len(waits) == 3:
+            raise RuntimeError("the provider echoed SECRET")
         return '{"goal": "SECRET"} SECRET', (10, 0, 5, 0.0)
     monkeypatch.setattr(llm, "_complete", complete)
     paused = dict(llm._backoff)
     assert "SECRET" in handoff.build_preview(_source(turns=(("user", "SECRET"),)))["brief"]
     with pytest.raises(RuntimeError, match="timed out"):
         handoff.build_preview(_source())
-    assert waits == [handoff.COMPACT_TIMEOUT_S] * 2 and llm._backoff == paused
+    with pytest.raises(RuntimeError):
+        handoff.build_preview(_source())
+    assert waits == [handoff.COMPACT_TIMEOUT_S] * 3 and llm._backoff == paused
     assert llm.last_error["msg"] == "the panes' own" and seen and "SECRET" not in str(seen)
 
 
@@ -403,9 +411,16 @@ def test_a_source_that_changes_while_it_is_read_is_not_sent(desk, monkeypatch):
     assert desk.post("handoff/preview").status_code == 409 and desk.sent == []
 
 
-def test_a_transcript_is_not_sent_where_a_screen_was_shown(desk):
+def test_only_the_evidence_shown_is_sent(desk, tmp_path):
     assert desk.post("handoff/preview", expected_evidence="screen").status_code == 409
-    assert desk.sent == []
+    _jsonl(tmp_path / f"one/projects/p/{SID}.jsonl", [{"type": "summary"}])  # no turn yet
+    assert desk.post("handoff/preview").status_code == 409  # the screen was never shown
+    assert desk.options().json()["evidence_kind"] == "screen" and desk.sent == []
+
+
+def test_nothing_is_sent_once_the_model_is_turned_off(desk, monkeypatch):
+    monkeypatch.setenv("TMUXRC_NO_LLM", "1")
+    assert desk.post("handoff/preview").status_code == 409 and desk.sent == []
 
 
 def test_nothing_is_sent_to_a_provider_the_sheet_did_not_name(desk, monkeypatch):
