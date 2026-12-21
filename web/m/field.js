@@ -28,8 +28,10 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   const key = p => !String(p.pane_id).includes(':') && `${p.pane_id}:${p.birth ?? 'unknown'}`; // a peer's ids carry its name
   const names = new Map(live.map(p => [key(p), paneName(p)]));
   if (busy || unchanged(root, [data, !data && loading, String(scope.tools), scope.session, ...[...names].flat()])) return;
+  // The head stays put across rebuilds, so Back or the filter in it keeps the keyboard.
   const head = root.querySelector(':scope > .landing-head') || pageHead('Activity by pane', icon, back);
-  if (!data) return root.replaceChildren(head, el('p', 'muted', loading ? 'Loading today…' : 'History unavailable. Retrying automatically.'));
+  const body = (...nodes) => { if (head.parentNode !== root) root.prepend(head); [...root.children].forEach(n => n !== head && n.remove()); root.append(...nodes); };
+  if (!data) return body(el('p', 'muted', loading ? 'Loading today…' : 'History unavailable. Retrying automatically.'));
   const d = data; // this view's day: a later fetch or midnight reaches its handlers only by a rebuild
   // Drawn and read to the second; the slider steps by the minute, read at its middle, and playback
   // by five, so the day plays in about 13 s.
@@ -58,7 +60,11 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   const rows = all.filter(r => ran.has(r.uid)).sort((a, b) => a.session.localeCompare(b.session) || b.busy - a.busy), idle = panes.size - ran.size;
   const stateAt = (r, s) => within(r.runs, s)?.[2] ?? null;
   const countsAt = s => { const n = STATES.map(() => 0); for (const r of all) { const v = stateAt(r, s); if (v !== null) n[v]++; } return n; };
-  if (cursor < 0 || cursor >= E) { let best = -1; for (let k = 0; k < N; k++) { const n = countsAt(sample(k))[1]; if (n > best) { best = n; cursor = sample(k); } } }
+  // Opening: the moment the most panes ran, tried at the start of every Running run; else now.
+  if (cursor < 0 || cursor >= E) {
+    let best = 0; cursor = E - 0.5;
+    for (const r of all) for (const [a, , v] of r.runs) if (v === 1) { const n = countsAt(a + 0.5)[1]; if (n > best) { best = n; cursor = a + 0.5; } }
+  }
 
   const panel = el('section', 'atlas-panel af-panel'), field = el('div', 'af-field'), axis = el('div', 'af-axis'), tip = el('div', 'af-tip');
   const phone = matchMedia('(max-width: 699px)').matches, every = (phone ? 180 : E > 57600 ? 120 : 60) * 60;
@@ -75,10 +81,13 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
     label.append(el('b', logo ? 'af-tool' : '', r.tool), r.title ? el('span', '', r.title) : el('i', '', `ended ${time(r.end)}`), r.dot = el('span', 'af-dot'));
     // Each run at its recorded width, never widened into time no run covered (ticks: below).
     for (const [a, b, s] of r.runs) r.bar.append(svg('rect', { x: a, y: 0, width: b - a, height: 1, fill: `var(--chart-s${s})` }));
-    r.bar.dataset.row = i;
+    Object.assign(r.bar.dataset, { row: i, key: `row:${r.uid}:${r.session}:${r.tool}` });
+    r.bar.setAttribute('tabindex', i ? -1 : 0); // one tab stop; the arrows move (onkeydown)
+    r.bar.setAttribute('aria-label', label.title);
     field.append(label, r.bar);
   });
   tip.hidden = true;
+  tip.setAttribute('role', 'status'); // a keyboard's reading is spoken
 
   // The cursor: a slider, a tap or drag across the rows (which reads the stretch tapped), or play.
   const now = el('div', 'af-now'), readout = el('time'), counts = el('div', 'af-counts'), play = el('button', 'af-play'), line = el('div', 'af-cursor');
@@ -126,6 +135,16 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   };
   field.onpointermove = e => { if (held) point(e); };
   field.onpointerup = field.onpointercancel = () => { held = null; settle(); };
+  // The keyboard: Left and Right move the cursor a minute and read the focused row there, Up and
+  // Down move between rows; focusing a row reads it at the cursor.
+  field.onkeydown = e => {
+    const i = +e.target.dataset?.row, step = { ArrowLeft: -60, ArrowRight: 60 }[e.key], to = { ArrowUp: i - 1, ArrowDown: i + 1 }[e.key];
+    if (Number.isNaN(i) || (!step && to === undefined)) return;
+    e.preventDefault();
+    if (step) { stop(); set(cursor + step); read(rows[i], cursor); }
+    else if (rows[to]) { e.target.setAttribute('tabindex', -1); rows[to].bar.setAttribute('tabindex', 0); rows[to].bar.focus(); }
+  };
+  field.addEventListener('focusin', e => { const r = rows[e.target.dataset?.row]; if (r) read(r, cursor); });
   play.onclick = () => {
     if (timer) return stop();
     if (cursor >= E - 0.5) set(0);
@@ -140,11 +159,12 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   if (timeline) { panel.append(range, axis, field); set(cursor); }
   if (idle) panel.append(el('p', 'muted af-idle', `${idle} ${rows.length ? 'more ' : ''}panes idle all day`));
   if (!all.length) panel.append(el('p', 'muted', timeline ? 'No panes today.' : 'Nothing recorded today.'));
-  const focused = root.contains(document.activeElement) && document.activeElement.matches('.af-range, .af-play') && document.activeElement.className;
-  root.replaceChildren(head, el('p', 'muted af-sub', `Today to ${clock(d.now)} · ${panes.size} panes`), ...timeline ? [now] : [], panel);
+  const active = document.activeElement, focused = root.contains(active) && (active.dataset?.key || (active.matches('.af-range, .af-play') && `.${active.className}`));
+  body(el('p', 'muted af-sub', `Today to ${clock(d.now)} · ${panes.size} panes`), ...timeline ? [now] : [], panel);
   root._ticks?.disconnect();
   (root._ticks = new ResizeObserver(ticks)).observe(field); // it calls ticks once at the start too
-  if (focused) root.querySelector(`.${focused}`).focus({ preventScroll: true }); // a refetch keeps the keyboard's place
+  // A refetch keeps the keyboard's place: on the slider, Play, or the row it was on.
+  if (focused && !head.contains(active)) (focused.startsWith('.') ? root.querySelector(focused) : rows.find(r => r.bar.dataset.key === focused)?.bar)?.focus({ preventScroll: true });
   const reading = inspected && rows.find(r => [r.uid, r.session, r.tool].every((v, i) => v === inspected[i])); // and the tip its stretch
   if (reading) read(reading, Math.min(inspected[3], E - 0.5));
 }
