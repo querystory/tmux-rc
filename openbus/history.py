@@ -486,7 +486,7 @@ class History:
         bucket size, so a client can average over a window that starts before the chart."""
         now = time.time() if now is None else now
         with self.connect() as db:
-            live_start = db.execute("SELECT min(t) FROM snapshots").fetchone()[0]
+            live_start = db.execute("SELECT min(t) FROM snapshot_intervals").fetchone()[0]
             log_start = db.execute(
                 "SELECT min(t) FROM log_observations WHERE valid_until IS NOT NULL",
             ).fetchone()[0]
@@ -503,24 +503,58 @@ class History:
                         math.ceil(desired / 86400) * 86400)
             start = math.floor(max(first, start - lead_span) / step) * step
             goal = db.execute("SELECT value FROM metadata WHERE key=?", (GOAL_KEY,)).fetchone()
+            buckets = range(int(start), int(now) + 1, step)
+            first_at = min(buckets[0] + step - 0.001, now) if buckets else now
             records = db.execute(
                 "SELECT t, uid, tool, state, valid_until FROM log_observations "
                 "WHERE t>=? AND t<=? AND valid_until IS NOT NULL ORDER BY t, uid",
                 (start - BACKFILL_TTL, min(now, live_start) if live_start else now),
-            ).fetchall()
-            samples, known, cursor = [], {}, 0
-            for bucket in range(int(start), int(now) + 1, step):
-                at = min(bucket + step - 0.001, now)
-                live = db.execute(
-                    "SELECT last_seen, panes FROM snapshots WHERE t<=? ORDER BY t DESC LIMIT 1",
-                    (at,),
-                ).fetchone()
-                source, panes, versioned = "gap", None, False
-                if live and at - live[0] <= COVERAGE:
-                    source, payload = "daemon", json.loads(live[1])
+            ).fetchall() if buckets and (live_start is None or first_at < live_start) else []
+            # Resolve each bucket's covering interval via one indexed recursive-CTE query
+            # so work stays O(B log S) even for wide "all" queries over years of history.
+            bucket_pids = [
+                row[0] for row in db.execute(
+                    "WITH RECURSIVE b(bucket) AS ("
+                    "  SELECT ?1 UNION ALL SELECT bucket + ?2 FROM b WHERE bucket + ?2 <= ?3"
+                    ") SELECT ("
+                    "  SELECT CASE WHEN min(b.bucket + ?2 - 0.001, ?4) - s.last_seen <= ?5 "
+                    "         THEN s.payload_id END "
+                    "  FROM snapshot_intervals s "
+                    "  WHERE s.t <= min(b.bucket + ?2 - 0.001, ?4) "
+                    "  ORDER BY s.t DESC LIMIT 1"
+                    ") FROM b",
+                    (buckets[0], step, buckets[-1], now, COVERAGE),
+                )
+            ] if buckets and live_start is not None else [None] * len(buckets)
+            # Decode and aggregate each distinct referenced payload_id once.
+            needed = list({pid for pid in bucket_pids if pid is not None})
+            agg_cache = {}
+            for i in range(0, len(needed), 900):
+                chunk = needed[i:i + 900]
+                placeholders = ",".join("?" * len(chunk))
+                for pid, raw in db.execute(
+                    f"SELECT id, panes FROM inventory_payloads WHERE id IN ({placeholders})",
+                    chunk,
+                ):
+                    payload = json.loads(raw)
                     versioned = isinstance(payload, dict) and payload.get("version") == 2
                     panes = payload["panes"] if versioned else payload
-                elif live_start is None or at < live_start:
+                    counts, groups = grouped(panes)
+                    agg_cache[pid] = (
+                        counts, groups,
+                        sum_counts(groups, "foreground") if panes or versioned else None,
+                        sum_counts(groups, "background") if panes or versioned else None,
+                    )
+            samples, known, cursor = [], {}, 0
+            for bucket, pid in zip(buckets, bucket_pids, strict=True):
+                if pid is not None:
+                    counts, groups, fg, bg = agg_cache[pid]
+                    samples.append({"t": bucket * 1000, "n": counts, "groups": groups,
+                                    "source": "daemon", "foreground": fg, "background": bg})
+                    continue
+                at = min(bucket + step - 0.001, now)
+                source, panes = "gap", None
+                if live_start is None or at < live_start:
                     while cursor < len(records) and records[cursor][0] <= at:
                         t, uid, tool, state, valid_until = records[cursor]
                         known[uid] = {"t": t, "uid": uid, "tool": tool, "state": state,
@@ -534,7 +568,7 @@ class History:
                 counts, groups = grouped(panes) if panes is not None else (None, [])
                 samples.append({"t": bucket * 1000, "n": counts,
                                 "groups": groups, "source": source,
-                                **{key: sum_counts(groups, key) if panes or versioned else None
+                                **{key: sum_counts(groups, key) if panes else None
                                    for key in ("foreground", "background")}})
         return {"samples": samples, "step": step * 1000, "first": first * 1000, "now": now * 1000,
                 "goal": int(goal[0]) if goal else None,

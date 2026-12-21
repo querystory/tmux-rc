@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,18 +40,18 @@ type harness struct {
 	sessions func() ([][]string, error)            // each session's transcript files, oldest first
 	identity func(path string) (id, parent string) // from the path alone, so freshness needs no parsing
 	read     func(files []string) (Session, error)
-	changed  func(id string) (time.Time, error) // a change outside the files: a Codex rename, an opencode row
-	running  func() (map[string]Running, error) // live sessions by ID; an error, or none to call, means unknown
+	changed  func(id string) (time.Time, error)           // a change outside the files: a Codex rename, an opencode row
+	running  func(*procCache) (map[string]Running, error) // live sessions by ID; an error, or none to call, means unknown
 }
 
 var (
-	claude    = harness{"claude", claudeSessions, claudeIdentity, func(f []string) (Session, error) { return ReadClaude(f[0]) }, nil, RunningClaude}
-	codex     = harness{"codex", codexSessions, codexIdentity, ReadCodex, codexRenamed, RunningCodex}
+	claude    = harness{"claude", claudeSessions, claudeIdentity, func(f []string) (Session, error) { return ReadClaude(f[0]) }, nil, func(*procCache) (map[string]Running, error) { return RunningClaude() }}
+	codex     = harness{"codex", codexSessions, codexIdentity, ReadCodex, codexRenamed, runningCodex}
 	harnesses = []harness{claude, codex,
-		{"omp", ompSessions, ompIdentity, func(f []string) (Session, error) { return ReadOmp(f[0]) }, nil, RunningOmp},
+		{"omp", ompSessions, ompIdentity, func(f []string) (Session, error) { return ReadOmp(f[0]) }, nil, runningOmp},
 		{"opencode", opencodeSessions, opencodeIdentity, ReadOpencode, opencodeChanged, nil},
 		{"freehand", freehandSessions, freehandIdentity, ReadFreehand, nil, nil},
-		{"antigravity", antigravitySessions, antigravityIdentity, func(f []string) (Session, error) { return ReadAntigravity(f[0]) }, nil, RunningAntigravity}}
+		{"antigravity", antigravitySessions, antigravityIdentity, func(f []string) (Session, error) { return ReadAntigravity(f[0]) }, nil, runningAntigravity}}
 )
 
 // IndexTranscript indexes a Claude session and its subagents, skipping any whose
@@ -254,6 +256,59 @@ func writeAtomic(path string, data []byte, mtime time.Time) error {
 // in a shared database that still exists. The entry keeps
 // working (header, messages, summary); it just can't be grepped for detail or resumed.
 func MarkMissing(entry string, absent bool) error {
+	// Scan only the YAML front-matter header; avoid reading multi-megabyte bodies
+	// unless the entry actually needs to be rewritten.
+	f, err := os.Open(entry)
+	if err != nil {
+		return err
+	}
+	r := bufio.NewReaderSize(f, 4096)
+	first, err := r.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		f.Close()
+		return err
+	}
+	if first != "---\n" {
+		f.Close()
+		return nil
+	}
+	var sourceLine string
+	closed := false
+	for {
+		line, err := r.ReadString('\n')
+		if line == "---\n" {
+			closed = true
+			break
+		}
+		if line == "source_missing: true\n" {
+			f.Close()
+			return nil
+		}
+		if sourceLine == "" && strings.HasPrefix(line, "source: ") {
+			sourceLine = line
+		}
+		if err != nil {
+			f.Close()
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+	}
+	f.Close()
+	if !closed || sourceLine == "" {
+		return nil
+	}
+	raw, _ := strings.CutPrefix(sourceLine, "source: ")
+	src, err := strconv.Unquote(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("%s: bad source line: %w", entry, err)
+	}
+	if !absent {
+		if _, err := os.Stat(src); !errors.Is(err, os.ErrNotExist) {
+			return err // present, or unknown: either way not known to be gone
+		}
+	}
 	data, err := os.ReadFile(entry)
 	if err != nil {
 		return err
@@ -263,22 +318,6 @@ func MarkMissing(entry string, absent bool) error {
 	if end < 0 || bytes.Contains(data[:end+1], []byte("\nsource_missing: true\n")) {
 		return nil
 	}
-	for line := range strings.Lines(string(data[:end+1])) {
-		raw, ok := strings.CutPrefix(line, "source: ")
-		if !ok {
-			continue
-		}
-		src, err := strconv.Unquote(strings.TrimSpace(raw))
-		if err != nil {
-			return fmt.Errorf("%s: bad source line: %w", entry, err)
-		}
-		if !absent {
-			if _, err := os.Stat(src); !errors.Is(err, os.ErrNotExist) {
-				return err // present, or unknown: either way not known to be gone
-			}
-		}
-		// The epoch mtime matches no transcript, so one restored later gets rebuilt.
-		return writeAtomic(entry, bytes.Replace(data, []byte(line), []byte(line+"source_missing: true\n"), 1), time.Unix(0, 0))
-	}
-	return nil
+	// The epoch mtime matches no transcript, so one restored later gets rebuilt.
+	return writeAtomic(entry, bytes.Replace(data, []byte(sourceLine), []byte(sourceLine+"source_missing: true\n"), 1), time.Unix(0, 0))
 }

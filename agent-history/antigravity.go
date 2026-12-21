@@ -185,11 +185,15 @@ func readJSON(path string, v any) error {
 // holding no lock shows no conversation here, whatever its command line names: after
 // /resume that name is stale, and a wrong conversation is worse than none.
 func RunningAntigravity() (map[string]Running, error) {
+	return runningAntigravity(nil)
+}
+
+func runningAntigravity(procs *procCache) (map[string]Running, error) {
 	var presence []string
 	for _, dir := range antigravityDirs() {
 		presence = append(presence, filepath.Join(dir, "presence"))
 	}
-	return openTranscripts("agy", ".lock", nil, func(path string) string {
+	return openTranscripts(procs, "agy", ".lock", nil, func(path string) string {
 		return strings.TrimSuffix(filepath.Base(path), ".lock")
 	}, presence...)
 }

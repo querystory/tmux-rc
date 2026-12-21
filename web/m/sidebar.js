@@ -204,13 +204,22 @@ export function setupSidebar(ctx) {
     return node;
   }
   // A long question shows three lines and More, which unfolds the rest in place (the pane has it all too).
-  function fit(node) {
-    const items = node.querySelector(".sb-items"), more = node.querySelector(".sb-more"), full = node.classList.contains("full");
-    more.hidden = !items.textContent || !full && items.scrollHeight <= items.clientHeight;
-    text(more, full ? "Less" : "More");
+  // Read layout across all cards before writing hidden/text so fitAll triggers one reflow, not one per card.
+  function fitNodes(nodes) {
+    const measured = [];
+    for (const node of nodes) {
+      const items = node.querySelector(".sb-items"), more = node.querySelector(".sb-more"), full = node.classList.contains("full");
+      const hide = !items.textContent || (!full && items.scrollHeight <= items.clientHeight);
+      measured.push([more, hide, full]);
+    }
+    for (const [more, hide, full] of measured) {
+      more.hidden = hide;
+      text(more, full ? "Less" : "More");
+    }
   }
+  const fit = (node) => fitNodes([node]);
   // Measured once the cards are in the list, and again when its width changes.
-  const fitAll = () => root.querySelectorAll(".sb-card").forEach(fit);
+  const fitAll = () => fitNodes(root.querySelectorAll(".sb-card"));
   new ResizeObserver(fitAll).observe(root);
   // A Needs-you card's answer buttons and its Reply composer, for the pane in `node._p`.
   function addAnswers(node) {

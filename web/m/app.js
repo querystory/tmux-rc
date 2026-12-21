@@ -1653,7 +1653,8 @@ function render() {
     node._offer = value; text(node.querySelector("code"), value);
     const send = node.querySelector(".offer-choices button"); block(send, answered?.note || sendBlock({ sending })); send.classList.toggle("picked", picked(pane, { option: value, index: -1 }));
   });
-  for (const fold of $("offers").querySelectorAll('[aria-expanded="false"]')) fold.classList.toggle("fits", fold.firstChild.scrollWidth <= fold.firstChild.clientWidth);
+  const offerFolds = [...$("offers").querySelectorAll('[aria-expanded="false"]')].map((fold) => [fold, fold.firstChild.scrollWidth <= fold.firstChild.clientWidth]);
+  for (const [fold, fits] of offerFolds) fold.classList.toggle("fits", fits);
   renderFresh(pane);
   report(pane, $("pane-summary").hidden);
   renderTasks(pane);
