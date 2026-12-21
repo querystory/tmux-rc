@@ -227,6 +227,9 @@ def test_a_question_that_moved_on_is_sent_back(sample):
     sample["decisions"][0].update(panes=["%3"], asked={"%3": "Rebase first?"})
     assert "decision fix: %3 asks nothing now" in "\n".join(wrong(sample))  # answered meanwhile
 
+    sample["decisions"][0]["buttons"][0]["pane"] = "%2"  # a Snooze for a question it never read
+    assert "decision fix: %2 asks 'Which covers?' now" in "\n".join(wrong(sample))
+
 
 def test_a_menu_gets_no_typed_line(sample, monkeypatch):
     menu = {"prompt": "Which covers?", "answer_style": "cursor"}
