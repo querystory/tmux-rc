@@ -60,10 +60,12 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   const rows = all.filter(r => ran.has(r.uid)).sort((a, b) => a.session.localeCompare(b.session) || b.busy - a.busy), idle = panes.size - ran.size;
   const stateAt = (r, s) => within(r.runs, s)?.[2] ?? null;
   const countsAt = s => { const n = STATES.map(() => 0); for (const r of all) { const v = stateAt(r, s); if (v !== null) n[v]++; } return n; };
-  // Opening: the moment the most panes ran, tried at the start of every Running run; else now.
+  // Opening: the moment the most panes ran, from one sweep of every Running run's start and end
+  // (an end before a start at the same second); else now.
   if (cursor < 0 || cursor >= E) {
-    let best = 0; cursor = E - 0.5;
-    for (const r of all) for (const [a, , v] of r.runs) if (v === 1) { const n = countsAt(a + 0.5)[1]; if (n > best) { best = n; cursor = a + 0.5; } }
+    const edges = all.flatMap(r => r.runs.filter(x => x[2] === 1).flatMap(([a, b]) => [[a, 1], [b, -1]])).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+    let n = 0, best = 0; cursor = E - 0.5;
+    for (const [t, step] of edges) if ((n += step) > best) { best = n; cursor = t + 0.5; }
   }
 
   const panel = el('section', 'atlas-panel af-panel'), field = el('div', 'af-field'), axis = el('div', 'af-axis'), tip = el('div', 'af-tip');
@@ -106,6 +108,7 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   // daemon's watch began or ended (watched, the pane was not open in this row's session and tool,
   // closed or moved; else nothing was seen).
   const read = (r, s) => {
+    inspected = [r.uid, r.session, r.tool, s]; // a tap's or the keyboard's: a rebuild reopens it
     const run = within(r.runs, s), watched = within(d.covered, s);
     const a = run ? run[0] : Math.max(0, ...r.runs.filter(x => x[1] <= s).map(x => x[1]), ...d.covered.flat().filter(t => t <= s));
     const b = run ? run[1] : Math.min(E, ...r.runs.filter(x => x[0] > s).map(x => x[0]), ...d.covered.flat().filter(t => t > s));
@@ -121,7 +124,7 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   const settle = () => { if (busy && !timer && !held && !sliding) { busy = false; changed(); } };
   const stop = () => { clearInterval(timer); timer = null; play.innerHTML = icon('play', 16); play.ariaLabel = 'Play the day'; settle(); };
   const second = e => { const box = held.bar.getBoundingClientRect(); return Math.max(0, Math.min(E - 0.5, (e.clientX - box.left) / box.width * E)); };
-  const point = e => { const t = tick(held, second(e)), s = t ? (t[0] + t[1]) / 2 : second(e); set(s); read(held, s); inspected = [held.uid, held.session, held.tool, s]; };
+  const point = e => { const t = tick(held, second(e)), s = t ? (t[0] + t[1]) / 2 : second(e); set(s); read(held, s); };
   const unread = () => { tip.hidden = true; inspected = null; };
   range.oninput = () => { unread(); set(sample(+range.value)); stop(); }; // the time first: stopping may redraw from it
   range.onpointerdown = () => { sliding = busy = true; };
@@ -141,7 +144,7 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
     const i = +e.target.dataset?.row, step = { ArrowLeft: -60, ArrowRight: 60 }[e.key], to = { ArrowUp: i - 1, ArrowDown: i + 1 }[e.key];
     if (Number.isNaN(i) || (!step && to === undefined)) return;
     e.preventDefault();
-    if (step) { stop(); set(cursor + step); read(rows[i], cursor); }
+    if (step) { set(cursor + step); read(rows[i], cursor); stop(); } // the time first: stopping may redraw from it
     else if (rows[to]) { e.target.setAttribute('tabindex', -1); rows[to].bar.setAttribute('tabindex', 0); rows[to].bar.focus(); }
   };
   field.addEventListener('focusin', e => { const r = rows[e.target.dataset?.row]; if (r) read(r, cursor); });
@@ -164,7 +167,9 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   root._ticks?.disconnect();
   (root._ticks = new ResizeObserver(ticks)).observe(field); // it calls ticks once at the start too
   // A refetch keeps the keyboard's place: on the slider, Play, or the row it was on.
-  if (focused && !head.contains(active)) (focused.startsWith('.') ? root.querySelector(focused) : rows.find(r => r.bar.dataset.key === focused)?.bar)?.focus({ preventScroll: true });
+  const row = rows.find(r => r.bar.dataset.key === focused); // the row group's tab stop moves with it
+  if (row) { rows[0].bar.setAttribute('tabindex', -1); row.bar.setAttribute('tabindex', 0); }
+  if (focused && !head.contains(active)) (row ? row.bar : focused.startsWith('.') && root.querySelector(focused))?.focus({ preventScroll: true });
   const reading = inspected && rows.find(r => [r.uid, r.session, r.tool].every((v, i) => v === inspected[i])); // and the tip its stretch
   if (reading) read(reading, Math.min(inspected[3], E - 0.5));
 }
