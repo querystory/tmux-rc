@@ -307,3 +307,8 @@ def test_a_pane_replaced_during_the_lookup_is_refused(agents, tmp_path, monkeypa
     r = TestClient(S.app).post(f"/api/panes/{keep.replace('%', '%25')}/pin",
                                json={"birth": w.pane_birth(keep)})
     assert r.status_code == 409 and not session_pins.store().exists()
+
+
+def test_a_closed_pane_asks_for_one_early_sample(pins):
+    assert pins.resolve(BOOT, [B], {}, 0)  # A just closed: the watcher samples at once
+    assert not pins.resolve(BOOT, [B], {}, 0)  # still waiting: retried on the recorder's interval
