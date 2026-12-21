@@ -493,7 +493,8 @@ def _fold(text: str, quote: str = "") -> tuple[str, list[tuple[str, int, str, st
     """`text` as it reads, lower case without spaces, and each character with where it
     stands, the target it links to and the gap before it (a frame's bars are gap). A link
     ("[label](url)" in the capture) is its label; its own address written out after it
-    ("label (url)") says nothing new, so it is left out unless `quote` has it."""
+    ("label (url)") says nothing new, so it is left out unless `quote` has it, however a narrow
+    pane wraps it (one row break inside it is no break)."""
     where = list(range(len(text)))
     targets: list = [""] * len(text)  # None: link markup, which does not show
     for m in _LINK_TARGET_RE.finditer(text):
@@ -511,7 +512,8 @@ def _fold(text: str, quote: str = "") -> tuple[str, list[tuple[str, int, str, st
         gap, link = "", url or link
         size = len(link) + 2
         if (c == ")" and link and seen[-size - 1:][0][2] == link
-                and "".join(x[3] + x[0] for x in seen[-size:]).lstrip() == (address := f"({link})")
+                and "".join(x[3] * (x[3].count("\n") != 1) + x[0] for x in seen[-size:]).lstrip()
+                == (address := f"({link})")
                 and address.lower() not in quote):
             del seen[-size:]
     seen.append((" ", len(text), "", gap + "\n"))

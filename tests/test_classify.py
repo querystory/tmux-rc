@@ -2518,3 +2518,14 @@ def test_a_long_url_wrapped_across_a_bar_is_one_word():
     assert classify_mod._occurrences(prompt, rows)
     assert not classify_mod._occurrences(prompt, rows.replace("\n", "\n │\n"))
     assert not classify_mod._occurrences("yes", "y\nes")
+
+
+def test_a_links_repeated_address_wrapped_across_rows_is_still_that_link():
+    """Codex's "label (url)" in a narrow pane: the repeated address wraps mid-token onto the
+    next row, and still says nothing new, so the question quoted without it is on screen."""
+    url = "https://example-org.github.io/kettle/docs/brewing-guide/"
+    rows = (f"  Read the [guide]({url})\n  ([https://example-org.github.io/kettle/docs/brew]({url})"
+            f"\n  [ing-guide/]({url}))?")
+    assert classify_mod._occurrences("Read the guide?", rows)
+    assert classify_mod._occurrences(f"Read the guide ({url})?", rows)
+    assert not classify_mod._occurrences("Read the guide?", rows.replace("\n  [ing", "\n\n  [ing"))
