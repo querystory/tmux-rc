@@ -144,5 +144,18 @@ def test_reopening_on_a_new_screen_is_read_at_the_first_gap(pane):
     was = footer._reads["%1"]
     was.gap, was.last = footer.MAX_GAP, pane.now + 3599  # the slow read lands a second before
     pane([*TALK, *MENU], 3600)
-    pane([*TALK, *MENU], footer.GAP)
+    pane([*TALK, *MENU], footer.GAP - 1.01)
+    assert len(pane.asked) == 1
+    pane([*TALK, *MENU], 0.01)
     assert len(pane.asked) == 2
+
+
+def test_the_screen_last_read_is_read_again_after_reopening_cleared_it(pane):
+    """Reopened on a menu that closes before it is read: the composer is back as last read,
+    and is read again rather than left at the plain bottom."""
+    pane.answers = [3, 3]
+    pane([*TALK, *BOX, *STATUS])
+    footer._reads["%1"].last = pane.now + 3599
+    pane([*TALK, *MENU], 3600)
+    pane([*TALK, *BOX, *STATUS], footer.GAP)
+    assert pane([*TALK, *BOX, *STATUS], 0.25) == 3
