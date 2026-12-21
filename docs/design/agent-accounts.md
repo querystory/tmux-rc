@@ -276,8 +276,9 @@ incarnation and session, one move at a time, the PATH check, a new window in the
 and cwd, the audit, never a kill); only what lands on the target differs. After either method
 the old pane is closed by hand.
 
-The target gets the conversation itself, not a summary. The person's messages and the
-replies carry over word for word, each tool call and result as a text note (a result cut to
+The target gets the conversation itself: no summary is written for the move. What Claude
+Code had already compacted arrives as Claude's own summary of it (below). Otherwise the
+person's messages and the replies carry over word for word, each tool call and result as a text note (a result cut to
 4,000 characters), and reasoning stays behind, since each vendor signs or encrypts its own.
 Those are the rules of Codex's own Claude Code importer, and both directions follow them, so
 the history reads the same either way:
@@ -287,9 +288,28 @@ the history reads the same either way:
   thread it names. The importer reads only `$HOME/.claude/projects` and resolves links, so
   the app-server runs with `HOME` on a staging folder holding a copy, under tmux-rc's state
   dir, and `CODEX_HOME` on the chosen account; its environment is only those and `PATH`,
-  never the daemon's keys. The copy's path is fixed per source account because Codex's
-  import ledger keys on it: moving the same session again appends its new turns to the
-  first imported thread, which is refused while that thread runs.
+  never the daemon's keys.
+
+  The copy starts at the session's last compaction: its summary, the few messages Claude
+  Code kept word for word beside it, and everything since, which is what Claude itself was
+  working from. The importer would otherwise replay all that came before, often more than
+  Codex's own window, and Codex would spend quota compacting it again. The price is that
+  older words arrive only as Claude's summary. A compaction still being written has no
+  summary yet, so it does not count, and neither does a subagent's. The source is only read.
+
+  Moving the same session again appends its new turns to the thread it made before, since
+  the copy's path is fixed per source account and Codex's import ledger keys on it. A thread
+  that is running is refused. Codex extends a thread only while it ends as the importer left
+  it and the copy still begins the same. After a turn of Codex's own, or another compaction,
+  it imports nothing and reports neither success nor failure. Returning the old thread then
+  would silently drop the new turns, so tmux-rc compares the copy's hash with the one in the
+  ledger: the same means nothing was said, and the existing thread is right; a different one
+  is imported from a new path into a new thread, which later moves then extend. The earlier
+  thread stays as it was, with Codex's own turns, which the new one does not have: merging
+  the two histories would mean inventing an order for them. The copy holds only the
+  messages and the session's title, and the comparison allows for a new title, so what an
+  idle session logs about itself does not look like a change. A failure the importer does
+  report refuses the move.
 - **Codex → Claude Code** writes a new Claude transcript under the chosen account, in the
   project folder Claude Code keeps for the cwd, and resumes it with `claude --resume`. The
   person's messages come from Codex's events, since its user-role items also carry the
@@ -298,6 +318,32 @@ the history reads the same either way:
   that keeps only its start, so the first Claude turn stays affordable. Claude's transcript
   format is undocumented, which is the risk of this direction; a writer this small is cheap
   to follow when it changes.
+
+The new session then gets one first message, a **handoff note** (`agent_move.note`),
+because the history alone does not tell the new agent that it moved, that the files may
+have changed since, or that a step was cut off. The note says which agent the conversation
+came from, where the full original transcript is, the git branch and the first lines of
+`git status` (a new folder is one line), and recent tool calls that had no result yet. It
+asks the agent to check where things stand, say what is done and what is left, and then
+wait: the old pane may still be running in the same folder, and two agents editing one
+checkout is the worst outcome of a move. Waiting is an instruction, not a lock. The turn
+is spent on the target account. The sheet says so, and that the branch, file names and the
+full transcript are within the new agent's reach: searching that file can show the new
+vendor what the notes leave out, uncut tool output and any reasoning saved as text. The
+path stays in because the notes are cut, and the agent is told to use it when they are not
+enough. An account move gets no note: it is the same agent with its whole transcript.
+
+Code builds the note, with no model call. What it says are facts tmux-rc can read for
+itself, and the conversation is already there. An AI summary would have to come from the
+old account, which is often out of quota when someone moves, or from the new one, which
+has to read the history anyway; and it can leave something out without anyone noticing.
+The note travels as an argument of the resume command, which both CLIs take as the first
+prompt, so it stays small (tmux refuses a command over 16 KB) and holds only what any
+local user may see in a process list: paths, branch and file names, and tool names, never
+the conversation or a tool's input or output. Nothing replays it, since a later resume is
+built from the session's id alone. Outside a repository, or when git is slow, the note
+goes without the git lines; git runs none of the repository's own helpers for it, as in
+side by side.
 
 Writing structured tool calls instead of notes was rejected: a model that "remembers"
 calling a tool it does not have, under another vendor's schema, is worse off than one told
