@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import openbus.server as S
-from openbus import agent_history, session_pins, tmux
+from openbus import agent_history, restore, session_pins, tmux
 from openbus.history import History, pane_key
 from openbus.session_pins import SessionPins
 from openbus.watcher import Watcher
@@ -312,3 +312,24 @@ def test_a_pane_replaced_during_the_lookup_is_refused(agents, tmp_path, monkeypa
 def test_a_closed_pane_asks_for_one_early_sample(pins):
     assert pins.resolve(BOOT, [B], {}, 0)  # A just closed: the watcher samples at once
     assert not pins.resolve(BOOT, [B], {}, 0)  # still waiting: retried on the recorder's interval
+
+
+def test_a_failed_early_sample_retries_on_the_recorders_interval(agents, tmp_path, monkeypatch):
+    agents.serve()
+    keep, _other = agents.open("s-keep"), agents.open("s-other")
+    w = daemon(tmp_path)
+    assert w.pin(keep, w.pane_birth(keep), "s-keep", None)
+    w._tick()
+    tries = []
+
+    def times_out(*_a):
+        tries.append(1)
+        raise OSError("timed out")
+    monkeypatch.setattr(w._recorder, "_snapshot", times_out)
+    tmux._run(["kill-pane", "-t", keep])
+    for _ in range(3):  # the close asks for one sample at once, which fails
+        w._tick()
+    assert len(tries) == 1
+    w._recorder._at -= restore.EVERY  # a minute on
+    w._tick()
+    assert len(tries) == 2
