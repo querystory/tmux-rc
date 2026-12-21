@@ -40,15 +40,17 @@ class _FakeGemini:
         self.creates: list[tuple[str, object]] = []
         self.updates: list[tuple[str, object]] = []
         self.update_attempts: list[tuple[str, object]] = []
+        self.gets: list[str] = []
         self.deletes: list[str] = []
         self.generates: list[dict] = []
         self.create_hook = None
         self.update_hook = None
+        self.get_hook = None
         self.generate_hook = None
         self._seq = 0
         self._lock = threading.Lock()
         self.caches = SimpleNamespace(
-            create=self._create, update=self._update, delete=self._delete,
+            create=self._create, update=self._update, get=self._get, delete=self._delete,
         )
         self.models = SimpleNamespace(generate_content=self._generate_content)
 
@@ -72,6 +74,13 @@ class _FakeGemini:
                 return res
         with self._lock:
             self.updates.append((name, config))
+        return SimpleNamespace(name=name)
+
+    def _get(self, *, name):
+        with self._lock:
+            self.gets.append(name)
+        if self.get_hook is not None:
+            return self.get_hook(name=name)
         return SimpleNamespace(name=name)
 
     def _delete(self, *, name):
@@ -554,72 +563,133 @@ def test_update_429_does_not_bump_max_until_and_resumes_after_5m(env):
         _APIError("429 RESOURCE_EXHAUSTED", code=429, status="RESOURCE_EXHAUSTED"),
     )
     clock.advance(20)
+    t_429 = clock()
     assert llm.classify_text(_LONG_SYSTEM, "trigger-429") == {"activity": "idle"}
     llm._wait_prompt_caches()
     assert entry.live[1] == pytest.approx(orig_safe)
     assert entry.live[2] == pytest.approx(orig_max)
-    assert not entry.ambiguous_update
+    assert entry.ambiguous_update is None
 
-    # After 5m cooldown ends (minute 13, well before minute 38): normal creation resumes.
+    # Literal +290s past the 429 (past original expiry, still inside 5m cooldown): stays paused.
+    clock.advance(t_429 + 290 - clock())
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"cd-{i}") == {"activity": "idle"}
+        assert fake.generates[-1]["config"].cached_content is None
+        clock.advance(1)
+    llm._wait_prompt_caches()
+    assert len(fake.creates) == 1
+
+    # Literal +310s past the 429 (past 5m cooldown, well before 30m): creation resumes cleanly.
     fake.update_hook = None
-    clock.advance(llm._CACHE_RETRY_TEMP_S + 10)
+    clock.advance(t_429 + 310 - clock())
     _warm_cache(clock, use_once=True)
     assert len(fake.creates) == 2
     assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
 
 
-def test_ambiguous_update_timeout_holds_and_recovers_via_update_after_cooldown(env):
+def test_ambiguous_update_timeout_recovers_via_readonly_get(env, monkeypatch):
     fake, clock = env
+    wall = _Clock(1_800_000_120.0)  # +120s host wall-clock skew
+    monkeypatch.setattr(llm.time, "time", wall)
     initial_ttl = llm._CACHE_INITIAL_TTL_S
     full_ttl = llm._CACHE_DEFAULT_TTL_S
     margin = llm._CACHE_MARGIN_S
+    stamps: dict[str, object] = {}
+
+    def create_with_ts(*, model, config):
+        server_now = datetime.fromtimestamp(wall() - 120.0, tz=UTC)
+        stamps["server_create"] = server_now
+        fake.creates.append((model, config))
+        return SimpleNamespace(
+            name=f"projects/test/locations/global/cachedContents/{len(fake.creates)}",
+            create_time=server_now,
+            expire_time=server_now + timedelta(seconds=initial_ttl),
+        )
+
+    fake.create_hook = create_with_ts
     _warm_cache(clock, cached_reads=0)
     entry = next(iter(llm._prompt_caches.values()))
     orig_safe_until = entry.live[1]
 
     clock.advance(initial_ttl - margin - 20)
+    wall.advance(initial_ttl - margin - 20)
     for i in range(llm._CACHE_MIN_HITS):
         assert llm.classify_text(_LONG_SYSTEM, f"use-{i}") == {"activity": "idle"}
         clock.advance(2)
+        wall.advance(2)
 
     fake.update_hook = lambda **_: (_ for _ in ()).throw(TimeoutError("update timed out"))
     clock.advance(20)
+    wall.advance(20)
     t_timeout = clock()
+    server_at_update = datetime.fromtimestamp(wall() - 120.0, tz=UTC)
     assert llm.classify_text(_LONG_SYSTEM, "trigger-timeout") == {"activity": "idle"}
     llm._wait_prompt_caches()
     assert entry.live[1] == pytest.approx(orig_safe_until)
     assert entry.live[2] == pytest.approx(t_timeout + full_ttl)
-    assert entry.ambiguous_update
+    assert entry.ambiguous_update is not None
 
-    # Past orig_safe_until while still inside 5m cooldown: reads run uncached, no duplicates.
-    clock.advance(margin + 30)
+    # Outcome (a): inconclusive caches.get error keeps conservative hold (no update/create).
+    fake.get_hook = lambda **_: (_ for _ in ()).throw(TimeoutError("get timed out"))
+    clock.advance(llm._CACHE_RETRY_TEMP_S + 10)
+    wall.advance(llm._CACHE_RETRY_TEMP_S + 10)
     for i in range(llm._CACHE_MIN_HITS):
-        assert llm.classify_text(_LONG_SYSTEM, f"in-cd-{i}") == {"activity": "idle"}
+        assert llm.classify_text(_LONG_SYSTEM, f"probe-err-{i}") == {"activity": "idle"}
         assert fake.generates[-1]["config"].cached_content is None
         clock.advance(1)
+        wall.advance(1)
     llm._wait_prompt_caches()
-    assert len(fake.update_attempts) == 1 and len(fake.creates) == 1
+    assert len(fake.gets) == 1 and len(fake.update_attempts) == 1 and len(fake.creates) == 1
+    assert entry.ambiguous_update is not None
 
-    # Past 5m cooldown while update STILL times out: probe runs, keeps conservative hold.
-    clock.advance(llm._CACHE_RETRY_TEMP_S)
-    assert llm.classify_text(_LONG_SYSTEM, "probe-still-timeout") == {"activity": "idle"}
-    assert fake.generates[-1]["config"].cached_content is None
-    llm._wait_prompt_caches()
-    assert len(fake.update_attempts) == 2 and len(fake.creates) == 1
-    assert entry.ambiguous_update
-
-    # Past next 5m cooldown when server HAD extended the cache: background update succeeds
-    # and restores cached reads immediately without waiting 25m or buying a duplicate!
-    fake.update_hook = None
+    # Outcome (b): caches.get confirms extension (update_time moved) -> restores cached reads
+    # immediately with zero extra caches.update or caches.create calls!
+    fake.get_hook = lambda *, name: SimpleNamespace(
+        name=name,
+        create_time=stamps["server_create"],
+        update_time=server_at_update,
+        expire_time=server_at_update + timedelta(seconds=full_ttl),
+    )
     clock.advance(llm._CACHE_RETRY_TEMP_S + 10)
+    wall.advance(llm._CACHE_RETRY_TEMP_S + 10)
     for i in range(llm._CACHE_MIN_HITS):
-        assert llm.classify_text(_LONG_SYSTEM, f"recover-{i}") == {"activity": "idle"}
+        assert llm.classify_text(_LONG_SYSTEM, f"probe-ok-{i}") == {"activity": "idle"}
         clock.advance(1)
+        wall.advance(1)
     llm._wait_prompt_caches()
-    assert len(fake.update_attempts) == 3 and len(fake.creates) == 1
-    assert not entry.ambiguous_update
+    assert len(fake.gets) == 2 and len(fake.update_attempts) == 1 and len(fake.creates) == 1
+    assert entry.ambiguous_update is None
+    assert entry.live[1] == pytest.approx(t_timeout + full_ttl)
     assert llm.classify_text(_LONG_SYSTEM, "cached-again") == {"activity": "idle"}
     assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
+
+    # Outcome (c): caches.get returns 404 -> confirms dead & recreates at short 10m initial TTL.
+    llm._clear_prompt_caches()
+    fake.creates.clear()
+    fake.update_attempts.clear()
+    fake.gets.clear()
+    _warm_cache(clock, cached_reads=0)
+    clock.advance(initial_ttl - margin - 20)
+    wall.advance(initial_ttl - margin - 20)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"c2-use-{i}") == {"activity": "idle"}
+        clock.advance(2)
+        wall.advance(2)
+    clock.advance(20)
+    wall.advance(20)
+    assert llm.classify_text(_LONG_SYSTEM, "c2-timeout") == {"activity": "idle"}
+    llm._wait_prompt_caches()
+
+    fake.get_hook = lambda **_: (_ for _ in ()).throw(_APIError("NOT_FOUND", code=404))
+    clock.advance(llm._CACHE_RETRY_TEMP_S + 10)
+    wall.advance(llm._CACHE_RETRY_TEMP_S + 10)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"probe-404-{i}") == {"activity": "idle"}
+        clock.advance(1)
+        wall.advance(1)
+    llm._wait_prompt_caches()
+    assert len(fake.gets) == 1 and len(fake.update_attempts) == 1 and len(fake.creates) == 2
+    assert fake.creates[1][1].ttl == f"{initial_ttl}s"  # short 10m initial TTL, not 30m!
 
 
 def test_update_501_keeps_live_cache_and_pauses_renewal_for_1h(env, caplog):
