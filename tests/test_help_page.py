@@ -299,7 +299,7 @@ def test_the_page_is_saved_under_its_folders_lock_and_through_an_archive(run, mo
     # folder archived just before the lock is made afresh.
     folder, go = run
     folder.mkdir()
-    help_page.note(folder, made_by="help")
+    help_page.note(folder, "%6", made_by="help", created="2026-12-01T09:00:00.000001+00:00")
     replace, held = help_page.scratch.replace, []
 
     def tried(path, root, write):
@@ -320,8 +320,10 @@ def test_the_page_is_saved_under_its_folders_lock_and_through_an_archive(run, mo
         return locked(path)
     monkeypatch.setattr(help_page.scratch, "locked", archived_first)
     assert go() is None
-    assert held == ["index.html", "meta.json"]
+    assert held == ["meta.json", "index.html", "meta.json"]
     assert (folder / "index.html").exists()
+    meta = json.loads((folder / "meta.json").read_text())  # the same run, by the same pane
+    assert (meta["pane"], meta["created"]) == ("%6", "2026-12-01T09:00:00.000001+00:00")
 
 
 def test_bad_data_writes_nothing_and_says_where(run, sample):

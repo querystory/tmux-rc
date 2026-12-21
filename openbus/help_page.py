@@ -726,15 +726,22 @@ def main(args: list[str]) -> str | None:
     page = Page(data, panes, said(panes), prs, time.time()).html()
     if not made_here(folder):
         return f"{folder} holds a page that Catch up did not make"
+    run = scratch.load(folder / "meta.json", {})  # whose page: its pane, and when it began
     for _ in range(3):  # again while Archive moves the folder away under it
-        fresh = not folder.exists()
-        folder.mkdir(exist_ok=True)
+        try:
+            folder.mkdir()
+            fresh = True
+        except FileExistsError:
+            fresh = False
         try:
             with scratch.locked(folder) as fd:  # checked and written as one
                 if folder.stat().st_ino != os.fstat(fd).st_ino:
                     continue
                 if not (made_here(folder) or (fresh and not any(folder.iterdir()))):
                     return f"{folder} holds a page that Catch up did not make"
+                if fresh:  # made here (Archive took the last one): it carries on that run
+                    note(folder, run.get("pane"), held=True, made_by="help",
+                         **({"created": run["created"]} if run.get("created") else {}))
                 scratch.replace(folder / "index.html", folder.parent,
                                 lambda tmp: tmp.write_text(page))
                 note(folder, held=True, description=data.headline, updating="", made_by="help")
