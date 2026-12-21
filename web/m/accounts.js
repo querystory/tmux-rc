@@ -272,11 +272,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
         : `<div class="acct-row">${p.signed_in ? dot(p) : '<i class="acct-dot none"></i>'}<div class="who"><b>${esc(p.name)}</b> <span class="muted">${p.provider}</span><small>${who(p)}</small>${same(p)}</div>`
           + (p.signed_in ? `<button data-rename="${esc(p.dir)}">Rename</button>` : p.provider in ENV ? `<button class="primary" data-finish="${esc(p.dir)}">Finish sign-in</button>` : `<small>Sign in from a window: <code>SSH_TTY=1 agy --gemini_dir=${esc(shq(p.dir))} login --no-browser</code></small>`)
           + (p.default ? "" : `<button data-remove="${esc(p.dir)}">Remove</button>`) + "</div>").join("")
-<<<<<<< ours
-      + `<button class="acct-add" data-add>+ Add account</button><p class="acct-note">One account per config dir, found in <code>~/.claude</code>, <code>~/.claude-*</code>, <code>~/.codex*</code> and any dir a live pane uses. Names come from each dir's non-secret account info. openbus never reads, copies or stores a login.</p>`;
-=======
       + `<button class="acct-add" data-add>+ Add account</button><p class="acct-note">One account per config dir, found in <code>~/.claude</code>, <code>~/.claude-*</code>, <code>~/.codex*</code>, <code>~/.gemini*</code> and any dir a live pane uses. Names come from each dir's non-secret account info; Antigravity's from its login, read as its plan meter reads it. openbus never copies or stores a login.</p>`;
->>>>>>> theirs
     else if (s === "name") dlg.innerHTML = head("Add account", 1)
       + `<label for="acct-name">Name</label><input id="acct-name" value="${esc(F.name)}" autocomplete="off" placeholder="Personal">`
       + `<label>Provider</label><div class="acct-seg">${Object.keys(ENV).map((p) => `<button type="button" data-prov="${p}" aria-pressed="${F.provider === p}">${title(p)}</button>`).join("")}</div>`

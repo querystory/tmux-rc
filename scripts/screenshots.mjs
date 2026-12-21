@@ -199,11 +199,6 @@ function openScratch(name, shows, select) {
   };
 }
 
-<<<<<<< ours
-// The website's Fleet graph, close up on the openbus session that only its demo has
-// (TMUXRC_DEMO_GRAPH=1, demo_fleet.py): every label a node carries, readable.
-const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("openbus")]];
-=======
 // The website's Fleet graph, close up on the openbus session that only its demo has
 // (TMUXRC_DEMO_GRAPH=1, demo_fleet.py): every label a node carries, readable. And its
 // comparison, three agents' prototypes of one prompt (demo_fleet.showcase_run).
@@ -232,7 +227,6 @@ async function showcase(page, read = false) {
       && ["How does the map show a service's health?", "Does it show the last deploy?"].every((q) => document.querySelector(".cmp").innerText.includes(q));
   }), "the quick read's three groups and two splits");
 }
->>>>>>> theirs
 // Full screen, its neighbours folded, then Jump to the longest-waiting pane (the session's question), which flies
 // to it; Zoom in twice (x1.35 about the centre) passes 2, where each pane adds its
 // numbers. Then drag the session's hub, panes and sub-agents to the middle of the room the HUD

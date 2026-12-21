@@ -62,13 +62,6 @@ reset time and an online host.
 
 T3 Code's voice support has expanded well beyond iOS local dictation since October 2026:
 
-<<<<<<< ours
-The documented voice implementation transcribes locally on supported iOS devices,
-inserts text into a draft, and waits for normal message submission. That provides
-voice input; it does not establish spoken fleet conversation or proactive spoken updates.
-openbus's voice interface can discuss state and take actions across its managed panes.
-[T3 voice implementation](https://github.com/pingdotgg/t3code/blob/main/docs/internals/voice-input.md).
-=======
 - **Cross-platform dictation:** Web, desktop, and mobile support on-device or host-local
   speech models (Apple Speech, mobile speech, or downloaded local models) as well as cloud
   STT (OpenAI, Grok, OpenRouter, ElevenLabs), with streaming transcription, custom
@@ -80,7 +73,6 @@ openbus's voice interface can discuss state and take actions across its managed 
 - **Read replies aloud:** Optional TTS playback across web, desktop, and mobile using
   system voices, host-local models (such as Kokoro, Qwen3-TTS, or Piper) with word-level
   alignment highlighting, or cloud TTS, including background playback on mobile.
->>>>>>> theirs
 
 All three capabilities operate inside a single thread. They do not provide a real-time
 spoken fleet assistant that answers cross-session questions, reads reports aloud on
@@ -155,17 +147,6 @@ a large terminal fleet:
 
 ## Interoperability and ideas worth borrowing
 
-<<<<<<< ours
-**Why we built openbus:** T3 covers managed conversations, account quotas, and remote
-clients well. We wanted the manager to discover work already running across our tmux
-sessions and let us supervise it in place. That requirement led to fleet summaries,
-attention states, spatial views, and conversational control built around panes.
-Subagent visibility and quota tracking are capabilities both products offer.
-
-To try both, give T3 a separate task/worktree first. For an imported conversation,
-hand ownership over between turns and verify continuation before retiring the original
-session. No bidirectional live synchronization with openbus has been established.
-=======
 Because T3 Code is a peer control plane rather than a TUI coding agent, running it inside
 an openbus pane does not make sense, and two-way live synchronization over the same agent
 CLIs is neither established nor recommended.
@@ -191,4 +172,3 @@ CLIs is neither established nor recommended.
     judgement steps, and structured human approval gates.
   - *Dev-server port discovery:* Listing listening localhost ports per pane would
     complement Scratch's static and published previews.
->>>>>>> theirs

@@ -6,11 +6,6 @@ that it watches what a pane *renders* and integrates with no agent in particular
 unconfigured agent works. These settings make it work *better*, and two of them make it
 work considerably cheaper.
 
-<<<<<<< ours
-openbus recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
-omp and Freehand (`freehand`), and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
-pinned model). Anything else is read as a shell.
-=======
 openbus recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
 omp, Freehand (`freehand`), GitHub Copilot CLI (`copilot`), Grok Build (`grok`) and Qwen Code (`qwen`) ([how well each is
 supported](agents.md)), and the **+** menu launches each of them. Devin, Amp, Droid (Factory), Kiro (`kiro-cli`) and Auggie are named and in the
@@ -25,7 +20,6 @@ Install runs the command its own docs give, shown before you tap, in a tmux sess
 own, so you watch it, see any error and sign in there. It installs into your home
 (`npm --prefix ~/.local`, `uv tool`, or the vendor's script), never with sudo, and the agent
 joins the menu once its program is on the PATH tmux runs commands with.
->>>>>>> theirs
 
 ## Why your agent's settings are openbus's business at all
 
@@ -62,20 +56,11 @@ terminal title.
 
 ### Keep the model name on screen
 
-<<<<<<< ours
-Include the model in the status line too. openbus works out *which agent* a pane is
-running from what the pane shows, and the model name is the single most decisive clue:
-OpenAI names (`gpt-…`, `o3`) mean Codex, Anthropic ones (`Opus`, `Sonnet`, `Fable`) mean
-Claude Code. The agents otherwise look alike — both draw a box-framed input, both ask
-permission before running commands — so a pane that never names its model leans on
-weaker signals and can be filed under the wrong agent.
-=======
 Include the model in the status line too: it gives the classifier context and becomes
 part of the card's subtitle. But a model is not an agent identity: OpenCode, omp and
 Freehand can all run Claude, GPT or Gemini models. Keep the agent's own banner visible
 as well; openbus uses the foreground process as evidence where it can, rather than
 relabeling a Freehand pane as Codex just because it runs a GPT model.
->>>>>>> theirs
 
 For Codex that is `"model-with-reasoning"` in `status_line`, next to the
 `"thread-title"` above. A `~/.codex/config.toml` carrying both:
@@ -261,16 +246,6 @@ Pane recognition alone does not imply automatic conversation recovery.
 
 ## Antigravity (`agy`): accounts and gcloud ADC
 
-<<<<<<< ours
-Unlike Claude Code (`CLAUDE_CONFIG_DIR`) and Codex (`CODEX_HOME`), Antigravity CLI does not
-offer a config-dir environment variable or profile flag to isolate logins per pane: its
-settings live at `~/.gemini/antigravity-cli/settings.json`, its Google OAuth login lives in
-a single OS keyring slot (Secret Service / D-Bus on Linux, Keychain on macOS), and panes
-share a local daemon under `~/.gemini/antigravity-cli/daemon/`. Because there is no way to
-pin two separate Google OAuth logins to two panes at once (overriding `HOME` still hits the
-same keyring and breaks `git`/`ssh` in the pane), Antigravity does not participate in
-openbus's [account picker](design/agent-accounts.md).
-=======
 Antigravity CLI documents no config-dir variable, but openbus runs several of its accounts
 side by side on two switches it does not document (see [agent accounts](design/agent-accounts.md#antigravity)).
 Your usual `agy` login stays as it is. To add another account, sign it in from any window:
@@ -288,7 +263,6 @@ two ways: a window on another account exits with agy's error (run plain `agy` in
 window to use your usual login), or it opens on your usual login instead;
 `SSH_TTY=1 agy --gemini_dir="$HOME/.gemini-work" login --status` says which login that dir gets.
 No conversation is lost.
->>>>>>> theirs
 
 You *can*, however, launch Antigravity with either your personal Google OAuth login or
 `gcloud` Application Default Credentials (`gcloud auth application-default login`, requires
