@@ -935,8 +935,8 @@ def _mark_dim(text: str) -> str:
 # Agent windows run hundreds of rows tall so the browser can scroll an app that keeps no
 # tmux history, and then the whole screen reads as current: old, answered turns included.
 # For the parser only the last VIEWPORT_ROWS inked rows down to the last one are labeled
-# the visible screen; the rows above it are relabeled history, but all of them are still
-# sent: the model writes better headlines from the whole screen than from a crop. Blank
+# the visible screen; the rows above it are relabeled history, and the model still reads
+# some of them (llm_view): it writes better headlines with context than from a crop. Blank
 # rows count for nothing: Claude Code pins its input box to the window's bottom, and the
 # empty rows it leaves above must not push the reply just written into history.
 VIEWPORT_ROWS = 150
@@ -945,18 +945,20 @@ VIEWPORT_ROWS = 150
 # tall window's viewport already has 150 rows: sending all 500 of the window's rows, plus
 # 200 of tmux history, in each of a read's three frames (with the prior ones) made a tall
 # pane's read cost several times a short one's. A 52-row window keeps 148 of its 200
-# history rows.
+# history rows. Rows are counted as captured, a wrapped line as one: the cut is for cost,
+# and agent TUIs hard-wrap their output.
 LLM_ROWS = 200
 
 
-def llm_view(text: str) -> str:
+def llm_view(text: str, keep: int = 0) -> str:
     """A marked capture as the model reads it: the history above the VISIBLE_SCREEN
-    boundary (and its side panel) cut so the inked rows sent total at most LLM_ROWS.
-    Without a boundary all of it is the screen, sent whole."""
+    boundary cut to the inked rows left of LLM_ROWS once the screen's are counted, or to
+    its last `keep`, whichever is more. A side panel above the screen goes whole, uncounted,
+    as does a capture without a boundary, which is all screen."""
     head, mark, screen = text.rpartition(VISIBLE_SCREEN)
     head, panel, side = head.rpartition(SIDE_PANEL)
     head, side = (head, side) if panel else (side, "")
-    room = LLM_ROWS - sum(map(bool, map(str.strip, screen.split("\n"))))
+    room = max(keep, LLM_ROWS - sum(map(bool, map(str.strip, screen.split("\n")))))
     rows = head.split("\n")
     inked = [i for i, row in enumerate(rows) if row.strip()]
     if len(inked) <= max(room, 0):
