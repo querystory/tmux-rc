@@ -143,6 +143,12 @@ def test_pin_of_a_saved_pane_before_the_list_shows_it_changes_nothing(pins):
     assert session_pins.store().read_text() == saved
 
 
+def test_a_sample_from_before_the_pane_closed_moves_the_pin_nowhere(pins):
+    taken = pins.at(A.card)  # while A was open: B may have moved on from s-a since
+    assert shown(pins, [B], {("%2", "20"): "s-a"}, sampled=taken) == []
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]  # one since A closed
+
+
 def test_a_sample_from_before_the_pin_moves_it_nowhere():
     pins = SessionPins()
     pins.pin(A.uid, A.card, "s-a")  # resumed in A after B's last sample, which still has s-a
@@ -239,8 +245,7 @@ def test_a_pin_outlives_the_daemon_and_the_tmux_server(agents, tmp_path, monkeyp
     agents.serve()  # and the new one hands the same ids to the sessions in another order
     assert [agents.open("s-other"), agents.open("s-cleared")] == [keep, other]
     w._tick()  # the same daemon: its sample, the old server's, names no pane here
-    assert pinned(w) == []
-    w._recorder.due()
+    assert pinned(w) == []  # and asks for a sample, which the next tick takes
     w._tick()  # sampled on the new server, the pin moves
     assert pinned(w) == [other]
     w = daemon(tmp_path)

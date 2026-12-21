@@ -1148,8 +1148,11 @@ class Watcher:
         self._checkpoint(states, panes)
         if r := self._recorder:
             r.tick(states, screens=self.snapshots)
-        if server:  # after the sample, in this tick, so a restart finds the pins moved
-            self.pins.resolve(server, panes, r.sessions if r else {}, r.sampled if r else 0)
+        # After the sample, in this tick, so a restart finds the pins moved; a pin whose pane
+        # closed since asks for the next.
+        if server and self.pins.resolve(server, panes, r.sessions if r else {},
+                                        r.sampled if r else 0) and r:
+            r.due()
         self._collection_failed = not collected
         self._publish_states(states, record_history=history_complete and history_server is not None,
                              history_server=history_server, unread=unread)

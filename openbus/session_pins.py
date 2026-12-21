@@ -32,6 +32,7 @@ class SessionPins:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._shown: dict[tuple, float] = {}  # (pane id, birth) -> at
+        self._gone: dict[str, float] = {}  # pane_key of a pin's closed pane -> when first missed
 
     def at(self, card: dict) -> float | None:
         """When the card's pane was pinned, None if it is not."""
@@ -54,23 +55,28 @@ class SessionPins:
             self._shown = {k: v for k, v in self._shown.items() if v != at}
 
     def resolve(self, server: str, panes: list, sessions: dict[str, str],
-                sampled: float) -> None:
+                sampled: float) -> bool:
         """Keep each pin on its pane while that is open, noting the latest session there.
         `sessions` is the one each pane_key held at `sampled` (restore.Recorder), on the tmux
         server it was then, which may be gone; a sample older than the pin says nothing of it.
         Once the pane closes the pin waits for that session, and takes the pane it comes back
-        in, unless that has a pin already."""
+        in, unless that has a pin already, by a sample taken since it closed (an older one may
+        have seen that session in a pane that has moved on). True while a pin waits for one."""
         with self._lock:
             saved = _load()
             here = {pane_key(server, p.id, p.pid): (p.id, p.pid) for p in panes}
             homes = {session: uid for uid, session in sessions.items() if uid in here}
+            now = time.time()
+            self._gone = {p["pane"]: self._gone.get(p["pane"], now) for p in saved
+                          if p["pane"] not in here}
             taken, pins = {p["pane"] for p in saved} & here.keys(), []
             for pin in saved:
                 uid, session = pin["pane"], pin["session"]
                 # A sample older than the pin says nothing of it: not its session, nor its home.
                 if sampled >= pin["at"]:  # a pane closed since the sample, too
                     session = sessions.get(uid, session)
-                    if uid not in here and (home := homes.get(session)):
+                    if (uid not in here and sampled >= self._gone[uid]
+                            and (home := homes.get(session))):
                         if home in taken:
                             continue
                         taken.add(uid := home)
@@ -81,3 +87,4 @@ class SessionPins:
                 except OSError:  # tried again next tick, shown as the file still has them
                     pins = [p for p in saved if p["pane"] in here]
             self._shown = {here[p["pane"]]: p["at"] for p in pins if p["pane"] in here}
+            return any(sampled < t for t in self._gone.values())
