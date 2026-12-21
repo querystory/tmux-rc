@@ -149,15 +149,12 @@ and author captures so the load-bearing signal is unambiguous — the corpus is 
 regression gate, not a coin flip. If a sample flakes, tighten the capture rather than
 loosen the score.
 
-Vertex's implicit prompt cache also moves answers. A rerun of one sample sends the same
-request again, and a request served from the cache can answer differently from the same
-request uncached. Sample 77's request, sent four times in a row, answered `menu` uncached or partly
-cached and `cursor` once fully cached. Sample 392's cached request answered `omp` on every call,
-while the same request with a nonce in front answered `shell`. So reruns made minutes
-apart, or runs of trees with the same prompt that overlap, are not independent draws:
-three failures in a row can share one cached prompt. Each response's
-`usage_metadata.cached_content_token_count` shows whether it hit the cache. Two full runs
-of one prompt, mostly uncached, differed on 2 of 225 samples.
+Vertex's implicit prompt cache is one thing seen to go with flipped answers. Samples 55,
+77 and 392 failed every single-sample rerun on Dec 20 while passing in full runs, with
+byte-identical requests in both. Sample 77's request, sent four times in a row, answered
+`menu` uncached or partly cached and `cursor` once fully cached. Before reading repeated
+single-sample failures as a regression, check the sample in a full run. The CLI does not
+print the cache counts; a response's `usage_metadata.cached_content_token_count` has them.
 
 ## The corpus
 
