@@ -1480,6 +1480,20 @@ def test_a_turn_already_told_about_never_buzzes_again(tmp_path, monkeypatch):
     assert json.loads(service.store.path.read_text())["turns"] == {"%2:123": "i"}
 
 
+def test_two_panes_showing_one_agent_notify_once(tmp_path, monkeypatch):
+    """A viewer pane (`scientists attach`) shows another pane's agent and reads its
+    transcript's turn: the one question buzzes once, whichever pane settles first."""
+    clock, watcher = [100.0], Watcher()
+    watcher.births["%2"] = "456"
+    service, sender = manager(tmp_path, watcher, clock)
+    watcher.states = [{**waiting(held()), "turn": "s.jsonl:t1"},
+                      {**waiting(held()), "pane_id": "%2", "birth": "456", "turn": "s.jsonl:t1"}]
+    for _ in range(3):
+        service.evaluate()
+        clock[0] += push.SETTLE_SECONDS
+    assert len(sender.payloads) == 1
+
+
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
     """A turn moves with every line the agent writes, and on a pane with no transcript
     with every capture, the user's own answer included. Neither is a new ask."""
