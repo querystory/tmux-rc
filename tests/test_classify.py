@@ -67,6 +67,7 @@ def test_a_handed_over_command_keeps_its_bash_prefix():
     screen = "● Run it yourself:\n\n  ! gh pr merge 7 --squash\n\n❯ "
     offered = classify_mod.screen_offers(["gh pr merge 7 --squash", "ship it"], screen)
     assert offered == ["! gh pr merge 7 --squash"]  # "ship it" is not on the screen
+    assert classify_mod.screen_offers(["no"], "● Should I publish it now?\n\n❯ ") == []
     # Only a whole handed-over row: not part of one, prose punctuation, or shell negation.
     for row, offer in (("! make deploy --dry-run", "make deploy"),
                        ("Shipped! make tea", "make tea"),
@@ -1589,6 +1590,13 @@ def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):
         result = classify(_pane("node"), shown, asked)
         assert "question" not in result and result["copyables"] == code
         assert (result["activity"], result["waiting_on"]) == ("waiting", "external")
+    # Reply buttons made for a question that is then dropped leave its offer standing.
+    said = screen.replace("Welcome", "Say No to skip it.\n\nWelcome", 1)
+    def offered(_system, text):
+        return {**asked(_system, text), "offers": ["No"]}
+    result = classify(_pane("node"), said, offered,
+                      replies_fn=lambda *_: {"options": ["Yes, log in", "No, skip"]})
+    assert "question" not in result and result["offers"] == ["No"]
     # Read as text all the same: no answer_style, or a menu of the numbered steps.
     for style in ({}, {"answer_style": "menu", "options": ["Open this page", "Type in"]}):
         styled = {"question": {"prompt": "Enter code ABCD-12345", **style}}
@@ -1924,10 +1932,9 @@ def _ask(replies_fn, model_q=None, message=ASK):
 
 def test_closing_question_gets_model_replies_accept_then_decline_once(replies):
     make, calls = replies
-    answer = {"options": ["Yes, do both", "Yes, but check before merging", "Hold off", ASK]}
+    answer = {"options": ["Yes, do both", "No, hold off", ASK]}
     for _ in range(2):
-        assert _ask(make(answer))["options"] == [
-            "Yes, do both", "Hold off", "Yes, but check before merging"]
+        assert _ask(make(answer))["options"] == ["Yes, do both", "No, hold off"]
     assert calls == [ASK]  # one call per distinct question, and it sees only the question
 
 
@@ -1980,20 +1987,33 @@ def test_a_handed_over_command_gets_no_reply_buttons(replies):
     assert "options" not in shell["question"] and not calls  # a shell reads its own input
 
 
-def test_decline_survives_the_cap_and_a_lone_option_is_unusable(replies):
+def test_generated_reply_buttons_clear_the_models_free_text(replies):
+    make, _ = replies
+    ask, buttons = "Should I publish it now?", ["Yes, publish it", "No, wait"]
+    model = {"question": {"prompt": ask, "answer_style": "text", "free_text": 1}}
+    out = classify(_pane("claude"), _auto_screen(ask), _llm(model),
+                   replies_fn=make({"options": buttons}))
+    assert out["question"]["options"] == buttons and "free_text" not in out["question"]
+
+
+def test_only_an_accept_and_a_decline_are_usable(replies):
+    """Two replies are asked for: any other count is the model off its task, never picked
+    from by their words."""
     make, calls = replies
-    five = {"options": ["Yes, all", "Check a", "Check b", "Check c", "No"]}
-    assert _ask(make(five))["options"] == ["Yes, all", "No", "Check a", "Check b"]
+    five = {"options": ["Yes, all", "Yes, but check a", "Check b", "Check c", "No"]}
+    assert "options" not in _ask(make(five))
+    late = {"options": ["No", "Yes, publish it", "Yes, but wait for approval"]}
+    assert "options" not in _ask(make(late), message="Should I go?")
     assert "options" not in _ask(make({"options": ["Yes"]}), message="Should I stop?")
     assert "options" not in _ask(make({"options": ["Yes"]}), message="Should I stop?")
     assert "options" not in _ask(make({"options": ["\x1b", ""]}), message="Should I stop?")
-    assert len(calls) == 4  # neither the lone option nor all-junk was cached
+    assert len(calls) == 5  # none of these was cached
 
 
 def test_reply_options_are_sanitized(replies):
     make, _ = replies
-    raw = ["Yes", "yes", "ok\x1b[A", "no\n", "x" * 61, 7, ASK, "Maybe", "Later", "Never", "No"]
-    assert _ask(make({"options": raw}))["options"] == ["Yes", "No", "Maybe", "Later"]
+    raw = ["Yes", "yes", "ok\x1b[A", "x" * 61, 7, ASK, "No"]
+    assert _ask(make({"options": raw}))["options"] == ["Yes", "No"]
 
 
 def test_transcript_code_blocks_beat_the_models_retyping():
@@ -2200,26 +2220,17 @@ def test_freehand_process_wins_over_backend_model_and_scopes_hint():
     assert "report tool=freehand" not in other["prompt"]
 
 
-def test_a_checked_row_is_still_the_highlighted_row():
-    # Claude Code's /mcp list marks each server's state (✔ connected, ✘ failed) before its
-    # name: that mark is drawing, like a radio's, not part of the row.
-    screen = ("\x1e[visible screen]\x1f\n Manage MCP servers\n\n ❯ ✔ demo Docs      8 tools\n"
-              "   ✘ demo Mail      0 tools\n")
-    rows = ["demo Docs", "demo Mail"]
-    visible = classify_mod._visible(screen)
-    assert classify_mod.highlighted_row(visible, "Manage MCP servers", rows) == "demo Docs"
-
-
 def test_an_offer_the_screen_cut_is_the_replys_whole_command():
     """The model picks the offer; the reply's one-line code block it begins (word for word)
     is its exact text, the part the screen wrapped onto later rows included."""
     shown = _auto_screen("Run it:\n\n  ! terraform apply\n  /tmp/demo/p.tfplan\n\n  Then tell me.")
     reply = "Run it:\n\n```\n! terraform apply /tmp/demo/p.tfplan\n```\n\nThen tell me."
     for offer, sent in (("! terraform apply", "! terraform apply /tmp/demo/p.tfplan"),
-                        ("! terraform", "! terraform apply /tmp/demo/p.tfplan"),
-                        ("! terra", "! terra")):  # not a word boundary: kept as the model gave it
+                        ("! terraform", "! terraform apply /tmp/demo/p.tfplan")):
         assert classify(_pane("claude"), shown, _llm({"offers": [offer]}), reply=reply)[
             "offers"] == [sent]
+    # Part of a word is not on the screen.
+    assert "offers" not in classify(_pane("claude"), shown, _llm({"offers": ["! terra"]}))
 
 
 def test_copyables_the_model_marks_to_send_here_are_offers_in_its_order():

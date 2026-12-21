@@ -21,7 +21,7 @@ def test_default_launchers(monkeypatch):
     labels = [e["label"] for e in S._launchers()]
     assert labels == [
         "Claude", "Codex", "OpenCode", "omp", "Freehand", "Gemini", "Antigravity",
-        "Copilot", "Grok", "Qwen Code", "Shell",
+        "Copilot", "Grok", "Qwen Code", "Devin", "Amp", "Droid", "Kiro", "Auggie", "Shell",
     ]
 
 
@@ -35,7 +35,7 @@ def test_launchers_inline_json_override(monkeypatch):
         },
     ]
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(cfg))
-    got = S._launchers()
+    got = [e for e in S._launchers() if not e.get("auto")]  # known agents follow, by default
     assert [e["label"] for e in got] == ["Claude (Fable)", "Claude (Bedrock)"]
     assert got[0]["command"] == "claude --model fable"
 
@@ -44,7 +44,7 @@ def test_launchers_file_override(monkeypatch, tmp_path):
     p = tmp_path / "launchers.json"
     p.write_text(json.dumps([{"label": "Opus", "command": "claude --model opus"}]))
     monkeypatch.setenv("TMUXRC_LAUNCHERS", str(p))
-    assert [e["label"] for e in S._launchers()] == ["Opus"]
+    assert [e["label"] for e in S._launchers() if not e.get("auto")] == ["Opus"]
 
 
 def test_launchers_bad_config_falls_back(monkeypatch):
@@ -344,7 +344,7 @@ def test_launchers_endpoint_flags_unavailable(monkeypatch):
     ]))
     client = TestClient(S.app)
     got = client.get("/api/launchers").json()["launchers"]
-    assert [e["label"] for e in got] == ["Claude", "Codex"]  # never hidden
+    assert [e["label"] for e in got[:2]] == ["Claude", "Codex"]  # never hidden
     assert "unavailable" not in got[0]
     assert "no-such-command-xyz" in got[1]["unavailable"]
     assert all("command" not in e for e in got)  # commands still never leave the daemon
