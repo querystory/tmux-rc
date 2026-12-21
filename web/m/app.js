@@ -2883,7 +2883,7 @@ $("launch-dialog").addEventListener("input", dropPick);
 // The launchers, by machine, as last answered: asked for ahead (warmAgents) so the sheet opens
 // with them. An open sheet keeps the list it drew; a newer one shows the next time it opens,
 // since a row that moved or changed could be under a finger.
-const agentLists = new Map(), asking = new Map(); // asking: the request out for each, which a second ask joins
+const agentLists = new Map(), asking = new Map(), installedOn = new Set(); // asking: the request out for each, which a second ask joins
 function fetchAgents(machine) {
   if (!asking.has(machine)) asking.set(machine, request(onMachine("/api/launchers", machine)).then((d) => { agentLists.set(machine, d); }).finally(() => asking.delete(machine)));
   return asking.get(machine);
@@ -2943,6 +2943,7 @@ async function loadLaunch(switched = false) {
   // Suggestions only (open panes' and past agent sessions' directories); any path works.
   // Only this load's: a slower answer from the machine picked before must not land.
   request(onMachine("/api/sessions/dirs", machine)).then((d) => { if (mine()) $("launch-dirs").replaceChildren(...d.dirs.map((dir) => new Option(dir))); }, () => {});
+  if (installedOn.delete(machine)) agentLists.delete(machine); // asked again, and waited for
   const asked = fetchAgents(machine);
   try {
     if (!agentLists.has(machine)) {
@@ -3036,10 +3037,14 @@ function moreAgents(more, machine) {
     const install = line.querySelector("button");
     install.onclick = async () => {
       const load = launchLoad, current = () => load === launchLoad && $("launch-dialog").open; // a reply after a switch is dropped
-      install.disabled = true; launchSay(`Installing ${agent.label}...`);
-      try { const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {}); if (current()) { $("launch-dialog").close(); openLaunched(data.pane_id, undefined, undefined, "terminal"); } }
-      catch (error) { if (current()) launchSay(error.detail || "The install could not be confirmed. Check sessions before retrying.", true); }
-      finally { install.disabled = false; }
+      if (launching) return;
+      launching = install.disabled = true; launchSay(`Installing ${agent.label}...`);
+      try {
+        const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {});
+        installedOn.add(machine); // the list warmed as the installer runs still lacks it
+        if (current()) { $("launch-dialog").close(); openLaunched(data.pane_id, undefined, undefined, "terminal"); }
+      } catch (error) { if (current()) launchSay(error.detail || "The install could not be confirmed. Check sessions before retrying.", true); }
+      finally { launching = install.disabled = false; }
     };
     return line;
   }));
