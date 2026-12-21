@@ -152,8 +152,8 @@ and the row right above them where the input ends, are compared: a changed input
 still in place (a timer ticked), or the first has only moved down (a list shrank), the count
 stands, and a read confirms it at a gap that doubles from 5 to 60 seconds while the answer
 repeats. Otherwise, as when a menu took their place or the agent exited to a shell below
-them, it is read at once, and meanwhile the frames go out with no footer, so a menu shows
-whole. A pane with no
+them, it is read as soon as 5 seconds have passed since the last read, and meanwhile the
+frames go out with no footer, so a menu shows whole. A pane with no
 footer is compared on all the rows the model sees, at the same doubling gap.
 
 **Nothing waits for it.** A frame goes out with the last good count, or with none, which is

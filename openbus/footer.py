@@ -107,10 +107,12 @@ def count(pane_id: str, text: str, now: float | None = None) -> int:
 
 
 def _refresh(was: _Read, pane_id: str, rows: list[str]) -> None:
+    if time.monotonic() - was.seen > AWAY:  # its viewer left while it waited for a worker:
+        with _LOCK:                          # no read made, so none to count against it
+            was.busy = False
+        return
     new = None
     try:
-        if time.monotonic() - was.seen > AWAY:  # its viewer left while it waited for a worker
-            return
         command = _run(["display-message", "-p", "-t", pane_id, "#{pane_current_command}"])
         new = read(rows, command.strip(), pane_id)
     except subprocess.CalledProcessError:

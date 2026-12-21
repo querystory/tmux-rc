@@ -126,3 +126,11 @@ def types(prompt, border, status):
 def test_only_an_answer_that_adds_up_is_used(monkeypatch, answer, count):
     monkeypatch.setattr(footer.llm, "classify_text", lambda *_a, **_kw: answer)
     assert footer.read(["a", "b", "c", "d", "e"], "claude") == count
+
+
+def test_a_read_queued_past_its_viewer_is_skipped_and_counts_for_nothing(pane):
+    pane([*TALK, *BOX, *STATUS])
+    was = footer._reads["%1"]
+    was.busy, was.seen, gap, last = True, pane.now - 30, was.gap, was.last
+    footer._refresh(was, "%1", [*TALK, *MENU])
+    assert (was.busy, was.gap, was.last, len(pane.asked)) == (False, gap, last, 1)
