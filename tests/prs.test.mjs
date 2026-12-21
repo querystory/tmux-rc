@@ -6,9 +6,19 @@ import { readFileSync } from "node:fs";
 const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
 const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`);"');
 const entry = inline(read("m/pr-entry.js"));
-const { span, footprint, chips, diffLines, total, setupPrEntries } = await import(entry);
+const { span, footprint, chips, diffLines, total, setupPrEntries, needsLines, plainPr } = await import(entry);
 const { find, SORTS, stale, within, bySession } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
 const { askPrs } = await import("../web/pr-links.js");
+
+test("a PR the export doesn't have, with no state, gets its lines from the pane", () => {
+  const link = { href: "https://github.com/example-org/shop-web/pull/7", text: "example-org/shop-web#7" };
+  assert.ok(needsLines(link, null));
+  assert.ok(needsLines({ ...link, state: "Draft" }, null));
+  assert.ok(!needsLines({ ...link, state: "Merged" }, null) && !needsLines({ ...link, state: "Closed" }, null));
+  assert.ok(!needsLines(link, undefined)); // not asked yet
+  const p = plainPr(link, { at: "abc", files: [["a.py", 5, 2], ["b.py", 1, 3]] }, "/diffs");
+  assert.deepEqual([p.number, p.size.all, p.label], [7, [6, 5], undefined]);
+});
 
 test("the folded line counts what it holds, finished work first", () => {
   const prs = ["wait", "ready", "notlive", "fix", "ready", "wait"].map((state) => ({ state }));

@@ -31,6 +31,9 @@ export function footprint({ files, areas }) {
 }
 // The entry of a PR nothing is known of but the lines it changes (GET /api/panes/{id}/prs): no
 // export says more, or not yet. `link` is its row in the pane's list, `diffs` where its files are read.
+// Whether a pane's PR row needs plainPr's lines: nothing to open on it (`known`, at()'s null), and
+// not known to be finished, a PR with no state included.
+export const needsLines = ({ state }, known) => known === null && !["Merged", "Closed"].includes(state);
 export const plain = (said) => Array.from(String(said).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join("");
 export function plainPr({ href, text, state }, change, diffs) {
   if (!change) return null;
