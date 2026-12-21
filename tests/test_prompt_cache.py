@@ -77,7 +77,7 @@ def settle():
 
 
 def read(system=None):
-    return llm.classify_text(system or parser_prompt(), "pane")
+    return llm.classify_text(system or parser_prompt(), "pane", kind="parse")
 
 
 def uncached():
@@ -129,7 +129,7 @@ def test_what_the_cache_bills_goes_on_the_ledger(vertex, monkeypatch):
                      if d["kind"] == "prompt-cache"]
     # Made: 1000 tokens written at the input rate, and an hour of storage.
     assert made == ("prompt-cache", 1000, 1000, pytest.approx(
-        1000 * (llm._IN_PER_M + llm._CACHE_PER_M_H) / 1e6, rel=0.01))
+        1000 * (llm.rates()[0] + llm._CACHE_PER_M_H) / 1e6, rel=0.01))
     # Renewed half an hour before expiry: half an hour more storage, nothing written.
     assert renewed == ("prompt-cache", 0, 1000, pytest.approx(
         1000 * llm._CACHE_PER_M_H / 2 / 1e6, rel=0.01))

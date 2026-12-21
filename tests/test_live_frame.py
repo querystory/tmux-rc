@@ -131,6 +131,7 @@ def test_a_full_screen_switch_alone_still_reaches_the_view(monkeypatch):
     already told."""
     screens = iter([("", 0, "80.x"), ("", 0, "80a.x")])
     monkeypatch.setattr(server.tmux, "capture_live", lambda pid: next(screens))
+    monkeypatch.setattr(server.tmux, "server_uid", lambda: "s")  # telemetry, not the read
     monkeypatch.setattr(server.tmux, "_run", lambda *a, **k: pytest.fail("a second tmux call"))
     first = _run(server.live_frame("%1"))
     second = _run(server.live_frame("%1", frame=first["frame"]))
@@ -142,7 +143,8 @@ def test_a_key_question_s_token_rides_with_its_frame_and_ends_the_hold(monkeypat
     so a token the client does not hold yet is news even when the screen is unchanged."""
     monkeypatch.setattr(server, "_live", lambda pid: ("same", 0, "80", "t1"))
     h = server.tmux.frame_id("same", 0, "80")
-    assert _run(server.live_frame("%1", frame=h)) == {"frame": h, "alt": False, "footer": None, "question": "t1"}
+    assert _run(server.live_frame("%1", frame=h)) == {"frame": h, "alt": False, "footer": None,
+                                                         "question": "t1"}
     monkeypatch.setattr(server, "LIVE_HOLD_SECONDS", 0.0)
     monkeypatch.setattr(server, "LIVE_CHECK_SECONDS", 0.0)
     assert _run(server.live_frame("%1", frame=h, question="t1"))["question"] == "t1"

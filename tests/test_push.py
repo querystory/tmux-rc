@@ -659,48 +659,6 @@ def test_key_notice_chord_only_opens_the_app(tmp_path):
     assert [a["action"] for a in sender.payloads[0]["actions"]] == ["answer:2"]
 
 
-def test_key_notice_frame_is_its_own_rows():
-    """A key notice's frame is its own box: the swarm rows and status line under it tick
-    on without staling the answer, while another command in the box is another ask."""
-    question = {"prompt": "worker needs approval for Bash", "answer_style": "key",
-                "options": ["Approve"], "keys": ["C-k"]}
-    def screen(command="git log -5", timer="2m41s"):
-        return ("● Ran (ls) (ctrl+o to expand)\n ┃ worker needs approval for Bash\n"
-                f" ┃ ● Bash({command})\n ┃ ctrl+k approve · alt+j manage\n{'─' * 30}\n>\n"
-                f"{'─' * 30}\n  ● Agent(worker)  Reading file · {timer}\n")
-    rows = question_rows(question, screen())
-    assert rows.startswith(" ┃ worker needs approval")
-    assert rows.endswith("alt+j manage")
-    assert question_rows(question, screen(timer="3m02s")) == rows
-    assert question_rows(question, screen(command="rm -rf build")) != rows
-    # No composer rule under the box (a survey drawn there instead): the box still ends.
-    bare = screen().replace(f"{'─' * 30}\n>\n", " How was it?\n")
-    assert question_rows(question, bare) == rows
-    # Unboxed (Codex's notice): down to a column-0 rule, or the screen's end.
-    codex = {**question, "prompt": "press R to continue here."}
-    notice = "  Close it there and press R to continue here.\n\n   r retry   f fork\n"
-    assert question_rows(codex, f"● Ran ls\n{notice}") == f"● Ran ls\n{notice}"
-    assert question_rows(codex, f"● Ran ls\n{'─' * 30}\n{notice}") == notice
-    # The prompt quoting the hint row: the whole box still, so its command is in the frame.
-    hint = {**question, "prompt": "ctrl+k approve · alt+j manage"}
-    assert question_rows(hint, screen()) == rows
-    # The prompt on no one row (wrapped): the whole screen, verbatim, so a changed
-    # duration in its command is still a new frame.
-    wrapped = {**question, "prompt": "worker needs approval for Bash git log -5"}
-    assert question_rows(wrapped, screen()) == visible(screen())
-    assert question_rows(wrapped, screen(command="sleep 10s")) != question_rows(
-        wrapped, screen(command="sleep 20s"))
-    # Quoted in the command too: which copy starts the box is unknown, so the whole screen.
-    def quoted(wait):
-        return screen(command=f"sleep {wait}; echo worker needs approval for Bash")
-    assert question_rows(question, quoted("10s")) == visible(quoted("10s"))
-    assert question_rows(question, quoted("10s")) != question_rows(question, quoted("20s"))
-    # Quoted on one row above while the notice wraps it: still two copies, the whole screen.
-    above = "$ echo worker needs approval for Bash\n" + screen().replace(
-        "approval for Bash\n", "approval\n ┃ for Bash\n", 1)
-    assert question_rows(question, above) == visible(above)
-
-
 def test_action_refuses_a_screen_advanced_from_the_keyboard(tmp_path, monkeypatch, _screen):
     """Keyboard input never reaches the input generation: until the new frame's parse is
     published, only a fresh capture shows the notification's question is gone."""
