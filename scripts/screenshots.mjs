@@ -494,10 +494,14 @@ async function byPane(page) {
   if (IS_BASE && !await rows.catch(() => false)) return SKIP;
   await loud(rows, "Activity by pane drew no rows");
   await loud((async () => {
-    const box = await page.locator("#dash-page .af-row").nth(1).boundingBox();
-    await page.mouse.click(box.x + box.width * 0.9, box.y + box.height / 2);
-    await page.waitForSelector("#dash-page .af-tip:not([hidden])");
-  })(), "tapping a stretch opened no tip");
+    // The middle of the second row's last Running stretch: its tip must name it.
+    const { x, y } = await page.evaluate(() => {
+      const box = [...document.querySelectorAll("#dash-page .af-row")[1].querySelectorAll('rect[fill="var(--chart-s1)"]')].at(-1).getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    });
+    await page.mouse.click(x, y);
+    await page.waitForFunction(() => /\nRunning /.test(document.querySelector("#dash-page .af-tip:not([hidden])")?.textContent));
+  })(), "tapping a Running stretch did not read it");
 }
 // The heatmap's own view, one cell's tip open.
 async function heatCell(page) {
