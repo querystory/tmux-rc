@@ -88,6 +88,12 @@ test("the session list's strip draws a ring card per window, the account by its 
   assert.match(el.innerHTML, /alt="" width="12" height="12">Claude · 7d/); // one account: the provider, by its logo
 });
 
+test("two full quotas of one account and window give their Move buttons apart keys", () => {
+  const el = {}, move = { dir: "~/.gemini-work", name: "Work" }, windows = [{ window: "5h", pct: 95, samples: [] }];
+  renderStrip(el, ["Gemini", "Claude"].map((family) => ({ provider: "antigravity", family, move, windows })));
+  assert.deepEqual([...el.innerHTML.matchAll(/data-window="([^"]*)"/g)].map((m) => m[1]), ["5h · Gemini", "5h · Claude"]);
+});
+
 test("a kept reading's age is said once for the strip, by the oldest", () => {
   const now = Date.now();
   assert.equal(staleUsage([{ as_of: now - 6 * 60e3 }, {}, { as_of: now - 20 * 60e3 }], now), '<small class="usage-stale">as of 20m ago</small>');

@@ -24,6 +24,8 @@ import { setupSideBySide } from "/m/side-by-side.js";
 import { setupReport } from "/m/report.js";
 import { setupPrs } from "/m/prs.js";
 import { setupPrEntries, plainPr, plain } from "/m/pr-entry.js";
+import { setupMoves, mover, failure, carries, OTHER_AGENT, AGENT, MAYBE_MOVED } from "/m/move.js";
+import { setupPrLines } from "/m/pr-lines.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
 import { noteMachines, hasPeers, hubName, machineNames, machineChip, peerOf, onMachines, accountOnMachines, dirsOnMachines } from "/m/machines.js";
 
@@ -417,6 +419,9 @@ const accounts = setupAccounts({ request, post, licon, notice, repaint: () => { 
   chips: () => [...WIDE.matches ? filter.map((f) => ["State", f, SHOW[f]]) : [], ...scope.tools.map((t) => ["Agent", `agent:${t}`, t]), ...machOn().map((m) => ["Machine", `mach:${m}`, m])],
   clearChip: (k) => { filter = filter.filter((f) => f !== k); scope.tools = scope.tools.filter((t) => `agent:${t}` !== k); machFilter = machFilter.filter((m) => `mach:${m}` !== k); stayPut(); renderSidebar.picker.firstChild.focus(); }, clearAll: clearFilters });
 
+// Moving sessions (move.js): the requests, which the pane menu's sheet shares, and the sheet a full usage card opens.
+const sessionMover = mover({ request, post, paneUrl, slow: NO_TIMEOUT });
+const moves = setupMoves({ dialog: $("moves-dialog"), agent: sessionMover, accounts, panes: () => panes, usage: () => usage, states: SHOW, licon, logos: LOGOS, bytes: (n) => bytes(n), slow: LONG_POLL_TIMEOUT_MS, notice: (...a) => notice(...a), go: (id) => openLaunched(id) });
 const writeHash = (next, how = "replace", state = history.state) => history[`${how}State`](state, "", next ? `#${next}` : location.pathname + location.search);
 // The hash a move writes, so a row's or a nav item's href is the view it opens: a middle or
 // modified click (new tab, new window) is the browser's, and lands on the same view.
@@ -1001,11 +1006,11 @@ const paintUsage = steady(() => {
   // Every meter, most urgent first; Auto folds the quiet ones into a "+N", the
   // strip's last card (usage.js).
   const all = accounts.usage(usage).filter((a) => a.acct ? a.accts.some((p) => accountOnMachines(p, machFilter)) : dirsOnMachines(a.dirs, machFilter)), several = accounts.any();
-  const focused = document.activeElement?.id === "usage-more"; // a redrawn strip takes it along
+  const at = document.activeElement, focused = at?.id === "usage-more" ? "#usage-more" : at?.dataset.move && `[data-move="${CSS.escape(at.dataset.move)}"][data-window="${CSS.escape(at.dataset.window)}"]`; // a redrawn strip takes it along
   const { shown, quiet } = shownUsage(byUrgency(all), WIDE.matches && usageMode !== "off" ? "on" : usageMode);
-  renderStrip($("usage"), shown);
+  renderStrip($("usage"), shown.map((a) => ({ ...a, move: a.accts?.find(moves.offered) }))); // off the first of the login's accounts with sessions
   usageEnd($("usage"), shown, moreUsage(quiet)); // a tap on "+N" opens Plan usage, as the strip's does
-  if (focused) $("usage-more")?.focus({ preventScroll: true });
+  if (focused) $("usage").querySelector(focused)?.focus({ preventScroll: true });
   $("usage-handle").hidden = $("usage").hidden;
   // The dashboard's card draws every meter as a trend whatever the mode; its view (#view=usage)
   // draws them over time (usage-view.js). The dashboard's tool chips filter the card, and a
@@ -2626,7 +2631,7 @@ $("secret").oninput = updateComposer;
 enterSubmits($("reply-form"), (target) => $("reply").contains(target));
 bindAttach($("attach"), $("attach-file"), () => active && !sending ? draft() : null);
 
-for (const [id, name] of Object.entries({ "menu-open": "menu", collapse: "panel", "dash-nav": "gauge", "prs-nav": "pullRequest", "graph-nav": "network", "scratch-nav": "images", "close-viewer": "back", "settings-open": "settings", "close-settings": "x", back: "back", "close-pane": "x", "pane-menu-button": "ellipsis", "new-window": "plus", "search-icon": "search", "clear-search": "x", send: "up", "viewer-send": "up", attach: "paperclip", keyboard: "keyboard", "close-launch": "x", "close-expunge": "x", "close-export": "x", "close-move": "x", "close-rename": "x", "close-snooze": "x", "zoom-in": "plus", "zoom-out": "minus", tail: "down", "view-summary": "fileText", "view-terminal": "terminal" })) icon(id, name);
+for (const [id, name] of Object.entries({ "menu-open": "menu", collapse: "panel", "dash-nav": "gauge", "prs-nav": "pullRequest", "graph-nav": "network", "scratch-nav": "images", "close-viewer": "back", "settings-open": "settings", "close-settings": "x", back: "back", "close-pane": "x", "pane-menu-button": "ellipsis", "new-window": "plus", "search-icon": "search", "clear-search": "x", send: "up", "viewer-send": "up", "close-moves": "x", "moves-back": "back", attach: "paperclip", keyboard: "keyboard", "close-launch": "x", "close-expunge": "x", "close-export": "x", "close-move": "x", "close-rename": "x", "close-snooze": "x", "zoom-in": "plus", "zoom-out": "minus", tail: "down", "view-summary": "fileText", "view-terminal": "terminal" })) icon(id, name);
 html($("viewer-out"), licon("external") + "<span>Open in browser</span>");
 // The phone's tab bar: Sessions, home, in the middle, Usage and Scratch either end. The gauge is Dashboard's
 // everywhere; the 2×2 grid is the layout picker's. Only Needs you carries a count. The ☰ drawer
@@ -2903,8 +2908,8 @@ const openUsage = () => {
   if (!usage.some((a) => scope.tools.includes(a.provider))) scope.tools = [];
   openDashboard(); openPage("usage");
 };
-$("usage").onclick = openUsage;
-$("usage").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openUsage(); } };
+$("usage").onclick = (e) => { const full = e.target.closest("[data-move]"); full ? moves.open(full.dataset.move) : openUsage(); };
+$("usage").onkeydown = (e) => { if (e.target === $("usage") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openUsage(); } };
 // Needs you is a one-of filter; Sessions leaves it for the list, keeping any the menu set.
 $("list-nav").querySelectorAll("[data-filter]").forEach((button) => { button.onclick = () => { filter = button.dataset.filter === "attention" ? ["attention"] : String(filter) === "attention" ? [] : filter; navigate(); }; }); // a tab is a request for the list
 // System follows the device, as index.html's boot script does with nothing stored.
@@ -3708,7 +3713,7 @@ $("export-open").onclick = async () => {
 // The server names what it would delete first, and the confirmation is bound to that session id.
 html($("expunge-pane"), `${licon("trash", 18)}<span>Expunge</span>`);
 // A reload mid-request would hide the outcome of a kill or deletion still running.
-const busy = () => sending || launching || [...ending.values()].some((e) => !e.done);
+const busy = () => sending || launching || moves.busy() || [...ending.values()].some((e) => !e.done);
 const items = (n) => `${n} local file${n === 1 ? " or folder" : "s or folders"}`;
 $("close-expunge").onclick = $("expunge-cancel").onclick = () => $("expunge-dialog").close();
 // The sheet says what Expunge would delete, why it can't, or (a window with no saved
@@ -3758,7 +3763,6 @@ $("expunge-pane").onclick = async () => {
 // agent is the same sheet, carrying the conversation to the other agent (with its vendor's
 // consent step) rather than copying it (docs/design/agent-accounts.md).
 // Not while a choice runs: the sheet is where its outcome shows.
-const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"], antigravity: ["Antigravity", "Google"] };
 $("close-move").onclick = () => $("move-choices").inert || $("move-dialog").close();
 $("move-dialog").addEventListener("cancel", (e) => { if ($("move-choices").inert) e.preventDefault(); });
 const moveSheet = (other) => async () => {
@@ -3770,11 +3774,10 @@ const moveSheet = (other) => async () => {
   if (!await accounts.refresh()) return notice("Could not load the accounts.", 6000);
   const targets = accounts.moveTargets(pane, to);
   if (!targets.length) return notice(other ? `No signed-in ${name} account to move it to.` : "No other signed-in account to move it to.", 6000);
-  // No status means no answer at all: the server may have done it, so never just "could not".
-  const failed = (what, maybe, error) => notice(error.status === undefined ? `Connection lost; ${maybe}` : `Could not ${what}: ${error.detail || error.message}`, 6000);
+  const failed = (what, maybe, error) => notice(failure(`Could not ${what}`, maybe, error), 6000);
   // The session it runs now, which every request below is bound to (Expunge's preview names it).
   let session_id, size;
-  try { ({ session_id, size } = await request(`${paneUrl(pane.pane_id, "expunge")}?birth=${encodeURIComponent(pane.birth ?? "")}`)); }
+  try { ({ session_id, size } = await sessionMover.look(pane)); }
   catch (error) { return failed("move this session", "nothing was moved.", error); }
   if (!session_id) return notice("This window has no saved conversation to move.", 6000);
   const sheet = (what, choices) => {
@@ -3797,11 +3800,11 @@ const moveSheet = (other) => async () => {
   const go = (id) => { $("move-dialog").close(); openLaunched(id); };
   const move = async (p, flags = {}) => {
     try {
-      const r = await post(paneUrl(pane.pane_id, "move"), { dir: p.dir, birth: pane.birth, session_id, ...other && { agent: to }, ...flags }, NO_TIMEOUT);
+      const r = await sessionMover.move(pane, session_id, p, flags);
       sheet(other ? `${name} is running it on ${p.name} in a new window. This window still runs it here until it exits.` : `It is running on ${p.name} in a new window. This window still runs it on this account until it exits.`, [
         ["Go to the new window", "", () => go(r.pane_id)],
         ["Exit the old pane", "Types /exit here, then goes to the new window", async () => {
-          try { await post(paneUrl(pane.pane_id, "exit"), { birth: pane.birth, session_id }); }
+          try { await sessionMover.exit(pane, session_id); }
           catch (error) { failed("exit the old pane", "the old pane may have exited.", error); }
           go(r.pane_id);
         }]]);
@@ -3810,11 +3813,11 @@ const moveSheet = (other) => async () => {
         ["Replace it", "Copies this session over that one's files, then resumes it", () => move(p, { replace: true })],
         ...error.resumable ? [["Resume that copy", "Opens it as it is", () => move(p, { resume_existing: true })]] : []]);
       $("move-dialog").close();
-      failed("move the session", "the move may have completed. Look for its new window before trying again.", error);
+      failed("move the session", MAYBE_MOVED, error);
     }
   };
   // To another agent the conversation leaves its vendor, so the last step says so and what goes.
-  const consent = (p) => sheet(`Sends this conversation, tool output included (a ${bytes(size)} transcript), from ${AGENT[pane.tool][1]} to ${vendor}, and resumes it in ${name}${targets.length > 1 ? ` on ${p.name}` : ""}, in a new window in ${pane.session}. Messages carry over word for word; tool calls and their output as notes, each cut to 4,000 characters; reasoning is not copied.${to === "claude" ? " A long conversation keeps its first request and the newest turns that fit, and a very long turn only its start." : ""} The git branch and the names of uncommitted files go too. ${name} is told where the full transcript is and may search it right away, so uncut output and any saved reasoning it reads there also go to ${vendor}. It is asked to check where things stand, which takes one turn, then wait for you. This window keeps running until you exit it.`,
+  const consent = (p) => sheet(`Sends this conversation, tool output included (a ${bytes(size)} transcript), from ${AGENT[pane.tool][1]} to ${vendor}, and resumes it in ${name}${targets.length > 1 ? ` on ${p.name}` : ""}, in a new window in ${pane.session}. ${carries(to)} The git branch and the names of uncommitted files go too. ${name} is told where the full transcript is and may search it right away, so uncut output and any saved reasoning it reads there also go to ${vendor}. It is asked to check where things stand, which takes one turn, then wait for you. This window keeps running until you exit it.`,
     [[`Send to ${vendor} and start`, "", () => move(p)]]);
   text($("move-title"), other ? `Move to ${name}` : "Move to another account");
   if (other && targets.length === 1) consent(targets[0]);

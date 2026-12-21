@@ -360,6 +360,32 @@ the transcript's size; nothing is sent before that tap. If the import fails the 
 refused and nothing is opened. Starting fresh with only a note for that case, and agents other than
 these two, are left for later.
 
+## Moving several sessions at once
+
+A full account blocks every session on it, and the pane menu moves one per visit. So a usage
+card at 90% or more has **Move…** (`web/m/move.js`), shown only when the agent has another
+signed-in account and this one has sessions here. One sheet holds the ticks and the
+destination; the other choices tried, a second sheet for the destination and ticking in the
+session list itself, took more taps or more code.
+
+- **No new endpoint.** Each row is a one-session move, as above, with the same guards. The page
+  sends them one at a time, because the server runs one at a time anyway, and because only
+  then can **Stop after this one** leave the rest untouched. The cost is that the sheet must
+  stay open; a batch run by the server would outlive the page but need its own progress,
+  cancel and recovery.
+- **The sessions are named at the go.** Every ticked pane's session id is read before the first
+  move, and each move is bound to it, so one that changes while it waits is refused.
+- **A failure stays on its row** and the rest go on. For a move to another account, an older
+  copy there is such a failure: replacing it deletes something, so it is decided from that
+  session's own pane. A move to Codex still adds to its earlier import, as above.
+- **Another vendor is one consent for the batch**, listing every conversation and its size
+  before anything is sent.
+- **Old panes are exited one by one, by their own buttons.** The sheet also counts those that
+  were quota blocked, since they carry on by themselves at the reset, beside their copies.
+
+Nothing here reads GitHub or git, so it works without `gh`, outside a repository and for
+sessions with no pull request.
+
 ## Safety
 
 - No credentials file is ever shared, copied or linked, and discovering, naming or adding
