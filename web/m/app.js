@@ -1702,8 +1702,10 @@ function clearCapture() { $("capture").replaceChildren(); captureLines = []; cap
 // settled at (termHeight), which a resize (the session chips landing after the frame)
 // leaves behind until the observer sees it. A box that grew (the keyboard closing) may have
 // had its position clamped by then, so the last one scrolled to (termTop) stands in.
-// Reading the rows, the view is measured from the input of the frame on screen (paintedRows,
-// its count) and put back by the frame painted: rows that arrive keep their place below it.
+//
+// The view is placed by the count of the frame on screen (paintedRows): measured on the old
+// frame and put back on the new one, so rows that arrive keep their place below the input,
+// and a count whose frame a selection holds back moves nothing yet.
 let termHeight = 0, termTop = 0, tailRows = 0, footerRows = 0, paintedRows = 0, rowsPast = 0;
 function tailTop(rows, height) {
   const s = $("terminal-scroll"), row = rows > 0 && captureLines[shown.kept.findIndex((i) => i >= shown.count - rows)];
@@ -1713,7 +1715,7 @@ function tailTop(rows, height) {
 // `rowsPast` px past the input, which a frame or a resize then keeps.
 // "" further up, where the user is reading and the view is left alone.
 function following(top = $("terminal-scroll").scrollTop) {
-  const s = $("terminal-scroll"), height = termHeight || s.clientHeight, tops = [tailTop(footerRows, height), tailTop(tailRows, height)];
+  const s = $("terminal-scroll"), height = termHeight || s.clientHeight, tops = [tailTop(paintedRows, height), tailTop(tailRows, height)];
   if (top < Math.min(...tops) - FOLLOW_SLACK_PX) return "";
   if (top <= Math.max(...tops) + 1) return "input";
   rowsPast = top - tailTop(paintedRows, height);
@@ -1721,8 +1723,8 @@ function following(top = $("terminal-scroll").scrollTop) {
 }
 function toTail(at = "input") {
   const s = $("terminal-scroll");
-  if (at === "input") { tailRows = footerRows; s.scrollTop = tailTop(tailRows, s.clientHeight); }
-  else s.scrollTop = at === "end" ? s.scrollHeight : tailTop(footerRows, s.clientHeight) + rowsPast;
+  if (at !== "end") tailRows = paintedRows;
+  s.scrollTop = at === "end" ? s.scrollHeight : tailTop(tailRows, s.clientHeight) + (at === "rows" ? rowsPast : 0);
   termHeight = s.clientHeight;
 }
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
@@ -1781,9 +1783,8 @@ function paintCapture(force = false) {
   if (earlier.top === earlier.end && !earlier.busy && follow) earlier.top = earlier.end = top;
   if (!follow && !force && earlier.end < top && !backingOff()) { loadEarlier(); return; }
   paintLines(lines);
-  paintedFrame = latestFrame; shownTop = top; shown = lines;
+  paintedFrame = latestFrame; shownTop = top; shown = lines; paintedRows = footerRows;
   if (follow) toTail(follow);
-  paintedRows = footerRows;
   loadEarlier();
 }
 function resetEarlier(top = 0, screen = "") {
@@ -1808,7 +1809,6 @@ function holdView(change, ifAbove = false) {
   change();
   if (tail) toTail(tail);
   else if (hold) box.scrollTop += mark.getBoundingClientRect().top - y;
-  paintedRows = footerRows;
 }
 const backingOff = () => performance.now() - (earlier.failed ?? -Infinity) < 3000; // after a failed request
 const selected = (node) => { const s = getSelection(); return !!s?.rangeCount && !s.isCollapsed && s.getRangeAt(0).intersectsNode(node); };
@@ -1930,7 +1930,7 @@ async function streamTerminal(id, signal) {
       if ("alt" in data && data.alt !== fitAlt) { if (fitMode(id) === "auto") refitNow(); fitAlt = data.alt; }
       const moved = (data.footer ?? 0) !== footerRows;
       footerRows = data.footer ?? 0;
-      if (typeof data.text !== "string") { if (moved) holdView(() => {}); }
+      if (typeof data.text !== "string") { if (moved && latestFrame === paintedFrame) holdView(() => { paintedRows = footerRows; }); }
       else { latestCapture = data.text; latestFrame = frame; latestGeometry = [data.top, data.screen]; paintCapture(); }
       fitDue();
       text($("terminal-status"), "Live terminal");
