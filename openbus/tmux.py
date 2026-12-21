@@ -942,11 +942,11 @@ def _mark_dim(text: str) -> str:
 VIEWPORT_ROWS = 150
 # The parser reads the visible screen whole and the HISTORY_ROWS inked rows above it.
 # History is context for the headline and for an ask that starts just above the screen, not
-# the live screen. Fifty rows is the most the screen's own height ever bought back: a tall
-# window's viewport is already 150 rows, and topping every screen up to 200 gave a
-# 52-row window three times the history of a tall one, read again in each of a read's
-# frames. Rows are counted as captured, a wrapped line as one: the cut is for cost, and
-# agent TUIs hard-wrap their output.
+# the live screen. A fixed allowance, rather than topping every screen up to 200 rows: that
+# gave a 52-row window three times a tall window's history, and a screen of wrapped lines
+# more than one of short ones, read again in each of a read's frames. Fifty is what a tall
+# window's 150-row viewport left. Rows are counted as captured, a wrapped line as one: the
+# cut is for cost, and agent TUIs hard-wrap their output.
 HISTORY_ROWS = 50
 
 

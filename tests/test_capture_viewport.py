@@ -204,10 +204,11 @@ def test_blank_runs_reach_the_model_as_one_blank_row(monkeypatch):
 def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
     # A command streaming output into a tall window, its header long gone above the
     # viewport: the viewport goes whole, history keeps its last HISTORY_ROWS rows, and a dim
-    # run the cut lands in is reopened.
+    # run the cut lands in is reopened. The output wraps, so the viewport's 150 rows are 50
+    # captured lines, and history is still counted in captured lines, not topped up.
     dim = [f"\x1b[2mtool row {i}" for i in range(400)]
     rows = ["● Bash(pytest -q)", *dim[:-1], dim[-1] + "\x1b[0m",
-            *[f"out {i}" for i in range(140)], "", "❯ "]
+            *[f"out {i} ".ljust(200, "x") for i in range(49)], "", "❯ "]
     monkeypatch.setattr(tmux, "_run", _prints("\n".join(rows) + "\n-1 80\n"))
     text = tmux.capture_pane("%1", mark_dim=True)
     sent = []
@@ -218,8 +219,8 @@ def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
     assert view.count(tmux.VISIBLE_SCREEN) == 1 and view.endswith(screen)
     history = view.split(tmux.VISIBLE_SCREEN)[0].split("\n")
     assert sum(map(bool, map(str.strip, history))) == tmux.HISTORY_ROWS
-    assert view.startswith(tmux.DIM_OPEN + "tool row 341\n")
-    assert sent[0].count("tool row 341\n") == 2 and "tool row 340" not in sent[0]  # prior too
+    assert view.startswith(tmux.DIM_OPEN + "tool row 348\n")
+    assert sent[0].count("tool row 348\n") == 2 and "tool row 347" not in sent[0]  # prior too
     panel = f"{tmux.SIDE_PANEL}\nfiles\n{tmux.VISIBLE_SCREEN}"  # goes whole, like the screen
     assert panel in tmux.llm_view(text.replace(tmux.VISIBLE_SCREEN, panel))
     plain = tmux.strip_dim(text)[-2000:]  # no boundary: all of it is the screen

@@ -7,7 +7,11 @@
     "activity": "waiting",
     "waiting_on": "user",
     "question": {
-      "answer_style": "text"
+      "answer_style": "text",
+      "shown_includes": [
+        "warm",
+        "sqlite"
+      ]
     },
     "headline": "Asking whether to warm the in-memory tile cache at startup or move it to sqlite"
   }
