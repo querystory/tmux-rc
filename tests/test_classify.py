@@ -1,6 +1,7 @@
 """classify() is now a raw-JSON pipe: it returns the LLM's dict (plus pane_id/label),
 with a waiting-override for question/rewind and a no-LLM heuristic fallback."""
 
+import socket
 import textwrap
 
 import pytest
@@ -441,6 +442,8 @@ def test_payload_supplies_repository_for_semantic_pr_classification():
 
     classify(_pane(cmd="codex"), "working", llm, repository="querystory/tmux-rc")
     assert "its title is 't'; GitHub repository is 'querystory/tmux-rc'" in seen["text"]
+    classify(_pane("codex", socket.gethostname()), "working", llm)
+    assert "its title is" not in seen["text"]  # tmux's hostname default is no title
     assert "other local checkouts" not in seen["text"]
     classify(_pane(cmd="codex"), "working", llm, repository="querystory/tmux-rc",
              known=("example-org/widgets", "querystory/tmux-rc", "example-org/gears"))
@@ -451,8 +454,11 @@ def test_payload_supplies_repository_for_semantic_pr_classification():
 @pytest.mark.parametrize(("command", "title", "hint"), [
     ("omp", "π ⠋ x", "running"), ("omp", "π > x", "idle"), ("bun", "π ! x", "waiting"),
     ("omp", "π - seeds", None), ("codex", "π ! x", None),  # a title codex inherited
+    ("node", "π ! x", None),  # the same, under an npm-installed codex
 ])
-def test_omp_title_glyph_is_named_for_the_model(command, title, hint):
+def test_omp_title_glyph_is_named_for_the_model(monkeypatch, command, title, hint):
+    if command == "node":
+        monkeypatch.setattr(classify_mod, "_host_tool", lambda _pane: "codex")
     seen = []
     classify(_pane(command, title), "…", lambda _s, text: seen.append(text) or {"tool": "omp"})
     named = f"omp live run state is '{hint}'" if hint else "omp live run state"

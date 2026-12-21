@@ -37,6 +37,7 @@ from .tmux import (
     PROMPT_GLYPHS,
     VISIBLE_SCREEN,
     Pane,
+    app_title,
     is_interpreter,
     proc_stat,
     processes,
@@ -1360,8 +1361,8 @@ def _auto_mode_trailer(visible: str) -> str:
 def _parser_context(pane: Pane, repository: str | None,
                     visible: str = "", known: tuple[str, ...] = ()) -> str:
     context = f"[tmux: this pane's foreground process is '{pane.current_command}'"
-    if pane.title:
-        context += f"; its title is '{pane.title}'"
+    if title := app_title(pane.title):
+        context += f"; its title is '{title}'"
     if repository:
         context += f"; GitHub repository is '{repository}'"
     if others := sorted(set(known) - {repository}):
@@ -1371,7 +1372,7 @@ def _parser_context(pane: Pane, repository: str | None,
     # omp's title glyph is its run state, named for the model; pi's "π - folder" says nothing,
     # nor does a title another agent's process inherited.
     if ((omp := OMP_TITLE_RE.match(pane.title)) and omp["state"] not in (None, "-")
-            and PROCESS_TOOLS.get(pane.current_command, "omp") == "omp"):
+            and _host_tool(pane) in (None, "omp")):
         state = {">": "idle", "!": "waiting"}.get(omp["state"], "running")
         context += f"; omp live run state is '{state}'"
     return context + "]"
