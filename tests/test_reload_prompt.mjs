@@ -198,9 +198,13 @@ test("a draft under a scratch page: its page by title, opened with the draft in 
   await page.route("**/api/scratch/checkout-variants/pane", async (route) => { await held; await route.fallback().catch(() => {}); });
   await closeViewer(page); await reload(page); await tap(page, DRAFT);
   await says(page, "#viewer-reply", "use the second"); // shown while the server is still asked where it goes
-  assert.equal(await page.locator("#viewer-send").isVisible(), false);
+  assert.deepEqual([await page.locator("#viewer-send").isVisible(), await page.locator("#viewer-move-picker").isVisible()], [false, false]);
+  let asked = 0;
+  page.on("request", (r) => { if (r.url().endsWith("/api/scratch/checkout-variants/pane")) asked++; });
+  await page.evaluate(() => document.getElementById("viewer-reload").click()); // an update's reload drops the first answer, so it asks again
   found();
   await page.locator("#viewer-send[aria-disabled=false]").waitFor();
+  assert.equal(asked, 1);
   await page.unroute("**/api/scratch/checkout-variants/pane");
   await page.locator("#viewer-reply").fill("");
   await closeViewer(page);
