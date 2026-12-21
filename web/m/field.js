@@ -59,6 +59,9 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
     label.title = r.title ? r.name : `${r.name} · ended ${time(r.end)}`;
     if (logo) label.append(Object.assign(el('img'), { src: logo, alt: '' }));
     label.append(el('b', logo ? 'af-tool' : '', r.tool), r.title ? el('span', '', r.title) : el('i', '', `ended ${time(r.end)}`), r.dot = el('span', 'af-dot'));
+    // Each run at its recorded width, never widened: a marker wider than its run paints time no
+    // run covered (an outage among it). At a day's scale a stretch of seconds falls under a pixel;
+    // the cursor's counts and dots still read it.
     for (const [a, b, s] of r.runs) r.bar.append(svg('rect', { x: a, y: 0, width: b - a, height: 1, fill: `var(--chart-s${s})` }));
     r.bar.dataset.row = i;
     field.append(label, r.bar);
@@ -78,12 +81,14 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
     if (!n.some(Boolean)) counts.append(el('span', 'muted', within(d.covered, cursor) ? 'No panes' : 'No observation'));
     for (const r of rows) { const v = stateAt(r, cursor); r.dot.style.setProperty('--state-color', v === null ? 'transparent' : `var(--chart-s${v})`); }
   };
-  // The stretch under second s of a row: its run, or the gap between two.
+  // The stretch under second s of a row: its run, or the gap between two, split where the
+  // daemon's watch began or ended (watched, the pane was not open; else nothing was seen).
   const read = (r, s) => {
-    const run = within(r.runs, s), a = run ? run[0] : Math.max(0, ...r.runs.filter(x => x[1] <= s).map(x => x[1]));
-    const b = run ? run[1] : Math.min(E, ...r.runs.filter(x => x[0] > s).map(x => x[0]));
+    const run = within(r.runs, s), watched = within(d.covered, s);
+    const a = run ? run[0] : Math.max(0, ...r.runs.filter(x => x[1] <= s).map(x => x[1]), ...d.covered.flat().filter(t => t <= s));
+    const b = run ? run[1] : Math.min(E, ...r.runs.filter(x => x[0] > s).map(x => x[0]), ...d.covered.flat().filter(t => t > s));
     const short = b - a < 120; // a stretch under two minutes reads to the second
-    tip.textContent = `${r.name}\n${run ? STATES[run[2]] : 'No observation'} ${time(a, short)}–${b >= Math.floor(E) ? 'now' : time(b, short)}`;
+    tip.textContent = `${r.name}\n${run ? STATES[run[2]] : watched ? 'Not open' : 'No observation'} ${time(a, short)}–${b >= Math.floor(E) ? 'now' : time(b, short)}`;
     tip.hidden = false;
     const fb = field.getBoundingClientRect(), box = r.bar.getBoundingClientRect();
     tip.style.top = `${box.bottom - fb.top + 6}px`;
