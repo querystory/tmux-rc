@@ -7,7 +7,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, inScope, internal, INTERNAL, newestFirst, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -569,7 +569,7 @@ function renderList() {
   // it), unless the state filter leaves Needs you out or the setting is off.
   const pin = pinNeeds && (!filter.length || filter.includes("attention"));
   outside = new Set(pin ? panes.filter((p) => needsYou(p) && !(accounts.matches(p) && ofAgent(p) && matchesSearch(p, query))).map((p) => p.pane_id) : []);
-  const subset = panes.filter((p) => outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && inScope(p, scope.session) && matchesFilter(p, filter) && matchesSearch(p, query));
+  const subset = panes.filter((p) => outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && listed(p, scope.session) && matchesFilter(p, filter) && matchesSearch(p, query));
   // The menu's Agent and Session groups: the kinds of pane and the tmux sessions there are.
   const counts = {}; // not Object.groupBy: iOS 16.4–17.3 lack it
   for (const p of panes.filter(accounts.matches)) counts[p.tool || "other"] = (counts[p.tool || "other"] || 0) + 1;
@@ -3483,19 +3483,19 @@ const openLink = (url) => {
 // opens, the newest first, unless the screen changed meanwhile (an iOS that did open it, or
 // the user). A failed lookup keeps the list and the time away for the next read to try again.
 const TAP_READ_MS = 1000;
-let away = null, retry = null, visit = 0, listed = { tags: [], at: -Infinity }, reading = Promise.resolve(), tapReads = 0;
+let away = null, retry = null, visit = 0, shade = { tags: [], at: -Infinity }, reading = Promise.resolve(), tapReads = 0;
 async function readTaps(left, seen) {
   const current = () => seen === visit && !document.hidden; // a read from an earlier visit does nothing
   const registration = await navigator.serviceWorker.ready, held = await registration.pushManager.getSubscription();
   if (Notification.permission !== "granted" || !held || !current()) return;
   const shown = { tags: (await registration.getNotifications()).map((n) => n.tag), at: Date.now() }, href = left?.href ?? location.href;
   if (!current()) return;
-  if (!left && listed.tags.every((tag) => shown.tags.includes(tag))) { listed = shown; return; } // nothing left the list
+  if (!left && shade.tags.every((tag) => shown.tags.includes(tag))) { shade = shown; return; } // nothing left the list
   // Only to a subscription the daemon still sends to: one it dropped never got the pushes.
   const asked = Date.now(), answer = await request("/api/push/sent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: held.endpoint }) });
-  const { url, fresh } = tappedPush(answer, (asked + Date.now()) / 2, shown.tags, listed, left); // the answer's time, halfway
+  const { url, fresh } = tappedPush(answer, (asked + Date.now()) / 2, shown.tags, shade, left); // the answer's time, halfway
   if (!current()) return;
-  listed = shown;
+  shade = shown;
   if (url && href === location.href) openLink(url);
   else if (fresh) throw new Error("a push sent while away may still be on its way: read again");
 }
