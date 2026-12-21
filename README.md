@@ -438,6 +438,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |
 | `TMUXRC_LLM_API_KEY` | unset | dedicated optional key for the configured endpoint. Keep it in `~/.config/tmux-rc/openai.env` (mode 600) |
 | `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | Gemini `0.25` / `1.50`, compatible endpoints `0` / `0` | estimated USD per 1M input/output tokens. Compatible endpoints use a flat input rate including cached tokens |
+| `TMUXRC_CACHE_PER_M_H` | `1.00` | estimated USD per 1M tokens per hour the Vertex prompt cache is stored |
 | `TMUXRC_LLM_TIMEOUT_MS` | `20000` | HTTP timeout in milliseconds. The overall call deadline adds 10 seconds |
 | `TMUXRC_NO_LLM` | unset | `1` runs heuristics-only (no model calls) |
 | `TMUXRC_SUMMARY_LANGUAGE` | unset (English) | language for model-written summaries: any BCP-47 tag or language name. Built in: English, German, French, Spanish, Japanese, Simplified Chinese, Traditional Chinese and Portuguese; other values pass through unchanged |

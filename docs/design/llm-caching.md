@@ -9,7 +9,7 @@ OTel dataset — not provider marketing.
 
 ## The finding that motivates everything else
 
-Every classify call re-sends the same ~6k-token parser prompt, and we earn **zero
+Measured before the cache existed (the uncached baseline): every classify call re-sends the same ~6k-token parser prompt, and we earn **zero
 cache discount for it**. Probes replaying the byte-exact production system prompt with
 fresh pane content — the daemon's exact shape — hit Vertex's implicit cache **0 times
 in 14 attempts**, even while the live fleet was hammering that prefix. The sister
@@ -38,8 +38,8 @@ observable. The instrumentation fix is its own PR; this doc assumes it.)
 
 ### 1. Explicit CachedContent holding the parser prompt — **chosen**
 
-Vertex's explicit cache API is the one mode with a *guaranteed* discount, and probes
-confirmed it: create a `CachedContent` holding the system prompt, pass `cached_content`
+Vertex's explicit cache API is the one mode whose cache hit is certain rather than
+stochastic, and probes confirmed it: create a `CachedContent` holding the system prompt, pass `cached_content`
 instead of `system_instruction`, and every call reports exactly the prompt's 6,055
 tokens cached — 3/3 hits, deterministic, latency unchanged. Storage is ~$0.15/day per
 host at a 1h TTL; the read discount is 90%. Expected net: **−40–45% of the classify
@@ -66,20 +66,25 @@ How it behaves, and why:
   cached read (400, 403, 404), the same read is sent again uncached, the cache is dropped,
   and the next attempt is minutes away. A 429 or a timeout is the service, not the cache,
   so it is not retried and takes the shared backoff.
-- **The name is the hash of model and prompt**, so a restart adopts the cache it left and a
-  prompt edit gets a new one. Use renews the one-hour TTL at its half; nothing deletes a
-  cache, an unused one expires.
+- **A daemon uses only caches it made.** A cache is found by the hash of its prompt, so a
+  prompt edit gets a new one, but never adopted from the project by name after a restart:
+  Vertex cannot show what a listed cache holds, and anyone who can make caches in the
+  project could make one under that name. A restart pays one more write and leaves the old
+  cache to expire within the hour. One owner per cache also keeps its storage counted once.
+  Use renews the one-hour TTL at its half; nothing deletes a cache, an unused one expires.
+  Only the classifier model's reads are cached, since its storage rate is the one configured.
 - **What the cache bills is on the ledger**, as kind `prompt-cache`: the tokens written at
   the input rate when it is made, and storage for every stretch its expiry is pushed out,
-  at the list storage rate. Storage at list price costs what about four and a half reads
+  at the list storage rate (`TMUXRC_CACHE_PER_M_H` overrides it, as `TMUXRC_IN_PER_M` does
+  the input rate). Storage at list price costs what about four and a half reads
   save, so a cache pays for itself at a few reads an hour and an idle host pays for at most
   the hour after its last read. The reads' own lines price their cached tokens at 10%.
 - **Why on by default.** On the same eval inputs, made unique per read as pane text is, the
   cached prompt cut cost per read by about two thirds, the full eval passed with the cache
   on as with it off, and the reads the A/B compared answered the same. A setting nobody turns on saves
   nothing, so it is on wherever the provider is Vertex, with one setting to turn it off.
-  The billing export, not usage metadata, remains the final check that cached tokens bill
-  at the discount.
+  Usage metadata confirms the hits; that they bill at the discount is confirmed only by the
+  billing export, which remains the final check.
 
 ### 2. Conversation-shaped calls (append-only transcript per pane) — deferred
 

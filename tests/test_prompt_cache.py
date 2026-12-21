@@ -28,9 +28,6 @@ class Vertex:
         self.gate, self.create_error, self.read_error = threading.Event(), None, None
         self.gate.set()
 
-    def list(self):
-        return [self.cache(n, d) for n, d in self.stored.items()]
-
     @staticmethod
     def cache(name, label):
         expires = SimpleNamespace(timestamp=lambda: time.time() + 3600)
@@ -81,14 +78,15 @@ def read(system=None):
     return llm.classify_text(system or parser_prompt(), "pane")
 
 
-UNCACHED = (None, parser_prompt())
+def uncached():
+    return None, parser_prompt()  # after the fixtures: the prompt follows the environment
 
 
 def test_reads_go_uncached_while_one_cache_is_made_then_use_it(vertex):
     vertex.gate.clear()
     with ThreadPoolExecutor(6) as pool:
         assert list(pool.map(lambda _: read(), range(6))) == [{"ok": True}] * 6
-    assert vertex.sent == [UNCACHED] * 6
+    assert vertex.sent == [uncached()] * 6
     vertex.gate.set()
     settle()
     read()
@@ -129,10 +127,10 @@ def test_what_the_cache_bills_goes_on_the_ledger(vertex, monkeypatch):
                      if d["kind"] == "prompt-cache"]
     # Made: 1000 tokens written at the input rate, and an hour of storage.
     assert made == ("prompt-cache", 1000, 1000, pytest.approx(
-        1000 * (llm._IN_PER_M + llm._CACHE_STORE_PER_M_H) / 1e6, rel=0.01))
+        1000 * (llm._IN_PER_M + llm._CACHE_PER_M_H) / 1e6, rel=0.01))
     # Renewed half an hour before expiry: half an hour more storage, nothing written.
     assert renewed == ("prompt-cache", 0, 1000, pytest.approx(
-        1000 * llm._CACHE_STORE_PER_M_H / 2 / 1e6, rel=0.01))
+        1000 * llm._CACHE_PER_M_H / 2 / 1e6, rel=0.01))
 
 
 def test_a_failed_create_is_not_retried_on_every_read(vertex):
@@ -141,7 +139,7 @@ def test_a_failed_create_is_not_retried_on_every_read(vertex):
         assert read() == {"ok": True}
         settle()
     assert vertex.calls == ["create"]
-    assert vertex.sent == [UNCACHED] * 3
+    assert vertex.sent == [uncached()] * 3
 
 
 @pytest.mark.parametrize("code", [400, 403, 404])
@@ -151,17 +149,46 @@ def test_a_refused_cache_is_dropped_and_the_same_read_sent_uncached(vertex, code
     vertex.read_error = RefusedError(code)
     vertex.sent.clear()
     assert [read(), read()] == [{"ok": True}] * 2
-    assert vertex.sent == [(*vertex.stored, None), UNCACHED, UNCACHED]
+    assert vertex.sent == [(*vertex.stored, None), uncached(), uncached()]
     assert not llm.backing_off()
-    # Once the retry is due, a cache gone from the project is made again.
-    vertex.stored.clear()
+    # Once the retry is due, a new cache is made: the refused one is never used again.
     vertex.read_error = None
     next(iter(llm._caches.values()))["next"] = 0.0
     read()
     settle()
     read()
     assert vertex.calls == ["create", "create"]
-    assert vertex.sent[-1] == (*vertex.stored, None)
+    assert vertex.sent[-1] == ("caches/2", None)
+
+
+def test_a_renewal_running_when_the_cache_is_refused_does_not_bring_it_back(vertex):
+    read()
+    settle()
+    next(iter(llm._caches.values()))["next"] = 0.0
+    vertex.read_error = RefusedError(400)
+    vertex.gate.clear()  # stands in for the renewal's request: held up below
+    update = vertex.update
+
+    def held_update(**kw):
+        assert vertex.gate.wait(5)
+        return update(**kw)
+    vertex.update = held_update
+    read()  # starts the renewal, then is refused
+    vertex.gate.set()
+    settle()
+    vertex.read_error = None
+    read()
+    assert vertex.sent[-1] == uncached()
+
+
+def test_a_slow_request_is_not_started_twice(vertex):
+    vertex.gate.clear()
+    read()
+    next(iter(llm._caches.values()))["next"] = 0.0  # its retry falls due while it runs
+    read()
+    vertex.gate.set()
+    settle()
+    assert vertex.calls == ["create"]
 
 
 def test_a_rate_limit_is_not_blamed_on_the_cache(vertex):
@@ -174,21 +201,24 @@ def test_a_rate_limit_is_not_blamed_on_the_cache(vertex):
     assert llm.backing_off()
 
 
-def test_a_restart_adopts_the_cache_and_use_renews_it(vertex):
-    read()
-    settle()
-    llm._caches.clear()  # a new daemon
+def test_use_renews_the_cache_and_an_expired_one_is_made_anew(vertex):
     read()
     settle()
     entry = next(iter(llm._caches.values()))
     entry["next"] = 0.0  # half the TTL later
     read()
     settle()
-    assert vertex.calls == ["create", "update", "update"]
-    assert vertex.sent[-1] == (*vertex.stored, None)
+    assert vertex.calls == ["create", "update"]
+    assert vertex.sent[-1] == ("caches/1", None)
     entry.update(until=0.0, next=0.0)  # idle past the TTL: expired here and on Vertex
-    vertex.stored.clear()
     read()
     settle()
-    assert vertex.sent[-1] == UNCACHED
+    assert vertex.sent[-1] == uncached()
     assert vertex.calls[-1] == "create"
+
+
+def test_only_the_classifier_model_is_cached(vertex):
+    llm.generate(model="another-model", contents=["pane"],
+                 config=llm.genai_types().GenerateContentConfig(system_instruction=parser_prompt()))
+    settle()
+    assert vertex.calls == []
