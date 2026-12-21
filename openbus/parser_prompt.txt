@@ -190,9 +190,9 @@ Do NOT include PRs merely displayed or discussed: lists of open PRs, search/`gh 
 results, dashboards, notification summaries, triage, comparisons, examples, related or
 dependency PRs, release notes, logs, or a request to inspect/list/report PRs without
 working on their changes. Seeing a URL or number is never enough, nor is Claude Code's
-footer "PR #N" badge, which names the PR of the branch the folder is checked out on. In
-particular, a pane asked "show all open PRs" must emit NO working_prs even if dozens fill
-the screen.
+footer "PR #N" badge: it names the PR of the branch the folder is checked out on, which is
+often not the agent's current work. In particular, a pane asked "show all open PRs" must
+emit NO working_prs even if dozens fill the screen.
 
 An explicit full `owner/name` or GitHub PR URL identifying this work takes precedence
 over the tmux repository context: the agent can work in another checkout while its
