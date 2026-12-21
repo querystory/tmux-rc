@@ -213,7 +213,7 @@ def _agent(pid: int, screen: str, title: str) -> Session | None:
     start = "".join(tmux.proc_stat(pid)[19:20])
     if tmux.proc_read(pid, "comm").strip() == "agy":  # holds presence/<id>.lock for the one shown
         home = config_dir(pid, "antigravity")
-        presence = str((home / antigravity.DATA / "presence").resolve()) + os.sep
+        presence = str((home / antigravity.PRESENCE).resolve()) + os.sep
         fds = []
         with contextlib.suppress(OSError):
             fds = os.listdir(f"/proc/{pid}/fd")
