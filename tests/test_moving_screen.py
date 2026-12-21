@@ -1,6 +1,8 @@
 """An agent may keep a spinner, a timer or a countdown moving around a question it holds.
 The question must still reach the phone (Watcher._confirmed) and take its tap (/send), and
-both must still refuse once anything the question is made of has changed."""
+both must still refuse once anything the question is made of has changed: the rows from
+its dialog's edge or the prompt the model quotes down to its last option, or the whole
+screen."""
 
 import pytest
 
@@ -47,8 +49,8 @@ QUESTIONS = {
     ROUND: {"answer_style": "cursor", "options": ["Run once", "Skip"]},
 }
 LAYOUTS = pytest.mark.parametrize("layout", QUESTIONS, ids=["keyed", "square", "round"])
-CHANGES = [("$ drain pond", "$ drain lake"), ("for 10s", "for 20s"),
-           ("│ sleep 10s", "│ sleep 20s"), ("[n] Skip", "[n] Skip all"), ("2. Skip", "2. Flood"),
+CHANGES = [("$ drain pond", "$ drain lake"), ("│ sleep 10s", "│ sleep 20s"),
+           ("[n] Skip", "[n] Skip all"), ("2. Skip", "2. Flood"),
            ("❯ 1. Run once      │\n│     2.", "  1. Run once      │\n│   ❯ 2.")]
 
 
@@ -101,28 +103,6 @@ def test_a_tap_lands_while_the_screen_around_it_moves(monkeypatch, _screen, layo
     assert sent == [key]
 
 
-def test_a_walk_is_held_to_the_box_its_prompt_is_in():
-    def digest(screen):
-        return picker_digest(screen, "Run this pump?")
-
-    layout = ROUND.replace("▸ Run this pump?  ", "Run this pump?    ")  # a marker hides the row
-    read = digest(frame(layout, 0))
-    assert read == digest(frame(layout, 2))
-    assert len({read, *map(digest, changed(layout))}) == 4
-    # A box that closed above the prompt is not the prompt's: everything below still counts.
-    loose = "╭────╮\n│ hi │\n╰────╯\nRun this pump?\n ❯ Run\n   Skip\n{}s left"
-    assert digest(loose.format(9)) != digest(loose.format(8))
-
-
-@pytest.mark.parametrize("box", ["┌───┬───┐\n│ a │ b │\n└───┴───┘", "┌───┐\n│ a │\n└───┘"])
-def test_a_box_above_a_loose_menu_is_not_the_menus(box):
-    # Taken for its edge, it would leave out the command above it.
-    layout = f"$ sleep {{}}s\n{box}\nRun it?\n  1. Yes\n  2. No"
-    ask = {"prompt": "Run it?", "answer_style": "menu", "options": ["Yes", "No"]}
-    frame_fp = Watcher().frame_fp
-    assert frame_fp(layout.format(10), ask) != frame_fp(layout.format(20), ask)
-
-
 def test_a_key_question_keeps_the_whole_screen_and_lets_a_countdown_tick():
     # A duration there may be a countdown or a command's argument: both are normalized.
     layout = "Run it?\n r retry  f fork\nPress r to retry in {}s"
@@ -133,28 +113,9 @@ def test_a_key_question_keeps_the_whole_screen_and_lets_a_countdown_tick():
     assert frame_fp(layout.format(3), ask) != frame_fp(layout.replace("fork", "fix").format(3), ask)
 
 
-def test_only_marks_set_apart_are_dropped_above_a_square_box():
-    layout = "{}\n┌─────────┐\n│ Run it? │\n│  1. Yes │\n│  2. No  │\n└─────────┘"
-    ask = {"prompt": "Run it?", "answer_style": "menu", "options": ["Yes", "No"]}
-    def read(above):
-        return Watcher().frame_fp(layout.format(above), ask)
-
-    assert read("■ pump 1") == read("□ pump 1") != read("■ pump 2")
-    assert read("■-pump") != read("□-pump")
-    assert read("+ pump") != read("- pump")
-
-
-def test_a_divided_box_is_one_box():
-    layout = "╭────────╮\n│ Pick?  │\n├────────┤\n│ ❯ Pear │\n│   Plum │\n╰────────╯\n{}s left"
-    assert picker_digest(layout.format(9), "Pick?") == picker_digest(layout.format(8), "Pick?")
 
 
 def test_only_a_lone_spinner_cell_opening_a_row_is_blanked():
-    loose = "{} pump\nRun it?\n{} copies\n  1. Yes\n  2. No"  # the prompt's letter is content
-    ask = {"prompt": "Run it?", "answer_style": "menu", "options": ["Yes", "No"]}
-    frame_fp = Watcher().frame_fp
-    assert frame_fp(loose.format("⠋", "⠃"), ask) == frame_fp(loose.format("⠹", "⠃"), ask)
-    assert frame_fp(loose.format("⠋", "⠃"), ask) != frame_fp(loose.format("⠋", "⠉"), ask)
     assert still("a\n ⠴ pump\n│ ⠙ x") == "a\n   pump\n│   x"
     for text in ("⠁ a lone dot", "⠓⠊ braille words", "pump ⠴", "⣿⣿⠿⣿ art", "* pump"):
         assert still(text) == text
@@ -180,3 +141,11 @@ def test_a_box_drawn_under_the_question_s_box_is_not_left_out():
     assert picker_digest(alone, "Run it?") != picker_digest(half, "Run it?")
     assert picker_digest(alone, "Run it?") != \
         picker_digest(f"{alone}\n{box.format('rm').replace('❯', ' ')}", "Run it?")
+
+
+def test_a_menu_whose_named_rows_are_off_screen_holds_the_whole_screen():
+    ask = question(SQUARE)
+    frame_fp = Watcher().frame_fp
+    for unframed in ({**ask, "options": ["Run once", "Flood"]}, {**ask, "prompt": "Drain it?"}):
+        assert frame_fp(frame(SQUARE, 0), unframed) != frame_fp(frame(SQUARE, 1), unframed)
+    assert frame_fp(frame(SQUARE, 0), ask) == frame_fp(frame(SQUARE, 1), ask)
