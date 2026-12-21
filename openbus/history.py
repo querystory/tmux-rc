@@ -431,10 +431,10 @@ class History:
 
     def limit_reset(self, provider: str, account: str, since: float, until: float) -> float | None:
         """The latest reset in (since, until] of a window read at its limit, under any
-        name: a Google pool can be read as 5h before its reset and 1d after it. Only a
-        reset in the last week is looked for, so a notice parked for months scans a
-        bounded stretch: one older would have been found when it happened. Its reading
-        came at most a week (the longest window) before it."""
+        name: a Google pool can be read as 5h before its reset and 1d after it. Readings
+        are searched from a week (the longest window) before the notice, or before a week
+        ago for a notice parked longer, so months of parking scan a bounded stretch. A
+        reset read only before that (a meter down over a week) is missed: still blocked."""
         with self.connect() as db:
             return db.execute("SELECT max(resets_at) FROM plan_usage WHERE provider=?1 AND "
                               "account=?2 AND t > max(?3, ?4 - 7 * 86400) - 7 * 86400 AND "
