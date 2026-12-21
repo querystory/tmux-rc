@@ -1024,6 +1024,16 @@ def test_question_retry_cannot_resurrect_stale_rewind():
     assert result["activity"] == "idle"  # the re-read's own activity stands
 
 
+def test_question_retry_drops_a_bad_rewind_alone():
+    replies = iter([{"tool": "codex", "question": {"prompt": "Old approval?"}},
+                    {"tool": "codex", "activity": "idle", "question": {"prompt": "Ship it?"},
+                     "rewind": {"entries": [{"text": "old turn"}]}}])
+    result = classify(_pane("codex"), "Old approval?\n\x1e[visible screen]\x1f\nShip it?\n› ",
+                      lambda _prompt, _text: next(replies))
+    assert "rewind" not in result and result["question"]["prompt"] == "Ship it?"
+    assert result.get("parse_ok") is not False
+
+
 def test_question_retry_keeps_an_external_wait():
     replies = iter([{"tool": "codex", "question": {"prompt": "Old approval?"}},
                     {"tool": "codex", "activity": "waiting", "waiting_on": "external",

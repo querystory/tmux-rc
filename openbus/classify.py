@@ -946,20 +946,23 @@ def _ground_visible_fields(
         else:
             result["activity"] = "unknown"
             result["parse_ok"] = False  # Do not retire this screen after a failed re-read.
-        unsupported_action = (
-            result.get("question")
-            and not _supported_question(result["question"], text, result.get("tool"))
-        ) or (result.get("rewind") and not _supported_rewind(result["rewind"], visible))
-        # The re-read's own activity stands, unless it waits on the user: that wait rested on
-        # the question just dropped, so the screen is read again.
-        if unsupported_action:
-            wait = result.get("activity") in (None, "unknown") or (
-                result.get("activity") == "waiting" and result.get("waiting_on") != "external")
-            for key in state_fields if wait else ("question", "rewind", "tables"):
-                result.pop(key, None)
-            if wait:
-                result["activity"] = "unknown"
-                result["parse_ok"] = False
+        unsupported = set()
+        if result.get("question") and not _supported_question(
+                result["question"], text, result.get("tool")):
+            unsupported |= {"question", "tables"}
+        if result.get("rewind") and not _supported_rewind(result["rewind"], visible):
+            unsupported.add("rewind")
+        # Each unsupported action goes alone and the re-read's activity stands, unless that
+        # names none or waits on the user for the question just dropped: then read again.
+        activity = result.get("activity")
+        user_wait = activity == "waiting" and result.get("waiting_on") != "external"
+        reread = unsupported and (
+            activity in (None, "unknown") or ("question" in unsupported and user_wait))
+        for key in set(state_fields) | unsupported if reread else unsupported:
+            result.pop(key, None)
+        if reread:
+            result["activity"] = "unknown"
+            result["parse_ok"] = False
     if bad_session:
         result.pop("session", None)
         # A missing title is safe; rejecting identity must not freeze otherwise
