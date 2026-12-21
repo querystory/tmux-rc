@@ -188,8 +188,7 @@ def test_hung_calls_are_capped_not_accumulated(monkeypatch):
     try:
         for _ in range(4):
             with pytest.raises(TimeoutError):
-                L._generate(model="m", contents=[],
-                            config=types.SimpleNamespace(system_instruction="s"))
+                L._generate()
         assert threading.active_count() - started == 2
     finally:
         release.set()

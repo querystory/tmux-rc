@@ -1,7 +1,6 @@
 # Design: prompt caching — where the classifier bill actually goes, and how to cut it
 
-Status: **option 1 built and on by default on Vertex** (`TMUXRC_PROMPT_CACHE=0` turns it
-off). Companion to
+Status: **measured + direction chosen**, implementation pending. Companion to
 [parse-cadence.md](parse-cadence.md), which decides *when* we call the LLM; this doc
 decides *what each call should cost*. Everything here is grounded in live probes run
 against the production model (Vertex `gemini-3.1-flash-lite`, 2026-08-15) and the fleet
@@ -9,7 +8,7 @@ OTel dataset — not provider marketing.
 
 ## The finding that motivates everything else
 
-Measured before the cache existed (the uncached baseline): every classify call re-sends the same ~6k-token parser prompt, and we earn **zero
+Every classify call re-sends the same ~6k-token parser prompt, and we earn **zero
 cache discount for it**. Probes replaying the byte-exact production system prompt with
 fresh pane content — the daemon's exact shape — hit Vertex's implicit cache **0 times
 in 14 attempts**, even while the live fleet was hammering that prefix. The sister
@@ -38,61 +37,19 @@ observable. The instrumentation fix is its own PR; this doc assumes it.)
 
 ### 1. Explicit CachedContent holding the parser prompt — **chosen**
 
-Vertex's explicit cache API is the one mode whose cache hit is certain rather than
-stochastic, and probes confirmed it: create a `CachedContent` holding the system prompt, pass `cached_content`
+Vertex's explicit cache API is the one mode with a *guaranteed* discount, and probes
+confirmed it: create a `CachedContent` holding the system prompt, pass `cached_content`
 instead of `system_instruction`, and every call reports exactly the prompt's 6,055
 tokens cached — 3/3 hits, deterministic, latency unchanged. Storage is ~$0.15/day per
-continuously renewed cache (one per distinct prompt in use) at a 1h TTL; the read discount is 90%. Expected net: **−40–45% of the classify
+host at a 1h TTL; the read discount is 90%. Expected net: **−40–45% of the classify
 bill**, with the model seeing byte-identical tokens — no prompt change, no behavior
-change, no eval-harness burden. As built, each daemon makes and renews its own caches,
-keyed on the prompt's hash, and drops one Vertex refuses (below).
+change, no eval-harness burden. Implementation is ~25 lines: find-or-create keyed on
+(model, prompt hash), recreate on NOT_FOUND, behind an env flag so it can be A/B'd
+against the flag-off fleet in telemetry.
 
 One trust caveat, hence the flag and the A/B: there is an unresolved mid-2026 report of
 this exact model reporting cached tokens in usage metadata while billing full price.
 The scoreboard for the A/B is the **GCP billing export**, not usage metadata.
-
-How it behaves, and why:
-
-- **Every parser prompt gets its own cache, hint and all.** A request that names a cache
-  cannot carry its own system instruction, and `classify()` appends a hint to the prompt for
-  some panes (every Codex pane, Antigravity, Freehand, background terminals, the review tab).
-  Moving those hints into the user turn changed what the model answered, so the hinted prompt
-  is cached whole instead, under its own hash. There are a handful of such prompts, and each
-  lives only while panes that need it are being read. Other calls (summaries, the judge) are
-  not cached.
-- **A read never waits for the cache.** It is made and renewed on a background thread, one
-  request in flight per prompt; a failed renewal keeps the cache in use to the end it had; until it is ready, reads are uncached. If Vertex refuses a
-  cached read (400, 403, 404), the same read is sent again uncached, the cache is dropped,
-  and the next attempt is minutes away. A 429 or a timeout is the service, not the cache,
-  so it is not retried and takes the shared backoff.
-  A refusal of the request itself (a passing 403 on model access, say) drops a healthy cache
-  too. That costs one more write and at most an hour of overlapping storage, and telling the
-  two apart across concurrent reads and renewals would cost far more code than it saves.
-- **A daemon uses only caches it made.** A cache is found by the hash of its prompt, so a
-  prompt edit gets a new one, but never adopted from the project by name after a restart:
-  Vertex cannot show what a listed cache holds, and anyone who can make caches in the
-  project could make one under that name. A restart pays one more write and leaves the old
-  cache to expire within the hour. One owner per cache also keeps its storage counted once.
-  Use renews the one-hour TTL at its half; nothing deletes a cache, an unused one expires.
-  Only pane reads of the classifier model are cached, and only when its storage price is
-  known: Flash-Lite's list price is built in, any other model needs `TMUXRC_CACHE_PER_M_H`,
-  as its token prices need `TMUXRC_IN_PER_M`. A guessed price would make the ledger lie.
-- **What the cache bills is on the ledger**, as kind `prompt-cache`: the tokens written at
-  the input rate when it is made, and storage for every stretch its expiry is pushed out,
-  at that storage price. Storage at Flash-Lite's list price costs what about four and a
-  half reads save, so a cache pays for itself at a few reads an hour and an idle host pays
-  for at most the hour after its last read. The reads' own lines price their cached tokens
-  at 10%.
-- **Why on by default.** On the same eval inputs, made unique per read as pane text is,
-  usage metadata reported the whole prompt cached on every read. Priced at the 10% rate,
-  that is an estimated cut of about four fifths in cost per read on eval-sized inputs, which
-  are mostly prompt; pane reads in use carry more screen text, so they save a smaller share.
-  The full eval scored the same with the cache on and off within its noise (the samples that
-  differed flip both ways when rerun either way), and the reads the A/B compared answered
-  the same. A setting nobody turns on saves nothing, so it is on wherever the provider is
-  Vertex, with one setting to turn it off. These savings are estimates from usage metadata;
-  that cached tokens bill at the discount is not yet confirmed on the billing export, which
-  remains the final check.
 
 ### 2. Conversation-shaped calls (append-only transcript per pane) — deferred
 
@@ -144,8 +101,8 @@ summary already fires), keeping the cadence as a floor.
 
 1. Land the instrumentation truth fix (real prices + cached-token column) and let a day
    of fleet data confirm the ~0% baseline.
-2. Explicit CachedContent, on by default on Vertex (done); confirm the discount on the
-   billing export.
+2. Explicit CachedContent behind an env flag; A/B a day each way; judge on the billing
+   export.
 3. Transition-triggered summary refresh (parse-cadence.md follow-up, ~10 lines).
 4. Revisit the transcript hybrid and/or a provider A/B only with cached-token telemetry
    in hand and a bill that justifies the complexity.

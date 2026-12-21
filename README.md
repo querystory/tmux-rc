@@ -437,13 +437,11 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | absolute path to the Vertex service-account key ([why](docs/design/durable-vertex-auth.md)) |
 | `VERTEX_AI_REGION_GEMINI` | `global` | Vertex region |
 | `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model. A comparison's quick read uses `gemini-3.8-flash` instead (its box says about what one costs), or a compatible endpoint's own model where one is set |
-| `TMUXRC_PROMPT_CACHE` | on (Vertex) | `0` stops keeping the parser prompt in a Vertex context cache, which bills it at the cached-input rate plus hourly storage ([why](docs/design/llm-caching.md)) |
 | `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With these settings unset or blank, the classifier uses Vertex or AI Studio |
 | `TMUXRC_LLM_BASE_URL` | unset | API base URL including any path prefix |
 | `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |
 | `TMUXRC_LLM_API_KEY` | unset | dedicated optional key for the configured endpoint. Keep it in `~/.config/tmux-rc/openai.env` (mode 600) |
 | `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | the Gemini model's list price, `0` for one tmux-rc doesn't know and for compatible endpoints | estimated USD per 1M input/output tokens. Compatible endpoints use a flat input rate including cached tokens |
-| `TMUXRC_CACHE_PER_M_H` | `1.00` for `gemini-3.1-flash-lite`, else unset | estimated USD per 1M tokens per hour the Vertex prompt cache is stored. A classifier model with no price set is not cached |
 | `TMUXRC_LLM_TIMEOUT_MS` | `20000` | HTTP timeout in milliseconds. The overall call deadline adds 10 seconds |
 | `TMUXRC_NO_LLM` | unset | `1` runs heuristics-only (no model calls) |
 | `TMUXRC_SUMMARY_LANGUAGE` | unset (English) | language for model-written summaries: any BCP-47 tag or language name. Built in: English, German, French, Spanish, Japanese, Simplified Chinese, Traditional Chinese and Portuguese; other values pass through unchanged |
