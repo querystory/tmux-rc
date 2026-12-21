@@ -26,6 +26,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET /api/digest` | Per pane: headline, activity, idle time, pending question, idle summary, recent events. The one call that gives the whole picture |
 | `GET /api/state` | The phone's deck; `?v=<version>` long-polls until something changes (~25s). Add `bg=1` when nobody is looking (a hidden tab, a script), so the poll doesn't count as a viewer |
 | `GET /api/panes/{id}/events` | A pane's activity log ([design](design/activity-log.md)) |
+| `GET /api/panes/{id}/prs`, `/prs/diff?repo=&number=&at=&path=` | The lines each of a pane's pull requests changes, by file; the changed lines of one file ([design](design/pr-lines.md)) |
 | `GET /api/panes/{id}/snapshots`, `/snapshots/{snap_id}` | Saved screen captures; the second returns one as text |
 | `GET /api/panes/{id}/live` | Current colored frame; long-polls with `?frame=` |
 | `GET /api/panes/{id}/history` | Colored scrollback rows above a live frame (`?before=&lines=`) |
@@ -54,8 +55,12 @@ shaped for the phone and carries only the events new since the last parse.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/launchers` | The **+** menu's entries (labels only; commands stay in the daemon, `TMUXRC_LAUNCHERS`) |
+| `GET /api/launchers` | The **+** menu's entries (labels only; commands stay in the daemon, `TMUXRC_LAUNCHERS`), and `more`: each known agent that is missing and can be installed now, with its install command to show |
+| `POST /api/agents/{name}/install` | Install a missing known agent, by name only, in a new `install-<name>` session (`install-<name>-2` and on beside an earlier one; the answer names its `pane_id`) ([setup](agent-setup.md)) |
 | `POST /api/windows`, `POST /api/sessions`, `GET /api/sessions/dirs` | Open a window or session running a configured launcher; directory suggestions |
+| `POST /api/launchers/models` `{launcher, cwd}` | The models a side-by-side entry may name |
+| `GET`/`POST /api/side-by-side`, `POST /api/side-by-side/source` `{cwd}`, `/repos` | The runs, each entry with the scratch pages its agent made (`pages`), else its closing message (`reply`); start one, `{cwd, prompt, entries: [{launcher, model?}]}`; the commit one would start from and what is uncommitted ([design](design/side-by-side.md)) |
+| `POST /api/side-by-side/{run}/{entry}`, `.../{run}/pick`, `.../{run}/continue`, `.../{run}/commit`, `.../{run}/read`, `.../{run}/review` `{launcher, model?, account?, transcripts?}` | How much of an entry's work is committed to its branch, committed elsewhere or uncommitted, from git; record the pick; go to the pick's pane, or open its session again in a new window; commit an entry's leftover work to its branch; ask a model where the results agree and differ (one paid call); send an agent to review them |
 | `POST /api/teleport` | Continue a claude.ai/code session in a new window: `{cloud, session, account?}`, where `cloud` is the session's link or id ([design](design/teleport.md)) |
 | `GET`/`POST`/`PUT /api/accounts`, `/accounts/login`, `/accounts/default` | Agent accounts and their sign-in windows |
 | `GET`/`POST /api/restore`, `POST /api/restore/dismiss` | Offer and restore the workspace of a dead tmux server ([design](design/reboot-restore.md)) |
