@@ -432,7 +432,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | absolute path to the Vertex service-account key ([why](docs/design/durable-vertex-auth.md)) |
 | `VERTEX_AI_REGION_GEMINI` | `global` | Vertex region |
 | `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model. A comparison's quick read uses `gemini-3.8-flash` instead (its box says about what one costs), or a compatible endpoint's own model where one is set |
-| `TMUXRC_PROMPT_CACHE` | unset (off) | `1` keeps the parser prompt in a Vertex context cache, at the cached-input rate plus hourly storage ([why](docs/design/llm-caching.md)) |
+| `TMUXRC_PROMPT_CACHE` | on (Vertex) | `0` stops keeping the parser prompt in a Vertex context cache, which bills it at the cached-input rate plus hourly storage ([why](docs/design/llm-caching.md)) |
 | `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With these settings unset or blank, the classifier uses Vertex or AI Studio |
 | `TMUXRC_LLM_BASE_URL` | unset | API base URL including any path prefix |
 | `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |

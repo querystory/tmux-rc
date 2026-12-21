@@ -1,7 +1,9 @@
 """The parser prompt's explicit Vertex cache (docs/design/llm-caching.md). It may only ever
 save money: every way it can fail must leave the read as it was without it."""
 
+import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -27,7 +29,13 @@ class Vertex:
         self.gate.set()
 
     def list(self):
-        return [SimpleNamespace(name=n, display_name=d) for n, d in self.stored.items()]
+        return [self.cache(n, d) for n, d in self.stored.items()]
+
+    @staticmethod
+    def cache(name, label):
+        expires = SimpleNamespace(timestamp=lambda: time.time() + 3600)
+        return SimpleNamespace(name=name, display_name=label, expire_time=expires,
+                               usage_metadata=SimpleNamespace(total_token_count=1000))
 
     def create(self, *, model, config):
         self.calls.append("create")
@@ -36,11 +44,12 @@ class Vertex:
             raise self.create_error
         name = f"caches/{len(self.calls)}"
         self.stored[name] = config["display_name"]
-        assert config["system_instruction"] == parser_prompt()
-        return SimpleNamespace(name=name)
+        assert config["system_instruction"].startswith(parser_prompt())
+        return self.cache(name, config["display_name"])
 
     def update(self, *, name, config):
         self.calls.append("update")
+        return self.cache(name, self.stored[name])
 
     def generate_content(self, *, model, contents, config):
         self.sent.append((config.cached_content, config.system_instruction))
@@ -52,7 +61,7 @@ class Vertex:
 @pytest.fixture
 def vertex(monkeypatch):
     fake = Vertex()
-    monkeypatch.setenv("TMUXRC_PROMPT_CACHE", "1")
+    monkeypatch.delenv("TMUXRC_PROMPT_CACHE", raising=False)  # on by default
     monkeypatch.setattr(llm, "_client", lambda: fake)
     monkeypatch.setattr(llm, "_caches", {})
     llm._backoff.update(delay=0.0, until=0.0, armed=0.0, reason="")
@@ -87,17 +96,43 @@ def test_reads_go_uncached_while_one_cache_is_made_then_use_it(vertex):
     assert vertex.sent[-1] == (*vertex.stored, None)
 
 
-def test_only_the_bare_parser_prompt_on_vertex_with_the_flag_is_cached(vertex, monkeypatch):
+def test_each_parser_prompt_gets_its_own_cache(vertex):
     hinted = parser_prompt() + "\nThis pane runs Freehand"
-    read(hinted)
-    assert vertex.sent == [(None, hinted)]
-    monkeypatch.delenv("TMUXRC_PROMPT_CACHE")
+    for system in (parser_prompt(), hinted):
+        read(system)
+        settle()
+        read(system)
+    assert vertex.calls == ["create", "create"]
+    assert [s for s, _ in vertex.sent] == [None, "caches/1", None, "caches/2"]
+
+
+def test_no_cache_off_vertex_turned_off_or_for_another_prompt(vertex, monkeypatch):
+    read("Summarize this session.")
+    monkeypatch.setenv("TMUXRC_PROMPT_CACHE", "0")
     read()
-    monkeypatch.setenv("TMUXRC_PROMPT_CACHE", "1")
+    monkeypatch.delenv("TMUXRC_PROMPT_CACHE")
     monkeypatch.delenv("GOOGLE_CLOUD_PROJECT")
     read()
     settle()
     assert vertex.calls == []
+
+
+def test_what_the_cache_bills_goes_on_the_ledger(vertex, monkeypatch):
+    lines = []
+    monkeypatch.setattr(llm._metrics, "info", lambda m: lines.append(json.loads(m)))
+    read()
+    settle()
+    next(iter(llm._caches.values())).update(next=0.0, expires=time.time() + 1800)
+    read()
+    settle()
+    made, renewed = [(d["kind"], d["in"], d["cached"], d["cost"]) for d in lines
+                     if d["kind"] == "prompt-cache"]
+    # Made: 1000 tokens written at the input rate, and an hour of storage.
+    assert made == ("prompt-cache", 1000, 1000, pytest.approx(
+        1000 * (llm._IN_PER_M + llm._CACHE_STORE_PER_M_H) / 1e6, rel=0.01))
+    # Renewed half an hour before expiry: half an hour more storage, nothing written.
+    assert renewed == ("prompt-cache", 0, 1000, pytest.approx(
+        1000 * llm._CACHE_STORE_PER_M_H / 2 / 1e6, rel=0.01))
 
 
 def test_a_failed_create_is_not_retried_on_every_read(vertex):

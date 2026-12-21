@@ -18,6 +18,7 @@ def _vertex_project(monkeypatch):
     monkeypatch.delenv("TMUXRC_SCRATCH_DIR", raising=False)  # nor the scratch agent shells export
     monkeypatch.delenv("TMUXRC_SUMMARY_LANGUAGE", raising=False)  # nor the dev's summary language
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")  # nor recordings in the dev's state dir
+    monkeypatch.setenv("TMUXRC_PROMPT_CACHE", "0")  # nor a prompt cache made on a test's fake
 
 
 @pytest.fixture(autouse=True)

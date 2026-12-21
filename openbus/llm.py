@@ -292,21 +292,24 @@ def _build_client():
     return genai.Client(**where, http_options=types.HttpOptions(**http))
 
 
-# Explicit prompt cache (docs/design/llm-caching.md), off unless TMUXRC_PROMPT_CACHE=1: the
-# bare parser prompt sits in a Vertex CachedContent, named by its hash so a restart or
-# another daemon on the project finds it. It is only ever an optimization: a read never waits
-# for it, and one it fails goes out again uncached. Unused, it expires on its own.
+# Explicit prompt cache (docs/design/llm-caching.md), on Vertex unless TMUXRC_PROMPT_CACHE=0:
+# each parser prompt (bare, or with a pane's hint appended) sits in a Vertex CachedContent,
+# named by its hash so a restart or another daemon on the project finds it. It is only ever an
+# optimization: a read never waits for it, and one it fails goes out again uncached. Unused,
+# it expires on its own.
 _CACHE_TTL_S = 3600
 _CACHE_RETRY_S = 300  # between attempts while the cache can't be made or used
-_caches: dict[str, dict] = {}  # display name -> {name, until, next}
+# Storage, USD per 1M tokens per hour (Flash-Lite, cloud.google.com/vertex-ai pricing, Dec 2026).
+_CACHE_STORE_PER_M_H = 1.00
+_caches: dict[str, dict] = {}  # display name -> {name, until, next, expires}
 _caches_lock = threading.Lock()
 
 
 def _cached_prompt(model: str, system: str | None) -> str | None:
     """The live cache holding `system`, or None to send it as is. Starts the work of
     making or renewing one in the background, one attempt at a time."""
-    if (os.environ.get("TMUXRC_PROMPT_CACHE") != "1" or provider() != "vertex"
-            or system != classify.parser_prompt()):  # a prompt with a hint appended, say
+    if (os.environ.get("TMUXRC_PROMPT_CACHE") == "0" or provider() != "vertex"
+            or not (system or "").startswith(classify.parser_prompt())):
         return None
     label = "tmux-rc-" + hashlib.sha256(f"{model}\n{system}".encode()).hexdigest()[:32]
     now = time.time()
@@ -323,20 +326,32 @@ def _cached_prompt(model: str, system: str | None) -> str | None:
 
 
 def _refresh_cache(entry: dict, live: str | None, label: str, model: str, system: str) -> None:
-    """Renew the `live` cache, else adopt the one already on the project, else make it."""
+    """Renew the `live` cache, else adopt the one already on the project, else make it.
+    What it bills goes on the ledger as kind "prompt-cache": the tokens written at the input
+    rate when made, and storage for each hour it is kept past its old expiry."""
     t0, ttl = time.time(), f"{_CACHE_TTL_S}s"
     fresh = {"name": None, "until": 0.0}
     try:
         caches = _client().caches
-        name = live or next(
-            (c.name for c in caches.list() if c.display_name == label), None)
-        if name:
-            caches.update(name=name, config={"ttl": ttl})
+        found = None if live else next(
+            (c for c in caches.list() if c.display_name == label), None)
+        if live or found:
+            was = entry["expires"] if live else found.expire_time.timestamp()
+            got = caches.update(name=live or found.name, config={"ttl": ttl})
         else:
-            name = caches.create(model=model, config={
-                "display_name": label, "system_instruction": system, "ttl": ttl}).name
+            was = None
+            got = caches.create(model=model, config={
+                "display_name": label, "system_instruction": system, "ttl": ttl})
+        expires = got.expire_time.timestamp()
         # Counted from before the request, less a minute, so it is never used past its end.
-        fresh = {"name": name, "until": t0 + _CACHE_TTL_S - 60, "next": t0 + _CACHE_TTL_S / 2}
+        fresh = {"name": got.name, "until": min(expires, t0 + _CACHE_TTL_S) - 60,
+                 "next": t0 + _CACHE_TTL_S / 2, "expires": expires}
+        held = got.usage_metadata.total_token_count
+        written = 0 if was else held
+        hours = (expires - max(was or t0, t0)) / 3600
+        cost = (held * hours * _CACHE_STORE_PER_M_H
+                + written * rates(model if model in _RATES else None)[0]) / 1e6
+        _record((written, held, 0, cost), "vertex", model, "prompt-cache", call=False)
     except Exception as e:  # noqa: BLE001 - reads go on uncached
         logger.warning("Prompt cache unavailable, retrying in %ds: %s", _CACHE_RETRY_S, e)
     with _caches_lock:
@@ -745,12 +760,12 @@ def _log_usage(kind: str, backend: str, model: str, usage) -> None:
     }))
 
 
-def _record(usage, backend: str, model: str, kind: str) -> None:
+def _record(usage, backend: str, model: str, kind: str, *, call: bool = True) -> None:
     """Update running totals and append a metrics line. Best-effort — metering must
-    never break a parse."""
+    never break a parse. `call`: False for a charge no request made (cache storage)."""
     try:
         in_tok, _cached, out_tok, cost = usage
-        _totals["calls"] += 1
+        _totals["calls"] += call
         _totals["in_tokens"] += in_tok
         _totals["out_tokens"] += out_tok
         _totals["cost"] += cost
