@@ -1018,15 +1018,13 @@ class Watcher:
                 self._gc(set())  # confirmed server absence ends every pane lifetime
                 self._publish_states([])
                 return
-            history_server, refresh = None, self.history is None
-            if self.history is not None:
+            history_server = None
+            if self.history is not None and tmux.has_boot_id():
                 try:
                     history_server = tmux.server_uid(strict=True)
-                except OSError:  # no boot id (macOS): tmux was not asked
-                    refresh = True
-                except subprocess.CalledProcessError:
+                except (OSError, subprocess.CalledProcessError):
                     pass  # Publish UI state, but leave history unobserved without proof.
-            if refresh and live_configured():
+            elif live_configured():
                 tmux.server_uid()  # keep the identity the live frame path reads cached
             # Multi-pane: watch every pane (or just the configured target if set). Each
             # pane's per-tick work is keyed by pane.id, so panes are fully independent.

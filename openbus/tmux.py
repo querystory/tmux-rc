@@ -338,6 +338,15 @@ def _boot_id(*, strict: bool = False) -> str:
         return "nobootid"
 
 
+def has_boot_id() -> bool:
+    """Whether a strict server_uid can prove identity here (no boot id on macOS)."""
+    try:
+        _boot_id(strict=True)
+    except OSError:
+        return False
+    return True
+
+
 def _tmux_proc_start(pid: int) -> str | None:
     """Start ticks of `pid` from /proc/<pid>/stat iff it is a tmux server process."""
     stat = proc_read(pid, "stat")

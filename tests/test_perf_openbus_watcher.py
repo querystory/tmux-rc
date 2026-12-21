@@ -749,34 +749,47 @@ def test_inventory_without_boot_id_still_caches_live_identity(monkeypatch):
     assert len(runs) == 1  # the inventory alone: the live lookup asked tmux nothing
 
 
-def _targeted_tick_uid_calls(monkeypatch, *, history, strict_error=None) -> list[dict]:
-    calls: list[dict] = []
+def _targeted_tick_uid_runs(monkeypatch, *, history=None, boot=True, live=True,
+                            fail=None) -> int:
+    """tmux identity commands one single-pane tick runs, through the real lookup."""
+    runs: list = []
+    looked: list = []
 
-    def server_uid(**kw):
-        calls.append(kw)
-        if kw.get("strict") and strict_error:
-            raise strict_error
-        return "b:1"
+    def boot_id(*, strict=False):
+        if strict and not boot:
+            raise OSError
+        return "boot1" if boot else "nobootid"
+
+    def run(args, *_a, **_kw):
+        runs.append(args)
+        if fail:
+            raise fail
+        return "123"
 
     w = W.Watcher(target="%1", use_llm=False)
     w.history = history
-    monkeypatch.setattr(W, "live_configured", lambda: True)
+    monkeypatch.setattr(tmux, "_server_uid", None)
+    monkeypatch.setattr(tmux, "_boot_id", boot_id)
+    monkeypatch.setattr(tmux, "_run", run)
+    monkeypatch.setattr(W, "live_configured", lambda: live)
     monkeypatch.setattr(tmux, "server_running", lambda: True)
-    monkeypatch.setattr(tmux, "find_pane", lambda _t: None)
-    monkeypatch.setattr(tmux, "server_uid", server_uid)
+    monkeypatch.setattr(tmux, "find_pane", lambda t: looked.append(t))
     w._tick()
-    return calls
+    assert looked == ["%1"]  # pane collection goes on whatever the lookup did
+    return len(runs)
 
 
-def test_targeted_tick_refreshes_live_identity_only_without_strict_tmux_call(monkeypatch):
+def test_targeted_tick_identity_commands(monkeypatch):
     """Single-pane ticks keep the live frame path's identity cached without history or
-    without a boot id, and never repeat a strict tmux call that timed out."""
+    without a boot id, spawn nothing for it with telemetry off, and never repeat a strict
+    tmux call that failed (a timeout, or a failed launch)."""
     timeout = subprocess.CalledProcessError(124, ["tmux"])
-    assert _targeted_tick_uid_calls(monkeypatch, history=None) == [{}]
-    assert _targeted_tick_uid_calls(monkeypatch, history=object(), strict_error=OSError()) == [
-        {"strict": True}, {}]
-    assert _targeted_tick_uid_calls(monkeypatch, history=object(), strict_error=timeout) == [
-        {"strict": True}]
+    assert _targeted_tick_uid_runs(monkeypatch) == 1
+    assert _targeted_tick_uid_runs(monkeypatch, live=False) == 0
+    assert _targeted_tick_uid_runs(monkeypatch, history=object(), boot=False) == 1
+    assert _targeted_tick_uid_runs(monkeypatch, history=object(), boot=False, live=False) == 0
+    assert _targeted_tick_uid_runs(monkeypatch, history=object(), fail=timeout) == 1
+    assert _targeted_tick_uid_runs(monkeypatch, history=object(), fail=BlockingIOError()) == 1
 
 
 def test_pane_state_preserves_codex_turn_live_alongside_claude(tmp_path, monkeypatch):
