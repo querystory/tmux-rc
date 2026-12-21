@@ -42,7 +42,7 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   let group = null;
   rows.forEach((r, i) => {
     if (r.session !== group) field.append(el('div', 'af-group', (group = r.session)));
-    const label = el('div', 'af-label'), logo = logos[r.tool], bar = svg('svg', { class: 'af-row', viewBox: `0 0 ${N} 1`, preserveAspectRatio: 'none', 'shape-rendering': 'crispEdges' });
+    const label = el('div', 'af-label'), logo = Object.hasOwn(logos, r.tool) && logos[r.tool], bar = svg('svg', { class: 'af-row', viewBox: `0 0 ${N} 1`, preserveAspectRatio: 'none', 'shape-rendering': 'crispEdges' });
     r.name = `${r.session} · ${r.tool}${r.title ? ` · ${r.title}` : ''}`;
     label.title = r.title ? r.name : `${r.name} · ended ${clock(r.end)}`;
     if (logo) label.append(Object.assign(el('img'), { src: logo, alt: '' }));
