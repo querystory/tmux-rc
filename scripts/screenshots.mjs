@@ -77,6 +77,8 @@ const SHOTS = [
   ["mobile-heatmap", PHONE, "light", "#view=dashboard", heatCard],
   // A card's own view: its head is the phone's bar (Back, icon, title, filter).
   ["mobile-heatmap-view", PHONE, "dark", "#view=heat", heatCell],
+  ["mobile-activity-by-pane", PHONE, "light", "#view=panes", byPane],
+  ["wide-activity-by-pane", WIDE, "light", "#view=panes", byPane],
   ["mobile-pane", PHONE, "light", "#pane=%259"],
   ["mobile-terminal", PHONE, "light", "#pane=%259&view=terminal"],
   ["mobile-password", PHONE, "dark", "#pane=%2529&view=terminal"],
@@ -485,6 +487,14 @@ async function heatSettled(page) {
     if (now === days) return;
     days = now;
   }
+}
+// Activity by pane, a stretch's tip open. A base tree from before it has no such view.
+async function byPane(page) {
+  const rows = page.waitForSelector("#dash-page .af-row");
+  if (IS_BASE && !await rows.catch(() => false)) return SKIP;
+  await loud(rows, "Activity by pane drew no rows");
+  const row = page.locator("#dash-page .af-row").nth(1), box = await row.boundingBox();
+  await page.mouse.click(box.x + box.width * 0.9, box.y + box.height / 2);
 }
 // The heatmap's own view, one cell's tip open.
 async function heatCell(page) {

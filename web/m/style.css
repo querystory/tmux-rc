@@ -869,10 +869,11 @@ dialog.beside .dialog-heading { min-height: var(--bar); }
 .atlas-pulse .fleet-chart-axis { transition: height .25s; }
 #session-atlas > .atlas-pulse.compact { position: sticky; bottom: 0; z-index: 3; cursor: pointer; padding-block: 6px 8px; border-radius: 16px 16px 0 0; box-shadow: 0 -4px 16px rgb(0 0 0 / .12); }
 .atlas-pulse.compact .fleet-chart-axis { height: 32px; }
-.atlas-pulse.compact :is(.atlas-state-legend, .atlas-history-note, .atlas-panel-heading > :not(h3, .fleet-now, .fleet-average)) { display: none; }
+.atlas-pulse.compact :is(.atlas-state-legend, .atlas-history-note, .atlas-panel-heading > :not(h3, .fleet-now, .atlas-by-pane)) { display: none; }
+.atlas-pulse.compact .atlas-by-pane { margin-left: auto; }
+.atlas-by-pane { font-weight: 600; white-space: nowrap; }
 #session-atlas > .atlas-pulse.compact > .atlas-panel-heading:first-child { flex-wrap: nowrap; min-height: 0; margin: 0 0 4px; }
 .atlas-pulse.compact > .atlas-panel-heading > * { white-space: nowrap; }
-.atlas-pulse.compact > .atlas-panel-heading > .fleet-average { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* A card narrower than its heading drops the heading's note rather than wrap under the title. */
 #landing-cards > * { container-type: inline-size; }
 @container (max-width: 420px) { .atlas-detail-card .atlas-panel-heading > .muted { display: none; } }
@@ -1292,6 +1293,44 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
 .heat-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .heat-legend i { display: inline-block; width: 12px; height: 8px; border-radius: 2px; }
 .heat-legend i.heat-ramp { width: 96px; background: linear-gradient(90deg, color-mix(in oklab, var(--chart-s1) 12%, var(--surface)), var(--chart-s1)); }
+/* Activity by pane (field.js): a label column, then one bar a pane across the day. */
+.af-sub { margin: 0 0 8px; font-size: 13px; }
+.af-panel { --label: 230px; --row: 14px; position: relative; padding: 16px 20px 12px; font-size: 12px; }
+.af-field { position: relative; display: grid; grid-template-columns: var(--label) 1fr; row-gap: 3px; align-items: center; touch-action: pan-y; }
+.af-group { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); line-height: 1; }
+.af-group:first-child { margin-top: 0; }
+.af-group::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+.af-label { display: flex; align-items: center; gap: 5px; min-width: 0; height: var(--row); padding-right: 8px; font-size: 12.5px; line-height: 1; white-space: nowrap; overflow: hidden; }
+.af-label img { width: 13px; height: 13px; flex: none; object-fit: contain; }
+.af-label b { font-weight: 500; flex: none; }
+.af-label :is(span, i) { color: var(--muted); font-style: normal; overflow: hidden; text-overflow: ellipsis; }
+.af-label .af-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; margin-left: auto; background: var(--state-color); box-shadow: inset 0 0 0 1px var(--line); }
+.af-row { display: block; width: 100%; height: var(--row); border-radius: 2px; }
+.af-axis { position: relative; height: 18px; margin: 0 0 8px var(--label); border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.af-axis span { position: absolute; top: 1px; transform: translateX(-50%); }
+.af-axis span:first-child { transform: none; }
+.af-axis span.now { transform: translateX(-100%); color: var(--fg); font-weight: 600; }
+.af-tip { position: absolute; z-index: 5; pointer-events: none; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); white-space: pre; }
+.af-cursor { position: absolute; top: -4px; bottom: 0; border-left: 2px solid var(--fg); pointer-events: none; }
+.af-cursor::before { content: ''; position: absolute; top: -4px; left: -6px; border: 5px solid transparent; border-top: 6px solid var(--fg); }
+.af-now { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 10px; }
+.af-now time { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 3.2em; }
+.af-counts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.af-counts .atlas-state::before { border-radius: 2px; width: 10px; height: 10px; vertical-align: -1px; }
+.af-counts b { font-weight: 650; }
+.af-play { width: 36px; height: 36px; min-width: 0; min-height: 0; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--fg); display: grid; place-items: center; padding: 0; flex: none; }
+.af-range { display: block; width: calc(100% - var(--label)); margin: 0 0 6px var(--label); accent-color: var(--fg); }
+.af-idle { margin: 10px 0 0 var(--label); }
+@media (max-width: 699px) {
+  .af-panel { --label: 112px; --row: 10px; padding: 10px 10px 8px; }
+  .af-field { row-gap: 2px; }
+  .af-group { margin-top: 4px; font-size: 10px; }
+  .af-label { gap: 4px; font-size: 10.5px; }
+  .af-label img { width: 10px; height: 10px; }
+  .af-label img + .af-tool { display: none; } /* the logo names the tool */
+  .af-now time { font-size: 20px; }
+  .af-counts { gap: 4px 10px; font-size: 11.5px; }
+}
 @media (max-width: 699px) {
   .heat-grid { --rh: 13px; gap: 1px; grid-template-columns: 40px repeat(24, minmax(0, 1fr)) 44px; font-size: 10px; }
   .heat-compact { --rh: 12px; }

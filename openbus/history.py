@@ -29,6 +29,7 @@ STATES = ("Needs you", "Running", "Idle", "Unknown", "Compacting", "Waiting", "Q
 MAX_SPAN = 90 * 86400  # bounds a request; the database itself is never pruned
 GOAL_KEY = "running_goal"
 USAGE_KEEP = 8 * 86400  # plan_usage keeps raw samples this long, then one an hour: see record_usage
+RUNS_SPAN = 26 * 3600  # pane_runs: a local day from its midnight, even across a DST fall-back
 LEAD_BUCKETS = 2880  # 24h of 5-minute buckets plus a 7d lead fits; a 90d lead at 1h does not
 
 
@@ -462,6 +463,40 @@ class History:
             db.execute("DELETE FROM metadata WHERE key=?", (GOAL_KEY,))
             if goal is not None:
                 db.execute("INSERT INTO metadata VALUES (?, ?)", (GOAL_KEY, str(goal)))
+
+    def pane_runs(self, since: float, now: float | None = None) -> dict:
+        """Each pane's states since `since` as runs [start, end, state], in whole seconds
+        after it: what the inventories recorded, with no run across a stretch none covers
+        (COVERAGE past a heartbeat, as query draws gaps). One row per pane identity (uid).
+        ValueError for a `since` in the future or more than RUNS_SPAN back: a day's
+        inventories take a few hundred ms to read, and that bounds it."""
+        now = time.time() if now is None else now
+        if not now - RUNS_SPAN <= since <= now:  # NaN fails the comparison too
+            raise ValueError(since)
+        with self.connect() as db:
+            # The interval open at `since`, then every one after: the primary key's index.
+            rows = db.execute(
+                "SELECT t, last_seen, payload_id, panes FROM snapshot_intervals "
+                "JOIN inventory_payloads ON payload_id=id WHERE t >= (SELECT coalesce(max(t), 0) "
+                "FROM snapshot_intervals WHERE t <= ?) AND t <= ? ORDER BY t", (since, now),
+            ).fetchall()
+        parsed, out = {}, {}
+        for i, (t, seen, payload_id, text) in enumerate(rows):
+            a = max(t, since)
+            b = min(rows[i + 1][0] if i + 1 < len(rows) else now, seen + COVERAGE, now)
+            if b <= a: continue
+            if payload_id not in parsed:
+                payload = json.loads(text)
+                parsed[payload_id] = payload["panes"] if isinstance(payload, dict) else []
+            for p in parsed[payload_id]:
+                row = out.setdefault(p["uid"], {"uid": p["uid"], "runs": []})
+                row["session"], row["tool"] = p["session"], p["tool"]
+                runs = row["runs"]
+                if runs and runs[-1][2] == p["state"] and runs[-1][1] == a: runs[-1][1] = b
+                else: runs.append([a, b, p["state"]])
+        for row in out.values():
+            row["runs"] = [[round(a - since), round(b - since), s] for a, b, s in row["runs"]]
+        return {"since": since * 1000, "now": now * 1000, "panes": list(out.values())}
 
     def query(self, window: str = "24h", now: float | None = None, lead: str | None = None) -> dict:
         """`window` sets the bucket size; `lead` adds that much earlier history at the same

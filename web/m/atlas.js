@@ -542,8 +542,8 @@ const STOP = new Set(('the a an and or to of in on for with from is are was were
 
 // `after` is the caller's nodes to place under the filters (app.js: the grid of cards);
 // `foot` and `radar` are the slots in it for the heatmap card and the word cloud, and
-// `openHeat` opens the heatmap's own view.
-export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}, icon, after, foot, openHeat, radar, chip = () => '') {
+// `openPage` opens a card's own view by name (the heatmap's, Activity's by pane).
+export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}, icon, after, foot, openPage, radar, chip = () => '') {
   const allPanes = panes;
   const scope = root._scope ||= { tools: [], session: '' };
   // The session cards chart the last week (the heatmap's history, the chart's until it loads)
@@ -614,6 +614,7 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   // the bottom edge (the same chart, compact), and grows into the full chart as the slot
   // arrives; a page that fits shows it full from the start. The sentinel marks the slot.
   const pulse = root._pulse = el('section', 'atlas-panel atlas-pulse');
+  pulse.id = 'activity-card'; // where leaving its By pane view lands (app.js CARDS)
   pulse.dataset.key = 'activity'; // a rebuild keeps focus on it
   const sentinel = root._sentinel ||= el('div');
   // The strip is one button to the chart, not the chart: its insides inert until it opens.
@@ -633,8 +634,13 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   root._slot.observe(sentinel);
   // A tap or Enter opens the full chart in its slot, then scrolls there once it has grown
   // (the scroll aims at its full height, not the strip's), to the section a rebuild left.
-  pulse.onclick = () => {
-    if (!root._compact) return;
+  // Open, a tap anywhere but a control or the chart opens By pane. Folded, the strip is inert,
+  // so a tap reaches it whatever it lands on: one at By pane opens that, any other unfolds.
+  const byPane = el('button', 'atlas-reset-zoom atlas-by-pane', 'By pane ›');
+  byPane.dataset.key = 'details:Activity';
+  pulse.onclick = event => {
+    if (!root._compact) return void (event.target.closest('select, input, canvas, button:not(.atlas-by-pane)') || openPage('panes'));
+    if (event?.clientX >= byPane.getBoundingClientRect().left) return openPage('panes');
     compact(false);
     getComputedStyle(pulse).height; // start the growth now, so its transitions are listed
     Promise.allSettled(pulse.getAnimations({ subtree: true }).map(a => a.finished)).then(() => root._pulse.scrollIntoView({ behavior: 'smooth', block: 'end' }));
@@ -658,7 +664,7 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   metricControls.onchange = () => setFleet({ metric: metricControls.value });
   // The goal is fleet-wide: a page filtered to one tool or session draws none.
   const target = scope.tools.length || scope.session ? null : goal;
-  heading.append(el('h3', '', 'Activity over time'), now, averageText(data, target), info, el('span', 'fleet-gap'),
+  heading.append(el('h3', '', 'Activity over time'), now, averageText(data, target), info, el('span', 'fleet-gap'), byPane,
     metricControls, rangeControl(), averageControl(), goalControl(icon));
   pulse.append(heading);
   if (root._info) {
@@ -768,7 +774,7 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   topics.append(charts.cloud, topicLinks);
   if (!words.size) topics.append(el('p', 'muted', 'Topics appear as panes acquire titles and summaries.'));
   // The heatmap card, in the row of cards; like the slices, rebuilt only when its inputs change.
-  if (!unchanged(foot, [heat, settings, String(scope.tools), scope.session])) foot.replaceChildren(heatCard(scope, openHeat));
+  if (!unchanged(foot, [heat, settings, String(scope.tools), scope.session])) foot.replaceChildren(heatCard(scope, () => openPage('heat')));
   radar.replaceChildren(topics); // the third card in the row under the controls
   nodes.push(sentinel, pulse);
   rebuild(root, nodes, focus);
