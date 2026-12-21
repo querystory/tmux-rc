@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import os
 import subprocess
@@ -306,7 +307,8 @@ def test_transcript_tick_cache_deduplicates_registry_scans(tmp_path, monkeypatch
         return transcript._claude_registry(tmp_path)
 
     with transcript.tick_cache(), ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(worker, range(4)))
+        results = [f.result() for f in
+                   [pool.submit(contextvars.copy_context().run, worker, i) for i in range(4)]]
     assert scans == 1
     assert len(set(results)) == 1
 
@@ -727,6 +729,15 @@ def test_live_round_never_waits_on_tmux_and_keeps_unknown_tool(monkeypatch):
     assert len(emitted) == 1
     assert emitted[0]["pane_uid"] == "boot1:100:%1"
     assert emitted[0]["tool"] is None
+
+
+def test_tick_cache_reaches_only_the_ticks_workers():
+    """An independent reparse running during a tick reads fresh; the tick's workers,
+    submitted in a copy of its context, share its discovery cache."""
+    with ThreadPoolExecutor(max_workers=2) as pool, transcript.tick_cache():
+        assert pool.submit(transcript._tick_state.get).result() is None
+        shared = pool.submit(contextvars.copy_context().run, transcript._tick_state.get)
+        assert shared.result() is transcript._tick_state.get() is not None
 
 
 def test_live_hold_excludes_the_auto_fit_query(monkeypatch):

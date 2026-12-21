@@ -18,6 +18,7 @@ import threading
 import time
 from collections import OrderedDict
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -38,29 +39,28 @@ _UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
 _TICK_LOCK = threading.Lock()
-_tick_state: dict | None = None
+# A context variable, not a global: only the tick's own workers (submitted with a copy of
+# its context) see the cache, so an input-driven reparse running meanwhile reads fresh.
+_tick_state: ContextVar[dict | None] = ContextVar("transcript_tick_state", default=None)
 
 
 @contextmanager
 def tick_cache():
     """Share discovery scans (Claude session registries, pane environments, resolved
-    transcript paths) across all panes read during one watcher tick. Outside a tick
-    (direct callers and unit tests) nothing is cached across calls."""
-    global _tick_state  # noqa: PLW0603
-    state: dict = {"home": {}, "registry": {}, "inflight": {}, "claude": {}, "codex": {}}
-    with _TICK_LOCK:
-        prev, _tick_state = _tick_state, state
+    transcript paths) across all panes read during one watcher tick, by workers run in a
+    copy of this context. Elsewhere (independent reads, unit tests) nothing is cached."""
+    token = _tick_state.set(
+        {"home": {}, "registry": {}, "inflight": {}, "claude": {}, "codex": {}})
     try:
         yield
     finally:
-        with _TICK_LOCK:
-            _tick_state = prev
+        _tick_state.reset(token)
 
 
 def _home(pane: Pane, tool: str) -> Path:
     """The config dir the pane's agent reads: CLAUDE_CONFIG_DIR / CODEX_HOME, else under
     HOME, from the agent's own environment (an inline override sets it only there)."""
-    state = _tick_state
+    state = _tick_state.get()
     key = (pane.pid, tool)
     if state is not None:
         with _TICK_LOCK:
@@ -355,7 +355,7 @@ def _text(blocks) -> str | None:
 def _claude_registry(claude: Path) -> tuple:
     """Snapshot of `(name, (mtime_ns, size))` under `<claude>/sessions/*.json`, shared
     single-flight across all concurrent panes in the active watcher tick."""
-    state = _tick_state
+    state = _tick_state.get()
     owner = False
     inflight: threading.Event | None = None
     if state is not None:
@@ -419,7 +419,7 @@ def claude_session(pane: Pane) -> dict | None:
 
 
 def _claude_file(pane: Pane) -> Path | None:
-    state = _tick_state
+    state = _tick_state.get()
     key = (pane.id, pane.pid)
     if state is not None:
         with _TICK_LOCK:

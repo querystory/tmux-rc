@@ -8,6 +8,7 @@ server and the eventual multi-pane fan-out (Milestone 2) need no change.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import json
 import logging
@@ -1129,7 +1130,8 @@ class Watcher:
                 self._repositories.pop(gone, None)  # must not count toward the known-repo cap
             list(self._pool.map(self._repository_for, panes))  # concurrently: each may take 2s
         with transcript.tick_cache():
-            ticks = {self._pool.submit(self._tick_pane, p): (i, p) for i, p in enumerate(panes)}
+            ticks = {self._pool.submit(contextvars.copy_context().run, self._tick_pane, p): (i, p)
+                     for i, p in enumerate(panes)}
             for future in as_completed(ticks):
                 index, p = ticks[future]
                 try:

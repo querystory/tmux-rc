@@ -1251,9 +1251,10 @@ async def live_frame(
         changed = h != frame
         if changed or time.monotonic() >= deadline:
             hold_s = time.monotonic() - started  # the viewer's hold, not our follow-up query
-            alt, srv_uid = await asyncio.to_thread(
-                _finish_live_round, pane_id, telemetry.live_configured(),
-            )
+            # The server identity as of this frame, from the cache only (a tmux call would
+            # hold the frame), checked live before the Auto fit query can outlast a restart.
+            srv_uid = tmux.server_uid(cached_only=True) if telemetry.live_configured() else None
+            alt = await asyncio.to_thread(fit.alternate, pane_id)
             _queue_live_round(
                 request,
                 pane_id,
@@ -1266,21 +1267,6 @@ async def live_frame(
             new = {"text": text, "top": top, "screen": screen} if changed else {}
             return {"frame": h, "alt": alt, **new}
         await asyncio.sleep(LIVE_CHECK_SECONDS)
-
-
-def _finish_live_round(pane_id: str, need_telemetry: bool) -> tuple[bool, str | None]:
-    """Read alternate-screen state for Auto fit and, when live telemetry is configured,
-    snapshot the cached tmux server identity alongside the completed frame so a backed-up
-    telemetry pool cannot attribute old frames to a restarted tmux server. Never runs tmux
-    for it: a cold cache leaves the round unattributed rather than holding the frame."""
-    alt = fit.alternate(pane_id)
-    srv_uid = None
-    if need_telemetry:
-        try:
-            srv_uid = tmux.server_uid(cached_only=True)
-        except Exception:  # telemetry must never break the live stream
-            logger.debug("live server_uid lookup failed", exc_info=True)
-    return alt, srv_uid
 
 
 # Older history, on demand (docs/design/live-view.md "Loading earlier history"). A request
