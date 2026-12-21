@@ -731,20 +731,35 @@ def test_live_round_never_waits_on_tmux_and_keeps_unknown_tool(monkeypatch):
     assert emitted[0]["tool"] is None
 
 
-def test_tick_cache_reaches_only_the_ticks_workers():
-    """An independent reparse running during a tick reads fresh; the tick's workers,
-    submitted in a copy of its context, share its discovery cache."""
-    with ThreadPoolExecutor(max_workers=2) as pool, transcript.tick_cache():
-        assert pool.submit(transcript._tick_state.get).result() is None
-        shared = pool.submit(contextvars.copy_context().run, transcript._tick_state.get)
-        assert shared.result() is transcript._tick_state.get() is not None
+def test_tick_cache_reaches_only_the_ticks_workers(monkeypatch):
+    """A watcher tick's pane reads share its discovery cache; an independent reparse
+    running meanwhile (a worker started outside the tick) reads fresh."""
+    seen: list = []
+    with ThreadPoolExecutor(max_workers=1) as other:
+        other.submit(lambda: None).result()  # started before the tick: inherits nothing
+
+        def tick_pane(_self, _p):
+            seen.append(transcript._tick_state.get())
+            seen.append(other.submit(transcript._tick_state.get).result())
+
+        w = W.Watcher(target="%1", use_llm=False)
+        w.history = None
+        monkeypatch.setattr(W, "live_configured", lambda: False)
+        monkeypatch.setattr(tmux, "server_running", lambda: True)
+        monkeypatch.setattr(tmux, "find_pane", lambda _t: tmux.Pane(
+            "s", "0", "w", "0", "%1", "sh", "t", "/tmp", pid="1"))
+        monkeypatch.setattr(W.Watcher, "_tick_pane", tick_pane)
+        w._tick()
+    assert seen[0] is not None
+    assert seen[1] is None
 
 
 def test_live_hold_excludes_the_auto_fit_query(monkeypatch):
-    """A round's recorded hold ends at frame capture: a slow Auto fit query after it is
-    not viewing time."""
+    """A round's telemetry (its hold, and the pane identity read when it is queued) is
+    taken at frame capture: a slow Auto fit query after it is not viewing time, and a
+    tmux restart during it cannot change whose frame it was."""
     clock = [100.0]
-    held: list[float] = []
+    held: list = []
 
     def advance(dt, *, value):
         clock[0] += dt
@@ -752,12 +767,13 @@ def test_live_hold_excludes_the_auto_fit_query(monkeypatch):
 
     monkeypatch.setattr(S, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(tmux, "capture_live", lambda _p: advance(0.125, value=("f", 0, "0:1")))
-    monkeypatch.setattr(S.fit, "alternate", lambda _p: advance(8.0, value=False))
+    monkeypatch.setattr(S.fit, "alternate",
+                        lambda _p: held.append("fit") or advance(8.0, value=False))
     monkeypatch.setattr(S, "_queue_live_round",
                         lambda _r, _p, _s, hold, *_a, **_kw: held.append(hold))
     monkeypatch.setattr(S, "_note_live_poll", lambda _p: None)
     asyncio.run(S.live_frame("%1", request=None, frame="", session="s1"))
-    assert held == [0.125]
+    assert held == [0.125, "fit"]
 
 
 def test_inventory_without_boot_id_still_caches_live_identity(monkeypatch):

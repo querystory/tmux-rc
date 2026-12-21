@@ -1250,20 +1250,20 @@ async def live_frame(
         # a changed frame onto the client's hash and stall the stream
         changed = h != frame
         if changed or time.monotonic() >= deadline:
-            hold_s = time.monotonic() - started  # the viewer's hold, not our follow-up query
-            # The server identity as of this frame, from the cache only (a tmux call would
-            # hold the frame), checked live before the Auto fit query can outlast a restart.
+            # Telemetry snapshots this frame's hold and identity (server, label, tool)
+            # before the Auto fit query, which can outlast a viewer or a tmux restart. The
+            # server identity comes from the cache only: a tmux call would hold the frame.
             srv_uid = tmux.server_uid(cached_only=True) if telemetry.live_configured() else None
-            alt = await asyncio.to_thread(fit.alternate, pane_id)
             _queue_live_round(
                 request,
                 pane_id,
                 session,
-                hold_s,
+                time.monotonic() - started,
                 changed,
                 len(text.encode()) if changed else None,
                 pane_uid=f"{srv_uid}:{pane_id}" if srv_uid is not None else None,
             )
+            alt = await asyncio.to_thread(fit.alternate, pane_id)
             new = {"text": text, "top": top, "screen": screen} if changed else {}
             return {"frame": h, "alt": alt, **new}
         await asyncio.sleep(LIVE_CHECK_SECONDS)
