@@ -726,6 +726,13 @@ def _materialize_links(text: str) -> str:
 # (glyphs chosen for near-zero collision with pane text) that survive the ANSI strip.
 _SGR = re.compile(r"\x1b\[([0-9;:]*)m")
 DIM_OPEN, DIM_CLOSE = "⟪dim⟫", "⟪/dim⟫"
+# Some agent TUIs show the highlighted picker row only by colour or inverse video (Crush,
+# Kilo): no glyph or radio mark carries the selection. Those runs are wrapped in
+# ⟪hl⟫…⟪/hl⟫ before colors are stripped, so classify can read the highlight off the screen
+# and hold a cursor walk to it. Any non-default background counts; the picker reader only
+# treats one highlighted option row as the selection, so box fills and status bars are not
+# mistaken for one.
+HL_OPEN, HL_CLOSE = "⟪hl⟫", "⟪/hl⟫"
 # C0 record/unit separators are inserted after capture, not terminal cells:
 # a pane printing the readable label cannot impersonate this capture boundary.
 VISIBLE_SCREEN = "\x1e[visible screen]\x1f"
@@ -747,7 +754,8 @@ LIVE_ROWS = 200
 PLACEHOLDER_OPEN, PLACEHOLDER_CLOSE = "⟪placeholder⟫", "⟪/placeholder⟫"
 PROMPT_GLYPHS = "❯›"  # Claude Code (U+276F), Codex (U+203A)
 _PROMPT_DIM = re.compile(
-    "(?m)^((?:" + re.escape(DIM_CLOSE) + ")?[" + PROMPT_GLYPHS + r"][ \xa0]?)"
+    "(?m)^((?:(?:" + "|".join(map(re.escape, (DIM_CLOSE, HL_OPEN, HL_CLOSE)))
+    + "))*[" + PROMPT_GLYPHS + r"][ \xa0]?)"
     + re.escape(DIM_OPEN) + "(.*?)(?:(" + re.escape(DIM_CLOSE) + r")(?=[ \t]*([^\s⟪])?)"
     + r"|([ \t]*)$)"
 )
@@ -763,13 +771,14 @@ def _mark_placeholder(text: str) -> str:
 def strip_dim(text: str) -> str:
     """Collapse a marked capture back to the plain text the phone renders."""
     text = _SIDE_PANEL_BLOCK.sub("", text)
-    for a, b in ((DIM_OPEN, DIM_CLOSE), (PLACEHOLDER_OPEN, PLACEHOLDER_CLOSE)):
+    for a, b in ((DIM_OPEN, DIM_CLOSE), (PLACEHOLDER_OPEN, PLACEHOLDER_CLOSE),
+                 (HL_OPEN, HL_CLOSE)):
         text = text.replace(a, "").replace(b, "")
     return text.replace(VISIBLE_SCREEN + "\n", "").replace(VISIBLE_SCREEN, "")
 
 
-_OPENS = (DIM_OPEN, PLACEHOLDER_OPEN)
-_CLOSES = (DIM_CLOSE, PLACEHOLDER_CLOSE)
+_OPENS = (DIM_OPEN, PLACEHOLDER_OPEN, HL_OPEN)
+_CLOSES = (DIM_CLOSE, PLACEHOLDER_CLOSE, HL_CLOSE)
 _MARKERS = _OPENS + _CLOSES
 # A panel an agent TUI draws beside its conversation (Claude Code's file/changes list) is
 # appended to every row by the capture, so the agent's message, its offers and questions
@@ -880,19 +889,43 @@ def tail_marked(text: str, max_chars: int) -> str:
 
 
 def _mark_dim(text: str) -> str:
-    """Wrap faint/gray runs in DIM markers: a state machine over SGR codes, leaving
-    every escape byte in place for _ANSI to strip afterwards."""
+    """Wrap faint/gray runs in DIM markers and inverse/background-highlighted runs in HL
+    markers: a state machine over SGR codes, leaving every escape byte in place for _ANSI
+    to strip afterwards. Both marker families nest cleanly when styles overlap."""
     out: list[str] = []
-    faint = gray = marked = False
+    faint = gray = reverse = background = False
+    stack: list[str] = []  # open marker ids, outermost first
+    opens = {"d": DIM_OPEN, "h": HL_OPEN}
+    closes = {"d": DIM_CLOSE, "h": HL_CLOSE}
     pos = 0
 
+    def wanted() -> set[str]:
+        return ({"d"} if faint or gray else set()) | ({"h"} if reverse or background else set())
+
+    def sync() -> None:
+        want = wanted()
+        # A marker that ends under a still-active inner marker splits the run: close the
+        # inner, close the ended marker, reopen the inner. Only two styles can overlap.
+        for i, mark in enumerate(stack):
+            if mark not in want:
+                inner = stack[i + 1 :]
+                out.extend(closes[m] for m in reversed(inner))
+                out.append(closes[mark])
+                del stack[i:]
+                for m in inner:
+                    out.append(opens[m])
+                    stack.append(m)
+                break
+        for m in ("d", "h"):
+            if m in want and m not in stack:
+                out.append(opens[m])
+                stack.append(m)
+
     def emit(chunk: str) -> None:
-        nonlocal marked
-        # Flip the marker only at inked text — whitespace-only chunks inherit the
-        # open state, so adjacent dim runs merge instead of spraying empty pairs.
-        if (faint or gray) != marked and chunk.strip():
-            out.append(DIM_CLOSE if marked else DIM_OPEN)
-            marked = not marked
+        # Flip markers only at inked text — whitespace-only chunks inherit the open
+        # state, so adjacent same-style runs merge instead of spraying empty pairs.
+        if chunk.strip():
+            sync()
         out.append(chunk)
 
     for m in _SGR.finditer(text):
@@ -903,18 +936,29 @@ def _mark_dim(text: str) -> str:
         while i < len(codes):
             c = codes[i]
             if c == 0:
-                faint = gray = False
+                faint = gray = reverse = background = False
             elif c == 2:
                 faint = True
             elif c == 22:
                 faint = False
+            elif c == 7:
+                reverse = True
+            elif c == 27:
+                reverse = False
+            elif c == 49:
+                background = False
             elif c in (38, 48, 58):  # extended fg/bg/underline: ;5;N or ;2;R;G;B —
                 # consume the args so they can't be misread as style codes
                 is256 = codes[i + 1 : i + 2] == [5]
                 if c == 38:
                     n = codes[i + 2] if is256 and len(codes) > i + 2 else -1
                     gray = 232 <= n <= 250  # xterm grayscale ramp, up to mid-gray
+                elif c == 48:
+                    background = True  # explicit background color: candidate highlight
                 i += 2 if is256 else 4
+            elif c in (40, 41, 42, 43, 44, 45, 46, 47,
+                       100, 101, 102, 103, 104, 105, 106, 107):
+                background = True
             elif c == 39 or 30 <= c <= 37 or 91 <= c <= 97:
                 gray = False  # default/basic colors replace a gray fg
             elif c == 90:
@@ -922,11 +966,11 @@ def _mark_dim(text: str) -> str:
             i += 1
     emit(text[pos:])
     s = "".join(out)
-    if marked:
+    if stack:
         # Close after the last ink, not after trailing whitespace/newlines — a marker
         # at the very end would shield them from capture_pane's trailing-\n rstrip.
         body = s.rstrip()
-        s = body + DIM_CLOSE + s[len(body) :]
+        s = body + "".join(closes[m] for m in reversed(stack)) + s[len(body) :]
     return s
 
 

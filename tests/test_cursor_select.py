@@ -709,3 +709,188 @@ def test_a_marked_walk_is_held_to_the_command_above_its_prompt():
     ruled = "$ preview chimes\n" + ARROW
     assert picker_digest(ruled, "Ring the bell?") != picker_digest(
         ruled.replace("preview", "delete"), "Ring the bell?")
+
+
+# Colour-only pickers (invented wording, the shape Crush/Kilo draw): no glyph, radio or
+# arrow marks the row, only a background or inverse video. Marked capture encodes that
+# highlight as ⟪hl⟫ so the parser reads the selected row deterministically.
+def _marked_capture(raw: str) -> str:
+    return tmux._ANSI.sub(
+        "", tmux._mark_placeholder(tmux._mark_dim(tmux._materialize_links(raw)))
+    )
+
+
+COLOR_GATE = " Which gate?\n   Open\n\x1b[7m   Hold\n\x1b[0m   Close\n"
+COLOR_CELLS = " Which bell?\n   Ring      \x1b[48;5;62mRing always\x1b[0m      Leave it\n"
+
+
+def _style_question(raw: str, prompt: str, options: list[str], selected=None):
+    model = {"tool": "claude", "question": {
+        "prompt": prompt, "answer_style": "cursor", "options": options,
+        "selected": selected, "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
+    text = f"{tmux.VISIBLE_SCREEN}\n{_marked_capture(raw)}"
+    return classify(PANE, text, lambda s, t: model)["question"]
+
+
+def test_a_colour_highlight_fills_the_selected_row_and_grounds_the_digest():
+    prompt = "Which gate?"
+    marked = _marked_capture(COLOR_GATE)
+    for selected in (None, 0, 2):
+        question = _style_question(COLOR_GATE, prompt, ["Open", "Hold", "Close"], selected)
+        assert question["selected"] == 1
+        assert question["picker"] == picker_digest(f"{tmux.VISIBLE_SCREEN}\n{marked}", prompt)
+    assert "\x1b" not in marked and tmux.HL_OPEN in marked
+    # A moved colour highlight changes the digest, so a walk's key is refused on the old
+    # screen instead of landing on whatever row the widget had highlighted meanwhile.
+    moved_raw = " Which gate?\n   Open\n   Hold\n\x1b[7m   Close\n\x1b[0m"
+    moved = _style_question(moved_raw, prompt, ["Open", "Hold", "Close"])
+    assert moved["selected"] == 2
+    assert moved["picker"] != question["picker"]
+    assert (picker_digest(f"{tmux.VISIBLE_SCREEN}\n{_marked_capture(moved_raw)}", prompt)
+            != picker_digest(f"{tmux.VISIBLE_SCREEN}\n{marked}", prompt))
+    # The plain phone view is unchanged: highlight markers are stripped.
+    assert tmux.strip_dim(marked) == " Which gate?\n   Open\n   Hold\n   Close\n"
+
+
+def test_a_colour_highlight_in_a_one_row_picker_picks_its_cell():
+    prompt, rows = "Which bell?", ["Ring", "Ring always", "Leave it"]
+    question = _style_question(COLOR_CELLS, prompt, rows)
+    assert question["selected"] == 1
+    assert question["picker"] == picker_digest(
+        f"{tmux.VISIBLE_SCREEN}\n{_marked_capture(COLOR_CELLS)}", prompt)
+    other_raw = COLOR_CELLS.replace("\x1b[48;5;62mRing always\x1b[0m", "Ring always").replace(
+        "Leave it", "\x1b[44mLeave it\x1b[0m")
+    other = _style_question(other_raw, prompt, rows)
+    assert other["selected"] == 2
+    assert other["picker"] != question["picker"]
+
+
+def test_glyph_and_colour_evidence_must_agree():
+    prompt, rows = "Which gate?", ["Open", "Hold", "Close"]
+    conflict = " Which gate?\n ❯ Open\n\x1b[7m   Hold\n\x1b[0m   Close\n"
+    assert "picker" not in _style_question(conflict, prompt, rows, 0)
+    agree = " Which gate?\n   Open\n ❯ \x1b[7mHold\x1b[0m\n   Close\n"
+    question = _style_question(agree, prompt, rows, 1)
+    assert question["selected"] == 1
+    assert question["picker"] == picker_digest(
+        f"{tmux.VISIBLE_SCREEN}\n{_marked_capture(agree)}", prompt)
+
+
+def test_ambiguous_colour_highlight_gets_no_picker():
+    prompt, rows = "Which gate?", ["Open", "Hold", "Close"]
+    two_rows = " Which gate?\n\x1b[7m   Open\n   Hold\n\x1b[0m   Close\n"
+    assert "picker" not in _style_question(two_rows, prompt, rows, 1)
+    # The whole list shares one background fill: no row stands out.
+    filled = " Which gate?\n\x1b[44m   Open\n   Hold\n   Close\n\x1b[0m"
+    assert "picker" not in _style_question(filled, prompt, rows, 1)
+    # A highlighted prose line naming an option's words is not an option row.
+    prose = " Which gate?\n\x1b[7m   Hold the latch\x1b[0m\n   Open\n   Hold\n   Close\n"
+    assert "picker" not in _style_question(prose, prompt, rows, 1)
+
+
+def test_a_style_grounded_walk_sends_to_the_screen_it_was_read_off(monkeypatch):
+    prompt, rows = "Which gate?", ["Open", "Hold", "Close"]
+    marked = _marked_capture(COLOR_GATE)
+    question = _style_question(COLOR_GATE, prompt, rows)
+    sent = []
+    monkeypatch.setattr(tmux, "find_pane", lambda p: PANE)
+    monkeypatch.setattr(tmux, "capture_pane",
+                        lambda *a, **k: f"{tmux.VISIBLE_SCREEN}\n{marked}")
+    monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
+    monkeypatch.setattr(tmux, "_run", lambda args, *a, **k: sent.append(args) or "")
+    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)
+    server.app.state.watcher = SimpleNamespace(request_reparse=lambda p: None, states=[])
+    client = TestClient(server.app)
+
+    def send(picker, key="Down"):
+        body = {"keys": key, "enter": False, "literal": False,
+                "prompt": question["prompt"], "picker": picker}
+        return client.post(f"/api/panes/{PANE.id}/send", json=body)
+
+    assert send(question["picker"]).status_code == 200
+    assert any("Down" in args for args in sent)
+    # A step computed from another highlight (the picker moved) is refused unsent.
+    assert send("an earlier highlight").status_code == 409
+
+
+COLOR_MENU = """
+import sys, time, tty
+rows, at = ["No", "Yes"], 0
+tty.setraw(0)
+def draw():
+    lines = []
+    for i, row in enumerate(rows):
+        text = f"   {row}"
+        lines.append(f"\\x1b[7m{text}\\x1b[0m" if i == at else text)
+    sys.stdout.write("\\x1b[H\\x1b[2J Remove the crate?\\r\\n" + "\\r\\n".join(lines))
+    sys.stdout.flush()
+draw()
+while (key := sys.stdin.read(1)) != "\\r":
+    if key == "\\x1b":
+        at = min(max(at + {"B": 1, "A": -1}.get(sys.stdin.read(2)[-1], 0), 0), 1)
+        draw()
+sys.stdout.write(f"\\x1b[H\\x1b[2JSELECTED {rows[at]}\\r\\n")
+sys.stdout.flush()
+time.sleep(30)
+"""
+
+
+@pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
+def test_a_colour_only_picker_is_walked_on_a_real_tmux_screen(tmp_path, monkeypatch):
+    env = {k: v for k, v in os.environ.items() if k != "TMUX"}
+    socket = f"tmuxrc-color-{uuid.uuid4().hex[:12]}"
+
+    def run(args, stdin=None):
+        return subprocess.run(["tmux", "-f", "/dev/null", "-L", socket, *args], input=stdin,
+                              env=env, text=True, capture_output=True, check=True).stdout
+
+    (tmp_path / "menu.py").write_text(COLOR_MENU)
+    pane = run(["new-session", "-d", "-x", "60", "-y", "12", "-P", "-F", "#{pane_id}",
+                f"{sys.executable} {tmp_path / 'menu.py'}"]).strip()
+    try:
+        monkeypatch.setattr(tmux, "_run", run)
+        server.app.state.watcher = SimpleNamespace(
+            request_reparse=lambda p: None, states=[], pane_birth=lambda p: None,
+            drop_question=lambda *a: None)
+
+        def screen_until(text):
+            for _ in range(100):
+                if text in (shown := tmux.capture_pane(pane, lines=0)):
+                    return shown
+                time.sleep(0.05)
+            raise AssertionError(shown)
+
+        screen_until("   No")
+        marked = tmux.capture_pane(pane, lines=0, mark_dim=True)
+        assert tmux.HL_OPEN in marked and "❯" not in tmux.strip_dim(marked)
+        def model():
+            return {"tool": "unknown", "question": {
+                "prompt": "Remove the crate?", "answer_style": "cursor",
+                "options": ["No", "Yes"], "selected": None,
+                "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
+        pane_obj = tmux.find_pane(pane)
+        first = classify(pane_obj, f"{tmux.VISIBLE_SCREEN}\n{marked}", lambda s, t: model())
+        question = first["question"]
+        assert question["selected"] == 0 and question["picker"]
+        client = TestClient(server.app)
+
+        def send(picker, keys):
+            body = {"keys": keys, "enter": False, "literal": False,
+                    "prompt": question["prompt"], "picker": picker}
+            return client.post(f"/api/panes/{pane}/send", json=body)
+
+        moved = send(question["picker"], "Down")
+        assert moved.status_code == 200
+        screen_until("   Yes")
+        new_marked = tmux.capture_pane(pane, lines=0, mark_dim=True)
+        second = classify(pane_obj, f"{tmux.VISIBLE_SCREEN}\n{new_marked}",
+                          lambda s, t: model())["question"]
+        assert second["selected"] == 1
+        assert second["picker"] != question["picker"]
+        # The digest /send read back after the move is the next frame's digest.
+        assert moved.json()["picker"] == second["picker"]
+        assert send(moved.json()["picker"], "Enter").status_code == 200
+        assert "SELECTED Yes" in screen_until("SELECTED")
+    finally:
+        subprocess.run(["tmux", "-L", socket, "kill-pane", "-t", pane], env=env,
+                       check=False, capture_output=True)

@@ -49,12 +49,13 @@ an undocumented switch.
 
 Each of these was tried on the real program unless noted.
 
-- **Crush:** no tap lands. It shows the highlighted answer only by colour, which tmux-rc
-  does not read. Its own keys work from the Keys row.
+- **Crush:** no tap lands yet. It shows the highlighted answer only by colour; the
+  highlight-style reader now exists but has not been re-tested on the real UI. Its own
+  keys work from the Keys row.
 - **Kimi Code:** its permission box shows no buttons. It marks the first row with a symbol
   the option check does not know.
-- **Kilo:** the highlight is only a colour, as in Crush, and it is usually read as
-  OpenCode, which it is built on.
+- **Kilo:** the highlight is only a colour, as in Crush, so it needs a re-test with the
+  style reader; it is usually read as OpenCode, which it is built on.
 - **OpenClaw:** its questions show with #909, but its highlight is not recognised, so taps
   do not land.
 - **OpenHands:** left out. Its own docs say it is no longer actively maintained, and its

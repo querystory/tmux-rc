@@ -7,6 +7,10 @@ observed in live Claude Code panes."""
 
 from openbus.tmux import (
     _ANSI,
+    DIM_CLOSE,
+    DIM_OPEN,
+    HL_CLOSE,
+    HL_OPEN,
     _mark_dim,
     _mark_placeholder,
     _materialize_links,
@@ -59,11 +63,15 @@ def test_sgr_22_and_39_end_dim():
 def test_extended_bg_args_not_misread():
     # Sent-message echo: gray-on-gray ❯ then near-white text on bg 237. Extended-color
     # args must never parse as style codes — bg 48;5;2 carries a literal 2 (faint).
+    # Both explicit backgrounds also mark their runs highlighted; only the picker reader
+    # decides whether a highlight is a selected option row.
     raw = (
         "\x1b[38;5;239m\x1b[48;5;237m❯ \x1b[38;5;231msent message\x1b[0m"
         " \x1b[48;5;2mok\x1b[0m"
     )
-    assert _capture(raw) == "⟪dim⟫❯ ⟪/dim⟫sent message ok"
+    assert _capture(raw) == (
+        "⟪dim⟫⟪hl⟫❯ ⟪/hl⟫⟪/dim⟫⟪hl⟫sent message ok⟪/hl⟫"
+    )
 
 
 def test_truecolor_fg_consumed_not_gray():
@@ -117,7 +125,9 @@ def test_placeholder_after_prompt_glyph_marked_distinctly():
     claude = "\x1b[39m❯\xa0\x1b[2mdraft the doc-review package\x1b[0m"
     assert _capture(claude) == "❯\xa0⟪placeholder⟫draft the doc-review package⟪/placeholder⟫"
     codex = "\x1b[1m›\x1b[0m\x1b[48;2;55;55;57m \x1b[2mWrite tests for @filename\x1b[0m"
-    assert _capture(codex) == "› ⟪placeholder⟫Write tests for @filename⟪/placeholder⟫"
+    assert _capture(codex) == (
+        "› ⟪placeholder⟫⟪hl⟫Write tests for @filename⟪/hl⟫⟪/placeholder⟫"
+    )
 
 
 def test_placeholder_inside_dim_box_border_marked():
@@ -140,6 +150,17 @@ def test_picker_highlighted_row_number_is_not_placeholder():
     # A suggestion quoting a ⟪ marker of its own is still the whole dim run.
     raw = "❯ \x1b[2mexplain the ⟪dim⟫ markers\x1b[0m"
     assert _capture(raw) == "❯ ⟪placeholder⟫explain the ⟪dim⟫ markers⟪/placeholder⟫"
+
+
+def test_placeholder_inside_a_highlighted_input_box_stays_placeholder():
+    # An agent that fills its input box with a background color still shows a suggestion
+    # in it: the outer highlight must not hide the placeholder promotion or leave stray
+    # dim markers around it.
+    raw = "\x1b[48;5;60m❯ \x1b[2msuggest something\x1b[0m"
+    assert _capture(raw) == (
+        f"{HL_OPEN}❯ ⟪placeholder⟫suggest something⟪/placeholder⟫{HL_CLOSE}"
+    )
+    assert strip_dim(_capture(raw)) == _capture(raw, mark_dim=False)
 
 
 def test_real_typed_draft_after_prompt_is_not_placeholder():
@@ -205,3 +226,47 @@ def test_tail_marked_never_splits_or_orphans_markers():
     assert out3.count(DIM_OPEN) >= out3.count(DIM_CLOSE)
     s3 = out3.replace(DIM_OPEN, "").replace(DIM_CLOSE, "")
     assert "⟪" not in s3 and "⟫" not in s3
+
+
+def test_reverse_video_marks_a_highlighted_run():
+    raw = "Pick one:\n  Keep\n\x1b[7m  Drop\x1b[27m\n  Retry"
+    assert _capture(raw) == (
+        f"Pick one:\n  Keep\n{HL_OPEN}  Drop{HL_CLOSE}\n  Retry"
+    )
+    assert "\x1b" not in _capture(raw)
+    assert strip_dim(_capture(raw)) == _capture(raw, mark_dim=False)
+
+
+def test_background_colors_mark_highlighted_runs():
+    # Basic, bright, 256-color, truecolor backgrounds all count, and 49/0 end it.
+    cases = [
+        ("\x1b[44mBlue\x1b[49m plain", f"{HL_OPEN}Blue{HL_CLOSE} plain"),
+        ("\x1b[103mBright\x1b[0m plain", f"{HL_OPEN}Bright{HL_CLOSE} plain"),
+        ("\x1b[48;5;62mCell\x1b[49m plain", f"{HL_OPEN}Cell{HL_CLOSE} plain"),
+        ("\x1b[48;2;22;33;44mRgb\x1b[0m plain", f"{HL_OPEN}Rgb{HL_CLOSE} plain"),
+    ]
+    for raw, want in cases:
+        assert _capture(raw) == want
+        assert strip_dim(_capture(raw)) == _capture(raw, mark_dim=False)
+
+
+def test_dim_and_highlight_nest_without_crossing():
+    # Dim starts, highlight starts inside it, then dim ends while highlight continues:
+    # the overlap splits the dim run so markers stay properly nested, and roundtrip holds.
+    raw = "\x1b[2mA \x1b[44mB \x1b[22mC\x1b[0m plain"
+    marked = _capture(raw)
+    assert marked == (
+        f"{DIM_OPEN}A {HL_OPEN}B {HL_CLOSE}{DIM_CLOSE}{HL_OPEN}C{HL_CLOSE} plain"
+    )
+    assert strip_dim(marked) == _capture(raw, mark_dim=False)
+
+
+def test_highlight_markers_survive_tail_marked_whole():
+    from openbus.tmux import tail_marked
+
+    line = "x" * 20 + HL_OPEN + "selected row words" + HL_CLOSE + "y" * 20
+    out = tail_marked(line, 24)
+    assert out
+    assert out.count(HL_OPEN) >= out.count(HL_CLOSE)
+    stripped = out.replace(HL_OPEN, "").replace(HL_CLOSE, "")
+    assert "⟪" not in stripped and "⟫" not in stripped

@@ -31,6 +31,8 @@ from .config import summary_language_prompt
 from .tmux import (
     DIM_CLOSE,
     DIM_OPEN,
+    HL_CLOSE,
+    HL_OPEN,
     INTERPRETERS,
     OMP_TITLE_RE,
     PLACEHOLDER_CLOSE,
@@ -270,6 +272,63 @@ def _quoted_picker_rows(read: PickerRead, options: list, rows: object, selected:
             and all(label in quote for label, quote in zip(labels, quotes, strict=True)))
 
 
+def _highlight_masks(text: str) -> tuple[list[str], list[list[bool]]]:
+    """Per-line plain text and highlighted-character masks for the marked visible screen.
+    Lines align with _visible(text): placeholder suggestions are dropped, every marker but
+    the HL pair is stripped, and each char says whether it was drawn highlighted."""
+    block = text.rsplit(VISIBLE_SCREEN, 1)[-1]
+    # Drop placeholder suggestions (the words between their markers, within a line).
+    hidden: list[str] = []
+    for line in block.split("\n"):
+        kept, at = [], 0
+        while (start := line.find(PLACEHOLDER_OPEN, at)) >= 0:
+            end = line.find(PLACEHOLDER_CLOSE, start + len(PLACEHOLDER_OPEN))
+            if end < 0:
+                break
+            kept.append(line[at:start])
+            at = end + len(PLACEHOLDER_CLOSE)
+        kept.append(line[at:])
+        hidden.append("".join(kept))
+    block = "\n".join(hidden)
+    for token in (DIM_OPEN, DIM_CLOSE, PLACEHOLDER_OPEN, PLACEHOLDER_CLOSE):
+        block = block.replace(token, "")
+    lines, masks, active = [], [], False
+    for line in block.split("\n"):
+        plain, mask, i = [], [], 0
+        while i < len(line):
+            if line.startswith(HL_OPEN, i):
+                active, i = True, i + len(HL_OPEN)
+            elif line.startswith(HL_CLOSE, i):
+                active, i = False, i + len(HL_CLOSE)
+            else:
+                plain.append(line[i])
+                mask.append(active)
+                i += 1
+        lines.append("".join(plain))
+        masks.append(mask)
+    return lines, masks
+
+
+def _highlight_evidence(masks: list[list[bool]], start_line: int, end_line: int) -> str:
+    """A stable digest of which characters are highlighted between two line numbers, or
+    empty when none are: the part of the picker a color-only move changes."""
+    parts = []
+    for n in range(max(0, start_line), min(len(masks), end_line + 1)):
+        runs, i, mask = [], 0, masks[n]
+        while i < len(mask):
+            if not mask[i]:
+                i += 1
+                continue
+            j = i
+            while j + 1 < len(mask) and mask[j + 1]:
+                j += 1
+            runs.append(f"{i}-{j}")
+            i = j + 1
+        if runs:
+            parts.append(f"{n - start_line}:{','.join(runs)}")
+    return "|".join(parts)
+
+
 def picker_read(text: str, prompt: str) -> PickerRead | None:
     """Read the digest, highlighted label and any screen-grounded position of a live picker.
 
@@ -278,7 +337,8 @@ def picker_read(text: str, prompt: str) -> PickerRead | None:
     tick under that). Where no glyph marks the highlight (marked_row) it holds the whole
     screen, edge or not: a rule may sit between the command and its prompt. The digest
     includes the command a generic approval prompt refers to and changes on any repaint of
-    the widget, including a move to a row with the same title.
+    the widget, including a move to a row with the same title and a color-only highlight
+    moving between rows or columns.
     """
     visible = _visible(text)
     live = _live_prompt(visible, prompt)
@@ -305,6 +365,14 @@ def picker_read(text: str, prompt: str) -> PickerRead | None:
     # Held to a box, the rows above it still count, less the marks that open them: a square
     # box's command may be there.
     seen = _unmarked(visible[top:box.start]) + visible[box] if held else visible[widget]
+    _, masks = _highlight_masks(text)
+    if len(masks) == len(visible.split("\n")):
+        first = visible.count("\n", 0, widget.start)
+        last = (visible.count("\n", 0, widget.stop) if widget.stop is not None
+                else len(masks) - 1)
+        evidence = _highlight_evidence(masks, first, last)
+        if evidence:
+            seen += "\x1e[hl]" + evidence + "\x1f"
     digest = hashlib.sha256(seen.encode()).hexdigest()
     return PickerRead(digest, row and row["label"], position)
 
@@ -464,6 +532,100 @@ def _label_at(row: str, default: int) -> int:
     ("-1 hour"), which is the label's and never a mark."""
     return next((i for i, c in enumerate(row) if c.isalnum()
                  or (c in "-+−" and row[i + 1:i + 2].isdecimal())), default)
+
+
+def _label_boundary_ok(line: str, start: int, end: int) -> bool:
+    """Whether an option's exact words at line[start:end] stand as a label rather than
+    inside a longer word or prose: a frame, space or start before it, and end, a frame or
+    a gap after it (one space then a word continues the prose: "Ring the bell?" is no "Ring")."""
+    before = line[start - 1:start]
+    if before and (before.isalnum() or before in "_-/."):
+        return False
+    rest = line[end:]
+    if not rest:
+        return True
+    if rest[0] in " \t":
+        return len(rest) == 1 or not rest[1].isalnum()
+    return rest[0] in "│┃╎"
+
+
+def _drawn_option_names(text: str, options: list[str]) -> list[int]:
+    """Option indices a highlighted line fragment names, using the same label matching as
+    pointer rows (frames and row numbers stripped, stepper arrows ignored)."""
+    found: list[int] = []
+    fragment = text.strip()
+    if not fragment:
+        return found
+    for form in _drawn_forms(fragment)[1]:
+        named = _named(form, options)
+        if named is not None and options.index(named) not in found:
+            found.append(options.index(named))
+    named = _named(fragment, options)
+    if named is not None and options.index(named) not in found:
+        found.append(options.index(named))
+    return found
+
+
+def highlighted_style_row(text: str, visible: str, prompt: str, options: list) -> str | None:
+    """The one option named by a row (or cell of a one-row picker) drawn highlighted by
+    colour or inverse video (⟪hl⟫ markers), or None where that evidence is absent or
+    ambiguous. This is what lets a picker with no glyph, radio or arrow still be walked:
+    the highlight is read deterministically, never guessed by the model."""
+    if (not all(isinstance(option, str) and option.strip() for option in options)
+            or len(set(options)) != len(options)):
+        return None
+    live = _live_prompt(visible, prompt)
+    if not live:
+        return None
+    lines, masks = _highlight_masks(text)
+    visible_lines = visible.split("\n")
+    if len(lines) != len(visible_lines):
+        return None
+    first = visible.count("\n", 0, live[0].end())
+    last = visible.count("\n", 0, live[1])
+    candidates: set[int] = set()
+    for n in range(first + 1, min(last + 1, len(lines))):
+        mask = masks[n]
+        if not any(mask):
+            continue
+        line, line_candidates = lines[n], set()
+        # Exact label occurrences: a horizontal row (Crush's permission box) highlights one
+        # cell's words while its sibling options sit unstyled on the same line.
+        occurrences: dict[int, list[tuple[int, int]]] = {}
+        for index, option in enumerate(options):
+            label = option.strip()
+            pos = 0
+            while (at := line.find(label, pos)) >= 0:
+                end = at + len(label)
+                if _label_boundary_ok(line, at, end):
+                    occurrences.setdefault(index, []).append((at, end))
+                pos = at + 1
+        if len(occurrences) > 1:
+            for index, spans in occurrences.items():
+                if any(all(mask[at:end]) for at, end in spans):
+                    line_candidates.add(index)
+        else:
+            # A row of its own, maybe carrying a stepper, frame or description: match the
+            # highlighted fragments stripped of display marks.
+            runs, i = [], 0
+            while i < len(mask):
+                if not mask[i]:
+                    i += 1
+                    continue
+                j = i
+                while j < len(mask) and mask[j]:
+                    j += 1
+                runs.append(line[i:j])
+                i = j
+            for run in runs:
+                line_candidates.update(_drawn_option_names(run, options))
+            # The whole line highlighted: read the row as drawn, not just one run.
+            if all(flag or char.isspace() for char, flag in zip(line, mask, strict=True)):
+                line_candidates.update(_drawn_option_names(line, options))
+        if len(line_candidates) > 1:
+            return None
+        candidates.update(line_candidates)
+    return options[next(iter(candidates))] if len(candidates) == 1 else None
 
 
 def _marks(text: str) -> str:
@@ -1869,18 +2031,23 @@ def classify(  # noqa: PLR0913
         question.pop("picker_layout", None)
         question.pop("picker_line", None)
         if asked and isinstance(rows, list) and (read := picker_read(text, asked)):
-            row = (highlighted_row(visible, asked, rows)
-                   or tagged_row(visible, asked, rows, question.get("selected")))
-            if row:
-                question.update(selected=rows.index(row), picker=read.digest)
+            glyph_row = (highlighted_row(visible, asked, rows)
+                         or tagged_row(visible, asked, rows, question.get("selected")))
+            style_row = highlighted_style_row(text, visible, asked, rows)
+            conflicted = bool(glyph_row and style_row and glyph_row != style_row)
+            if not conflicted and glyph_row:
+                question.update(selected=rows.index(glyph_row), picker=read.digest)
+            elif not conflicted and style_row:
+                question.update(selected=rows.index(style_row), picker=read.digest)
             # No prompt glyph marks the highlight: the model's index, where the screen agrees.
-            elif (read.position is None and type(question.get("selected")) is int
+            elif (not conflicted and read.position is None
+                  and type(question.get("selected")) is int
                   and marked_row(visible, asked, rows) == question["selected"]):
                 question["picker"] = read.digest
             # A repeated title is told apart only by its position, so a list with one is
             # bound to the screen wherever the highlight sits, a unique title included.
-            if (read.position is not None and llm_fn
-                    and not (row and all(rows.count(option) == 1 for option in rows))):
+            if (not conflicted and read.position is not None and llm_fn
+                    and not (glyph_row and all(rows.count(option) == 1 for option in rows))):
                 body = "\n".join(read.position.body).rstrip()
                 # Let the model resolve repeated labels and metadata columns from this widget.
                 answer = llm_fn(_load_prompt("parser_cursor.txt"), f"{asked}\n{body}")
