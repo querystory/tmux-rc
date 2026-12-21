@@ -511,7 +511,8 @@ class PlanUsage:
         for (tool, key), account in accounts.items():
             # A failed read keeps showing the last reading while it is recent (STALE_OK),
             # marked with its age; older numbers would mislead. No History: none to show.
-            rows = self.history.latest_usage(tool, key) if self.history else []
+            # Read as of `now`: a sample the poller adds meanwhile is past every cutoff here.
+            rows = self.history.latest_usage(tool, key, now) if self.history else []
             newest = max((r[2] for r in rows), default=0)
             if account["error"] and now - newest > STALE_OK:
                 rows = []

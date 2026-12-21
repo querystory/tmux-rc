@@ -420,14 +420,15 @@ class History:
                            (cutoff,))
                 self._thinned = cutoff // 3600
 
-    def latest_usage(self, provider: str, account: str) -> list[tuple]:
-        """(window, seconds, t, pct, resets_at) of the latest observation. One read stamps
-        all its windows alike, so a window a plan change dropped is left behind with it."""
+    def latest_usage(self, provider: str, account: str,
+                     until: float = float("inf")) -> list[tuple]:
+        """(window, seconds, t, pct, resets_at) of the latest observation up to `until`. One
+        read stamps all its windows alike, so a window a plan change dropped is left behind."""
         with self.connect() as db:
             return db.execute("SELECT window, seconds, t, pct, resets_at FROM plan_usage "
                               "WHERE provider=?1 AND account=?2 AND t=(SELECT max(t) FROM "
-                              "plan_usage WHERE provider=?1 AND account=?2) ORDER BY window",
-                              (provider, account)).fetchall()
+                              "plan_usage WHERE provider=?1 AND account=?2 AND t<=?3) "
+                              "ORDER BY window", (provider, account, until)).fetchall()
 
     def usage_between(self, provider: str, account: str, window: str,
                       since: float, until: float) -> list[tuple]:

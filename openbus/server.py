@@ -952,17 +952,17 @@ def get_usage(past: float = 0):
     """Each Claude, Codex, Antigravity and Gemini CLI account's plan windows, trend and
     projection; with ?past=<days>, the windows that ended in those days too (the usage
     view's sawtooth), and the instant it was read at, which the view charts up to: the
-    readings' own clock, not the phone's. That instant is taken after the report, so a
-    sample the poller adds meanwhile is never past it."""
+    readings' own clock, not the phone's. One instant picks the readings, the windows that
+    ended and the stamp, so a sample the poller adds meanwhile is in none of them."""
     usage = getattr(app.state, "usage", None)
     if not usage:
         return {"accounts": []}
     # A spent agy login's way on: the launcher that signs agy in by gcloud ADC, if one is set up.
     first = {e["label"]: e for e in reversed(_launchers())}  # new_window's lookup: first wins
     adc = next((label for label, e in first.items() if _adc_launcher(e["command"])), None)
-    accounts = usage.report(usage.clock(), past=past)
+    now = usage.clock()
     return {"accounts": [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
-                         for a in accounts], "now": usage.clock() * 1000}
+                         for a in usage.report(now, past=past)], "now": now * 1000}
 
 
 def _adc_launcher(command: str) -> bool:

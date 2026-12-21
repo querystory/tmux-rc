@@ -851,7 +851,7 @@ const refreshHistory = (force) => refreshAtlasHistory(request, () => { if (dashb
 // The wide sidebar keeps them all unless the same setting is Off, the one choice Settings
 // offers there: someone paying per token has no plan limits to watch.
 const USAGE_MODES = { auto: "Auto", on: "On", off: "Off" };
-let usage = [], usageAt, usageGot = 0, noDigest = false, cachedAt = 0, usageMode = "auto", usagePast = 0, cachedSeq = 0;
+let usage = [], usageAt, usageGot = 0, usageStale, noDigest = false, cachedAt = 0, usageMode = "auto", usagePast = 0, cachedSeq = 0;
 try { const saved = localStorage.getItem("tmuxrc-usage"); if (Object.hasOwn(USAGE_MODES, saved)) usageMode = saved; } catch {}
 // A strip's last card: the quiet meters' "+N" and, when a reading was kept through failed
 // reads, how old, once rather than on every card. Redrawn only when changed or wiped.
@@ -890,10 +890,17 @@ const paintUsage = steady(() => {
     const p = (a.dirs || []).map(accounts.profile).find((p) => p?.signed_in);
     return { ...a, acct: p, chip: p ? accounts.chip(p, providerLogo(a.provider, true)) : accounts.profiled(a.provider) ? "" : bareChip({ ...a, family: null }) }; // the view adds the quota
   }).filter((a) => a.acct || !accounts.profiled(a.provider) || !accounts.list().length); // a removed account drops out, as in accounts.usage()
-  // Charted to the instant the server read them while that is recent (a refresh is a minute
-  // apart); once fetches fail, to this clock, so a window that has since reset says so.
-  renderUsageView(cardView("Plan usage", usageView), list, { now: Date.now() - usageGot < 120000 ? usageAt : undefined, refetch: () => refreshCached(true), icon: licon("filter", 16) });
+  renderUsageView(cardView("Plan usage", usageView), list, { clock: usageClock, refetch: () => refreshCached(true), icon: licon("filter", 16) });
 });
+// The instant the usage view charts up to, on the server's clock however wrong the phone's
+// is: the one it read them at while that is recent (a refresh is a minute apart, and the same
+// instant draws the same pixels), then moved on by the time since, so a window that has
+// reset meanwhile says so even while fetches fail. A server too old to say reads this clock.
+const USAGE_FRESH = 120000;
+const usageClock = () => {
+  const since = Date.now() - usageGot;
+  return usageAt === undefined ? Date.now() : usageAt + (since < USAGE_FRESH ? 0 : since);
+};
 const usageView = document.createElement("section");
 usageView.className = "atlas-panel usage-view";
 usageView.ariaLabel = "Plan usage over time";
@@ -1232,7 +1239,10 @@ async function refreshCached(force) {
   noDigest ||= d.reason?.status === 404;
   if (d.value) html($("digest-body"), d.value); // unread or unreadable: no card
   show("digest-card", d.value); show("digest-weekly", w.value?.ok);
-  if (u.status === "fulfilled") { ({ accounts: usage = [], now: usageAt } = u.value); usageGot = Date.now(); }
+  if (u.status === "fulfilled") {
+    ({ accounts: usage = [], now: usageAt } = u.value); usageGot = Date.now();
+    clearTimeout(usageStale); usageStale = setTimeout(paintUsage, USAGE_FRESH); // its redraw on the moving clock, fetched or not
+  }
   paintUsage(); render();
 }
 
