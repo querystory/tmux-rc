@@ -97,6 +97,8 @@ from . import (  # noqa: E402
     google_quota,
     mentions,
     plan_usage,
+    pr_export,
+    pull_requests,
     push,
     quick_read,
     report,
@@ -113,7 +115,7 @@ from . import (  # noqa: E402
 )
 from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
-from .classify import picker_digest, prompt_gone  # noqa: E402
+from .classify import _host_tool, picker_digest, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
@@ -612,6 +614,8 @@ async def lifespan(app: FastAPI):
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota(hidden=accounts.hidden))
     app.state.worktrees = Worktrees()
+    app.state.pr_board = pull_requests.Board(
+        accounts.store_path().with_name("pr-tracked.json"), _REPO_ROOT, pr_export.shared())
     app.state.pr_lines = PrLines()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
@@ -631,6 +635,7 @@ async def lifespan(app: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+        app.state.pr_board.close()
         await app.state.push.stop()
         await app.state.watcher.stop()
         if app.state.fleet:
@@ -983,6 +988,48 @@ def _adc_launcher(command: str) -> bool:
     env = dict(w.split("=", 1) for w, _ in words[:n])
     rest = [w for w, _ in words[n:]]
     return google_quota.adc("antigravity", env) and Path((rest or [""])[0]).name == "agy"
+
+
+@app.get("/api/prs")
+def get_prs(of: Annotated[list[str] | None, Query(max_length=64)] = None):
+    """The Pull requests page (pull_requests.py): the PRs that come from the panes. Answers at
+    once with what was last read; asking is what keeps it fresh. `of`, links to a few of them,
+    is for a pane that shows those: it has them looked up again far less often."""
+    states, held = app.state.watcher.states, getattr(app.state, "worktrees", None)
+    read = app.state.pr_board.read(states, held.rows if held and held.scanned else None, *(
+        [pull_requests.INDEX] if of else []))
+    return pull_requests.report(
+        read, states, {key for link in of if (key := pull_requests.key_of(link))} if of else None)
+
+
+@app.get("/api/prs/diff")
+def get_pr_diff(repo: str, number: int, at: str, path: str):
+    """The changed lines of one file of a PR the page has, out of local git."""
+    diff = app.state.pr_board.diff(repo, number, at, path)
+    if diff is None:
+        raise HTTPException(404, "no such file in a pull request here")
+    return diff
+
+
+@app.get("/api/prs/shot")
+def get_pr_shot(repo: str, number: int, side: str, name: str, wide: bool = False):
+    """A screenshot CI took of a PR, out of local git: before (base), after (head) or diff."""
+    shot = app.state.pr_board.clones.shot(repo.lower(), number, side, name, 900 if wide else 120)
+    if shot is None:
+        raise HTTPException(404, "no such screenshot here")
+    return Response(shot, media_type="image/webp")
+
+
+@app.post("/api/prs/resume")
+async def resume_pr_session(body: StaleBody, request: Request):
+    """Resume the closed session a PR came from, in a new window, as Chat does."""
+    rec: dict = {}
+    result = await live.resume(body.session_id, app.state.watcher, rec)
+    detail = f"session={body.session_id[:64]}"
+    if not result.get("pane_id"):
+        _refuse(request, "pr_resume", detail, 409, result["reason"])
+    _audit(request, "pr_resume", result["pane_id"], detail)
+    return _opened(result["pane_id"])
 
 
 @app.get("/api/state")
@@ -2614,7 +2661,8 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     except (OSError, subprocess.SubprocessError) as e:  # only the type: it may hold a path
         _audit(request, "move_session", pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise HTTPException(500, "the session could not be copied: nothing was kept") from e
-    argv = [*accounts.RESUME[to], moved.session_id]
+    argv = [*accounts.RESUME[to], moved.session_id,
+            *([agent_move.note(s, cwd, path)] if to != s.harness else [])]  # its first message
     try:  # the copy stays: the session can still be resumed there by hand
         new = tmux.new_window(pane.session, f"{agent} on {profile['name']}"[:40],
                               accounts.command(to, profile["dir"], argv), cwd=cwd)
@@ -2766,7 +2814,8 @@ async def client_error(request: Request):
 @app.post("/api/panes/{pane_id}/image")
 async def send_image(pane_id: str, file: UploadFile, request: Request):
     """Attach an image to the pane: clipboard + Ctrl-V so the agent embeds it INLINE,
-    falling back to typing the staged file's path when no clipboard tool works.
+    falling back to typing the staged file's path when no clipboard tool works. A
+    Freehand pane always gets the path, as a paste (see _deliver_image_locked).
 
     The clipboard offer is ALWAYS normalized to PNG — paste handlers ask the clipboard
     for image/png, so an offer in the upload's own mime (a phone JPEG) reads as empty
@@ -3000,6 +3049,8 @@ async def _compose(pane_id: str, request: Request):
         await _attempt(run, pane.id, *args)
     except push.Held as held:
         raise HTTPException(409, {"message": str(held), "held": True, "birth": pane.pid}) from None
+    if len(segments) == 1 and isinstance(segments[0], str) and hasattr(app.state, "pr_board"):
+        app.state.pr_board.merging(segments[0])  # from any button or typed: shown as Merging
     _audit(request, "compose", pane_id,
            detail="secret" if secret else f"{len(segments)} segments")
     return {"ok": True}
@@ -3058,11 +3109,18 @@ def _deliver_image_locked(pane_id: str, data: bytes, path: str, identity: str) -
     Clipboard-first: normalize to PNG and Ctrl-V for the inline embed. But a LOCKED
     session means the pane's app cannot read the clipboard (GNOME blocks unfocused
     reads) and the Ctrl-V would silently paste nothing — exactly the remote/phone
-    case — so deliver by typed path instead; inline embeds are a desk luxury."""
+    case — so deliver by typed path instead; inline embeds are a desk luxury.
+
+    Freehand reads the clipboard only through the display its own environment names
+    (wl-paste when WAYLAND_DISPLAY is set, else xclip on DISPLAY), and an agent started
+    in a tmux server launched outside the desktop has neither, so its Ctrl-V finds no
+    image. It attaches an image file pasted as its path, so it gets the path, pasted."""
     tools: list[str] = []
+    pane = tmux.find_pane(pane_id)
+    by_path = pane is not None and _host_tool(pane) == "freehand"
     # Only a known image's bytes arrive here (compose keeps no others): anything else is
     # the agent's to open by path, and never goes through Pillow.
-    if data and not tmux.session_locked():
+    if data and not by_path and not tmux.session_locked():
         try:
             png = data if data[:8] == b"\x89PNG\r\n\x1a\n" else _to_png(data)
             tools = tmux.set_clipboard_image(png)
@@ -3080,7 +3138,7 @@ def _deliver_image_locked(pane_id: str, data: bytes, path: str, identity: str) -
     else:
         # Spaces both sides: the client may have just typed draft text into the
         # pane, and the path must not concatenate onto it (agents trim the space).
-        tmux.send_keys(pane_id, f" {path} ", enter=False, literal=True)
+        tmux.send_keys(pane_id, f" {path} ", enter=False, literal=True, paste=by_path)
     return f"clipboard:{'+'.join(tools)}" if tools else "path"
 
 

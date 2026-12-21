@@ -82,8 +82,15 @@ conversation to Codex, or a Codex one to Claude Code, in a new window beside the
 The item shows only when the other agent is signed in on this machine. Your messages and
 the replies go over word for word, and each tool call and its output as a text note cut
 to 4,000 characters, so the other vendor sees those too. Images become a placeholder, and
-the model's private reasoning stays behind. On its way to Claude Code, a very long Codex
+the model's private reasoning is not copied. On its way to Claude Code, a very long Codex
 conversation also loses middle turns, and a very long single turn its end.
+
+The new agent starts by checking where things stand. It gets a short note with the git
+branch, the first lines of `git status` (a new folder is one line), recent tool calls that
+may have been cut off, and the path of the full transcript. It can search that for what
+did not carry over, the full tool output and any saved reasoning included, and what it
+reads there goes to its vendor too. The note asks it to tell you what is done and what is
+left, then wait for you. That is one turn on the account it moved to.
 
 The move is a copy. The old pane keeps running until you exit it, and the original
 conversation stays readable where it was. What a move copies:
@@ -119,8 +126,10 @@ What to keep in mind:
 - **The verdict is a cheap model's reading of the last few turns and the state of the
   session's pull requests.** It can be wrong. It orders the rows and offers the Done ones
   to select; it never stops or hides anything. Tap a row to read it yourself before you decide.
-- **Pull request states are facts** from GitHub, not a model's guess. A session with pull
-  requests gets no verdict on a machine where `gh` does not work.
+- **Pull request states are facts** from GitHub, not a model's guess. Until GitHub gives
+  one, an Idle row says so and has no verdict, and a session stopped meanwhile keeps none.
+  On a machine without `gh` that is every session with pull requests
+  ([set it up](getting-started.md#github-cli-optional)).
 - **A row without a verdict yet** can still be read and stopped by hand.
 - **Nothing is stopped automatically,** however long it has been idle.
 - **Only Claude Code sessions are listed** today.
@@ -140,6 +149,6 @@ Why it works this way: [stale sessions](design/stale-sessions.md) and
   and is still on disk, resumes into it. Anything else comes back as a shell in its folder.
   [What comes back](https://github.com/querystory/tmux-rc#reboot-without-losing-your-fleet),
   and [the design](design/reboot-restore.md).
-- **A digest of what got done.** With [Scratch](scratch.md) set up and `gh` signed in, `make install-digest`
+- **A digest of what got done.** With [Scratch](scratch.md) set up and [`gh` signed in](getting-started.md#github-cli-optional), `make install-digest`
   adds a daily and a weekly page there, and a card on the dashboard, that sort the
   fleet's changes by theme of work and say what needs you. [Design note](design/digest.md).

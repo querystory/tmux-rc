@@ -58,6 +58,9 @@ const norm = (d) => (d.startsWith("/") ? "/" : "") + d.split("/").reduce((o, s) 
 // Markup's text, for a tooltip that says what the markup does.
 const title = (provider) => ({ codex: "Codex", antigravity: "Antigravity" })[provider] || "Claude";
 
+// " on <account>" for a sentence about an agent, unless the account is only named after its agent:
+// the default one with no label or login (openbus/accounts.py names it so).
+export const onAccount = (a) => a.label || a.who || !a.default ? ` on ${a.name}` : "";
 // Gemini CLI logins have no profile (one keyring slot, openbus/google_quota.py):
 // the server names them by email (or, with none, their dirs), labelled only when a provider has several, as a profile's name is.
 export function bareNames(list) {
