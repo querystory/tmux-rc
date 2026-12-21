@@ -298,8 +298,10 @@ def _build_client():
 # for it, and one it fails goes out again uncached. Unused, it expires on its own.
 _CACHE_TTL_S = 3600
 _CACHE_RETRY_S = 300  # between attempts while the cache can't be made or used
-# Storage, USD per 1M tokens per hour, for _MODEL like TMUXRC_IN_PER_M (Flash-Lite list, Dec 2026).
-_CACHE_PER_M_H = float(os.environ.get("TMUXRC_CACHE_PER_M_H", "1.00"))
+# Storage, USD per 1M tokens per hour, for _MODEL: Flash-Lite's list price (Dec 2026), else
+# TMUXRC_CACHE_PER_M_H. A model with neither is not cached, rather than priced by a guess.
+_CACHE_PER_M_H = os.environ.get("TMUXRC_CACHE_PER_M_H") or (
+    "1.00" if _MODEL == "gemini-3.1-flash-lite" else None)
 _caches: dict[str, dict] = {}  # hash of the prompt -> {name, until, next, expires, busy}
 _caches_lock = threading.Lock()
 
@@ -307,12 +309,13 @@ _caches_lock = threading.Lock()
 def _cached_prompt(model: str, system: str | None) -> str | None:
     """The live cache holding `system`, or None to send it as is. Starts the work of
     making or renewing one in the background, one attempt at a time."""
-    if os.environ.get("TMUXRC_PROMPT_CACHE") == "0" or provider() != "vertex" or model != _MODEL:
+    if (os.environ.get("TMUXRC_PROMPT_CACHE") == "0" or provider() != "vertex"
+            or model != _MODEL or not _CACHE_PER_M_H):
         return None
     try:
         if not (system or "").startswith(classify.parser_prompt()):
             return None
-    except OSError:  # a prompt fragment mid-edit: not this read's business
+    except (OSError, ValueError):  # a prompt fragment mid-edit: the read goes on uncached
         return None
     key = hashlib.sha256(system.encode()).hexdigest()[:32]
     now = time.time()
@@ -321,9 +324,9 @@ def _cached_prompt(model: str, system: str | None) -> str | None:
         live = entry["name"] if now < entry["until"] else None
         if now < entry["next"] or entry.get("busy"):
             return live
-        entry["busy"], seen = True, entry["name"]
+        entry["busy"] = True
     try:
-        threading.Thread(target=_refresh_cache, args=(entry, seen, live, key, model, system),
+        threading.Thread(target=_refresh_cache, args=(entry, live, key, model, system),
                          daemon=True, name="prompt-cache").start()
     except RuntimeError:  # no thread to spare: the next read tries again
         with _caches_lock:
@@ -331,14 +334,12 @@ def _cached_prompt(model: str, system: str | None) -> str | None:
     return live
 
 
-def _refresh_cache(
-    entry: dict, seen: str | None, live: str | None, key: str, model: str, system: str,
-) -> None:
-    """Renew the `live` cache, else make one; `seen` is the entry's name when this started.
-    What it bills goes on the ledger as kind "prompt-cache": the tokens written at the input
-    rate when made, and storage for each stretch its expiry is pushed out."""
+def _refresh_cache(entry: dict, live: str | None, key: str, model: str, system: str) -> None:
+    """Renew the `live` cache, else make one. A failed renewal keeps the cache in use to the
+    end it had, retrying in the meantime. What it bills goes on the ledger as kind
+    "prompt-cache": the tokens written at the input rate when made, and storage for each
+    stretch its expiry is pushed out."""
     t0, ttl = time.time(), f"{_CACHE_TTL_S}s"
-    fresh = {"name": None, "until": 0.0}
     try:
         caches = _client().caches
         if live:
@@ -346,28 +347,28 @@ def _refresh_cache(
         else:
             got = caches.create(model=model, config={
                 "display_name": f"tmux-rc-{key}", "system_instruction": system, "ttl": ttl})
-        expires = got.expire_time.timestamp()
+        expires, held = got.expire_time.timestamp(), got.usage_metadata.total_token_count
+        written = 0 if live else held
+        hours = (expires - (entry["expires"] if live else t0)) / 3600
+        cost = (held * hours * float(_CACHE_PER_M_H) + written * _IN_PER_M) / 1e6
+        _record((written, held, 0, cost), "vertex", model, "prompt-cache", call=False)
         # Counted from before the request, less a minute, so it is never used past its end.
         fresh = {"name": got.name, "until": min(expires, t0 + _CACHE_TTL_S) - 60,
                  "next": t0 + _CACHE_TTL_S / 2, "expires": expires}
-        held = got.usage_metadata.total_token_count
-        written = 0 if live else held
-        hours = (expires - (entry["expires"] if live else t0)) / 3600
-        cost = (held * hours * _CACHE_PER_M_H + written * _IN_PER_M) / 1e6
-        _record((written, held, 0, cost), "vertex", model, "prompt-cache", call=False)
     except Exception as e:  # noqa: BLE001 - reads go on uncached
         logger.warning("Prompt cache unavailable, retrying in %ds: %s", _CACHE_RETRY_S, e)
-        fresh["next"] = time.time() + _CACHE_RETRY_S
+        fresh = {"next": time.time() + _CACHE_RETRY_S}
     with _caches_lock:
-        if entry["name"] == seen:  # not refused while this ran
+        if not live or entry["name"] == live:  # unless it renewed a cache refused meanwhile
             entry.update(fresh)
         entry["busy"] = False
 
 
-def generate(*, model: str, contents: list, config):
-    """generate_content, with the parser prompt read from its cache when there is one."""
+def generate(*, model: str, contents: list, config, cache: bool = False):
+    """generate_content, with the parser prompt read from its cache when there is one and the
+    caller, a pane read, asks for it."""
     send = partial(_client().models.generate_content, model=model, contents=contents)
-    cached = _cached_prompt(model, config.system_instruction)
+    cached = cache and _cached_prompt(model, config.system_instruction)
     if not cached:
         return send(config=config)
     try:
@@ -529,6 +530,7 @@ def _complete(
     image_png: bytes | None = None,
     thinking: str | None = None,
     model: str | None = None,
+    cache: bool = False,
 ) -> tuple[str, tuple[int, int, int, float]]:
     if endpoint is not None:
         def priced(in_tok, cached, out_tok):
@@ -551,7 +553,7 @@ def _complete(
     if system is not None:
         config.update(system_instruction=system, response_mime_type="application/json",
                       thinking_config=_thinking_config(thinking, types))
-    resp = _generate(model=model or _MODEL, contents=parts,
+    resp = _generate(model=model or _MODEL, contents=parts, cache=cache,
                      config=types.GenerateContentConfig(**config))
     answer = resp.text
     usage = _tokens_cost(resp, model)
@@ -638,7 +640,8 @@ def classify_text(
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
         who = f"{pane_label} {pane_uid} {hashlib.sha256(text.encode()).hexdigest()[:12]}"
-        answer, usage = _complete(endpoint, system, text, image_png=image_png, thinking=thinking)
+        answer, usage = _complete(endpoint, system, text, image_png=image_png, thinking=thinking,
+                                  cache=kind == "parse")
         if endpoint is not None and endpoint.api == "anthropic":
             answer = _unwrap_json_fence(answer)
         result = _parse_json(answer, epoch)

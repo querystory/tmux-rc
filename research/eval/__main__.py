@@ -54,10 +54,8 @@ def _vertex_caller(model: str):
                 temperature=0.0,
                 thinking_config=llm._thinking_config(None, types),
             ),
+            cache=True,
         )
-        if model == llm._MODEL or model in llm._RATES:  # a model with a known price
-            llm._record(llm._tokens_cost(resp, model if model in llm._RATES else None),
-                        "vertex", model, "eval")
         try:
             # Reuse production's tolerant parser (salvages the first object when the
             # model emits trailing garbage after valid JSON — happens even with

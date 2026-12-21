@@ -127,10 +127,10 @@ def test_what_the_cache_bills_goes_on_the_ledger(vertex, monkeypatch):
                      if d["kind"] == "prompt-cache"]
     # Made: 1000 tokens written at the input rate, and an hour of storage.
     assert made == ("prompt-cache", 1000, 1000, pytest.approx(
-        1000 * (llm._IN_PER_M + llm._CACHE_PER_M_H) / 1e6, rel=0.01))
+        1000 * (llm._IN_PER_M + float(llm._CACHE_PER_M_H)) / 1e6, rel=0.01))
     # Renewed half an hour before expiry: half an hour more storage, nothing written.
     assert renewed == ("prompt-cache", 0, 1000, pytest.approx(
-        1000 * llm._CACHE_PER_M_H / 2 / 1e6, rel=0.01))
+        1000 * float(llm._CACHE_PER_M_H) / 2 / 1e6, rel=0.01))
 
 
 def test_a_failed_create_is_not_retried_on_every_read(vertex):
@@ -217,8 +217,44 @@ def test_use_renews_the_cache_and_an_expired_one_is_made_anew(vertex):
     assert vertex.calls[-1] == "create"
 
 
-def test_only_the_classifier_model_is_cached(vertex):
-    llm.generate(model="another-model", contents=["pane"],
-                 config=llm.genai_types().GenerateContentConfig(system_instruction=parser_prompt()))
+def test_only_pane_reads_of_the_classifier_model_with_a_known_storage_price(vertex, monkeypatch):
+    config = llm.genai_types().GenerateContentConfig(system_instruction=parser_prompt())
+    llm.generate(model="another-model", contents=["pane"], config=config, cache=True)
+    llm.classify_text(parser_prompt(), "pane", kind="summary")
+    monkeypatch.setattr(llm, "_CACHE_PER_M_H", None)
+    read()
     settle()
     assert vertex.calls == []
+
+
+def test_a_prompt_that_will_not_load_leaves_the_read_uncached(vertex, monkeypatch):
+    def broken():
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+    monkeypatch.setattr(llm.classify, "parser_prompt", broken)
+    assert read("any prompt") == {"ok": True}
+    assert vertex.sent == [(None, "any prompt")]
+
+
+def test_a_failed_renewal_keeps_the_cache_in_use_until_its_end(vertex):
+    read()
+    settle()
+    next(iter(llm._caches.values()))["next"] = 0.0
+    vertex.update = lambda **_: (_ for _ in ()).throw(TimeoutError())
+    read()
+    settle()
+    read()
+    assert vertex.sent[-1] == ("caches/1", None)
+    assert vertex.calls == ["create"]
+
+
+def test_a_cache_made_while_the_old_one_is_refused_is_kept(vertex):
+    entry = llm._caches.setdefault(
+        llm.hashlib.sha256(parser_prompt().encode()).hexdigest()[:32],
+        {"name": "caches/old", "until": 0.0, "next": 0.0})
+    vertex.gate.clear()
+    read()  # the old cache has run out: a new one is being made
+    entry["name"] = None  # a late read of the old one was refused
+    vertex.gate.set()
+    settle()
+    read()
+    assert vertex.sent[-1] == ("caches/1", None)
