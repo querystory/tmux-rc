@@ -52,6 +52,7 @@ packages = ["openbus"]
 "openbus/parser_gemini.txt" = "openbus/parser_gemini.txt"
 "openbus/parser_omp.txt" = "openbus/parser_omp.txt"
 "openbus/live_prompt.txt" = "openbus/live_prompt.txt"
+"openbus/help_prompt.txt" = "openbus/help_prompt.txt"
 "openbus/bootstrap_prompt.txt" = "openbus/bootstrap_prompt.txt"
 "openbus/stale_prompt.txt" = "openbus/stale_prompt.txt"
 "openbus/footer_prompt.txt" = "openbus/footer_prompt.txt"

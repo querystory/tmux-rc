@@ -1461,13 +1461,17 @@ async def _launched_pid(pane_id: str) -> str | None:
     return None
 
 
+INTERNAL = "openbus-internal"  # the tmux session the app's own agents run in (help.md)
+
+
 def open_window(name: str, argv: list[str], cwd: str, near: str = "",
-                home: str = "") -> tuple[str, str]:
+                home: str = "", outright: bool = False) -> tuple[str, str]:
     """Run `argv` in a new window `name` starting in `cwd`: its pane and tmux session, the one
     already working in `near` (else in `cwd`) if any, else session `home` when given, made
-    in `near` if missing. After a reboot no server runs: start one with its own session, as
-    Restore does."""
-    target = session_for(tmux.list_panes() if tmux.server_running() else [], near or cwd, home)
+    in `near` if missing; `outright`, session `home` whatever works there. After a reboot no
+    server runs: start one with its own session, as Restore does."""
+    target = session_for(tmux.list_panes() if tmux.server_running() else [],
+                         "" if outright else near or cwd, home)
     if target:
         return tmux.new_window(target, name, argv, cwd), target
     if home:  # rooted where it is named for, so its next window starts there; this one in cwd
@@ -1478,17 +1482,18 @@ def open_window(name: str, argv: list[str], cwd: str, near: str = "",
 
 def session_for(panes, cwd: str, home: str = "") -> str | None:
     """The tmux session to open a resumed agent in: one already working in or under its
-    directory, else `home` if it exists, else (no `home`) the session of the active window,
-    else any."""
-    if not panes:
-        return None
-    for p in panes:
-        if p.cwd and (p.cwd == cwd or p.cwd.startswith(cwd.rstrip("/") + "/")):
+    directory (no `cwd`: none is), else `home` if it exists, else (no `home`) the session of
+    the active window, else any. The app's own session (INTERNAL) is never picked for the
+    person's work, only named as `home`."""
+    theirs = [p for p in panes if p.session != INTERNAL]
+    for p in theirs:
+        if cwd and p.cwd and (p.cwd == cwd or p.cwd.startswith(cwd.rstrip("/") + "/")):
             return p.session
     if home:
         return home if any(p.session == home for p in panes) else None
-    active = next((p for p in panes if p.window_active == "1" and p.pane_active == "1"), panes[0])
-    return active.session
+    active = next((p for p in theirs if p.window_active == "1" and p.pane_active == "1"),
+                  theirs[0] if theirs else None)
+    return active and active.session
 
 
 _HISTORY_TOOLS = {"find_sessions": _find_sessions, "resume_session": _resume_session}

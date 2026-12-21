@@ -3,6 +3,7 @@ scratch and nothing else, archived folders leave the gallery but keep their link
 Delete only ever empties the archive."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -65,3 +66,32 @@ def test_the_archive_is_its_own_gallery(tmp_path):
     assert page.startswith('<!doctype html><html class="archived">') and 'data-name="old"' in page
     assert 'href=".archive/old/"' in page  # its own link, even once "old" is taken again
     assert 'data-name="old"' not in scratch.page(tmp_path, [], [], style)
+
+
+
+
+def test_a_folder_its_maker_holds_stays_put_until_it_lets_go(tmp_path):
+    _folder(tmp_path, "page")
+    for action, where in (("archive", tmp_path), ("unarchive", tmp_path / ".archive")):
+        with scratch.locked(where / "page"):  # a maker checking, then changing, its page
+            pool = ThreadPoolExecutor(1)  # never waits for the maker: fails, not hangs
+            try:
+                assert pool.submit(scratch.act, tmp_path, action, ["page"]).result(5) == []
+            finally:
+                pool.shutdown(wait=False)
+            assert (where / "page" / "index.html").is_file()
+        assert scratch.act(tmp_path, action, ["page"]) == ["page"]
+    assert (tmp_path / "page" / "index.html").is_file()
+
+
+def test_only_the_folder_it_locked_moves(tmp_path, monkeypatch):
+    _folder(tmp_path, "page")
+    flock = scratch.fcntl.flock
+
+    def replaced(fd, how):  # another page put at the name once the first was opened
+        (tmp_path / "page").rename(tmp_path / "old")
+        _folder(tmp_path, "page")
+        return flock(fd, how)
+    monkeypatch.setattr(scratch.fcntl, "flock", replaced)
+    assert scratch.act(tmp_path, "archive", ["page"]) == []
+    assert (tmp_path / "page").is_dir() and not (tmp_path / ".archive" / "page").exists()

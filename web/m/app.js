@@ -7,7 +7,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, chordTap, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink, askPrs } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, pinnedOf, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, pinnedOf, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -230,6 +230,8 @@ let focusPushComposer = false, linked = null; // linked: a link's draft, offered
 // list, not what a link should show. A phone's Settings and the wide filter menu share it.
 let sort = "updated";
 try { if (localStorage.getItem("tmuxrc-sort") === "session") sort = "session"; } catch {}
+// The tmux sessions a window of yours can open in: not the app's own (INTERNAL).
+const yourSessions = (only = () => true) => [...new Set(panes.filter((p) => !internal(p) && only(p)).map((p) => p.session).filter(Boolean))];
 // Whether panes that need you show outside the filters (renderList): per browser, on by default.
 let pinNeeds = true, outside = new Set();
 // The agent filter (the URL's agent=) and the dashboard's tmux session: one scope that the
@@ -406,7 +408,7 @@ function notice(message = "", ms = 0, action = null) {
 const accounts = setupAccounts({ request, post, licon, notice, repaint: () => { paintUsage(); render(); paintSettings(); },
   // An account picked: this very screen, in a URL that names it (or none, for All).
   navigate: (acct) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", { acct }),
-  sessions: () => [...new Set(panes.filter((p) => !onPeer(p)).map((p) => p.session).filter(Boolean))], // a sign-in is this machine's
+  sessions: () => yourSessions((p) => !onPeer(p)), // a sign-in is this machine's
   paneAlive: (id) => panes.some((p) => p.pane_id === id), openPane: (id) => { $("settings").close(); openLaunched(id); }, // a phone's Settings sheet would cover the pane
   // A phone's list says its search and states on the filter button and at the list's foot: those chips are wide only.
   query: () => WIDE.matches ? $("search").value.trim() : "", clearQuery: () => $("clear-search").click(),
@@ -596,7 +598,42 @@ function updateRow(button, pane) {
   html(button.querySelector(".row-acct"), chipsOf(pane.pane_id));
   text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
 }
-const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, uploadLimit, badge: chipsOf,
+// Help, beside Needs you once enough waits there: an agent maps it all on one scratch page
+// (docs/design/help.md). A tap runs it in the background: the button follows the run
+// (catchUp) and its page opens from the button, or the notice or push when it lands.
+const piledUp = () => panes.filter(asks).length >= 4;
+let catchRun = null;
+const catchOpen = () => { catchRun = null; paintHelp(); openPage("scratch"); viewScratch(new URL(CATCH_UP_PAGE, location.href).href, "What needs you"); };
+const catchPane = (id = catchRun?.pane) => id && panes.some((p) => p.pane_id === id) && ["Open the session", () => navigate(id)];
+const CATCH_ICON = { idle: licon("target", 14), ready: licon("circleCheck", 14), stopped: licon("circleAlert", 14), asks: licon("circleAlert", 14), working: '<span class="pending"></span>' };
+function paintHelp() {
+  const s = catchUp(catchRun, panes);
+  for (const b of document.querySelectorAll(".help-btn")) {
+    if (b.dataset.state === s.state) continue;
+    b.dataset.state = s.state; b.innerHTML = `${CATCH_ICON[s.state]}${s.label}`;
+    b.setAttribute("aria-disabled", String(s.state === "working"));
+  }
+}
+async function tapHelp() {
+  const s = catchUp(catchRun, panes), pane = catchPane();
+  if (s.state === "ready") return catchOpen();
+  if (s.state === "working") return notice("Catch up is reading every session. You will be told when its page is ready.", 6000, pane);
+  if (s.state !== "idle") { catchRun = null; paintHelp(); return s.state === "asks" ? pane[1]() : notice(s.why, 8000, pane); }
+  const run = catchRun = { t: Date.now(), at: Date.now() }; paintHelp();
+  try { // `at` from now on is when its run was asked for, by the daemon's clock, as states and news are
+    const { pane: id, birth, ready, asked } = await post("/api/help");
+    if (catchRun === run) catchRun = { t: run.t, at: asked * 1000, asked, pane: id, birth, ready: ready || run.landed?.includes(asked) }; // its page may land before this reply
+  } catch (err) { catchRun = { error: `It could not start: ${err.detail || err.message}` }; } // the button says so, a tap says why
+  paintHelp();
+}
+function helpButton(button = document.createElement("button")) {
+  Object.assign(button, { type: "button", className: "help-btn", title: "Read every session and map what needs you on one page", onclick: tapHelp });
+  paintHelp();
+  return button;
+}
+helpButton($("need-head").lastChild);
+const catchShown = () => piledUp() || !!catchRun;
+const renderSidebar = setupSidebar({ licon, helpButton, piledUp: catchShown, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, uploadLimit, badge: chipsOf,
   active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
@@ -606,7 +643,7 @@ function emptyMessage(query) {
   if (!loaded) return "Loading sessions...";
   if (!booted) return "Reading terminal sessions...";
   const accts = [...accounts.on(), ...machOn()], q = $("search").value.trim(), verb = filter.map((f) => STATE_VERB[f]).join(" or ");
-  if (!filter.length && !accts.length && !q) return tmuxRunning ? "No tmux panes are open." : NO_TMUX;
+  if (!filter.length && !accts.length && !q) return !tmuxRunning ? NO_TMUX : panes.length && panes.every(internal) ? `Only the app's own panes are open: pick ${INTERNAL} under Session in the menu.` : "No tmux panes are open.";
   const what = `${accts.length ? `${accts.join(" or ")} ` : ""}panes`;
   return q ? `No ${what}${verb ? ` that ${verb}` : ""} match "${q}".` : `No ${what}${verb ? ` ${verb}` : ""}.`;
 }
@@ -620,7 +657,7 @@ function renderList() {
   // it), unless the state filter leaves Needs you out or the setting is off.
   const pin = pinNeeds && (!filter.length || filter.includes("attention"));
   outside = new Set(pin ? panes.filter((p) => needsYou(p) && !(inScope(p) && ofAgent(p) && matchesSearch(p, query))).map((p) => p.pane_id) : []);
-  const subset = panes.filter((p) => outside.has(p.pane_id) || inScope(p) && ofAgent(p) && matchesFilter(p, filter) && matchesSearch(p, query));
+  const subset = panes.filter((p) => outside.has(p.pane_id) || inScope(p) && ofAgent(p) && listed(p, scope.session) && matchesFilter(p, filter) && matchesSearch(p, query));
   // The menu's Agent and Session groups: the kinds of pane and the tmux sessions there are.
   const counts = {}; // not Object.groupBy: iOS 16.4–17.3 lack it
   for (const p of panes.filter(inScope)) counts[p.tool || "other"] = (counts[p.tool || "other"] || 0) + 1;
@@ -632,6 +669,8 @@ function renderList() {
   if (inline) { draft().append(inline); inline.editor.remove(); renderSidebar.drafts.delete(active); }
   renderSidebar.answers.prune(subset);
   if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset, query); } // a folded sidebar's class would hide the chips
+  show("need-head", !WIDE.matches && String(filter) === "attention" && catchShown()); paintHelp();
+  text($("need-head").firstChild, `${panes.filter(asks).length} need you`);
   show("empty", !subset.length);
   text($("empty"), emptyMessage(query));
   // Empty, while panes the filter hides need you: say so, a click from them.
@@ -1007,6 +1046,12 @@ try { scratchView = localStorage.getItem("tmuxrc-scratch-view") || "grid"; } cat
 // The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
 const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
+// The page the viewer opened may name what it was made for, as its send buttons do ({ pane, asked,
+// birth }): it hears, now and on each state, which of those panes moved on since (pageMoved), and no more.
+const tellMoved = () => {
+  const f = viewer.querySelector("iframe");
+  if (loaded && f?.watch) f.contentWindow?.postMessage({ moved: f.watch.map((w) => pageMoved(w, panes.find((p) => p.pane_id === w.pane), booted && peerOf(w.pane)?.booted !== false)) }, "*");
+};
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
 // in progress links the pane making it) may open a pane, with a draft for its composer, and nothing else: its origin is opaque,
@@ -1021,6 +1066,7 @@ addEventListener("message", (e) => {
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
   if (typeof e.data?.selected === "string" && e.source === shown?.contentWindow) { shown.quote = quoteOf(e.data.selected); paintViewerForm(); } // its Quote chip: that document's
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
+  if (Array.isArray(e.data?.watch) && e.source === shown?.contentWindow && e.origin === "null") { shown.watch = e.data.watch.slice(0, 1000).map((w) => ({ pane: String(w?.pane), asked: w?.asked, birth: w?.birth, ask: w?.ask })); return tellMoved(); }
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
   if (e.source !== scratchFrame.contentWindow) return;
   if (["grid", "list"].includes(view)) { scratchView = view; try { localStorage.setItem("tmuxrc-scratch-view", view); } catch {} }
@@ -1036,7 +1082,8 @@ async function scratchAct(action, names) {
   let done;
   try { ({ done } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
   scratchFrame.contentWindow?.postMessage({ reload: true }, "*");
-  notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.`, 8000,
+  const left = names.filter((n) => !done.includes(n)); // gone, its name taken, or being written: try again
+  notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.${left.length ? ` Left as they were: ${left.join(", ")}.` : ""}`, 8000,
     action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done)] : null);
 }
 // The pane whose pages it shows (?pane=, scratch.html), opened from that pane's Links.
@@ -1324,17 +1371,25 @@ $("close-viewer").onclick = () => viewer.close();
 // no "don't ask again": a silent send is what an injected page would want.
 // `picked` offers another pane, for the app's own asks only (a page names its one), and is told it.
 let sendReady;
+// Choices to pick from take keys, not a line: Enter would act on whichever is selected. Snoozed, they still do.
+const takesKeys = (pane) => rawNeedsYou(pane) && (pane.question?.answer_style ?? "text") !== "text";
 const paintSendTo = headerPicker($("send-to"));
 function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null) {
   if (!ask) return;
-  const { text: line } = ask, go = $("send-go"), to = $("send-to");
-  let pane, name;
+  const { text: line, asked, birth, changed } = ask, go = $("send-go"), to = $("send-to");
+  let pane, name, picks;
+  // What the page was made for holds of the pane it named, not of another chosen here.
+  const made = (p) => p.pane_id === ask.pane?.pane_id ? { asked, birth } : {};
   const aim = (p) => { // at nobody yet, when `picked` is to say who
-    pane = p; name = p && paneName(p);
+    pane = p; name = p && paneName(p); picks = !!p && takesKeys(p);
+    const why = p && p.pane_id === ask.pane?.pane_id && changed;
     text($("send-what"), p ? `Send "${line}" to ${name}?` : `Send "${line}" to which session?`);
     text($("send-where"), `${p ? `${p.tool} in ${p.session}, window ${p.window_index}. ` : ""}Asked by ${by}.`);
     $("send-edit").disabled = !p;
-    go.disabled = true; clearTimeout(sendReady); if (p) sendReady = setTimeout(() => { go.disabled = false; }, 500);
+    text($("send-edit"), picks ? "Open the pane" : "Edit in composer");
+    show("send-changed", !!why || picks);
+    text($("send-changed"), picks ? "It is showing choices to pick from, which a typed line can't answer. Pick one in the pane." : why ? `${why} Look at the pane before you send.` : "");
+    go.disabled = true; clearTimeout(sendReady); if (p && !picks) sendReady = setTimeout(() => { go.disabled = false; }, 500);
   };
   aim(ask.pane);
   $("send-to-picker").hidden = !picked;
@@ -1343,17 +1398,26 @@ function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null
     to.value = pane ? viewerKey(pane) : ""; paintSendTo();
     to.onchange = () => { const p = panes.find((q) => viewerKey(q) === to.value); if (p) { picked(p); aim(p); } };
   }
-  go.onclick = () => { $("send-dialog").close(); deliver(pane, line); };
-  $("send-edit").onclick = () => { $("send-dialog").close(); navigate(pane.pane_id, "summary", { draft: line }); };
+  go.onclick = async () => { // still the same agent pane it named (the feed moved on meanwhile), and bound to it
+    $("send-dialog").close();
+    const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line, ...made(pane) }, panes);
+    if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
+    if (takesKeys(now.pane) || questionKey(now.pane.question) !== questionKey(pane.question)) return askSend({ ...now, changed: `${now.changed} What it asks changed after you tapped.`.trim() }, by, picked); // it moved on while the sheet was up: look again
+    sent(pane, line);
+  };
+  $("send-edit").onclick = () => { $("send-dialog").close(); navigate(pane.pane_id, "summary", picks || takesKeys(panes.find((p) => p.pane_id === pane.pane_id) || pane) ? {} : { draft: line }); };
   $("send-dialog").showModal();
 }
 // Send `line` to `pane`: still the same agent pane it named (the feed moved on meanwhile), and bound to it.
 async function deliver(pane, line) {
   const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes), name = paneName(pane);
   if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
+  return sent(pane, line);
+}
+async function sent(pane, line) {
   if (!await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) return;
   prs.refresh(); prEntries.forget(); // a merge sent shows as Merging at once, wherever its PR is
-  notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
+  notice(`Sent to ${paneName(pane)}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
 }
 $("send-cancel").onclick = () => $("send-dialog").close();
 // The page leaves the URL: Back to the view it was opened from when the viewer added the entry, else
@@ -2226,7 +2290,7 @@ async function pollState(signal) {
       const u = data.usage; // LLM spend this run: parser + voice, the debug readout the old UI kept under its status dot
       $("connection").title = (data.stale ? "Watcher stalled; pane summaries may be out of date" : "Connected") + (offline ? ` | Unreachable: ${offline}` : "") + (stalled ? ` | Stalled: ${stalled}` : "")
         + (u ? ` | LLM $${u.cost.toFixed(3)}, ${Math.round((u.in_tokens + u.out_tokens + (u.live?.in_tokens || 0) + (u.live?.out_tokens || 0)) / 1000)}k tokens` : "");
-      render();
+      render(); tellMoved();
       // A push's focus is spent on the first fresh, classified state of its pane: its ask, or none.
       const pushed = panes.find((p) => p.pane_id === active);
       if (focusPushComposer && booted && !panePending(pushed)) {
@@ -3163,7 +3227,7 @@ function openLaunch(fresh, opener, kind) {
   $("launch-name").value = ""; // the placeholder (the directory's name) is the default
   $("launch-dir").value = stored(LAST_DIR) || "~";
   $("launch-dir").oninput();
-  const sessions = [...new Set(panes.map((p) => p.session).filter(Boolean))];
+  const sessions = yourSessions();
   $("launch-session").replaceChildren(...sessions.map((s) => new Option(s, s)), new Option("New session…", ""));
   // The session on screen, else the one last there. With neither, and several, none is
   // picked: a window in the wrong session is worse than one more tap.
@@ -3777,19 +3841,19 @@ const openLink = (url) => {
 // opens, the newest first, unless the screen changed meanwhile (an iOS that did open it, or
 // the user). A failed lookup keeps the list and the time away for the next read to try again.
 const TAP_READ_MS = 1000;
-let away = null, retry = null, visit = 0, listed = { tags: [], at: -Infinity }, reading = Promise.resolve(), tapReads = 0;
+let away = null, retry = null, visit = 0, shade = { tags: [], at: -Infinity }, reading = Promise.resolve(), tapReads = 0;
 async function readTaps(left, seen) {
   const current = () => seen === visit && !document.hidden; // a read from an earlier visit does nothing
   const registration = await navigator.serviceWorker.ready, held = await registration.pushManager.getSubscription();
   if (Notification.permission !== "granted" || !held || !current()) return;
   const shown = { tags: (await registration.getNotifications()).map((n) => n.tag), at: Date.now() }, href = left?.href ?? location.href;
   if (!current()) return;
-  if (!left && listed.tags.every((tag) => shown.tags.includes(tag))) { listed = shown; return; } // nothing left the list
+  if (!left && shade.tags.every((tag) => shown.tags.includes(tag))) { shade = shown; return; } // nothing left the list
   // Only to a subscription the daemon still sends to: one it dropped never got the pushes.
   const asked = Date.now(), answer = await request("/api/push/sent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: held.endpoint }) });
-  const { url, fresh } = tappedPush(answer, (asked + Date.now()) / 2, shown.tags, listed, left); // the answer's time, halfway
+  const { url, fresh } = tappedPush(answer, (asked + Date.now()) / 2, shown.tags, shade, left); // the answer's time, halfway
   if (!current()) return;
-  listed = shown;
+  shade = shown;
   if (url && href === location.href) openLink(url);
   else if (fresh) throw new Error("a push sent while away may still be on its way: read again");
 }
@@ -3821,9 +3885,16 @@ function scratchNews(news = []) {
   newsAt = Math.max(newsAt ?? 0, ...news.map((n) => n.at));
   const one = fresh.length === 1 && fresh[0]; // several at once: one notice, the gallery to open
   const gallery = () => { viewer.close(); scratchFrom = null; openLink("#view=scratch"); }; // all of it, out of any page
-  const landed = one && scratchUrl(parseHash(new URL(one.url, location.href).hash).open, location.href);
-  const open = landed ? [() => viewScratch(landed, ""), landed] : [gallery, "#view=scratch"];
-  if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]); openRecent(); }
+  const page = one && scratchUrl(parseHash(new URL(one.url, location.href).hash).open, location.href);
+  const open = page ? [() => viewScratch(page, ""), page] : [gallery, "#view=scratch"];
+  // Catch up's page: its button says so, if it is this run's (the news names the run by when it was asked for)
+  const landed = fresh.filter((n) => parseHash(new URL(n.url, location.href).hash).open === CATCH_UP_PAGE).map((n) => n.created);
+  if (catchRun && !catchRun.pane && !catchRun.error) catchRun.landed = [...catchRun.landed || [], ...landed]; // its tap's reply still out
+  const caught = landed.length && (!catchRun || catchRun.pane && landed.includes(catchRun.asked)); // no run known to match: the plain notice
+  if (caught) { catchRun = { ...catchRun, ready: true }; paintHelp(); }
+  if (caught && one) notice(catchUp(catchRun, panes).label, 10000, ["Open", catchOpen, open[1]]);
+  else if (fresh.length) notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]);
+  if (fresh.length) openRecent();
 }
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });

@@ -221,12 +221,18 @@ def _said_at(path: Path, _stat: tuple) -> float | None:
     for e in reversed(_entries(path, _stat)):
         if e.get("type") == UNREADABLE:
             return None  # maybe a message, its time unknown: never an older one's
-        if e.get("type") in ("user", "assistant"):
+        if e.get("type") in ("user", "assistant", "response_item"):  # the last is Codex's
             try:
                 return datetime.fromisoformat(e["timestamp"]).timestamp()
             except (KeyError, TypeError, ValueError):
                 return None  # the newest message's time unknown: never an older one's
     return None
+
+
+def spoke_at(pane: Pane) -> float | None:
+    """said_at of the conversation in the pane now."""
+    path = _path(pane, tmux.capture_pane(pane.id, 1))
+    return path and said_at(path)
 
 
 def _path(pane: Pane, text: str) -> Path | None:
