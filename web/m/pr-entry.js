@@ -7,6 +7,7 @@ import { esc } from "/m/pane-model.js";
 const TONES = { call: "call", ready: "ok", fix: "bad", wait: "wait", merging: "wait", notlive: "" };
 const FILES = 8; // listed at once, the rest a tap away
 const KEPT_MS = 60000, FIRST_MS = 5000; // between two asks about a PR outside its page
+const ASK_MAX = 64; // links in one ask: GET /api/prs refuses more
 
 export const span = (s) => s < 3600 ? `${Math.max(1, Math.floor(s / 60))} min` : s < 172800 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} d`;
 const lines = ([added, removed]) => `<b class="pr-add">+${added}</b> <b class="pr-del">−${removed}</b>`;
@@ -114,13 +115,13 @@ export function setupPrEntries({ request, html, text, repaint }) {
     const key = link.toLowerCase(), had = known.get(key);
     if (!(had?.until > Date.now()) && !document.hidden) {
       known.set(key, { ...had, until: Date.now() + KEPT_MS });
-      if (!asking) { asking = []; setTimeout(ask); }
+      if (!asking || asking.length >= ASK_MAX) setTimeout(ask, 0, asking = []);
       asking.push(key);
     }
     return had?.p;
   }
-  async function ask() {
-    const links = asking; asking = null;
+  async function ask(links) {
+    if (links === asking) asking = null;
     const data = await request(`/api/prs?${links.map((l) => `of=${encodeURIComponent(l)}`).join("&")}`).catch(() => null);
     if (data) words = data.states;
     const found = new Map((data?.prs || []).map((p) => [p.url.toLowerCase(), p]));
