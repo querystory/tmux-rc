@@ -9,10 +9,11 @@ const source = readFileSync(new URL("../web/m/stale.js", import.meta.url), "utf8
 
 // Just enough DOM for render(): each node keeps its markup, the card its parts, and the card
 // remembers its focused control and finds it again.
-const focused = [], scrolled = [];
+const focused = [], scrolled = [], bar = { clientWidth: 250, scrollLeft: 0 }; // the action bar, a control 300px along it
 const node = () => ({ dataset: {}, listeners: {}, kids: [], html: "", addEventListener(t, fn) { this.listeners[t] = fn; }, append(...k) { this.kids = k; },
   contains: (el) => !!el && el === document.activeElement, set innerHTML(html) { this.html = html; },
-  querySelector: (sel) => ({ focus: () => focused.push(sel), scrollIntoView: (how) => scrolled.push([sel, how]), getBoundingClientRect: () => ({ top: 750 }) }), // the bar is at 750
+  querySelector: (sel) => ({ focus: () => focused.push(sel), scrollIntoView: (how) => scrolled.push([sel, how]), getBoundingClientRect: () => ({ top: 750 }), // the bar is at 750
+    closest: () => sel.startsWith("[data-act") && bar, offsetLeft: 300, offsetWidth: 100 }),
   querySelectorAll() { return [...this.html.matchAll(/data-go="([^"]*)"/g)].map(([, go]) => ({ dataset: { go } })); } });
 globalThis.document = { createElement: node, activeElement: null, getElementById: () => ({ getBoundingClientRect: () => ({ top: 60, bottom: innerHeight }) }) }; // the scroller, under a 60px header
 globalThis.CSS = { escape: (s) => s };
@@ -53,8 +54,8 @@ test("a pick is dropped when its pane is replaced under it", () => {
 test("a redraw keeps the ticked checkbox focused", () => {
   const { card, update } = view();
   update({ panes: [pane("100")] });
-  const at = (top, dataset = { pane: "%4 100 s-1" }, inBar = false) => ({ dataset, closest: () => inBar, getBoundingClientRect: () => ({ top, bottom: top + 20 }) });
-  const near = { block: "nearest", inline: "nearest" };
+  const at = (top, dataset = { pane: "%4 100 s-1" }) => ({ dataset, getBoundingClientRect: () => ({ top, bottom: top + 20 }) });
+  const near = { block: "nearest" };
   document.activeElement = at(700);
   focused.length = scrolled.length = 0;
   tick(card, "%4 100 s-1");
@@ -68,10 +69,10 @@ test("a redraw keeps the ticked checkbox focused", () => {
   }
   assert.equal(scrolled.length, 1);
   globalThis.innerHeight = 800;
-  // a control in the bar is kept in sight along it: Select all becomes Select none under the finger
-  document.activeElement = at(770, { act: "all" }, true);
+  // a control in the bar is kept in sight along it, the list left still: Select all becomes Select none under the finger
+  document.activeElement = at(770, { act: "all" });
   tap(card, { act: "all" });
-  assert.deepEqual([focused.at(-1), scrolled.at(-1)], ['[data-act="all"]', ['[data-act="all"]', near]]);
+  assert.deepEqual([focused.at(-1), scrolled.length, bar.scrollLeft], ['[data-act="all"]', 1, 150]);
   document.activeElement = null;
 });
 

@@ -61,7 +61,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     const on = card.contains(document.activeElement) && document.activeElement, was = on ? on.dataset : {};
     const at = ["pane", "read", "go", "act", "tab", "resume", "forget"].find((k) => was[k]);
     // In sight before the redraw: inside the scroller, and a row above the sticky bar rather than behind it.
-    const bar = on && !on.closest(".restore-actions") && card.querySelector(".restore-actions"), v = document.getElementById("landing").getBoundingClientRect();
+    const bar = on && card.querySelector(".restore-actions"), v = document.getElementById("landing").getBoundingClientRect();
     const r = on && on.getBoundingClientRect(), seen = r && r.bottom > v.top && r.top < Math.min(v.bottom, bar ? bar.getBoundingClientRect().top : v.bottom);
     mount.hidden = !panes.length && !stopped.length;
     const what = panes.length ? `${panes.length} idle for days, holding ${total(panes)}` : `${stopped.length} stopped, ready to resume`;
@@ -109,9 +109,13 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     const to = aim || (at && `[data-${at}="${CSS.escape(was[at])}"]`);
     aim = null;
     const el = to && card.querySelector(to);
-    // A control in sight stays so, as little as it takes: a redraw resets the bar's sideways scroll, and
-    // a wider bar can cover the row. One scrolled away stays put: a background update must not pull the list back.
-    if (el) { el.focus({ preventScroll: true }); if (seen) el.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+    // A row in sight stays so, as little as it takes: a wider bar can cover it. One scrolled away stays
+    // put: a background update must not pull the list back. A control in the bar, already in sight, goes
+    // back along the bar's sideways scroll only, which the redraw reset (a negative scrollLeft is 0).
+    const inBar = el?.closest(".restore-actions");
+    if (el) el.focus({ preventScroll: true });
+    if (inBar) inBar.scrollLeft = el.offsetLeft + el.offsetWidth - inBar.clientWidth;
+    else if (el && seen) el.scrollIntoView({ block: "nearest" });
   }
 
   async function act(url, body, done) {
