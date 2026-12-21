@@ -24,7 +24,7 @@ test("where it ended and what became of it are told apart", () => {
 test("a part with no evidence says it can't tell, never a guess", () => {
   const text = said(report({ left: null, prs: [], stepped_in: null }));
   assert.equal(text.match(/Can't tell/g).length, 4);
-  assert.match(said(report({ prs: [pr(7, null)] })), /Can't tell: GitHub gave no state for 1 pull request/);
+  assert.match(said(report({ prs: [pr(7, null)] })), /Can't tell: no state from GitHub yet for 1 pull request/);
 });
 
 test("a closed PR names the one its work moved to", () => {
