@@ -953,7 +953,7 @@ def get_usage(past: float = 0):
     projection; with ?past=<days>, the windows that ended in those days too (the usage
     view's sawtooth), and the instant it was read at, which the view charts up to: the
     readings' own clock, not the phone's. One instant picks the readings, the windows that
-    ended and the stamp, so a sample the poller adds meanwhile is in none of them."""
+    ended and the stamp, so a sample stamped after it is in none of them."""
     usage = getattr(app.state, "usage", None)
     if not usage:
         return {"accounts": []}

@@ -851,7 +851,7 @@ const refreshHistory = (force) => refreshAtlasHistory(request, () => { if (dashb
 // The wide sidebar keeps them all unless the same setting is Off, the one choice Settings
 // offers there: someone paying per token has no plan limits to watch.
 const USAGE_MODES = { auto: "Auto", on: "On", off: "Off" };
-let usage = [], usageAt, usageGot = 0, noDigest = false, cachedAt = 0, usageMode = "auto", usagePast = 0, cachedSeq = 0;
+let usage = [], usageAt, usageGot = 0, usageGotWall = 0, noDigest = false, cachedAt = 0, usageMode = "auto", usagePast = 0, cachedSeq = 0;
 try { const saved = localStorage.getItem("tmuxrc-usage"); if (Object.hasOwn(USAGE_MODES, saved)) usageMode = saved; } catch {}
 // A strip's last card: the quiet meters' "+N" and, when a reading was kept through failed
 // reads, how old, once rather than on every card. Redrawn only when changed or wiped.
@@ -898,10 +898,13 @@ const paintUsage = steady(() => {
 // reset meanwhile says so even while fetches fail. A server too old to say reads this clock.
 const USAGE_FRESH = 120000;
 const usageClock = () => {
-  const since = performance.now() - usageGot; // monotonic: a phone setting its clock moves nothing
+  // The longer of the two ages: the monotonic one ignores a phone setting its clock back, the
+  // wall one counts a sleep that paused the monotonic clock.
+  const since = Math.max(performance.now() - usageGot, Date.now() - usageGotWall);
   return usageAt === undefined ? Date.now() : usageAt + (since < USAGE_FRESH ? 0 : since);
 };
-setInterval(() => { if (page === "usage") paintUsage(); }, 60000); // on that clock, fetched or not: a window that resets offline says so
+// On that clock once the reading is stale, fetched or not: a window that resets offline says so.
+setInterval(() => { if (page === "usage" && !document.hidden && usageClock() !== usageAt) paintUsage(); }, 60000);
 const usageView = document.createElement("section");
 usageView.className = "atlas-panel usage-view";
 usageView.ariaLabel = "Plan usage over time";
@@ -1241,7 +1244,7 @@ async function refreshCached(force) {
   if (d.value) html($("digest-body"), d.value); // unread or unreadable: no card
   show("digest-card", d.value); show("digest-weekly", w.value?.ok);
   if (u.status === "fulfilled") {
-    ({ accounts: usage = [], now: usageAt } = u.value); usageGot = performance.now();
+    ({ accounts: usage = [], now: usageAt } = u.value); usageGot = performance.now(); usageGotWall = Date.now();
   }
   paintUsage(); render();
 }
