@@ -206,7 +206,7 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
     return ("present", None) if field else None
 
 
-_PRESENCE = {"subject", "picker"}  # question fields scored by presence
+_PRESENCE = {"subject", "picker", "picker_layout"}  # question fields scored by presence
 
 
 def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
@@ -258,7 +258,7 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # question — presence + answer_style, plus whichever cursor/context fields the sample pins
     want_q = expected.get("question")
     extra = tuple(k for k in ("selected", "keymap", "context", "items", "subject",
-                              "free_text", "options", "ask", "picker")
+                              "free_text", "options", "ask", "picker", "picker_layout")
                   # ask: only its absence
                   if isinstance(want_q, dict) and k in want_q and (k != "ask" or not want_q[k]))
     cq, eq = _shape(candidate.get("question"), extra), _shape(want_q, extra)
