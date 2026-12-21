@@ -15,7 +15,7 @@ const within = (spans, s) => spans.find(([a, b]) => a <= s && s < b); // spans i
 // Today's runs, refetched at most once a minute (and at once for a new day) while the view is
 // drawn and the tab shown. Under a playback or a drag nothing is redrawn until it ends. The
 // cursor (seconds after midnight) outlives a refetch; -1 opens at the minute the most panes ran.
-let data = null, at = 0, asked = 0, loading = false, busy = false, cursor = -1, inspected = null; // inspected: the stretch a tip reads
+let data = null, at = 0, asked = 0, loading = false, busy = false, cursor = -1, inspected = null, selected = null; // inspected: the stretch a tip reads; selected: the row last read, the rows' tab stop
 
 export function renderPanesView(root, live, { request, icon, logos, back, scope, changed }) {
   if (data && data.since !== midnight()) { data = null; at = 0; cursor = -1; busy = false; inspected = null; } // a new day ends yesterday's
@@ -108,7 +108,7 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   // daemon's watch began or ended (watched, the pane was not open in this row's session and tool,
   // closed or moved; else nothing was seen).
   const read = (r, s) => {
-    inspected = [r.uid, r.session, r.tool, s]; // a tap's or the keyboard's: a rebuild reopens it
+    inspected = [r.uid, r.session, r.tool, s]; selected = r.bar.dataset.key; // a tap's or the keyboard's: a rebuild reopens it
     const run = within(r.runs, s), watched = within(d.covered, s);
     const a = run ? run[0] : Math.max(0, ...r.runs.filter(x => x[1] <= s).map(x => x[1]), ...d.covered.flat().filter(t => t <= s));
     const b = run ? run[1] : Math.min(E, ...r.runs.filter(x => x[0] > s).map(x => x[0]), ...d.covered.flat().filter(t => t > s));
@@ -167,9 +167,9 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   root._ticks?.disconnect();
   (root._ticks = new ResizeObserver(ticks)).observe(field); // it calls ticks once at the start too
   // A refetch keeps the keyboard's place (the slider, Play, or a row), the row last read as the
-  // group's tab stop, and that row's tip on the time it read, which a restored focus must not move.
-  const kept = inspected, reading = kept && rows.find(r => [r.uid, r.session, r.tool].every((v, i) => v === kept[i]));
-  if (reading) { rows[0].bar.setAttribute('tabindex', -1); reading.bar.setAttribute('tabindex', 0); }
+  // group's tab stop, and an open tip on the time it read, which a restored focus must not move.
+  const kept = inspected, tabStop = rows.find(r => r.bar.dataset.key === selected), reading = kept && rows.find(r => [r.uid, r.session, r.tool].every((v, i) => v === kept[i]));
+  if (tabStop) { rows[0].bar.setAttribute('tabindex', -1); tabStop.bar.setAttribute('tabindex', 0); }
   if (focused && !head.contains(active)) (rows.find(r => r.bar.dataset.key === focused)?.bar || focused.startsWith('.') && root.querySelector(focused))?.focus({ preventScroll: true });
   if (reading) read(reading, Math.min(kept[3], E - 0.5));
 }
