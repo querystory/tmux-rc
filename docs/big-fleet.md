@@ -98,8 +98,9 @@ carry on.
 No button? The account has no sessions open on this machine (one being closed does not
 count), the meters are hidden (the sidebar is collapsed, or **Settings → Plan usage** is
 Off), or the agent has no second signed-in account here. It needs one because only a move
-between accounts keeps the whole transcript. To add one, open **Settings → Manage accounts…** and tap **Add
-account**; it opens the agent's own sign-in. The other agent, if it is signed in, is
+between accounts keeps the whole transcript. To add a Claude or Codex one, open **Settings → Manage accounts…** and tap **Add
+account**; it opens the agent's own sign-in. An Antigravity one is signed in from a terminal,
+as [Configure your agents](agent-setup.md#antigravity-agy-accounts-and-gcloud-adc) describes. The other agent, if it is signed in, is
 offered beside it. Nothing else needs setting up: moving uses no GitHub, no `gh` and no git
 repository.
 

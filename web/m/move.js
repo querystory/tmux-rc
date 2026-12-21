@@ -48,7 +48,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
   const midTurn = (on) => { const k = on.filter((r) => isRunning(r.pane)).length; return k ? `${k === 1 ? "1 is" : `${k} are`} working: ${k === 1 ? "its copy stops" : "their copies stop"} mid-turn.` : ""; };
   // An account's room is its fullest window's; one on the same login has none to offer.
   const room = (p) => {
-    const w = usage().find((a) => a.dirs?.includes(p.dir))?.windows;
+    const w = usage().filter((a) => a.dirs?.includes(p.dir)).flatMap((a) => a.windows || []); // every quota's row (Antigravity has one per family)
     return [from.same_as?.includes(p.dir) ? `Same login as ${from.name}` : w?.length && `${Math.round(Math.max(...w.map((x) => x.pct)))}% used`, p.provider !== from.provider && AGENT[p.provider][1]].filter(Boolean).join(" · ");
   };
 
