@@ -233,7 +233,30 @@ def test_storage_is_priced_only_where_the_price_is_known():
     assert llm._storage_price("gemini-3.1-flash-lite", None) == 1.0
     assert llm._storage_price("another-model", None) is None
     assert llm._storage_price("another-model", "4.5") == 4.5
-    assert llm._storage_price("gemini-3.1-flash-lite", "typo") is None
+    assert llm._storage_price("another-model", "0") == 0.0
+    for bad in ("typo", "NaN", "1e500", "-1"):
+        assert llm._storage_price("gemini-3.1-flash-lite", bad) is None
+
+
+def test_a_free_storage_price_still_caches(vertex, monkeypatch):
+    monkeypatch.setattr(llm, "_CACHE_PER_M_H", 0.0)
+    read()
+    settle()
+    assert vertex.calls == ["create"]
+
+
+def test_a_renewal_that_omits_the_size_is_charged_at_the_size_made(vertex, monkeypatch):
+    lines = []
+    monkeypatch.setattr(llm._metrics, "info", lambda m: lines.append(json.loads(m)))
+    read()
+    settle()
+    cache = vertex.cache
+    monkeypatch.setattr(vertex, "cache", lambda *a: SimpleNamespace(
+        **{**vars(cache(*a)), "usage_metadata": None}))
+    next(iter(llm._caches.values())).update(next=0.0, expires=time.time() + 1800)
+    read()
+    settle()
+    assert [d["cached"] for d in lines if d["kind"] == "prompt-cache"] == [1000, 1000]
 
 
 def test_a_cache_without_usage_details_is_still_used(vertex, monkeypatch):

@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import stat
 import threading
@@ -303,16 +304,19 @@ _CACHE_RETRY_S = 300  # between attempts while the cache can't be made or used
 def _storage_price(model: str, raw: str | None) -> float | None:
     """USD per 1M tokens per hour a cache of `model` is stored: `raw` (TMUXRC_CACHE_PER_M_H),
     else Flash-Lite's list price (Dec 2026) for Flash-Lite. None, and so no cache, for a model
-    with neither or a price that is not a number, rather than a guess the ledger would repeat."""
-    try:
-        return float(raw) if raw else (1.00 if model == "gemini-3.1-flash-lite" else None)
-    except ValueError:
-        logger.warning("TMUXRC_CACHE_PER_M_H=%r is not a number: prompt cache off", raw)
-        return None
+    with neither or a price that is not a sum of money, rather than a guess the ledger would
+    repeat (and a NaN /api/state could not serialize)."""
+    if not raw:
+        return 1.00 if model == "gemini-3.1-flash-lite" else None
+    with suppress(ValueError):
+        if math.isfinite(price := float(raw)) and price >= 0:
+            return price
+    logger.warning("TMUXRC_CACHE_PER_M_H=%r is not a price: prompt cache off", raw)
+    return None
 
 
 _CACHE_PER_M_H = _storage_price(_MODEL, os.environ.get("TMUXRC_CACHE_PER_M_H"))
-_caches: dict[str, dict] = {}  # hash of the prompt -> {name, until, next, expires, busy}
+_caches: dict[str, dict] = {}  # hash of the prompt -> {name, until, next, expires, tokens, busy}
 _caches_lock = threading.Lock()
 
 
@@ -320,7 +324,7 @@ def _cached_prompt(model: str, system: str | None) -> str | None:
     """The live cache holding `system`, or None to send it as is. Starts the work of
     making or renewing one in the background, one attempt at a time."""
     if (os.environ.get("TMUXRC_PROMPT_CACHE") == "0" or provider() != "vertex"
-            or model != _MODEL or not _CACHE_PER_M_H):
+            or model != _MODEL or _CACHE_PER_M_H is None):
         return None
     try:
         if not (system or "").startswith(classify.parser_prompt()):
@@ -365,7 +369,11 @@ def _refresh_cache(entry: dict, live: str | None, key: str, model: str, system: 
         # Counted from before the request, less a minute, so it is never used past its end.
         fresh = {"name": got.name, "until": min(expires, t0 + _CACHE_TTL_S) - 60,
                  "next": t0 + _CACHE_TTL_S / 2, "expires": expires}
-        if held := getattr(got.usage_metadata, "total_token_count", None):  # else unmetered
+        # A renewal that does not say the cache's size is the size it was made with.
+        held = getattr(got.usage_metadata, "total_token_count", None) or (
+            live and entry.get("tokens"))
+        fresh["tokens"] = held
+        if held:  # else Vertex never said, and it goes unmetered
             written = 0 if live else held
             hours = (expires - (entry["expires"] if live else t0)) / 3600
             cost = (held * hours * _CACHE_PER_M_H + written * _IN_PER_M) / 1e6
