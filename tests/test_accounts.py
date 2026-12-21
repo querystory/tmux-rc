@@ -1,6 +1,7 @@
 """Agent accounts: discovery and naming from non-secret files, the profile store, the
 add flow's dir and links, and launching a pane on an account. Every config dir here is a
-fictional one under tmp_path; no credentials file is ever written or read."""
+fictional one under tmp_path; the only logins are invented ones built here."""
+import base64
 import contextlib
 import json
 import os
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +21,7 @@ from fastapi.testclient import TestClient
 import openbus.server as S
 import openbus.tmux as T
 from openbus import accounts, antigravity, expunge, google_quota, plan_usage
+from openbus.watcher import Watcher
 
 STARTED = S._started  # before the moving fixture stubs it
 CODEX_STATUS = accounts._codex_status  # before the home fixture stubs it
@@ -48,7 +51,7 @@ def home(tmp_path, monkeypatch):
     (home / ".codex2").mkdir()
     (home / ".codex2" / "auth.json").touch()
     (home / ".codex" / "sessions").mkdir(parents=True)
-    (home / ".codex" / "auth.json").touch()  # present, never read
+    (home / ".codex" / "auth.json").touch()  # present, but names no login
     return home
 
 
@@ -150,6 +153,43 @@ def test_a_codex_login_in_the_keyring_is_signed_in(home, monkeypatch):
     assert _by_dir(home)["~/.codex-kr"]["signed_in"]
 
 
+def _codex_login(path, user="user-ex1", account="acct-ex1", *, in_tokens=True):
+    """A Codex dir signed in as an invented ChatGPT login: an unsigned id_token whose
+    claims name the user and workspace, and the workspace again beside it, as Codex does."""
+    claims = {"sub": "auth0|ex1", "email": "codex-user@example.org",
+              "https://api.openai.com/auth": {"chatgpt_user_id": user,
+                                              "chatgpt_account_id": account}}
+    part = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()  # noqa: E731
+    tokens = {"id_token": f"{part({'alg': 'none'})}.{part(claims)}.sig",
+              "access_token": "example-access", "refresh_token": "example-refresh"}
+    if in_tokens:
+        tokens["account_id"] = account
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "auth.json").write_text(json.dumps({"OPENAI_API_KEY": None, "tokens": tokens}))
+
+
+def test_a_codex_login_is_named_by_a_digest_of_its_user_and_workspace(home):
+    _codex_login(home / ".codex")
+    _codex_login(home / ".codex-b", in_tokens=False)  # the workspace from the id_token alone
+    _codex_login(home / ".codex-team", user="user-ex2")  # a teammate in that workspace
+    _codex_login(home / ".codex-other", account="acct-ex2")  # the same person elsewhere
+    (home / ".codex2" / "auth.json").write_text('{"OPENAI_API_KEY": "sk-example"}')  # a key
+    found = _by_dir(home)
+    one = found["~/.codex"]["identity"]
+    assert one and len(one) == 16 and found["~/.codex-b"]["identity"] == one
+    assert found["~/.codex"]["same_as"] == [str(home / ".codex-b")]
+    assert len({one, found["~/.codex-team"]["identity"], found["~/.codex-other"]["identity"]}) == 3
+    assert found["~/.codex2"]["identity"] is None and found["~/.codex2"]["signed_in"]
+    # Nothing from the file leaves but the digest: no token, no id, no email.
+    shown = json.dumps(list(found.values()))
+    for secret in ("example-access", "example-refresh", "acct-ex1", "user-ex1",
+                   "codex-user@example.org"):
+        assert secret not in shown
+    # Read again only when the file changes: a new login is a new identity.
+    _codex_login(home / ".codex", account="acct-ex3-longer")
+    assert _by_dir(home)["~/.codex"]["identity"] not in (one, None)
+
+
 def test_codex_is_asked_about_that_dir_alone(tmp_path, monkeypatch):
     # A stand-in codex, found on the tmux server's PATH: signed in only for `login status`
     # run on the dir it was asked about, whatever CODEX_HOME the daemon itself has, and
@@ -230,6 +270,10 @@ def test_two_dirs_on_one_login_flag_each_other(home):
     assert found["~/.claude-demo"]["same_as"] == [str(home / ".claude")]
     assert found["~/.claude"]["login"] == "dev@example.com"
     assert [p for p, f in found.items() if f["same_as"]] == ["~/.claude", "~/.claude-demo"]
+    # The identity another machine's daemon reports for the same login (peers.merge_accounts).
+    assert found["~/.claude"]["identity"] == found["~/.claude-demo"]["identity"]
+    assert len({found[f"~/.claude-{d}"]["identity"] for d in "ab"}) == 2
+    assert found["~/.claude-side"]["identity"] is None
 
 
 def test_a_forgotten_dir_comes_back_when_added_again(home):
@@ -823,13 +867,33 @@ def test_a_session_moves_to_the_other_agent_in_a_new_window(client, home, moving
     assert [(a[1], a[2], a[3]) for a in carried] == [("codex", home / ".codex2", os.getcwd())]
     argv = next(a for a in client.calls if a[0] == "new-window")
     assert argv[argv.index("--") + 1:] == [
-        "env", f"CODEX_HOME={home}/.codex2", "codex", "resume", "thread-1"]
+        "env", f"CODEX_HOME={home}/.codex2", "codex", "resume", "thread-1",
+        S.agent_move.note(carried[0][0], os.getcwd(), T.server_path())]
     assert "kill" not in str(client.calls)  # the source pane is never touched
     assert moving(".claude-personal", agent="codex").status_code == 404  # not a Codex account
     monkeypatch.setattr(S.agent_move, "move", lambda *_: (_ for _ in ()).throw(
         LookupError("this session has no transcript to move yet")))
     r = moving(".codex2", agent="codex")
     assert r.status_code == 409 and "no transcript" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(("source", "account", "agent", "moved"), [
+    ("claude", ".claude-personal", None, SID), ("claude", ".codex2", "codex", "thread-1"),
+    ("codex", ".claude-personal", "claude", "thread-1")])
+def test_a_move_brings_the_sessions_prs_under_its_new_id(
+        home, moving, monkeypatch, source, account, agent, moved):
+    pane, session, files = S._pane_session("%9", "1", SID)
+    monkeypatch.setattr(S, "_pane_session", lambda *_: (
+        pane, replace(session, harness=source, root=home / f".{source}"), files))
+    monkeypatch.setattr(S.agent_move, "move", lambda *_: "thread-1")
+    w = Watcher(None, use_llm=False)
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+    monkeypatch.setitem(S.app.state._state, "watcher", w)
+    w._prs["%9"] = [{"repo": "example-org/garden", "number": 4, "session": SID}]
+    assert moving(account, **({"agent": agent} if agent else {})).status_code == 200
+    card = w._finish({"pane_id": "%42"}, T.Pane("work", "2", "w", "0", "%42", source, "t"))
+    assert [p["number"] for p in card["prs"]] == [4]
+    assert w.session_prs("%42", moved)[0]["session"] == moved
 
 
 def _agy(home, name, email):

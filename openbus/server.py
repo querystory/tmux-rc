@@ -117,7 +117,7 @@ from .classify import picker_digest, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
-from .peers import Fleet, PeerProxy  # noqa: E402
+from .peers import Fleet, PeerProxy, merge_accounts, merge_usage  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .pr_lines import PrLines  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
@@ -948,16 +948,28 @@ def put_goal(body: GoalBody, request: Request):
 
 
 @app.get("/api/usage")
-def get_usage(past: float = 0):
+async def get_usage(past: float = 0):
     """Each Claude, Codex, Antigravity and Gemini CLI account's plan windows, trend and
     projection; with ?past=<days>, the windows that ended in those days too (the usage
-    view's sawtooth)."""
+    view's sawtooth). With peers, theirs too: one meter per login, however many machines it
+    runs on (peers.merge_usage)."""
     usage = getattr(app.state, "usage", None)
+    local = await asyncio.to_thread(usage.report, past=past) if usage else []
     # A spent agy login's way on: the launcher that signs agy in by gcloud ADC, if one is set up.
     first = {e["label"]: e for e in reversed(_launchers())}  # new_window's lookup: first wins
     adc = next((label for label, e in first.items() if _adc_launcher(e["command"])), None)
-    return {"accounts": [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
-                         for a in (usage.report(past=past) if usage else [])]}
+    local = [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
+             for a in local]
+    if not (fleet := getattr(app.state, "fleet", None)):
+        return {"accounts": local}
+    mine, theirs, used = await asyncio.gather(asyncio.to_thread(_local_accounts),
+                                              fleet.fetch("/api/accounts"),
+                                              fleet.fetch("/api/usage", past=past))
+    merged = merge_accounts(mine, theirs)
+    # A peer whose accounts didn't answer this time has no identity mapping: its meter on a
+    # login shared with the hub would come in as a second one, so it waits for the next poll.
+    return {"accounts": merge_usage(merged, local, {
+        name: doc.get("accounts", []) for name, doc in used.items() if name in theirs})}
 
 
 def _adc_launcher(command: str) -> bool:
@@ -1051,6 +1063,8 @@ async def get_state(v: int | None = None, bg: int | None = None):
             s["question"] = {**s["question"], "fp": _answer_token(s)}
     # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.
     host = os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0]
+    while fleet and host in fleet.peers:  # a peer named as this host: the hub's panes stay apart
+        host += "-hub"
     if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all
         panes = [{**s, "machine": host} for s in panes] + fleet.panes()
     return {
@@ -2023,11 +2037,21 @@ def _single_pane(refuse, what: str):
         refuse(409, f"single-pane mode (TMUXRC_TARGET) cannot show {what}")
 
 
-@app.get("/api/accounts")
-def get_accounts():
-    """The agent accounts (accounts.py), the panes on each, and sessions' defaults."""
+def _local_accounts() -> dict:
     watcher = app.state.watcher
     return accounts.report(list(watcher.states), watcher.pane_birth)
+
+
+@app.get("/api/accounts")
+async def get_accounts():
+    """The agent accounts (accounts.py), the panes on each, and sessions' defaults. With
+    peers, theirs merged in: one login on two machines is one account (peers.merge_accounts)."""
+    fleet = getattr(app.state, "fleet", None)
+    if not fleet:
+        return await asyncio.to_thread(_local_accounts)
+    mine, theirs = await asyncio.gather(asyncio.to_thread(_local_accounts),
+                                        fleet.fetch("/api/accounts"))
+    return merge_accounts(mine, theirs)
 
 
 @app.post("/api/accounts")
