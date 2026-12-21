@@ -3,8 +3,10 @@
 // window (renderStrip); the dashboard's card draws a meter per window, each wide one swapping
 // its bar for the window's trend, dashed on to the reset at the fitted pace (renderUsage).
 // See docs/design/plan-usage.md.
-export const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', gemini: 'Gemini CLI' };
+import { AGENTS } from './agents.js';
 import { esc, LOGOS } from './pane-model.js';
+// Each provider's name: its agent's label, but a Gemini meter is the Gemini CLI's own login.
+export const NAMES = { ...Object.fromEntries(Object.entries(AGENTS).map(([k, a]) => [k, a.label])), gemini: 'Gemini CLI' };
 
 export function countdown(ms) {
   const m = Math.max(0, Math.round(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24;

@@ -1580,16 +1580,15 @@ def launchers():
     # installer, which Try another agent offers when the programs it needs are found.
     # Single-pane mode installs nothing.
     out = []
-    path = tmux.server_path()  # once: the same answer for every entry
-    ipath = _install_path(path)
-    missing = [name for name in AGENTS if agents.install(name) and _missing(name, ipath)]
-    more = [] if os.environ.get("TMUXRC_TARGET") else _more_agents(missing, ipath)
-    stock = not os.environ.get("TMUXRC_LAUNCHERS")
-    # With no server, a window runs on the login PATH alone, as create_session checks.
-    booted = path is not None or ipath is None
+    server = tmux.server_path()  # once: the same answer for every entry
+    path = _install_path(server)
+    missing = [n for n, a in AGENTS.items()
+               if agents.install(n) and _absent(a["commands"], path) == a["commands"]]
+    more = [] if os.environ.get("TMUXRC_TARGET") else _more_agents(missing, path)
     for e in _launchers():
-        why = _unavailable(e["command"], path if booted else ipath, daemon_path=booted)
-        if why and e.get("auto") and (not stock or e["icon"] in missing):
+        # With no server, a window runs on the login PATH alone, as create_session checks.
+        why = _unavailable(e["command"], path, daemon_path=server is not None or path is None)
+        if why and e.get("auto") and (os.environ.get("TMUXRC_LAUNCHERS") or e["icon"] in missing):
             continue
         item = {"label": e["label"], "icon": e["icon"], "provider": e.get("provider", "")}
         if why:
@@ -1600,10 +1599,10 @@ def launchers():
     return {"launchers": out, "more": more}
 
 
-def _missing(name: str, path: str | None) -> bool:
-    """Whether none of the agent's commands is on `path`, the PATH its pane would get; not
-    when that can't be told."""
-    return all(_unavailable(c, path, daemon_path=False) for c in AGENTS[name]["commands"])
+def _absent(programs: list | tuple, path: str | None) -> list:
+    """Those of `programs` not on `path`, the PATH a pane of ours would get; none when that
+    can't be told."""
+    return [p for p in programs if _unavailable(p, path, daemon_path=False)]
 
 
 def _more_agents(names: list[str], path: str | None) -> list[dict]:
@@ -1615,7 +1614,7 @@ def _more_agents(names: list[str], path: str | None) -> list[dict]:
              "source": source, "command": line, "login": bool(a.get("login"))}
             for name in names
             for a, (source, tools, line) in [(AGENTS[name], agents.install(name))]
-            if not (_busy(name, panes) or _needs(tools, path))]
+            if not (_busy(name, panes) or _absent(tools, path))]
 
 
 def _panes() -> list:
@@ -1644,12 +1643,6 @@ def _install_path(path: str | None) -> str | None:
         return None
 
 
-def _needs(tools: tuple[str, ...], path: str | None) -> str | None:
-    """Why an install can't run: a program it needs is not where the pane will look."""
-    missing = [t for t in tools if _unavailable(t, path, daemon_path=False)]
-    return f"Needs {' and '.join(missing)}, which tmux can't find on its PATH." if missing else None
-
-
 @app.post("/api/agents/{name}/install")
 def install_agent(name: str, request: Request):
     """Install a known agent in a tmux session of its own, so the user watches it, sees any
@@ -1662,12 +1655,12 @@ def install_agent(name: str, request: Request):
     if not (how := agents.install(name)):
         refuse(404, "unknown agent")
     path, panes = _install_path(tmux.server_path()), _panes()
-    if path is not None and not _missing(name, path):
+    if path is not None and _absent(AGENTS[name]["commands"], path) != AGENTS[name]["commands"]:
         refuse(409, f"{AGENTS[name]['label']} is already installed.")
     if why := _busy(name, panes):
         refuse(409, why)
-    if why := _needs(how[1], path):
-        refuse(400, why)
+    if lack := _absent(how[1], path):
+        refuse(400, f"Needs {' and '.join(lack)}, which tmux can't find on its PATH.")
     taken = {p.session for p in panes}
     session = next(s for n in itertools.count(1)
                    if (s := f"install-{name}" + (f"-{n}" if n > 1 else "")) not in taken)
