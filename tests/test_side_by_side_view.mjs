@@ -156,8 +156,10 @@ test("a run named by its long prompt keeps its title to two lines", { skip }, as
     for (const [name, prompt, clamped] of [[long, long, true], [long, `${long} Then sum each column.`, false]]) {
       const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, (page) => page.route("**/api/side-by-side", async (r) => {
         const d = await (await r.fetch()).json(); Object.assign(d.runs.find((x) => x.pick == null), { name, prompt }); await r.fulfill({ json: d }); }));
-      const h2 = await page.waitForSelector(".sbs-card .landing-head h2:has-text('Sort the rows') >> visible=true");
-      const [height, line] = await h2.evaluate((h) => [h.clientHeight, parseFloat(getComputedStyle(h).lineHeight)]);
+      // measured in one go on the heading shown, as a repaint can replace it meanwhile
+      const [height, line] = await (await page.waitForFunction(() => { const h = [...document.querySelectorAll(".sbs-card .landing-head h2")].find((x) => x.textContent.startsWith("Sort the rows") && x.clientHeight > 0);
+        return h && [h.clientHeight, parseFloat(getComputedStyle(h).lineHeight)]; })).jsonValue();
+      assert.ok(height > 0 && line > 0);
       assert.equal(height <= 2.1 * line, clamped, `${height}px for ${line}px lines`);
     }
   } finally { await api.close(); }
@@ -747,7 +749,8 @@ test("Compare these: a quick read, its failure, and an agent sent to review", { 
     await page.click('#launch-choices button:has-text("Claude")');
     assert.equal(await page.locator(".sbs-pick").count(), 1);
     await page.selectOption('[data-model="0"]', "example/large-2");
-    await page.selectOption('[data-account="0"]', { label: "Personal" });
+    await page.focus('[data-account="0"]'); await page.selectOption('[data-account="0"]', { label: "Personal" });
+    await page.waitForFunction(() => document.activeElement.id === "compare-go"); // its row drawn anew: Send, as it has no Remove
     await page.click("#compare-go");
     await page.waitForFunction(() => document.getElementById("compare-why").textContent === "disk full");
     await page.waitForSelector('#compare-go[aria-disabled="false"]');
