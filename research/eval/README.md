@@ -87,6 +87,7 @@ strictness is correct:
   says what the question decides. Scored by presence.
 - `question.context` — opt-in exact string: the widget rows classify() reads around a
   menu's prompt (deterministic, so pinned exactly).
+- `copyable_labels` — opt-in exact list of the copy buttons' labels.
 - `question.rows_hold` — opt-in string: the rows a tap is held to (classify.question_rows,
   from the dialog's edge above the prompt the model quotes down to its last option) must
   hold it: the command an approval asks about.

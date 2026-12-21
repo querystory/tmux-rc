@@ -62,6 +62,7 @@ def test_claude_reply_from_the_session_running_under_the_pane(homes):
         _say("user", "malformed", origin="human"),
     ])
     assert transcript.last_reply(_pane(str(os.getppid())), "") == "Done."
+    assert transcript.earlier_replies(_pane(str(os.getppid())), "") == ("Run this:",)
     # The turn stands still with the conversation, and moves on with it.
     pane, path = _pane(str(os.getppid())), homes / f"claude/projects/-x/{SID}.jsonl"
     turn = transcript.turn(pane, "")

@@ -357,6 +357,10 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         texts = [c.get("text") for c in candidate.get("copyables") or [] if isinstance(c, dict)]
         if texts != expected["copyable_texts"]:
             diffs.append(f"copyable_texts: got {texts!r}")
+    if "copyable_labels" in expected:
+        labels = [c.get("label") for c in candidate.get("copyables") or [] if isinstance(c, dict)]
+        if labels != expected["copyable_labels"]:
+            diffs.append(f"copyable_labels: got {labels!r}")
     # Opt-in: copyables that must be offered, compared with whitespace collapsed (the
     # model's line breaks vary), none of them carrying a quote or frame bar.
     cps = candidate.get("copyables")
