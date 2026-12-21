@@ -76,6 +76,12 @@ border lines) holds text the user has typed but NOT SENT — treat it like mid-t
 above, even where the draft itself isn't dim. Never mention the markers themselves in
 any output field.
 
+HIGHLIGHT TEXT — spans wrapped in ⟪hl⟫…⟪/hl⟫ were drawn with a background color or inverse
+video. In a cursor picker, the one option row (or cell) drawn highlighted is the selected
+row: report its index in "selected". Box fills and chrome may also carry a background, so
+only a highlighted option row counts, and a ❯/› pointer row still wins where both appear.
+Never mention the markers themselves in any output field.
+
 TOOL — identify WHICH agent (or plain shell) by the WHOLE picture, not just the last
 lines. The choices are "claude", "codex", "gemini", "opencode", "omp", "shell", "unknown" — do NOT default
 to "claude"; different coding agents look similar (box-drawn input, permission prompts)

@@ -1,0 +1,22 @@
+{
+  "description": "Invented picker in a shell with no glyph, radio dot or arrow marking the row: only a highlighted background/inverse video, encoded by the capture layer as \u27eahl\u27eb\u2026\u27ea/hl\u27eb. It is a cursor question selected on the highlighted Amber row (index 1), and classify.highlighted_style_row grounds it from the style alone (picker scored by presence).",
+  "current_command": "bash",
+  "capture": "\u001e[visible screen]\u001f\n$ lantern-helper\n\u25c6  Which lantern should guide the boat?\n\u2502  Copper\n\u2502  \u27eahl\u27ebAmber\u27ea/hl\u27eb\n\u2502  Silver\n\u2514\n",
+  "expected": {
+    "tool": "shell",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "present": true,
+      "answer_style": "cursor",
+      "selected": 1,
+      "keymap": {
+        "next": "Down",
+        "prev": "Up",
+        "select": "Enter",
+        "search": false
+      },
+      "picker": true
+    }
+  }
+}
