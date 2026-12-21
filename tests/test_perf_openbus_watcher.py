@@ -731,27 +731,47 @@ def test_live_round_never_waits_on_tmux_and_keeps_unknown_tool(monkeypatch):
     assert emitted[0]["tool"] is None
 
 
-def test_tick_cache_reaches_only_the_ticks_workers(monkeypatch):
-    """A watcher tick's pane reads share its discovery cache; an independent reparse
-    running meanwhile (a worker started outside the tick) reads fresh."""
-    seen: list = []
+def test_tick_cache_reaches_only_the_ticks_workers(monkeypatch, tmp_path):
+    """Two panes read concurrently in one watcher tick share one Claude registry scan; an
+    independent reparse running meanwhile (a worker started outside the tick) reads
+    fresh. tmux is stubbed throughout: the tick never reaches a real server."""
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    (sessions / "1.json").write_text("{}")
+    scans: list = []
+    fresh: list = []
+    real_scandir = os.scandir
+
+    def counted_scandir(p):
+        if str(p) == str(sessions):
+            scans.append(p)
+            time.sleep(0.02)  # both workers arrive while the first scan runs
+        return real_scandir(p)
+
+    both = threading.Barrier(2)
+    panes = [tmux.Pane("s", "0", "w", str(i), f"%{i}", "sh", "t", "/tmp", pid=str(i + 1))
+             for i in range(2)]
     with ThreadPoolExecutor(max_workers=1) as other:
         other.submit(lambda: None).result()  # started before the tick: inherits nothing
 
         def tick_pane(_self, _p):
-            seen.append(transcript._tick_state.get())
-            seen.append(other.submit(transcript._tick_state.get).result())
+            both.wait(timeout=5)
+            transcript._claude_registry(tmp_path)
+            fresh.append(other.submit(transcript._tick_state.get).result())
 
-        w = W.Watcher(target="%1", use_llm=False)
+        w = W.Watcher(target=None, use_llm=False)
         w.history = None
-        monkeypatch.setattr(W, "live_configured", lambda: False)
+        monkeypatch.setattr(os, "scandir", counted_scandir)
+        monkeypatch.setattr(tmux, "_run", lambda *_a, **_kw: "")  # no real tmux, ever
+        monkeypatch.setattr(tmux, "can_batch_tick", lambda: False)
         monkeypatch.setattr(tmux, "server_running", lambda: True)
-        monkeypatch.setattr(tmux, "find_pane", lambda _t: tmux.Pane(
-            "s", "0", "w", "0", "%1", "sh", "t", "/tmp", pid="1"))
+        monkeypatch.setattr(tmux, "list_panes", lambda: panes)
+        monkeypatch.setattr(W.fit, "release_attached", lambda _rows: None)
+        monkeypatch.setattr(W, "live_configured", lambda: False)
         monkeypatch.setattr(W.Watcher, "_tick_pane", tick_pane)
         w._tick()
-    assert seen[0] is not None
-    assert seen[1] is None
+    assert len(scans) == 1
+    assert fresh == [None, None]
 
 
 def test_live_hold_excludes_the_auto_fit_query(monkeypatch):
