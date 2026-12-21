@@ -3014,6 +3014,7 @@ async function withAccount(provider, start, must) {
     if (!fresh && must) return launchSay("The accounts could not be loaded. Try again.", true);
     launchSay(...listSaid);
   }
+  holdHeight(); // the account step is shorter than the list: the sheet keeps its size
   launchPick?.remove(); launchPick = accounts.picker($("launch-choices"), $("launch-session")); // drawn from the accounts as they are now
   launchPick.pick(provider, start);
 }
@@ -3115,6 +3116,7 @@ async function launchWindow(launcher, button) {
     const data = await (session ? post("/api/windows", { session, launcher, account })
       : post(onMachine("/api/sessions", $("launch-machine").value), { name, cwd: $("launch-dir").value.trim() || "~", launcher, account }));
     if (!session) try { localStorage.setItem(LAST_DIR, $("launch-dir").value.trim()); } catch {}
+    keepSession(session || name); // now, not once its pane shows: a step back before then keeps it too
     $("launch-dialog").close(); openLaunched(data.pane_id);
   } catch (error) {
     launchSay(error.detail || "Creation could not be confirmed. Check sessions before retrying.", true);
@@ -3139,7 +3141,9 @@ async function teleport() {
   try {
     // No timeout: the daemon asks claude.ai first, and a request given up on here could
     // still open its window, which a retry would then open twice.
-    const data = await post("/api/teleport", { cloud, session: $("launch-session").value, account: launchPick?.account("claude") }, NO_TIMEOUT);
+    const session = $("launch-session").value;
+    const data = await post("/api/teleport", { cloud, session, account: launchPick?.account("claude") }, NO_TIMEOUT);
+    if (session) keepSession(session);
     $("teleport-id").value = ""; syncTeleportButton();
     $("launch-dialog").close(); openLaunched(data.pane_id);
     if (data.also?.length) notice(`Only ${data.repo} is checked out for this session. It also worked in ${data.also.join(", ")}.`, 10000);
