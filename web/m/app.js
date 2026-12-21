@@ -1723,7 +1723,7 @@ function following(top = $("terminal-scroll").scrollTop) {
 }
 function toTail(at = "input") {
   const s = $("terminal-scroll");
-  if (at !== "end") tailRows = paintedRows;
+  tailRows = paintedRows;
   s.scrollTop = at === "end" ? s.scrollHeight : tailTop(tailRows, s.clientHeight) + (at === "rows" ? rowsPast : 0);
   termHeight = s.clientHeight;
 }

@@ -1230,6 +1230,8 @@ async def live_frame(
     deadline = started + LIVE_HOLD_SECONDS
     stamped = False
     while True:
+        if request is not None and await request.is_disconnected():
+            return {}  # they left during the pause: nothing to capture for them
         try:
             text, top, screen = await asyncio.to_thread(tmux.capture_live, pane_id)
         except subprocess.CalledProcessError as e:
