@@ -12,7 +12,7 @@ const source = readFileSync(new URL("../web/m/stale.js", import.meta.url), "utf8
 const focused = [];
 const node = () => ({ dataset: {}, listeners: {}, kids: [], html: "", addEventListener(t, fn) { this.listeners[t] = fn; }, append(...k) { this.kids = k; },
   contains: (el) => !!el && el === document.activeElement, set innerHTML(html) { this.html = html; },
-  querySelector: (sel) => ({ focus: () => focused.push(sel) }),
+  querySelector: (sel) => ({ focus: () => focused.push(sel), scrollIntoView() {} }),
   querySelectorAll() { return [...this.html.matchAll(/data-go="([^"]*)"/g)].map(([, go]) => ({ dataset: { go } })); } });
 globalThis.document = { createElement: node, activeElement: null };
 globalThis.CSS = { escape: (s) => s };

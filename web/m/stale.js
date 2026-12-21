@@ -105,7 +105,9 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     // Into the reader, focus is on its way back; out of it, on the row it was opened from.
     const to = aim || (at && `[data-${at}="${CSS.escape(was[at])}"]`);
     aim = null;
-    if (to) card.querySelector(to)?.focus({ preventScroll: true });
+    const el = to && card.querySelector(to);
+    // Kept in view, as little as it takes: a redraw resets the bar's sideways scroll, and a wider bar can cover the row.
+    if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: "nearest", inline: "nearest" }); }
   }
 
   async function act(url, body, done) {
