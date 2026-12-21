@@ -38,8 +38,9 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
     await page.selectOption('[data-model="0"]', "example/large-2");
     assert.ok(await picker.evaluate(kept), "a choice keeps its picker and its focus: drawn anew and focused, iOS opens it again");
     assert.equal(await page.$(".sbs-pick .sbs-full:not([hidden])"), null);
-    release(); await page.waitForSelector('[data-model="1"]');
-    assert.ok(await picker.evaluate(kept), "another agent's models leave this picker alone");
+    await page.focus('[data-drop="1"]'); release(); await page.waitForSelector('[data-model="1"]');
+    assert.ok(await picker.evaluate((s) => s.isConnected && s.value === "example/large-2"), "another agent's models leave this picker alone");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.drop), "1", "its own row, drawn anew, hands focus to its new Remove");
     await page.selectOption('[data-model="1"]', "example/small-2");
     await page.dispatchEvent("#compare-go", "click");
     assert.equal(await why(), "Write the prompt to send.");
@@ -150,11 +151,15 @@ test("a card names the account chosen for it, and only then", { skip }, async ()
 test("a run named by its long prompt keeps its title to two lines", { skip }, async () => {
   const api = await demo.startDemo();
   try {
-    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, (page) => page.route("**/api/side-by-side", async (r) => {
-      const d = await (await r.fetch()).json(); const run = d.runs.find((x) => x.pick == null); run.prompt = run.name = "Sort the rows of the table by date, newest first, and keep ties in their order. ".repeat(8); await r.fulfill({ json: d }); }));
-    const h2 = await page.waitForSelector(".sbs-card .landing-head h2:has-text('Sort the rows') >> visible=true");
-    const [height, line] = await h2.evaluate((h) => [h.clientHeight, parseFloat(getComputedStyle(h).lineHeight)]);
-    assert.ok(height <= 2.1 * line, `${height}px for ${line}px lines`);
+    const long = "Sort the rows of the table by date, newest first, and keep ties in their order. ".repeat(8);
+    // a session's own title shows whole, even one the prompt starts with
+    for (const [name, prompt, clamped] of [[long, long, true], [long, `${long} Then sum each column.`, false]]) {
+      const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, (page) => page.route("**/api/side-by-side", async (r) => {
+        const d = await (await r.fetch()).json(); Object.assign(d.runs.find((x) => x.pick == null), { name, prompt }); await r.fulfill({ json: d }); }));
+      const h2 = await page.waitForSelector(".sbs-card .landing-head h2:has-text('Sort the rows') >> visible=true");
+      const [height, line] = await h2.evaluate((h) => [h.clientHeight, parseFloat(getComputedStyle(h).lineHeight)]);
+      assert.equal(height <= 2.1 * line, clamped, `${height}px for ${line}px lines`);
+    }
   } finally { await api.close(); }
 });
 
