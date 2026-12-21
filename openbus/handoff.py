@@ -356,6 +356,8 @@ def build_preview(source: Source) -> dict:
                       timeout=COMPACT_TIMEOUT_S)
     except ValueError as e:
         raise RuntimeError(f"the model failed: {e}") from e
+    # A lone surrogate the JSON allowed can't be encoded: it becomes "?".
+    out = json.loads(json.dumps(out, ensure_ascii=False).encode("utf-8", "replace"))
     if not any(out.get(k) for k in ("goal", "state", "next_step")):
         raise RuntimeError("the model did not return a handoff brief")
     return {"brief": render_brief(source, git_context(source.cwd), out),

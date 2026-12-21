@@ -224,15 +224,23 @@ def test_launch_argv_takes_the_brief_as_given_or_refuses_it():
             handoff.launch_argv("codex", brief)
 
 
-def test_a_brief_runs_while_every_pane_slot_is_taken(monkeypatch):
+@pytest.mark.parametrize("endpoint", [None, SimpleNamespace(api="openai", model="m-1")])
+def test_a_brief_runs_while_every_pane_slot_is_taken(monkeypatch, endpoint):
     monkeypatch.setattr(llm, "_slots", threading.BoundedSemaphore(1))
     llm._slots.acquire()
-    monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: None)
+    monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: endpoint)
     for name in ("_emit", "_record"):
         monkeypatch.setattr(llm, name, lambda *_a, **_kw: None)
     monkeypatch.setattr(llm, "_client", lambda: SimpleNamespace(models=SimpleNamespace(
         generate_content=lambda **_kw: SimpleNamespace(text='{"goal": "x"}'))))
+    monkeypatch.setattr(llm.llm_compatible, "complete", lambda *_a, **_kw: (
+        '{"goal": "x"}', (1, 0, 1)))
     assert llm.ask("sys", "text", kind="handoff", timeout=90) == {"goal": "x"}
+
+
+def test_a_reply_that_cannot_be_encoded_still_makes_a_brief(monkeypatch):
+    monkeypatch.setattr(llm, "ask", lambda *_a, **_kw: {"goal": "Fix \ud800 it"})
+    assert "Fix ? it" in handoff.build_preview(_source())["brief"]
 
 
 def test_a_brief_is_a_call_of_its_own_never_the_panes(monkeypatch, caplog):
