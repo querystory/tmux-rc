@@ -42,6 +42,7 @@ def _vertex_project(monkeypatch):
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")  # nor recordings in the dev's state dir
     monkeypatch.delenv("TMUXRC_LLM_CAPTURE", raising=False)  # nor the dev's replay capture
     monkeypatch.setattr(llm, "_CAPTURE", "")
+    monkeypatch.setenv("TMUXRC_PROMPT_CACHE", "0")  # nor a prompt cache made on a test's fake
 
 
 @pytest.fixture(autouse=True)
