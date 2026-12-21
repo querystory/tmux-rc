@@ -457,6 +457,27 @@ class PlanUsage:
         if rows and self.history:
             self.history.record_usage(rows)
 
+    def lifted(self, pane_id: str, since: float, now: float) -> float | None:
+        """When the limit a pane has read as quota-blocked since `since` reset, or None
+        while its account's meter cannot show that. A pane's screen keeps its limit notice
+        until the agent next works, so the model reads it blocked long after the reset.
+        Lifted takes both: a window of the pane's account read at 100% from just before the
+        notice, its reset now past, and every window under its limit now (reset since, or
+        read under 100% within STALE_OK). A limit the meter has no window for never reads
+        100%, so it keeps the pane blocked, as does a meter that has not caught up."""
+        for (tool, key), account in self.accounts.items():  # one snapshot, as report's
+            if pane_id not in account["panes"] or not self.history:
+                continue
+            rows = self.history.latest_usage(tool, key)
+            under = [(resets and resets <= now) or (pct < 100 and now - t <= STALE_OK)
+                     for _, _, t, pct, resets in rows]
+            if not rows or not all(under):
+                return None
+            return max((resets for name, *_ in rows for _, pct, resets in self.history
+                        .usage_between(tool, key, name, since - STALE_OK, now)
+                        if pct >= 100 and resets and resets <= now), default=None)
+        return None
+
     def _used(self, tool: str, key: str, now: float, name: str) -> bool:
         """Whether this window's family read above 0% lately, under any window length: a
         pool read as 7d that refills is read as 5h next (google_quota.span)."""

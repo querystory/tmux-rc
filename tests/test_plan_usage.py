@@ -452,3 +452,38 @@ def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
     for kids, personal in ((["2"], True), (["3"], False), ([], False), (["4"], False)):
         monkeypatch.setattr(plan_usage.tmux, "processes", lambda pid, k=kids: [pid, *k])
         assert plan_usage.personal_agy("1") is personal
+
+
+def _blocked(tmp_path, readings):
+    """A Claude account with pane %1 on it, metered by these (t, pct, resets_at) readings
+    of its 5h window."""
+    history = History(tmp_path / "h.sqlite3")
+    history.record_usage([("claude", "acct", "5h", 18000, t, pct, r) for t, pct, r in readings])
+    usage = PlanUsage(history, fetch=None)
+    usage.accounts = {("claude", "acct"): {"key": "acct", "homes": [], "panes": ["%1"]}}
+    return usage
+
+
+@pytest.mark.parametrize(("readings", "lifted"), [
+    ([(900, 100, 2000), (2900, 100, 20000)], None),  # still at its limit: blocked
+    ([(900, 100, 2000), (2900, 4, 20000)], 2000),  # hit, reset, now under: idle since then
+    ([(900, 100, 2000), (1500, 4, 20000)], None),  # under, but too old to vouch for now
+    ([(900, 100, 2000)], 2000),  # the only reading is at the limit, but its reset is past
+    ([(900, 60, 2000), (2900, 4, 20000)], None),  # a limit the meter never saw reach 100%
+])
+def test_a_quota_blocked_pane_lifts_only_once_its_meter_saw_the_reset(tmp_path, readings, lifted):
+    usage = _blocked(tmp_path, readings)
+    assert usage.lifted("%1", since=1000, now=3000) == lifted
+    assert usage.lifted("%2", since=1000, now=3000) is None  # on no metered account
+
+
+def test_a_lifted_pane_publishes_idle_since_its_reset(tmp_path):
+    from openbus.watcher import Watcher
+    w = Watcher(target=None)
+    w.quota_lifted = _blocked(tmp_path, [(900, 100, 2000), (2900, 4, 20000)]).lifted
+    # Restarted since: the screen last moved at the notice, before state_since.
+    pane = {"pane_id": "%1", "activity": "quota_blocked", "resets": "2pm",
+            "state_since": 2500, "last_activity_at": 1000}
+    w._publish_states([pane, {**pane, "pane_id": "%2"}], record_history=False)
+    assert [(s["activity"], s["state_since"], "resets" in s) for s in w.states] == [
+        ("idle", 2000, False), ("quota_blocked", 2500, True)]

@@ -611,6 +611,7 @@ async def lifespan(app: FastAPI):
     app.state.push.start()
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota(hidden=accounts.hidden))
+    app.state.watcher.quota_lifted = app.state.usage.lifted
     app.state.worktrees = Worktrees()
     app.state.pr_lines = PrLines()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes

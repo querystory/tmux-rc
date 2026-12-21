@@ -344,6 +344,7 @@ class Watcher:
 
     def __init__(self, target: str | None, use_llm: bool = True, history=None):
         self.history = history
+        self.quota_lifted = None  # PlanUsage.lifted, once the daemon has one
         self.target = target
         # A one-pane watch list sees one pane, and must never replace a server's snapshot.
         self._recorder = Recorder(history) if history and not target else None
@@ -1199,6 +1200,14 @@ class Watcher:
             shown = {s.get("pane_id"): s for s in self.states}
             self.states = [dict(_latest(s, shown.get(s.get("pane_id")))) for s in states]
             for s in self.states:
+                # A limit notice outlives its reset on a screen that never changes again:
+                # the account's own meter says when it lifted (PlanUsage.lifted). From the
+                # screen's last change too: a restart restamps state_since, not that.
+                since = min(s.get("state_since") or now, s.get("last_activity_at") or now)
+                if s.get("activity") == "quota_blocked" and self.quota_lifted and (
+                        at := self.quota_lifted(s.get("pane_id"), since, now)):
+                    s.pop("resets", None)
+                    s.update(activity="idle", state_since=at)
                 self._apply_snooze_locked(s, now)
             self._booted = True
             self._bump_state_if_changed(self.states)
