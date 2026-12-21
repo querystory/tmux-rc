@@ -18,6 +18,29 @@ every Claude and Codex pane.
 A part with no evidence says "Can't tell" and why. A session with no pull request is the
 common case: its work may have been used or dropped, and nothing here knows.
 
+## A suggested title, set by the agent's own `/rename`
+
+A session keeps the name its first message gave it, and the work moves on. The report has just
+read what the session became, so the same model call also suggests a title, with no second call.
+The button types `/rename <title>` into the agent instead of naming the tmux pane, because the
+agent's name follows the session: it is there on resume and in the agent's own lists. A name
+set by hand in tmux-rc still wins in the header, so there the new title shows only once that
+name is cleared, and the card says so.
+
+Claude Code and Codex both take the command, idle or mid-turn, and apply it at once, so a working
+session can be renamed. What is unsafe is everything else that may hold the keyboard: after a
+draft the command would be sent as part of it, and in a menu its Enter would pick a row. So the
+button is greyed while the pane needs an answer. A text question is included, though its
+composer is free, since a command under it would read as your reply. The daemon then checks for
+itself as it types: the pane must still run the session the report read, in the foreground, its
+input box must be proven empty, and the command must be all the box holds when the Enter goes, since a
+working agent can open a menu in between. Where a check fails the page says so. A title another
+Codex session already has is refused too: a Codex pane without its session id on the status line
+is told apart by that name alone, and a shared one would cost it its report.
+
+The title is reduced to one printable line without `@` and `$`, which open Codex's file and
+skill lists: the Enter would pick from the list instead of sending.
+
 ## Why the ending and the outcome are kept apart
 
 A session often stops before its work lands: the review finishes later, another session merges
@@ -70,6 +93,15 @@ until what it read changes, so reopening a quiet session costs a GitHub read and
 An open card is read again when the session next goes quiet, never while it works. A second call
 runs only when a closed pull request has candidates. Merged is final and never asked about
 again, so a session with hundreds of pull requests is slow once.
+
+## GitHub never holds the report up
+
+`gh` can wait for minutes, on a locked keyring for one, and the relay in front of the daemon
+gives up on a page after one. So the model reads the session while GitHub is asked, and GitHub
+gets five seconds for the whole report. What it has not said by then reads "Can't tell" under
+its own heading, and the title and the rest stand. Where the daemon has an export of GitHub, the
+states come from there and cost no API call; only what took over a closed pull request is asked
+of GitHub itself. Reports of different sessions do not wait for each other.
 
 The readings sit beside the stale verdicts, in a file only its owner can read, and Expunge
 removes a session's from it even when another step of it fails. The daemon's log of its model

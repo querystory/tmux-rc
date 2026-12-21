@@ -265,6 +265,9 @@ actually hit:
 | `330_codex_daemon_restart_picker_is_cursor` | synthetic: Codex's background-server restart dialog, digits on its rows under a `›` highlight and no key-hint footer; a digit only moves Codex's highlight → a cursor question selected on row 1 with the arrow keymap |
 | `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
+| `360_codex_boxed_new_session_offers_resume` | synthetic: a just-launched Codex whose composer sits between two rules over a two-row footer → fresh, and its box proven empty (`resumable`), so Resume is offered |
+| `361_codex_compact_footer_new_session_offers_resume` | synthetic: the same launch unboxed, over a status line with no context readout → fresh and `resumable`: the line is the footer, not a draft |
+| `362_codex_draft_like_a_status_line_blocks_resume` | synthetic: the same launch with a blank-led draft whose row reads like a status line, over the real dim one → not `resumable` |
 | `372_codex_auto_review_row_is_running` | synthetic: Codex's "Reviewing approval request (…)" row over the command its own reviewer weighs, no menu → running, no question |
 | `341_freehand_setup_picker` | synthetic: Freehand's setup cursor picker under its welcome banner, with a heading row above a two-sentence wrapped intro paragraph → `question.prompt` quotes the heading row so `question.picker` is grounded |
 | `348_freehand_wrapped_url_in_question` | synthetic: a narrow Freehand finished turn whose closing question has a PR URL hard-wrapped across Freehand's `│` border bar → `parse_ok: true`, text user-wait question preserved |
@@ -425,8 +428,8 @@ old code): when it misses, it asks which window was meant and sends nothing.
 ## Session report (`research/eval/report/`)
 
 `python -m research.eval.report` runs the session report's two prompts over the invented cases
-in `cases.json`, through the report's own code: how a session was left
-(`openbus/report_prompt.txt`), and which pull request took over a closed one's work
+in `cases.json`, through the report's own code: how a session was left and the title suggested
+for it (`openbus/report_prompt.txt`), and which pull request took over a closed one's work
 (`openbus/replaced_prompt.txt`). Add a case with any change to either prompt.
 
 ## Inline replies experiment (closing-question buttons: separate call vs the main parse)

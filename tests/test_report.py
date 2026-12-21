@@ -3,6 +3,8 @@ neither GitHub nor a model is reached."""
 
 import json
 import os
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +15,8 @@ from openbus.expunge import Session
 
 SID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 REPO = "example-org/garden"
-LEFT = {"asked": "Plan the beds.", "left": "The plan was in review.", "state": "loose"}
+LEFT = {"asked": "Plan the beds.", "left": "The plan was in review.", "state": "loose",
+        "title": "Garden bed plan"}
 
 
 def entry(root, name, messages=(), **meta):
@@ -43,7 +46,7 @@ def world(tmp_path, monkeypatch):
                         read=[], session=Session("claude", SID, tmp_path,
                                                 tmp_path / "ah/index/claude", 1, "1"))
 
-    def read_prs(refs, fields):
+    def read_prs(refs, fields, _until):
         w.read.append((list(refs), fields))
         return {r: w.github[r[1]] for r in refs if r[1] in w.github}
 
@@ -109,6 +112,20 @@ def test_a_failed_or_partial_answer_is_no_reading(world):
     assert [world.build()["left"] for _ in range(3)] == [None, None, LEFT]  # neither is kept
 
 
+@pytest.mark.parametrize(("said", "title"), [
+    (" Garden\nbed\tplan ", "Garden bed plan"), ("Beds\x1b[A\u202e\x7f", "Beds[A"),
+    ("Fix @types and $ HOME", "Fix types and HOME"),  # either opens a Codex completion
+    ("bed " * 40, ("bed " * 15).strip()), ("", None), ("\n", None), (None, None), (["x"], None)])
+def test_the_title_is_one_line_safe_to_type_and_never_costs_the_rest(world, said, title):
+    world.answers = [{**LEFT, "title": said}]
+    assert world.build()["left"] == {**LEFT, "title": title}
+
+
+def test_an_answer_without_a_title_keeps_the_rest(world):
+    world.answers = [{k: v for k, v in LEFT.items() if k != "title"}]
+    assert world.build()["left"] == {**LEFT, "title": None}
+
+
 def test_an_answer_wrapped_in_a_list_is_still_the_answer(world):
     world.answers = [[LEFT]]
     assert world.build()["left"] == LEFT
@@ -156,7 +173,7 @@ def test_a_closed_prs_replacement_is_held_to_the_text(world, comments, body, ans
     new = pr(8, "MERGED", body)
     world.github = {5: pr(5, "CLOSED", comments=comments, mentions=[new]), 8: new}
     world.answers = [{"replaced": [{"id": 1, **answer}, {"id": []}, "junk"]}]
-    [old] = report.became([(REPO, 5)], SID)
+    [old] = report.became([(REPO, 5)], SID)()
     assert old["state"] == "CLOSED" and old.get("by", {}).get("number") == number
 
 
@@ -165,7 +182,7 @@ def test_a_wrongly_shaped_answer_finds_no_replacement_each_time(world, rows):
     world.github = {5: pr(5, "CLOSED", comments=["Superseded by #8."]), 8: pr(8, "MERGED")}
     world.answers = [{"replaced": rows}]
     for _ in range(2):  # the second reads the kept answer
-        assert "by" not in report.became([(REPO, 5)], SID)[0]
+        assert "by" not in report.became([(REPO, 5)], SID)()[0]
 
 
 def test_another_repositorys_own_number_is_not_this_pr(world):
@@ -174,18 +191,18 @@ def test_another_repositorys_own_number_is_not_this_pr(world):
     world.github = {5: pr(5, "CLOSED", mentions=[tools])}
     world.answers = [{"replaced": [{"id": 1, "by": "example-org/tools#8",
                                     "quote": "Replaces #5."}]}]
-    assert "by" not in report.became([(REPO, 5)], SID)[0]
+    assert "by" not in report.became([(REPO, 5)], SID)()[0]
 
 
 def test_a_comment_that_only_links_the_new_pr_still_offers_it(world):
     world.github = {5: pr(5, "CLOSED", comments=[f"Superseded by {url(8)}"]), 8: pr(8, "MERGED")}
     world.answers = [{"replaced": [{"id": 1, "by": f"{REPO}#8", "quote": url(8)}]}]
-    assert report.became([(REPO, 5)], SID)[0]["by"]["number"] == 8
+    assert report.became([(REPO, 5)], SID)()[0]["by"]["number"] == 8
 
 
 def test_a_closed_pr_nothing_mentions_costs_no_model_call(world):
     world.github = {5: pr(5, "CLOSED", comments=["Not needed after all."])}
-    assert "by" not in report.became([(REPO, 5)], SID)[0] and not world.asked
+    assert "by" not in report.became([(REPO, 5)], SID)()[0] and not world.asked
 
 
 def test_codex_turns_are_read_as_claudes_are(tmp_path):
@@ -219,7 +236,7 @@ def test_an_expunged_session_leaves_no_reading_behind(world):
     new = pr(8, "MERGED")
     entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(5)])
     world.github = {5: pr(5, "CLOSED", comments=["Superseded by #8."]), 8: new}
-    world.answers = [{"replaced": []}, LEFT]
+    world.answers = [LEFT, {"replaced": []}]
     world.build()
     stale.remember("report:other", "k", {"asked": "kept"})
     kept = stale._path("verdicts.json")
@@ -244,6 +261,117 @@ def test_two_sessions_subagents_of_one_id_each_keep_their_own_prs(world):
     assert [p["number"] for p in world.build()["prs"]] == [1]
     other = agent_history.family("zz-other", world.root)
     assert [e.get("prs") for e in other] == [None, [url(2)]]
+
+
+@pytest.fixture
+def hung(world, tmp_path, monkeypatch):
+    """A gh that never answers, as behind a locked keyring, its helper holding its pipes too,
+    for a session with PR 5."""
+    fake = tmp_path / "bin/gh"
+    fake.parent.mkdir()
+    fake.write_text("#!/bin/sh\nsleep 30 &\nwait\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
+    monkeypatch.setattr(report, "read_prs", pr_titles.read_prs)
+    monkeypatch.setattr(report, "GITHUB", .5, raising=False)
+    entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(5)])
+    return world
+
+
+@pytest.mark.parametrize("state", [None, "CLOSED"])  # by the export, where there is one
+def test_a_gh_that_never_answers_costs_the_report_only_what_it_would_say(hung, monkeypatch, state):
+    export = SimpleNamespace(configured=lambda: bool(state), shared=lambda: SimpleNamespace(
+        title=lambda *_: {"title": "Bed 5", "state": state, "draft": False}))
+    monkeypatch.setattr(report, "pr_export", export, raising=False)
+    started = time.monotonic()
+    out = hung.build()
+    assert time.monotonic() - started < 3
+    assert out["left"]["title"] == "Garden bed plan"
+    assert [(p["number"], p["state"], p["title"]) for p in out["prs"]] == [
+        (5, state, state and "Bed 5")]
+
+
+@pytest.mark.usefixtures("hung")
+def test_a_gh_out_of_time_is_stopped_with_its_helpers():
+    started = time.monotonic()
+    assert pr_titles.run_gh(["api"], .2) is None
+    assert time.monotonic() - started < .9
+
+
+def test_with_githubs_export_its_states_cost_no_gh(world, monkeypatch):
+    rows = {1: {"title": "Bed 1", "state": "MERGED", "draft": False},
+            2: {"title": "Bed 2", "state": "OPEN", "draft": True},
+            3: {"title": None, "state": "MISSING"}, 4: None}  # 4 is newer than the export
+    monkeypatch.setattr(report, "pr_export", SimpleNamespace(
+        configured=lambda: True,
+        shared=lambda: SimpleNamespace(title=lambda _repo, n: rows[n])), raising=False)
+    entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(n) for n in rows])
+    assert [(p["number"], p["state"], p["draft"]) for p in world.build()["prs"]] == [
+        (2, "OPEN", True), (3, None, False), (4, None, False), (1, "MERGED", False)]
+    assert not world.read
+
+
+def test_the_model_reads_the_session_while_github_is_asked(world, monkeypatch):
+    asked, waited = threading.Event(), []
+    entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(5)])
+    monkeypatch.setattr(report, "read_prs", lambda *_: waited.append(asked.wait(3)) or {})
+    monkeypatch.setattr(report.llm, "classify_text", lambda *_, **__: asked.set() or LEFT)
+    assert world.build()["left"] == LEFT and waited == [True]
+
+
+def test_a_report_asks_the_model_one_thing_at_a_time(world, monkeypatch):
+    # Two at once could take the daemon's last slots, which holds up its pane reads.
+    entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(5)])
+    world.github = {5: pr(5, "CLOSED", comments=["Superseded by #8."]), 8: pr(8, "MERGED")}
+    busy, most = [], []
+
+    def model(system, *_, **__):
+        busy.append(1)
+        most.append(len(busy))
+        time.sleep(.1)
+        busy.pop()
+        return {"replaced": [{"id": 1, "by": f"{REPO}#8", "quote": "Superseded by #8"}]} \
+            if "replaced" in system else LEFT
+
+    monkeypatch.setattr(report.llm, "classify_text", model)
+    out = world.build()
+    assert most == [1, 1] and out["left"] == LEFT and out["prs"][0]["by"]["number"] == 8
+
+
+def test_a_late_report_comes_without_the_second_answer(world, monkeypatch):
+    entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(5)])
+    world.github = {5: pr(5, "CLOSED", comments=["Superseded by #8."]), 8: pr(8, "MERGED")}
+    world.answers = [LEFT, {"replaced": [{"id": 1, "by": f"{REPO}#8",
+                                          "quote": "Superseded by #8"}]}]
+    limit = report.LATE
+    monkeypatch.setattr(report, "LATE", 0)
+    out = world.build()
+    assert out["left"] == LEFT and len(world.asked) == 1
+    assert out["prs"][0]["state"] == "CLOSED" and "by" not in out["prs"][0]
+    monkeypatch.setattr(report, "LATE", limit)
+    assert world.build()["prs"][0]["by"]["number"] == 8
+    monkeypatch.setattr(report, "LATE", 0)
+    assert world.build()["prs"][0]["by"]["number"] == 8
+    assert len(world.asked) == 2  # kept, so it costs no call
+
+
+def test_a_slow_report_holds_up_no_other_sessions(world, monkeypatch):
+    slow, go = threading.Event(), threading.Event()
+    monkeypatch.setattr(report.llm, "classify_text",
+                        lambda *_, **__: slow.set() or (go.wait(5) and LEFT))
+    first = threading.Thread(target=world.build)
+    first.start()
+    assert slow.wait(3)
+    monkeypatch.setattr(report.llm, "classify_text", lambda *_, **__: LEFT)
+    other = Session("claude", "zz-other", world.session.root, world.session.index, 2, "1")
+    done = threading.Thread(target=report.build, args=(other, [world.path], []))
+    done.start()
+    done.join(2)
+    waited = done.is_alive()
+    go.set()
+    first.join()
+    done.join()
+    assert not waited
 
 
 def test_one_pr_spelled_two_ways_is_one(world):

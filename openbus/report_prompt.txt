@@ -19,6 +19,10 @@ Return JSON with exactly these keys:
   "loose": something concrete was still open: work still going, a review, approval or merge
   still to come, a step the agent said remains, or a question or offer the person never answered. "unclear": the turns do not
   show which.
+- "title": the session's name in the person's list of more than 150 sessions, which they scan on
+  a phone. Two to six words, at most 40 characters, naming the particular thing worked on and
+  what is being done to it, so this session stands out from its neighbours. When the session
+  moved on, name the work it became.
 
 The report speaks to the person: call them "you" and the agent "it".
 

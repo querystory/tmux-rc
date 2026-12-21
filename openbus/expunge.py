@@ -321,6 +321,12 @@ def alive(s: Session) -> bool:
     return st[19:20] == [s.start] and st[0] != "Z"
 
 
+def in_front(s: Session) -> bool:
+    """Whether the agent's process group has the terminal, so typed text reaches it."""
+    st = tmux.proc_stat(s.pid)
+    return bool(st) and st[2:3] == st[5:6]
+
+
 def wait_gone(s: Session, timeout: float = 5.0) -> bool:
     """Whether the agent exited within `timeout` of its window closing."""
     deadline = time.monotonic() + timeout

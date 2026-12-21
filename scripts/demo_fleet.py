@@ -763,7 +763,8 @@ REPORT = {
     "left": {"asked": "You asked it to find the end-to-end tests that fail at random, quarantine "
                       "them and fix the worst one.",
              "left": "Two tests were quarantined with an issue each. The fix for the coupon test "
-                     "was in review.", "state": "loose"},
+                     "was in review.", "state": "loose",
+             "title": "Flaky checkout test fix"},
     "prs": [{"repo": "example-org/shop-web", "number": 418, "state": "OPEN", "draft": True,
              "title": "Report the ten slowest end-to-end tests"},
             {"repo": "example-org/shop-web", "number": 405, "state": "CLOSED", "draft": False,
@@ -777,7 +778,7 @@ NO_PR_REPORT = {
     "left": {"asked": "You asked it to measure the new tokenizer against the old one on long "
                       "inputs.",
              "left": "The benchmark finished: the new one is 1.8 times faster. Nothing was "
-                     "waiting.", "state": "done"}}
+                     "waiting.", "state": "done", "title": "tokenizer bench"}}
 MEMORY = {"swap_pct": 82, "pressure": 3.4, "high": True}
 
 

@@ -122,7 +122,7 @@ from . import (  # noqa: E402
 from . import footer as footers  # noqa: E402
 from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
-from .classify import picker_digest, prompt_gone  # noqa: E402
+from .classify import _composer_text, picker_digest, prompt_gone  # noqa: E402
 from .desktop import DesktopSender  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
@@ -233,6 +233,10 @@ class SendBody(BaseModel):
     # `picker`) and the prompt that locates that picker. Sent only to that very screen.
     picker: str | None = None
     prompt: str = ""
+    # The report's "/rename <title>": the pane's birth and the session the title was read
+    # from. Sent only while that session runs there, and alone in its empty input box.
+    birth: str = ""
+    session: str | None = None
 
 
 class PushKeysBody(BaseModel):
@@ -1565,7 +1569,7 @@ def send(pane_id: str, body: SendBody, request: Request):
     # one ask says Yes to whatever replaced it. So a one-key answer names its question,
     # claimed under the send lock exactly as a push action is.
     w, fp = app.state.watcher, body.question
-    birth = w.pane_birth(pane.id) if fp else None  # the incarnation the question names
+    birth = w.pane_birth(pane.id) if fp else body.birth or None  # the incarnation meant
 
     shown = []  # the screen a menu answer lands on, read under the send lock
 
@@ -1573,6 +1577,35 @@ def send(pane_id: str, body: SendBody, request: Request):
         digest, generation, frame = fp.split(":")  # a malformed token: ValueError, 409
         claim_question(w, pane.id, digest, int(generation), frame)
         shown.append(_screen(pane.id))
+
+    session = []  # the one free() found, for typed()
+
+    def box() -> str | None:
+        # Read now, under the send lock: a draft typed at the desk or a menu that just opened
+        # may not be in the state the phone's button was drawn from. And only from the agent
+        # in front: one stopped by ^Z leaves its box above a shell prompt.
+        s = session[-1]
+        return (_composer_text(_screen(pane.id, mark_dim=True) or "", s.harness)
+                if expunge.in_front(s) else None)
+
+    def free() -> None:
+        session.append(s := _pane_session(pane.id, body.birth, body.session)[1])
+        if box() != "":
+            msg = "Its input box has unsent text or a menu open, so nothing was sent."
+            raise tmux.PaneChangedError(msg)
+        # A Codex pane is told apart by its thread's name unless its status line has the id.
+        title = body.keys.removeprefix("/rename ")
+        if s.harness == "codex" and any(name == title and sid != s.session_id for sid, name
+                                        in expunge.codex_names(s.root).items()):
+            msg = "Another Codex session already has this name, so nothing was sent."
+            raise tmux.PaneChangedError(msg)
+
+    def typed() -> None:
+        # Last before the Enter, after the wait it needs: a menu may have opened meanwhile.
+        tmux._settle_before_return(pane.id)  # noqa: SLF001
+        if box() != body.keys:
+            msg = "Something opened as the title was typed, so it was not entered. Check the pane."
+            raise tmux.PaneChangedError(msg)
 
     def same_picker() -> None:
         # The whole guard on a cursor walk, under the send lock: the picker, from its
@@ -1594,9 +1627,14 @@ def send(pane_id: str, body: SendBody, request: Request):
     try:
         with _pane_input(pane.id, invalidate=not fp,  # a menu answer's claim bumps it
                          reply=_is_reply(w, pane.id, body)):
-            tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
-                           expected_pid=birth,
-                           guard=claim if fp else None if body.picker is None else same_picker)
+            if body.session:
+                with tmux.send_transaction(pane.id):
+                    tmux.send_keys(pane.id, body.keys, enter=False, expected_pid=birth, guard=free)
+                    tmux.send_keys(pane.id, "", expected_pid=birth, guard=typed)
+            else:
+                tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
+                               expected_pid=birth,
+                               guard=claim if fp else None if body.picker is None else same_picker)
     except Exception as e:
         # Keys refused at a password prompt are probably the password: never recorded.
         keys = None if isinstance(e, tmux.PasswordPromptError) else body.keys
@@ -1621,9 +1659,9 @@ def send(pane_id: str, body: SendBody, request: Request):
     return {"ok": True, **after}
 
 
-def _screen(pane_id: str) -> str | None:
+def _screen(pane_id: str, *, mark_dim: bool = False) -> str | None:
     try:
-        return tmux.capture_pane(pane_id)
+        return tmux.capture_pane(pane_id, mark_dim=mark_dim)
     except subprocess.CalledProcessError:  # closed: nothing to compare
         return None
 
@@ -1642,7 +1680,9 @@ def _redrawn(pane_id: str, before: str) -> bool:
 def _is_reply(w, pane_id: str, body: SendBody) -> bool:
     """Whether these keys reply to the pane, which wakes a snoozed one even if the agent
     ignores them: a menu answer, a submitted draft, an Enter, or a walk's select. Typing
-    and a walk's other steps do not."""
+    and a walk's other steps, or a session's title, do not."""
+    if body.session:
+        return False
     if body.question:
         return True
     if body.literal:  # only typed text gets the Enter (tmux.send_keys)
