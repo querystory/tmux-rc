@@ -25,6 +25,7 @@ import subprocess
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -293,7 +294,7 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
             (telemetry, "audit", lambda action, pane, *_a, **kw: trace.audits.append(
                 {"action": action, "pane": pane, **kw})),
             (telemetry, "emit_live_turn", lambda **_k: None),
-            (llm, "record_live_usage", lambda **_k: None),
+            (llm, "record_live_usage", partial(llm.record_live_usage, kind="eval-live")),
             (agent_history, "offered", lambda: False),
             (scratch, "configured", lambda: None),
         ):

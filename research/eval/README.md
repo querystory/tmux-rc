@@ -321,15 +321,13 @@ their rendered completion state.
 Stopped provider errors use their visible error text as the headline, not obsolete
 progress from before the failure.
 
-Needs the three Vertex vars in the environment:
+No setup on a machine that runs the daemon, in a worktree too: an eval takes the daemon's
+Google project or key from its `.env` unless the environment names one. Don't export another
+project: evals would bill to it, where nobody looks for them.
 
-```
-export GOOGLE_CLOUD_PROJECT=… VERTEX_AI_REGION_GEMINI=… GOOGLE_APPLICATION_CREDENTIALS=…
-python -m research.eval
-```
-
-(`set -a; . ./.env; set +a` loads them from the repo `.env`; the unquoted OTEL-token
-line errors under `source` — export the three vars directly if so.)
+Every call is in the daemon's metrics log as `eval`, with the model it used, and every
+Live Mode replay as `eval-live`, so `make llm-costs` shows what evals cost. A script of your own gets both by calling
+`research.eval.use_daemon_google()` and then `llm.classify_text`.
 
 ## Live Mode replay (`research/eval/live/`)
 

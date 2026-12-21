@@ -23,9 +23,10 @@ from unittest import mock
 import httpx
 from dotenv import load_dotenv
 
-from openbus import gpt_live, live, live_chat, live_providers
+from openbus import gpt_live, live, live_chat, live_providers, llm
 from openbus.live_providers import LiveModel, Split, ToolCall
 
+from .. import use_daemon_google
 from . import Fleet, cases, replay, score
 
 
@@ -94,6 +95,18 @@ def _backend(model: str) -> str:
             else "anthropic" if model.startswith("claude") else "openai")
 
 
+def _rates(model: str) -> Split:
+    """Its price in the Live Mode table, else its list price; zeros, so plainly unpriced,
+    for a model with neither."""
+    if model == gpt_live.BACKEND:
+        text_in, cached, text_out = gpt_live.BACKEND_RATES
+        return Split(text_in, text_out, 0, 0, cached, 0)
+    text_in, text_out = llm.list_price(model)
+    return next((m.rates for m in live_providers.models()
+                 if (m.model, m.backend) == (model, _backend(model))),
+                Split(text_in, text_out, 0, 0, text_in * 0.1, 0))
+
+
 async def _run(case: dict, model: LiveModel, connect) -> list[dict]:
     trace = await replay(Fleet.load(case), [t["say"] for t in case["turns"]], connect,
                          model=model, seconds=300)
@@ -128,12 +141,13 @@ def main() -> int:
     args = ap.parse_args()
     if args.runs < 1:
         ap.error("--runs must be at least 1")
+    use_daemon_google()  # before the keys: a Gemini key there must not outrank its project
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
 
     selected = [c for c in cases() if args.case in (None, c["name"])]
     if not selected:
         ap.error(f"no case named {args.case}")
-    model = LiveModel(args.model, args.model, _backend(args.model))
+    model = LiveModel(args.model, args.model, _backend(args.model), _rates(args.model))
     load = live._load_prompt
     prompt = args.prompt.read_text(encoding="utf-8") if args.prompt else None
     with mock.patch.object(live, "_load_prompt", lambda name: (

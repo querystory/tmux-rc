@@ -30,6 +30,7 @@ import openbus.classify as C
 from openbus import llm
 from openbus.tmux import Pane
 
+from . import use_daemon_google
 from .harness import SAMPLES_DIR, Sample, score_structured
 
 CLOSING_DIR = Path(__file__).parent / "closing_questions"
@@ -66,6 +67,7 @@ def _call(model: str, system: str, text: str, kind: str) -> dict | None:
         config=types.GenerateContentConfig(
             system_instruction=system, response_mime_type="application/json", temperature=0.0),
     )
+    llm._record(llm._tokens_cost(resp, model), llm.provider(), model, "eval")
     u = resp.usage_metadata
     try:
         out = llm._parse_json(resp.text)
@@ -129,6 +131,7 @@ def run(args: argparse.Namespace) -> None:
         "closing_replies", {}) for s in samples}
     existing = [Sample.load(p) for p in sorted(SAMPLES_DIR.glob("*.json"))] if args.existing else []
     rows = []
+    use_daemon_google()
     _client()  # build before the threads race to
     with ThreadPoolExecutor(args.workers) as pool:
         for i in range(args.runs):

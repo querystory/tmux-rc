@@ -2109,6 +2109,7 @@ class Watcher:
         llm_fn = (
             partial(
                 classify_text,
+                kind="parse",
                 changed=changed,
                 pane_uid=tmux.pane_uid(pane),
                 pane_label=pane.label,
