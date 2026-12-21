@@ -244,7 +244,7 @@ def test_the_tap_binds_the_session_in_front_with_no_history_database(
     w = daemon(tmp_path, history=False)
     birth = w.pane_birth(keep)
     found = SimpleNamespace(session_id="s", pid=int(birth) if front else 1)  # 1: suspended
-    monkeypatch.setattr(S, "_pane_session", lambda *_a: (tmux.find_pane(keep), found, ()))
+    monkeypatch.setattr(S.expunge, "identify", lambda *_a: found)
     r = TestClient(S.app).post(f"/api/panes/{keep.replace('%', '%25')}/pin", json={"birth": birth})
     assert r.status_code == 200
     assert json.loads(session_pins.store().read_text())[0]["session"] == bound
@@ -259,6 +259,19 @@ def test_a_pane_closed_since_the_last_tick_is_refused(agents, tmp_path, last):
         agents.open("s-other")
     w = daemon(tmp_path)
     tmux._run(["kill-pane", "-t", keep])
+    r = TestClient(S.app).post(f"/api/panes/{keep.replace('%', '%25')}/pin",
+                               json={"birth": w.pane_birth(keep)})
+    assert r.status_code == 404 and not session_pins.store().exists()
+
+
+def test_a_server_ending_during_the_lookup_is_refused(agents, tmp_path, monkeypatch):
+    agents.serve()
+    keep = agents.open("s-keep")
+    w = daemon(tmp_path)
+
+    def gone(*_a, **_k):
+        raise subprocess.CalledProcessError(1, "tmux")
+    monkeypatch.setattr(tmux, "capture_pane", gone)
     r = TestClient(S.app).post(f"/api/panes/{keep.replace('%', '%25')}/pin",
                                json={"birth": w.pane_birth(keep)})
     assert r.status_code == 404 and not session_pins.store().exists()

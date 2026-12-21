@@ -92,6 +92,7 @@ class Recorder:
         try:
             server = identity()
             snapshot = self._snapshot(states, screens or {}, server.rpartition(":")[0])
+            self.sampled = now  # this tick's, though a Pin may have reset _at meanwhile
             payload = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
             if identity() != server:  # a replacement's workspace, not the dead one's
                 return
@@ -118,7 +119,6 @@ class Recorder:
         titles = {r[10]: "\t".join(r[16:]) for r in rows}
         seen, bound = set(), self._bindings(pids, screens, titles)
         self.sessions = {pane_key(server, p, pids[p]): b["session_id"] for p, b in bound.items()}
-        self.sampled = self._at
         for (name, path, group, wid, windex, current, wname, auto, zoomed, layout,
              pane, index, active, _pid, cwd, command, *_title) in rows:
             if name not in sessions:
