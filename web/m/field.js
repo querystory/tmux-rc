@@ -36,8 +36,11 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   const E = Math.max(1, (d.now - d.since) / 1000), N = Math.ceil(E / 60), sample = k => Math.min(k * 60 + 30, E - 0.5);
   // A run under two pixels wide also gets a 2px tick at its middle, drawn over the bars once laid
   // out; a tap on a tick reads its run, the last drawn first, as the eye sees it.
-  const px = r => E / r.bar.getBoundingClientRect().width; // seconds a pixel
-  const tick = (r, s, p = px(r)) => r.runs.findLast(([a, b]) => b - a < 2 * p && Math.abs((a + b) / 2 - s) <= p);
+  // drawn: the seconds a pixel was when the ticks were drawn, which says which runs have one; a tap
+  // reaches a tick by its painted width now (2px is twice the seconds a pixel is at this width).
+  const px = r => E / r.bar.getBoundingClientRect().width;
+  let drawn = 0;
+  const tick = (r, s) => r.runs.findLast(([a, b]) => b - a < 2 * drawn && Math.abs((a + b) / 2 - s) <= px(r));
   const time = (s, second) => clock(d.since + s * 1000, second);
   const all = d.panes.filter(p => (!scope.tools?.length || scope.tools.includes(p.tool)) && (!scope.session || p.session === scope.session)).map(p => ({
     ...p, busy: p.runs.reduce((t, [a, b, s]) => t + (s === IDLE ? 0 : b - a), 0),
@@ -133,8 +136,8 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   if (!all.length) panel.append(el('p', 'muted', timeline ? 'No panes today.' : 'Nothing recorded today.'));
   const focused = root.contains(document.activeElement) && document.activeElement.matches('.af-range, .af-play') && document.activeElement.className;
   root.replaceChildren(head, el('p', 'muted af-sub', `Today to ${clock(d.now)} · ${panes.size} panes`), ...timeline ? [now] : [], panel);
-  const p = rows.length && px(rows[0]); // every bar is as wide: read once, before any tick is drawn
-  for (const r of rows) for (const [a, b, v] of r.runs) if (b - a < 2 * p) r.bar.append(svg('line', { x1: (a + b) / 2, x2: (a + b) / 2, y1: 0, y2: 1, stroke: `var(--chart-s${v})`, 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }));
+  drawn = rows.length && px(rows[0]); // every bar is as wide: read once, before any tick is drawn
+  for (const r of rows) for (const [a, b, v] of r.runs) if (b - a < 2 * drawn) r.bar.append(svg('line', { x1: (a + b) / 2, x2: (a + b) / 2, y1: 0, y2: 1, stroke: `var(--chart-s${v})`, 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }));
   if (focused) root.querySelector(`.${focused}`).focus({ preventScroll: true }); // a refetch keeps the keyboard's place
   const reading = inspected && rows.find(r => [r.uid, r.session, r.tool].every((v, i) => v === inspected[i])); // and the tip its stretch
   if (reading) read(reading, Math.min(inspected[3], E - 0.5));
