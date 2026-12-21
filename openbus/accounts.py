@@ -1,9 +1,11 @@
-"""Agent accounts: one per provider config dir (CLAUDE_CONFIG_DIR or CODEX_HOME).
+"""Agent accounts: one per provider config dir (CLAUDE_CONFIG_DIR, CODEX_HOME, or agy's
+--gemini_dir: antigravity.py).
 
 A profile is a provider plus a config dir. They are found in ~/.claude, ~/.claude-*,
-~/.codex*, the dirs live panes use, and the ones added here, and named by the user's
-label, else by the dir's non-secret account info. The store keeps only labels, colours
-and forgotten dirs; nothing here reads, copies or links a login. See
+~/.codex*, ~/.gemini*, the dirs live panes use, and the ones added here, and named by the user's
+label, else by the dir's non-secret account info (agy's: its login's email, read as its
+meter reads it). The store keeps only labels, colours and forgotten dirs; nothing here
+copies or links a login. See
 docs/design/agent-accounts.md.
 """
 from __future__ import annotations
@@ -15,15 +17,17 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import plan_usage, tmux
-from .expunge import _FILES, Refused, Session, _home, _registration
+from . import agent_history, antigravity, google_quota, plan_usage, tmux
+from .expunge import _FILES, Refused, Session, _registration, config_dir
 from .plan_usage import ENV
 from .plan_usage import canonical as _canonical
 
@@ -39,14 +43,24 @@ SHARED = {"claude": {"CLAUDE.md": True, "skills": True, "hooks": True, "statusli
 # this machine's localhost, which a remote browser cannot reach: the sheet takes the address
 # it landed on and replays it here (codex_callback). `--device-auth` avoids that, where the
 # workspace allows device codes.
-LOGIN = {"claude": ["claude"], "codex": ["codex", "login"]}
+LOGIN = {"claude": ["claude"], "codex": ["codex", "login"],
+         "antigravity": ["agy", "login", "--no-browser"]}  # a window of its own: not the sheet's
 CODEX_CALLBACK_PORT = 1455  # where `codex login` waits for the browser's redirect
-RESUME = {"claude": ["claude", "--resume"], "codex": ["codex", "resume"]}
+RESUME = {"claude": ["claude", "--resume"], "codex": ["codex", "resume"],
+          "antigravity": ["agy", "--conversation"]}
+PROVIDERS = tuple(RESUME)  # ENV's, and agy's, whose account is a flag (antigravity.py)
 # What a session needs to resume on another account: of the files Expunge knows it by,
 # Claude's transcript, its subagents' and tool results' folder and its /rewind snapshots;
 # Codex's rollouts. The rest is per process or rebuilt when the agent starts.
-MOVED = {"claude": _FILES["claude"][:3], "codex": _FILES["codex"][:4]}
-MORE = {"claude": ".claude-*", "codex": ".codex?*"}  # each provider's other config dirs in HOME
+MOVED = {"claude": _FILES["claude"][:3], "codex": _FILES["codex"][:4],
+         "antigravity": _FILES["antigravity"]}
+# Each provider's other config dirs in HOME, and what in one says it is the provider's.
+MORE = {"claude": ".claude-*", "codex": ".codex?*", "antigravity": antigravity.MORE}
+INSIDE = {"antigravity": antigravity.DATA}  # ~/.gemini is Gemini CLI's too
+# The logs in a session's folders an agent may be appending to as it is copied: all of
+# Claude's; of agy's (whose folder holds whatever the agent made), its transcript alone.
+LOGS = {"antigravity": ".system_generated/logs/transcript.jsonl"}
+SNAPSHOT_S = 10  # how long a move waits for a database another process has locked
 # One store transaction at a time: the PlanUsage thread and the API's worker threads all
 # read-modify-write it. Re-entrant, since add() and edit() look profiles up inside theirs.
 _LOCK = threading.RLock()
@@ -74,7 +88,7 @@ def _save(data: dict) -> None:
 
 
 def default_dir(provider: str) -> Path:
-    return Path.home() / f".{provider}"
+    return antigravity.default() if provider == "antigravity" else Path.home() / f".{provider}"
 
 
 def tilde(path: str) -> str:
@@ -85,7 +99,11 @@ def tilde(path: str) -> str:
 def identity(provider: str, config: Path, codex_says: bool = False) -> dict | None:
     """Who is signed in to this dir, from non-secret files only; None when nobody is.
     Codex keeps no such file, so only its login's presence is checked, never read: its
-    auth.json, else what `codex login status` said (codex_says, asked by the caller)."""
+    auth.json, else what `codex login status` said (codex_says, asked by the caller). agy's
+    is its login's email, from the same store its meter reads (google_quota)."""
+    if provider == "antigravity":
+        email = (google_quota.agy_login_at(config) or {}).get("email")
+        return email and {"who": email, "plan": "", "_key": [email]}
     if provider == "codex":
         signed_in = (config / "auth.json").exists() or codex_says
         return {"who": "", "plan": ""} if signed_in else None
@@ -214,8 +232,10 @@ def profiles(pane_dirs=()) -> list[dict]:
 
 def in_home() -> dict[str, str]:
     """Each provider's config dirs in HOME, the default and its siblings: dir -> provider."""
-    return {str(d): t for t in ENV for d in [default_dir(t), *sorted(Path.home().glob(MORE[t]))]
-            if d.is_dir() and ".pre-import-" not in d.name}  # not an import's backup
+    return {str(d): t for t in PROVIDERS
+            for d in [default_dir(t), *sorted(Path.home().glob(MORE[t]))]
+            if (d / INSIDE.get(t, "")).is_dir()
+            and ".pre-import-" not in d.name}  # not an import's backup
 
 
 def codex_homes() -> list[str]:
@@ -229,7 +249,7 @@ def _profiles(pane_dirs) -> list[dict]:
     for tool, config in pane_dirs:  # what runs there says the provider, not the dir's name
         found[_canonical(str(config))] = tool
     for config, entry in store.items():  # an added dir's provider was chosen, not guessed
-        if entry.get("provider") in ENV:
+        if entry.get("provider") in PROVIDERS:
             found[config] = entry["provider"]
     used, dirty, out = {e.get("color") for e in store.values()}, False, []
     ask = [Path(c) for c, t in found.items() if t == "codex" and not store.get(c, {}).get("hidden")
@@ -253,6 +273,9 @@ def _profiles(pane_dirs) -> list[dict]:
         out.append({"dir": config, "tilde": tilde(config), "provider": provider, "name": name,
                     "label": entry.get("label"), "color": entry["color"], "panes": [],
                     "signed_in": bool(ident), "default": Path(config) == default_dir(provider),
+                    # agy's setting, per dir: leaving the login's Google One AI credits unused.
+                    **({"credits_off": True} if provider == "antigravity"
+                       and google_quota.credits_off(config) else {}),
                     **(ident or {"who": "", "plan": ""})})
     if dirty:
         _save(store)
@@ -288,10 +311,19 @@ def metered() -> list[tuple[str, Path]]:
     return [(p["provider"], Path(p["dir"])) for p in profiles() if p["signed_in"]]
 
 
+def hidden() -> list[str]:
+    """The dirs removed from the list: no meter reads them, even with a pane open there."""
+    return [config for config, entry in load().items() if entry.get("hidden")]
+
+
 def command(provider: str, config: str, cmd: str | list[str]) -> list[str]:
     """`cmd` on this account whatever the session's default: the provider's variable set
-    to the dir, or unset for the default dir. A string runs through sh, as tmux would."""
-    return pinned(provider, None if Path(config) == default_dir(provider) else config, cmd)
+    to the dir, or unset for the default dir; agy's flag (antigravity.py). A string runs
+    through sh, as tmux would."""
+    other = None if Path(config) == default_dir(provider) else config
+    if provider == "antigravity":
+        return antigravity.command(other, cmd)
+    return pinned(provider, other, cmd)
 
 
 def pinned(provider: str, value: str | None, cmd: str | list[str]) -> list[str]:
@@ -303,17 +335,12 @@ def pinned(provider: str, value: str | None, cmd: str | list[str]) -> list[str]:
 
 def resume_command(entry: dict, config: str | None = None) -> list[str]:
     """agent-history's resume argv for `entry`, on account `config`, else the one whose dir
-    holds its transcript: a session resumes only under the config dir it was written in
-    (Claude's <dir>/projects/<p>/<id>.jsonl, Codex's <dir>/sessions/<y>/<m>/<d>/<rollout>),
-    and a copy (Move) leaves the id in two."""
-    argv, source = entry.get("resume_argv") or [], Path(entry.get("source") or "/")
-    if config and argv[:1] and argv[0] in ENV:
-        return command(argv[0], config, argv)
-    marker, depth = {"claude": ("projects", 2), "codex": ("sessions", 4)}.get(
-        (argv or [""])[0], ("", 0))
-    if depth and len(source.parents) > depth and source.parents[depth - 1].name == marker:
-        return command(argv[0], str(source.parents[depth]), argv)
-    return argv
+    holds its transcript (agent_history.account_of): a session resumes only under the config
+    dir it was written in, and a copy (Move) leaves the id in two."""
+    argv = entry.get("resume_argv") or []
+    provider = {run[0]: p for p, run in RESUME.items()}.get((argv or [""])[0])
+    config = config or agent_history.account_of({"harness": provider, **entry})
+    return command(provider, config, argv) if provider and config else argv
 
 
 def session_defaults(sessions) -> dict[str, dict[str, str | None]]:
@@ -339,12 +366,16 @@ def report(states: list[dict], birth) -> dict:
     panes = [(pane_id, tool, plan_usage.home(tool, env))
              for tool, env, pane_id in plan_usage.pane_envs(states, birth, claude)
              if env.get(ENV[tool]) or _canonical(env.get("HOME") or mine) == _canonical(mine)]
+    panes += [(pane_id, tool, google_quota.login_dir(tool, env))  # agy's by its dir
+              for tool, env, pane_id in plan_usage.google_envs(states, birth)
+              if tool == "antigravity"]
     listed = profiles([(tool, config) for _, tool, config in panes])
     by_dir = {p["dir"]: p for p in listed}
     for pane_id, _, config in panes:
         if profile := by_dir.get(_canonical(str(config))):
             profile["panes"].append(pane_id)
-    several = any(sum(p["provider"] == t and p["signed_in"] for p in listed) > 1 for t in ENV)
+    several = any(sum(p["provider"] == t and p["signed_in"] for p in listed) > 1
+                  for t in PROVIDERS)
     sessions = sorted({s["session"] for s in states if s.get("session")})
     return {"profiles": listed, "sessions": session_defaults(sessions) if several else {},
             "shared": SHARED}
@@ -405,7 +436,7 @@ def _edit(config: str, label: str | None, *, forget: bool) -> None:
         except subprocess.CalledProcessError:  # no tmux: no session defaults either
             sessions = set()
         for session, chosen in session_defaults(sessions).items():  # "": the global env
-            if chosen[profile["provider"]] == profile["dir"]:
+            if chosen.get(profile["provider"]) == profile["dir"]:
                 with contextlib.suppress(subprocess.CalledProcessError):  # gone meanwhile
                     tmux.set_env(ENV[profile["provider"]], None, session=session or None)
     if label is not None:
@@ -459,8 +490,9 @@ def _has_record(log: Path) -> bool:
 
 def resumable(paths: list[Path]) -> bool:
     """Whether a session's files (from files()) include its transcript with at least one
-    whole record in it, which a resume needs."""
-    return any(p.suffix == ".jsonl" and p.is_file() and _has_record(p) for p in paths)
+    whole record in it, which a resume needs: agy's is its SQLite file."""
+    return any(p.is_file() and (_has_record(p) if p.suffix == ".jsonl" else p.suffix == ".db"
+                                and p.stat().st_size > 0) for p in paths)
 
 
 def confined(paths: list[Path], target: Path) -> list[Path]:
@@ -495,18 +527,28 @@ def running(s: Session, target: Path, pids: list[str] | None = None) -> bool:
                 and tmux.proc_stat(reg["pid"])[19:20] == [reg["procStart"]]):
             return True
     dst, held = target.resolve(), {str(p.resolve()) for p in _tree(files(s, target))}
+    if s.harness == "antigravity":  # or its lock, which is what says it is open (expunge)
+        held.add(str((dst / antigravity.PRESENCE / f"{s.session_id}.lock").resolve()))
     for pid in filter(str.isdigit, os.listdir("/proc") if pids is None else pids):
         if int(pid) == s.pid:
             continue
         if s.session_id in tmux.proc_read(pid, "cmdline").split("\0"):
             with contextlib.suppress(Refused):
-                if _home(int(pid), ENV[s.harness], f".{s.harness}").resolve() == dst:
+                if config_dir(int(pid), s.harness).resolve() == dst:
                     return True
         with contextlib.suppress(OSError):
             fds = Path(f"/proc/{pid}/fd")
-            if any(os.readlink(fds / fd) in held for fd in os.listdir(fds)):
+            if any(_link(fds / fd) in held for fd in os.listdir(fds)):
                 return True
     return False
+
+
+def _link(path: Path) -> str:
+    """Where a link points, or "" once it is gone (a descriptor closed meanwhile)."""
+    try:
+        return os.readlink(path)
+    except OSError:
+        return ""
 
 
 def _whole_records(log: Path) -> None:
@@ -526,14 +568,31 @@ def _whole_records(log: Path) -> None:
         f.truncate(cut)
 
 
+def _snapshot(src: Path, dst: Path) -> None:
+    """A SQLite database as it stands, write-ahead log included, by SQLite's own backup: the
+    agent may be writing it (agy's conversation). A failure is an OSError, as a copy's, and
+    a lock held past SNAPSHOT_S a TimeoutError (backup would retry it forever)."""
+    deadline = time.monotonic() + SNAPSHOT_S
+    def waited(status: int, *_) -> None:
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) and time.monotonic() > deadline:
+            raise TimeoutError("the conversation's database stayed locked: try again")
+    dst.touch(0o600)  # sqlite would create it by the umask: a conversation stays private
+    try:
+        with contextlib.closing(sqlite3.connect(f"{src.as_uri()}?mode=ro", uri=True)) as db, \
+                contextlib.closing(sqlite3.connect(dst)) as out:
+            db.backup(out, progress=waited)
+    except sqlite3.Error as e:
+        raise OSError(f"the conversation's database could not be read: {e}") from e
+
+
 def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str]:
     """Copy the session's files into another account's dir, at the same relative paths, so
     the agent there resumes it; the original stays. Refuses, copying nothing, when there
     is no transcript yet, when either dir holds the other or a folder on the way links out
     of the target, or when the target already has the session, unless `replace`: then that
-    session's files there, and nothing else, are deleted first. Undoes a copy that fails
-    partway. The caller runs one at a time (server._MOVES), so two moves can never both
-    pass the check and then overwrite, or roll back, each other's copy."""
+    session's files there, and nothing else, are deleted once the new copy is whole. The
+    copy is made in a staging folder in the target and renamed into place, so one that fails
+    partway changes nothing. The caller runs one at a time (server._MOVES)."""
     src, dst = s.root.resolve(), target.resolve()
     if src.is_relative_to(dst) or dst.is_relative_to(src) or src.samefile(dst):  # a bind mount
         raise ValueError("one account's dir is inside the other's")
@@ -545,28 +604,33 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
         raise ValueError("the session's files include a link, which could lead out of the account")
     if old and not replace:
         raise FileExistsError("that account already has this session")
-    for p in old:
-        if p.is_dir() and not p.is_symlink():
-            shutil.rmtree(p)
-        else:
-            p.unlink()
-    made: list[Path] = []
+    moved = [p for p in paths if not p.name.endswith(("-wal", "-shm"))]  # in a snapshot
+    stage = Path(tempfile.mkdtemp(prefix=".incoming-", dir=target))
+    new, aside, done = stage / "new", stage / "old", []
     try:
-        for src in paths:
-            dst = target / src.relative_to(s.root)
+        for src in moved:
+            dst = new / src.relative_to(s.root)
             dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            made.append(dst)
             if src.is_dir():
                 shutil.copytree(src, dst, symlinks=True)
+            elif src.suffix == ".db":
+                _snapshot(src, dst)
             else:
                 shutil.copy2(src, dst)
-            for log in [dst] if dst.suffix == ".jsonl" else dst.rglob("*.jsonl"):
+            logs = dst.glob(LOGS.get(s.harness, "**/*.jsonl")) if src.is_dir() else [dst]
+            for log in (p for p in logs if p.suffix == ".jsonl"):
                 _whole_records(log)
+        # The older copy aside, then the new one in place: a failure puts the older one back.
+        for here, there in [*((p, aside / p.relative_to(target)) for p in old),
+                            *((new / p.relative_to(s.root), target / p.relative_to(s.root))
+                              for p in moved)]:
+            there.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            here.replace(there)
+            done.append((here, there))
     except OSError:
-        for dst in made:
-            if dst.is_dir():
-                shutil.rmtree(dst)
-            else:
-                dst.unlink(missing_ok=True)
+        for here, there in reversed(done):  # one that cannot go back keeps the stage
+            there.replace(here)
+        shutil.rmtree(stage, ignore_errors=True)
         raise
-    return [p.name for p in paths]
+    shutil.rmtree(stage, ignore_errors=True)  # the older copy, now replaced
+    return [p.name for p in moved]
