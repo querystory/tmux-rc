@@ -95,8 +95,8 @@ def count(pane_id: str, text: str, now: float | None = None) -> int:
         was = _reads.setdefault(pane_id, _Read())
         at = _standing(was, rows)
         gone = was.count and at is None
-        if gone and now - was.seen > AWAY:
-            was.count = 0
+        if gone and now - was.seen > AWAY:  # back to a new screen: read it at the first gap
+            was.count, was.gap = 0, GAP
         was.seen = now
         same = not gone and (
             rows[-was.count:] == was.rows[-was.count:] if was.count else rows == was.rows)

@@ -134,3 +134,15 @@ def test_a_read_queued_past_its_viewer_is_skipped_and_counts_for_nothing(pane):
     was.busy, was.seen, gap, last = True, pane.now - 30, was.gap, was.last
     footer._refresh(was, "%1", [*TALK, *MENU])
     assert (was.busy, was.gap, was.last, len(pane.asked)) == (False, gap, last, 1)
+
+
+def test_reopening_on_a_new_screen_is_read_at_the_first_gap(pane):
+    """A slow read landed after the viewer left: back on a menu, the old footer goes and the
+    menu is read once the short gap from that read has passed, not the long one."""
+    pane.answers = [3, 0]
+    pane([*TALK, *BOX, *STATUS])
+    was = footer._reads["%1"]
+    was.gap, was.last = footer.MAX_GAP, pane.now + 3599  # the slow read lands a second before
+    pane([*TALK, *MENU], 3600)
+    pane([*TALK, *MENU], footer.GAP)
+    assert len(pane.asked) == 2
