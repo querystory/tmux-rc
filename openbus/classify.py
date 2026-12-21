@@ -464,11 +464,16 @@ def _session_chrome(text: str) -> list[str]:
                 and re.match(r"^\s*[─━]+\s+\S", candidates[i - 1])):
             chrome.append(candidates[i - 1])  # Claude title immediately above status.
         chrome.append(line)
-    renames = [line for line in strip_dim(text).splitlines()
-               if re.match(r"^\s*[•●]\s+Thread renamed to \S", line)]
-    if renames:
-        chrome.append(renames[-1])
+    if rename := _last_rename(text):
+        chrome.append(rename)
     return chrome
+
+
+def _last_rename(text: str) -> str | None:
+    """Codex's latest "Thread renamed to" notice, wherever it is on the capture."""
+    *_, rename = [None, *(line for line in strip_dim(text).splitlines()
+                          if re.match(r"^\s*[•●]\s+Thread renamed to \S", line))]
+    return rename
 
 
 def _session_evidence(text: str) -> str:
@@ -599,9 +604,12 @@ def _final_message(text: str) -> str:
 
 
 def _model_view(text: str) -> str:
-    """The capture as the model reads it (tmux.llm_view), keeping all of a final message
-    that begins above the viewport, since the gates read its ask there too."""
-    return llm_view(text, sum(map(bool, map(str.strip, _final_message(text).split("\n")))))
+    """The capture as the model reads it (tmux.llm_view), keeping what the gates accept from
+    anywhere on it: all of a final message that begins above the viewport, and the latest
+    thread rename, put back on top if the cut took it."""
+    view = llm_view(text, sum(map(bool, map(str.strip, _final_message(text).split("\n")))))
+    rename = _last_rename(text)
+    return f"{rename}\n{view}" if rename and rename not in strip_dim(view) else view
 
 
 def _supported_question(question, text: str, tool, pane: Pane) -> bool:
