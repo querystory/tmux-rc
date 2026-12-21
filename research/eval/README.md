@@ -149,14 +149,15 @@ and author captures so the load-bearing signal is unambiguous — the corpus is 
 regression gate, not a coin flip. If a sample flakes, tighten the capture rather than
 loosen the score.
 
-Much of that variation is Vertex's implicit prompt cache, not sampling. A request the
-cache has not seen gives nearly the same answer every run (two runs of the corpus
-differed on 2 of 225 samples), but a request served from the cache can answer
-differently, and keeps that answer while it stays cached. Rerunning one sample
-sends the same request again, so the reruns all get the cached answer: three
-failures in a row can be one failure. Concurrent runs of trees with the same prompt
-share cached requests, too. To tell a flake from a real failure, compare full runs that
-don't overlap, or change the request (a candidate prompt does).
+Vertex's implicit prompt cache also moves answers. A rerun of one sample sends the same
+request again, and a request served from the cache can answer differently from the same
+request uncached. Sample 77's request, sent four times in a row, answered `menu` uncached or partly
+cached and `cursor` once fully cached. Sample 392's cached request answered `omp` on every call,
+while the same request with a nonce in front answered `shell`. So reruns made minutes
+apart, or runs of trees with the same prompt that overlap, are not independent draws:
+three failures in a row can share one cached prompt. Each response's
+`usage_metadata.cached_content_token_count` shows whether it hit the cache. Two full runs
+of one prompt, mostly uncached, differed on 2 of 225 samples.
 
 ## The corpus
 
