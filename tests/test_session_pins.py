@@ -30,7 +30,10 @@ def pane(pane_id, pid, server=BOOT, tool="claude"):
 
 
 def shown(pins, panes, sessions=None, server=BOOT, sampled=NEVER):
-    pins.resolve(server, panes, sessions or {}, sampled)
+    """`sessions` by (pane id, birth) on `server`, or by a whole pane_key (another server's)."""
+    sessions = {pane_key(server, *k) if isinstance(k, tuple) else k: v
+                for k, v in (sessions or {}).items()}
+    pins.resolve(server, panes, sessions, sampled)
     return sorted((p.id for p in panes if pins.at(p.card)), key=lambda i: next(
         pins.at(p.card) for p in panes if p.id == i))
 
@@ -115,6 +118,12 @@ def test_a_session_sampled_just_before_its_pane_closed_is_the_one_waited_for(pin
     cleared = {("%1", "10"): "s-cleared"}
     assert shown(pins, [B], cleared) == []
     assert shown(pins, [B, C], {("%2", "20"): "s-a", ("%3", "30"): "s-cleared"}) == ["%3"]
+
+
+def test_a_session_sampled_just_before_tmux_ended_is_the_one_waited_for(pins):
+    resumed = pane("%2", "99", "boot:2")  # the sample is the old server's, the panes the new's
+    assert shown(pins, [resumed], {A.uid: "s-cleared"}, "boot:2") == []
+    assert shown(pins, [resumed], {("%2", "99"): "s-cleared"}, "boot:2") == ["%2"]
 
 
 def test_unpin_from_the_card_of_a_pane_the_pin_has_left(pins):
@@ -238,9 +247,12 @@ def test_the_tap_binds_the_session_in_front_with_no_history_database(
     assert pinned(w) == pinned(daemon(tmp_path, history=False)) == [keep]
 
 
-def test_a_pane_closed_since_the_last_tick_is_refused(agents, tmp_path):
+@pytest.mark.parametrize("last", [False, True])  # last: the tmux server ends with it
+def test_a_pane_closed_since_the_last_tick_is_refused(agents, tmp_path, last):
     agents.serve()
-    keep, _other = agents.open("s-keep"), agents.open("s-other")
+    keep = agents.open("s-keep")
+    if not last:
+        agents.open("s-other")
     w = daemon(tmp_path)
     tmux._run(["kill-pane", "-t", keep])
     r = TestClient(S.app).post(f"/api/panes/{keep.replace('%', '%25')}/pin",

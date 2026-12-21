@@ -2448,7 +2448,9 @@ def pin_session(pane_id: str, body: PinBody, request: Request) -> dict:
         except HTTPException as e:
             if not isinstance(e.__cause__, expunge.Refused):  # the pane is gone, or another's
                 _refuse(request, "pin_session", detail, e.status_code, e.detail)
-        except (OSError, subprocess.CalledProcessError):
+        except subprocess.CalledProcessError:  # tmux itself is gone: so is the pane
+            _refuse(request, "pin_session", detail, 404, "pane not found")
+        except OSError:
             pass  # no session that can be told: the pane is pinned
     try:
         found = app.state.watcher.pin(pane_id, body.birth, session, body.unpin)

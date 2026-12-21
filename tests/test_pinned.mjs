@@ -5,12 +5,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
+import { needsYou, isRunning, isRecent, newestFirst, pinnedOf, FILTERS } from "../web/m/pane-model.js";
 
 const read = (file) => readFileSync(new URL(`../web/m/${file}`, import.meta.url), "utf8");
 const cut = (source, from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)) + to.length);
-const model = vm.createContext({ parseHash: () => ({}) });
-vm.runInContext(read("pane-model.js").replace(/^import .*$/gm, "").replace(/^export /gm, "") + "\nObject.assign(this, { needsYou, isRunning, isRecent, newestFirst, pinnedOf, FILTERS });", model);
-const { needsYou, isRunning, isRecent, newestFirst, pinnedOf, FILTERS } = model;
 
 const now = Date.now() / 1000;
 const pane = (id, activity, ago, more) => ({ pane_id: id, activity, state_since: now - ago, session: id < "%4" ? "web" : "ops", ...more });
@@ -23,7 +21,7 @@ const without = (id) => fleet.map((p) => p.pane_id === id ? { ...p, pinned: null
 
 function sidebar(by, panes = fleet, sort = "updated") {
   const prefs = { by, fold: {}, cards: {} };
-  const box = vm.createContext({ ...model, prefs, oneSession: () => false });
+  const box = vm.createContext({ prefs, oneSession: () => false });
   const source = read("sidebar.js");
   const states = [["run", "working"], ["done", "finished"], ["idle", "idle"]].map(([id, f]) => [id, id, (p) => FILTERS[f](p)]);
   Object.assign(box, { needsYou, pinnedOf, newestFirst, STATES: states, bySession: () => by === "session", rank: (p) => needsYou(p) ? 0 : isRunning(p) ? 1 : isRecent(p) ? 2 : 3 });

@@ -53,22 +53,22 @@ class SessionPins:
             scratch.save(store(), [p for p in _load() if p["at"] != at])
             self._shown = {k: v for k, v in self._shown.items() if v != at}
 
-    def resolve(self, server: str, panes: list, sessions: dict[tuple, str],
+    def resolve(self, server: str, panes: list, sessions: dict[str, str],
                 sampled: float) -> None:
         """Keep each pin on its pane while that is open, noting the latest session there.
-        `sessions` is the one each (pane id, birth) held at `sampled` (restore.Recorder); a
-        sample older than the pin says nothing of it. Once the pane closes the pin waits for
-        that session, and takes the pane it comes back in, unless that has a pin already."""
+        `sessions` is the one each pane_key held at `sampled` (restore.Recorder), on the tmux
+        server it was then, which may be gone; a sample older than the pin says nothing of it.
+        Once the pane closes the pin waits for that session, and takes the pane it comes back
+        in, unless that has a pin already."""
         with self._lock:
             saved = _load()
             here = {pane_key(server, p.id, p.pid): (p.id, p.pid) for p in panes}
-            held = {pane_key(server, *key): session for key, session in sessions.items()}
-            homes = {session: uid for uid, session in held.items() if uid in here}
+            homes = {session: uid for uid, session in sessions.items() if uid in here}
             taken, pins = {p["pane"] for p in saved} & here.keys(), []
             for pin in saved:
                 uid, session = pin["pane"], pin["session"]
                 if sampled >= pin["at"]:  # a pane closed since the sample, too
-                    session = held.get(uid, session)
+                    session = sessions.get(uid, session)
                 if uid not in here and (home := homes.get(session)):
                     if home in taken:
                         continue

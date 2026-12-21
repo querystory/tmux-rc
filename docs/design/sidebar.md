@@ -135,8 +135,9 @@ have no menu of their own, so Pin is not offered there; a new gesture for it was
   that long to return, and one started within the last minute before a pane closes is missed.
   A pin ends with its pane where no conversation was ever known: a plain shell, an agent whose
   live sessions agent-history can't list (opencode, Freehand), or no record at all (agent-history
-  not installed, the history database unopenable). The record can't follow a plain `codex` through
-  `/new` or `/resume` yet, so such a pin waits for the last conversation it knew.
+  not installed, the history database unopenable). A plain `codex` is followed through `/new` or
+  `/resume` only where its status line or title names the live thread; otherwise the pin waits
+  for the last conversation it knew.
 - **On every device.** The daemon keeps the pins, in `session_pins.json` in its state folder
   (`pins.json` there is the scratch pages'). Another machine's panes are pinned by that machine's
   own daemon, like every call that names one, so a hub shows them among its own.
