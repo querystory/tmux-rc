@@ -1,0 +1,34 @@
+{
+  "description": "Synthetic: a first-run setup menu in the shape of Qwen Code's provider picker: a boxed list with a › pointer on the first row, a tag ('New') drawn after that row's label, and a two-line description under every row. Guards that the model reads it as a cursor list (Up/Down/Enter) whose options are the five row labels as drawn, the tag kept and the descriptions left out, with the highlight on row 0. With the tag kept, classify() names the pointer row exactly (without it, tagged_row grounds the model's index) and binds the picker digest a phone tap walks by (tests/test_cursor_select.py). Fictional screen (tmux-rc, 2026-12-20).",
+  "current_command": "node",
+  "processes": [
+    "node /usr/local/bin/qwen"
+  ],
+  "title": "Qwen - harbor-notes",
+  "capture": "\u001e[visible screen]\u001f\n  ┌────────────────────────────────────────────┐\n  │ >_ Qwen Code (v0.30.8)                     │\n  │                                            │\n  │ Unknown | coder-model (/model to change)   │\n  └────────────────────────────────────────────┘\n  Tips: Add a QWEN.md file to give Qwen Code\n  lasting project notes.\n  ┌────────────────────────────────────────────┐\n  │                                            │\n  │ Connect a Forecast Service                 │\n  │                                            │\n  │ › Harbor Tide Account with Plan New        │\n  │   Sign in with your Harbor Tide            │\n  │   membership                               │\n  │                                            │\n  │   Tide Cloud                               │\n  │   Recommended: a tide token or a           │\n  │   standard key                             │\n  │                                            │\n  │   Moorings Studio                          │\n  │   Team setup with shared quota             │\n  │   and a seat key                           │\n  │                                            │\n  │   Other Forecast Services                  │\n  │   Pick a listed service and paste          │\n  │   its key                                  │\n  │                                            │\n  │   Your Own Endpoint                        │\n  │   Point at a local server or a             │\n  │   proxy                                    │\n  │                                            │\n  │ ─────────────────────────────────────────  │\n  │                                            │\n  │ Terms of Service:                          │\n  │ https://example-org.github.io/driftwood/te │\n  │                                            │\n  └────────────────────────────────────────────┘\n\n",
+  "expected": {
+    "tool": "qwen",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "present": true,
+      "answer_style": "cursor",
+      "selected": 0,
+      "keymap": {
+        "next": "Down",
+        "prev": "Up",
+        "select": "Enter",
+        "search": false
+      },
+      "picker": true,
+      "options": [
+        "Harbor Tide Account with Plan New",
+        "Tide Cloud",
+        "Moorings Studio",
+        "Other Forecast Services",
+        "Your Own Endpoint"
+      ]
+    },
+    "headline": "Asking which forecast service to connect"
+  }
+}
