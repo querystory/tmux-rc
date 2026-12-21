@@ -2883,15 +2883,15 @@ $("launch-dialog").addEventListener("input", dropPick);
 // The launchers, by machine, as last answered: asked for ahead (warmAgents) so the sheet opens
 // with them. An open sheet keeps the list it drew; a newer one shows the next time it opens,
 // since a row that moved or changed could be under a finger.
-// installing: agents an Install started, by machine, until the server says their installer is
-// done: till then each open asks afresh and waits, as an older answer still lacks them.
-const agentLists = new Map(), asking = new Map(), installing = new Map(); // asking: the request out for each, which a second ask joins
+// installedOn: the machines an Install was started on. An installer ends when it ends, and a
+// list from before then lacks its agent, so there each open asks afresh and waits, as it did
+// before lists were kept.
+const agentLists = new Map(), asking = new Map(), installedOn = new Set(); // asking: the request out for each, which a second ask joins
 function fetchAgents(machine, fresh = false) {
   if (fresh || !asking.has(machine)) {
     const ask = request(onMachine("/api/launchers", machine)).then((d) => {
       if (asking.get(machine) !== ask) return; // a fresher ask replaced it
       agentLists.set(machine, d);
-      installing.get(machine)?.forEach((name, _, wait) => { if (!d.installing?.includes(name)) wait.delete(name); });
     }).finally(() => { if (asking.get(machine) === ask) asking.delete(machine); });
     asking.set(machine, ask);
   }
@@ -2952,7 +2952,7 @@ async function loadLaunch(switched = false) {
   // Suggestions only (open panes' and past agent sessions' directories); any path works.
   // Only this load's: a slower answer from the machine picked before must not land.
   request(onMachine("/api/sessions/dirs", machine)).then((d) => { if (mine()) $("launch-dirs").replaceChildren(...d.dirs.map((dir) => new Option(dir))); }, () => {});
-  const fresh = !!installing.get(machine)?.size;
+  const fresh = installedOn.has(machine);
   if (fresh) agentLists.delete(machine);
   const asked = fetchAgents(machine, fresh);
   try {
@@ -3053,7 +3053,7 @@ function moreAgents(more, machine) {
       launching = install.disabled = true; launchSay(`Installing ${agent.label}...`);
       try {
         const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {});
-        installing.set(machine, (installing.get(machine) || new Set()).add(agent.name));
+        installedOn.add(machine); asking.delete(machine); // an answer still out is from before it
         if (current()) { $("launch-dialog").close(); openLaunched(data.pane_id, undefined, undefined, "terminal"); }
       } catch (error) { if (current()) launchSay(error.detail || "The install could not be confirmed. Check sessions before retrying.", true); }
       finally { launching = install.disabled = false; }

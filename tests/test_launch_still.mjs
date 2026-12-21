@@ -146,8 +146,7 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
     let phase = "offer";
     await step("an installed agent is there on the very next open once its installer is done", both(launchers((route) => route.fulfill({ json: {
       launchers: agents(...phase === "done" ? ["Claude", "Gemini"] : ["Claude"]).json.launchers,
-      more: phase === "offer" ? [{ name: "gemini", label: "Gemini", desc: "An agent", icon: "/tmux-logomark.svg", source: "npm", command: "npm i gemini" }] : [],
-      installing: phase === "busy" ? ["gemini"] : [] } })),
+      more: phase === "offer" ? [{ name: "gemini", label: "Gemini", desc: "An agent", icon: "/tmux-logomark.svg", source: "npm", command: "npm i gemini" }] : [] } })),
     (page) => page.route("**/api/agents/gemini/install", (route) => route.fulfill({ json: { ok: true, pane_id: "%9" } }))), async (page) => {
       await page.click("#new-window");
       await page.click("#launch-more > summary"); await page.click("#launch-more details summary");

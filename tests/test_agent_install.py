@@ -99,11 +99,9 @@ def test_a_running_install_is_not_started_twice(_host, monkeypatch):
     cmdline = {"77": "sh\0-c\0npm install -g --prefix ~/.local @openai/codex; exec sh\0"}
     monkeypatch.setattr(T, "proc_read", lambda pid, _name: cmdline.get(pid, ""))
     client = TestClient(S.app)
-    got = client.get("/api/launchers").json()
-    assert "codex" not in [m["name"] for m in got["more"]] and got["installing"] == ["codex"]
+    assert "codex" not in [m["name"] for m in client.get("/api/launchers").json()["more"]]
     assert client.post("/api/agents/codex/install").status_code == 409
     cmdline["77"] = "bash\0"
-    assert client.get("/api/launchers").json()["installing"] == []
     assert client.post("/api/agents/codex/install").status_code == 200
 
 
