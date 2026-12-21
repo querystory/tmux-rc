@@ -6,7 +6,7 @@
 import { block } from "/m/composer.js";
 import { FILTERS, esc, isRunning, markWorking, newestFirst, paneHeadline, paneName, sessionOf, since } from "/m/pane-model.js";
 
-export const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"] };
+export const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"], antigravity: ["Antigravity", "Google"] };
 // What crosses to the other vendor, for both sheets' consent step.
 export const carries = (to) => `Messages carry over word for word; tool calls and their output as notes, each cut to 4,000 characters; reasoning stays behind.${to === "claude" ? " A long conversation keeps its first request and the newest turns that fit, and a very long turn only its start." : ""}`;
 // No status means no answer at all: the server may have done it, so never just "could not".
@@ -43,7 +43,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
   let from, to, targets, rows = [], list = [], step = 0, exits = 0, running = false, stopping = false;
   const mine = (p) => panes().filter((q) => q.tool === p.provider && p.panes.includes(q.pane_id) && !q.ending);
   // Offered while the agent has another signed-in account, and this one sessions to move.
-  const offered = (p) => { const [first] = p ? mine(p) : []; return !!first && accounts.moveTargets(first.pane_id, p.provider).length > 0; };
+  const offered = (p) => { const [first] = p ? mine(p) : []; return !!first && accounts.moveTargets(first).length > 0; };
   const vendor = () => to && to.provider !== from.provider && AGENT[to.provider][1];
   const midTurn = (on) => { const k = on.filter((r) => isRunning(r.pane)).length; return k ? `${k === 1 ? "1 is" : `${k} are`} working: ${k === 1 ? "its copy stops" : "their copies stop"} mid-turn.` : ""; };
   // An account's room is its fullest window's; one on the same login has none to offer.
@@ -175,7 +175,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     const now = Date.now(); // one clock, so each pane is in exactly one section
     rows = mine(from).sort(newestFirst).map((pane) => ({ pane, state: order.find((s) => FILTERS[s](pane, now)), on: false }))
       .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state)); // the sheet's order, so the moves' too
-    targets = [from.provider, OTHER_AGENT[from.provider]].flatMap((t) => accounts.moveTargets(rows[0].pane.pane_id, from.provider, t));
+    targets = [from.provider, OTHER_AGENT[from.provider]].filter(Boolean).flatMap((t) => accounts.moveTargets(rows[0].pane, t));
     pick();
   }
   return { offered, open, busy: () => !!held() };
