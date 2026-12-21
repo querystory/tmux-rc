@@ -212,6 +212,31 @@ def test_blank_runs_reach_the_model_as_one_blank_row(monkeypatch):
     assert classify.claude_mode(classify._visible(text)) == "auto mode"
 
 
+def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
+    # A command streaming output into a tall window, its header long gone above the
+    # viewport: the viewport goes whole, history fills what is left of LLM_ROWS, and a dim
+    # run the cut lands in is reopened.
+    dim = [f"\x1b[2mtool row {i}" for i in range(400)]
+    rows = ["● Bash(pytest -q)", *dim[:-1], dim[-1] + "\x1b[0m",
+            *[f"out {i}" for i in range(140)], "", "❯ "]
+    monkeypatch.setattr(tmux, "_run", _prints("\n".join(rows) + "\n-1 80\n"))
+    text = tmux.capture_pane("%1", mark_dim=True)
+    sent = []
+    pane = tmux.Pane("work", "0", "bash", "0", "%1", "claude", "t", "/home/x")
+    classify.classify(pane, text, lambda system, user: sent.append(user) or {"activity": "idle"},
+                      prior=[text])
+    view, (_, screen) = tmux.llm_view(text), text.split(tmux.VISIBLE_SCREEN)
+    assert view.count(tmux.VISIBLE_SCREEN) == 1 and view.endswith(screen)
+    inked = sum(map(bool, map(str.strip, view.split("\n"))))
+    assert inked == tmux.LLM_ROWS + 1  # and the boundary's own row
+    assert view.startswith(tmux.DIM_OPEN + "tool row 341\n")
+    assert sent[0].count("tool row 341\n") == 2 and "tool row 340" not in sent[0]  # prior too
+    panel = f"{tmux.SIDE_PANEL}\nfiles\n{tmux.VISIBLE_SCREEN}"  # goes whole, like the screen
+    assert panel in tmux.llm_view(text.replace(tmux.VISIBLE_SCREEN, panel))
+    plain = tmux.strip_dim(text)[-2000:]  # no boundary: all of it is the screen
+    assert tmux.llm_view(plain) == plain
+
+
 def test_real_tall_pane_moves_its_top_rows_into_history(tmp_path, monkeypatch):
     import shutil
     import subprocess
