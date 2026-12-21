@@ -65,11 +65,11 @@ def search(query: str) -> list[dict]:
         reply = run_gh(["api", "graphql", "-f", f"query={body}"], 90)
         try:
             found = json.loads(reply or "{}")["data"]["s"]
+            page, more = found["pageInfo"], [n for n in found["nodes"] if n]
         except (ValueError, KeyError, TypeError):
             sys.exit("GitHub did not answer, and the digest is made of your pull requests there. "
                      "Is gh installed and signed in? See docs/getting-started.md, GitHub CLI.")
-        nodes += [n for n in found["nodes"] if n]
-        page = found["pageInfo"]
+        nodes += more
         after = f', after: "{page["endCursor"]}"' if page["hasNextPage"] else None
     return nodes
 

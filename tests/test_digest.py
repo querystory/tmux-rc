@@ -203,7 +203,8 @@ def test_scorer_fails_unsafe_advice_and_counts_regrouping():
     assert not result["pass"] and result["agreement"] < .85 and "-2 3 themes" in result["notes"]
 
 
-@pytest.mark.parametrize("reply", [None, "", '{"message": "Bad credentials"}', '{"data": null}'])
+@pytest.mark.parametrize("reply", [None, "", '{"message": "Bad credentials"}', '{"data": null}',
+                                   '{"data": {"s": null}, "errors": [{}]}'])
 def test_without_github_it_says_so_and_marks_no_page_updating(monkeypatch, tmp_path, reply):
     """None: gh missing. "": signed out."""
     monkeypatch.setattr(digest, "run_gh", lambda *_: reply)
