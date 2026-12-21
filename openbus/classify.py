@@ -528,6 +528,15 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
     trust? (Like your own code, …"), so the prompt's row runs on past it."""
     asked, quote = _fold(prompt)
     screen, seen = _fold(visible, asked := asked[:-1])
+    # A narrow pane hard-wraps a long token (a URL, a path, a long identifier) anywhere,
+    # across rows and their bars: inside one, a single row break is no word break.
+    words: list[list[int]] = [[]]
+    for k, (*_, gap) in enumerate(quote[:-1]):
+        if gap and words[-1]:
+            words.append([])
+        words[-1].append(k)
+    long = {k for word in words if len(word) >= 24 or any(quote[k][0] == "/" for k in word)
+            for k in word}
     found = []
     for at in [i for i in range(len(screen)) if asked and screen.startswith(asked, i)]:
         end = at + len(asked)
@@ -538,7 +547,8 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
         # link it quotes is the one there.
         if cut or any(
                 url not in ("", seen[i][2]) or (i > at and bool(gap) != bool(seen[i][3])
-                and not (screen[i - 1] == "-" and seen[i][3].count("\n") == 1))
+                and not ((screen[i - 1] == "-" or i - at in long)
+                         and seen[i][3].count("\n") == 1))
                 for i, (*_, url, gap) in enumerate(quote[:-1], at)):
             continue
         lo, (_, after, _, gap) = seen[at][1], seen[end]

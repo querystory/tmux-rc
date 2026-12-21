@@ -2508,3 +2508,13 @@ def test_omp_question_above_its_footer_is_not_a_title():
     assert asks(ask, "  Should I publish the release\n  notes now?")
     assert asks("Use this marker?", "  Use this marker? π > means idle.")
     assert not asks(ask, f"          {ask}")
+
+
+def test_a_long_url_wrapped_across_a_bar_is_one_word():
+    """A narrow pane hard-wraps a long URL mid-token, across its frame's bar: inside a long
+    token one row break is no word break, while a short word or a blank row still splits."""
+    prompt = "Open the draft at https://docs.example.org/meadow/spring-planting.html now?"
+    rows = " │  Open the draft at https://docs.example.org/meadow/sp\n │  ring-planting.html now?"
+    assert classify_mod._occurrences(prompt, rows)
+    assert not classify_mod._occurrences(prompt, rows.replace("\n", "\n │\n"))
+    assert not classify_mod._occurrences("yes", "y\nes")
