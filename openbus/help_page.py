@@ -224,7 +224,8 @@ def problems(data: Help, panes: dict[str, dict], own: str | None = None) -> list
         out += [f"decision {d.id}: {p} asks {now!r} now: read it again, then put that in asked"
                 if (now := question(panes[p])) else f"decision {d.id}: {p} asks nothing now: "
                 "read it again, then settle it or take it out of asked"
-                for p in d.panes if p in panes and d.asked.get(p, "") != question(panes[p])]
+                for p in dict.fromkeys([*d.panes, *waiting(d, panes)])
+                if p in panes and d.asked.get(p, "") != question(panes[p])]
     buttons = [b for d in data.decisions for b in d.buttons] + [
         r.button for r in data.ready if r.button]
     out += [f"button {b.label!r}: {b.pane} shows choices to pick from, which a typed line can't "
@@ -291,6 +292,14 @@ def question(state: dict) -> str:
 
 def waits(state: dict) -> bool:
     return state.get("activity") == "waiting" and state.get("waiting_on") != "external"
+
+
+def waiting(d: Decision, panes: dict[str, dict]) -> list[str]:
+    """The panes a decision gets a Snooze for: each it names or a button sends to that waits on
+    the person. A button may target a pane outside d.panes; the app counts it toward Snoozed,
+    so it gets a Snooze too, or the decision could never rest (help_page.js)."""
+    return [p for p in dict.fromkeys([*d.panes, *(b.pane for b in d.buttons)])
+            if p in panes and waits(panes[p])]
 
 
 def kind(path: str) -> str:
@@ -459,6 +468,12 @@ class Page:
                 f'href="{self.pane(b.pane)}&amp;draft={quote(b.text, safe="")}">'
                 f"{escape(b.label)}</a>")
 
+    def snooze(self, pane: str, named: bool = False) -> str:
+        """In the app it opens the app's own snooze sheet for the pane, so the person picks how
+        long; in a tab of its own it opens the pane, which has the same Snooze."""
+        return (f'<a class="btn alt snz" {self.watch(pane)} href="{self.pane(pane)}">'
+                f'Snooze{f" {self.name(pane)}" if named else ""}</a>')
+
     def facts(self, rows: Facts) -> str:
         return "<dl>" + "".join(f"<dt>{escape(a)}</dt><dd>{escape(b)}</dd>"
                                 for a, b in rows) + "</dl>"
@@ -520,6 +535,7 @@ class Page:
         wait = f"Waiting {ago(self.now - min(asked))}" if asked else ""
         seen = self.evidence(d)
         who = "".join(self.session(p, watch=waits(self.panes[p])) for p in d.panes)
+        snoozes = waiting(d, self.panes)
         return (f'<article class="dec" id="d-{escape(d.id)}"><button class="head" '
                 f'aria-expanded="false"><b>{escape(d.question)}</b>'
                 f'<span class="why">{escape(d.advice)}</span><span class="wt">{wait}</span>'
@@ -527,6 +543,7 @@ class Page:
                 f'<div class="body{"" if seen else " plain"}"><div class="vis">{seen}</div>'
                 f'{self.facts(d.facts)}{self.frees(d)}<div class="act">'
                 + "".join(self.button(b, main=not i) for i, b in enumerate(d.buttons))
+                + "".join(self.snooze(p, len(snoozes) > 1) for p in snoozes)
                 + self.links(d.links) + "</div></div>"
                 + (self.pr(d.pr, inner=True) if d.pr else "") + "</article>")
 
