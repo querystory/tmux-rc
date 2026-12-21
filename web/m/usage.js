@@ -142,3 +142,20 @@ export function moreUsage(quiet) {
   const names = quiet.flatMap(a => a.error ? [who(a)] : a.windows.map(w => `${who(a)} ${w.window} ${Math.round(w.pct)}%`));
   return names.length ? `<button type="button" id="usage-more" title="${esc(`Quiet: ${names.join(', ')}`)}">+${names.length}</button>` : '';
 }
+
+// The instant the usage view charts readings taken at `at` up to, on the server's clock however
+// wrong the phone's is: `at` itself while it is recent (a refresh is a minute apart, and one
+// instant draws the same pixels), then moved on by the time since, so a window that has reset
+// meanwhile says so even while fetches fail. That time adds up, between two asks, the more of
+// the two clocks: the monotonic one ignores a phone setting its clock back, the wall one counts
+// a sleep that paused the monotonic one. A server too old to say `at` reads the phone's clock.
+export const READING_FRESH_MS = 120000;
+export function readingClock(at, read = () => [performance.now(), Date.now()]) {
+  let [mono0, wall0] = read(), since = 0;
+  return () => {
+    const [mono, wall] = read();
+    since += Math.max(mono - mono0, wall - wall0);
+    [mono0, wall0] = [mono, wall];
+    return at === undefined ? wall : at + (since < READING_FRESH_MS ? 0 : since);
+  };
+}

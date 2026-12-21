@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, quotaNext, HIGH_PCT, logo } from "../web/m/usage.js";
+import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, quotaNext, HIGH_PCT, logo, readingClock, READING_FRESH_MS } from "../web/m/usage.js";
 import { badge } from "../web/m/accounts.js";
 import { LOGOS } from "../web/m/pane-model.js";
 
@@ -161,4 +161,25 @@ test("a move names the account it went to, unless that is only the agent's own n
   assert.equal(onAccount({ provider: "codex", name: "Codex", default: true, label: null, who: "" }), "");
   assert.equal(onAccount({ provider: "codex", name: "Codex", default: false, label: "Codex", who: "" }), " on Codex");
   assert.equal(onAccount({ provider: "codex", name: "ada@example.org", default: true, who: "ada@example.org" }), " on ada@example.org");
+});
+
+test("a reading is charted at its own instant while fresh, then moves on, never back", () => {
+  const AT = 1_000_000, MIN = 60000;
+  let mono = 0, wall = 5 * MIN; // the phone's wall clock is five minutes off the server's
+  const clock = readingClock(AT, () => [mono, wall]);
+  assert.equal(clock(), AT);
+  mono += MIN; wall += MIN;
+  assert.equal(clock(), AT); // fresh: the same instant, the same pixels
+  mono += 2 * MIN; wall += 2 * MIN;
+  assert.equal(clock(), AT + 3 * MIN);
+  wall += 10 * MIN; // asleep: the monotonic clock paused
+  assert.equal(clock(), AT + 13 * MIN);
+  wall -= 6 * MIN; // the phone sets its clock back
+  assert.equal(clock(), AT + 13 * MIN);
+  mono += 3 * MIN; wall += 3 * MIN;
+  assert.equal(clock(), AT + 16 * MIN); // and it keeps moving
+  wall += 5 * MIN; // asleep again
+  assert.equal(clock(), AT + 21 * MIN);
+  assert.ok(READING_FRESH_MS > MIN);
+  assert.equal(readingClock(undefined, () => [mono, wall])(), wall); // an older server: the phone's
 });

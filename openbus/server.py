@@ -1023,17 +1023,20 @@ def put_goal(body: GoalBody, request: Request):
 async def get_usage(past: float = 0):
     """Each Claude, Codex, Antigravity and Gemini CLI account's plan windows, trend and
     projection; with ?past=<days>, the windows that ended in those days too (the usage
-    view's sawtooth). With peers, theirs too: one meter per login, however many machines it
-    runs on (peers.merge_usage)."""
+    view's sawtooth), and the instant it was read at, which the view charts up to: the
+    readings' own clock, not the phone's. One instant picks the readings, the windows that
+    ended and the stamp, so a sample stamped after it is in none of them. With peers, theirs
+    too: one meter per login, however many machines it runs on (peers.merge_usage)."""
     usage = getattr(app.state, "usage", None)
-    local = await asyncio.to_thread(usage.report, past=past) if usage else []
+    now = usage.clock() if usage else time.time()
+    local = await asyncio.to_thread(usage.report, now, past=past) if usage else []
     # A spent agy login's way on: the launcher that signs agy in by gcloud ADC, if one is set up.
     first = {e["label"]: e for e in reversed(_launchers())}  # new_window's lookup: first wins
     adc = next((label for label, e in first.items() if _adc_launcher(e["command"])), None)
     local = [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
              for a in local]
     if not (fleet := getattr(app.state, "fleet", None)):
-        return {"accounts": local}
+        return {"accounts": local, "now": now * 1000}
     mine, theirs, used = await asyncio.gather(asyncio.to_thread(_local_accounts),
                                               fleet.fetch("/api/accounts"),
                                               fleet.fetch("/api/usage", past=past))
@@ -1041,7 +1044,8 @@ async def get_usage(past: float = 0):
     # A peer whose accounts didn't answer this time has no identity mapping: its meter on a
     # login shared with the hub would come in as a second one, so it waits for the next poll.
     return {"accounts": merge_usage(merged, local, {
-        name: doc.get("accounts", []) for name, doc in used.items() if name in theirs})}
+        name: doc.get("accounts", []) for name, doc in used.items() if name in theirs}),
+        "now": now * 1000}
 
 
 def _adc_launcher(command: str) -> bool:

@@ -385,6 +385,8 @@ def by_family(entry: dict, used) -> list[dict]:
 class PlanUsage:
     """Discovers accounts from the panes, samples them into History, reports for the UI."""
 
+    clock = staticmethod(time.time)  # the demo fleet's runs at its own fixed instant
+
     def __init__(self, history, fetch=fetch_claude, read=read_codex, profiles=None, google=None):
         self.history, self.fetch, self.read, self.google = history, fetch, read, google
         # The config dirs worth metering with no pane on them: the daemon passes the listed
@@ -463,7 +465,7 @@ class PlanUsage:
         fam = name.split(" ", 1)[-1]
         return bool(self.history) and any(
             self.history.used_since(tool, key, f"{google_quota.window_name(s)} {fam}",
-                                    now - USED_DAYS * 86400) for s in google_quota.SPANS)
+                                    now - USED_DAYS * 86400, now) for s in google_quota.SPANS)
 
     def _prior(self, tool: str, key: str, now: float) -> dict:
         """The length each window still open was read as (google_quota.span)."""
@@ -503,13 +505,14 @@ class PlanUsage:
                 "hit_at": next((t * 1000 for t, p in samples if p >= 100), None)}
 
     def report(self, now: float | None = None, past: float = 0) -> list[dict]:
-        now = time.time() if now is None else now
+        now = self.clock() if now is None else now
         accounts = self.accounts  # one snapshot: poll() swaps it from a worker thread
         out = []
         for (tool, key), account in accounts.items():
             # A failed read keeps showing the last reading while it is recent (STALE_OK),
             # marked with its age; older numbers would mislead. No History: none to show.
-            rows = self.history.latest_usage(tool, key) if self.history else []
+            # Read as of `now`: a sample stamped after it is past every cutoff here.
+            rows = self.history.latest_usage(tool, key, now) if self.history else []
             newest = max((r[2] for r in rows), default=0)
             if account["error"] and now - newest > STALE_OK:
                 rows = []

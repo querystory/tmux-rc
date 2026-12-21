@@ -16,7 +16,7 @@ import { overscroll, overscrollState, RESIST_PX, IDLE_MS } from "/m/overscroll.j
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { tmuxKey, inputQueue } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
-import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, logo as providerLogo } from "/m/usage.js";
+import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, readingClock, logo as providerLogo } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
 import { setupAccounts, bareNames, onAccount } from "/m/accounts.js";
 import { setupRestore } from "/m/restore.js";
@@ -994,7 +994,7 @@ const refreshHistory = (force) => refreshAtlasHistory(request, () => { if (dashb
 // The wide sidebar keeps them all unless the same setting is Off, the one choice Settings
 // offers there: someone paying per token has no plan limits to watch.
 const USAGE_MODES = { auto: "Auto", on: "On", off: "Off" };
-let usage = [], noDigest = false, cachedAt = 0, usageMode = "auto", usagePast = 0, cachedSeq = 0;
+let usage = [], usageAt, usageClock = Date.now, noDigest = false, cachedAt = 0, usageMode = "auto", usagePast = 0, cachedSeq = 0;
 try { const saved = localStorage.getItem("tmuxrc-usage"); if (Object.hasOwn(USAGE_MODES, saved)) usageMode = saved; } catch {}
 // A strip's last card: the quiet meters' "+N" and, when a reading was kept through failed
 // reads, how old, once rather than on every card. Redrawn only when changed or wiped.
@@ -1033,8 +1033,10 @@ const paintUsage = steady(() => {
     const p = (a.dirs || []).map(accounts.profile).find((p) => p?.signed_in);
     return { ...a, acct: p, chip: p ? accounts.chip(p, providerLogo(a.provider, true)) : accounts.profiled(a.provider) ? "" : bareChip({ ...a, family: null }) }; // the view adds the quota
   }).filter((a) => a.acct || !accounts.profiled(a.provider) || !accounts.list().length); // a removed account drops out, as in accounts.usage()
-  renderUsageView(cardView("Plan usage", usageView), list, { refetch: () => refreshCached(true), icon: licon("filter", 16) });
+  renderUsageView(cardView("Plan usage", usageView), list, { clock: usageClock, refetch: () => refreshCached(true), icon: licon("filter", 16) });
 });
+// On that clock once the reading is stale, fetched or not: a window that resets offline says so.
+setInterval(() => { if (page === "usage" && !document.hidden && usageClock() !== usageAt) paintUsage(); }, 60000);
 const usageView = document.createElement("section");
 usageView.className = "atlas-panel usage-view";
 usageView.ariaLabel = "Plan usage over time";
@@ -1477,7 +1479,9 @@ async function refreshCached(force) {
   noDigest ||= d.reason?.status === 404;
   if (d.value) html($("digest-body"), d.value); // unread or unreadable: no card
   show("digest-card", d.value); show("digest-weekly", w.value?.ok);
-  if (u.status === "fulfilled") usage = u.value.accounts || [];
+  if (u.status === "fulfilled") {
+    ({ accounts: usage = [], now: usageAt } = u.value); usageClock = readingClock(usageAt);
+  }
   paintUsage(); render();
 }
 

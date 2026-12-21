@@ -214,8 +214,10 @@ const windowOf = ({ min, max }, now) => {
 };
 
 // `all`: every account, named as app.js names them (acct, chip); the view shows `chosen`.
+// `clock`: the instant to chart up to, asked on every redraw (app.js keeps it on the
+// server's clock, so the charts end where the readings do).
 export function renderUsageView(root, all, options) {
-  const { now = Date.now(), refetch, icon } = options;
+  const { clock = Date.now, refetch, icon } = options, now = clock();
   if (!view) view = setup(root, refetch, icon);
   view.again = () => renderUsageView(root, all, options);
   const ids = [...new Set(all.map(idOf))], solo = a => ids.filter(k => k.startsWith(`${a.provider} `)).length < 2;
@@ -297,7 +299,7 @@ function setup(root, refetch, icon) {
     const more = usageDays();
     picked = r; zoom = null;
     if (usageDays() > more) refetch();
-    paint();
+    view.again(); // its extent and the clock, read afresh
   });
   // Which accounts to chart: the header-picker menu the list's filter uses, several at once,
   // open while picking. None ticked is all.
