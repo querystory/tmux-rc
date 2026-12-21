@@ -125,4 +125,4 @@ def _refresh(was: _Read, pane_id: str, rows: list[str]) -> None:
             if new is not None:
                 was.rows, was.count = rows, new
             elif kept is None:
-                was.count = 0  # unread, and the old footer is gone: the plain bottom
+                was.count, was.rows = 0, []  # unread, the old footer gone: the plain bottom

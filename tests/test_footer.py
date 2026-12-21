@@ -159,3 +159,13 @@ def test_the_screen_last_read_is_read_again_after_reopening_cleared_it(pane):
     pane([*TALK, *MENU], 3600)
     pane([*TALK, *BOX, *STATUS], footer.GAP)
     assert pane([*TALK, *BOX, *STATUS], 0.25) == 3
+
+
+def test_the_screen_last_read_is_read_again_after_a_failed_read_cleared_it(pane):
+    pane.answers = [3, None, 3]
+    pane([*TALK, *BOX, *STATUS])
+    for _ in range(40):  # watched all along; its read fails: the plain bottom
+        pane([*TALK, *MENU], 0.25)
+    for _ in range(40):
+        got = pane([*TALK, *BOX, *STATUS], 0.25)
+    assert (got, len(pane.asked)) == (3, 3)
