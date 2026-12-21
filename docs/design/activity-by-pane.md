@@ -28,9 +28,11 @@ state, never its title, and recording titles would grow every inventory row for 
 changes as the agent works. A row whose pane is still open shows its current title; one that
 ended shows when ("ended 14:36"). On a phone the tool's logo stands in for its name.
 
-**Blank means no observation.** A run ends where the daemon stopped covering it (the same
-COVERAGE the Activity chart uses for its gaps), so a restart or a sleeping laptop shows as
-a blank, never as a state carried forward.
+**Blank means the row has no run there.** A run ends where the daemon stopped covering it
+(the same COVERAGE the Activity chart uses for its gaps), so a restart or a sleeping laptop
+shows as a blank, never as a state carried forward. A blank also follows a pane that closed,
+or precedes one not yet open; a tap tells them apart: Not open where the daemon was watching,
+No observation where it was not, and the session a pane that moved went to.
 
 **Opens at the busiest minute.** The cursor starts where the most panes were running, the
 moment most worth reading; play rewinds to midnight from the end.

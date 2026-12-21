@@ -31,8 +31,10 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   const head = root.querySelector(':scope > .landing-head') || pageHead('Activity by pane', icon, back);
   if (!data) return root.replaceChildren(head, el('p', 'muted', loading ? 'Loading today…' : 'History unavailable. Retrying automatically.'));
   const d = data; // this view's day: a later fetch or midnight reaches its handlers only by a rebuild
-  // Drawn and read to the second; the slider and playback step by the minute, read at its middle.
+  // Drawn and read to the second; the slider steps by the minute, read at its middle, and playback
+  // by five, so the day plays in about 13 s.
   const E = Math.max(1, (d.now - d.since) / 1000), N = Math.ceil(E / 60), sample = k => Math.min(k * 60 + 30, E - 0.5);
+  const TINY = E / 300, tick = (r, s) => r.runs.find(([a, b]) => b - a < TINY && Math.abs((a + b) / 2 - s) < TINY);
   const time = (s, second) => clock(d.since + s * 1000, second);
   const all = d.panes.filter(p => (!scope.tools?.length || scope.tools.includes(p.tool)) && (!scope.session || p.session === scope.session)).map(p => ({
     ...p, busy: p.runs.reduce((t, [a, b, s]) => t + (s === IDLE ? 0 : b - a), 0),
@@ -59,10 +61,12 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
     label.title = r.title ? r.name : `${r.name} · ended ${time(r.end)}`;
     if (logo) label.append(Object.assign(el('img'), { src: logo, alt: '' }));
     label.append(el('b', logo ? 'af-tool' : '', r.tool), r.title ? el('span', '', r.title) : el('i', '', `ended ${time(r.end)}`), r.dot = el('span', 'af-dot'));
-    // Each run at its recorded width, never widened: a marker wider than its run paints time no
-    // run covered (an outage among it). At a day's scale a stretch of seconds falls under a pixel;
-    // the cursor's counts and dots still read it.
-    for (const [a, b, s] of r.runs) r.bar.append(svg('rect', { x: a, y: 0, width: b - a, height: 1, fill: `var(--chart-s${s})` }));
+    // Each run at its recorded width, never widened into time no run covered. One too short to
+    // see (TINY: about a pixel on a phone) gets a 2px tick at its middle too, which a tap reads.
+    for (const [a, b, s] of r.runs) {
+      r.bar.append(svg('rect', { x: a, y: 0, width: b - a, height: 1, fill: `var(--chart-s${s})` }));
+      if (b - a < TINY) r.bar.append(svg('line', { x1: (a + b) / 2, x2: (a + b) / 2, y1: 0, y2: 1, stroke: `var(--chart-s${s})`, 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }));
+    }
     r.bar.dataset.row = i;
     field.append(label, r.bar);
   });
@@ -84,11 +88,11 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   // The stretch under second s of a row: its run, or the gap between two, split where the
   // daemon's watch began or ended (watched, the pane was not open; else nothing was seen).
   const read = (r, s) => {
-    const run = within(r.runs, s), watched = within(d.covered, s);
+    const run = within(r.runs, s), watched = within(d.covered, s), moved = !run && all.find(x => x.uid === r.uid && within(x.runs, s));
     const a = run ? run[0] : Math.max(0, ...r.runs.filter(x => x[1] <= s).map(x => x[1]), ...d.covered.flat().filter(t => t <= s));
     const b = run ? run[1] : Math.min(E, ...r.runs.filter(x => x[0] > s).map(x => x[0]), ...d.covered.flat().filter(t => t > s));
     const short = b - a < 120; // a stretch under two minutes reads to the second
-    tip.textContent = `${r.name}\n${run ? STATES[run[2]] : watched ? 'Not open' : 'No observation'} ${time(a, short)}–${b >= Math.floor(E) ? 'now' : time(b, short)}`;
+    tip.textContent = `${r.name}\n${run ? STATES[run[2]] : moved ? `In ${moved.session}` : watched ? 'Not open' : 'No observation'} ${time(a, short)}–${b >= Math.floor(E) ? 'now' : time(b, short)}`;
     tip.hidden = false;
     const fb = field.getBoundingClientRect(), box = r.bar.getBoundingClientRect();
     tip.style.top = `${box.bottom - fb.top + 6}px`;
@@ -99,7 +103,7 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   const settle = () => { if (busy && !timer && !held && !sliding) { busy = false; changed(); } };
   const stop = () => { clearInterval(timer); timer = null; play.innerHTML = icon('play', 16); play.ariaLabel = 'Play the day'; settle(); };
   const second = e => { const box = held.bar.getBoundingClientRect(); return Math.max(0, Math.min(E - 0.5, (e.clientX - box.left) / box.width * E)); };
-  const point = e => { const s = second(e); set(s); read(held, s); inspected = [held.uid, held.session, held.tool, s]; };
+  const point = e => { const t = tick(held, second(e)), s = t ? (t[0] + t[1]) / 2 : second(e); set(s); read(held, s); inspected = [held.uid, held.session, held.tool, s]; };
   const unread = () => { tip.hidden = true; inspected = null; };
   range.oninput = () => { stop(); unread(); set(sample(+range.value)); };
   range.onpointerdown = () => { sliding = busy = true; };
