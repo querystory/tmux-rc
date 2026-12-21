@@ -52,8 +52,8 @@ own midnight, so a phone in another timezone still sees its day; the server hold
 last 26 hours, which bounds the work.
 
 The cost is decoding each distinct inventory of the day once per request, a few hundred
-milliseconds on a busy machine's day. That is paid only while the view is open, at most once
-a minute, so it was not worth a cache or a new table. Recording per-pane runs as they happen
+milliseconds on a busy machine's day. That is paid only while the view is open and shown, at
+most once a minute (a failed read retries after half that), so it was not worth a cache or a new table. Recording per-pane runs as they happen
 would make the read free, but would add a second write path that has to agree with the
 inventories forever.
 

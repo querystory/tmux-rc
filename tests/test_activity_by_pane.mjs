@@ -19,12 +19,12 @@ test("a refetch keeps the row last read as the tab stop", { skip: !demo && "no P
     assert.equal(await focused(), "af-range");
     await page.keyboard.press("ArrowRight"); // a new time, which closes the row's tip
     // A minute on, the next render refetches the day and redraws the view.
-    const now = await page.evaluate(() => Date.now());
+    const now = await page.evaluate(() => Date.now()), slider = await page.$("#dash-page .af-range");
     await page.clock.setSystemTime(now + 61000);
-    const refetched = page.waitForResponse((r) => r.url().includes("/api/history/panes"));
+    const refetched = page.waitForResponse((r) => r.url().includes("/api/history/panes") && r.ok());
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await refetched;
-    await page.waitForTimeout(300);
+    await page.waitForFunction((old) => !old.isConnected, slider); // the view was redrawn
     assert.equal(await focused(), "af-range");
     await page.keyboard.press("Tab");
     assert.equal(await focused(), "1");
