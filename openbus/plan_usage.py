@@ -464,7 +464,10 @@ class PlanUsage:
         Lifted takes both: a window of the pane's one account read at 100% with its reset
         after the notice and now past, and every window of that account under its limit
         now, as the meter reads it. A limit the meter has no window for never reads 100%,
-        and a pane on several accounts (omp's) cannot tell which: both stay blocked."""
+        and a pane on several accounts (omp's) cannot tell which: both stay blocked. The
+        notice's own "resets 3pm" is not matched: it is free text, which code must not read
+        (AGENTS.md, Parser), so a reset of another window of the same account, after the
+        notice and with every window now under its limit, is taken as the evidence."""
         on = [(k, a) for k, a in self.accounts.items() if pane_id in a["panes"]]  # one snapshot
         if len(on) != 1 or not self.history:
             return None
