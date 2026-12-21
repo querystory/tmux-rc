@@ -464,16 +464,11 @@ def _session_chrome(text: str) -> list[str]:
                 and re.match(r"^\s*[─━]+\s+\S", candidates[i - 1])):
             chrome.append(candidates[i - 1])  # Claude title immediately above status.
         chrome.append(line)
-    if rename := _last_rename(text):
-        chrome.append(rename)
+    renames = [line for line in strip_dim(text).splitlines()
+               if re.match(r"^\s*[•●]\s+Thread renamed to \S", line)]
+    if renames:
+        chrome.append(renames[-1])
     return chrome
-
-
-def _last_rename(text: str) -> str | None:
-    """Codex's latest "Thread renamed to" notice, wherever it is on the capture."""
-    *_, rename = [None, *(line for line in strip_dim(text).splitlines()
-                          if re.match(r"^\s*[•●]\s+Thread renamed to \S", line))]
-    return rename
 
 
 def _session_evidence(text: str) -> str:
@@ -579,37 +574,25 @@ def _omp_asking_view(text: str) -> str:
 
 def _ask_view(text: str) -> str:
     """The screen a finished turn's ask or offer is read on: the viewport, and above it the
-    rest of Claude's final message (_final_message)."""
-    # The boundary sat between two rows: joined without the blank row it would leave, so
-    # a message wrapped across it still reads as one.
-    message, visible = _final_message(text), _visible(text)
-    return message + visible.removeprefix("\n") if message else visible
-
-
-def _final_message(text: str) -> str:
-    """The rest of Claude's final message above the viewport, when a long one begins above
-    the parser's viewport (tmux.VIEWPORT_ROWS), else "". Earlier turns stay out: a message
-    the user typed after, above the viewport, is not the final one (its stamp may sit above
-    the viewport too, with only the input box below). Each side of the boundary is
-    normalized on its own, so a side panel ends where it did."""
+    rest of Claude's final message when a long one begins above the parser's viewport
+    (tmux.VIEWPORT_ROWS). Earlier turns stay out: a message the user typed after, above
+    the viewport, is not the final one (its stamp may sit above the viewport too, with
+    only the input box below). Each side of the boundary is normalized on its own, so a
+    side panel ends where it did."""
     history, mark, _ = text.rpartition(VISIBLE_SCREEN)
+    visible = _visible(text)
     bullet = r"(?m)^[ \t]*● "
     # A message bullet in the viewport means the final message begins there, so history
     # is older; the agent list's "● main" row below the input box is no message.
-    if not mark or re.search(bullet, _AGENT_LIST_RE.sub("", _visible(text))):
-        return ""
-    *_, start = [None, *re.finditer(bullet, plain := _visible(history))]
+    if re.search(bullet, _AGENT_LIST_RE.sub("", visible)):
+        return visible
+    *_, start = [None, *re.finditer(bullet, plain := _visible(history) if mark else "")]
     message = plain[start.end():] if start else ""  # from its first word
-    return "" if _USER_ROW_RE.search(message) else message
-
-
-def _model_view(text: str) -> str:
-    """The capture as the model reads it (tmux.llm_view), keeping what the gates accept from
-    anywhere on it: all of a final message that begins above the viewport, and the latest
-    thread rename, put back on top if the cut took it."""
-    view = llm_view(text, sum(map(bool, map(str.strip, _final_message(text).split("\n")))))
-    rename = _last_rename(text)
-    return f"{rename}\n{view}" if rename and rename not in strip_dim(view) else view
+    if not message or _USER_ROW_RE.search(message):
+        return visible
+    # The boundary sat between two rows: joined without the blank row it would leave, so
+    # a message wrapped across it still reads as one.
+    return message + visible.removeprefix("\n")
 
 
 def _supported_question(question, text: str, tool, pane: Pane) -> bool:
@@ -1090,7 +1073,7 @@ def _with_prior(text: str, prior: list[str]) -> str:
     sees the trajectory. This keeps classification STABLE when content trickles in one
     line at a time (no re-deciding from scratch each frame → no flicker) and gives it
     material to describe what JUST happened. Each frame costs its tokens again, which is
-    why classify bounds them (_model_view). The LAST block is the current screen — the
+    why classify bounds them with tmux.llm_view. The LAST block is the current screen — the
     one to report state for."""
     if not prior:
         return text
@@ -1429,7 +1412,7 @@ def classify(  # noqa: PLR0913
     heuristic dict."""
     visible = _visible(text)
     process_tool = _host_tool(pane)
-    payload = _with_prior(_model_view(text), [*map(_model_view, prior or [])])
+    payload = _with_prior(llm_view(text), [*map(llm_view, prior or [])])
     payload = _with_recent_events(payload, recent_events or [])
     # Ground truth the model can't hallucinate past: tmux's foreground process for the
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server

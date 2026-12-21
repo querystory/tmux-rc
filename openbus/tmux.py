@@ -950,15 +950,15 @@ VIEWPORT_ROWS = 150
 LLM_ROWS = 200
 
 
-def llm_view(text: str, keep: int = 0) -> str:
+def llm_view(text: str) -> str:
     """A marked capture as the model reads it: the history above the VISIBLE_SCREEN
-    boundary cut to the inked rows left of LLM_ROWS once the screen's are counted, or to
-    its last `keep`, whichever is more. A side panel above the screen goes whole, uncounted,
-    as does a capture without a boundary, which is all screen."""
+    boundary cut to the inked rows left of LLM_ROWS once the screen's are counted. A side
+    panel above the screen goes whole, uncounted, as does a capture without a boundary,
+    which is all screen."""
     head, mark, screen = text.rpartition(VISIBLE_SCREEN)
     head, panel, side = head.rpartition(SIDE_PANEL)
     head, side = (head, side) if panel else (side, "")
-    room = max(keep, LLM_ROWS - sum(map(bool, map(str.strip, screen.split("\n")))))
+    room = LLM_ROWS - sum(map(bool, map(str.strip, screen.split("\n"))))
     rows = head.split("\n")
     inked = [i for i, row in enumerate(rows) if row.strip()]
     if len(inked) <= max(room, 0):

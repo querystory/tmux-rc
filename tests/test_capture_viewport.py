@@ -224,19 +224,6 @@ def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
     assert tmux.llm_view(plain) == plain
 
 
-def test_model_reads_all_of_a_final_message_begun_above_the_viewport(monkeypatch):
-    rows = ["❯ tidy up", *[f"old {i}" for i in range(300)], "● Keep the alias, or drop it?",
-            *[f"  - f{i}.py" for i in range(400)], "", "❯ "]
-    monkeypatch.setattr(tmux, "_run", _prints("\n".join(rows) + "\n-1 80\n"))
-    text = tmux.capture_pane("%1", mark_dim=True)
-    view = classify._model_view(text)
-    assert "Keep the alias, or drop it?" in view and "old 299" not in view
-    renamed = classify._model_view(f"• Thread renamed to tide-charts\n{'x' * 9}\n" * 2 + text)
-    assert renamed.count("Thread renamed to tide-charts") == 1
-
-
-
-
 def test_real_tall_pane_moves_its_top_rows_into_history(tmp_path, monkeypatch):
     import shutil
     import subprocess
