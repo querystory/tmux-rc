@@ -451,12 +451,15 @@ _bad_ttl_warned: str | None = None
 
 
 class _CacheEntry:
-    __slots__ = ("cached_hits", "hits", "inflight", "live", "retry_after", "used")
+    __slots__ = (
+        "ambiguous_update", "cached_hits", "hits", "inflight", "live", "retry_after", "used",
+    )
 
     def __init__(self) -> None:
         self.live: tuple[str, float, float] | None = None  # (name, safe_until, max_until)
         self.used = False                           # True once current live cache served a call
         self.inflight = False                       # True while background create/update runs
+        self.ambiguous_update = False               # True after timeout/5xx on caches.update
         self.retry_after: float | None = None
         self.hits: list[float] = []                 # last <= _CACHE_MIN_HITS request stamps
         self.cached_hits: list[float] = []          # last <= _CACHE_MIN_HITS cached read stamps
@@ -580,6 +583,7 @@ def _evict_cache(entry: _CacheEntry, cache_name: str, *, permanent: bool = False
             was_used = entry.used
             entry.live = None
             entry.used = False
+            entry.ambiguous_update = False
             entry.cached_hits.clear()
         cooldown = (
             _CACHE_RETRY_PERM_S if permanent
@@ -641,12 +645,14 @@ def _run_cache_worker(
                 with _cache_lock:
                     if entry.live is not None and entry.live[0] == update_name:
                         entry.live = (update_name, safe_until, max_until)
+                        entry.ambiguous_update = False
                 return
             except Exception as e:  # noqa: BLE001 - recreate only on 404 / NOT_FOUND
                 code = _error_code(e)
                 status = (getattr(e, "status", None) or "").upper()
                 if not (code == 404 or status == "NOT_FOUND" or "NOT_FOUND" in str(e)):
-                    if update_sent and code not in (400, 403, 501):
+                    is_ambiguous = update_sent and (code is None or code >= 500) and code != 501
+                    if is_ambiguous:
                         # Server may have already extended TTL before the timeout/5xx: keep
                         # safe_until conservative for reads, bump max_until to avoid dups.
                         possible_until = time.monotonic() + ttl
@@ -657,6 +663,7 @@ def _run_cache_worker(
                                     entry.live[1],
                                     max(entry.live[2], possible_until),
                                 )
+                                entry.ambiguous_update = True
                     _note_cache_failure(entry, e, "update")
                     return
                 logger.warning("Prompt cache update failed (%s)", str(e)[:120])
@@ -677,6 +684,7 @@ def _run_cache_worker(
                 if not evicted:
                     entry.live = None
                     entry.used = False
+                    entry.ambiguous_update = False
                     entry.cached_hits.clear()
                 if paused or evicted:
                     return
@@ -700,6 +708,7 @@ def _run_cache_worker(
             if entry.retry_after is None or time.monotonic() >= entry.retry_after:
                 entry.live = (name, safe_until, max_until)
                 entry.used = False
+                entry.ambiguous_update = False
                 entry.cached_hits.clear()
             else:
                 discarded = True
@@ -774,13 +783,20 @@ def _get_prompt_cache(model: str, system: str, types) -> tuple[_CacheEntry | Non
                     _spawn_cache_worker(entry, model, system, types, full_ttl, live[0])
             return entry, live[0]
 
-        if entry.inflight or (live is not None and now < live[2]):
-            # Leave entry.live intact while a worker is in flight or inside the
-            # [safe_until, max_until) expiry uncertainty window (no duplicate creates).
+        if entry.inflight:
+            return entry, None
+        if live is not None and now < live[2]:
+            # Inside [safe_until, max_until): never serve a potentially-expired cache or buy
+            # a blind duplicate. After an ambiguous update timeout's cooldown, probe via
+            # background caches.update to restore an extended cache or prove 404.
+            if (entry.ambiguous_update and not in_cooldown
+                    and len(entry.hits) >= _CACHE_MIN_HITS):
+                _spawn_cache_worker(entry, model, system, types, full_ttl, live[0])
             return entry, None
         if live is not None:
             entry.live = None
             entry.used = False
+            entry.ambiguous_update = False
             entry.cached_hits.clear()
         if not in_cooldown and len(entry.hits) >= _CACHE_MIN_HITS:
             _spawn_cache_worker(entry, model, system, types, initial_ttl, None)

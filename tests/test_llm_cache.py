@@ -537,7 +537,38 @@ def test_concurrent_cache_403_during_auth_refresh_skips_caches_create(env):
     assert len(fake.deletes) == 0
 
 
-def test_transient_update_timeout_bumps_max_until_without_extending_reads(env):
+def test_update_429_does_not_bump_max_until_and_resumes_after_5m(env):
+    fake, clock = env
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    margin = llm._CACHE_MARGIN_S
+    _warm_cache(clock, cached_reads=0)
+    entry = next(iter(llm._prompt_caches.values()))
+    orig_safe, orig_max = entry.live[1], entry.live[2]
+
+    # Trigger renewal at minute 8 (~480s) and fail with explicit 429 rejection.
+    clock.advance(initial_ttl - margin - 20)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"use-{i}") == {"activity": "idle"}
+        clock.advance(2)
+    fake.update_hook = lambda **_: (_ for _ in ()).throw(
+        _APIError("429 RESOURCE_EXHAUSTED", code=429, status="RESOURCE_EXHAUSTED"),
+    )
+    clock.advance(20)
+    assert llm.classify_text(_LONG_SYSTEM, "trigger-429") == {"activity": "idle"}
+    llm._wait_prompt_caches()
+    assert entry.live[1] == pytest.approx(orig_safe)
+    assert entry.live[2] == pytest.approx(orig_max)
+    assert not entry.ambiguous_update
+
+    # After 5m cooldown ends (minute 13, well before minute 38): normal creation resumes.
+    fake.update_hook = None
+    clock.advance(llm._CACHE_RETRY_TEMP_S + 10)
+    _warm_cache(clock, use_once=True)
+    assert len(fake.creates) == 2
+    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
+
+
+def test_ambiguous_update_timeout_holds_and_recovers_via_update_after_cooldown(env):
     fake, clock = env
     initial_ttl = llm._CACHE_INITIAL_TTL_S
     full_ttl = llm._CACHE_DEFAULT_TTL_S
@@ -558,23 +589,37 @@ def test_transient_update_timeout_bumps_max_until_without_extending_reads(env):
     llm._wait_prompt_caches()
     assert entry.live[1] == pytest.approx(orig_safe_until)
     assert entry.live[2] == pytest.approx(t_timeout + full_ttl)
+    assert entry.ambiguous_update
 
-    # Past orig_safe_until and past 5m cooldown, still inside possible full_ttl extension:
-    # reads run uncached AND do not buy a duplicate replacement.
-    clock.advance(llm._CACHE_RETRY_TEMP_S + margin + 60)
+    # Past orig_safe_until while still inside 5m cooldown: reads run uncached, no duplicates.
+    clock.advance(margin + 30)
     for i in range(llm._CACHE_MIN_HITS):
-        assert llm.classify_text(_LONG_SYSTEM, f"uncertain-{i}") == {"activity": "idle"}
+        assert llm.classify_text(_LONG_SYSTEM, f"in-cd-{i}") == {"activity": "idle"}
         assert fake.generates[-1]["config"].cached_content is None
         clock.advance(1)
     llm._wait_prompt_caches()
-    assert len(fake.creates) == 1
+    assert len(fake.update_attempts) == 1 and len(fake.creates) == 1
 
-    # Past max_until (t_timeout + full_ttl): old cache guaranteed expired -> create resumes.
+    # Past 5m cooldown while update STILL times out: probe runs, keeps conservative hold.
+    clock.advance(llm._CACHE_RETRY_TEMP_S)
+    assert llm.classify_text(_LONG_SYSTEM, "probe-still-timeout") == {"activity": "idle"}
+    assert fake.generates[-1]["config"].cached_content is None
+    llm._wait_prompt_caches()
+    assert len(fake.update_attempts) == 2 and len(fake.creates) == 1
+    assert entry.ambiguous_update
+
+    # Past next 5m cooldown when server HAD extended the cache: background update succeeds
+    # and restores cached reads immediately without waiting 25m or buying a duplicate!
     fake.update_hook = None
-    clock.advance(t_timeout + full_ttl + 5 - clock())
-    _warm_cache(clock, use_once=True)
-    assert len(fake.creates) == 2
-    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
+    clock.advance(llm._CACHE_RETRY_TEMP_S + 10)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"recover-{i}") == {"activity": "idle"}
+        clock.advance(1)
+    llm._wait_prompt_caches()
+    assert len(fake.update_attempts) == 3 and len(fake.creates) == 1
+    assert not entry.ambiguous_update
+    assert llm.classify_text(_LONG_SYSTEM, "cached-again") == {"activity": "idle"}
+    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
 
 
 def test_update_501_keeps_live_cache_and_pauses_renewal_for_1h(env, caplog):
