@@ -5,7 +5,7 @@
   --bg: #101312; --surface: #191d1b; --raised: #252b28; --line: #343d38;
   --fg: #edf2ef; --muted: #a1ada6; --accent: #83ddb3; --accent-bg: #193c2c; --lift: #2b322f;
   --amber: #f1c56a; --amber-bg: #352d1c; --red: #ff9696; --purple: #a371f7;
-  /* Fleet chart states, in history order: Needs you, Running, Idle, Unknown, Compacting, Waiting, Quota blocked. */
+  /* Fleet chart states, in history order: Needs you, Running, Idle, Unknown, Compacting, Waiting, Blocked. */
   --chart-s0: #f1bd53; --chart-s1: #60c992; --chart-s2: #3f4a55; --chart-s3: #4a5261; --chart-s4: #bea5ee; --chart-s5: #8bbdf5; --chart-s6: #ff9696;
   /* Agent accounts (accounts.js), by the colour index openbus/accounts.py hands out. No red:
      an account is not an error, and a red chip reads as one. */
