@@ -18,7 +18,8 @@
         "Always allow run 'rm *' commands in this project",
         "Always allow run 'rm *' commands for this user",
         "No, suggest changes (esc)"
-      ]
+      ],
+      "rows_hold": "rm -rf flights/2019 && ls flights"
     },
     "headline": "Asking for approval to delete flights/2019"
   }
