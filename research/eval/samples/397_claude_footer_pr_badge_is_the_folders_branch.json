@@ -1,0 +1,12 @@
+{
+  "description": "Synthetic: Claude Code's footer badge names PR #212, the PR of the branch the pane's folder is checked out on. The agent is building a new change in a separate worktree off main, has opened no PR yet, and the conversation never mentions #212, so the session has no PR.",
+  "current_command": "claude",
+  "repository": "example-org/harbor-lights",
+  "capture": "\u001e[visible screen]\u001f\n❯ the visitor page should show each lighthouse's opening hours. do it in a fresh worktree off main\n\n● Working in ../harbor-lights-wt/opening-hours on a new branch off main.\n\n  Read 3 files, ran 2 shell commands\n\n● Update(src/visitor/page.py)\n  ⎿  Added 14 lines, removed 2 lines\n\n● The page now reads hours.yaml and shows a row per lighthouse; next I'll add a test for a closed day.\n\n✶ Wiring the closed-day test… (1m 52s · ↓ 3.1k tokens)\n──────────────────────────────────────────────────────────────────────────────────────────── harbor-lights ─\n❯ \n─────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ~/src/harbor-lights on fix/beacon-colours | Opus 5.5 | session: +14/-2 lines · 18% ctx · 1h05m\n  ⏵⏵ auto mode on (shift+tab to cycle) · PR #212\n",
+  "expected": {
+    "tool": "claude",
+    "activity": "working",
+    "working_prs": [],
+    "headline": "Adding lighthouse opening hours to the visitor page; writing the closed-day test"
+  }
+}
