@@ -244,9 +244,7 @@ def test_a_pin_outlives_the_daemon_and_the_tmux_server(agents, tmp_path, monkeyp
     agents.live.clear()
     agents.serve()  # and the new one hands the same ids to the sessions in another order
     assert [agents.open("s-other"), agents.open("s-cleared")] == [keep, other]
-    w._tick()  # the same daemon: its sample, the old server's, names no pane here
-    assert pinned(w) == []  # and asks for a sample, which the next tick takes
-    w._tick()  # sampled on the new server, the pin moves
+    w._tick()  # the same daemon: the pin's pane is gone, so it samples the new server at once
     assert pinned(w) == [other]
     w = daemon(tmp_path)
     assert pinned(w) == [other]

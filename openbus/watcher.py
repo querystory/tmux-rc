@@ -1027,8 +1027,10 @@ class Watcher:
                     self._forget(p.id)  # recycled id: emits pane_removed for the old occupant
                 self._birth[p.id] = p.pid
             self._pane_event("pane_created", pane_id=p.id, label=p.label, tool=None)
-        if server:  # the saved pins, before any card publishes; moves wait for the sample
-            self.pins.resolve(server, panes, {}, 0)
+        # The saved pins, before any card publishes; moves wait for the sample, taken this tick
+        # where a pin's pane has just closed.
+        if server and self.pins.resolve(server, panes, {}, 0) and self._recorder:
+            self._recorder.due()
         # Publish identity BEFORE the slow work whenever a pane the phone has never seen
         # is in this inventory — at startup (every pane is new) and equally when a window
         # is opened mid-session (#176 generalized). Discovery is cheap; making a brand-new
@@ -1148,11 +1150,8 @@ class Watcher:
         self._checkpoint(states, panes)
         if r := self._recorder:
             r.tick(states, screens=self.snapshots)
-        # After the sample, in this tick, so a restart finds the pins moved; a pin whose pane
-        # closed since asks for the next.
-        if server and self.pins.resolve(server, panes, r.sessions if r else {},
-                                        r.sampled if r else 0) and r:
-            r.due()
+        if server:  # after the sample, in this tick, so a restart finds the pins moved
+            self.pins.resolve(server, panes, r.sessions if r else {}, r.sampled if r else 0)
         self._collection_failed = not collected
         self._publish_states(states, record_history=history_complete and history_server is not None,
                              history_server=history_server, unread=unread)

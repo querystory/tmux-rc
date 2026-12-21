@@ -61,13 +61,14 @@ class SessionPins:
         server it was then, which may be gone; a sample older than the pin says nothing of it.
         Once the pane closes the pin waits for that session, and takes the pane it comes back
         in, unless that has a pin already, by a sample taken since it closed (an older one may
-        have seen that session in a pane that has moved on). True while a pin waits for one."""
+        have seen that session in a pane that has moved on). True when a pin's pane has closed
+        since the last call, so that sample is taken at once."""
         with self._lock:
             saved = _load()
             here = {pane_key(server, p.id, p.pid): (p.id, p.pid) for p in panes}
             homes = {session: uid for uid, session in sessions.items() if uid in here}
-            now = time.time()
-            self._gone = {p["pane"]: self._gone.get(p["pane"], now) for p in saved
+            now, before = time.time(), self._gone
+            self._gone = {p["pane"]: before.get(p["pane"], now) for p in saved
                           if p["pane"] not in here}
             taken, pins = {p["pane"] for p in saved} & here.keys(), []
             for pin in saved:
@@ -87,4 +88,4 @@ class SessionPins:
                 except OSError:  # tried again next tick, shown as the file still has them
                     pins = [p for p in saved if p["pane"] in here]
             self._shown = {here[p["pane"]]: p["at"] for p in pins if p["pane"] in here}
-            return any(sampled < t for t in self._gone.values())
+            return not self._gone.keys() <= before.keys()

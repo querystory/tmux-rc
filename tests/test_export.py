@@ -18,6 +18,8 @@ import pytest
 from openbus import accounts, config, export, history, session_pins
 from openbus.history import History
 
+PIN = '[{"pane": "boot:1:%1:10", "session": "s1", "at": 1.5}]'
+
 
 @pytest.fixture
 def home(monkeypatch, tmp_path):
@@ -53,7 +55,7 @@ def source(home):
                    (f"{old}/.codex",))
     write(old / ".local/state/tmux-rc/accounts.json", json.dumps({f"{old}/.claude": {}}))
     write(old / ".local/state/tmux-rc/published.json", '{"gs://b/tea": {"a.txt": ""}}')
-    write(old / ".local/state/tmux-rc/session_pins.json", "[]")
+    write(old / ".local/state/tmux-rc/session_pins.json", PIN)
     write(old / ".local/state/tmux-rc/push.json", "{}")
     write(old / ".local/share/tmux-rc/mocks/a/index.html")
     write(old / ".local/share/tmux-rc/docs/index.html")
@@ -100,7 +102,7 @@ def test_round_trip(home, monkeypatch, tmp_path):
     assert json.loads((new / ".local/state/tmux-rc/accounts.json").read_text()) == {
         f"{new}/.claude": {}}
     assert (new / ".local/state/tmux-rc/published.json").exists()  # unpublish finds the copy
-    assert (new / ".local/state/tmux-rc/session_pins.json").exists()
+    assert (new / ".local/state/tmux-rc/session_pins.json").read_text() == PIN
     assert (new / ".claude/projects/-demo/s1.jsonl").exists()
     assert (new / ".claude-work/settings.json").readlink() == new / ".claude/projects"
     assert (new / ".claude/.credentials.json").read_text() == "this host's"  # kept, not imported
