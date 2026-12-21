@@ -663,6 +663,7 @@ async def lifespan(app: FastAPI):
     app.state.push.start()
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota(hidden=accounts.hidden))
+    app.state.watcher.quota_lifted = app.state.usage.lifted
     app.state.worktrees = Worktrees()
     app.state.pr_board = pull_requests.Board(
         accounts.store_path().with_name("pr-tracked.json"), _REPO_ROOT, pr_export.shared())

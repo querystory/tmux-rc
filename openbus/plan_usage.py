@@ -459,6 +459,32 @@ class PlanUsage:
         if rows and self.history:
             self.history.record_usage(rows)
 
+    def lifted(self, pane_id: str, since: float, now: float) -> float | None:
+        """When the limit a pane has read as quota-blocked since `since` reset, or None
+        while its account's meter cannot show that. A pane's screen keeps its limit notice
+        until the agent next works, so the model reads it blocked long after the reset.
+        Lifted takes both: a window of the pane's one account read at 100% with its reset
+        after the notice and now past, and every window of that account under its limit
+        now, as the meter reads it. A pane on several accounts (omp's) cannot tell which,
+        and stays blocked. The notice's own "resets 3pm" is not matched: it is free text,
+        which code must not read (AGENTS.md, Parser). So a limit the meter has no window
+        for stays blocked unless one of its windows hit and reset after the notice too."""
+        on = [(k, a) for k, a in self.accounts.items() if pane_id in a["panes"]]  # one snapshot
+        if len(on) != 1 or not self.history:
+            return None
+        rows = self._readings(*on[0][0], on[0][1], now)
+        if not rows or any(pct >= 100 and not (resets and resets <= now)  # still at it
+                           for *_, pct, resets in rows):
+            return None
+        return self.history.limit_reset(*on[0][0], since, now)
+
+    def _readings(self, tool: str, key: str, account: dict, now: float) -> list[tuple]:
+        """The latest reading, or none once a failed read leaves it older than STALE_OK:
+        older numbers would mislead."""
+        rows = self.history.latest_usage(tool, key, now) if self.history else []
+        stale = account["error"] and now - max((r[2] for r in rows), default=0) > STALE_OK
+        return [] if stale else rows
+
     def _used(self, tool: str, key: str, now: float, name: str) -> bool:
         """Whether this window's family read above 0% lately, under any window length: a
         pool read as 7d that refills is read as 5h next (google_quota.span)."""
@@ -509,13 +535,11 @@ class PlanUsage:
         accounts = self.accounts  # one snapshot: poll() swaps it from a worker thread
         out = []
         for (tool, key), account in accounts.items():
-            # A failed read keeps showing the last reading while it is recent (STALE_OK),
-            # marked with its age; older numbers would mislead. No History: none to show.
+            # A failed read keeps showing the last reading while it is recent (_readings),
+            # marked with its age. No History: none to show.
             # Read as of `now`: a sample stamped after it is past every cutoff here.
-            rows = self.history.latest_usage(tool, key, now) if self.history else []
+            rows = self._readings(tool, key, account, now)
             newest = max((r[2] for r in rows), default=0)
-            if account["error"] and now - newest > STALE_OK:
-                rows = []
             error = None if rows else account["error"] or (
                 "no data yet" if self.history else "unavailable")  # not "no limits": unknown
             # Named by the UI, from the profile its dirs belong to (accounts.py).

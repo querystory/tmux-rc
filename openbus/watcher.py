@@ -350,6 +350,7 @@ class Watcher:
 
     def __init__(self, target: str | None, use_llm: bool = True, history=None):
         self.history = history
+        self.quota_lifted = None  # PlanUsage.lifted, once the daemon has one
         self.target = target
         # A one-pane watch list sees one pane, and must never replace a server's snapshot.
         self._recorder = Recorder(history) if history and not target else None
@@ -399,6 +400,7 @@ class Watcher:
         # ticks `now - state_since` live, so idle/waiting durations stay honest even while
         # the pane doesn't re-parse (unlike idle_seconds, a frozen parse-time snapshot).
         self._state_since: dict[str, float] = {}  # pane_id -> ts state was entered
+        self._lifted: dict[str, tuple] = {}  # pane_id -> (screen change, reset): _lift_quota
         self._state_key: dict[str, tuple] = {}  # pane_id -> (activity, question) at entry
         self._tool: dict[
             str, tuple[str, float]
@@ -1656,6 +1658,7 @@ class Watcher:
             self._parse_valid,
             self._unchanged_since,
             self._state_since,
+            self._lifted,
             self._state_key,
             self._tool,
             self._live_seen,
@@ -1929,6 +1932,32 @@ class Watcher:
             )
         return self._state_since[pane_id]
 
+    def _lift_quota(self, state: dict, pane_id: str, now: float) -> None:
+        """A limit notice outlives its reset on a screen that never changes again: once the
+        account's own meter shows the reset (PlanUsage.lifted), the card reads idle from
+        then, and its workers, blocked on the same limit, idle too. Kept while the screen
+        has not moved since, so a reparse of it cannot bring the notice back. The notice is
+        dated by the screen's last change: a retry's new notice moves it, and a restart
+        restamps state_since but not that."""
+        if state.get("activity") != "quota_blocked" or not self.quota_lifted:
+            return
+        moved = state.get("last_activity_at") or now
+        kept = self._lifted.get(pane_id)
+        try:
+            at = kept[1] if kept and kept[0] == moved else self.quota_lifted(pane_id, moved, now)
+        except Exception:  # no meter reading is no evidence: the model's read stands
+            logger.debug("quota meter unreadable", exc_info=True)
+            return
+        if at:
+            self._lifted[pane_id] = moved, at
+            state.pop("resets", None)
+            state["activity"] = "idle"
+            if isinstance(subs := state.get("subagents"), list):  # copies: a deck shares these
+                state["subagents"] = [{**a, "state": "idle"} if isinstance(a, dict) and
+                                      a.get("state") == "quota_blocked" else a for a in subs]
+            self._state_since_for(pane_id, state, now)  # re-keyed to idle, entered at the reset
+            self._state_since[pane_id] = state["state_since"] = at
+
     def _tick_pane(self, pane, since: float = 0.0) -> dict:
         """One pane's read, the full pass's and request_reparse's alike, which share its
         buffers and so take turns. `since`: parse even an unchanged screen, unless a parse
@@ -2084,6 +2113,7 @@ class Watcher:
                 cached["state_since"] = self._state_since_for(pane.id, cached, now, idle_seed)
                 cached["updated_at"] = now
                 cached["last_activity_at"] = last_activity
+                self._lift_quota(cached, pane.id, now)
                 cached["snapshot_id"] = self.snapshots[pane.id][-1]["id"]  # a restore's is stale
                 # Names/numbers/focus change while the screen sits still (see
                 # _stamp_identity) — refresh even when nothing re-parses, or a titleless
@@ -2342,6 +2372,7 @@ class Watcher:
         state["state_since"] = self._state_since_for(pane.id, state, now, idle_seed)
         state["updated_at"] = now
         state["last_activity_at"] = last_activity
+        self._lift_quota(state, pane.id, now)
         # parsed_at advances ONLY on a real LLM parse (this path), unlike updated_at
         # which also bumps on idle-timer ticks. The phone watches it to know a forced
         # reparse has actually landed — so it can stop spinning the answered control.

@@ -484,3 +484,66 @@ def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
     for kids, personal in ((["2"], True), (["3"], False), ([], False), (["4"], False)):
         monkeypatch.setattr(plan_usage.tmux, "processes", lambda pid, k=kids: [pid, *k])
         assert plan_usage.personal_agy("1") is personal
+
+
+
+def _blocked(tmp_path, readings, error=None):
+    """Pane %1's account, metered by these (window, t, pct, resets_at) readings."""
+    history = History(tmp_path / "h.sqlite3")
+    history.record_usage([("claude", "a", w, 18000, t, pct, r) for w, t, pct, r in readings])
+    usage = PlanUsage(history, fetch=None)
+    usage.accounts = {("claude", "a"): {"key": "a", "homes": [], "panes": ["%1"], "error": error}}
+    return usage
+
+
+@pytest.mark.parametrize(("readings", "error", "lifted"), [
+    ([("5h", 900, 100, 2000), ("5h", 2900, 100, 20000)], None, None),  # at its limit again
+    ([("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)], None, 2000),  # reset: idle since then
+    ([("5h", 900, 100, 2000), ("5h", 1500, 4, 20000)], "unavailable", None),  # meter down
+    ([("5h", 900, 100, 950), ("5h", 2900, 4, 20000)], None, None),  # reset before the notice
+    ([("5h", 900, 60, 2000), ("5h", 2900, 4, 20000)], None, None),  # a limit it never saw
+    # Codex logs only when it works: the full window reset, the week read under at the time.
+    ([("5h", 900, 100, 2000), ("7d", 900, 4, 90000)], None, 2000),
+    # A Google pool read as 5h at its limit, and as 1d after its reset.
+    ([("5h", 900, 100, 2000), ("1d", 2900, 0, 90000)], None, 2000),
+])
+def test_a_quota_blocked_pane_lifts_only_once_its_meter_saw_the_reset(tmp_path, readings, error,
+                                                                      lifted):
+    usage = _blocked(tmp_path, readings, error)
+    assert usage.lifted("%1", since=1000, now=3000) == lifted
+    assert usage.lifted("%2", since=1000, now=3000) is None  # on no metered account
+
+
+def test_a_pane_on_several_accounts_stays_blocked(tmp_path):
+    usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
+    usage.accounts[("claude", "b")] = {**usage.accounts[("claude", "a")], "key": "b"}
+    assert usage.lifted("%1", since=1000, now=3000) is None  # omp: which login is unknown
+
+
+def test_a_lifted_card_reads_idle_from_the_reset_and_stays(tmp_path):
+    from openbus.watcher import Watcher
+    w = Watcher(target=None)
+    w.quota_lifted = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)]).lifted
+    # Restarted since: the screen last moved at the notice, before state_since.
+    card = {"pane_id": "%1", "activity": "quota_blocked", "resets": "2pm",
+            "state_since": 2500, "last_activity_at": 1000,
+            "subagents": [{"state": "quota_blocked"}, {"state": "done"}]}
+    w._lift_quota(card, "%1", 3000)
+    assert card == {"pane_id": "%1", "activity": "idle", "state_since": 2000,
+                    "last_activity_at": 1000, "subagents": [{"state": "idle"}, {"state": "done"}]}
+    assert w._state_since_for("%1", card, 4000) == 2000  # kept on an unchanged screen
+    retried = {"pane_id": "%3", "activity": "quota_blocked", "state_since": 1000,
+               "last_activity_at": 2500}  # a retry's fresh notice, after that reset
+    w._lift_quota(retried, "%1", 3000)
+    assert retried["activity"] == "quota_blocked"
+    def unreadable(*_):
+        raise OSError
+    w.quota_lifted = unreadable
+    # A reparse of the same screen (phone input) with the meter down since: still lifted.
+    reread = {"pane_id": "%1", "activity": "quota_blocked", "state_since": 2000,
+              "last_activity_at": 1000}
+    w._lift_quota(reread, "%1", 5000)
+    assert (reread["activity"], reread["state_since"]) == ("idle", 2000)
+    blocked = {"pane_id": "%2", "activity": "quota_blocked", "state_since": 1000}
+    w._lift_quota(blocked, "%2", 3000)
+    assert blocked["activity"] == "quota_blocked"
