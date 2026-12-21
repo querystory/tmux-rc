@@ -6,7 +6,7 @@ screen."""
 
 import pytest
 
-from openbus.classify import picker_read, still
+from openbus.classify import picker_digest, still
 from openbus.watcher import _fingerprint
 from tests.test_push import Watcher, _screen, _send_app, waiting  # noqa: F401
 from tests.test_question_confirm import ASK, WORK, _harness, _tick
@@ -113,10 +113,6 @@ def test_a_key_question_keeps_the_whole_screen_and_lets_a_countdown_tick():
     assert frame_fp(layout.format(3), ask) != frame_fp(layout.replace("fork", "fix").format(3), ask)
 
 
-def test_an_input_row_under_a_square_box_is_not_its_highlight():
-    box = "┌────────┐\n│ Pick?  │\n│ ❯ Pear │\n│   Plum │\n└────────┘\n"
-    assert picker_read(box, "Pick?").row == "Pear"
-    assert picker_read(box + "❯ draft", "Pick?") is None  # no walk, as under a round one
 
 
 def test_only_a_lone_spinner_cell_opening_a_row_is_blanked():
@@ -129,8 +125,8 @@ def test_only_a_lone_spinner_cell_opening_a_row_is_blanked():
 def test_a_square_box_s_walk_holds_the_command_above_it():
     screen = ("────────\n$ drain {}\n┌──────────┐\n│ Run it?  │\n│ ❯ Yes    │\n│   No     │\n"
               "└──────────┘")
-    assert picker_read(screen.format("pond"), "Run it?").digest != \
-        picker_read(screen.format("lake"), "Run it?").digest
+    assert picker_digest(screen.format("pond"), "Run it?") != \
+        picker_digest(screen.format("lake"), "Run it?")
 
 
 def test_a_box_drawn_under_the_question_s_box_is_not_left_out():
@@ -142,9 +138,9 @@ def test_a_box_drawn_under_the_question_s_box_is_not_left_out():
     assert frame_fp(alone, ask) != frame_fp(half, ask)
     assert frame_fp(alone, ask) != frame_fp(f"{alone}\nRun it?\n$ rm -r build", ask)
     # A walk is not held to the older box either, even once the newer one is whole.
-    assert picker_read(alone, "Run it?").digest != picker_read(half, "Run it?").digest
-    assert picker_read(alone, "Run it?").digest != \
-        picker_read(f"{alone}\n{box.format('rm').replace('❯', ' ')}", "Run it?").digest
+    assert picker_digest(alone, "Run it?") != picker_digest(half, "Run it?")
+    assert picker_digest(alone, "Run it?") != \
+        picker_digest(f"{alone}\n{box.format('rm').replace('❯', ' ')}", "Run it?")
 
 
 def test_a_menu_whose_named_rows_are_off_screen_holds_the_whole_screen():

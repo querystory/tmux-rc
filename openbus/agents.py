@@ -2,6 +2,7 @@
 (web/m/agents.js, which says what each key means): one list, with no copy to keep in step."""
 import json
 import shlex
+from pathlib import Path
 
 from .config import WEB_DIR
 
@@ -24,13 +25,16 @@ def added() -> list[str]:
 
 def hint(tool: str | None, *, report: bool) -> str:
     """What a pane's prompt says of the agent its process proves, where the prompt files
-    don't know it; `report`: its output has a "tool" field to name it in. Only that agent's
-    panes get it, so adding one changes no other's read."""
-    if tool not in added():
+    don't know it; `report`: its output has a "tool" field to name it in, and it gets the
+    agent's own notes (agent_<tool>.txt) where the card's prompt leaves out an agent the others
+    name. Only that agent's panes get it, so adding one changes no other's read."""
+    notes = Path(__file__).with_name(f"agent_{tool}.txt")
+    notes = notes.read_text(encoding="utf-8") if report and notes.exists() else ""
+    if tool not in added() and not notes:
         return ""
     ask = f" Include {tool} among the allowed tool values and report tool={tool}." if report else ""
     return (f"\nThis pane runs {AGENTS[tool]['label']}.{ask} The model shown on screen is its "
-            "backend, not the host agent.\n")
+            f"backend, not the host agent.\n{notes}")
 
 
 def install(name: str) -> tuple[str, tuple[str, ...], str] | None:
