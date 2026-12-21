@@ -858,9 +858,9 @@ def test_only_a_menu_question_carries_an_answer_token(monkeypatch, _screen):
 def test_a_typed_question_holds_the_whole_screen():
     """Reply buttons are no dialog: an approval opening below them must change the frame,
     so a typed question (the default style) keeps the whole normalized screen."""
-    for question in ({"prompt": "Ship it?", "options": ["Yes", "No"]},
-                     {"prompt": "Ship it?", "options": ["Yes", "No"], "answer_style": "text"}):
-        assert question_rows(question, "Ship it?\n\nYes\nNo\n") == ""
+    typed = {"prompt": "Which bed?", "options": ["Roses", "Herbs"]}
+    for question in (typed, {**typed, "answer_style": "text"}):
+        assert question_rows(question, f"{'─' * 40}\nWhich bed?\n\nRoses\nHerbs\n") == ""
 
 
 def test_a_prompt_ending_a_paragraph_frames_its_dialog():
