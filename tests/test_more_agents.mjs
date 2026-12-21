@@ -46,14 +46,23 @@ test("Try another agent folds the missing agents under one row", { skip: !demo &
     await more.locator(":scope > details[open] > button").click();
     await page.waitForFunction(() => location.hash.includes("%259") && location.hash.includes("terminal"));
     assert.equal(await page.locator("#launch-dialog").evaluate((d) => d.open), false);
-    // Till a list no longer offers it, the sheet asks afresh each time it opens: the installer may be done.
-    let answer;
-    const held = new Promise((resolve) => { answer = resolve; });
-    await page.route("**/api/launchers", async (route) => { await held; await route.continue(); });
+    // Till a list has it ready to start, the sheet asks afresh each time it opens and waits:
+    // the server offers neither its Install nor its launcher while the installer runs.
+    let ready = false;
+    await page.route("**/api/launchers", async (route) => {
+      const response = await route.fetch(), data = await response.json();
+      const launchers = data.launchers.map((l) => l.icon === "gemini" ? { ...l, unavailable: ready ? undefined : "installing" } : l);
+      await route.fulfill({ response, json: { ...data, launchers, more: data.more.filter((a) => a.name !== "gemini") } });
+    });
+    const gemini = page.locator("#launch-choices button", { hasText: "Gemini" }).first();
     await page.evaluate(() => { location.hash = ""; });
     await page.click("#new-window");
-    await page.waitForSelector("#launch-choices .wait"); // not the list it had
-    answer();
-    await page.waitForSelector("#launch-more:not([hidden])");
+    await page.waitForSelector("#launch-choices button");
+    assert.equal(await gemini.isDisabled(), true);
+    await page.click("#close-launch");
+    ready = true;
+    await page.click("#new-window");
+    await page.waitForSelector("#launch-choices button");
+    assert.equal(await gemini.isDisabled(), false); // on the next open, not a third
   } finally { await api.close(); }
 });

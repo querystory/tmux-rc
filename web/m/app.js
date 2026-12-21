@@ -2883,7 +2883,7 @@ $("launch-dialog").addEventListener("input", dropPick);
 // The launchers, by machine, as last answered: asked for ahead (warmAgents) so the sheet opens
 // with them. An open sheet keeps the list it drew; a newer one shows the next time it opens,
 // since a row that moved or changed could be under a finger.
-// installing: agents an Install started, by machine, until a list no longer offers them: till
+// installing: agents an Install started, by machine, until a list has them ready to start: till
 // then each open asks afresh and waits, as an older answer still lacks them.
 const agentLists = new Map(), asking = new Map(), installing = new Map(); // asking: the request out for each, which a second ask joins
 function fetchAgents(machine, fresh = false) {
@@ -2891,7 +2891,7 @@ function fetchAgents(machine, fresh = false) {
     const ask = request(onMachine("/api/launchers", machine)).then((d) => {
       if (asking.get(machine) !== ask) return; // a fresher ask replaced it
       agentLists.set(machine, d);
-      installing.get(machine)?.forEach((name, _, wait) => { if (!d.more?.some((a) => a.name === name)) wait.delete(name); });
+      installing.get(machine)?.forEach((name, _, wait) => { if (d.launchers.some((l) => l.icon === name && !l.unavailable)) wait.delete(name); });
     }).finally(() => { if (asking.get(machine) === ask) asking.delete(machine); });
     asking.set(machine, ask);
   }
