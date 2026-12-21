@@ -761,6 +761,8 @@ def test_tick_cache_reaches_only_the_ticks_workers(monkeypatch, tmp_path):
 
         w = W.Watcher(target=None, use_llm=False)
         w.history = None
+        warm = threading.Barrier(2)  # start both pane workers before the tick, inheriting nothing
+        list(w._pool.map(lambda _: warm.wait(timeout=5), range(2)))
         monkeypatch.setattr(os, "scandir", counted_scandir)
         monkeypatch.setattr(tmux, "_run", lambda *_a, **_kw: "")  # no real tmux, ever
         monkeypatch.setattr(tmux, "can_batch_tick", lambda: False)
