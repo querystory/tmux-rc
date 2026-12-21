@@ -1,6 +1,7 @@
 """Cross-harness handoff (openbus/handoff.py and its routes). Every conversation is invented."""
 import json
 import subprocess
+import threading
 import time
 from types import SimpleNamespace
 
@@ -223,7 +224,18 @@ def test_launch_argv_takes_the_brief_as_given_or_refuses_it():
             handoff.launch_argv("codex", brief)
 
 
-def test_a_brief_is_a_call_of_its_own_never_the_panes(monkeypatch):
+def test_a_brief_runs_while_every_pane_slot_is_taken(monkeypatch):
+    monkeypatch.setattr(llm, "_slots", threading.BoundedSemaphore(1))
+    llm._slots.acquire()
+    monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: None)
+    for name in ("_emit", "_record"):
+        monkeypatch.setattr(llm, name, lambda *_a, **_kw: None)
+    monkeypatch.setattr(llm, "_client", lambda: SimpleNamespace(models=SimpleNamespace(
+        generate_content=lambda **_kw: SimpleNamespace(text='{"goal": "x"}'))))
+    assert llm.ask("sys", "text", kind="handoff", timeout=90) == {"goal": "x"}
+
+
+def test_a_brief_is_a_call_of_its_own_never_the_panes(monkeypatch, caplog):
     """Its words reach no log, it runs while the panes' calls are paused, it gets longer than
     a pane read, and its failure pauses none of theirs nor shows as their error."""
     seen, waits = [], []
@@ -234,9 +246,8 @@ def test_a_brief_is_a_call_of_its_own_never_the_panes(monkeypatch):
     for name in ("_emit", "_trace"):
         monkeypatch.setattr(llm, name, lambda *a, **kw: seen.append((a, kw)))
 
-    def complete(*_a, timeout, slots, **_kw):
+    def complete(*_a, timeout, **_kw):
         waits.append(timeout)
-        assert slots is not llm._slots  # never one a pane read needs
         if len(waits) == 2:
             raise TimeoutError
         if len(waits) == 3:
@@ -251,6 +262,7 @@ def test_a_brief_is_a_call_of_its_own_never_the_panes(monkeypatch):
         handoff.build_preview(_source())
     assert waits == [handoff.COMPACT_TIMEOUT_S] * 3 and llm._backoff == paused
     assert llm.last_error["msg"] == "the panes' own" and seen and "SECRET" not in str(seen)
+    assert caplog.records and "SECRET" not in caplog.text
 
 
 @pytest.mark.parametrize(("pid_at", "status"), [

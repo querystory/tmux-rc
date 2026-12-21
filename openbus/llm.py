@@ -349,7 +349,8 @@ def backing_off() -> bool:
     return _backoff_remaining() > 0
 
 
-def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Google") -> str:
+def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Google",
+                      private: bool = False) -> str:
     """Log an LLM failure and return a short user-facing message.
 
     Known operational failures — quota, expired auth, timeouts, HTTP status, a
@@ -389,6 +390,8 @@ def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Goo
     elif "timeout" in message.lower() or "DEADLINE_EXCEEDED" in message:
         short = "Vertex request timed out" if google else f"{backend} request timed out"
         _arm_backoff(short, t0)
+    elif private:  # its text may echo what was sent: its type alone
+        short = f"{backend} request failed ({type(e).__name__})"
     else:
         short = message[:200]
         # exc_info=e, not True: this helper is called from the handler rather than being
@@ -601,22 +604,20 @@ def ask(system: str, text: str, *, kind: str, model: str | None = None,
         if endpoint is not None and endpoint.api == "anthropic":
             answer = _unwrap_json_fence(answer)
         result, msg = _parse_json(answer, epoch, redact=True), None
-        logged = None
     except Exception as e:  # noqa: BLE001 - whatever it was, the person is told
-        result, msg = None, _handle_llm_error(e, 0, backend)  # at 0: before any pause, so none
+        # At 0: before any pause, so none. Private: its words are a person's pages, not the
+        # pane text the logs are for, and an unknown error's text may echo them.
+        result, msg = None, _handle_llm_error(e, 0, backend, private=True)
         usage = usage or getattr(e, "usage", None)
-        # Its words are a person's pages, not the pane text the logs are for: an unknown
-        # error, whose text may echo them, is logged by its type alone.
-        logged = type(e).__name__ if msg == str(e)[:200] else msg
     if usage:  # an answer of no use was still billed
         _record(usage, backend, used, kind)
     if msg:
         _totals["errors"] += 1
         _metrics.info(json.dumps(
-            {"ts": time.time(), "kind": kind, "provider": backend, "error": logged}))
-    _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s {logged or 'ok'}")
+            {"ts": time.time(), "kind": kind, "provider": backend, "error": msg}))
+    _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s {msg or 'ok'}")
     _emit("", None, time.time() - t0, usage, changed=True, pane_uid="", pane_label="",
-          error=logged, kind=kind, backend=backend, model=used)
+          error=msg, kind=kind, backend=backend, model=used)
     if msg:
         raise ValueError(msg)
     return result
