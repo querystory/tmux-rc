@@ -2,8 +2,10 @@
 one renderer draws it (docs/design/help.md). The lending library here is invented."""
 
 import copy
+import fcntl
 import io
 import json
+import os
 import time
 from datetime import datetime
 
@@ -290,6 +292,36 @@ def test_a_run_writes_the_page_and_ends_the_update(run, sample):
     assert "One approval frees two releases" in (folder / "index.html").read_text()
     assert json.loads((folder.parent / "data-last.json").read_text()) == {"asked": [
         "Merge the due date fix?", "Finish the covers?", "example-org/lending#15"]}
+
+
+def test_the_page_is_saved_under_its_folders_lock_and_through_an_archive(run, monkeypatch):
+    # Archive moves a folder only under its lock: both files land while it is held, and a
+    # folder archived just before the lock is made afresh.
+    folder, go = run
+    folder.mkdir()
+    help_page.note(folder, made_by="help")
+    replace, held = help_page.scratch.replace, []
+
+    def tried(path, root, write):
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held.append(path.name)
+        finally:
+            os.close(fd)
+        return replace(path, root, write)
+    monkeypatch.setattr(help_page.scratch, "replace", tried)
+    locked, moves = help_page.scratch.locked, [folder.parent / "archived"]
+
+    def archived_first(path):
+        if moves:
+            path.rename(moves.pop())  # Archive wins the race for the lock
+        return locked(path)
+    monkeypatch.setattr(help_page.scratch, "locked", archived_first)
+    assert go() is None
+    assert held == ["index.html", "meta.json"]
+    assert (folder / "index.html").exists()
 
 
 def test_bad_data_writes_nothing_and_says_where(run, sample):
