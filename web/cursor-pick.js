@@ -41,12 +41,27 @@
 // A digit names a row, not an ask: a stale "1" would approve whatever prompt replaced
 // the one on the card. So a menu answer carries its question's fingerprint (`fp`, from
 // /api/state), and the server refuses it once the pane holds a different question.
-// A "key" notice ("r retry  f fork") takes the option's own key from `keys`, the same way.
+// A "key" notice ("r retry  f fork") takes the option's own key from `keys`, the same way:
+// a character typed as itself, a chord ("C-k") sent by its tmux name.
 export function answerBody(q, opt, i) {
-  if (q.answer_style === "key") return q.keys?.[i] ? { keys: q.keys[i], enter: false, literal: true, question: q.fp } : null;
+  const key = q.answer_style === "key" && q.keys?.[i];
+  if (q.answer_style === "key") return key ? { keys: key, enter: false, literal: [...key].length === 1, question: q.fp } : null;
   if (q.answer_style !== "menu") return { keys: opt, enter: true, literal: true };
   return i < 9 ? { keys: String(i + 1), enter: false, literal: true, question: q.fp } : null;
 }
+// A chord answers a command its card never names, so it goes only while the live frame the
+// phone painted shows that very card's question: /live's token beside it (`live`) is `q.fp`.
+// A stalled stream's token is the old ask's; a stream that ran ahead pairs the old card's
+// keys with the new ask's. Either way the tap waits for the two to agree.
+export const shownChord = (q, live) => !!q.fp && q.fp === live;
+// What a chord tap does. `seen` is the token the pane's terminal last painted beside its
+// latest frame, kept when the view goes back to the card: on a phone the card and the
+// terminal are never on screen together, so the tap that follows a look is always made
+// from the card. "send" once that token is the card's (/send still refuses it if the
+// screen has moved on since); "changed" while the terminal on screen (`showing`) pairs its
+// frame with another one, so a fresh parse must bring the card up to it; else "look":
+// open the terminal to show the command.
+export const chordTap = (q, seen, showing) => shownChord(q, seen) ? "send" : showing ? "changed" : "look";
 
 // How many moves we will walk before handing over to the widget's own search box; each is
 // read back by /send in well under a second. Further than NEAR, a picker with a search

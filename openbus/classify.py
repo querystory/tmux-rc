@@ -836,6 +836,14 @@ def _widget_text(prompt: str, visible: str) -> str:
     return textwrap.dedent(text).strip("\n")
 
 
+def one_key(key: object) -> bool:
+    """A key answer's key: one printable character, typed as itself, or a chord of Ctrl
+    or Alt and one ("C-k", "M-j", tmux's own names), sent by name. Nothing else: a word
+    sent by name could be any tmux key, and typed it is a line, not a key."""
+    char = key[2:] if isinstance(key, str) and key[:2] in ("C-", "M-") else key
+    return isinstance(char, str) and len(char) == 1 and char.isprintable() and not char.isspace()
+
+
 def _framed(question: dict, visible: str) -> str:
     """The rows of the dialog the model's question names: from its top edge above the
     prompt's last whole row, or its last sentence in a paragraph (or that row), down to its
@@ -856,15 +864,44 @@ def _framed(question: dict, visible: str) -> str:
     return span if all(_occurrences(o, span) for o in options) else ""
 
 
+def _key_notice_rows(question: dict, visible: str) -> str:
+    """A key notice's own rows, for its frame: the whole box around the row holding its
+    prompt (the rows sharing that row's left border, agy's ┃), or, unboxed, from the rule
+    drawn from column 0 above it (else the screen's top) to the next one (else the end).
+    The notice's command and key hint are in it, whichever row the prompt quotes, so a new
+    ask under the same keys is a new frame, while rows outside it that keep moving (agy's
+    swarm workers, their count and timers on the status line) are not. A prompt on no one
+    row (wrapped across two) or on several (also quoted in a command, wrapped or not) has
+    no box to find, so the frame is the whole visible screen, verbatim: the normalized one
+    would erase a changed duration, and a stale key would approve the new command."""
+    prompt = question.get("prompt") or None
+    lines = visible.split("\n")
+    at = [i for i, line in enumerate(lines) if isinstance(prompt, str) and prompt in line]
+    if len(at) != 1 or _quoted(prompt, visible) != 1:
+        return visible
+    head = lines[at[0]]
+    border = head[:len(head) - len(head.lstrip(" │┃"))].rstrip()
+    rule = ("───", "━━━", "▔▔▔")
+    def inside(line: str) -> bool:
+        return line.startswith(border) if border.strip() else not line.startswith(rule)
+    start = at[0]
+    while start > 0 and inside(lines[start - 1]):
+        start -= 1
+    end = next((i for i in range(at[0] + 1, len(lines)) if not inside(lines[i])), len(lines))
+    return "\n".join(lines[start:end])
+
+
 def question_rows(question: dict, text: str) -> str:
     """What a staleness check holds `question` to, verbatim, so "sleep 10s" becoming "sleep
     20s" changes it: its dialog's rows (_framed), so a spinner or countdown outside them may
     move. Without them a menu, whose digit answers whatever is up, holds the whole screen
-    less a spinner cell (still); "" for anything else, for a key question (a countdown may
-    tick in its rows) and for a typed one (its reply buttons are no dialog, and an approval
+    less a spinner cell (still); a key notice its own box (_key_notice_rows); "" for
+    anything else, and for a typed one (its reply buttons are no dialog, and an approval
     opening below would take its Enter): the normalized screen is then the frame."""
     style, visible = question.get("answer_style", "text"), _visible(text)
-    if style in ("key", "text"):
+    if style == "key":
+        return _key_notice_rows(question, visible)
+    if style == "text":
         return ""
     return _framed(question, visible) or (still(visible) if style == "menu" else "")
 
@@ -1634,9 +1671,8 @@ def classify(  # noqa: PLR0913
         # A key answer sends exactly one key per option, so each must be one key.
         keys, options = question.get("keys"), question.get("options")
         if style == "key" and not (isinstance(keys, list) and isinstance(options, list)
-                                   and len(keys) == len(options) > 0 and all(
-                                       isinstance(k, str) and len(k) == 1 and k.isprintable()
-                                       and not k.isspace() for k in keys)):
+                                   and len(keys) == len(options) > 0
+                                   and all(map(one_key, keys))):
             style = question["answer_style"] = "text"
             question.pop("options", None)
         if style != "key":

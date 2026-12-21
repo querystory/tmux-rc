@@ -548,6 +548,12 @@ def typed_held(watcher, pane_id: str) -> str | None:
         state.get("unconfirmed")) else None
 
 
+def typed(question: dict, keys: str) -> bool:
+    """Whether an answer's keys go as text: all but a key notice's chord ("C-k"), which
+    goes by its tmux name (classify.one_key), as answerBody sends it."""
+    return question.get("answer_style") != "key" or len(keys) == 1
+
+
 def option_keys(question: dict, index: int) -> str:
     options = question.get("options")
     if not isinstance(options, list) or index < 0 or index >= len(options):
@@ -668,7 +674,7 @@ class PushManager:
                         reply=True):
             tmux.send_keys(
                 issued["pane_id"], keys, enter=question.get("answer_style") not in ONE_KEY,
-                literal=True, expected_pid=birth, guard=lambda: claim_question(
+                literal=typed(question, keys), expected_pid=birth, guard=lambda: claim_question(
                     self.watcher, issued["pane_id"], issued["fingerprint"],
                     issued["input_generation"], issued["frame"]),
             )
@@ -863,7 +869,7 @@ class PushManager:
             # is anything on a pane the user has just answered from the app.
             if (key, fp) in self._asked or now - inputs[key][1] < ANSWERED_QUIET_SECONDS:
                 continue
-            offered = renderable_options(question)[:2] if question else []
+            offered = renderable_options(question) if question else []
             # A widget's plain restatement ("Do you want to proceed?" alone says
             # nothing; classify._restate), else the prompt itself, then the list rows
             # it names ("Do 1 now?" alone says nothing either), led by what is being decided
@@ -888,6 +894,11 @@ class PushManager:
                     or (items and len(body) > PUSH_BODY_MAX)
                     or not self.watcher.pane_birth(pane_id)):
                 offered = []
+            # A key notice's chord ("C-k" approve) answers a command its body never names
+            # (classify keeps no ask for a key question), so it too only opens the app. The
+            # two-action cap comes after, so chords ahead of a "Retry" key can't crowd it out.
+            keys = (question or {}).get("keys") or []
+            offered = [(i, t) for i, t in offered if style != "key" or len(str(keys[i])) == 1][:2]
             nonce = secrets.token_urlsafe(24) if offered else None
             if nonce:
                 with self._lock:
