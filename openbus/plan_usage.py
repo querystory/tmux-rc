@@ -461,22 +461,25 @@ class PlanUsage:
         """When the limit a pane has read as quota-blocked since `since` reset, or None
         while its account's meter cannot show that. A pane's screen keeps its limit notice
         until the agent next works, so the model reads it blocked long after the reset.
-        Lifted takes both: a window of the pane's account read at 100% from just before the
-        notice, its reset now past, and every window under its limit now (reset since, or
-        read under 100% within STALE_OK). A limit the meter has no window for never reads
-        100%, so it keeps the pane blocked, as does a meter that has not caught up."""
-        for (tool, key), account in self.accounts.items():  # one snapshot, as report's
-            if pane_id not in account["panes"] or not self.history:
-                continue
-            rows = self.history.latest_usage(tool, key)
-            under = [(resets and resets <= now) or (pct < 100 and now - t <= STALE_OK)
-                     for _, _, t, pct, resets in rows]
-            if not rows or not all(under):
-                return None
-            return max((resets for name, *_ in rows for _, pct, resets in self.history
-                        .usage_between(tool, key, name, since - STALE_OK, now)
-                        if pct >= 100 and resets and resets <= now), default=None)
-        return None
+        Lifted takes both: a window of the pane's one account read at 100% with its reset
+        after the notice and now past, and every window of that account under its limit
+        now, as the meter reads it. A limit the meter has no window for never reads 100%,
+        and a pane on several accounts (omp's) cannot tell which: both stay blocked."""
+        on = [k for k, account in self.accounts.items() if pane_id in account["panes"]]
+        if len(on) != 1 or not self.history:
+            return None
+        rows = self._readings(*on[0], self.accounts[on[0]], now)
+        if not rows or any(pct >= 100 and not (resets and resets <= now)  # still at it
+                           for *_, pct, resets in rows):
+            return None
+        return self.history.limit_reset(*on[0], since, now)
+
+    def _readings(self, tool: str, key: str, account: dict, now: float) -> list[tuple]:
+        """The latest reading, or none once a failed read leaves it older than STALE_OK:
+        older numbers would mislead."""
+        rows = self.history.latest_usage(tool, key) if self.history else []
+        stale = account["error"] and now - max((r[2] for r in rows), default=0) > STALE_OK
+        return [] if stale else rows
 
     def _used(self, tool: str, key: str, now: float, name: str) -> bool:
         """Whether this window's family read above 0% lately, under any window length: a
@@ -528,12 +531,10 @@ class PlanUsage:
         accounts = self.accounts  # one snapshot: poll() swaps it from a worker thread
         out = []
         for (tool, key), account in accounts.items():
-            # A failed read keeps showing the last reading while it is recent (STALE_OK),
-            # marked with its age; older numbers would mislead. No History: none to show.
-            rows = self.history.latest_usage(tool, key) if self.history else []
+            # A failed read keeps showing the last reading while it is recent (_readings),
+            # marked with its age. No History: none to show.
+            rows = self._readings(tool, key, account, now)
             newest = max((r[2] for r in rows), default=0)
-            if account["error"] and now - newest > STALE_OK:
-                rows = []
             error = None if rows else account["error"] or (
                 "no data yet" if self.history else "unavailable")  # not "no limits": unknown
             # Named by the UI, from the profile its dirs belong to (accounts.py).

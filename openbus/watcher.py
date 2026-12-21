@@ -1200,14 +1200,6 @@ class Watcher:
             shown = {s.get("pane_id"): s for s in self.states}
             self.states = [dict(_latest(s, shown.get(s.get("pane_id")))) for s in states]
             for s in self.states:
-                # A limit notice outlives its reset on a screen that never changes again:
-                # the account's own meter says when it lifted (PlanUsage.lifted). From the
-                # screen's last change too: a restart restamps state_since, not that.
-                since = min(s.get("state_since") or now, s.get("last_activity_at") or now)
-                if s.get("activity") == "quota_blocked" and self.quota_lifted and (
-                        at := self.quota_lifted(s.get("pane_id"), since, now)):
-                    s.pop("resets", None)
-                    s.update(activity="idle", state_since=at)
                 self._apply_snooze_locked(s, now)
             self._booted = True
             self._bump_state_if_changed(self.states)
@@ -1799,6 +1791,25 @@ class Watcher:
             )
         return self._state_since[pane_id]
 
+    def _lift_quota(self, state: dict, pane_id: str, now: float) -> None:
+        """A limit notice outlives its reset on a screen that never changes again: once the
+        account's own meter shows the reset (PlanUsage.lifted), the card reads idle from
+        then. On the card itself, so an unchanged screen keeps it. From the notice, the
+        screen's last change: a restart restamps state_since, not that."""
+        if state.get("activity") != "quota_blocked" or not self.quota_lifted:
+            return
+        since = min(state["state_since"], state.get("last_activity_at") or now)
+        try:
+            at = self.quota_lifted(pane_id, since, now)
+        except Exception:  # no meter reading is no evidence: the model's read stands
+            logger.debug("quota meter unreadable", exc_info=True)
+            return
+        if at:
+            state.pop("resets", None)
+            state["activity"] = "idle"
+            self._state_since_for(pane_id, state, now)  # re-keyed to idle, entered at the reset
+            self._state_since[pane_id] = state["state_since"] = at
+
     def _tick_pane(self, pane, since: float = 0.0) -> dict:
         """One pane's read, the full pass's and request_reparse's alike, which share its
         buffers and so take turns. `since`: parse even an unchanged screen, unless a parse
@@ -1923,6 +1934,7 @@ class Watcher:
             cached["state_since"] = self._state_since_for(pane.id, cached, now, idle_seed)
             cached["updated_at"] = now
             cached["last_activity_at"] = last_activity
+            self._lift_quota(cached, pane.id, now)
             cached["snapshot_id"] = self.snapshots[pane.id][-1]["id"]  # a restore's is stale
             # Names/numbers/focus change while the screen sits still (see
             # _stamp_identity) — refresh even when nothing re-parses, or a titleless
@@ -2176,6 +2188,7 @@ class Watcher:
         state["state_since"] = self._state_since_for(pane.id, state, now, idle_seed)
         state["updated_at"] = now
         state["last_activity_at"] = last_activity
+        self._lift_quota(state, pane.id, now)
         # parsed_at advances ONLY on a real LLM parse (this path), unlike updated_at
         # which also bumps on idle-timer ticks. The phone watches it to know a forced
         # reparse has actually landed — so it can stop spinning the answered control.

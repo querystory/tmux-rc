@@ -429,6 +429,14 @@ class History:
                               "plan_usage WHERE provider=?1 AND account=?2) ORDER BY window",
                               (provider, account)).fetchall()
 
+    def limit_reset(self, provider: str, account: str, since: float, until: float) -> float | None:
+        """The latest reset in (since, until] of a window read at its limit, under any
+        name: a Google pool can be read as 5h before its reset and 1d after it."""
+        with self.connect() as db:
+            return db.execute("SELECT max(resets_at) FROM plan_usage WHERE provider=? AND "
+                              "account=? AND pct >= 100 AND resets_at > ? AND resets_at <= ?",
+                              (provider, account, since, until)).fetchone()[0]
+
     def usage_between(self, provider: str, account: str, window: str,
                       since: float, until: float) -> list[tuple]:
         """(t, pct, resets_at), oldest first."""
