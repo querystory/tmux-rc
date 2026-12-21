@@ -1034,14 +1034,16 @@ def test_question_retry_drops_a_bad_rewind_alone():
     assert result.get("parse_ok") is not False
 
 
-def test_question_retry_rereads_a_wait_on_a_dropped_rewind():
+@pytest.mark.parametrize(("offers", "kept"), [(None, False), (["push"], True)])
+def test_question_retry_rereads_a_wait_on_a_dropped_rewind(offers, kept):
     replies = iter([{"tool": "codex", "question": {"prompt": "Old approval?"}},
                     {"tool": "codex", "activity": "waiting", "waiting_on": "user",
-                     "rewind": {"entries": [{"text": "old turn"}]}}])
-    result = classify(_pane("codex"), "Old approval?\n\x1e[visible screen]\x1f\n› Ready",
+                     "rewind": {"entries": [{"text": "old turn"}]}, "offers": offers}])
+    result = classify(_pane("codex"),
+                      "Old approval?\n\x1e[visible screen]\x1f\nSay \"push\" and I'll push.\n› ",
                       lambda _prompt, _text: next(replies))
     assert "rewind" not in result
-    assert (result["activity"], result["parse_ok"]) == ("unknown", False)
+    assert (result["activity"] == "unknown", bool(result.get("offers"))) == (not kept, kept)
 
 
 def test_question_retry_keeps_an_external_wait():
