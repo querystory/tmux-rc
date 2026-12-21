@@ -126,8 +126,10 @@ What to keep in mind:
 - **The verdict is a cheap model's reading of the last few turns and the state of the
   session's pull requests.** It can be wrong. It orders the rows and offers the Done ones
   to select; it never stops or hides anything. Tap a row to read it yourself before you decide.
-- **Pull request states are facts** from GitHub, not a model's guess. A session with pull
-  requests gets no verdict on a machine where `gh` does not work.
+- **Pull request states are facts** from GitHub, not a model's guess. Until GitHub gives
+  one, an Idle row says so and has no verdict, and a session stopped meanwhile keeps none.
+  On a machine without `gh` that is every session with pull requests
+  ([set it up](getting-started.md#github-cli-optional)).
 - **A row without a verdict yet** can still be read and stopped by hand.
 - **Nothing is stopped automatically,** however long it has been idle.
 - **Only Claude Code sessions are listed** today.
@@ -147,6 +149,6 @@ Why it works this way: [stale sessions](design/stale-sessions.md) and
   and is still on disk, resumes into it. Anything else comes back as a shell in its folder.
   [What comes back](https://github.com/querystory/tmux-rc#reboot-without-losing-your-fleet),
   and [the design](design/reboot-restore.md).
-- **A digest of what got done.** With [Scratch](scratch.md) set up and `gh` signed in, `make install-digest`
+- **A digest of what got done.** With [Scratch](scratch.md) set up and [`gh` signed in](getting-started.md#github-cli-optional), `make install-digest`
   adds a daily and a weekly page there, and a card on the dashboard, that sort the
   fleet's changes by theme of work and say what needs you. [Design note](design/digest.md).
