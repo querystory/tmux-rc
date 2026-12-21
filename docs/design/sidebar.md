@@ -132,7 +132,9 @@ The sheet holds still. Its agents used to land in the middle seconds after it op
 accounts had loaded, and a tap meant for the session dropdown started an agent in whichever
 session came first. So the agents are asked for ahead and drawn as it opens; a newer list
 waits for the next time it opens, since no update is worth moving a row under a finger; and
-only a pick that needs the accounts waits for them. Opened before
+only a pick that needs the accounts waits for them. After an Install on a machine its sheet
+asks afresh and waits every time, till the page reloads: an installer ends when it ends, and a
+kept list from before then would offer Install again for an agent already there. Opened before
 any list has come, it has nothing to tap but the ×, over blank rows of the same size; waiting
 on another machine's, picked in the sheet, the session and machine stay, to switch back. Ignoring taps for a moment after
 each change was rejected as the main fix: it guesses at how long a person takes, and a still

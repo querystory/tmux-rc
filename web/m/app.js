@@ -2959,6 +2959,7 @@ async function loadLaunch(switched = false) {
     if (!agentLists.has(machine)) {
       launchWait(machine); launchBody.classList.toggle("switched", switched);
       await asked;
+      if (!agentLists.has(machine)) await fetchAgents(machine); // an install replaced that ask
       if (!mine()) return;
     } else asked.catch(() => {});
     launchBody.classList.remove("waiting"); listSay("");
