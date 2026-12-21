@@ -16,7 +16,7 @@ do need the model that reads each pane: with `TMUXRC_NO_LLM=1` no pane is classi
 nothing reaches Blocked or the Idle list.
 
 <p align="center">
-  <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone, last 7 days: a 5-hour chart with the Claude plan at 15%, red triangles along the top where past windows hit the limit, and a Weekly chart with the Claude plan at 89% and Codex at 40% with a forecast in red, full Fri 3:36a, beside its reset time" width="280">
+  <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone, last 7 days: a 5-hour chart with the Claude plan at 15% and Antigravity's two pools, its Gemini line dotted at 100%, red triangles along the top where past windows hit the limit, and a Weekly chart with the Claude plan at 89%, its Fable quota dotted in the same colour at 52%, and Codex at 40% with a forecast in red, full Fri 3:36a, beside its reset time" width="280">
   <img src="../docs/img/website-stale-phone.png" alt="Old sessions on the phone: Idle and Stopped tabs under a search box, a banner reading 3 look done, nothing left to do in them, with a Select them button, then a row per session with its folder, days idle, memory held, where it ended and a Done, Unclear or Loose end chip with the reason, such as Done: Records removed; PR merged" width="280">
 </p>
 
@@ -32,9 +32,12 @@ one meter per agent vendor: Claude, Codex, Antigravity (as two pools, "Gemini" a
 "Claude & GPT") and Gemini CLI. The same meters ride along as a strip above the session list, so the answer is
 in view while you work.
 
-- **One chart per kind of limit**: 5-hour, Weekly, Weekly for a single model where a
-  plan has one, and Daily for Gemini CLI. Every plan is a line on it, because the comparison you make is across
-  plans on the same limit.
+- **One chart per kind of limit**: 5-hour, Weekly, and Daily for Gemini CLI. Every plan is
+  a line on it, because the comparison you make is across plans on the same limit. A
+  separate quota within a plan (Claude's weekly Fable limit, Antigravity's Gemini and
+  Claude & GPT pools) is another line in its account's colour, each quota with its own
+  pattern (solid, dotted, dashed), and its row names it: "Work · Fable".
+- **Tap a row** to pick its quota out of a busy chart; tap again to let go.
 - **Each plan's row** gives the percent used, the time to its reset, and, when the
   current pace would fill the window before then, a forecast in red: "full Fri 3:36a".
 - **The line is the history.** Each window climbs and drops to zero at its reset. A red

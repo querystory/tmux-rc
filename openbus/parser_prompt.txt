@@ -402,7 +402,9 @@ press, or when a digit only moves the highlight and Enter commits (Codex's folde
 dialog: "› 1. Trust and continue" over "enter continue · esc back"). When unsure, prefer "text" (typing the answer is safe; sending a stray digit is
 not).
 
-For "cursor" ONLY, two extra fields make the list drivable:
+For "cursor" ONLY, its rows are its "options" (never "items"), each a row's label in full,
+a tag beside it ("New") included and a description line under it left out, and two extra
+fields make the list drivable:
 - "selected": the 0-based index into YOUR "options" array of the row the highlight is
   currently on. Count within the options you listed, not screen lines. Use null if you
   genuinely cannot tell which row is highlighted — null is safe (the phone then jumps by
