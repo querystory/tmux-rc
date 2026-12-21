@@ -149,9 +149,9 @@ and author captures so the load-bearing signal is unambiguous — the corpus is 
 regression gate, not a coin flip. If a sample flakes, tighten the capture rather than
 loosen the score.
 
-Vertex's implicit prompt cache is one thing seen to go with flipped answers. Samples 55,
-77 and 392 failed every single-sample rerun on Dec 20 while passing in full runs, with
-byte-identical requests in both. Sample 77's request, sent four times in a row, answered
+Vertex's implicit prompt cache is one thing seen to go with flipped answers. Samples 77
+and 392 failed every single-sample rerun on Dec 20 on the model's own fields (answer_style,
+tool) while passing in full runs, whose first classifier request was byte-identical. Sample 77's request, sent four times in a row, answered
 `menu` uncached or partly cached and `cursor` once fully cached. Before reading repeated
 single-sample failures as a regression, check the sample in a full run. The CLI does not
 print the cache counts; a response's `usage_metadata.cached_content_token_count` has them.
