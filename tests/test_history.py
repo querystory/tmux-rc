@@ -532,6 +532,10 @@ def test_pane_runs_collapse_ticks_and_leave_outages_blank(tmp_path, monkeypatch)
                     ("s:%2:unknown", "work"): [[100, 370, 2], [600, 620, 2]],
                     ("s:%2:unknown", "moved"): [[620, 630, 2]]}  # a pane that moved splits
     assert data["covered"] == [[100, 370], [600, 630]]
+    h2 = History(tmp_path / "h2.db")  # a state held under a second rounds to nothing: dropped
+    h2.record([pane()], "s", 1000.2)
+    h2.record([pane(activity="idle")], "s", 1000.4)
+    assert [p["runs"] for p in h2.pane_runs(900, now=1060)["panes"]] == [[[100, 160, 2]]]
     # The run open at `since` starts there.
     assert h.pane_runs(1100, now=1530)["panes"][0]["runs"][0] == [0, 50, 1]
     with pytest.raises(ValueError):

@@ -501,13 +501,13 @@ class History:
                 row = out.setdefault(key, {"uid": key[0], "session": key[1], "tool": key[2],
                                            "runs": []})
                 extend(row["runs"], a, b, [p["state"]])
-        def offset(spans):
-            return [[round(a - since), round(b - since), *rest] for a, b, *rest in spans]
+        def offset(spans):  # whole seconds; a span that rounds to none is dropped
+            spans = ([round(a - since), round(b - since), *rest] for a, b, *rest in spans)
+            return [span for span in spans if span[1] > span[0]]
 
-        for row in out.values():
-            row["runs"] = offset(row["runs"])
+        rows = [{**row, "runs": offset(row["runs"])} for row in out.values()]
         return {"since": since * 1000, "now": now * 1000, "covered": offset(covered),
-                "panes": list(out.values())}
+                "panes": [row for row in rows if row["runs"]]}
 
     def query(self, window: str = "24h", now: float | None = None, lead: str | None = None) -> dict:
         """`window` sets the bucket size; `lead` adds that much earlier history at the same
