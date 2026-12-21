@@ -289,6 +289,8 @@ def account(label: str, config: str | None, provider: str | None = None) -> str 
     is not `provider`'s, when given."""
     if config is None:
         return None
+    if provider not in (None, "", *accounts.ENV):  # agy's account is a flag, after its program
+        raise ValueError(f"{label}: a side-by-side run starts it on its default account only.")
     profile = accounts.find(config, provider)
     if not (profile and profile["signed_in"]):
         raise ValueError(f"{label}: that account is no longer signed in here.")
@@ -800,7 +802,7 @@ _looked: dict[str, float] = {}  # worktree -> when its session was last looked f
 def _sessions(entries: list[dict]) -> dict[str, dict]:
     """The session and transcript now found, by worktree, for entries without one. Asked of
     agent-history's index: only that agent ever worked in its worktree, so the first session
-    there is its own. Antigravity is not in the index but keeps each folder's conversation."""
+    there is its own. Antigravity keeps each folder's latest conversation itself."""
     now = time.time()
     due = {e["worktree"]: e["icon"] for e in entries
            if e["icon"] in {*agent_history.RESUMABLE, "antigravity"} and e.get("birth")

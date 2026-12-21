@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 # Harnesses whose resume command the daemon will start. resume_argv comes from the
 # index, but it is still data from disk, so argv[0] must be a known agent.
-RESUMABLE = frozenset({"claude", "codex", "omp", "freehand"})
+RESUMABLE = frozenset({"claude", "codex", "omp", "freehand", "agy"})
 
 
 def binary() -> str | None:
@@ -83,12 +83,18 @@ def get(session_id: str, account: str | None = None) -> dict | None:
         **found, "running_unknown": True}
 
 
+# Where each harness's transcript sits in its config dir: the folder above it at a depth.
+_SOURCE = {"claude": ("projects", 2),  # <home>/projects/<p>/<id>.jsonl
+           "codex": ("sessions", 4),  # <home>/sessions/<y>/<m>/<d>/<rollout>
+           # <home>/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl
+           "antigravity": ("antigravity-cli", 5)}
+
+
 def account_of(entry: dict) -> str | None:
-    """The config dir a Claude or Codex session was written in: Claude's is the one of
-    <home>/projects/<p>/<id>.jsonl."""
+    """The config dir a Claude, Codex or agy session was written in."""
+    marker, depth = _SOURCE.get(entry.get("harness"), ("", 0))
     up = Path(entry.get("source") or "/").parents
-    return codex_home(entry) or (str(up[2]) if entry.get("harness") == "claude" and len(up) > 2
-                                 and up[1].name == "projects" else None)
+    return str(up[depth]) if depth and len(up) > depth and up[depth - 1].name == marker else None
 
 
 def scans(config: str) -> bool:
@@ -98,13 +104,6 @@ def scans(config: str) -> bool:
     if only := os.environ.get("CLAUDE_CONFIG_DIR"):
         return path == Path(only)
     return path.parent == Path.home() and f"{path.name}-".startswith(".claude-")
-
-
-def codex_home(entry: dict) -> str | None:
-    """The config dir a Codex session was written in: <home>/sessions/<y>/<m>/<d>/<rollout>."""
-    up = Path(entry.get("source") or "/").parents
-    return str(up[4]) if entry.get("harness") == "codex" and len(up) > 4 \
-        and up[3].name == "sessions" else None
 
 
 def get_many(session_ids: list[str]) -> dict[str, dict] | None:
