@@ -465,14 +465,14 @@ class PlanUsage:
         after the notice and now past, and every window of that account under its limit
         now, as the meter reads it. A limit the meter has no window for never reads 100%,
         and a pane on several accounts (omp's) cannot tell which: both stay blocked."""
-        on = [k for k, account in self.accounts.items() if pane_id in account["panes"]]
+        on = [(k, a) for k, a in self.accounts.items() if pane_id in a["panes"]]  # one snapshot
         if len(on) != 1 or not self.history:
             return None
-        rows = self._readings(*on[0], self.accounts[on[0]], now)
+        rows = self._readings(*on[0][0], on[0][1], now)
         if not rows or any(pct >= 100 and not (resets and resets <= now)  # still at it
                            for *_, pct, resets in rows):
             return None
-        return self.history.limit_reset(*on[0], since, now)
+        return self.history.limit_reset(*on[0][0], since, now)
 
     def _readings(self, tool: str, key: str, account: dict, now: float) -> list[tuple]:
         """The latest reading, or none once a failed read leaves it older than STALE_OK:

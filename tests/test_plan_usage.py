@@ -494,14 +494,20 @@ def test_a_lifted_card_reads_idle_from_the_reset_and_stays(tmp_path):
     w.quota_lifted = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)]).lifted
     # Restarted since: the screen last moved at the notice, before state_since.
     card = {"pane_id": "%1", "activity": "quota_blocked", "resets": "2pm",
-            "state_since": 2500, "last_activity_at": 1000}
+            "state_since": 2500, "last_activity_at": 1000,
+            "subagents": [{"state": "quota_blocked"}, {"state": "done"}]}
     w._lift_quota(card, "%1", 3000)
     assert card == {"pane_id": "%1", "activity": "idle", "state_since": 2000,
-                    "last_activity_at": 1000}
+                    "last_activity_at": 1000, "subagents": [{"state": "idle"}, {"state": "done"}]}
     assert w._state_since_for("%1", card, 4000) == 2000  # kept on an unchanged screen
     def unreadable(*_):
         raise OSError
     w.quota_lifted = unreadable
+    # A reparse of the same screen (phone input) with the meter down since: still lifted.
+    reread = {"pane_id": "%1", "activity": "quota_blocked", "state_since": 2000,
+              "last_activity_at": 1000}
+    w._lift_quota(reread, "%1", 5000)
+    assert (reread["activity"], reread["state_since"]) == ("idle", 2000)
     blocked = {"pane_id": "%2", "activity": "quota_blocked", "state_since": 1000}
     w._lift_quota(blocked, "%2", 3000)
     assert blocked["activity"] == "quota_blocked"

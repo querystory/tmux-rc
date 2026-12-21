@@ -392,6 +392,7 @@ class Watcher:
         # ticks `now - state_since` live, so idle/waiting durations stay honest even while
         # the pane doesn't re-parse (unlike idle_seconds, a frozen parse-time snapshot).
         self._state_since: dict[str, float] = {}  # pane_id -> ts state was entered
+        self._lifted: dict[str, tuple] = {}  # pane_id -> (screen change, reset): _lift_quota
         self._state_key: dict[str, tuple] = {}  # pane_id -> (activity, question) at entry
         self._tool: dict[
             str, tuple[str, float]
@@ -1532,6 +1533,7 @@ class Watcher:
             self._parse_valid,
             self._unchanged_since,
             self._state_since,
+            self._lifted,
             self._state_key,
             self._tool,
             self._live_seen,
@@ -1794,19 +1796,26 @@ class Watcher:
     def _lift_quota(self, state: dict, pane_id: str, now: float) -> None:
         """A limit notice outlives its reset on a screen that never changes again: once the
         account's own meter shows the reset (PlanUsage.lifted), the card reads idle from
-        then. On the card itself, so an unchanged screen keeps it. From the notice, the
-        screen's last change: a restart restamps state_since, not that."""
+        then, and its workers, blocked on the same limit, idle too. Kept while the screen
+        has not moved since, so a reparse of it cannot bring the notice back. From the
+        notice, the screen's last change: a restart restamps state_since, not that."""
         if state.get("activity") != "quota_blocked" or not self.quota_lifted:
             return
-        since = min(state["state_since"], state.get("last_activity_at") or now)
+        moved = state.get("last_activity_at") or now
+        kept = self._lifted.get(pane_id)
         try:
-            at = self.quota_lifted(pane_id, since, now)
+            at = kept[1] if kept and kept[0] == moved else self.quota_lifted(
+                pane_id, min(state["state_since"], moved), now)
         except Exception:  # no meter reading is no evidence: the model's read stands
             logger.debug("quota meter unreadable", exc_info=True)
             return
         if at:
+            self._lifted[pane_id] = moved, at
             state.pop("resets", None)
             state["activity"] = "idle"
+            for a in state.get("subagents") or []:
+                if isinstance(a, dict) and a.get("state") == "quota_blocked":
+                    a["state"] = "idle"
             self._state_since_for(pane_id, state, now)  # re-keyed to idle, entered at the reset
             self._state_since[pane_id] = state["state_since"] = at
 
