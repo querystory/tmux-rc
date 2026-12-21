@@ -390,6 +390,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       current.muted ? "Microphone muted" : current.listening ? `Listening / ${current.model || "Default"}` : current.connectionStatus || "Connecting...");
   }
   function resumeAudio(current, userGesture = false) {
+    // A stopped context's clock stands still: a live stream's queue would play late after it.
+    if (current.continuous && current.capture?.state !== "running") silence(current);
     audioStatus(current);
     if (run !== current || (current.resuming && !userGesture) || !current.stream) return;
     const attempt = {}; current.resuming = attempt;
@@ -404,11 +406,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     });
   }
   function watchAudio(current) {
-    const changed = () => {
-      // A stopped context's clock stands still: a live stream's queue would play late after it.
-      if (current.continuous && current.capture.state !== "running") silence(current);
-      audioStatus(current); resumeAudio(current);
-    };
+    const changed = () => resumeAudio(current);
     current.capture.onstatechange = changed;
     current.output.onpause = changed;
     current.output.onplaying = changed;

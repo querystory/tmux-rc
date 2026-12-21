@@ -1038,6 +1038,12 @@ process.once('beforeExit', () => assert.ok(completed, 'playback test left a pend
   ctx.denied = false; ctx.state = 'running'; ctx.onstatechange(); await flush();
   assert.ok(ctx.played.filter((s) => s.at + 0.1 > ctx.currentTime).every((s) => s.stopped));
   stream(5000); assert.equal(ctx.played.at(-1).at, ctx.currentTime);
+  // Even when the page comes back and resumes it before the suspension is announced.
+  for (let i = 0; i < 9; i++) stream(5000);
+  ctx.state = 'suspended'; document.dispatchEvent(new Event('visibilitychange')); await flush();
+  ctx.onstatechange(); await flush();
+  assert.ok(ctx.played.filter((s) => s.at + 0.1 > ctx.currentTime).every((s) => s.stopped));
+  stream(5000); assert.equal(ctx.played.at(-1).at, ctx.currentTime);
   // A reconnect's new stream opens silent, which drains what the old one left.
   for (let i = 0; i < 30; i++) stream(5000);
   sockets.at(-1).onclose({code: 1006}); [...timers].forEach((fn) => fn());
