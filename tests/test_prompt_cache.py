@@ -193,7 +193,8 @@ def test_a_slow_request_is_not_started_twice(vertex):
     assert vertex.calls == ["create"]
 
 
-def test_a_refused_cache_is_dropped_even_when_the_retry_fails(vertex):
+@pytest.mark.parametrize("retry_code", [429, 404])  # 404 again: still dropped, never restored
+def test_a_refused_cache_is_dropped_even_when_the_retry_fails(vertex, retry_code):
     read()
     settle()
     vertex.read_error = RefusedError(404)
@@ -201,7 +202,7 @@ def test_a_refused_cache_is_dropped_even_when_the_retry_fails(vertex):
 
     def retry_limited(**kw):
         if not kw["config"].cached_content:
-            raise RefusedError(429)
+            raise RefusedError(retry_code)
         return send(**kw)
     vertex.generate_content = retry_limited
     assert read() is None
