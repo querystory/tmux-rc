@@ -87,6 +87,9 @@ strictness is correct:
   says what the question decides. Scored by presence.
 - `question.context` — opt-in exact string: the widget rows classify() reads around a
   menu's prompt (deterministic, so pinned exactly).
+- `question.rows_hold` — opt-in string: the rows a tap is held to (classify.question_rows,
+  from the dialog's edge above the prompt the model quotes down to its last option) must
+  hold it: the command an approval asks about.
 - `copyable_texts` — opt-in exact list of copyable texts, for payloads lifted from the
   agent's transcript (`reply`), which are deterministic.
 - `copyables_include` — opt-in list of texts that must each be a copyable, compared with
@@ -105,6 +108,8 @@ strictness is correct:
   options and the offers, together), so a list put to the user stays one ask's few replies.
 - `question.prompt_excludes` — opt-in list of strings the question's prompt must not
   contain (text drawn beside the message, such as a side panel's rows).
+- `question.prompt_is` — opt-in: the exact text the question's prompt must be (stripped),
+  for a screen where one line, such as a heading over a list, is the ask.
 - `question.shown_includes` / `question.shown_excludes` — opt-in: the question as the phone
   prints it away from the screen (its `ask`, else its prompt) must carry each included
   string, and neither it nor a reply button may hold an excluded word (a bare row number).
@@ -258,6 +263,7 @@ actually hit:
 | `360_codex_boxed_new_session_offers_resume` | synthetic: a just-launched Codex whose composer sits between two rules over a two-row footer → fresh, and its box proven empty (`resumable`), so Resume is offered |
 | `361_codex_compact_footer_new_session_offers_resume` | synthetic: the same launch unboxed, over a status line with no context readout → fresh and `resumable`: the line is the footer, not a draft |
 | `362_codex_draft_like_a_status_line_blocks_resume` | synthetic: the same launch with a blank-led draft whose row reads like a status line, over the real dim one → not `resumable` |
+| `372_codex_auto_review_row_is_running` | synthetic: Codex's "Reviewing approval request (…)" row over the command its own reviewer weighs, no menu → running, no question |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.
