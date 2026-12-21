@@ -135,7 +135,12 @@ def test_a_restart_with_an_unwritable_file_still_shows_its_pins(pins, monkeypatc
     monkeypatch.setattr(session_pins.scratch, "save", lambda *_a: (_ for _ in ()).throw(OSError()))
     fresh = SessionPins()  # A's pin would join B's, which the file cannot take
     assert shown(fresh, [B], {("%2", "20"): "s-a"}) == ["%2"]
-    fresh.pin(B.uid, B.card, "s-b")  # a second Pin of a saved one changes nothing
+
+
+def test_pin_of_a_saved_pane_before_the_list_shows_it_changes_nothing(pins):
+    saved = session_pins.store().read_text()
+    SessionPins().pin(A.uid, A.card, "s-a")
+    assert session_pins.store().read_text() == saved
 
 
 def test_a_sample_from_before_the_pin_moves_it_nowhere():

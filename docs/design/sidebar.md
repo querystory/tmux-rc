@@ -132,7 +132,8 @@ have no menu of their own, so Pin is not offered there; a new gesture for it was
   by its tmux server, id and process, as checkpoints are.
 - **Which conversation** is looked up at the tap, as Expunge does, and then followed with the
   record [reboot restore](reboot-restore.md) takes once a minute, so a resumed session can take
-  that long to return, and one started within the last minute before a pane closes is missed.
+  that long to return, and one the pane closes on before a sample sees it is missed (Pin and
+  Unpin ask for a sample at once).
   A pin ends with its pane where no conversation was ever known: a plain shell, an agent whose
   live sessions agent-history can't list (opencode, Freehand), or no record at all (agent-history
   not installed, the history database unopenable). A plain `codex` is followed through `/new` or
