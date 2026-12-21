@@ -660,6 +660,29 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
     assert returned["state_since"] == 1200.0
 
 
+def test_failed_parse_drops_a_kept_question_the_agent_wrote_past(monkeypatch):
+    """Claude asked, then wrote a newer message: a failed parse keeps the last card, but
+    not its question, whose words stay on screen above that message."""
+    box = "\n" + "─" * 20 + "\n❯ \n" + "─" * 20 + "\n"
+    frame = ["\x1e[visible screen]\x1f\n● Paint it blue?\n" + box]
+    w, _calls = _harness(monkeypatch, frame)
+    said = ["Paint it blue?"]
+    monkeypatch.setattr(W.transcript, "last_reply", lambda pane, text: said[0])
+    ask = {"answer_style": "text", "prompt": "Paint it blue?"}
+    seq = [{"activity": "waiting", "waiting_on": "user", "tool": "claude", "events": [],
+            "question": ask},
+           {"activity": "waiting", "tool": "unknown", "events": [], "parse_ok": False}]
+    monkeypatch.setattr(W, "classify", lambda *_a, **_kw: dict(seq.pop(0)))
+    pane = _Pane(current_command="node")
+    w._forced_this_tick = set()
+    assert w._tick_pane(pane)["question"] == ask
+    said[0] = "Nothing new: the kiln is still firing."
+    frame[0] = frame[0].replace("\n" + "─", f"\n● {said[0]}\n\n" + "─", 1)
+    w._forced_this_tick = set()
+    state = w._tick_pane(pane)
+    assert state["question"] is None and state["waiting_on"] is None
+
+
 def test_failed_parse_keeps_an_open_codex_turn_running(monkeypatch):
     """Copilot, #585 round 3: a failed parse keeps the last card, which for a pane last
     read idle would undo the rollout's open turn and leave it idle once retries ran out.

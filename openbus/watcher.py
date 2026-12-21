@@ -32,6 +32,7 @@ from .classify import (
     question_rows,
     screen_offers,
     still,
+    superseded_ask,
 )
 from .history import pane_key
 from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
@@ -77,7 +78,7 @@ DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 211
+CARD_VERSION = 212
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -2128,7 +2129,9 @@ class Watcher:
             # Its question too, once no words on a screen that held through every retry
             # ask it (not a frame caught mid-repaint): answered and replaced (a
             # multi-question dialog's next tab), so its buttons would answer the new ask.
-            if retired and prompt_gone(text, self._question_prompt(state) or ""):
+            # Nor one the agent has written past, whose words stay above its last message.
+            if ((retired and prompt_gone(text, self._question_prompt(state) or ""))
+                    or superseded_ask(state, text, reply)):
                 state.update(question=None, activity="unknown", waiting_on=None)
                 self._state_key[pane.id] = self._pending_key(state)
                 self._state_since[pane.id] = now
