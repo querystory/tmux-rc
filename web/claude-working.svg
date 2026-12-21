@@ -1,17 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 332 332">
-  <!-- Claude's spark (claude.png, traced in its pixels) pulsing like Claude Code's own spinner: the
-       whole spark squeezes in and swells back about its centre. Each ray scales from its own start,
-       which the group puts at the centre, so the group's translate stays put. -->
+  <!-- Claude's spark (claude.png, traced in its pixels) clenching like Claude Code's own spinner: each
+       beat the spark squeezes in hard, holds, and springs back, while the inner group turns an
+       eighth. Eight beats make a full turn, so the loop is seamless. Rays and group transform
+       about their own origin, which the outer group puts at the centre. -->
   <style>
-    line { animation: w 1.2s ease-in-out infinite; }
-    @keyframes w { 50% { transform: scale(.78); } }
-    #still:target line { animation: none; }
-    @media (prefers-reduced-motion: reduce) { line { animation: none; } }
+    line { animation: c 1.2s infinite; }
+    g g { animation: t 9.6s infinite; }
+    @keyframes c { 0% { animation-timing-function: cubic-bezier(.5, 0, .9, .5); }
+                   30%, 42% { transform: scale(.62); animation-timing-function: cubic-bezier(.2, 1.5, .4, 1); } }
+    @keyframes t { 12.5% { transform: rotate(45deg); } 25% { transform: rotate(90deg); } 37.5% { transform: rotate(135deg); }
+                   50% { transform: rotate(180deg); } 62.5% { transform: rotate(225deg); } 75% { transform: rotate(270deg); }
+                   87.5% { transform: rotate(315deg); } 100% { transform: rotate(360deg); } }
+    #still:target * { animation: none; }
+    @media (prefers-reduced-motion: reduce) { * { animation: none; } }
   </style>
   <rect width="332" height="332" fill="#f3e9d7" />
-  <g id="still" transform="translate(170 160)" stroke="#d97757" stroke-width="19" stroke-linecap="round">
+  <g id="still" transform="translate(170 160)" stroke="#d97757" stroke-width="19" stroke-linecap="round"><g>
     <line x2="95" y2="24" /><line x2="75" y2="68" /><line x2="49" y2="85" /><line x2="-7" y2="103" />
     <line x2="-55" y2="88" /><line x2="-81" y2="55" /><line x2="-103" y2="4" /><line x2="-87" y2="-54" />
-    <line x2="-52" y2="-94" /><line x2="15" y2="-92" /><line x2="65" y2="-70" /><line x2="94" y2="-13" />
+    <line x2="-52" y2="-94" /><line x2="15" y2="-92" /><line x2="65" y2="-70" /><line x2="94" y2="-13" /></g>
   </g>
 </svg>
