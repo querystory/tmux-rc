@@ -803,9 +803,10 @@ def test_cache_now_uses_boottime_and_stays_aligned_across_host_suspend(monkeypat
     try:
         for i in range(llm._CACHE_MIN_HITS):
             assert llm.classify_text(_LONG_SYSTEM, f"s-{i}") == {"activity": "idle"}
-            boottime.advance(1)
-            monotonic_clock.advance(1)
-            server_wall.advance(1)
+            if i < llm._CACHE_MIN_HITS - 1:
+                boottime.advance(1)
+                monotonic_clock.advance(1)
+                server_wall.advance(1)
         llm._wait_prompt_caches()
         entry = next(iter(llm._prompt_caches.values()))
         orig_safe, orig_max = entry.live[1], entry.live[2]
@@ -843,9 +844,10 @@ def test_cache_now_uses_boottime_and_stays_aligned_across_host_suspend(monkeypat
         )
         for i in range(llm._CACHE_MIN_HITS):
             assert llm.classify_text(_LONG_SYSTEM, f"probe-{i}") == {"activity": "idle"}
-            boottime.advance(1)
-            monotonic_clock.advance(1)
-            server_wall.advance(1)
+            if i < llm._CACHE_MIN_HITS - 1:
+                boottime.advance(1)
+                monotonic_clock.advance(1)
+                server_wall.advance(1)
         llm._wait_prompt_caches()
         assert entry.live[1] == pytest.approx(orig_safe + expected_delta)
         assert entry.live[2] == pytest.approx(orig_max + expected_delta)
