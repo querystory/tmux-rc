@@ -24,6 +24,12 @@ _PKG_DIR = Path(__file__).resolve().parent
 FROM_CHECKOUT = (_PKG_DIR.parent / "web").is_dir()
 WEB_DIR = (_PKG_DIR.parent if FROM_CHECKOUT else _PKG_DIR) / "web"
 
+def state_dir() -> Path:
+    """The tmux-rc state folder, $XDG_STATE_HOME/tmux-rc: per user, so a second
+    Unix account on the machine never collides with files the first one owns."""
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "tmux-rc"
+
+
 _MAJOR_LANGUAGES = {
     "es": "Spanish",
     "fr": "French",
@@ -79,9 +85,9 @@ def summary_language_prompt(fields: str) -> str:
 def metrics_log() -> str:
     """The per-call cost ledger openbus.llm appends to and scripts/llm_costs.py reads. A
     call, not a constant: it must read the environment after the .env is loaded. The default
-    is the same from any checkout, so an eval run in a worktree is counted too."""
-    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    return os.environ.get("TMUXRC_METRICS_LOG") or str(state / "tmux-rc/llm-metrics.jsonl")
+    is the same from any checkout, so an eval run in a worktree is counted too. This host's own
+    record, never exported or imported (export._local)."""
+    return os.environ.get("TMUXRC_METRICS_LOG") or str(state_dir() / "llm-metrics.jsonl")
 
 
 def dotenv_path() -> Path:
