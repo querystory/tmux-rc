@@ -42,7 +42,7 @@ Vertex's explicit cache API is the one mode whose cache hit is certain rather th
 stochastic, and probes confirmed it: create a `CachedContent` holding the system prompt, pass `cached_content`
 instead of `system_instruction`, and every call reports exactly the prompt's 6,055
 tokens cached — 3/3 hits, deterministic, latency unchanged. Storage is ~$0.15/day per
-host at a 1h TTL; the read discount is 90%. Expected net: **−40–45% of the classify
+continuously renewed cache (one per distinct prompt in use) at a 1h TTL; the read discount is 90%. Expected net: **−40–45% of the classify
 bill**, with the model seeing byte-identical tokens — no prompt change, no behavior
 change, no eval-harness burden. As built, each daemon makes and renews its own caches,
 keyed on the prompt's hash, and drops one Vertex refuses (below).
@@ -65,6 +65,9 @@ How it behaves, and why:
   cached read (400, 403, 404), the same read is sent again uncached, the cache is dropped,
   and the next attempt is minutes away. A 429 or a timeout is the service, not the cache,
   so it is not retried and takes the shared backoff.
+  A refusal of the request itself (a passing 403 on model access, say) drops a healthy cache
+  too. That costs one more write and at most an hour of overlapping storage, and telling the
+  two apart across concurrent reads and renewals would cost far more code than it saves.
 - **A daemon uses only caches it made.** A cache is found by the hash of its prompt, so a
   prompt edit gets a new one, but never adopted from the project by name after a restart:
   Vertex cannot show what a listed cache holds, and anyone who can make caches in the
