@@ -10,6 +10,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 from openbus import agent_history, scratch, side_by_side, telemetry, tmux, transcript
 from openbus import server as S
 from openbus import watcher as W
@@ -747,6 +749,39 @@ def test_inventory_without_boot_id_still_caches_live_identity(monkeypatch):
     assert (running, uid, active) == (True, None, "%1")
     assert tmux.server_uid(cached_only=True) == f"nobootid:{pid}"
     assert len(runs) == 1  # the inventory alone: the live lookup asked tmux nothing
+
+
+def test_strict_lookup_without_boot_id_caches_live_identity(monkeypatch):
+    """A strict lookup (targeted ticks, history) on macOS raises for want of a boot id,
+    yet leaves the identity the live frame path reads cached, from its one tmux call."""
+    def boot_id(*, strict=False):
+        if strict:
+            raise OSError
+        return "nobootid"
+
+    runs: list = []
+    pid = os.getpid()
+    monkeypatch.setattr(tmux, "_server_uid", None)
+    monkeypatch.setattr(tmux, "_boot_id", boot_id)
+    monkeypatch.setattr(tmux, "_tmux_proc_start", lambda _pid: None)
+    monkeypatch.setattr(tmux.sys, "platform", "darwin")
+    monkeypatch.setattr(tmux, "_run", lambda *a, **_kw: runs.append(a) or f"{pid}\n")
+    with pytest.raises(OSError):
+        tmux.server_uid(strict=True)
+    assert tmux.server_uid(cached_only=True) == f"nobootid:{pid}"
+    assert len(runs) == 1
+
+
+def test_targeted_tick_without_history_refreshes_live_identity(monkeypatch):
+    calls: list[dict] = []
+    w = W.Watcher(target="%1", use_llm=False)
+    w.history = None
+    monkeypatch.setattr(W, "live_configured", lambda: True)
+    monkeypatch.setattr(tmux, "server_running", lambda: True)
+    monkeypatch.setattr(tmux, "find_pane", lambda _t: None)
+    monkeypatch.setattr(tmux, "server_uid", lambda **kw: calls.append(kw) or "b:1")
+    w._tick()
+    assert calls == [{}]
 
 
 def test_pane_state_preserves_codex_turn_live_alongside_claude(tmp_path, monkeypatch):

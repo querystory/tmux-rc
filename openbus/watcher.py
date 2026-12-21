@@ -38,7 +38,7 @@ from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
 from .pr_titles import PRTitles, shown
 from .repository import github_repository
 from .restore import Recorder
-from .telemetry import emit_pane_event
+from .telemetry import emit_pane_event, live_configured
 
 logger = logging.getLogger(__name__)
 
@@ -1023,9 +1023,9 @@ class Watcher:
                 try:
                     history_server = tmux.server_uid(strict=True)
                 except (OSError, subprocess.CalledProcessError):
-                    # Publish UI state, but leave history unobserved without proof; the
-                    # live frame path still needs the cached identity refreshed.
-                    tmux.server_uid()
+                    pass  # Publish UI state, but leave history unobserved without proof.
+            elif live_configured():
+                tmux.server_uid()  # keep the identity the live frame path reads cached
             # Multi-pane: watch every pane (or just the configured target if set). Each
             # pane's per-tick work is keyed by pane.id, so panes are fully independent.
             if self.target:
