@@ -1250,6 +1250,7 @@ async def live_frame(
         # a changed frame onto the client's hash and stall the stream
         changed = h != frame
         if changed or time.monotonic() >= deadline:
+            hold_s = time.monotonic() - started  # the viewer's hold, not our follow-up query
             alt, srv_uid = await asyncio.to_thread(
                 _finish_live_round, pane_id, telemetry.live_configured(),
             )
@@ -1257,7 +1258,7 @@ async def live_frame(
                 request,
                 pane_id,
                 session,
-                time.monotonic() - started,
+                hold_s,
                 changed,
                 len(text.encode()) if changed else None,
                 pane_uid=f"{srv_uid}:{pane_id}" if srv_uid is not None else None,
