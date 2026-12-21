@@ -10,8 +10,6 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-import pytest
-
 from openbus import agent_history, scratch, side_by_side, telemetry, tmux, transcript
 from openbus import server as S
 from openbus import watcher as W
@@ -751,37 +749,34 @@ def test_inventory_without_boot_id_still_caches_live_identity(monkeypatch):
     assert len(runs) == 1  # the inventory alone: the live lookup asked tmux nothing
 
 
-def test_strict_lookup_without_boot_id_caches_live_identity(monkeypatch):
-    """A strict lookup (targeted ticks, history) on macOS raises for want of a boot id,
-    yet leaves the identity the live frame path reads cached, from its one tmux call."""
-    def boot_id(*, strict=False):
-        if strict:
-            raise OSError
-        return "nobootid"
-
-    runs: list = []
-    pid = os.getpid()
-    monkeypatch.setattr(tmux, "_server_uid", None)
-    monkeypatch.setattr(tmux, "_boot_id", boot_id)
-    monkeypatch.setattr(tmux, "_tmux_proc_start", lambda _pid: None)
-    monkeypatch.setattr(tmux.sys, "platform", "darwin")
-    monkeypatch.setattr(tmux, "_run", lambda *a, **_kw: runs.append(a) or f"{pid}\n")
-    with pytest.raises(OSError):
-        tmux.server_uid(strict=True)
-    assert tmux.server_uid(cached_only=True) == f"nobootid:{pid}"
-    assert len(runs) == 1
-
-
-def test_targeted_tick_without_history_refreshes_live_identity(monkeypatch):
+def _targeted_tick_uid_calls(monkeypatch, *, history, strict_error=None) -> list[dict]:
     calls: list[dict] = []
+
+    def server_uid(**kw):
+        calls.append(kw)
+        if kw.get("strict") and strict_error:
+            raise strict_error
+        return "b:1"
+
     w = W.Watcher(target="%1", use_llm=False)
-    w.history = None
+    w.history = history
     monkeypatch.setattr(W, "live_configured", lambda: True)
     monkeypatch.setattr(tmux, "server_running", lambda: True)
     monkeypatch.setattr(tmux, "find_pane", lambda _t: None)
-    monkeypatch.setattr(tmux, "server_uid", lambda **kw: calls.append(kw) or "b:1")
+    monkeypatch.setattr(tmux, "server_uid", server_uid)
     w._tick()
-    assert calls == [{}]
+    return calls
+
+
+def test_targeted_tick_refreshes_live_identity_only_without_strict_tmux_call(monkeypatch):
+    """Single-pane ticks keep the live frame path's identity cached without history or
+    without a boot id, and never repeat a strict tmux call that timed out."""
+    timeout = subprocess.CalledProcessError(124, ["tmux"])
+    assert _targeted_tick_uid_calls(monkeypatch, history=None) == [{}]
+    assert _targeted_tick_uid_calls(monkeypatch, history=object(), strict_error=OSError()) == [
+        {"strict": True}, {}]
+    assert _targeted_tick_uid_calls(monkeypatch, history=object(), strict_error=timeout) == [
+        {"strict": True}]
 
 
 def test_pane_state_preserves_codex_turn_live_alongside_claude(tmp_path, monkeypatch):

@@ -399,8 +399,7 @@ def server_uid(*, strict: bool = False, cached_only: bool = False) -> str | None
     against /proc/<pid>/stat (tmux comm + start time) on Linux (or a short TTL +
     kill(pid, 0) on macOS) so steady-state callers spawn zero tmux subprocesses while a
     restarted server or socket switch is noticed immediately. Failures are never cached.
-    `cached_only`: never run tmux; None when no live cached identity exists. A strict
-    lookup without a boot id still caches the non-strict identity before it raises."""
+    `cached_only`: never run tmux; None when no live cached identity exists."""
     if _server_uid is None:
         # Tests reset `_server_uid = None` to clear cached server identity.
         _server_uids.clear()
@@ -411,18 +410,14 @@ def server_uid(*, strict: bool = False, cached_only: bool = False) -> str | None
         return cached
     if cached_only:
         return None
+    boot = _boot_id(strict=strict)
     try:
         pid = _run(["display-message", "-p", "#{pid}"]).strip()
     except (OSError, subprocess.CalledProcessError):
         if strict: raise
         # No server (yet). Serve the last good identity for THIS server selector if we
         # have one rather than inventing a ':0' that looks like a different server.
-        return cached or f"{_boot_id()}:0"
-    try:
-        boot = _boot_id(strict=strict)
-    except OSError:  # no boot id (macOS): no strict proof, but the live cache needs none
-        _record_server_uid(_boot_id(), pid)
-        raise
+        return cached or f"{boot}:0"
     return _record_server_uid(boot, pid)
 
 
