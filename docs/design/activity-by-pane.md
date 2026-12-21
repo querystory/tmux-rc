@@ -5,8 +5,8 @@ Status: **implemented** (`web/m/field.js`, `GET /api/history/panes`, `History.pa
 ## What it is
 
 The Activity card says how many panes ran over time. It cannot say which ones, when, or what
-they were waiting on. Activity by pane answers that for today: one row per pane (per pane and
-session, for one that moved between sessions or tools, so each stretch stays where it ran), grouped by
+they were waiting on. Activity by pane answers that for today: one row per pane in each session
+and tool it had (a pane that moved keeps each stretch where it ran), grouped by
 tmux session, time across from midnight to now, each stretch in the state the daemon saw
 (the chart colours and state names every other surface uses). A cursor plays the day back:
 press play, drag the slider or tap across the rows, and each row's dot and a line of fleet

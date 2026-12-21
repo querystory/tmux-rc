@@ -500,7 +500,7 @@ async function byPane(page) {
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     });
     await page.mouse.click(x, y);
-    await page.waitForFunction(() => /\nRunning /.test(document.querySelector("#dash-page .af-tip:not([hidden])")?.textContent));
+    await page.locator("#dash-page .af-tip").filter({ hasText: /\sRunning \d/ }).waitFor({ state: "visible" });
   })(), "tapping a Running stretch did not read it");
 }
 // The heatmap's own view, one cell's tip open.
