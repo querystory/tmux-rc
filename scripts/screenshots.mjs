@@ -10,8 +10,10 @@ import path from "node:path";
 import { PHONE, STILL, WIDE, chat, pace, settle, start, startDemo } from "./demo_browser.mjs";
 
 const [out = ".screenshots", tree = process.cwd()] = process.argv.slice(2);
+const IS_BASE = process.env.TMUXRC_SHOT_SIDE === "base";
 const HD = { width: 1920, height: 1080 };
 // A wait a shot requires: its failure fails the run (the runner shoots past any other step error).
+const SKIP = Symbol("no such view in this tree");
 const loud = (wait, what) => wait.catch((e) => { throw Object.assign(new Error(`${what}: ${e.message}`), { loud: true }); });
 
 // name, viewport, colour scheme, URL hash, and an optional step before the shot.
@@ -30,7 +32,7 @@ const SHOTS = [
   ["website-usage-phone", PHONE, "light", "#view=usage"], // docs/big-fleet.md: every plan on one screen
   ["website-dashboard", WIDE, "light", "#view=dashboard"],
   ["website-restore", WIDE, "light", "#view=restore", afterReboot],
-  ["website-restore-phone", PHONE, "light", "#view=restore", afterReboot],
+  ["website-restore-phone", PHONE, "light", "#view=restore", async (page) => { await afterReboot(page); await page.locator('details:has([data-session="shop-api"])').evaluate((d) => { d.open = false; }); }], // folded, so heading, rows and the floating Restore all fit
   ["website-stale-phone", PHONE, "light", "#view=stale"], // docs/big-fleet.md: the Idle tab, nothing ticked
   // Old sessions (docs/design/stale-sessions.md): the dashboard's memory warning, the list's
   // row and group, the view to stop them in, two ticked, and its reader.
@@ -47,6 +49,8 @@ const SHOTS = [
   ["wide-overview-folded", WIDE, "light", "#pane=%259", (page) => page.click("#overview-toggle")],
   ["wide-overview-folded-dark", WIDE, "dark", "#pane=%259", (page) => page.click("#overview-toggle")],
   ["wide-needs-you", WIDE, "light", "#pane=%2548"],
+  // A quota-blocked agy pane: why (its pool spent, its credits off) and the restart on gcloud ADC.
+  ["mobile-agy-blocked", PHONE, "light", "#pane=%2524"],
   ["wide-layout-menu", WIDE, "light", "#pane=%259", (page) => page.click("#review-layout-picker summary")],
   ["wide-dashboard", WIDE, "light", "#view=dashboard"],
   ["wide-dashboard-dark", WIDE, "dark", "#view=dashboard"],
@@ -111,13 +115,43 @@ const SHOTS = [
   // app's viewer with the message box to its maker, and the daemon's own page.
   ["mobile-scratch", PHONE, "light", "#view=scratch", stillFrame],
   ["mobile-scratch-page", PHONE, "light", "#view=scratch", openScratch("ab-sweep-interim")],
+  ["mobile-scratch-quote", PHONE, "light", "#view=scratch", openScratch("ab-sweep-interim", "#viewer-quote", "article p")], // a sentence selected: its Quote chip
   ["mobile-scratch-dark", PHONE, "dark", "", scratch],
   ["wide-scratch", WIDE, "light", "#view=scratch", stillFrame],
   // New session's sheet, a file on the pane's composer, and a reply's code blocks with Copy.
   ["mobile-new-session", PHONE, "light", "", (page) => page.click("#new-window")],
+  // Side by side (docs/design/side-by-side.md): New session's compare mode, its row in the
+  // list, the runs waiting on a pick, and one of them with two reports in.
+  ["mobile-compare-new", PHONE, "light", "", composeRun],
+  ["mobile-compare-list", PHONE, "light", ""],
+  ["mobile-compare-runs", PHONE, "light", "#view=compare", async (page) => { await page.click('[data-act="runs"]'); await page.waitForSelector(".sbs-run"); }],
+  ["mobile-compare", PHONE, "light", "#view=compare", compareRun],
+  ["wide-compare", WIDE, "light", "#view=compare", compareRun],
+  ["mobile-compare-read", PHONE, "light", "#view=compare", readRun], // Compare these, once it is read
+  ["mobile-compare-send", PHONE, "light", "#view=compare", async (page) => { if (await readRun(page) === SKIP) return SKIP; await loud(page.click('.cmp [data-act="review"]').then(() => page.waitForSelector(".sbs-pick select")), "the sheet to send an agent did not open"); }],
+  ["wide-compare-read", WIDE, "light", "#view=compare", readRun],
   ["mobile-attach", PHONE, "light", "#pane=%259", attachFile],
   ["mobile-copy-block", PHONE, "light", "#pane=%2510"],
+  // Snooze for Needs you: duration sheet on phone, snoozed pane overview, and desktop Snoozed group.
+  ["mobile-snooze-sheet", PHONE, "light", "#pane=%2548", openSnoozeSheet],
+  ["mobile-snoozed-pane", PHONE, "light", "#pane=%2548", snoozePane],
+  ["wide-snoozed", WIDE, "light", "#pane=%2548", snoozePane],
 ];
+
+async function openSnoozeSheet(page) {
+  if (IS_BASE && !await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
+  await loud(page.click("#question-snooze"), "could not click Snooze button");
+  await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
+}
+async function snoozePane(page) {
+  if (IS_BASE && !await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
+  if (!await page.locator("#snooze-bar").isVisible()) {
+    await loud(page.click("#question-snooze"), "could not click Snooze button");
+    await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
+    await loud(page.locator("#snooze-choices button", { hasText: "2 hours" }).click(), "could not pick 2 hours");
+  }
+  await loud(page.waitForSelector("#snooze-bar:not([hidden])"), "snooze bar did not appear");
+}
 
 // The gallery's badge and an updating page's bar spin: STILL again for the daemon's own page,
 // and for the app's frames of them (sandboxed, so the app's copy does not reach them).
@@ -131,6 +165,21 @@ async function stillFrame(page, selector = ".scratch-frame") {
   await frame.addStyleTag({ content: STILL });
   return frame;
 }
+// A run being set up: one harness twice with two models.
+async function composeRun(page) {
+  await page.click("#new-window");
+  await page.click("#launch-several");
+  await page.fill("#compare-dir", "/work/shop-api");
+  await page.fill("#compare-prompt", "Importing an empty CSV throws. Make it import zero rows, and add a test.");
+  for (const n of [0, 1]) {
+    await page.click('#launch-choices button:has-text("OpenCode")');
+    await page.selectOption(`#compare-picks [data-model="${n}"]`, { index: n + 1 });
+  }
+  await page.locator("#compare-prompt").blur();
+}
+async function compareRun(page) {
+  await page.waitForSelector(".sbs-pages img:not([hidden])"); // the one run waiting opens at once
+}
 // A small invented file picked through the composer's Attach button (its chooser).
 async function attachFile(page) {
   const chooser = page.waitForEvent("filechooser");
@@ -138,18 +187,46 @@ async function attachFile(page) {
   await (await chooser).setFiles({ name: "checkout-trace.zip", mimeType: "application/zip", buffer: Buffer.from("demo") });
 }
 // A card's page in the app's viewer, its message box shown once the maker's pane is found.
-function openScratch(name) {
+// With `shows`, that control must show where the tree has it; `select`, that text selected first.
+function openScratch(name, shows, select) {
   return async (page) => {
     await (await stillFrame(page)).locator(`article[data-name="${name}"] h2 a`).click();
-    await stillFrame(page, "#scratch-viewer iframe");
+    const shown = await stillFrame(page, "#scratch-viewer iframe");
     await page.waitForSelector("#viewer-form:not([hidden])") // the shot is the reply box: no gallery in its place
       .catch((e) => { throw Object.assign(new Error(`no reply box: ${e.message}`), { loud: true }); });
+    if (select) await shown.locator(select).first().selectText();
+    if (shows && await page.$(shows)) await loud(page.waitForSelector(`${shows}:not([hidden])`), `no ${shows}`); // a base without it still shoots
   };
 }
 
 // The website's Fleet graph, close up on the tmux-rc session that only its demo has
-// (TMUXRC_DEMO_GRAPH=1, demo_fleet.py): every label a node carries, readable.
-const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc")]];
+// (TMUXRC_DEMO_GRAPH=1, demo_fleet.py): every label a node carries, readable. And its
+// comparison, three agents' prototypes of one prompt (demo_fleet.showcase_run).
+const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc")],
+  ["website-compare", WIDE, "light", "#view=compare", showcase],
+  ["website-compare-read", WIDE, "light", "#view=compare", (page) => showcase(page, true)],
+  ["website-compare-phone", PHONE, "light", "#view=compare", (page) => showcase(page, true)]];
+// The showcase run itself with a page on each of its three cards, and `read`, its quick read. The
+// published shots (`make screenshots`, no diff side) need each card's thumbnail loaded; a diff
+// needs only those shown, as CI's demo shoots none. A base tree from before it has no such shot.
+async function showcase(page, read = false) {
+  const run = () => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype";
+  if (IS_BASE && !await page.waitForFunction(run, null, { timeout: 5000 }).catch(() => false)) return SKIP;
+  await loud(page.waitForFunction((side) => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype"
+    && [...document.querySelectorAll(".sbs-entry")].filter((e) => e.querySelector(".sbs-pages a")).length === 3
+    && [...document.querySelectorAll(".sbs-pages img:not([hidden])")].every((i) => i.complete && i.naturalWidth)
+    && (side || [...document.querySelectorAll(".sbs-entry")].every((e) => e.querySelector(".sbs-pages img:not([hidden])"))),
+  process.env.TMUXRC_SHOT_SIDE || ""),
+  "the showcase run, a page on each card, with its thumbnail when published");
+  if (read && await readRun(page) === SKIP) return SKIP;
+  // Its three groups, as the phone or the wide table names them, and both splits, in the
+  // layout on screen (the other is hidden).
+  if (read) await loud(page.waitForFunction(() => {
+    const groups = [...document.querySelectorAll(".cmp h4")].filter((h) => h.checkVisibility()).map((h) => h.textContent).join("|");
+    return ["They agree|They differ|Only some noticed", "They split on|They agree on|Only some noticed"].includes(groups)
+      && ["How does the map show a service's health?", "Does it show the last deploy?"].every((q) => document.querySelector(".cmp").innerText.includes(q));
+  }), "the quick read's three groups and two splits");
+}
 // Full screen, its neighbours folded, then Jump to the longest-waiting pane (the session's question), which flies
 // to it; Zoom in twice (x1.35 about the centre) passes 2, where each pane adds its
 // numbers. Then drag the session's hub, panes and sub-agents to the middle of the room the HUD
@@ -195,6 +272,25 @@ function closeUp(session) {
   };
 }
 
+// Three agents missing (TMUXRC_DEMO_MISSING): New session's Try another agent, folded, then open on
+// one agent's install command.
+const MISSING = [
+  ["mobile-more-agents", PHONE, "light", "", moreAgents()],
+  ["mobile-more-agents-open", PHONE, "light", "", moreAgents("Gemini")],
+];
+function moreAgents(agent) {
+  return async (page) => {
+    await page.click("#new-window");
+    if (!await page.locator("#launch-more").count()) return; // a base without it
+    await loud(page.waitForSelector("#launch-more:not([hidden])"), "Try another agent did not appear");
+    if (agent) {
+      await page.click("#launch-more > summary");
+      await page.locator("#launch-more details summary", { hasText: agent }).click();
+    }
+    await page.locator(agent ? "#launch-more > details[open] > button" : "#launch-more").scrollIntoViewIfNeeded();
+  };
+}
+
 // The same fleet with a second Claude account (TMUXRC_DEMO_ACCOUNTS=2, demo_fleet.PERSONAL):
 // badges, the strip by urgency, grouped Plan usage, the picker, the filter and Accounts….
 // Everything above is the one-account state, which must look as it did before accounts.
@@ -223,6 +319,7 @@ const TWO_ACCOUNTS = [
   ["accounts-mobile-move", PHONE, "light", "#pane=%2513", moveMenu("#move-pane"), "#move-dialog"],
   ["accounts-mobile-moved", PHONE, "light", "#pane=%2513", moveMenu("#move-pane", "Exit the old pane"), "#move-dialog"],
   ["accounts-mobile-new-window", PHONE, "light", "", two(accountStep)],
+  ["accounts-mobile-compare-new", PHONE, "light", "", two(accountRun)],
   ["accounts-mobile-consent", PHONE, "light", "", two(chat("Tell e2e triage to rerun it headed", "#voice-log .propose .acct-badge"))],
   ["accounts-mobile-accounts", PHONE, "dark", "", two(async (page) => { await phoneSettings(page); await page.click("#accounts-open"); })],
   ["accounts-mobile-add", PHONE, "light", "", two(async (page) => { await phoneSettings(page); await page.click("#accounts-open"); await page.click("#acct-dialog [data-add]"); await page.fill("#acct-name", "Side project"); })],
@@ -284,6 +381,17 @@ function moveMenu(item, done) {
     if (item) { await page.click(item); await page.waitForSelector("#move-dialog[open]"); }
     if (done) { await page.click("#move-choices button"); await page.getByText(done).waitFor(); } // the demo's move succeeds
   };
+}
+
+// Compare agents with one agent on two accounts. A base from before the choice is shot as it is.
+async function accountRun(page) {
+  await composeRun(page);
+  for (const n of [0, 1]) await page.click(`#compare-picks [data-drop="0"]`);
+  for (const n of [0, 1]) await page.click('#launch-choices button:has-text("Claude")');
+  const accounts = page.locator("#compare-picks [data-account]");
+  if (await accounts.count()) await accounts.nth(1).selectOption({ label: "Personal" });
+  for (const n of [0, 1]) await page.selectOption(`#compare-picks [data-model="${n}"]`, { index: 1 });
+  await page.locator("#compare-prompt").blur();
 }
 
 // Once the accounts have arrived (after the panes), the step. A base from before accounts
@@ -423,12 +531,27 @@ function stubVoice(socket) {
 }
 
 mkdirSync(out, { recursive: true });
+async function readRun(page) {
+  const had = !IS_BASE || await loud(page.request.get(new URL("/m/side-by-side.js", page.url()).href).then(async (r) => {
+    if (!r.ok() && r.status() !== 404) throw new Error(`HTTP ${r.status()}`);
+    return r.ok() && (await r.text()).includes("Compare these");
+  }), "the base's view could not be read");
+  if (!had) return SKIP; // the base tree predates it: a new shot, not a changed one
+  await loud(page.waitForSelector(".cmp"), "no comparison"); // not its thumbnails: CI's demo has none
+  await loud(readThese(page), "no quick read");
+}
+async function readThese(page) {
+  if (await page.locator('.cmp [data-act="read"]').count()) await page.click('.cmp [data-act="read"]'); // the demo keeps it for the next shot
+  await page.waitForSelector(".cmp-pick");
+  await page.evaluate(() => document.querySelector(".cmp").scrollIntoView());
+}
 // One demo per account state: the demo fleet's accounts are fixed when it starts.
 const demos = [];
 try {
   demos.push([SHOTS, await startDemo(tree)]); // each pushed as it starts, so a later failure closes it
   demos.push([TWO_ACCOUNTS, await startDemo(tree, { TMUXRC_DEMO_ACCOUNTS: "2" })]);
   demos.push([GRAPH, await startDemo(tree, { TMUXRC_DEMO_GRAPH: "1" })]);
+  demos.push([MISSING, await startDemo(tree, { TMUXRC_DEMO_MISSING: "omp,freehand,gemini" })]);
   for (const [shots, demo] of demos) for (const [name, viewport, colorScheme, hash, step, crop] of shots) {
     const speaking = name === "website-voice" || name === "website-voice-phone";
     const page = await demo.open(viewport, colorScheme, hash, speaking ? stubVoice : undefined, async (page) => {
@@ -444,6 +567,8 @@ try {
       // sub-agent rows fit below one actionable card. Other shots keep all states. As in
       // noTmux: no timeout on what may be a long poll, and a page gone under it is dropped.
       // Stale sessions and the memory warning likewise show in their own shots only.
+      // So does the comparison waiting on a pick.
+      if (!name.includes("compare")) await page.route("**/api/side-by-side", (route) => route.fulfill({ json: { runs: [], most: 4 } }));
       await page.route("**/api/state*", async (route) => {
         try {
           const response = await route.fetch({ timeout: 0 }), data = await response.json();
@@ -454,7 +579,8 @@ try {
       });
     });
     // A step written against one UI may not fit another; shoot what is there, unless it says otherwise.
-    await step?.(page).catch((e) => { if (e.loud) throw e; console.warn(`${name}: step failed, shooting as is: ${e.message}`); });
+    const got = await step?.(page).catch((e) => { if (e.loud) throw e; console.warn(`${name}: step failed, shooting as is: ${e.message}`); });
+    if (got === SKIP) { await page.unrouteAll({ behavior: "ignoreErrors" }); await page.context().close(); continue; }
     await page.evaluate(() => document.fonts.ready);
     // `crop`: just that sheet, when it is open (a base without it is shot whole).
     const target = crop && await page.locator(crop).isVisible() ? page.locator(crop) : page;

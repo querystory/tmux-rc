@@ -163,9 +163,9 @@ def test_gpt_live_joins_the_menu_on_its_key_alone(monkeypatch):
     without = offered()
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
     with_key = offered()
-    assert [m["label"] for m in with_key] == ["GPT-Live 1.1"] + [m["label"] for m in without]
+    assert [m["label"] for m in with_key] == ["GPT-Live 1.2"] + [m["label"] for m in without]
     # First means default: no label picks GPT-Live; an explicit pick wins.
-    assert L.pick(None).label == "GPT-Live 1.1"
+    assert L.pick(None).label == "GPT-Live 1.2"
     assert L.pick("Gemini 2.5").label == "Gemini 2.5"
     assert L.pick(None, text=True).label == "Gemini 3 Flash"  # voice only; Chat unchanged
     # Its own hint, not a rate card: GPT-Live bills voice by the MINUTE, so rendering the
@@ -196,18 +196,18 @@ def test_a_configured_entry_may_claim_gpt_lives_label_and_wins_it(monkeypatch):
     monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
     monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([{
-        "label": "GPT-Live 1.1", "model": "gemini-live-2.5-flash-native-audio",
+        "label": "GPT-Live 1.2", "model": "gemini-live-2.5-flash-native-audio",
     }]))
     labels = [m["label"] for m in TestClient(server.app).get("/api/version").json()["live_models"]
               if not m["text"]]
-    assert labels == ["GPT-Live 1.1"]  # one row, and it is the operator's
-    assert L.pick("GPT-Live 1.1").model == "gemini-live-2.5-flash-native-audio"
+    assert labels == ["GPT-Live 1.2"]  # one row, and it is the operator's
+    assert L.pick("GPT-Live 1.2").model == "gemini-live-2.5-flash-native-audio"
 
 
 def test_a_keyless_entry_still_owns_its_label_against_gpt_live(monkeypatch):
     """The reservation holds while the configured entry is KEYLESS and therefore off the
     menu. A label belongs to whoever configured it, not to whoever currently has
-    credentials — otherwise the remembered pick "GPT-Live 1.1" would answer as the adapter
+    credentials — otherwise the remembered pick "GPT-Live 1.2" would answer as the adapter
     today and as the operator's own model the moment their key landed, which is the one
     thing label-only selection exists to prevent. Unoffered means refused, not reassigned."""
     monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
@@ -215,16 +215,16 @@ def test_a_keyless_entry_still_owns_its_label_against_gpt_live(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)  # the operator's entry has no key
     monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([
         {"label": "Gemini 2.5", "model": "gemini-live-2.5-flash-native-audio"},
-        {"label": "GPT-Live 1.1", "model": "gemini-3.1-flash-live-preview",
+        {"label": "GPT-Live 1.2", "model": "gemini-3.1-flash-live-preview",
          "backend": "gemini-api"},
     ]))
     labels = [m["label"] for m in TestClient(server.app).get("/api/version").json()["live_models"]
               if not m["text"] and not m.get("unavailable")]
     assert labels == ["Gemini 2.5"]  # neither the keyless entry nor the adapter squatting it
-    assert L.pick("GPT-Live 1.1") is None
+    assert L.pick("GPT-Live 1.2") is None
     # The key lands: the label resolves to the model the operator named, never the adapter.
     monkeypatch.setenv("GEMINI_API_KEY", "k")
-    assert L.pick("GPT-Live 1.1").model == "gemini-3.1-flash-live-preview"
+    assert L.pick("GPT-Live 1.2").model == "gemini-3.1-flash-live-preview"
 
 
 def _refused(c, path):

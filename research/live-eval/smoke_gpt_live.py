@@ -23,6 +23,8 @@ from openbus import gpt_live, live
 
 
 class Watcher:
+    use_llm = False  # no model reads this pane, so push.typed_held holds no send
+
     def __init__(self):
         self.snapshots = {"%1": [{"id": "smoke", "text": "$ "}]}
 
@@ -126,6 +128,11 @@ async def main():
     with (
         patch.object(live.tmux, "send_keys", side_effect=lambda *a, **_: actions.append(a)),
         patch.object(live.tmux, "server_uid", return_value="smoke"),
+        # Never this machine's real tmux, pages or sessions, in the prompt or through a tool.
+        # Every tmux call goes through _run, so failing it is a machine with no tmux.
+        patch.object(live.tmux, "_run", side_effect=subprocess.CalledProcessError(1, "tmux")),
+        patch.object(live.scratch, "configured", return_value=None),
+        patch.object(live.agent_history, "offered", return_value=False),
     ):
         async with asyncio.timeout(60):
             await gpt_live.run_session(browser, Watcher(), meter)

@@ -198,6 +198,18 @@ export function bindAttach(button, input, target) {
   input.onchange = () => { if (picking && picking === target()) picking.attachMany([...input.files]); input.value = ""; };
 }
 
+// A page's selected text as the one line a message quotes it by, "" for none: the page is
+// anyone's words on their way to a terminal, so no control character goes, and the invisible
+// ones that hide or reorder text (soft hyphen, zero-width space, bidi controls) are dropped.
+// A long one is cut first, and every cut is on whole characters as seen (an emoji sequence).
+const graphemes = (text) => Array.from(new Intl.Segmenter().segment(text), (g) => g.segment);
+export function quoteOf(selected, max = 280) {
+  const raw = String(selected), bounded = raw.length > 4 * max, head = bounded ? graphemes(raw.slice(0, 4 * max)).slice(0, -1).join("") : raw;
+  const kept = head.replace(/[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/gu, "");
+  const line = graphemes(kept.replace(/[\s\p{Cc}]+/gu, " ").trim()), cut = line.length > max || bounded;
+  return line.length ? `"${cut ? `${line.slice(0, max).join("").trimEnd()}…` : line.join("")}" ` : "";
+}
+
 // Why a Send can't go now, or "" when it can: one answer for both the greyed look and what
 // a tap on it says. A greyed Send with no reason left the user relaunching the app to learn
 // it was waiting on a send that would never finish.
