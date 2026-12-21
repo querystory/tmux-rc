@@ -158,7 +158,7 @@ def mentions(pane: Pane, session: str, number: int) -> bool | None:
     transcript of it can be read. An agent's status line is never written there, so a number
     only that shows is nowhere in it."""
     claude = _home(pane, "claude") / "projects"
-    files = [*claude.glob(f"*/{session}.jsonl"), *claude.glob(f"*/{session}/subagents/*.jsonl"),
+    files = [*claude.glob(f"*/{session}.jsonl"), *claude.glob(f"*/{session}/subagents/**/*.jsonl"),
              *(_home(pane, "codex") / "sessions").glob(f"*/*/*/rollout-*-{session}*.jsonl")]
     told = set()
     for path in files:

@@ -249,8 +249,8 @@ def test_a_number_counts_only_where_the_conversation_names_it(homes):
         path.write_text(_line(text))
         assert transcript.mentions(pane, SID, 418) is True, text
     path.write_text(_line("plan the beds"))  # the work went to a background subagent
-    (sub := path.with_suffix("") / "subagents/agent-1.jsonl").parent.mkdir(parents=True)
-    sub.write_text(_line("opened PR 418"))
+    (sub := path.with_suffix("") / "subagents/workflows/w/agent-1.jsonl").parent.mkdir(parents=True)
+    sub.write_text(_line("opened PR 418"))  # a workflow's worker, a level down
     assert transcript.mentions(pane, SID, 418) is True
 
 
