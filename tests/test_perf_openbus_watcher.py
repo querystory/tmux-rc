@@ -736,12 +736,17 @@ def test_inventory_without_boot_id_still_caches_live_identity(monkeypatch):
             raise OSError
         return "nobootid"
 
+    runs: list = []
+    pid = os.getpid()  # a live pid, checked by kill(pid, 0) as on macOS
     monkeypatch.setattr(tmux, "_server_uid", None)
     monkeypatch.setattr(tmux, "_boot_id", boot_id)
-    monkeypatch.setattr(tmux, "_run", lambda *_a, **_kw: "123\t%1\n")
+    monkeypatch.setattr(tmux, "_tmux_proc_start", lambda _pid: None)  # no /proc
+    monkeypatch.setattr(tmux.sys, "platform", "darwin")
+    monkeypatch.setattr(tmux, "_run", lambda *a, **_kw: runs.append(a) or f"{pid}\t%1\n")
     running, uid, _panes, active = tmux.tick_inventory()
     assert (running, uid, active) == (True, None, "%1")
-    assert tmux._server_uids[tmux._server_scope()] == "nobootid:123"
+    assert tmux.server_uid(cached_only=True) == f"nobootid:{pid}"
+    assert len(runs) == 1  # the inventory alone: the live lookup asked tmux nothing
 
 
 def test_pane_state_preserves_codex_turn_live_alongside_claude(tmp_path, monkeypatch):

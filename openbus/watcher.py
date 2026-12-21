@@ -1023,7 +1023,9 @@ class Watcher:
                 try:
                     history_server = tmux.server_uid(strict=True)
                 except (OSError, subprocess.CalledProcessError):
-                    pass  # Publish UI state, but leave history unobserved without proof.
+                    # Publish UI state, but leave history unobserved without proof; the
+                    # live frame path still needs the cached identity refreshed.
+                    tmux.server_uid()
             # Multi-pane: watch every pane (or just the configured target if set). Each
             # pane's per-tick work is keyed by pane.id, so panes are fully independent.
             if self.target:
