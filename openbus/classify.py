@@ -953,11 +953,11 @@ def _ground_visible_fields(
         if result.get("rewind") and not _supported_rewind(result["rewind"], visible):
             unsupported.add("rewind")
         # Each unsupported action goes alone and the re-read's activity stands, unless that
-        # names none or waits on the user for the question just dropped: then read again.
+        # names none or waits on the user with no supported question left: then read again.
         activity = result.get("activity")
         user_wait = activity == "waiting" and result.get("waiting_on") != "external"
-        reread = unsupported and (
-            activity in (None, "unknown") or ("question" in unsupported and user_wait))
+        asks = result.get("question") and "question" not in unsupported
+        reread = unsupported and (activity in (None, "unknown") or (user_wait and not asks))
         for key in set(state_fields) | unsupported if reread else unsupported:
             result.pop(key, None)
         if reread:
