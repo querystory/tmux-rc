@@ -509,14 +509,12 @@ def tick_inventory(*, need_server: bool = True) -> tuple[bool, str | None, list[
     head, _, body = out.partition("\n")
     pid, _, active = head.partition("\t")
     uid: str | None = None
-    if need_server and pid.strip():
+    if pid.strip():
         try:
-            uid = _record_server_uid(_boot_id(strict=True), pid.strip())
-        except OSError:
-            uid = None
-    elif pid.strip():
-        _record_server_uid(_boot_id(strict=False), pid.strip())
-    return True, uid, _parse_panes(body), active.strip() or None
+            uid = _record_server_uid(_boot_id(strict=need_server), pid.strip())
+        except OSError:  # no boot id (macOS): history gets none, the live cache still does
+            _record_server_uid(_boot_id(), pid.strip())
+    return True, uid if need_server else None, _parse_panes(body), active.strip() or None
 
 
 _SERVER_RUNNING = server_running

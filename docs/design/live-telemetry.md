@@ -101,6 +101,9 @@ so telemetry never delays frame delivery:
 - Under sustained telemetry saturation, once the in-flight cap is full, **newly completed
   rounds are rejected** (leaving already-queued work untouched), which omits those rounds
   from both watch-time and byte totals rather than blocking frame responses.
+- A round that completes before the tmux server's identity is cached (just after the
+  daemon starts, or a server restart) is dropped from both totals too: the frame path
+  never asks tmux for it, so it cannot be attributed without waiting.
 
 For a billing signal, an undercount-only error is the right bias — we'd rather bill
 slightly less than a second we can't prove.

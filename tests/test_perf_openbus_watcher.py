@@ -697,18 +697,13 @@ def test_live_round_never_waits_on_tmux_and_keeps_unknown_tool(monkeypatch):
     after the frame is ready, and a pane not yet classified stays tool=None even if an
     agent takes it over before the queued job runs."""
     emitted: list[dict] = []
-    uid_calls: list[dict] = []
-    cached: list[str | None] = [None]
-
-    def server_uid(**kw):
-        uid_calls.append(kw)
-        return cached[0]
-
+    tmux_calls: list[list[str]] = []
     w = W.Watcher(target=None, use_llm=False)
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4317")
     monkeypatch.setattr(telemetry, "live_enabled", lambda: True)
     monkeypatch.setattr(telemetry, "emit_live", lambda **kw: emitted.append(kw))
-    monkeypatch.setattr(tmux, "server_uid", server_uid)
+    monkeypatch.setattr(tmux, "_server_uid", None)  # the real lookup, cache cleared
+    monkeypatch.setattr(tmux, "_run", lambda args, *a, **kw: tmux_calls.append(args) or "1")
     monkeypatch.setattr(tmux, "capture_live", lambda _pid: ("frame-1", 0, "0:1"))
     monkeypatch.setattr(S.fit, "alternate", lambda _pid: False)
     monkeypatch.setattr(S.app.state, "watcher", w, raising=False)
@@ -720,17 +715,33 @@ def test_live_round_never_waits_on_tmux_and_keeps_unknown_tool(monkeypatch):
     async def scenario():
         await S.live_frame("%1", request=None, frame="", session="s1")
         assert not S._LIVE_TELEMETRY_TASKS  # cold cache: nothing queued
-        cached[0] = "boot1:100"
+        assert tmux_calls == []  # and tmux never asked
+        monkeypatch.setattr(tmux, "server_uid", lambda **_kw: "boot1:100")
         await S.live_frame("%1", request=None, frame="", session="s1")
         w._tool["%1"] = ("codex", "2026-01-02")
         gate.set()
         await asyncio.gather(*list(S._LIVE_TELEMETRY_TASKS), return_exceptions=True)
 
     asyncio.run(scenario())
-    assert all(kw.get("cached_only") for kw in uid_calls)
     assert len(emitted) == 1
     assert emitted[0]["pane_uid"] == "boot1:100:%1"
     assert emitted[0]["tool"] is None
+
+
+def test_inventory_without_boot_id_still_caches_live_identity(monkeypatch):
+    """With no /proc boot id (macOS), the inventory returns no strict uid for history but
+    still refreshes the cached identity the live frame path reads."""
+    def boot_id(*, strict=False):
+        if strict:
+            raise OSError
+        return "nobootid"
+
+    monkeypatch.setattr(tmux, "_server_uid", None)
+    monkeypatch.setattr(tmux, "_boot_id", boot_id)
+    monkeypatch.setattr(tmux, "_run", lambda *_a, **_kw: "123\t%1\n")
+    running, uid, _panes, active = tmux.tick_inventory()
+    assert (running, uid, active) == (True, None, "%1")
+    assert tmux._server_uids[tmux._server_scope()] == "nobootid:123"
 
 
 def test_pane_state_preserves_codex_turn_live_alongside_claude(tmp_path, monkeypatch):
