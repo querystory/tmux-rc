@@ -22,6 +22,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from openbus import google_quota
+
 BIN = Path.home() / ".local/bin"
 GUARD_SRC = Path(__file__).resolve().parent / "agent_guard.py"
 GUARD = BIN / "tmux-rc-agent-guard"
@@ -122,6 +124,10 @@ def check() -> int:
             problems.append(f"{unit} is not {state} (make {fix})")
     for p in problems:
         print(f"MISSING  {p}")
+    # Advice, not a missing setup step, so it fails nothing (docs/agent-setup.md, agy).
+    if google_quota.credits_off():
+        print("WARN     agy leaves Google One AI credits unused on its personal login: set "
+              f'"useG1Credits": true in {google_quota.settings()}')
     if problems:
         print("Fix with `make install-agent-hooks`, or the make target named beside a unit.")
         return 1

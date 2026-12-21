@@ -125,8 +125,7 @@ def test_a_note_never_claims_another_makers_page(tmp_path):
 
 def test_it_restarts_only_the_process_it_found(tap):
     pane, _ = tap()
-    with pytest.raises(tmux.PaneChangedError):
-        tmux.respawn(pane, "1", ["sleep", "30"], str(tap.work))
+    assert not tmux.respawn(pane, ["sleep", "30"], str(tap.work), "1")
     assert help_session.session()[1] == tmux.pane_pid(pane)
 
 
