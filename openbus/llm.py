@@ -457,8 +457,9 @@ class _CacheEntry:
         "hits",
         "inflight",
         "live",
+        "probe_retry_after",
         "retry_after",
-        "server_stamp",
+        "server_expire",
         "used",
     )
 
@@ -466,10 +467,10 @@ class _CacheEntry:
         self.live: tuple[str, float, float] | None = None  # (name, safe_until, max_until)
         self.used = False                           # True once current live cache served a call
         self.inflight = False                       # True while background create/update/probe runs
-        # (t_send, t_recv, orig_max_until) after an ambiguous caches.update timeout/5xx.
-        self.ambiguous_update: tuple[float, float, float] | None = None
-        self.server_stamp: float | None = None      # last confirmed server update/create timestamp
+        self.ambiguous_update: float | None = None  # pre-bump orig_max_until after timeout/5xx
+        self.server_expire: float | None = None     # last confirmed server expire_time timestamp
         self.retry_after: float | None = None
+        self.probe_retry_after = 0.0                # throttles caches.get() without blocking create
         self.hits: list[float] = []                 # last <= _CACHE_MIN_HITS request stamps
         self.cached_hits: list[float] = []          # last <= _CACHE_MIN_HITS cached read stamps
 
@@ -553,29 +554,41 @@ def _warm_cache_auth(client) -> None:
         token_fn()
 
 
-def _server_window(res, fallback_ttl: int) -> tuple[float | None, float]:
-    """Return (origin_timestamp, remaining_seconds) derived strictly from server timestamps."""
-    expire = getattr(res, "expire_time", None)
-    origin = getattr(res, "update_time", None) or getattr(res, "create_time", None)
-    exp_ts = getattr(expire, "timestamp", None)
-    orig_ts = getattr(origin, "timestamp", None)
-    if callable(exp_ts) and callable(orig_ts):
-        o = orig_ts()
-        return o, max(0.0, exp_ts() - o)
-    return None, float(fallback_ttl)
+def _note_probe_failure(entry: _CacheEntry, exc: Exception, *, permanent: bool = False) -> None:
+    """Throttle read-only caches.get() probes without touching entry.retry_after so failed
+    probes never delay new cache creation once max_until elapses."""
+    code = _error_code(exc)
+    cooldown = (
+        _CACHE_RETRY_PERM_S if (permanent or code in (400, 403, 404, 501))
+        else _CACHE_RETRY_TEMP_S
+    )
+    now = time.monotonic()
+    with _cache_lock:
+        entry.probe_retry_after = max(entry.probe_retry_after, now + cooldown)
+        remaining = round(max(0.0, entry.probe_retry_after - now))
+    logger.warning(
+        "Prompt cache probe failed (%s); pausing probe for %ds", str(exc)[:120], remaining,
+    )
+
+
+def _timestamp(val) -> float | None:
+    ts = getattr(val, "timestamp", None)
+    return ts() if callable(ts) else None
 
 
 def _cache_expiry(
     res, ttl: int, t_send: float, t_recv: float,
 ) -> tuple[float | None, float, float]:
-    """Return (origin_ts, safe_until, max_until) monotonic bounds from server timestamps.
+    """Return (server_expire_ts, safe_until, max_until) monotonic bounds.
 
     Because Gemini executed the create/update at some instant in [t_send, t_recv], its
     true expiry lies in [t_send + remaining, t_recv + remaining]. Reads stop at
     safe_until (never hitting an expired cache), while replacements wait until max_until
     (never buying a duplicate cache while the old one could still be alive)."""
-    origin_ts, remaining = _server_window(res, ttl)
-    return origin_ts, t_send + remaining, t_recv + remaining
+    exp_ts = _timestamp(getattr(res, "expire_time", None))
+    orig_ts = _timestamp(getattr(res, "update_time", None) or getattr(res, "create_time", None))
+    remaining = max(0.0, exp_ts - orig_ts) if exp_ts is not None and orig_ts is not None else ttl
+    return exp_ts, t_send + remaining, t_recv + remaining
 
 
 def _record_stamp(stamps: list[float], now: float) -> list[float]:
@@ -603,7 +616,8 @@ def _evict_cache(entry: _CacheEntry, cache_name: str, *, permanent: bool = False
             entry.live = None
             entry.used = False
             entry.ambiguous_update = None
-            entry.server_stamp = None
+            entry.server_expire = None
+            entry.probe_retry_after = 0.0
             entry.cached_hits.clear()
         cooldown = (
             _CACHE_RETRY_PERM_S if permanent
@@ -654,7 +668,7 @@ def _run_cache_worker(
         if probe and target_name is not None:
             get_fn = getattr(caches, "get", None)
             if not callable(get_fn):
-                _note_cache_failure(entry, RuntimeError("caches.get unavailable"), "get")
+                _note_probe_failure(entry, RuntimeError("caches.get unavailable"), permanent=True)
                 return
             try:
                 _warm_cache_auth(client)
@@ -663,41 +677,44 @@ def _run_cache_worker(
                 code = _error_code(e)
                 status = (getattr(e, "status", None) or "").upper()
                 if not (code == 404 or status == "NOT_FOUND" or "NOT_FOUND" in str(e)):
-                    _note_cache_failure(entry, e, "get")
+                    _note_probe_failure(entry, e)
                     return
                 logger.warning("Prompt cache probe confirmed expired (%s)", str(e)[:120])
                 # Cache is confirmed dead: fall through to recreate at short initial TTL.
                 ttl = min(ttl, _CACHE_INITIAL_TTL_S)
             else:
-                origin_ts, ttl_applied = _server_window(fetched, ttl)
+                new_expire = _timestamp(getattr(fetched, "expire_time", None))
+                unconfirmable = False
                 with _cache_lock:
                     if (entry.live is None or entry.live[0] != target_name
                             or entry.ambiguous_update is None):
                         return
-                    t_ambig_send, t_ambig_recv, orig_max_until = entry.ambiguous_update
-                    old_safe_until = entry.live[1]
-                    prev_stamp = entry.server_stamp
-                    extended = (
-                        origin_ts > prev_stamp
-                        if origin_ts is not None and prev_stamp is not None
-                        else t_ambig_send + ttl_applied > old_safe_until
-                    )
-                    if extended:
-                        entry.live = (
-                            target_name,
-                            t_ambig_send + ttl_applied,
-                            t_ambig_recv + ttl_applied,
-                        )
-                        entry.server_stamp = origin_ts
+                    if new_expire is None or entry.server_expire is None:
+                        unconfirmable = True
                     else:
-                        entry.live = (target_name, old_safe_until, orig_max_until)
-                    entry.ambiguous_update = None
+                        orig_max_until = entry.ambiguous_update
+                        old_safe_until = entry.live[1]
+                        delta = new_expire - entry.server_expire
+                        if delta > 0:
+                            entry.live = (
+                                target_name,
+                                old_safe_until + delta,
+                                orig_max_until + delta,
+                            )
+                            entry.server_expire = new_expire
+                        else:
+                            entry.live = (target_name, old_safe_until, orig_max_until)
+                        entry.ambiguous_update = None
+                        entry.probe_retry_after = 0.0
+                if unconfirmable:
+                    _note_probe_failure(
+                        entry, RuntimeError("caches.get missing expire_time"), permanent=True,
+                    )
                 return
 
         ttl_str = f"{ttl}s"
         if not probe and target_name is not None:
             update_sent = False
-            t_send = 0.0
             try:
                 _warm_cache_auth(client)
                 t_send = time.monotonic()
@@ -707,12 +724,13 @@ def _run_cache_worker(
                     config=types.UpdateCachedContentConfig(ttl=ttl_str),
                 )
                 t_recv = time.monotonic()
-                origin_ts, safe_until, max_until = _cache_expiry(updated, ttl, t_send, t_recv)
+                server_exp, safe_until, max_until = _cache_expiry(updated, ttl, t_send, t_recv)
                 with _cache_lock:
                     if entry.live is not None and entry.live[0] == target_name:
                         entry.live = (target_name, safe_until, max_until)
-                        entry.server_stamp = origin_ts
+                        entry.server_expire = server_exp
                         entry.ambiguous_update = None
+                        entry.probe_retry_after = 0.0
                 return
             except Exception as e:  # noqa: BLE001 - recreate only on 404 / NOT_FOUND
                 code = _error_code(e)
@@ -722,8 +740,7 @@ def _run_cache_worker(
                     if is_ambiguous:
                         # Server may have already extended TTL before the timeout/5xx: keep
                         # safe_until conservative for reads, bump max_until to avoid dups.
-                        t_fail = time.monotonic()
-                        possible_until = t_fail + ttl
+                        possible_until = time.monotonic() + ttl
                         with _cache_lock:
                             if entry.live is not None and entry.live[0] == target_name:
                                 orig_max = entry.live[2]
@@ -732,7 +749,7 @@ def _run_cache_worker(
                                     entry.live[1],
                                     max(orig_max, possible_until),
                                 )
-                                entry.ambiguous_update = (t_send, t_fail, orig_max)
+                                entry.ambiguous_update = orig_max
                     _note_cache_failure(entry, e, "update")
                     return
                 logger.warning("Prompt cache update failed (%s)", str(e)[:120])
@@ -754,7 +771,8 @@ def _run_cache_worker(
                     entry.live = None
                     entry.used = False
                     entry.ambiguous_update = None
-                    entry.server_stamp = None
+                    entry.server_expire = None
+                    entry.probe_retry_after = 0.0
                     entry.cached_hits.clear()
                 if paused or evicted:
                     return
@@ -772,14 +790,15 @@ def _run_cache_worker(
         if not name:
             _note_cache_failure(entry, RuntimeError("cache create returned no name"), "create")
             return
-        origin_ts, safe_until, max_until = _cache_expiry(created, ttl, t_send, t_recv)
+        server_exp, safe_until, max_until = _cache_expiry(created, ttl, t_send, t_recv)
         discarded = False
         with _cache_lock:
             if entry.retry_after is None or time.monotonic() >= entry.retry_after:
                 entry.live = (name, safe_until, max_until)
                 entry.used = False
                 entry.ambiguous_update = None
-                entry.server_stamp = origin_ts
+                entry.server_expire = server_exp
+                entry.probe_retry_after = 0.0
                 entry.cached_hits.clear()
             else:
                 discarded = True
@@ -863,7 +882,8 @@ def _get_prompt_cache(model: str, system: str, types) -> tuple[_CacheEntry | Non
             # Inside [safe_until, max_until): never serve a potentially-expired cache or buy
             # a blind duplicate. After an ambiguous update timeout's cooldown, probe read-only
             # via caches.get to restore an extended cache or confirm 404.
-            if (entry.ambiguous_update is not None and not in_cooldown
+            probe_ready = not in_cooldown and now >= entry.probe_retry_after
+            if (entry.ambiguous_update is not None and probe_ready
                     and len(entry.hits) >= _CACHE_MIN_HITS):
                 _spawn_cache_worker(entry, model, system, types, full_ttl, live[0], probe=True)
             return entry, None
@@ -871,7 +891,8 @@ def _get_prompt_cache(model: str, system: str, types) -> tuple[_CacheEntry | Non
             entry.live = None
             entry.used = False
             entry.ambiguous_update = None
-            entry.server_stamp = None
+            entry.server_expire = None
+            entry.probe_retry_after = 0.0
             entry.cached_hits.clear()
         if not in_cooldown and len(entry.hits) >= _CACHE_MIN_HITS:
             _spawn_cache_worker(entry, model, system, types, initial_ttl, None)

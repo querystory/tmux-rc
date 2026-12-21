@@ -642,13 +642,19 @@ def test_ambiguous_update_timeout_recovers_via_readonly_get(env, monkeypatch):
     assert len(fake.gets) == 1 and len(fake.update_attempts) == 1 and len(fake.creates) == 1
     assert entry.ambiguous_update is not None
 
-    # Outcome (b): caches.get confirms extension (update_time moved) -> restores cached reads
-    # immediately with zero extra caches.update or caches.create calls!
+    # Outcome (b): caches.get confirms renewal applied *after* client timeout (client timed
+    # out at t_timeout, Gemini applied renewal +5s later -> delta shifts both safe_until and
+    # orig_max_until by exact server delta, covering the full confirmed lifetime with 0 dups).
+    server_create_exp = stamps["server_create"] + timedelta(seconds=initial_ttl)
+    server_applied_at = server_at_update + timedelta(seconds=5)
+    server_new_exp = server_applied_at + timedelta(seconds=full_ttl)
+    expected_delta = (server_new_exp - server_create_exp).total_seconds()
+    orig_max_until = entry.ambiguous_update
     fake.get_hook = lambda *, name: SimpleNamespace(
         name=name,
         create_time=stamps["server_create"],
-        update_time=server_at_update,
-        expire_time=server_at_update + timedelta(seconds=full_ttl),
+        update_time=server_applied_at,
+        expire_time=server_new_exp,
     )
     clock.advance(llm._CACHE_RETRY_TEMP_S + 10)
     wall.advance(llm._CACHE_RETRY_TEMP_S + 10)
@@ -659,7 +665,8 @@ def test_ambiguous_update_timeout_recovers_via_readonly_get(env, monkeypatch):
     llm._wait_prompt_caches()
     assert len(fake.gets) == 2 and len(fake.update_attempts) == 1 and len(fake.creates) == 1
     assert entry.ambiguous_update is None
-    assert entry.live[1] == pytest.approx(t_timeout + full_ttl)
+    assert entry.live[1] == pytest.approx(orig_safe_until + expected_delta)
+    assert entry.live[2] == pytest.approx(orig_max_until + expected_delta)
     assert llm.classify_text(_LONG_SYSTEM, "cached-again") == {"activity": "idle"}
     assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/1")
 
@@ -690,6 +697,81 @@ def test_ambiguous_update_timeout_recovers_via_readonly_get(env, monkeypatch):
     llm._wait_prompt_caches()
     assert len(fake.gets) == 1 and len(fake.update_attempts) == 1 and len(fake.creates) == 2
     assert fake.creates[1][1].ttl == f"{initial_ttl}s"  # short 10m initial TTL, not 30m!
+
+
+def test_probe_missing_expire_time_holds_conservatively(env, monkeypatch):
+    fake, clock = env
+    wall = _Clock(1_800_000_000.0)
+    monkeypatch.setattr(llm.time, "time", wall)
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    margin = llm._CACHE_MARGIN_S
+
+    _warm_cache(clock, cached_reads=0)
+    entry = next(iter(llm._prompt_caches.values()))
+    orig_safe = entry.live[1]
+
+    clock.advance(initial_ttl - margin - 20)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"u-{i}") == {"activity": "idle"}
+        clock.advance(2)
+    fake.update_hook = lambda **_: (_ for _ in ()).throw(TimeoutError("update timed out"))
+    clock.advance(20)
+    assert llm.classify_text(_LONG_SYSTEM, "t-out") == {"activity": "idle"}
+    llm._wait_prompt_caches()
+
+    # Name-only caches.get() response (missing expire_time): cannot confirm extension ->
+    # keeps conservative hold, does NOT advance safe_until or clear ambiguous_update.
+    fake.get_hook = lambda *, name: SimpleNamespace(name=name)
+    clock.advance(llm._CACHE_RETRY_TEMP_S + 10)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"p-{i}") == {"activity": "idle"}
+        assert fake.generates[-1]["config"].cached_content is None
+        clock.advance(1)
+    llm._wait_prompt_caches()
+    assert len(fake.gets) == 1
+    assert entry.live[1] == pytest.approx(orig_safe)
+    assert entry.ambiguous_update is not None
+
+
+@pytest.mark.parametrize("probe_exc", [
+    _APIError("UNAVAILABLE", code=503),
+    _APIError("403 PERMISSION_DENIED on cachedContents.get", code=403, status="PERMISSION_DENIED"),
+])
+def test_failed_probe_never_blocks_new_cache_creation_after_max_until(env, probe_exc):
+    fake, clock = env
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    full_ttl = llm._CACHE_DEFAULT_TTL_S
+    margin = llm._CACHE_MARGIN_S
+
+    _warm_cache(clock, cached_reads=0)
+    clock.advance(initial_ttl - margin - 20)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"u-{i}") == {"activity": "idle"}
+        clock.advance(2)
+    fake.update_hook = lambda **_: (_ for _ in ()).throw(TimeoutError("update timed out"))
+    clock.advance(20)
+    t_timeout = clock()
+    assert llm.classify_text(_LONG_SYSTEM, "t-out") == {"activity": "idle"}
+    llm._wait_prompt_caches()
+
+    # Trigger a failing caches.get() just 1 minute before max_until (t_timeout + full_ttl).
+    fake.get_hook = lambda **_: (_ for _ in ()).throw(probe_exc)
+    clock.advance(t_timeout + full_ttl - 60 - clock())
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"late-probe-{i}") == {"activity": "idle"}
+        clock.advance(1)
+    llm._wait_prompt_caches()
+    assert len(fake.gets) == 1 and len(fake.creates) == 1
+
+    # Right after max_until (+65s): failed probe must NOT block buying a fresh cache!
+    fake.update_hook = None
+    fake.get_hook = None
+    clock.advance(65)
+    assert llm.classify_text(_LONG_SYSTEM, "after-max-until") == {"activity": "idle"}
+    llm._wait_prompt_caches()
+    assert len(fake.creates) == 2
+    assert llm.classify_text(_LONG_SYSTEM, "fresh-hit") == {"activity": "idle"}
+    assert fake.generates[-1]["config"].cached_content.endswith("/cachedContents/2")
 
 
 def test_update_501_keeps_live_cache_and_pauses_renewal_for_1h(env, caplog):
