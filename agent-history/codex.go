@@ -289,7 +289,7 @@ func IndexCodex(id string) error {
 // names its pane when it can (codexProcess). A fresh thread (`codex` with no ID) stays
 // live with no process until the daemon exits.
 func RunningCodex() (map[string]Running, error) {
-	return openTranscripts("codex", codexSessionsDir(), codexProcess, codexThreadID)
+	return openTranscripts("codex", ".jsonl", codexProcess, codexThreadID, codexSessionsDir())
 }
 
 // codexProcess reads a codex command line: the app-server daemon holds every client's
