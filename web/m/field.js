@@ -166,10 +166,10 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   body(el('p', 'muted af-sub', `Today to ${clock(d.now)} · ${panes.size} panes`), ...timeline ? [now] : [], panel);
   root._ticks?.disconnect();
   (root._ticks = new ResizeObserver(ticks)).observe(field); // it calls ticks once at the start too
-  // A refetch keeps the keyboard's place: on the slider, Play, or the row it was on.
-  const row = rows.find(r => r.bar.dataset.key === focused); // the row group's tab stop moves with it
-  if (row) { rows[0].bar.setAttribute('tabindex', -1); row.bar.setAttribute('tabindex', 0); }
-  if (focused && !head.contains(active)) (row ? row.bar : focused.startsWith('.') && root.querySelector(focused))?.focus({ preventScroll: true });
-  const reading = inspected && rows.find(r => [r.uid, r.session, r.tool].every((v, i) => v === inspected[i])); // and the tip its stretch
-  if (reading) read(reading, Math.min(inspected[3], E - 0.5));
+  // A refetch keeps the keyboard's place (the slider, Play, or a row), the row last read as the
+  // group's tab stop, and that row's tip on the time it read, which a restored focus must not move.
+  const kept = inspected, reading = kept && rows.find(r => [r.uid, r.session, r.tool].every((v, i) => v === kept[i]));
+  if (reading) { rows[0].bar.setAttribute('tabindex', -1); reading.bar.setAttribute('tabindex', 0); }
+  if (focused && !head.contains(active)) (rows.find(r => r.bar.dataset.key === focused)?.bar || focused.startsWith('.') && root.querySelector(focused))?.focus({ preventScroll: true });
+  if (reading) read(reading, Math.min(kept[3], E - 0.5));
 }
