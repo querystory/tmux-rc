@@ -156,9 +156,11 @@ def test_bootstrap_title_survives_cached_ticks_but_explicit_title_wins(
     monkeypatch.setattr(W, "classify", lambda pane, text, **kw: {
         "pane_id": pane.id, "label": pane.label, "tool": replacement,
         "activity": "idle", "events": []})
+    assert w.states[0]["session_summary"] == "Worked on search"
     w._force_parse.add(pane.id)
     w._tick()
     assert w.states[0]["title"] is None
+    assert w.states[0]["session_summary"] is None  # the old program's story, gone with it
     monkeypatch.setattr(W, "classify", lambda pane, text, **kw: {
         "pane_id": pane.id, "label": pane.label, "tool": "codex",
         "activity": "idle", "events": []})

@@ -8,7 +8,8 @@
     "waiting_on": "user",
     "question": {
       "answer_style": "menu",
-      "context": "git apply /tmp/watcher.patch"
+      "context": "git apply /tmp/watcher.patch",
+      "rows_hold": "git apply /tmp/watcher.patch"
     },
     "headline": "Asking to apply the watcher patch with git apply",
     "session": null

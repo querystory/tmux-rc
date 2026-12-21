@@ -6,11 +6,14 @@ new events since the last read + cadence elapsed ⇒ re-read replaces the summar
 WITHOUT re-seeding events (a re-seed would duplicate the log); an idle pane never
 re-reads."""
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
 import openbus.server as S
 import openbus.watcher as W
+from openbus.tmux import Pane
 from openbus.watcher import SUMMARY_REFRESH_SECONDS, Watcher, _append_events
 
 
@@ -138,3 +141,39 @@ def test_refresh_does_not_reseed_events(monkeypatch):
     assert [e["text"] for e in w.events_log["%1"]] == ["boot event", "live"]
     assert w._events_seq["%1"] == 2
     assert {"summary": "b", "name": "boot-name"}.items() <= w._boot["%1"].items()
+
+
+def test_a_program_switch_reads_the_summary_again_at_once(monkeypatch):
+    """The summary of the program that left is dropped, and the new one's read next tick."""
+    w, calls = _watcher(monkeypatch, [{"summary": "new story", "name": None, "events": []}])
+    qwen = Pane("work", "0", "qwen", "0", "%1", "node", "t", "/x")
+    w._boot["%1"] = {"summary": "old story", "name": None, "tool": "shell", "ts": time.time(),
+                     "seq": 0}
+    card = {"pane_id": "%1", "tool": "qwen"}
+    assert w._finish(dict(card), qwen)["session_summary"] is None
+    w._maybe_bootstrap([qwen])  # within the cadence, and no new events: due all the same
+    assert calls["n"] == 1
+    assert w._finish(dict(card), qwen)["session_summary"] == "new story"
+
+
+def test_a_failed_read_after_a_switch_retries_soon(monkeypatch):
+    w, calls = _watcher(monkeypatch, [None, {"summary": "new story", "name": None, "events": []}])
+    w._boot["%1"] = {"summary": None, "name": None, "tool": "qwen", "ts": 0, "seq": -1}
+    w._maybe_bootstrap([_Pane()])  # fails
+    w._boot["%1"]["ts"] -= W.BOOTSTRAP_RETRY_SECONDS + 1
+    w._maybe_bootstrap([_Pane()])
+    assert calls["n"] == 2 and w._boot["%1"]["summary"] == "new story"
+
+
+def test_fast_retries_after_a_switch_are_bounded(monkeypatch):
+    w, calls = _watcher(monkeypatch, [None] * 9)
+    w._boot["%1"] = {"summary": None, "name": None, "tool": "qwen", "ts": 0, "seq": -1}
+    for _ in range(6):
+        w._boot["%1"]["ts"] -= SUMMARY_REFRESH_SECONDS + 1
+        w._maybe_bootstrap([_Pane()])
+    assert calls["n"] == W.BOOTSTRAP_ATTEMPTS  # then only new activity reads again
+
+
+def test_a_blank_summary_is_no_read():
+    pane = Pane("work", "0", "qwen", "0", "%1", "node", "t", "/x")
+    assert W.bootstrap(pane, "txt", lambda *a: {"summary": "  ", "name": None}) is None

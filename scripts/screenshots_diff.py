@@ -23,10 +23,11 @@ DEMO = ("demo_fleet.py", "demo_runs.py", "demo_server.py", "demo_browser.mjs", "
 NOISE = 0.05  # % of a shot; below it a difference is reported but the shot counts as unchanged
 
 
-def shoot(tree: Path, out: Path) -> None:
+def shoot(tree: Path, out: Path, *, side: str = "head") -> None:
     subprocess.run(["node", str(tree / "scripts/screenshots.mjs"), str(out), str(tree)],
                    check=True, cwd=tree,  # each tree runs its own venv, not the caller's
-                   env={k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"})
+                   env={**{k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"},
+                        "TMUXRC_SHOT_SIDE": side})
 
 
 def diff(base: Path, head: Path, out: Path) -> list[tuple[str, str, bool]]:
@@ -85,11 +86,11 @@ def main() -> None:
         try:
             for name in DEMO:
                 shutil.copy(ROOT / "scripts" / name, base / "scripts" / name)
-            shoot(base, out / "base")
+            shoot(base, out / "base", side="base")
         finally:
             subprocess.run(["git", "-C", str(ROOT), "worktree", "remove", "--force", str(base)],
                            check=False)
-    shoot(ROOT, out / "head")
+    shoot(ROOT, out / "head", side="head")
     rows = diff(out / "base", out / "head", out / "diff")
     changed = [images(out, name) for name, _, moved in rows if moved]
     summary = "\n".join([f"| shot | changed vs `{ref}` |", "| --- | --- |",
