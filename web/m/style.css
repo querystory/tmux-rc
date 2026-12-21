@@ -1310,7 +1310,7 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
 .af-axis span { position: absolute; top: 1px; transform: translateX(-50%); }
 .af-axis span:first-child { transform: none; }
 .af-axis span.now { transform: translateX(-100%); color: var(--fg); font-weight: 600; }
-.af-tip { position: absolute; z-index: 5; pointer-events: none; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); white-space: pre; }
+.af-tip { position: absolute; z-index: 5; box-sizing: border-box; max-width: 100%; pointer-events: none; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); white-space: pre-line; overflow-wrap: anywhere; }
 .af-cursor { position: absolute; top: -4px; bottom: 0; border-left: 2px solid var(--fg); pointer-events: none; }
 .af-cursor::before { content: ''; position: absolute; top: -4px; left: -6px; border: 5px solid transparent; border-top: 6px solid var(--fg); }
 .af-now { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 10px; }

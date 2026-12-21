@@ -467,7 +467,9 @@ class History:
     def pane_runs(self, since: float, now: float | None = None) -> dict:
         """Each pane's states since `since` as runs [start, end, state], in whole seconds
         after it: what the inventories recorded, with no run across a stretch none covers
-        (COVERAGE past a heartbeat, as query draws gaps). One row per pane identity (uid).
+        (COVERAGE past a heartbeat, as query draws gaps), and those covered stretches, so
+        an empty fleet reads apart from an outage. One row per pane identity (uid) in each
+        session and tool it had: a pane that moved keeps its earlier runs where they were.
         ValueError for a `since` in the future or more than RUNS_SPAN back: a day's
         inventories take a few hundred ms to read, and that bounds it."""
         now = time.time() if now is None else now
@@ -480,23 +482,32 @@ class History:
                 "JOIN inventory_payloads ON payload_id=id WHERE t >= (SELECT coalesce(max(t), 0) "
                 "FROM snapshot_intervals WHERE t <= ?) AND t <= ? ORDER BY t", (since, now),
             ).fetchall()
-        parsed, out = {}, {}
+        parsed, out, covered = {}, {}, []
+
+        def extend(runs, a, b, value):
+            if runs and runs[-1][1] == a and runs[-1][2:] == value: runs[-1][1] = b
+            else: runs.append([a, b, *value])
+
         for i, (t, seen, payload_id, text) in enumerate(rows):
             a = max(t, since)
             b = min(rows[i + 1][0] if i + 1 < len(rows) else now, seen + COVERAGE, now)
             if b <= a: continue
             if payload_id not in parsed:
-                payload = json.loads(text)
-                parsed[payload_id] = payload["panes"] if isinstance(payload, dict) else []
+                payload = json.loads(text)  # a list before versioning, with the same fields
+                parsed[payload_id] = payload["panes"] if isinstance(payload, dict) else payload
+            extend(covered, a, b, [])
             for p in parsed[payload_id]:
-                row = out.setdefault(p["uid"], {"uid": p["uid"], "runs": []})
-                row["session"], row["tool"] = p["session"], p["tool"]
-                runs = row["runs"]
-                if runs and runs[-1][2] == p["state"] and runs[-1][1] == a: runs[-1][1] = b
-                else: runs.append([a, b, p["state"]])
+                key = (p["uid"], p["session"], p["tool"])
+                row = out.setdefault(key, {"uid": key[0], "session": key[1], "tool": key[2],
+                                           "runs": []})
+                extend(row["runs"], a, b, [p["state"]])
+        def offset(spans):
+            return [[round(a - since), round(b - since), *rest] for a, b, *rest in spans]
+
         for row in out.values():
-            row["runs"] = [[round(a - since), round(b - since), s] for a, b, s in row["runs"]]
-        return {"since": since * 1000, "now": now * 1000, "panes": list(out.values())}
+            row["runs"] = offset(row["runs"])
+        return {"since": since * 1000, "now": now * 1000, "covered": offset(covered),
+                "panes": list(out.values())}
 
     def query(self, window: str = "24h", now: float | None = None, lead: str | None = None) -> dict:
         """`window` sets the bucket size; `lead` adds that much earlier history at the same

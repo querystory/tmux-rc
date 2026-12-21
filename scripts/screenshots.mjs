@@ -493,8 +493,11 @@ async function byPane(page) {
   const rows = page.waitForSelector("#dash-page .af-row");
   if (IS_BASE && !await rows.catch(() => false)) return SKIP;
   await loud(rows, "Activity by pane drew no rows");
-  const row = page.locator("#dash-page .af-row").nth(1), box = await row.boundingBox();
-  await page.mouse.click(box.x + box.width * 0.9, box.y + box.height / 2);
+  await loud((async () => {
+    const box = await page.locator("#dash-page .af-row").nth(1).boundingBox();
+    await page.mouse.click(box.x + box.width * 0.9, box.y + box.height / 2);
+    await page.waitForSelector("#dash-page .af-tip:not([hidden])");
+  })(), "tapping a stretch opened no tip");
 }
 // The heatmap's own view, one cell's tip open.
 async function heatCell(page) {
