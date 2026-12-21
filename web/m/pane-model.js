@@ -148,7 +148,7 @@ export function matchesFilter(pane, filters, nowMs = Date.now()) {
 // yours. A link to one still opens it.
 export const INTERNAL = "openbus-internal";
 export const internal = (pane) => String(pane.session).split(":").pop() === INTERNAL;
-export const listed = (pane, session) => !internal(pane) || session === pane.session || needsYou(pane);
+export const inScope = (pane, session) => !internal(pane) || session === pane.session || needsYou(pane);
 // Catch up's button through one run (docs/design/help.md). `run` is the tap's: { t, at } (ms, the
 // tap), then its { pane } and `at` when that run was asked for, { ready } once its page landed
 // (push.py's news names it), or { error }. Its `birth` is its process's: the card of the one it

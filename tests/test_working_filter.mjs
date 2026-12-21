@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { matchesFilter, activityLabel, isRunning, listed, INTERNAL } from "../web/m/pane-model.js";
+import { matchesFilter, activityLabel, isRunning, inScope, INTERNAL } from "../web/m/pane-model.js";
 
 const now = Date.now();
 const idle = { pane_id: "%3", tool: "claude", activity: "idle", state_since: now / 1000 - 3600 };
@@ -36,10 +36,10 @@ test("a stale pane is in Stale alone, however recently its state changed", () =>
 
 test("the app's own session is left out of the list unless picked or it needs you", () => {
   const own = { ...idle, session: INTERNAL };
-  assert.equal(listed(own, ""), false);
-  assert.equal(listed(own, INTERNAL), true);
-  assert.equal(listed({ ...own, activity: "waiting", waiting_on: "user" }, ""), true);
-  assert.equal(listed({ ...idle, session: "work" }, ""), true);
-  assert.equal(listed({ ...idle, session: `lab:${INTERNAL}` }, ""), false); // another machine's
-  assert.equal(listed({ ...idle, session: `lab:${INTERNAL}` }, `lab:${INTERNAL}`), true);
+  assert.equal(inScope(own, ""), false);
+  assert.equal(inScope(own, INTERNAL), true);
+  assert.equal(inScope({ ...own, activity: "waiting", waiting_on: "user" }, ""), true);
+  assert.equal(inScope({ ...idle, session: "work" }, ""), true);
+  assert.equal(inScope({ ...idle, session: `lab:${INTERNAL}` }, ""), false); // another machine's
+  assert.equal(inScope({ ...idle, session: `lab:${INTERNAL}` }, `lab:${INTERNAL}`), true);
 });
