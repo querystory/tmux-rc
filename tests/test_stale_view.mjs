@@ -12,8 +12,9 @@ const source = readFileSync(new URL("../web/m/stale.js", import.meta.url), "utf8
 const focused = [], scrolled = [], bar = { clientWidth: 250, scrollLeft: 0 }; // the action bar, a control 300px along it
 const node = () => ({ dataset: {}, listeners: {}, kids: [], html: "", addEventListener(t, fn) { this.listeners[t] = fn; }, append(...k) { this.kids = k; },
   contains: (el) => !!el && el === document.activeElement, set innerHTML(html) { this.html = html; },
-  querySelector: (sel) => ({ focus: () => focused.push(sel), scrollIntoView: (how) => scrolled.push([sel, how]), getBoundingClientRect: () => ({ top: 750 }), // the bar is at 750
-    closest: () => sel.startsWith("[data-act") && bar, offsetLeft: 300, offsetWidth: 100 }),
+  // focus is recorded only when it scrolls nothing itself; the bar's top is at 750
+  querySelector: (sel) => ({ focus: (how) => focused.push(how?.preventScroll && sel), scrollIntoView: (how) => scrolled.push([sel, how]), getBoundingClientRect: () => ({ top: 750 }),
+    closest: () => sel.startsWith("[data-act") && bar, offsetLeft: 300, offsetWidth: sel.includes("stop") ? 400 : 100 }),
   querySelectorAll() { return [...this.html.matchAll(/data-go="([^"]*)"/g)].map(([, go]) => ({ dataset: { go } })); } });
 globalThis.document = { createElement: node, activeElement: null, getElementById: () => ({ getBoundingClientRect: () => ({ top: 60, bottom: innerHeight }) }) }; // the scroller, under a 60px header
 globalThis.CSS = { escape: (s) => s };
@@ -73,6 +74,11 @@ test("a redraw keeps the ticked checkbox focused", () => {
   document.activeElement = at(770, { act: "all" });
   tap(card, { act: "all" });
   assert.deepEqual([focused.at(-1), scrolled.length, bar.scrollLeft], ['[data-act="all"]', 1, 150]);
+  // one wider than the bar keeps its start, where its label begins
+  document.activeElement = at(770, { act: "stop" });
+  update({ panes: [pane("100"), pane("200", "%9")] });
+  assert.deepEqual([focused.at(-1), bar.scrollLeft], ['[data-act="stop"]', 300]);
+  assert.ok(focused.every(Boolean), "focus never scrolls by itself");
   document.activeElement = null;
 });
 

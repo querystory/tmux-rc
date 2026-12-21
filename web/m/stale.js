@@ -111,10 +111,11 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     const el = to && card.querySelector(to);
     // A row in sight stays so, as little as it takes: a wider bar can cover it. One scrolled away stays
     // put: a background update must not pull the list back. A control in the bar, already in sight, goes
-    // back along the bar's sideways scroll only, which the redraw reset (a negative scrollLeft is 0).
+    // back along the bar's sideways scroll only, which the redraw reset (a negative scrollLeft is 0),
+    // its leading edge kept when it is wider than the bar.
     const inBar = el?.closest(".restore-actions");
     if (el) el.focus({ preventScroll: true });
-    if (inBar) inBar.scrollLeft = el.offsetLeft + el.offsetWidth - inBar.clientWidth;
+    if (inBar) inBar.scrollLeft = Math.min(el.offsetLeft, el.offsetLeft + el.offsetWidth - inBar.clientWidth);
     else if (el && seen) el.scrollIntoView({ block: "nearest" });
   }
 
