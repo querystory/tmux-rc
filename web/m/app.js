@@ -325,6 +325,7 @@ const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-d
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
 let shared = null;
+function askShare(link) { notice(`Pick a pane for ${link.length > 80 ? `${link.slice(0, 80)}…` : link}`, 0, ["Cancel", renderList]); shared = link; }
 // Over a scratch page in the viewer (a modal, so the app's own bar is hidden), the viewer's bar.
 function notice(message = "", ms = 0, action = null) {
   shared = null; clearTimeout(noticeTimer); for (const id of ["notice", "viewer-notice"]) show(id, false);
@@ -3535,7 +3536,7 @@ const tabbed = sharing.get("scratch"), at = tabbed === null ? location.hash : `#
 if (link || tabbed !== null) history.replaceState(null, "", location.pathname + at);
 fitViewport(); route(); startState();
 if (link?.length > 500) notice("That link is too long for a draft (over 500 characters). Copy and paste it instead.");
-else if (link) { notice(`Pick a pane for ${link.length > 80 ? `${link.slice(0, 80)}…` : link}`, 0, ["Cancel", renderList]); shared = link; }
+else if (link) askShare(link);
 setupPush($("push"), notice, licon("bell"));
 // A chat Open button offered within the launch grace may name a window too new for
 // /api/state; a stale one whose pane has since closed takes the normal gone-pane path.
@@ -3556,7 +3557,7 @@ let assetVersion = loadedAssetVersion(import.meta.url);
 function unsaved() {
   const known = (id) => loaded && (machineOf(id) ? machines.slice(1).find((m) => m.name === machineOf(id)).booted : booted);
   const to = (p) => p ? ` for “${paneName(p)}”` : "";
-  return [[shared && "the link you shared", () => navigate()], // its notice, over the list to pick from
+  return [[shared && "the link you shared", () => { const link = shared; navigate(); if (!shared) askShare(link); }], // its notice, over the list to pick from (leaving a pane clears it)
     ...[...drafts, ...renderSidebar.drafts].map(([id, value]) => {
       const p = panes.find((q) => q.pane_id === id);
       return [(p || !known(id) || id === active || id === launched?.id) && value.unsent(to(p)), () => { leaveChatFull(); navigate(id); }];
