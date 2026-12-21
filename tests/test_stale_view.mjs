@@ -12,7 +12,7 @@ const source = readFileSync(new URL("../web/m/stale.js", import.meta.url), "utf8
 const focused = [], scrolled = [];
 const node = () => ({ dataset: {}, listeners: {}, kids: [], html: "", addEventListener(t, fn) { this.listeners[t] = fn; }, append(...k) { this.kids = k; },
   contains: (el) => !!el && el === document.activeElement, set innerHTML(html) { this.html = html; },
-  querySelector: (sel) => ({ focus: () => focused.push(sel), scrollIntoView: (how) => scrolled.push([sel, how]) }),
+  querySelector: (sel) => ({ focus: () => focused.push(sel), scrollIntoView: (how) => scrolled.push([sel, how]), getBoundingClientRect: () => ({ top: 750 }) }), // the bar is at 750
   querySelectorAll() { return [...this.html.matchAll(/data-go="([^"]*)"/g)].map(([, go]) => ({ dataset: { go } })); } });
 globalThis.document = { createElement: node, activeElement: null };
 globalThis.CSS = { escape: (s) => s };
@@ -53,16 +53,21 @@ test("a pick is dropped when its pane is replaced under it", () => {
 test("a redraw keeps the ticked checkbox focused", () => {
   const { card, update } = view();
   update({ panes: [pane("100")] });
-  const at = (top) => ({ dataset: { pane: "%4 100 s-1" }, getBoundingClientRect: () => ({ top, bottom: top + 20 }) });
+  const at = (top, dataset = { pane: "%4 100 s-1" }, inBar = false) => ({ dataset, closest: () => inBar, getBoundingClientRect: () => ({ top, bottom: top + 20 }) });
+  const near = { block: "nearest", inline: "nearest" };
   document.activeElement = at(700);
   focused.length = scrolled.length = 0;
   tick(card, "%4 100 s-1");
   assert.deepEqual(focused, ['[data-pane="%4 100 s-1"]']);
-  // in sight, so kept in sight (a taller bar could cover it); scrolled away, a background update leaves the list still
-  assert.deepEqual(scrolled, [['[data-pane="%4 100 s-1"]', { block: "nearest", inline: "nearest" }]]);
-  document.activeElement = at(-500);
-  update({ panes: [pane("100"), pane("200", "%5")] });
+  // in sight, so kept in sight (a taller bar could cover it)
+  assert.deepEqual(scrolled, [['[data-pane="%4 100 s-1"]', near]]);
+  // scrolled away, or behind the bar: a background update leaves the list still
+  for (const [top, id] of [[-500, "%5"], [760, "%6"]]) { document.activeElement = at(top); update({ panes: [pane("100"), pane("200", id)] }); }
   assert.equal(scrolled.length, 1);
+  // a control in the bar is kept in sight along it: Select all becomes Select none under the finger
+  document.activeElement = at(770, { act: "all" }, true);
+  tap(card, { act: "all" });
+  assert.deepEqual(scrolled.at(-1), ['[data-act="all"]', near]);
   document.activeElement = null;
 });
 
