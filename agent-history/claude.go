@@ -226,7 +226,10 @@ func ResumeLine(cwd string, argv []string) string {
 	if len(argv) == 0 {
 		return ""
 	}
-	words := []string{"cd", shellQuote(cwd), "&&"}
+	var words []string
+	if cwd != "" {
+		words = []string{"cd", shellQuote(cwd), "&&"}
+	}
 	for _, a := range argv {
 		words = append(words, shellQuote(a))
 	}

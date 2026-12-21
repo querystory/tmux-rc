@@ -31,11 +31,16 @@ serves stale JS after an upgrade.
 ## More than one machine
 
 Run the daemon on every machine, then list the others in one machine's `.env` and
-point the phone at that one, the hub:
-`TMUXRC_PEERS=lab=http://localhost:18031`, with `ssh -N -L 18031:localhost:18030 lab`
-keeping a peer on its own loopback. Their panes join the hub's list as `lab:main`, and
-everything you do to one goes to its machine. See
-[Several machines, one fleet](../design/multi-machine.md).
+point the phone at that one, the hub. The recommended way to reach a peer is a tailnet
+ACL of `autogroup:self`, set first, then `tailscale serve --bg 18030` on the peer, which
+keeps its daemon on loopback, and the peer's `ts.net` name in its
+`TMUXRC_ALLOWED_HOSTS`. Then on the hub:
+`TMUXRC_PEERS=lab=https://lab.<tailnet>.ts.net`. Their panes join the hub's list as
+`lab:main`, and everything you do to one goes to its machine. On one LAN an ssh forward
+works too (`ssh -N -L 18031:localhost:18030 lab`, then `lab=http://localhost:18031`),
+and a peer behind an identity-aware proxy is written `lab=iap+https://…` and reached as
+you after `make peer-login`. See [Several machines, one fleet](../design/multi-machine.md)
+and [Reaching a peer](../design/peer-reachability.md).
 
 {{< cards >}}
   {{< card link="other-tunnels/" title="Other tunnels" subtitle="Tailscale (prefer this) and ngrok — what to know before you pick one." >}}

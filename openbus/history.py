@@ -18,13 +18,14 @@ from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
+from .agents import AGENTS
+
 logger = logging.getLogger(__name__)
 HEARTBEAT = 60
 COVERAGE = 120
 VISITS = 200  # the drawer shows a handful; this many outlast the panes and folders now gone
 BACKFILL_TTL = 4 * 3600
 STATES = ("Needs you", "Running", "Idle", "Unknown", "Compacting", "Waiting", "Quota blocked")
-AGENT_TOOLS = {"claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand"}
 MAX_SPAN = 90 * 86400  # bounds a request; the database itself is never pruned
 GOAL_KEY = "running_goal"
 USAGE_KEEP = 8 * 86400  # plan_usage keeps raw samples this long, then one an hour: see record_usage
@@ -69,7 +70,7 @@ def state_index(pane: dict, now: float = 0) -> int:
 def agent_counts(pane: dict, now: float = 0) -> dict:
     """Observed agents, not processes or CPU utilization; completed workers are gone."""
     foreground, background = [0] * len(STATES), [0] * len(STATES)
-    if pane.get("tool") in AGENT_TOOLS:
+    if pane.get("tool") in AGENTS:
         foreground[state_index(pane, now)] = 1
         subs = pane.get("subagents", [])
         if not isinstance(subs, list):

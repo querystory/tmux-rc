@@ -6,9 +6,26 @@ that it watches what a pane *renders* and integrates with no agent in particular
 unconfigured agent works. These settings make it work *better*, and two of them make it
 work considerably cheaper.
 
+<<<<<<< ours
 openbus recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
 omp and Freehand (`freehand`), and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
 pinned model). Anything else is read as a shell.
+=======
+openbus recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
+omp, Freehand (`freehand`), GitHub Copilot CLI (`copilot`), Grok Build (`grok`) and Qwen Code (`qwen`) ([how well each is
+supported](agents.md)), and the **+** menu launches each of them. Devin, Amp, Droid (Factory), Kiro (`kiro-cli`) and Auggie are named and in the
+**+** menu too, but untested, since each needs a vendor account. A `TMUXRC_LAUNCHERS` list (variants
+such as a pinned model) comes first; each known agent it leaves out follows with its default entry
+once its command is on tmux's PATH, so an agent installed later gets its **+** with no config.
+Anything else is read as a shell.
+
+One of these that isn't installed sits under **Try another agent…** at the bottom of the **+**
+menu instead, if this machine has what installs it (npm and Node, uv, or curl and bash).
+Install runs the command its own docs give, shown before you tap, in a tmux session of its
+own, so you watch it, see any error and sign in there. It installs into your home
+(`npm --prefix ~/.local`, `uv tool`, or the vendor's script), never with sudo, and the agent
+joins the menu once its program is on the PATH tmux runs commands with.
+>>>>>>> theirs
 
 ## Why your agent's settings are openbus's business at all
 
@@ -45,12 +62,20 @@ terminal title.
 
 ### Keep the model name on screen
 
+<<<<<<< ours
 Include the model in the status line too. openbus works out *which agent* a pane is
 running from what the pane shows, and the model name is the single most decisive clue:
 OpenAI names (`gpt-…`, `o3`) mean Codex, Anthropic ones (`Opus`, `Sonnet`, `Fable`) mean
 Claude Code. The agents otherwise look alike — both draw a box-framed input, both ask
 permission before running commands — so a pane that never names its model leans on
 weaker signals and can be filed under the wrong agent.
+=======
+Include the model in the status line too: it gives the classifier context and becomes
+part of the card's subtitle. But a model is not an agent identity: OpenCode, omp and
+Freehand can all run Claude, GPT or Gemini models. Keep the agent's own banner visible
+as well; openbus uses the foreground process as evidence where it can, rather than
+relabeling a Freehand pane as Codex just because it runs a GPT model.
+>>>>>>> theirs
 
 For Codex that is `"model-with-reasoning"` in `status_line`, next to the
 `"thread-title"` above. A `~/.codex/config.toml` carrying both:
@@ -94,8 +119,8 @@ column of identical headings.
 
 "Looks deliberate" is judged on the name itself, not on who set it. tmux names a window
 after the command that launched it, so the rejected set names the shells and runtimes
-*and the agent CLIs it knows about* (`claude`, `codex`, `gemini`, `agy`, `antigravity`,
-`opencode`, `omp`, `freehand`, `aider`): they
+*and the agent CLIs it knows about* (every process name in `web/m/agents.js`, plus
+`aider`): they
 would otherwise be rows headed only by the command name, and a qualified coordinate tells
 them apart. It is a literal list, so a CLI that is not on it is taken at face value and
 its auto-name collides as before — one more reason to rename the window yourself. The
@@ -198,8 +223,45 @@ restricts watching to a *single* pane, so it is a blunt instrument: today it is 
 right answer when you have one agent you care about, and the wrong one when you have a
 fleet plus a stray `top`. Closing the `top` pane is often the better fix.
 
+## Freehand
+
+Install the CLI and sign in:
+
+```sh
+uv tool install freehand-ai
+freehand login
+```
+
+The **+** menu already includes Freehand. Its command must be on the **tmux server's
+PATH**, not just the daemon's; alternatively use an absolute command in
+`TMUXRC_LAUNCHERS`.
+
+Freehand reads `$FREEHAND_HOME/AGENTS.md` (default `~/.freehand/AGENTS.md`) at session
+start. Link it to your shared instructions using
+[the shared-file setup](deploy/previews.md#one-instruction-file-for-every-agent),
+checking that the target exists rather than just the symlink. Start a new session after
+linking it.
+
+Project instructions load from the Git root down to the starting directory, not from
+child repositories or a later shell `cd`. Start in the intended repository/worktree;
+untrusted projects omit their own instructions and skills, but not global instructions.
+
+For previews, follow [Scratch setup](deploy/previews.md#telling-agents-about-it) and
+[the agent snippet](scratch.md#the-agent-snippet). Environment advertising supplies the
+location, not instructions; only new panes inherit the advertised variables.
+
+`make install-agent-hooks` configures Claude Code, not Freehand safety hooks. **Do not
+point Freehand directly at `tmux-rc-agent-guard`: their event formats differ and the
+Claude guard ignores Freehand's payload.** A clean doctor result does not prove
+Freehand policy enforcement.
+
+For supported transcript readers, refresh hooks and resume limitations, see
+[agent-history](https://github.com/querystory/openbus/tree/main/agent-history).
+Pane recognition alone does not imply automatic conversation recovery.
+
 ## Antigravity (`agy`): accounts and gcloud ADC
 
+<<<<<<< ours
 Unlike Claude Code (`CLAUDE_CONFIG_DIR`) and Codex (`CODEX_HOME`), Antigravity CLI does not
 offer a config-dir environment variable or profile flag to isolate logins per pane: its
 settings live at `~/.gemini/antigravity-cli/settings.json`, its Google OAuth login lives in
@@ -208,6 +270,25 @@ share a local daemon under `~/.gemini/antigravity-cli/daemon/`. Because there is
 pin two separate Google OAuth logins to two panes at once (overriding `HOME` still hits the
 same keyring and breaks `git`/`ssh` in the pane), Antigravity does not participate in
 openbus's [account picker](design/agent-accounts.md).
+=======
+Antigravity CLI documents no config-dir variable, but openbus runs several of its accounts
+side by side on two switches it does not document (see [agent accounts](design/agent-accounts.md#antigravity)).
+Your usual `agy` login stays as it is. To add another account, sign it in from any window:
+
+```sh
+SSH_TTY=1 agy --gemini_dir="$HOME/.gemini-work" login --no-browser
+```
+
+Open the link it prints, sign in to the other Google account, and paste the code back.
+`~/.gemini-work` then appears under Settings › Accounts, named by its email, with its own
+plan meters. With two or more signed in, the + menu asks which account each new
+Antigravity window runs on; with one, a new window runs on it. A pane's menu can move its
+conversation to the other account. An update to `agy` can break this in
+two ways: a window on another account exits with agy's error (run plain `agy` in a shell
+window to use your usual login), or it opens on your usual login instead;
+`SSH_TTY=1 agy --gemini_dir="$HOME/.gemini-work" login --status` says which login that dir gets.
+No conversation is lost.
+>>>>>>> theirs
 
 You *can*, however, launch Antigravity with either your personal Google OAuth login or
 `gcloud` Application Default Credentials (`gcloud auth application-default login`, requires
@@ -228,6 +309,27 @@ accepted by the launcher preflight check as-is. Because `agy` still runs a share
 daemon under `~/.gemini/antigravity-cli/daemon/`, test both entries side by side if you plan
 to keep personal OAuth and ADC panes open simultaneously.
 
+That entry is also the way on when a personal-login pane runs out of quota. When the parser
+marks an `agy` pane quota-blocked, its card names what openbus can tell without reading the
+screen (a pool the meters show spent, or the credits setting below) and offers to restart
+that pane on the ADC launcher in the same directory. It restarts the pane rather than opening
+a window beside it, because the blocked one can do nothing until its pool refills. The
+launcher is found by its `AGY_ADC_AUTH` assignment, so whatever you name it works; with no
+such entry the card gives only the reason. Both come from the plan meters of your personal
+login, so they need that login to be metered (below): with the keyring unreadable the card
+shows only the parser's "Quota blocked".
+
+### Google One AI credits are off until you turn them on
+
+A Google One AI plan's credits can carry `agy` past a spent 5-hour or weekly pool, but `agy`
+uses them only when `useG1Credits` is `true` in its `settings.json`, and it leaves that unset
+(off) until you set it. So an account with credits still blocks when a pool runs out, with
+nothing on screen saying why. openbus reads that setting in each account's dir and says
+"credits off" on its Antigravity meters in the session list's strip and the dashboard's Plan
+usage card, and `make doctor` prints a warning (for the default `~/.gemini` only). Both are
+about the personal login only: an ADC session bills a Google Cloud project and has no credits
+to use.
+
 ## Plan usage for Antigravity (`agy`) and Gemini CLI
 
 The plan meters (Settings › Plan usage) cover Antigravity CLI and Gemini CLI logins as well
@@ -235,9 +337,11 @@ as Claude and Codex ones. Nothing needs setting up, but a few things decide what
 
 - **Each CLI's own sign-in, from the OS keyring.** `agy` keeps its Google login in one
   keyring slot for the whole machine, as does Gemini CLI (or in `~/.gemini/oauth_creds.json`
-  on older builds), so there is at most one account of each, named by its email. The daemon
-  reads the slot over the desktop's Secret Service; a locked keyring, or a machine with none
-  (a headless box without `gnome-keyring`), shows no meters.
+  on older builds), named by its email. The daemon reads the slot over the desktop's Secret
+  Service; a locked keyring, or a machine with none (a headless box without
+  `gnome-keyring`), shows no meter for it. Each further Antigravity account (above) keeps
+  its login in its own dir's token file instead, which is metered with or without a keyring,
+  as is the default dir's when `agy` signed in there to a file.
 - **The token is the CLI's, and only the CLI refreshes it.** An access token lasts about an
   hour and `agy` renews it while it runs. With no `agy` pane and an expired token the account
   drops out of the strip until `agy` runs again; with a pane, it reads "unavailable" until
