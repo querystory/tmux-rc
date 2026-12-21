@@ -855,6 +855,14 @@ def test_only_a_menu_question_carries_an_answer_token(monkeypatch, _screen):
         token()
 
 
+def test_a_typed_question_holds_the_whole_screen():
+    """Reply buttons are no dialog: an approval opening below them must change the frame,
+    so a typed question (the default style) keeps the whole normalized screen."""
+    for question in ({"prompt": "Ship it?", "options": ["Yes", "No"]},
+                     {"prompt": "Ship it?", "options": ["Yes", "No"], "answer_style": "text"}):
+        assert question_rows(question, "Ship it?\n\nYes\nNo\n") == ""
+
+
 def test_a_prompt_ending_a_paragraph_frames_its_dialog():
     """The model quotes the question out of the paragraph it ends: the dialog's rows hold,
     so a timer ticking above its edge leaves the frame alone. With no edge, where the
