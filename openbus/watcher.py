@@ -35,7 +35,7 @@ from .classify import (
     superseded_ask,
 )
 from .history import pane_key
-from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
+from .llm import _DEADLINE_S, backing_off, classify_text, dated, summarize_events
 from .pr_titles import PRTitles, shown
 from .repository import github_repository
 from .restore import Recorder
@@ -684,6 +684,7 @@ class Watcher:
             except RuntimeError:  # shut down: the keys went out, nothing left to show
                 pass
 
+    @dated()  # before the pane is read, as _tick
     def _reparse_now(self, pane_id: str) -> None:
         """request_reparse's read: the full pass's per-pane path, published alone."""
         time.sleep(SETTLE_SECONDS)  # sends meanwhile join this read
@@ -943,6 +944,9 @@ class Watcher:
             self._bump_state_if_changed(self.states)
         return "ok" if self._write_snoozes() else "unsaved"
 
+    # Dated before any pane is read: a card's headline and summary reach stale.verdict's call
+    # later, and an Expunge meanwhile must keep them out of the capture.
+    @dated()
     def _tick(self) -> None:
         self._delete_forgotten()
         self._write_snoozes()
@@ -1374,13 +1378,14 @@ class Watcher:
                     pane_uid=tmux.pane_uid(p),
                     pane_label=p.label,
                 )
-                result = bootstrap(
-                    p,
-                    tmux.capture_pane(p.id, lines=BOOTSTRAP_LINES, mark_dim=True),
-                    llm_fn,
-                    repository=self._repository_for(p),
-                    known=self._known_repositories(),
-                )
+                with dated():  # before the capture, as in _tick_pane
+                    result = bootstrap(
+                        p,
+                        tmux.capture_pane(p.id, lines=BOOTSTRAP_LINES, mark_dim=True),
+                        llm_fn,
+                        repository=self._repository_for(p),
+                        known=self._known_repositories(),
+                    )
             except Exception:  # one pane must never wedge the watcher
                 logger.warning("bootstrap failed for %s", p.id, exc_info=True)
                 result = None
@@ -1616,16 +1621,17 @@ class Watcher:
         Returns the cached/new summary, or None if there's nothing to summarize yet."""
         if pane_id in self._summary:
             return self._summary[pane_id]  # already summarized this idle period
-        burst = self._burst.get(pane_id)
-        if (
-            not self.use_llm
-            or idle < IDLE_SUMMARY_AFTER
-            or not burst
-            or not burst["events"]
-        ):
-            return None
-        texts = [e["text"] for e in burst["events"]]
-        summary_text = summarize_events(texts)  # may be None on LLM failure
+        with dated():  # an Expunge after the burst is read keeps it out of the capture
+            burst = self._burst.get(pane_id)
+            if (
+                not self.use_llm
+                or idle < IDLE_SUMMARY_AFTER
+                or not burst
+                or not burst["events"]
+            ):
+                return None
+            texts = [e["text"] for e in burst["events"]]
+            summary_text = summarize_events(texts)  # may be None on LLM failure
         if not summary_text:
             return None
         span = {
@@ -1805,7 +1811,9 @@ class Watcher:
         """One pane's read, the full pass's and request_reparse's alike, which share its
         buffers and so take turns. `since`: parse even an unchanged screen, unless a parse
         of a capture taken after then has landed meanwhile (input changed the pane)."""
-        with self._pane_lock(pane.id):
+        # Dated before the capture: an Expunge mid-parse keeps this text, retries included,
+        # out of the capture.
+        with self._pane_lock(pane.id), dated():
             return self._first_seen(self._read_pane(pane, since))
 
     def _pane_lock(self, pane_id: str) -> threading.RLock:
