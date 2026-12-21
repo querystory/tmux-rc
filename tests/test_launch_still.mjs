@@ -262,8 +262,11 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       await page.click("#new-window");
       await agent(page, "Claude").click();
       assert.deepEqual(await line(page), ["Checking the accounts...", false]);
+      const where = () => page.locator("#close-launch").boundingBox();
+      const before = await where();
       slow.go();
       await page.waitForSelector(".acct-pick");
+      assert.deepEqual(await where(), before); // the shorter account step leaves the sheet as it was
       assert.deepEqual(sent, []);
     });
     await step("a press that slides onto an agent, or a double tap that reaches one, opens nothing", undefined, async (page) => {

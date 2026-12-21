@@ -3116,7 +3116,6 @@ async function launchWindow(launcher, button) {
     const data = await (session ? post("/api/windows", { session, launcher, account })
       : post(onMachine("/api/sessions", $("launch-machine").value), { name, cwd: $("launch-dir").value.trim() || "~", launcher, account }));
     if (!session) try { localStorage.setItem(LAST_DIR, $("launch-dir").value.trim()); } catch {}
-    keepSession(session || name); // now, not once its pane shows: a step back before then keeps it too
     $("launch-dialog").close(); openLaunched(data.pane_id);
   } catch (error) {
     launchSay(error.detail || "Creation could not be confirmed. Check sessions before retrying.", true);
@@ -3141,9 +3140,7 @@ async function teleport() {
   try {
     // No timeout: the daemon asks claude.ai first, and a request given up on here could
     // still open its window, which a retry would then open twice.
-    const session = $("launch-session").value;
-    const data = await post("/api/teleport", { cloud, session, account: launchPick?.account("claude") }, NO_TIMEOUT);
-    if (session) keepSession(session);
+    const data = await post("/api/teleport", { cloud, session: $("launch-session").value, account: launchPick?.account("claude") }, NO_TIMEOUT);
     $("teleport-id").value = ""; syncTeleportButton();
     $("launch-dialog").close(); openLaunched(data.pane_id);
     if (data.also?.length) notice(`Only ${data.repo} is checked out for this session. It also worked in ${data.also.join(", ")}.`, 10000);
