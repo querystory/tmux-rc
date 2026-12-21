@@ -395,23 +395,14 @@ def generate(*, model: str, contents: list, config, cache: bool = False):
         return send(config=config.model_copy(
             update={"system_instruction": None, "cached_content": cached}))
     except Exception as e:
-        if (code := getattr(e, "code", None)) not in (400, 403, 404):  # not about the cache
+        if getattr(e, "code", None) not in (400, 403, 404):  # not about the cache
             raise
         logger.warning("Prompt cache refused, dropping it: %s", e)
-    with _caches_lock:  # before the retry, so a retry that fails otherwise cannot keep it
-        dropped = [(entry, {k: entry[k] for k in ("name", "until", "next")})
-                   for entry in _caches.values() if entry["name"] == cached]
-        for entry, _ in dropped:  # not one made since
-            entry.update(name=None, until=0.0, next=time.time() + _CACHE_RETRY_S)
-    try:
-        return send(config=config)
-    except Exception as again:
-        if getattr(again, "code", None) == code:  # the request was refused, not the cache
-            with _caches_lock:
-                for entry, was in dropped:
-                    if entry["name"] is None:
-                        entry.update(was)
-        raise
+    with _caches_lock:  # before the retry, so a retry that fails cannot keep it in use
+        for entry in _caches.values():
+            if entry["name"] == cached:  # not one made since
+                entry.update(name=None, until=0.0, next=time.time() + _CACHE_RETRY_S)
+    return send(config=config)  # raises if the request itself was at fault
 
 
 # Shared backoff for OPERATIONAL failures. Vertex quota errors come in bursts; without a
