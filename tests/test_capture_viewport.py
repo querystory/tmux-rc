@@ -203,7 +203,7 @@ def test_blank_runs_reach_the_model_as_one_blank_row(monkeypatch):
 
 def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
     # A command streaming output into a tall window, its header long gone above the
-    # viewport: the viewport goes whole, history fills what is left of LLM_ROWS, and a dim
+    # viewport: the viewport goes whole, history keeps its last HISTORY_ROWS rows, and a dim
     # run the cut lands in is reopened.
     dim = [f"\x1b[2mtool row {i}" for i in range(400)]
     rows = ["● Bash(pytest -q)", *dim[:-1], dim[-1] + "\x1b[0m",
@@ -216,8 +216,8 @@ def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
                       prior=[text])
     view, (_, screen) = tmux.llm_view(text), text.split(tmux.VISIBLE_SCREEN)
     assert view.count(tmux.VISIBLE_SCREEN) == 1 and view.endswith(screen)
-    inked = sum(map(bool, map(str.strip, view.split("\n"))))
-    assert inked == tmux.LLM_ROWS + 1  # and the boundary's own row
+    history = view.split(tmux.VISIBLE_SCREEN)[0].split("\n")
+    assert sum(map(bool, map(str.strip, history))) == tmux.HISTORY_ROWS
     assert view.startswith(tmux.DIM_OPEN + "tool row 341\n")
     assert sent[0].count("tool row 341\n") == 2 and "tool row 340" not in sent[0]  # prior too
     panel = f"{tmux.SIDE_PANEL}\nfiles\n{tmux.VISIBLE_SCREEN}"  # goes whole, like the screen
