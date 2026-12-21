@@ -18,7 +18,7 @@ import { tmuxKey, inputQueue } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
 import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, logo as providerLogo } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
-import { setupAccounts, bareNames } from "/m/accounts.js";
+import { setupAccounts, bareNames, onAccount } from "/m/accounts.js";
 import { setupRestore } from "/m/restore.js";
 import { setupStale } from "/m/stale.js";
 import { setupSideBySide } from "/m/side-by-side.js";
@@ -3822,7 +3822,7 @@ const moveSheet = (other) => async () => {
   const move = async (p, flags = {}) => {
     try {
       const r = await sessionMover.move(pane, session_id, p, flags);
-      sheet(other ? `${name} is running it on ${p.name} in a new window. This window still runs it here until it exits.` : `It is running on ${p.name} in a new window. This window still runs it on this account until it exits.`, [
+      sheet(other ? `${name} is running it${onAccount(p)} in a new window. This window still runs it here until it exits.` : `It is running on ${p.name} in a new window. This window still runs it on this account until it exits.`, [
         ["Go to the new window", "", () => go(r.pane_id)],
         ["Exit the old pane", "Types /exit here, then goes to the new window", async () => {
           try { await sessionMover.exit(pane, session_id); }
