@@ -2444,7 +2444,7 @@ def pin_session(pane_id: str, body: PinBody, request: Request) -> dict:
             # Screen first: a pane replaced after it fails the birth check that follows.
             screen = tmux.capture_pane(pane_id)
             live = tmux.find_pane(pane_id)
-        except (OSError, subprocess.CalledProcessError):
+        except (OSError, ValueError, subprocess.CalledProcessError):  # ValueError: a NUL in the id
             live = None
         if not (live and live.pid == body.birth):
             _refuse(request, "pin_session", detail, 409 if live else 404,
