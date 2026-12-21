@@ -109,8 +109,8 @@ export function setupPrEntries({ request, html, text, repaint }) {
   }, true); // it doesn't bubble
 
   // What is known now of the PR at `link`, for a place that only shows it: undefined until it has
-  // been asked, null where there is nothing to open (merged, or not in the export). It asks after the fact, all
-  // of a paint's links in one go, and repaints with the answer: nothing waits for it.
+  // been asked, null where there is nothing to open (merged, or not in the export). It asks after the fact, a
+  // paint's links ASK_MAX to an ask, and repaints with each answer: nothing waits for it.
   function at(link) {
     const key = link.toLowerCase(), had = known.get(key);
     if (!(had?.until > Date.now()) && !document.hidden) {
