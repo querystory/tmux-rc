@@ -1,0 +1,64 @@
+# Supported agents
+
+tmux-rc reads what a pane shows, so any terminal agent gets a card. How much more works
+depends on the agent. Support comes in four levels, each building on the one before:
+
+1. **Seen and answerable.** Its state and questions show on a card, and a tapped answer lands.
+2. **Named.** Its own name and icon, and a place in the **+** menu.
+3. **History and resume.** Past conversations are listed and resumable, and come back after
+   a reboot.
+4. **Accounts, usage and moves.** Several accounts, plan usage shown, and conversations
+   moved between accounts.
+
+Extras from a higher level, such as plan usage, are listed under what works.
+
+| Agent | Level | What works | What doesn't yet |
+|---|---|---|---|
+| Claude Code | 4 of 4 | Everything | |
+| Codex | 4 of 4 | Everything | |
+| omp | 3 of 4 | History, resume after a reboot; its use counts toward a matching Claude plan's usage | Several accounts, moves |
+| Freehand | 2 of 4 | Its past conversations are indexed, and side by side resumes one | Back after a reboot: tmux-rc can't yet tell which conversation a pane runs |
+| Antigravity | 4 of 4 | Several accounts, plan usage, history, resume after a reboot, moves | Its accounts ride two undocumented switches (`--gemini_dir`, `SSH_TTY`), so an agy update may open the usual account instead. A gcloud (ADC) launcher stays outside the account picker |
+| OpenCode | 2 of 4 | Its past conversations are indexed; Resume opens its own picker | Back after a reboot |
+| Gemini CLI | 2 of 4 | Plan usage; Resume opens its own picker | Indexed history, back after a reboot. Google ended it for consumer plans in June 2026, so no new work is planned |
+| GitHub Copilot CLI | 2 of 4 | Name and icon; Yes and "don't ask again" land | A tapped No may only move the highlight: check it, then press Enter in the Keys row. Side by side misnames it |
+| Qwen Code | 2 of 4 | Name and icon; permission and multiple-choice taps land | An error can show as a question |
+| pi | 1 of 4 | Its state and questions; Yes and No land | The card calls it omp |
+| Goose | 1 of 4 | Permission taps land | Not named; the card leaves out the command it asks about |
+| Cline | 1 of 4 | Permission taps land while its spinner moves | Many permission boxes show no buttons; not named |
+| Mistral Vibe | 1 of 4 | Permission taps land while its spinner moves | Multiple choice lands about half the time; not named |
+| Hermes Agent | 1 of 4 | Permission taps land while its spinner moves | Multiple choice shows but can't be tapped; not named |
+| Grok Build | 2 of 4 | Name, icon and a place in the **+** menu; installs with x.ai's unified installer | That installer also adds `agent` and `cursor-agent`, so tmux-rc names Grok only by `grok` or `gork` |
+| Devin, Amp, Droid, Kiro, Auggie | Named, untested | Name, icon and a place in the **+** menu, from each vendor's docs | Never run here: each needs a vendor account, so no level is claimed |
+
+**Tap, don't type, to answer a permission box.** In most agents the box ignores typed
+words, and the Enter after them accepts the highlighted answer, usually Yes. Claude Code is
+the exception. tmux-rc holds a typed message while it sees a pick list open, which needs its
+model reads on.
+
+Levels 1 and 2 are where a new agent starts, because they need only the screen and one
+entry in the shared agent list (`web/m/agents.js`). Level 3 is added only where an agent
+resumes a given conversation with one documented command, and level 4 only where an agent
+keeps its login in a folder of its own, so a second account is a second folder rather than
+an undocumented switch.
+
+## Not yet supported
+
+Each of these was tried on the real program unless noted.
+
+- **Crush:** no tap lands. It shows the highlighted answer only by colour, which tmux-rc
+  does not read. Its own keys work from the Keys row.
+- **Kimi Code:** its permission box shows no buttons. It marks the first row with a symbol
+  the option check does not know.
+- **Kilo:** the highlight is only a colour, as in Crush, and it is usually read as
+  OpenCode, which it is built on.
+- **OpenClaw:** its questions show, but its highlight is not recognised, so taps
+  do not land.
+- **OpenHands:** left out. Its own docs say it is no longer actively maintained, and its
+  documented install crashes at start.
+- **Aider:** not planned while its releases have stopped; the last was in February 2026.
+- **Cursor:** no separate entry. cursor.com/cli now points to x.ai's unified installer, and an
+  installed Cursor CLI switches its `agent` and `cursor-agent` links to Grok Build's binary on
+  first use, so the Grok Build row covers it once started as `grok` (or Grok in the **+**
+  menu): a pane started as `agent` or `cursor-agent` runs the same binary but is not named
+  Grok, since those names are other programs' too.

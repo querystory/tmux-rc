@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +48,8 @@ var (
 	harnesses = []harness{claude, codex,
 		{"omp", ompSessions, ompIdentity, func(f []string) (Session, error) { return ReadOmp(f[0]) }, nil, RunningOmp},
 		{"opencode", opencodeSessions, opencodeIdentity, ReadOpencode, opencodeChanged, nil},
-		{"freehand", freehandSessions, freehandIdentity, ReadFreehand, nil, nil}}
+		{"freehand", freehandSessions, freehandIdentity, ReadFreehand, nil, nil},
+		{"antigravity", antigravitySessions, antigravityIdentity, func(f []string) (Session, error) { return ReadAntigravity(f[0]) }, nil, RunningAntigravity}}
 )
 
 // IndexTranscript indexes a Claude session and its subagents, skipping any whose
@@ -143,6 +145,7 @@ func indexFile(h harness, files []string, force bool) error {
 	if err != nil {
 		return err
 	}
+	written := mtime
 	id, parent := h.identity(files[0])
 	// Both come from transcript data and name index paths, so they must be plain names.
 	if !validID.MatchString(id) || (parent != "" && !validID.MatchString(parent)) {
@@ -161,8 +164,24 @@ func indexFile(h harness, files []string, force bool) error {
 		return nil
 	}
 	dst := indexPath(h.name, parent, id)
-	if idx, err := os.Stat(dst); !force && err == nil && idx.ModTime().Equal(mtime) {
-		return nil
+	if idx, err := os.Stat(dst); err == nil {
+		same := !force && idx.ModTime().Equal(mtime)
+		if same && mtime.Equal(written) {
+			return nil
+		}
+		// Each Codex account is scanned alone, so a copy in another is not among files: the
+		// entry stays with it while it is the one written last (see latestCopies), also when
+		// forced: its own account's scan rebuilds it. A rename later than both gives either
+		// copy's entry the same time, so that says nothing. An opencode row has no file of its
+		// own, and so no copy: its source is the whole database.
+		own := written.IsZero()
+		if e, err := ReadEntry(dst); err == nil && same && (own || slices.Contains(files, e.Source)) {
+			return nil
+		} else if err == nil && !own && !e.SourceMissing && !slices.Contains(files, e.Source) {
+			if other, err := newestMtime([]string{e.Source}); err == nil && other.After(written) {
+				return nil
+			}
+		}
 	}
 	s, err := h.read(files)
 	if errors.Is(err, errNotIndexed) {
