@@ -46,5 +46,14 @@ test("Try another agent folds the missing agents under one row", { skip: !demo &
     await more.locator(":scope > details[open] > button").click();
     await page.waitForFunction(() => location.hash.includes("%259") && location.hash.includes("terminal"));
     assert.equal(await page.locator("#launch-dialog").evaluate((d) => d.open), false);
+    // Till a list no longer offers it, the sheet asks afresh each time it opens: the installer may be done.
+    let answer;
+    const held = new Promise((resolve) => { answer = resolve; });
+    await page.route("**/api/launchers", async (route) => { await held; await route.continue(); });
+    await page.evaluate(() => { location.hash = ""; });
+    await page.click("#new-window");
+    await page.waitForSelector("#launch-choices .wait"); // not the list it had
+    answer();
+    await page.waitForSelector("#launch-more:not([hidden])");
   } finally { await api.close(); }
 });

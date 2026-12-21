@@ -2883,9 +2883,18 @@ $("launch-dialog").addEventListener("input", dropPick);
 // The launchers, by machine, as last answered: asked for ahead (warmAgents) so the sheet opens
 // with them. An open sheet keeps the list it drew; a newer one shows the next time it opens,
 // since a row that moved or changed could be under a finger.
-const agentLists = new Map(), asking = new Map(), installedOn = new Set(); // asking: the request out for each, which a second ask joins
-function fetchAgents(machine) {
-  if (!asking.has(machine)) asking.set(machine, request(onMachine("/api/launchers", machine)).then((d) => { agentLists.set(machine, d); }).finally(() => asking.delete(machine)));
+// installing: agents an Install started, by machine, until a list no longer offers them: till
+// then each open asks afresh and waits, as an older answer still lacks them.
+const agentLists = new Map(), asking = new Map(), installing = new Map(); // asking: the request out for each, which a second ask joins
+function fetchAgents(machine, fresh = false) {
+  if (fresh || !asking.has(machine)) {
+    const ask = request(onMachine("/api/launchers", machine)).then((d) => {
+      if (asking.get(machine) !== ask) return; // a fresher ask replaced it
+      agentLists.set(machine, d);
+      installing.get(machine)?.forEach((name, _, wait) => { if (!d.more?.some((a) => a.name === name)) wait.delete(name); });
+    }).finally(() => { if (asking.get(machine) === ask) asking.delete(machine); });
+    asking.set(machine, ask);
+  }
   return asking.get(machine);
 }
 const warmAgents = () => ["", ...machines.slice(1).filter((m) => m.online).map((m) => m.name)].forEach((m) => fetchAgents(m).catch(() => {}));
@@ -2943,8 +2952,9 @@ async function loadLaunch(switched = false) {
   // Suggestions only (open panes' and past agent sessions' directories); any path works.
   // Only this load's: a slower answer from the machine picked before must not land.
   request(onMachine("/api/sessions/dirs", machine)).then((d) => { if (mine()) $("launch-dirs").replaceChildren(...d.dirs.map((dir) => new Option(dir))); }, () => {});
-  if (installedOn.delete(machine)) agentLists.delete(machine); // asked again, and waited for
-  const asked = fetchAgents(machine);
+  const fresh = !!installing.get(machine)?.size;
+  if (fresh) agentLists.delete(machine);
+  const asked = fetchAgents(machine, fresh);
   try {
     if (!agentLists.has(machine)) {
       launchWait(machine); launchBody.classList.toggle("switched", switched);
@@ -2993,6 +3003,7 @@ async function loadLaunch(switched = false) {
 // machine's agents start on its default. `must`: only with this open's answer, or the wrong one
 // is asked.
 async function withAccount(provider, start, must) {
+  if (launching) return; // an install or a launch under way
   const tap = ++launchTap, load = launchLoad;
   if ($("launch-session").value === UNPICKED) return launchSay("Choose a session first.", true);
   if (launchOn) return start();
@@ -3038,10 +3049,11 @@ function moreAgents(more, machine) {
     install.onclick = async () => {
       const load = launchLoad, current = () => load === launchLoad && $("launch-dialog").open; // a reply after a switch is dropped
       if (launching) return;
+      dropPick(); launchPick?.back(); // a pick waiting for the accounts is dropped
       launching = install.disabled = true; launchSay(`Installing ${agent.label}...`);
       try {
         const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {});
-        installedOn.add(machine); // the list warmed as the installer runs still lacks it
+        installing.set(machine, (installing.get(machine) || new Set()).add(agent.name));
         if (current()) { $("launch-dialog").close(); openLaunched(data.pane_id, undefined, undefined, "terminal"); }
       } catch (error) { if (current()) launchSay(error.detail || "The install could not be confirmed. Check sessions before retrying.", true); }
       finally { launching = install.disabled = false; }
