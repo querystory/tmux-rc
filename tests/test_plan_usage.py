@@ -449,3 +449,18 @@ def test_the_api_reports_the_instant_its_readings_are_charted_to(tmp_path, monke
     usage.clock = lambda: NOW
     monkeypatch.setitem(server.app.state._state, "usage", usage)
     assert TestClient(server.app).get("/api/usage").json() == {"accounts": [], "now": NOW * 1000}
+
+
+def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
+    # pid: comm, environ, pgrp, the terminal's foreground group (4: suspended behind vim)
+    tree = {"1": ("bash", "", 2), "2": ("agy", "", 2), "3": ("agy", "AGY_ADC_AUTH=true", 3),
+            "4": ("agy", "", 4)}
+
+    def read(pid, what):
+        comm, env, pgrp = tree[pid]
+        stat = f"{pid} ({comm}) S 1 {pgrp} 1 34816 {3 if pid == '3' else 2} 0"
+        return {"comm": comm, "environ": env, "cmdline": comm, "stat": stat}[what]
+    monkeypatch.setattr(plan_usage.tmux, "proc_read", read)
+    for kids, personal in ((["2"], True), (["3"], False), ([], False), (["4"], False)):
+        monkeypatch.setattr(plan_usage.tmux, "processes", lambda pid, k=kids: [pid, *k])
+        assert plan_usage.personal_agy("1") is personal

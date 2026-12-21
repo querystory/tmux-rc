@@ -179,6 +179,16 @@ def test_plan_usage_polls_google_at_ttl_and_names_the_login(monkeypatch, tmp_pat
         [("5h", 60.0, (NOW + 2 * H) * 1000), ("7d", 10.0, (NOW + 3 * H) * 1000)]]
 
 
+@pytest.mark.parametrize(("settings", "off"), [(None, False), ("{}", True), ("[]", False),
+                                               ('{"useG1Credits": false}', True),
+                                               ('{"useG1Credits": true}', False)])
+def test_an_agy_dir_says_its_credits_are_off(tmp_path, settings, off):
+    if settings is not None:
+        (tmp_path / "antigravity-cli").mkdir()
+        (tmp_path / "antigravity-cli" / "settings.json").write_text(settings)
+    assert google_quota.credits_off(tmp_path) == off
+
+
 def test_a_family_used_once_stays_shown_after_its_window_ends(tmp_path):
     history = History(tmp_path / "h.sqlite3")
     history.record_usage([("antigravity", "pat@example.com", "5h Claude", 5 * H, NOW - 9 * H,
