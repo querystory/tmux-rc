@@ -14,8 +14,10 @@ import hashlib
 import json
 import os
 import re
+import string
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import replace
 from datetime import datetime
@@ -176,6 +178,73 @@ def latest(rollout: Path, thread: str) -> Path:
     home = rollout.parents[4]
     today = home / "sessions" / time.strftime("%Y/%m/%d")
     return _codex_rollout(home, thread, _stamp(today)) or rollout
+
+
+# (transcript, number) -> (file identity, bytes read without finding it)
+_unsaid: dict[tuple[Path, int], tuple[int, int]] = {}
+_unsaid_lock = threading.Lock()  # panes are read in parallel; never held while reading a file
+_WORD = frozenset((string.ascii_letters + string.digits + "_-").encode())
+
+
+def mentions(pane: Pane, session: str, number: int) -> bool | None:
+    """Whether the conversation of `session`, a Claude or Codex one, has `number` anywhere in
+    it, a Claude subagent's included (a background agent writes only there); None when no
+    transcript of it can be read. An agent's status line is never written there, so a number
+    only that shows is nowhere in it."""
+    claude = _home(pane, "claude") / "projects"
+    files = [*claude.glob(f"*/{session}.jsonl"), *claude.glob(f"*/{session}/subagents/**/*.jsonl"),
+             *(_home(pane, "codex") / "sessions").glob(f"*/*/*/rollout-*-{session}*.jsonl")]
+    told = set()
+    for path in files:
+        if found := _mentions(path, number):
+            return True
+        told.add(found)
+    return False if told == {False} else None
+
+
+def _mentions(path: Path, number: int) -> bool | None:
+    """Each byte is read once for a number it lacks: the next look starts where this ended."""
+    try:
+        with path.open("rb") as f:
+            ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
+            seen, pos = _unsaid.get((path, number), (ino, 0))
+            if seen != ino or size < pos:  # replaced (a session copied over it): start over
+                pos = 0
+            f.seek(pos)
+            while chunk := f.read(1 << 24) + f.readline():
+                whole = chunk[:chunk.rfind(b"\n") + 1]  # the last line may still be being written
+                if _alone(whole, str(number).encode()):
+                    with _unsaid_lock:
+                        _unsaid.pop((path, number), None)
+                    return True
+                pos += len(whole)
+                if whole != chunk:
+                    break
+    except OSError:
+        return None
+    with _unsaid_lock:
+        _unsaid.pop((path, number), None)  # to the end: the one looked for longest ago goes first
+        if len(_unsaid) >= 1024:
+            del _unsaid[next(iter(_unsaid))]
+        _unsaid[path, number] = ino, pos
+    return False
+
+
+def _alone(data: bytes, number: bytes) -> bool:
+    """Whether the number stands by itself in these JSON lines: not part of a longer one, an
+    id, a hash, a date or a time, nor the value of a field (a token count)."""
+    at = data.find(number)
+    while at >= 0:
+        end = at + len(number)
+        before, after = data[max(0, at - 4):at], data[end:end + 2]
+        if not ((after[:1] and after[0] in _WORD)
+                or (after[:1] in (b".", b":") and after[1:].isdigit())
+                or (before and before[-1] in _WORD and before[-2:] not in (b"\\n", b"\\t", b"\\r"))
+                or (before[-1:] in (b".", b":") and before[-2:-1].isdigit())
+                or ((field := before.rstrip(b" ")).endswith(b'":') and field[-3:-2] != b"\\")):
+            return True
+        at = data.find(number, at + 1)
+    return False
 
 
 def _text(blocks) -> str | None:
