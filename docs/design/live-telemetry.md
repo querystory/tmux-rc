@@ -101,6 +101,8 @@ so telemetry never delays frame delivery:
 - Under sustained telemetry saturation, once the in-flight cap is full, **newly completed
   rounds are rejected** (leaving already-queued work untouched), which omits those rounds
   from both watch-time and byte totals rather than blocking frame responses.
+- A round's hold ends at frame capture; the Auto fit query after it (normally
+  instant) is not counted, so a slow one leaves a gap before the next round.
 - A round that completes before the tmux server's identity is cached (just after the
   daemon starts, or a server restart) is dropped from both totals too: the frame path
   never asks tmux for it, so it cannot be attributed without waiting.

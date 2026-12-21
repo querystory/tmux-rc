@@ -8,6 +8,7 @@ import os
 import subprocess
 import threading
 import time
+import types
 from concurrent.futures import ThreadPoolExecutor
 
 from openbus import agent_history, scratch, side_by_side, telemetry, tmux, transcript
@@ -726,6 +727,26 @@ def test_live_round_never_waits_on_tmux_and_keeps_unknown_tool(monkeypatch):
     assert len(emitted) == 1
     assert emitted[0]["pane_uid"] == "boot1:100:%1"
     assert emitted[0]["tool"] is None
+
+
+def test_live_hold_excludes_the_auto_fit_query(monkeypatch):
+    """A round's recorded hold ends at frame capture: a slow Auto fit query after it is
+    not viewing time."""
+    clock = [100.0]
+    held: list[float] = []
+
+    def advance(dt, *, value):
+        clock[0] += dt
+        return value
+
+    monkeypatch.setattr(S, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(tmux, "capture_live", lambda _p: advance(0.125, value=("f", 0, "0:1")))
+    monkeypatch.setattr(S.fit, "alternate", lambda _p: advance(8.0, value=False))
+    monkeypatch.setattr(S, "_queue_live_round",
+                        lambda _r, _p, _s, hold, *_a, **_kw: held.append(hold))
+    monkeypatch.setattr(S, "_note_live_poll", lambda _p: None)
+    asyncio.run(S.live_frame("%1", request=None, frame="", session="s1"))
+    assert held == [0.125]
 
 
 def test_inventory_without_boot_id_still_caches_live_identity(monkeypatch):
