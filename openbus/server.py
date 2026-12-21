@@ -1579,7 +1579,8 @@ def launchers():
     path = _install_path(server)
     missing = [n for n, a in AGENTS.items()
                if agents.install(n) and _absent(a["commands"], path) == a["commands"]]
-    more = [] if os.environ.get("TMUXRC_TARGET") else _more_agents(missing, path)
+    panes = _panes() if missing else []
+    more = [] if os.environ.get("TMUXRC_TARGET") else _more_agents(missing, path, panes)
     for e in _launchers():
         # With no server, a window runs on the login PATH alone, as create_session checks.
         why = _unavailable(e["command"], path, daemon_path=server is not None or path is None)
@@ -1591,7 +1592,8 @@ def launchers():
         if why := side_by_side.solo(e):
             item["solo"] = why  # why it cannot join a side-by-side run
         out.append(item)
-    return {"launchers": out, "more": more}
+    # `installing`: the agents whose installer still runs, which the sheet waits out.
+    return {"launchers": out, "more": more, "installing": [n for n in missing if _busy(n, panes)]}
 
 
 def _absent(programs: list | tuple, path: str | None) -> list:
@@ -1600,11 +1602,10 @@ def _absent(programs: list | tuple, path: str | None) -> list:
     return [p for p in programs if _unavailable(p, path, daemon_path=False)]
 
 
-def _more_agents(names: list[str], path: str | None) -> list[dict]:
+def _more_agents(names: list[str], path: str | None, panes: list) -> list[dict]:
     """New session's Try another agent: each of the missing agents `names` that can be
     installed now (its installer's programs are found and no install of it still runs), with
     the command that installs it."""
-    panes = _panes() if names else []
     return [{"name": name, "label": a["label"], "desc": a["desc"], "icon": a["icon"],
              "source": source, "command": line, "login": bool(a.get("login"))}
             for name in names

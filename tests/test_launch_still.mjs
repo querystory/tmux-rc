@@ -143,6 +143,26 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       assert.deepEqual(sent, []);
     });
 
+    let phase = "offer";
+    await step("an installed agent is there on the very next open once its installer is done", both(launchers((route) => route.fulfill({ json: {
+      launchers: agents(...phase === "done" ? ["Claude", "Gemini"] : ["Claude"]).json.launchers,
+      more: phase === "offer" ? [{ name: "gemini", label: "Gemini", desc: "An agent", icon: "/tmux-logomark.svg", source: "npm", command: "npm i gemini" }] : [],
+      installing: phase === "busy" ? ["gemini"] : [] } })),
+    (page) => page.route("**/api/agents/gemini/install", (route) => route.fulfill({ json: { ok: true, pane_id: "%9" } }))), async (page) => {
+      await page.click("#new-window");
+      await page.click("#launch-more > summary"); await page.click("#launch-more details summary");
+      phase = "busy"; // the server offers neither its Install nor its launcher while it runs
+      await page.click("#launch-more details[open] > button");
+      await page.waitForFunction(() => location.hash.includes("terminal"));
+      await page.evaluate(() => { location.hash = ""; });
+      await page.click("#new-window"); await agent(page, "Claude").waitFor();
+      assert.equal(await agent(page, "Gemini").count(), 0);
+      await page.click("#close-launch");
+      phase = "done";
+      await page.click("#new-window");
+      await agent(page, "Gemini").waitFor({ timeout: 5000 });
+    });
+
     let down = true;
     await step("a failed load says so and can be tried again", launchers((route) => down ? route.fulfill({ status: 500, json: {} }) : route.fulfill(agents("Claude", "Shell"))), async (page) => {
       await page.click("#new-window");
