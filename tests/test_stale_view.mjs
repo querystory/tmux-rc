@@ -61,13 +61,17 @@ test("a redraw keeps the ticked checkbox focused", () => {
   assert.deepEqual(focused, ['[data-pane="%4 100 s-1"]']);
   // in sight, so kept in sight (a taller bar could cover it)
   assert.deepEqual(scrolled, [['[data-pane="%4 100 s-1"]', near]]);
-  // scrolled away, or behind the bar: a background update leaves the list still
-  for (const [top, id] of [[-500, "%5"], [760, "%6"]]) { document.activeElement = at(top); update({ panes: [pane("100"), pane("200", id)] }); }
+  // scrolled away, behind the bar, or below a short window's fold with the bar further down:
+  // a background update leaves the list still
+  for (const [top, id, h] of [[-500, "%5", 800], [760, "%6", 800], [650, "%7", 600]]) {
+    globalThis.innerHeight = h; document.activeElement = at(top); update({ panes: [pane("100"), pane("200", id)] });
+  }
   assert.equal(scrolled.length, 1);
+  globalThis.innerHeight = 800;
   // a control in the bar is kept in sight along it: Select all becomes Select none under the finger
   document.activeElement = at(770, { act: "all" }, true);
   tap(card, { act: "all" });
-  assert.deepEqual(scrolled.at(-1), ['[data-act="all"]', near]);
+  assert.deepEqual([focused.at(-1), scrolled.at(-1)], ['[data-act="all"]', ['[data-act="all"]', near]]);
   document.activeElement = null;
 });
 
