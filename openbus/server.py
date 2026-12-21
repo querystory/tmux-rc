@@ -2441,8 +2441,9 @@ def pin_session(pane_id: str, body: PinBody, request: Request) -> dict:
     session = None
     if not body.unpin:
         try:  # the pane must be proven live; its conversation only where that can be told
+            # Screen first: a pane replaced after it fails the birth check that follows.
+            screen = tmux.capture_pane(pane_id)
             live = tmux.find_pane(pane_id)
-            screen = tmux.capture_pane(live.id) if live and live.pid == body.birth else ""
         except (OSError, subprocess.CalledProcessError):
             live = None
         if not (live and live.pid == body.birth):

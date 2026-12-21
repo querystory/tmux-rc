@@ -264,14 +264,19 @@ def test_a_pane_closed_since_the_last_tick_is_refused(agents, tmp_path, last):
     assert r.status_code == 404 and not session_pins.store().exists()
 
 
-def test_a_server_ending_during_the_lookup_is_refused(agents, tmp_path, monkeypatch):
+def test_a_pane_replaced_during_the_lookup_is_refused(agents, tmp_path, monkeypatch):
     agents.serve()
     keep = agents.open("s-keep")
     w = daemon(tmp_path)
+    capture = tmux.capture_pane
 
-    def gone(*_a, **_k):
-        raise subprocess.CalledProcessError(1, "tmux")
-    monkeypatch.setattr(tmux, "capture_pane", gone)
+    def replaced(*a, **k):  # tmux restarts under the read, handing the id to a new pane
+        screen = capture(*a, **k)
+        tmux._run(["kill-pane", "-t", keep])
+        agents.serve()
+        assert agents.open("s-new") == keep
+        return screen
+    monkeypatch.setattr(tmux, "capture_pane", replaced)
     r = TestClient(S.app).post(f"/api/panes/{keep.replace('%', '%25')}/pin",
                                json={"birth": w.pane_birth(keep)})
-    assert r.status_code == 404 and not session_pins.store().exists()
+    assert r.status_code == 409 and not session_pins.store().exists()
