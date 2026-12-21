@@ -1269,13 +1269,14 @@ async def live_frame(
 
 def _finish_live_round(pane_id: str, need_telemetry: bool) -> tuple[bool, str | None]:
     """Read alternate-screen state for Auto fit and, when live telemetry is configured,
-    snapshot tmux.server_uid() alongside the completed frame so a backed-up telemetry
-    pool cannot attribute old frames to a restarted tmux server."""
+    snapshot the cached tmux server identity alongside the completed frame so a backed-up
+    telemetry pool cannot attribute old frames to a restarted tmux server. Never runs tmux
+    for it: a cold cache leaves the round unattributed rather than holding the frame."""
     alt = fit.alternate(pane_id)
     srv_uid = None
     if need_telemetry:
         try:
-            srv_uid = tmux.server_uid()
+            srv_uid = tmux.server_uid(cached_only=True)
         except Exception:  # telemetry must never break the live stream
             logger.debug("live server_uid lookup failed", exc_info=True)
     return alt, srv_uid
@@ -1340,9 +1341,11 @@ def _queue_live_round(
     """Queue best-effort live telemetry on a dedicated pool off the frame response path,
     rejecting newly completed rounds if the telemetry pool is backed up. Uses a cheap env
     check on the event loop so OTel SDK/exporter startup runs in the worker pool, while
-    snapshotting immutable pane identity (uid/label/tool) at completion time."""
+    snapshotting immutable pane identity (uid/label/tool) at completion time. A round
+    with no pane_uid (cold server-identity cache) is dropped: it cannot be attributed."""
     if (
-        not telemetry.live_configured()
+        pane_uid is None
+        or not telemetry.live_configured()
         or len(_LIVE_TELEMETRY_TASKS) >= _LIVE_TELEMETRY_MAX_INFLIGHT
     ):
         return
@@ -1353,7 +1356,7 @@ def _queue_live_round(
     fut = asyncio.get_running_loop().run_in_executor(
         _LIVE_TELEMETRY_POOL,
         partial(
-            _emit_live_round, None, pane_id, session, hold_s, changed, raw_bytes,
+            _emit_live_round, session, hold_s, changed, raw_bytes,
             actor=actor, pane_uid=pane_uid, pane_label=pane_label, tool=tool,
         ),
     )
@@ -1362,38 +1365,36 @@ def _queue_live_round(
 
 
 def _emit_live_round(
-    request: Request | None,
-    pane_id: str,
     session: str,
     hold_s: float,
     changed: bool,
     raw_bytes: int | None,
     *,
-    actor: str | None = None,
-    pane_uid: str | None = None,
-    pane_label: str | None = None,
-    tool: str | None = None,
+    actor: str | None,
+    pane_uid: str,
+    pane_label: str | None,
+    tool: str | None,
 ) -> None:
     """Best-effort telemetry for one completed live round. Off the request's critical
     path (the response is already decided) and fully swallowed, so it can never break
-    or slow the live stream."""
+    or slow the live stream. Every identity is the snapshot taken when the round
+    completed: a None label or tool stays unknown, never looked up again here, since the
+    pane may belong to another program by now."""
     if not telemetry.live_enabled():
         return
     try:
-        w = app.state.watcher
         telemetry.emit_live(
             # Pass through as-is: an absent session (empty string) is left
             # un-attributable by emit_live, NOT collapsed under a shared id that would
             # mis-sum unrelated viewers' watch-time.
             session=session or None,
-            pane_uid=pane_uid if pane_uid is not None else f"{tmux.server_uid()}:{pane_id}",
-            pane_label=pane_label if pane_label is not None else w.label_for(pane_id),
-            tool=tool if tool is not None else w.tool_for(pane_id),
+            pane_uid=pane_uid,
+            pane_label=pane_label,
+            tool=tool,
             hold_s=hold_s,
             changed=changed,
             raw_bytes=raw_bytes,
-            actor=(actor if actor is not None
-                   else (telemetry.tunnel_user(request) if request else None)),
+            actor=actor,
         )
     except Exception:  # live telemetry must never break the stream
         logger.debug("live emit failed", exc_info=True)

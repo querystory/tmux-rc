@@ -385,7 +385,7 @@ def _record_server_uid(boot: str, pid: str) -> str:
     return uid
 
 
-def server_uid(*, strict: bool = False) -> str:
+def server_uid(*, strict: bool = False, cached_only: bool = False) -> str | None:
     """Stable identity of the tmux SERVER: '<boot_id>:<server_pid>'.
 
     boot_id (a fresh kernel UUID per boot, from /proc) plus the server's pid uniquely
@@ -398,7 +398,8 @@ def server_uid(*, strict: bool = False) -> str:
     SUCCESS is cached per server selector (`TMUXRC_TMUX_SOCKET` / `$TMUX`) and validated
     against /proc/<pid>/stat (tmux comm + start time) on Linux (or a short TTL +
     kill(pid, 0) on macOS) so steady-state callers spawn zero tmux subprocesses while a
-    restarted server or socket switch is noticed immediately. Failures are never cached."""
+    restarted server or socket switch is noticed immediately. Failures are never cached.
+    `cached_only`: never run tmux; None when no live cached identity exists."""
     if _server_uid is None:
         # Tests reset `_server_uid = None` to clear cached server identity.
         _server_uids.clear()
@@ -407,6 +408,8 @@ def server_uid(*, strict: bool = False) -> str:
     cached = _server_uids.get(scope)
     if not strict and cached is not None and _server_uid_still_live(scope, cached):
         return cached
+    if cached_only:
+        return None
     boot = _boot_id(strict=strict)
     try:
         pid = _run(["display-message", "-p", "#{pid}"]).strip()

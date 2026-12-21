@@ -516,8 +516,8 @@ def test_telemetry_disabled_skips_server_uid(monkeypatch):
         loop.set_default_executor(single_default)
         try:
             # Saturate both workers of _LIVE_TELEMETRY_POOL and wait until both are blocked.
-            S._queue_live_round(None, "%0", "s0", 0.1, changed=True, raw_bytes=1)
-            S._queue_live_round(None, "%0", "s0", 0.1, changed=True, raw_bytes=1)
+            S._queue_live_round(None, "%0", "s0", 0.1, changed=True, raw_bytes=1, pane_uid="b:1:%0")
+            S._queue_live_round(None, "%0", "s0", 0.1, changed=True, raw_bytes=1, pane_uid="b:1:%0")
             await asyncio.to_thread(both_blocked.wait, 2.0)
 
             # Now invoke live_frame() while telemetry pool is 100% blocked: it MUST complete
@@ -657,7 +657,7 @@ def test_live_round_snapshots_pane_identity_before_telemetry_pool_runs(monkeypat
     real_emit_round = S._emit_live_round
 
     def maybe_block(*a, **kw):
-        if a[1] == "%0":
+        if a[0] == "s0":
             try:
                 both_blocked.wait(timeout=2.0)
             except threading.BrokenBarrierError:
@@ -670,8 +670,8 @@ def test_live_round_snapshots_pane_identity_before_telemetry_pool_runs(monkeypat
 
     async def scenario():
         try:
-            S._queue_live_round(None, "%0", "s0", 0.1, changed=True, raw_bytes=1)
-            S._queue_live_round(None, "%0", "s0", 0.1, changed=True, raw_bytes=1)
+            S._queue_live_round(None, "%0", "s0", 0.1, changed=True, raw_bytes=1, pane_uid="b:1:%0")
+            S._queue_live_round(None, "%0", "s0", 0.1, changed=True, raw_bytes=1, pane_uid="b:1:%0")
             await asyncio.to_thread(both_blocked.wait, 2.0)
 
             await S.live_frame("%1", request=None, frame="", session="s1")
@@ -690,6 +690,47 @@ def test_live_round_snapshots_pane_identity_before_telemetry_pool_runs(monkeypat
     assert emitted[0]["pane_uid"] == "boot1:100:%1"
     assert emitted[0]["pane_label"] == "old-label"
     assert emitted[0]["tool"] == "claude"
+
+
+def test_live_round_never_waits_on_tmux_and_keeps_unknown_tool(monkeypatch):
+    """A cold server-identity cache drops the round's telemetry instead of asking tmux
+    after the frame is ready, and a pane not yet classified stays tool=None even if an
+    agent takes it over before the queued job runs."""
+    emitted: list[dict] = []
+    uid_calls: list[dict] = []
+    cached: list[str | None] = [None]
+
+    def server_uid(**kw):
+        uid_calls.append(kw)
+        return cached[0]
+
+    w = W.Watcher(target=None, use_llm=False)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4317")
+    monkeypatch.setattr(telemetry, "live_enabled", lambda: True)
+    monkeypatch.setattr(telemetry, "emit_live", lambda **kw: emitted.append(kw))
+    monkeypatch.setattr(tmux, "server_uid", server_uid)
+    monkeypatch.setattr(tmux, "capture_live", lambda _pid: ("frame-1", 0, "0:1"))
+    monkeypatch.setattr(S.fit, "alternate", lambda _pid: False)
+    monkeypatch.setattr(S.app.state, "watcher", w, raising=False)
+    gate = threading.Event()
+    real_emit = S._emit_live_round
+    monkeypatch.setattr(S, "_emit_live_round",
+                        lambda *a, **kw: gate.wait(5) and real_emit(*a, **kw))
+
+    async def scenario():
+        await S.live_frame("%1", request=None, frame="", session="s1")
+        assert not S._LIVE_TELEMETRY_TASKS  # cold cache: nothing queued
+        cached[0] = "boot1:100"
+        await S.live_frame("%1", request=None, frame="", session="s1")
+        w._tool["%1"] = ("codex", "2026-01-02")
+        gate.set()
+        await asyncio.gather(*list(S._LIVE_TELEMETRY_TASKS), return_exceptions=True)
+
+    asyncio.run(scenario())
+    assert all(kw.get("cached_only") for kw in uid_calls)
+    assert len(emitted) == 1
+    assert emitted[0]["pane_uid"] == "boot1:100:%1"
+    assert emitted[0]["tool"] is None
 
 
 def test_pane_state_preserves_codex_turn_live_alongside_claude(tmp_path, monkeypatch):
