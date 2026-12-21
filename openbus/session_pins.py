@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import threading
 import time
-from contextlib import suppress
 from math import inf
 from pathlib import Path
 
@@ -75,7 +74,9 @@ class SessionPins:
                             continue
                         taken.add(uid := home)
                 pins.append({**pin, "pane": uid, "session": session})
-            self._shown = {here[p["pane"]]: p["at"] for p in pins if p["pane"] in here}
             if pins != saved:
-                with suppress(OSError):  # tried again next tick: the file is unchanged
+                try:
                     scratch.save(store(), pins)
+                except OSError:  # tried again next tick, shown as the file still has them
+                    return
+            self._shown = {here[p["pane"]]: p["at"] for p in pins if p["pane"] in here}

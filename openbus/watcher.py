@@ -1027,9 +1027,6 @@ class Watcher:
                     self._forget(p.id)  # recycled id: emits pane_removed for the old occupant
                 self._birth[p.id] = p.pid
             self._pane_event("pane_created", pane_id=p.id, label=p.label, tool=None)
-        if server:
-            r = self._recorder
-            self.pins.resolve(server, panes, r.sessions if r else {}, r.sampled if r else 0)
         # Publish identity BEFORE the slow work whenever a pane the phone has never seen
         # is in this inventory — at startup (every pane is new) and equally when a window
         # is opened mid-session (#176 generalized). Discovery is cheap; making a brand-new
@@ -1147,8 +1144,10 @@ class Watcher:
         # it must match the window numbers the user sees in tmux's own status bar.
         # (Activity grouping is a client concern now; we used to sort waiting-first.)
         self._checkpoint(states, panes)
-        if self._recorder:
-            self._recorder.tick(states, screens=self.snapshots)
+        if r := self._recorder:
+            r.tick(states, screens=self.snapshots)
+        if server:  # after the sample, so a restart between ticks finds the pin already moved
+            self.pins.resolve(server, panes, r.sessions if r else {}, r.sampled if r else 0)
         self._collection_failed = not collected
         self._publish_states(states, record_history=history_complete and history_server is not None,
                              history_server=history_server, unread=unread)

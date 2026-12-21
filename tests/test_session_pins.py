@@ -118,6 +118,18 @@ def test_a_session_sampled_just_before_its_pane_closed_is_the_one_waited_for(pin
     assert shown(pins, [B, C], {("%2", "20"): "s-a", ("%3", "30"): "s-cleared"}) == ["%3"]
 
 
+def test_a_merge_that_cannot_be_saved_changes_nothing(pins, monkeypatch):
+    pins.pin(B.uid, B.card, "s-b")
+
+    def full(*_a):
+        raise OSError("disk full")
+    with monkeypatch.context() as m:  # never undo(): it would drop conftest's own store
+        m.setattr(session_pins.scratch, "save", full)
+        assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]  # A's pin would join B's
+    pins.unpin(pins.at(B.card))
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]  # A's pin, the file still has it
+
+
 def test_a_sample_from_before_the_pin_moves_it_nowhere():
     pins = SessionPins()
     pins.pin(A.uid, A.card, "s-a")  # resumed in A after B's last sample, which still has s-a
@@ -206,18 +218,19 @@ def test_a_pin_outlives_the_daemon_and_the_tmux_server(agents, tmp_path, monkeyp
     assert pinned(w) == pinned(daemon(tmp_path)) == [keep]
     agents.live["s-cleared"] = agents.live.pop("s-keep")  # /clear: the same process
     w._recorder.due()
-    w._tick()  # samples s-cleared; the server ends before a tick puts it on the pin
+    w._tick()  # samples s-cleared and puts it on the pin in the same tick
     assert pinned(w) == [keep]
+    assert json.loads(session_pins.store().read_text())[0]["session"] == "s-cleared"
 
     for p in (keep, other):  # the tmux server ends with its last pane
         tmux._run(["kill-pane", "-t", p])
     agents.live.clear()
     agents.serve()  # and the new one hands the same ids to the sessions in another order
     assert [agents.open("s-other"), agents.open("s-cleared")] == [keep, other]
-    w._tick()  # the same daemon puts its sample, the old server's, on the pin
+    w._tick()  # the same daemon: its sample, the old server's, names no pane here
+    assert pinned(w) == []
     w._recorder.due()
-    w._tick()  # samples the new server, which the next tick moves the pin by
-    w._tick()
+    w._tick()  # sampled on the new server, the pin moves
     assert pinned(w) == [other]
     w = daemon(tmp_path)
     assert pinned(w) == [other]
