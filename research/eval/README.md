@@ -429,6 +429,13 @@ assistant's own did, 2/6 to 25/28 runs (two repeat asks in 84 still went there).
 `misheard_window_name` varies from run to run with or without the change (3/10 on the
 old code): when it misses, it asks which window was meant and sends nothing.
 
+`snooze_those_two` and `snooze_named_from_the_list` come from a Dec 18 session: asked to snooze
+two panes it had just read out, Live had no way to snooze, typed the words into one of them,
+and that agent acted on them. Without a snooze tool both cases fail every run (0/8: Escape
+pressed in a pane and called a snooze, or a refusal); with `snooze_pane`, which is the phone's
+own snooze, 16/16. A replay's snooze stands in for the phone's: it snoozes a pane waiting on
+the user and refuses any other, as the watcher does.
+
 ## Session report (`research/eval/report/`)
 
 `python -m research.eval.report` runs the session report's two prompts over the invented cases

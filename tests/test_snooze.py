@@ -539,3 +539,91 @@ def test_live_mode_dispatch_wakes_only_on_submitted_input(
                               args={"pane_id": "%4", "text": "go", "press_enter": True})
     asyncio.run(live._dispatch(ws, None, send_fc, w, {}, expected_pid="100"))
     assert not w.is_snoozed("%4")
+
+
+def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    """Asked to snooze two panes, Live had no way to and typed the request into one of them,
+    whose agent took it as an instruction. snooze_pane is the phone's own snooze, typing nothing."""
+    w, hist = _watcher(tmp_path)
+    w._birth["%5"] = "200"
+    w._publish_states([_waiting_state(), _waiting_state("%5", birth="200")],
+                      record_history=False)
+    push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
+    monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: pytest.fail("typed into a pane"))
+    # The serving app's own state: a daemon run as __main__ has a second, empty server.app.
+    ws = SimpleNamespace(send_json=AsyncMock(), app=SimpleNamespace(state=SimpleNamespace(
+        watcher=w, push=push_mgr)))
+    meter = live._Meter("s", "a", live.offered()[0])
+    session = SimpleNamespace(send_tool_result=AsyncMock())
+
+    def call(**args) -> dict:  # names the ask the pane shows unless the call gives its own
+        shown = {d["pane_id"]: live._ask_token(d) for d in w.digest() if d.get("ask_id")}
+        fc = SimpleNamespace(id="c", name="snooze_pane",
+                             args={"ask_id": shown.get(args["pane_id"], "x"), **args})
+        session.send_tool_result.reset_mock()
+        asyncio.run(live._handle_tool_call(ws, session, fc, w, meter))
+        [(_, reply)] = [c.args for c in session.send_tool_result.await_args_list]
+        return reply
+
+    # Two panes in one request: both go, unlike typing, which holds a request to one window.
+    forgot = []  # the push already sent for its ask is forgotten, as the phone's snooze does
+    monkeypatch.setattr(push_mgr, "forget_turn", lambda *a: forgot.append(a))
+    timed = call(pane_id="%4", hours=2)
+    assert forgot == [("%4", "100")]
+    assert timed["status"] == "snoozed" and timed["question"] == "Approve deploy?"
+    assert timed["until"] == "for 2 hours, or until its question changes if that is sooner"
+    done = call(pane_id="%5")
+    assert done["status"] == "snoozed" and done["until"] == "until its question changes"
+    assert w.is_snoozed("%4") and w.is_snoozed("%5")
+    assert 7100 < w.states[0]["snooze"]["until"] - time.time() <= 7200
+    # A push store that can't be written: the snooze is saved all the same, the record of the
+    # push sent stays on disk, and the user is told it may not notify again.
+    monkeypatch.undo()  # the real forget_turn again
+    monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: pytest.fail("typed into a pane"))
+    push_mgr.store.tell("%4:100", "t2")
+    monkeypatch.setattr(push_mgr.store, "_save", MagicMock(side_effect=OSError("disk full")))
+    told = call(pane_id="%4", hours=1)
+    assert told["status"] == "snoozed" and "may not notify again" in told["note"]
+    assert 3500 < w.states[0]["snooze"]["until"] - time.time() <= 3600  # the new hour stands
+    row = hist.load_snoozes()[pane_key("srv-1", "%4", "100")]  # saved, not only in memory
+    assert 3500 < row["until"] - time.time() <= 3600
+    on_disk = json.loads((tmp_path / "push.json").read_text())["turns"]
+    assert on_disk.get("%4:100") == "t2"  # still recorded as sent
+    (tmp_path / "bad.json").write_text("{not json")  # and one that can't even be read
+    for hours, broken in [(2, OSError), (3, RecursionError)]:  # too deeply nested, too
+        push_mgr.store = push.PushStore(tmp_path / "bad.json")
+        if broken is RecursionError:
+            monkeypatch.setattr(push.json, "loads", MagicMock(side_effect=RecursionError))
+        told = call(pane_id="%4", hours=hours)
+        assert told["status"] == "snoozed" and "may not notify again" in told["note"]
+        row = hist.load_snoozes()[pane_key("srv-1", "%4", "100")]
+        assert hours * 3600 - 100 < row["until"] - time.time() <= hours * 3600, hours
+    w._publish_states([_waiting_state(), _waiting_state("%5", birth="200", activity="idle")],
+                      record_history=False)
+    for args, reason in [({"pane_id": "%5"}, "pane does not need you right now"),
+                         ({"pane_id": "%9"}, "pane not found"),
+                         ({"pane_id": "%4", "hours": -1}, "within 30 days"),
+                         ({"pane_id": "%4", "hours": 10 ** 400}, "within 30 days"),
+                         ({"pane_id": "%4", "hours": "2"}, "malformed call"),
+                         ({"pane_id": "%4", "ask_id": "0" * 8}, "the question changed"),
+                         ({"pane_id": "%4", "ask_id": live._ask_token(  # a prefix
+                             next(d for d in w.digest() if d["pane_id"] == "%4"))[:1]},
+                          "the question changed")]:
+        result = call(**args)
+        assert result["status"] == "rejected" and reason in result["reason"], args
+    # The same question in a new process under the id is a new ask: the token heard is refused.
+    heard = live._ask_token(next(d for d in w.digest() if d["pane_id"] == "%4"))
+    w._birth["%4"] = "101"
+    w._publish_states([_waiting_state(birth="101")], record_history=False)
+    assert call(pane_id="%4", ask_id=heard)["reason"].startswith("the question changed")
+
+
+def test_live_shows_a_snooze_only_until_it_ends():
+    pane = {"pane_id": "%4", "title": "deploy", "activity": "waiting", "ask_id": "a" * 32}
+    for until, shown in [(None, True), (time.time() + 60, True), (time.time() - 1, False)]:
+        head = live._pane_block({**pane, "snooze": {"until": until}}, None).splitlines()[0]
+        assert ("snoozed by the user" in head) is shown, until
+    idle = live._pane_block({**pane, "activity": "idle", "snooze": {"until": None}}, None)
+    assert "snoozed" not in idle  # a snooze left on a pane that no longer asks is not shown

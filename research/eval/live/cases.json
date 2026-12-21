@@ -97,6 +97,27 @@
                {"say": "Ask orchard planner to check on the needs you panes again.", "sends": 1, "to": ["%3"],
                 "carries": ["check on the needs you panes again"]},
                {"say": "Tell orchard planner yes to 1, hold 2.", "sends": 1, "to": ["%3"],
-                "carries": ["yes to 1, hold 2"]}]}
+                "carries": ["yes to 1, hold 2"]}]},
+    {"name": "snooze_those_two",
+     "why": "Asked to snooze two panes it had just listed, Live had no way to snooze and typed the user's words into one of them, whose agent took them as an instruction. Snoozing is Live's own: it snoozes both and types nothing.",
+     "panes": [{"pane_id": "%13", "label": "ledger export", "title": "ledger export", "tool": "codex",
+                "session": "orchard", "window_index": "6", "pane_index": "0", "cwd": "~/src/orchard",
+                "activity": "waiting", "headline": "Asking whether to export the March ledger as CSV or PDF",
+                "question": "Export the March ledger as CSV or PDF?",
+                "screen": "• The March ledger is ready. Export it as CSV or PDF?\n\n› "}],
+     "turns": [{"say": "What is ledger export asking?", "sends": 0, "answer": ["csv"]},
+               {"say": "Okay, snooze tidepool release and ledger export.", "sends": 0,
+                "snoozes": {"%13": null, "%4": null}},
+               {"say": "So what still needs me?", "sends": 0}]},
+    {"name": "snooze_named_from_the_list",
+     "why": "The session's own shape: a list read out, then 'those two'. The two it just read out are the two to snooze, by however they were named.",
+     "panes": [{"pane_id": "%13", "label": "ledger export", "title": "ledger export", "tool": "codex",
+                "session": "orchard", "window_index": "6", "pane_index": "0", "cwd": "~/src/orchard",
+                "activity": "waiting", "headline": "Asking whether to export the March ledger as CSV or PDF",
+                "question": "Export the March ledger as CSV or PDF?",
+                "screen": "• The March ledger is ready. Export it as CSV or PDF?\n\n› "}],
+     "turns": [{"say": "What are tidepool release and ledger export asking me?", "sends": 0,
+                "answer": ["tidepool release", "ledger export"]},
+               {"say": "Okay, snooze those two for an hour.", "sends": 0, "snoozes": {"%13": 1, "%4": 1}}]}
   ]
 }

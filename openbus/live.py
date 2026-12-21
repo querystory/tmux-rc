@@ -17,6 +17,7 @@ import concurrent.futures
 import contextlib
 import contextvars
 import functools
+import hashlib
 import json
 import logging
 import os
@@ -401,6 +402,13 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
     idle = d.get("idle_seconds")
     if d.get("activity") == "idle" and isinstance(idle, (int, float)) and idle >= 0:
         head += f" for {_fmt_age(idle)}"
+    if d.get("activity") == "waiting" and d.get("ask_id"):
+        head += f" (ask_id={_ask_token(d)})"  # what a snooze of this ask names
+    snooze = d.get("snooze") or {}
+    if snooze and d.get("activity") == "waiting" and (
+            (until := snooze.get("until")) is None or until > time.time()):
+        head += " — snoozed by the user" + (
+            f" until {time.strftime('%a %b %d %H:%M %Z', time.localtime(until))}" if until else "")
     if d.get("tmux_active"):
         head += " — ACTIVE (the pane the user is looking at; 'here'/'this' means this one)"
     parts = [f"## {head}"]
@@ -697,7 +705,7 @@ def _audit_call(meter: _Meter, name: str, result: dict, started: float, rec: dic
     )
 
 
-_DONE = {"sent", "ok", "opened", "button_shown"}  # a call's outcomes that went as asked
+_DONE = {"sent", "ok", "opened", "button_shown", "snoozed"}  # a call's outcomes that went as asked
 _REACHED = {"sent", "opened", "already_running"}  # ones that reached a pane
 _NOT_DONE = {"rejected", "declined"}  # a gate's or the user's no: nothing was sent
 # The tools that change a pane. In a text session each waits for the user to tap Send on
@@ -993,6 +1001,9 @@ async def _dispatch(
         return await _HISTORY_TOOLS[fc.name](websocket, args, watcher, rec)
     if fc.name == "send_image_to_pane":
         return await _send_image(websocket, args, watcher, rec, expected_pid, meter)
+    if fc.name == "snooze_pane":
+        return await asyncio.to_thread(
+            _snooze, getattr(websocket.app.state, "push", None), args, watcher, rec)
     if fc.name == "open_pane":
         return await _open_pane(websocket, args, watcher, rec)
     if fc.name == "read_scratch":
@@ -1234,6 +1245,52 @@ async def _open_pane(websocket, args: dict, watcher, rec: dict, *, auto: bool = 
     # Not "done": the model read that as "opened" and told the user so before any tap.
     return {"status": "button_shown", "pane": _pane_name(pane, digest),
             "reason": "the user taps it to open; nothing is open yet"}
+
+
+def _ask_token(d: dict) -> str:
+    """A waiting pane's ask, as its heading names it to a snooze: this question in this
+    process, so the same question asked again in a new pane under the id is another."""
+    return hashlib.sha256(f"{d['ask_id']}:{d.get('birth')}".encode()).hexdigest()[:8]
+
+
+def _snooze(push, args: dict, watcher, rec: dict) -> dict:
+    """snooze_pane: the phone's own snooze, for one pane by id. Blocking (the snooze lock).
+    The result names the pane and the question it put off, so the voice can say which."""
+    from .server import MAX_SNOOZE_SECONDS, SNOOZE_REFUSED, snooze  # noqa: PLC0415 - server imports this module
+
+    pane, hours, ask = args.get("pane_id"), args.get("hours"), args.get("ask_id")
+    if (set(args) - {"pane_id", "hours", "ask_id"} or not isinstance(pane, str)
+            or not isinstance(ask, str) or not (hours is None or type(hours) in (int, float))):
+        return {"status": "rejected", "reason": "malformed call"}
+    if hours is not None and not 0 < hours <= MAX_SNOOZE_SECONDS / 3600:
+        return {"status": "rejected", "reason": SNOOZE_REFUSED["invalid_until"][1]}
+    digest = watcher.digest()
+    d = next((d for d in digest if d["pane_id"] == pane), {})
+    rec.update(pane_id=d.get("pane_id", "-"),  # never the raw arguments: model-written text
+               detail=f"hours={hours:g}" if hours else "until new ask")
+    # The ask the user heard, by the id its heading showed: a pane that has asked something
+    # else since, or a new process under its id, is refused rather than put off unheard.
+    if not d:
+        return {"status": "rejected", "reason": SNOOZE_REFUSED["not_found"][1]}
+    if not d.get("ask_id") or d.get("activity") != "waiting":
+        return {"status": "rejected", "reason": SNOOZE_REFUSED["not_needs_you"][1]}
+    if ask != _ask_token(d):
+        return {"status": "rejected", "reason": "the question changed; read its new one to the "
+                "user before snoozing it"}
+    warn = {}
+    try:
+        status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,
+                        d.get("birth") or "", d["ask_id"])
+    except (OSError, ValueError, RecursionError):  # the push store, read and written after it
+        logger.warning("[live] snooze_pane: the sent push was not cleared", exc_info=True)
+        status, warn = "ok", {"note": "its notification could not be reset, so it may not "
+                              "notify again when the snooze ends: tell the user"}
+    if status != "ok":
+        return {"status": "rejected", "reason": SNOOZE_REFUSED[status][1]}
+    return {**warn, "status": "snoozed", "pane": _pane_name(d, digest),
+            "question": d.get("question"),
+            "until": ("until its question changes" if hours is None else
+                      f"for {hours:g} hours, or until its question changes if that is sooner")}
 
 
 def _read_scratch(args: dict, rec: dict) -> dict:
@@ -1498,7 +1555,8 @@ def session_for(panes, cwd: str, home: str = "") -> str | None:
 
 
 _HISTORY_TOOLS = {"find_sessions": _find_sessions, "resume_session": _resume_session}
-_TOOLS = {"type_in_pane", "press_key", "send_image_to_pane", "open_pane", "read_scratch",
+_TOOLS = {"type_in_pane", "press_key", "send_image_to_pane", "open_pane", "snooze_pane",
+          "read_scratch",
           *_HISTORY_TOOLS}
 
 
