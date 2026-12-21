@@ -40,9 +40,9 @@ def tap(tmp_path, monkeypatch, request):
 
     def respawn(*a):
         sent.append(a)
-        kept = respawned(*a)
+        done = respawned(*a)
         go.then()
-        return kept
+        return done
     respawned = tmux.respawn
     monkeypatch.setattr(tmux, "respawn", respawn)
 
