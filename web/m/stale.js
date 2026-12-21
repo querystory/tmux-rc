@@ -62,8 +62,11 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     if (key === drawn) return;
     drawn = key;
     // A redraw keeps the reader's place: the control they were on keeps focus.
-    const was = card.contains(document.activeElement) ? document.activeElement.dataset : {};
+    const on = card.contains(document.activeElement) && document.activeElement, was = on ? on.dataset : {};
     const at = ["pane", "read", "go", "act", "tab", "resume", "forget"].find((k) => was[k]);
+    // In sight before the redraw: inside the scroller, and a row above the sticky bar rather than behind it.
+    const bar = on && card.querySelector(".restore-actions"), v = document.getElementById("landing").getBoundingClientRect();
+    const r = on && on.getBoundingClientRect(), seen = r && r.bottom > v.top && r.top < Math.min(v.bottom, bar ? bar.getBoundingClientRect().top : v.bottom);
     mount.hidden = !panes.length && !stopped.length;
     const what = panes.length ? `${panes.length} idle for days, holding ${total(panes)}` : `${stopped.length} stopped, ready to resume`;
     mount.innerHTML = `${licon("history", 18)}<span><strong>Old sessions</strong><small>${esc(what)}</small></span>${licon("chevron", 16)}`;
@@ -109,7 +112,15 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     // Into the reader, focus is on its way back; out of it, on the row it was opened from.
     const to = aim || (at && `[data-${at}="${CSS.escape(was[at])}"]`);
     aim = null;
-    if (to) card.querySelector(to)?.focus({ preventScroll: true });
+    const el = to && card.querySelector(to);
+    // A row in sight stays so, as little as it takes: a wider bar can cover it. One scrolled away stays
+    // put: a background update must not pull the list back. A control in the bar, already in sight, goes
+    // back along the bar's sideways scroll only, which the redraw reset (a negative scrollLeft is 0),
+    // its leading edge kept when it is wider than the bar.
+    const inBar = el?.closest(".restore-actions");
+    if (el) el.focus({ preventScroll: true });
+    if (inBar) inBar.scrollLeft = Math.min(el.offsetLeft, el.offsetLeft + el.offsetWidth - inBar.clientWidth);
+    else if (el && seen) el.scrollIntoView({ block: "nearest" });
   }
 
   async function act(url, body, done) {
