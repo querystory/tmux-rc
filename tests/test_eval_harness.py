@@ -48,6 +48,19 @@ def test_an_optional_working_pr_may_be_missed_but_nothing_unlisted_passes():
                                                  {"repo": "acme/app", "number": 8}]}, expected)[0]
 
 
+def test_a_questions_prs_are_scored_in_the_order_it_names_them():
+    a, b, c = ({"repo": "acme/app", "number": n} for n in (1, 2, 3))
+    expected = {"question": {"answer_style": "text", "prs": [a, {**b, "optional": True}, c]}}
+    def asked(*prs):
+        return {"question": {"answer_style": "text", "prs": list(prs)}}
+    assert score_structured(asked(a, b, c), expected)[0]
+    assert score_structured(asked(a, c), expected)[0]  # the optional one left out
+    ok, diffs = score_structured(asked(c, a), expected)
+    want = [("acme/app", n) for n in (1, 2, 3)]
+    assert not ok and diffs == [f"prs: got {want[::-2]!r} want {want!r}"]  # as returned
+    assert not score_structured(asked(a), expected)[0]
+
+
 def test_successful_parse_model_and_cost_expectations_are_opt_in():
     assert score_structured({"parse_ok": False}, {})[0]
     assert score_structured({}, {"parse_ok": True})[0]

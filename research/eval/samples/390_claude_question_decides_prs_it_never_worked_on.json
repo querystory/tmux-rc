@@ -1,0 +1,39 @@
+{
+  "description": "Synthetic: Claude finished the seed-calendar work in #412 and ends its turn asking to merge it and close three other PRs it never worked on. The question's prs are every PR it asks the user to decide on, the ones this session doesn't work on included; working_prs stays the one it worked on.",
+  "current_command": "claude",
+  "repository": "example-org/garden-planner",
+  "capture": "● Bash(gh pr checks 412)\n  ⎿ lint     pass\n    tests    pass\n\n● #412 is green: the seed calendar now reads frost dates per region and the\n  planting view uses them. It replaces the older attempts, so #398 (frost dates\n  as a fixed table), #405 (a first try at regions) and #407 (a planting view\n  spike) have nothing left to add.\n\n  Should I merge #412 and close #398, #405 and #407?\n\n✻ Worked for 6m 40s\n\n────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────\n  ? for shortcuts",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "working_prs": [
+      {
+        "repo": "example-org/garden-planner",
+        "number": 412
+      }
+    ],
+    "question": {
+      "answer_style": "text",
+      "prs": [
+        {
+          "repo": "example-org/garden-planner",
+          "number": 412
+        },
+        {
+          "repo": "example-org/garden-planner",
+          "number": 398
+        },
+        {
+          "repo": "example-org/garden-planner",
+          "number": 405
+        },
+        {
+          "repo": "example-org/garden-planner",
+          "number": 407
+        }
+      ]
+    },
+    "headline": "Asking whether to merge 412 and close 398, 405 and 407"
+  }
+}

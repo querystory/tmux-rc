@@ -159,6 +159,7 @@ Return ONLY compact JSON. Include a field only if you can determine it — do no
   "working": {"verb": "...", "elapsed": "...", "tokens": "..."},
   "tables": [{"title": "optional caption", "headers": ["col", ...], "rows": [["cell", ...], ...]}],
   "question": {"prompt": "...", "options": ["..."], "answer_style": "text"|"menu"|"cursor"|"key",
+               "prs": [{"repo": "owner/name", "number": <positive int>}],   // whenever the question names a pull request: each one it names, in the order it names them, whether or not this session works on it
                "selected": <int|null>,   // cursor style: index of the ❯-highlighted option
                "ask": "...",   // text style: the same question, reworded to read alone on the phone, away from the screen; a row it names by number or letter ("do 1?", "option B") named as the thing itself
                "keys": ["r"],   // key style: each option's one key, in order
@@ -199,11 +200,13 @@ dependency PRs, release notes, logs, or a request to inspect/list/report PRs wit
 working on their changes. Seeing a URL or number is never enough. In particular, a pane
 asked "show all open PRs" must emit NO working_prs even if dozens fill the screen.
 
-An explicit full `owner/name` or GitHub PR URL identifying this work takes precedence
-over the tmux repository context: the agent can work in another checkout while its
-pane stays in the original directory. Otherwise use the exact `owner/name` from the
-tmux GitHub-repository context line. Never attach a PR number to the cwd repository
-when the work explicitly identifies a different repository.
+A PR's repository, in working_prs and question "prs" alike, is the one the conversation
+names for it: a full `owner/name`, a GitHub PR URL, or a repository from the tmux context
+line that the conversation names for that number. The agent can work in another
+checkout while its pane stays in the original directory. A bare #N takes the exact
+`owner/name` from the tmux GitHub-repository context line only when the conversation
+names no other repository for it; a PR whose named repository you cannot write as
+`owner/name` is left out.
 Never infer an owner, and never guess a PR association. Omit working_prs when none are
 supported. This field is accumulated by the watcher after each successful parse, so emit
 only associations supported by this work; do not repeat incidental history to preserve

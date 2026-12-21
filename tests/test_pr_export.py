@@ -215,6 +215,49 @@ def test_a_file_cut_as_it_is_opened_stays_cut_though_its_name_is_replaced(tmp_pa
             list(pr_export._prs(rows))
 
 
+def test_a_pr_the_export_rules_out_is_missing_once_the_board_has_read_it(bucket, monkeypatch):
+    """A bare #N put on the pane's repository though it was another's (Export.ruled_out): the
+    export has passed its number, yet lists no such PR."""
+    monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
+    assert pr_titles.fetch_pr("example-org/garden", 1)["title"] == "Bed"
+    assert pr_titles.fetch_pr("example-org/garden", 2) is None  # not read by the board yet
+    bucket.export.look_up(REFS)
+    assert pr_titles.fetch_pr("example-org/garden", 2) is None  # past its newest: maybe new
+    bucket.export.newest["example-org/garden"] = 3  # it lists a later one
+    assert pr_titles.fetch_pr("example-org/garden", 2) == {"title": None, "state": "MISSING"}
+    assert pr_titles.fetch_pr("example-org/garden", 1)["title"] == "Bed"
+    bucket.export.source = "~/export"  # a folder may be half written: no proof
+    assert pr_titles.fetch_pr("example-org/garden", 2) is None
+
+
+def test_a_folder_being_written_rules_out_nothing(tmp_path, monkeypatch):
+    """Read while its writer has put #5 down but not yet #3: #3 is late, not missing."""
+    row = ROW.splitlines()[1]
+    (tmp_path / "activity.csv").write_text(EVENTS)
+    prs = tmp_path / "github_prs.csv"
+    prs.write_text(ROW + row.replace(",1,", ",5,").replace("/pull/1,", "/pull/5,") + "\n")
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(tmp_path))
+    export = Export(tmp_path / "copy")
+    monkeypatch.setattr(pr_export, "shared", lambda: export)
+    export.look_up(REFS)
+    assert export.ruled_out("example-org/garden", 3)  # the board may hide it
+    assert pr_titles.fetch_pr("example-org/garden", 3) is None
+    with prs.open("a") as rows:
+        rows.write(row.replace(",1,", ",3,").replace("/pull/1,", "/pull/3,") + "\n")
+    assert pr_titles.fetch_pr("example-org/garden", 3)["title"] == "Bed"
+
+
+def test_the_board_and_the_titles_must_have_read_the_same_file(bucket, monkeypatch):
+    monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
+    monkeypatch.setattr(pr_titles, "run_gh", lambda *_a, **_k: None)  # GitHub answers nothing
+    bucket.export.look_up(REFS)
+    bucket.export.newest["example-org/garden"] = 3
+    bucket.export._titles = ([(0.0, "older")], {})  # their last good read was another file
+    def unreadable(_folder): raise ValueError("a malformed row")
+    monkeypatch.setattr(pr_export, "_titles", unreadable)
+    assert pr_titles.fetch_pr("example-org/garden", 2) is None
+
+
 def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):
     assert bucket.export.title("example-org/garden", 1)["title"] == "Bed"
     monkeypatch.setitem(globals(), "ROW", ROW + "garden,2,https://github.com/example-org/garden/pull/2\n")

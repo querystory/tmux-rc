@@ -1213,6 +1213,15 @@ class Watcher:
                 if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
                     self._prs[s["pane_id"]] = known
             s["prs"] = shown(known, s.get("working_prs"))
+            # The PRs its question asks about, looked up the same way but kept out of the
+            # pane's own record: titled, and those found not to exist left out, while the
+            # parse's own list stands to be checked again.
+            q = s.get("question")
+            asked = (q.get("prs") if isinstance(q, dict) else None) or []
+            if asked := self._pr_titles.enrich(asked):
+                s["asked_prs"] = asked
+            else:
+                s.pop("asked_prs", None)
             if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
                 s["stale"]["prs"] = self.session_prs(p.id, s["stale"]["session_id"])
                 said = {"headline": s.get("headline"),
@@ -1350,8 +1359,8 @@ class Watcher:
                 s.get("pinned"),
                 bool(s.get("stale")),  # crossing the line moves the pane to Stale; idle as ever
                 (s.get("stale") or {}).get("verdict"),  # judged off the tick: lands on a later one
-                tuple(tuple(map(p.get, ("repo", "number", "title", "draft", "state")))
-                      for p in (s.get("prs") or [])),
+                *(tuple(tuple(map(p.get, ("repo", "number", "title", "draft", "state")))
+                        for p in (s.get(field) or [])) for field in ("prs", "asked_prs")),
                 # The card renders it, and a refresh can land with no other deck
                 # change (idle pane, cadence elapsed) — the hold must still return.
                 s.get("session_summary"),

@@ -150,7 +150,10 @@ class Export:
 
     def title(self, repo: str, number: int) -> dict | None:
         """A pull request's title, state and whether it is a draft, whichever it is; None for
-        one the export doesn't list, or can't be read for."""
+        one the export doesn't list, or can't be read for. State MISSING for one it rules out
+        (ruled_out: the export has passed its number, so a lagging export never erases a real
+        one), from a bucket's file (a folder's may be half written), which it can only once
+        the board has read it."""
         with self._lock:
             try:
                 folder, seen = self._files(FILES[0])
@@ -160,7 +163,13 @@ class Export:
             except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
-            return self._titles[1].get((repo.lower(), number))
+            found = self._titles[1].get((repo.lower(), number))
+            # A bucket's file is published whole; and the board's reading of it must be this one.
+            if found is None and self.source.startswith("gs://") and self._seen \
+                    and self._titles[0] == self._seen[:1] \
+                    and self.ruled_out(repo, number):
+                return {"title": None, "state": "MISSING"}
+            return found
 
     def covers(self, repo: str) -> bool:
         """Whether the titles read last list any PR of `repo`, or none could be read yet (an

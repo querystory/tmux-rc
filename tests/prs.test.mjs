@@ -68,13 +68,17 @@ test("picks to merge are grouped by the session each goes to, those with none op
   assert.deepEqual(bySession(prs, (p) => p.to).map(([to, list]) => [to, list.map((p) => p.number)]), [["a", [1, 4]], ["b", [3]], [null, [2]]]);
 });
 
-test("a question is about the PR it links and those it names by number", () => {
-  const prs = [41, 413, 414].map((number) => ({ repo: "example-org/shop-api", number })), href = (n) => `https://github.com/example-org/shop-api/pull/${n}`;
-  const about = (question, links = []) => askPrs({ prs, question, links }).map((l) => l.href);
-  assert.deepEqual(about({ prompt: "Merge #413 and #414?" }), [href(413), href(414)]); // not #41
-  assert.deepEqual(about({ prompt: "Merge it?", link: href(41) }, [{ href: href(41), text: "PR" }]), [href(41)]);
-  assert.deepEqual(about({ prompt: "Approve #41 and #413, then merge #414", link: href(414) }, [{ href: href(414), text: "PR" }]), [href(414), href(41), href(413)]); // the linked one first
-  assert.deepEqual(about({ prompt: "Which colour?" }), []);
+test("a question is about the PR it links and each the parser says it asks about", () => {
+  const repo = "example-org/shop-api", href = (n) => `https://github.com/${repo}/pull/${n}`, pr = (number) => ({ repo, number });
+  const prs = [{ ...pr(41), title: "Cart totals" }, pr(413)];
+  const about = ({ prs: asked, ...question }, links = []) => askPrs({ prs, question, links, asked_prs: asked });
+  assert.deepEqual(about({ prompt: "Merge #413 and #414?" }), []); // not read off its words
+  assert.deepEqual(about({ prompt: "Merge it?", link: href(41) }, [{ href: href(41), text: "PR" }]).map((l) => l.href), [href(41)]);
+  const rows = about({ prompt: "Approve #413 and close #500?", link: href(41), prs: [pr(413), pr(500), { repo: "../x", number: 1 }] }, [{ href: href(41), text: "PR" }]);
+  assert.deepEqual(rows.map((l) => l.href), [href(41), href(413), href(500)]); // the linked one first
+  assert.deepEqual([rows[0].text, rows[2].text, rows[2].state], ["Cart totals", `${repo}#500`, undefined]); // one the pane doesn't track: no state yet
+  const offered = about({ prompt: "Given #398, merge #412?", link: href(412), prs: [pr(398), pr(412)] }, [{ href: href(412), text: "PR" }]);
+  assert.deepEqual(offered.map((l) => l.href), [href(412), href(398)]); // the linked one leads, tracked or not
 });
 
 test("a paint's PR links are asked 64 at a time, the most GET /api/prs takes", async () => {

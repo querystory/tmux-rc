@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 import openbus.watcher as W
+from openbus import pr_titles
 from openbus.watcher import Watcher
 
 SAMPLES = Path(__file__).parent.parent / "research/eval/samples"
@@ -61,6 +62,37 @@ def test_working_prs_accumulate_but_a_visible_pr_list_adds_nothing(monkeypatch):
         {"repo": "example-org/example-app", "number": 4955},
         {"repo": "example-org/example-app", "number": 4960},
     ]
+
+
+def test_a_questions_prs_are_looked_up_beside_the_panes_own(monkeypatch):
+    """Titled where known, one found not to exist left out, the parse's own list kept, and
+    none added to the PRs the pane works on."""
+    asked = [{"repo": "example-org/example-app", "number": n} for n in (7, 8)]
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda *args, **kwargs: "Merge #7, close #8?")
+    monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "server:%1")
+    monkeypatch.setattr(W, "github_repository", lambda cwd: "example-org/example-app")
+    monkeypatch.setattr(W, "classify", lambda *a, **k: {
+        "tool": "codex", "activity": "waiting", "events": [],
+        "question": {"prompt": "Merge #7, close #8?", "prs": asked}})
+    looked = []
+    monkeypatch.setattr(pr_titles, "fetch_pr", lambda repo, number, _stop: looked.append(
+        number) or ({"title": "Pots", "state": "OPEN"} if number == 7
+                            else {"title": None, "state": "MISSING"}))
+    w = Watcher(None, use_llm=True)
+    w._forced_this_tick = set()
+    pane = _Pane()
+    card = w._finish(dict(w._tick_pane(pane)), pane)
+    assert card["asked_prs"] == asked  # shown while they are looked up
+    for future in list(w._pr_titles._pending.values()):
+        future.result()
+    assert sorted(looked) == [7, 8]
+    before = W.Watcher._deck_fp([card])
+    card = w._finish(card, pane)
+    assert W.Watcher._deck_fp([card]) != before  # the phone hears of it at once
+    assert card["asked_prs"] == [{**asked[0], "title": "Pots", "draft": False,
+                                        "state": "OPEN"}]
+    assert card["question"]["prs"] == asked and not w._prs.get("%1")
+
 
 
 def test_pr_associations_leave_with_the_pane(monkeypatch):
