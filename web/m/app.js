@@ -3558,7 +3558,7 @@ function unsaved() {
   const known = (id) => loaded && (machineOf(id) ? machines.slice(1).find((m) => m.name === machineOf(id)).booted : booted);
   const to = (p) => p ? ` for “${paneName(p)}”` : "";
   const link = shared;
-  return [[link && "the link you shared", () => { navigate(); if (!shared) askShare(link); }], // its notice, over the list to pick from (leaving a pane clears it)
+  return [[link && "the link you shared", () => { navigate(); askShare(link); }], // its notice, over the list to pick from
     ...[...drafts, ...renderSidebar.drafts].map(([id, value]) => {
       const p = panes.find((q) => q.pane_id === id);
       return [(p || !known(id) || id === active || id === launched?.id) && value.unsent(to(p)), () => { leaveChatFull(); navigate(id); }];
