@@ -235,5 +235,8 @@ the model's answer fights it with a rule that cannot tell asking from mentioning
 parser gets a pane wrong, fix `openbus/parser_prompt.txt` with the smallest change that
 says what the model should do, and prove it on three runs of the full eval. Code is limited
 to plumbing (capture, ANSI, process detection) and evidence gates that check what the
-model names is really on screen. `tests/test_regex_ratchet.py` holds the regex count in
-`openbus/` to a baseline that only goes down; raising it is a diff a reviewer must accept.
+model names is really on screen. A state the screen cannot know has ended (a usage limit
+that has since reset) may be cleared from the daemon's own data, such as the usage meter:
+that checks a fact, not the model's reading of wording. `tests/test_regex_ratchet.py` holds
+the regex count in `openbus/` to a baseline that only goes down; raising it is a diff a
+reviewer must accept.
