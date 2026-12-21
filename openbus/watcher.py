@@ -1797,15 +1797,15 @@ class Watcher:
         """A limit notice outlives its reset on a screen that never changes again: once the
         account's own meter shows the reset (PlanUsage.lifted), the card reads idle from
         then, and its workers, blocked on the same limit, idle too. Kept while the screen
-        has not moved since, so a reparse of it cannot bring the notice back. From the
-        notice, the screen's last change: a restart restamps state_since, not that."""
+        has not moved since, so a reparse of it cannot bring the notice back. The notice is
+        dated by the screen's last change: a retry's new notice moves it, and a restart
+        restamps state_since but not that."""
         if state.get("activity") != "quota_blocked" or not self.quota_lifted:
             return
         moved = state.get("last_activity_at") or now
         kept = self._lifted.get(pane_id)
         try:
-            at = kept[1] if kept and kept[0] == moved else self.quota_lifted(
-                pane_id, min(state["state_since"], moved), now)
+            at = kept[1] if kept and kept[0] == moved else self.quota_lifted(pane_id, moved, now)
         except Exception:  # no meter reading is no evidence: the model's read stands
             logger.debug("quota meter unreadable", exc_info=True)
             return
@@ -1813,9 +1813,9 @@ class Watcher:
             self._lifted[pane_id] = moved, at
             state.pop("resets", None)
             state["activity"] = "idle"
-            for a in state.get("subagents") or []:
-                if isinstance(a, dict) and a.get("state") == "quota_blocked":
-                    a["state"] = "idle"
+            if isinstance(subs := state.get("subagents"), list):  # copies: a deck shares these
+                state["subagents"] = [{**a, "state": "idle"} if isinstance(a, dict) and
+                                      a.get("state") == "quota_blocked" else a for a in subs]
             self._state_since_for(pane_id, state, now)  # re-keyed to idle, entered at the reset
             self._state_since[pane_id] = state["state_since"] = at
 

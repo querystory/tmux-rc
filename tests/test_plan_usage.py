@@ -500,6 +500,10 @@ def test_a_lifted_card_reads_idle_from_the_reset_and_stays(tmp_path):
     assert card == {"pane_id": "%1", "activity": "idle", "state_since": 2000,
                     "last_activity_at": 1000, "subagents": [{"state": "idle"}, {"state": "done"}]}
     assert w._state_since_for("%1", card, 4000) == 2000  # kept on an unchanged screen
+    retried = {"pane_id": "%3", "activity": "quota_blocked", "state_since": 1000,
+               "last_activity_at": 2500}  # a retry's fresh notice, after that reset
+    w._lift_quota(retried, "%1", 3000)
+    assert retried["activity"] == "quota_blocked"
     def unreadable(*_):
         raise OSError
     w.quota_lifted = unreadable
