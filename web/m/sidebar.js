@@ -12,7 +12,7 @@
 import { dismissable } from "/m/header-picker.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { Composer, enterSubmits, sendBlock, block } from "/m/composer.js";
-import { needsYou, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, pinnedOf, paneActivity, paneHeadline, markLine, paneMeta, questionItems, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
+import { needsYou, isSnoozed, snoozeRemaining, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, pinnedOf, paneActivity, paneHeadline, markLine, paneMeta, questionItems, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
 import { paneLinks, askLink } from "/pr-links.js";
 
 const KEY = "tmuxrc-sidebar-list";
@@ -20,9 +20,9 @@ const prefs = { by: "state", rail: false, fold: {}, cards: {}, subagents: true }
 try { const saved = JSON.parse(localStorage.getItem(KEY)); if (saved?.fold && saved.cards) Object.assign(prefs, saved); } catch {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch {} };
 
-const rank = (p) => needsYou(p) ? 0 : isRunning(p) ? 1 : isRecent(p) ? 2 : 3;
-export const SHOW = { attention: "Needs you", working: "Working", blocked: "Quota blocked", finished: "Just finished", stale: "Stale", idle: "Idle" }; // the sections, by filter name
-const STATES = [["run", "working"], ["blocked", "blocked"], ["done", "finished"], ["stale", "stale"], ["idle", "idle"]].map(([id, f]) => [id, SHOW[f], (p) => FILTERS[f](p)]); // the filters' own sets (no index as nowMs)
+const rank = (p) => needsYou(p) ? 0 : isRunning(p) ? 1 : isSnoozed(p) ? 2 : isRecent(p) ? 3 : 4;
+export const SHOW = { attention: "Needs you", working: "Working", blocked: "Quota blocked", snoozed: "Snoozed", finished: "Just finished", stale: "Stale", idle: "Idle" }; // the sections, by filter name
+const STATES = [["run", "working"], ["blocked", "blocked"], ["snoozed", "snoozed"], ["done", "finished"], ["stale", "stale"], ["idle", "idle"]].map(([id, f]) => [id, SHOW[f], (p, now) => FILTERS[f](p, now)]); // explicit now: never array index
 export const SORTS = { updated: "Last activity", session: "Session order" }; // app.js keeps the choice
 const HOVER_MS = 350;
 const bySession = () => prefs.by === "session" && !oneSession(); // one session is one group: by state instead
@@ -32,9 +32,10 @@ const bySession = () => prefs.by === "session" && !oneSession(); // one session 
 const searched = { query: "", fold: {} };
 function groups(subset, query, sort) {
   if (searched.query !== query) Object.assign(searched, { query, fold: {} });
+  const now = Date.now();
   // Session order is the order the watcher publishes, tmux's own: a stable sort that ties keeps it.
   const order = sort === "session" ? () => 0 : (a, b) => rank(a) - rank(b) || newestFirst(a, b);
-  const quiet = subset.filter((p) => !needsYou(p));
+  const quiet = subset.filter((p) => !needsYou(p, now));
   const rest = quiet.filter((p) => !p.pinned).sort(order); // in session order, the sessions are too
   const list = bySession()
     ? [...new Set(rest.map((p) => p.session))].map((s) => {
@@ -42,11 +43,11 @@ function groups(subset, query, sort) {
       return { id: `session:${s}`, label: s || "Session", panes };
     })
     : STATES.map(([id, label, test]) => {
-      const panes = rest.filter(test);
+      const panes = rest.filter((p) => test(p, now));
       panes.forEach((p) => rest.splice(rest.indexOf(p), 1)); // each pane lands in its first matching state
       return { id, label, panes };
     });
-  list.unshift({ id: "need", label: "Needs you", panes: subset.filter(needsYou).sort(order), icon: "alert" }, { id: "pinned", label: "Pinned", panes: pinnedOf(quiet), icon: "pin" });
+  list.unshift({ id: "need", label: "Needs you", panes: subset.filter((p) => needsYou(p, now)).sort(order), icon: "alert" }, { id: "pinned", label: "Pinned", panes: pinnedOf(quiet), icon: "pin" });
   for (const g of list) {
     g.cards = prefs.cards[g.id] ?? g.id === "need";
     // Open unless folded (only explicit folds are stored). A search opens every section, and a
@@ -175,7 +176,7 @@ export function setupSidebar(ctx) {
     node._g = g;
     const fold = node.firstChild, density = node.lastChild, running = g.panes.filter(isRunning).length;
     fold.setAttribute("aria-expanded", String(g.open));
-    ctx.html(fold, `${licon(g.open ? "chevronDown" : "chevron", 14)}${g.icon ? licon(g.icon, 13) : ""}<span class="l"></span><span class="c acct-badge">${running && g.id !== "run" ? `<i></i>${running} · ` : ""}${g.panes.length}</span>`);
+    ctx.html(fold, `${licon(g.open ? "chevronDown" : "chevron", 14)}${g.icon ? licon(g.icon, 13) : g.id === "snoozed" ? licon("clock", 13) : ""}<span class="l"></span><span class="c acct-badge">${running && g.id !== "run" ? `<i></i>${running} · ` : ""}${g.panes.length}</span>`);
     fold.lastChild.dataset.s = g.id; // its state's colour; set as data, since a session's id holds its name
     text(fold.querySelector(".l"), g.label);
     density.setAttribute("aria-pressed", String(g.cards));
@@ -215,7 +216,7 @@ export function setupSidebar(ctx) {
     const form = node.querySelector("form");
     // Pasted images are object URLs: release them with the draft, as pruneDrafts does.
     const done = (id) => { drafts.get(id)?.files.forEach((_, chip) => URL.revokeObjectURL(chip.src)); drafts.delete(id); if (replyTo === id) replyTo = null; repaint(); };
-    form.querySelector("[type=button]").onclick = () => done(node._p.pane_id);
+    form.querySelector("[type=button]").onclick = () => { ctx.notice(); done(node._p.pane_id); }; // the draft, and any offer to send it anyway
     enterSubmits(form, (target) => !!draft()?.editor.contains(target));
     form.onsubmit = async (event) => {
       event.preventDefault();
@@ -243,7 +244,7 @@ export function setupSidebar(ctx) {
     text(node.querySelector("b"), paneName(p));
     text(node.querySelector(".s"), (!bySession() || g.icon) && sessionOf(p) ? ` · ${sessionOf(p)}` : "");
     ctx.html(node.querySelector(".sb-acct"), ctx.badge(p.pane_id));
-    text(node.querySelector(".a"), p.ending || age(p));
+    text(node.querySelector(".a"), p.ending || (isSnoozed(p) ? (snoozeRemaining(p) || "snoozed") : age(p)));
     // Needs you is about the question and its answers, so its cards only count sub-agents.
     const agents = liveSubagents(p), badge = node.querySelector(".sb-n"), list = node.querySelector(".sb-agents"), lines = prefs.subagents && g.id !== "need";
     badge.hidden = !agents.length || lines; list.hidden = !agents.length || !lines;
@@ -265,22 +266,28 @@ export function setupSidebar(ctx) {
     const options = ctx.answers(needsYou(p) ? p.question : null, p), link = needsYou(p) && askLink(p);
     // A finished turn's first command offer rides every card, Needs you or not (app.js render shows all).
     const offers = ctx.offers(p).slice(0, 1).flatMap((offer) => ["text", "send", "copy"].map((part) => ({ offer, part, option: offer, index: -1 })));
-    const items = [...(link ? [{ link }] : []), ...options, ...offers, ...(answered ? [{ note: answered.note }] : needsYou(p) ? [{ reply: true }] : [])];
-    reconcile(node.querySelector(".sb-replies"), items, (o) => o.note != null ? "note" : o.reply ? "reply" : o.link ? `link:${o.link.href}` : o.part ? `${o.part}:${o.offer}` : `${o.index}:${o.option}`, (o) => {
+    const snoozed = isSnoozed(p);
+    const tail = answered ? [{ note: answered.note }] : snoozed ? [{ wake: true }, { snooze: true }] : needsYou(p) ? [{ reply: true }, { snooze: true }] : [];
+    const items = [...(link ? [{ link }] : []), ...options, ...offers, ...tail];
+    reconcile(node.querySelector(".sb-replies"), items, (o) => o.note != null ? "note" : o.reply ? "reply" : o.snooze ? "snooze" : o.wake ? "wake" : o.link ? `link:${o.link.href}` : o.part ? `${o.part}:${o.offer}` : `${o.index}:${o.option}`, (o) => {
       if (o.note != null) return Object.assign(document.createElement("span"), { className: "sb-note", role: "status" });
       if (o.part === "text") return Object.assign(document.createElement("code"), { className: "sb-offer" });
       if (o.link) return ctx.linkPair(o.link.href);
       const button = document.createElement("button");
       button.type = "button";
-      button.onclick = () => o.reply ? openReply(node._p.pane_id, node._p.secret) : o.part === "copy" ? ctx.copy(o.offer) : ctx.answer(node._p.pane_id, o.option, o.index, !!o.part || !!o.offer);
+      button.onclick = () => o.reply ? openReply(node._p.pane_id, node._p.secret) : o.snooze ? ctx.snooze(node._p.pane_id) : o.wake ? ctx.wake(node._p.pane_id) : o.part === "copy" ? ctx.copy(o.offer) : ctx.answer(node._p.pane_id, o.option, o.index, !!o.part || !!o.offer);
       return button;
     }, (el, o) => {
       if (o.note != null) return text(el, o.note);
       if (o.part === "text") return text(el, o.offer);
       if (o.link) { text(el.firstChild, `${o.link.text || "Open link"} ↗`); el.firstChild.title = o.link.href; return; }
-      const label = o.reply ? "Reply" : o.part === "send" ? "Send it" : o.part === "copy" ? "Copy" : o.option;
-      text(el, label); el.title = o.reply ? "" : label; block(el, o.part === "copy" ? "" : answered?.note || sendBlock({ sending: ctx.sending() }));
-      el.classList.toggle("picked", !o.reply && o.part !== "copy" && ctx.picked(p, o));
+      const label = o.reply ? "Reply" : o.snooze ? "Snooze" : o.wake ? "Wake" : o.part === "send" ? "Send it" : o.part === "copy" ? "Copy" : o.option;
+      el.classList.toggle("sb-snooze", !!o.snooze || !!o.wake);
+      if (o.snooze) ctx.html(el, `${licon("clock", 13)}<span>Snooze</span>`);
+      else text(el, label);
+      el.title = o.reply || o.snooze || o.wake ? "" : label;
+      block(el, o.part === "copy" || o.snooze || o.wake ? "" : answered?.note || sendBlock({ sending: ctx.sending() }));
+      el.classList.toggle("picked", !o.reply && !o.snooze && !o.wake && o.part !== "copy" && ctx.picked(p, o));
     });
     const form = node.querySelector(".sb-compose"); // a secret pane's draft: see app.js pruneDrafts
     form.hidden = replyTo !== p.pane_id || !!p.secret;

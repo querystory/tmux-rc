@@ -20,6 +20,16 @@ for (const [signal, n] of [["SIGHUP", 1], ["SIGINT", 2], ["SIGTERM", 15]]) proce
 
 export const WIDE = { width: 1440, height: 900 }, PHONE = { width: 390, height: 844 };
 
+// /api/accounts changed by `change`, with the demo's Antigravity profile named by its email, as
+// an agy account is: Plan usage tests then name its rows as they would be on a real machine.
+export const AGY_EMAIL = "ops@example.com";
+export const editAccounts = (page, change = () => {}) => page.route("**/api/accounts", async (route) => {
+  const response = await route.fetch(), data = await response.json();
+  Object.assign(data.profiles.find((p) => p.provider === "antigravity"), { name: AGY_EMAIL, label: AGY_EMAIL, who: AGY_EMAIL });
+  change(data);
+  await route.fulfill({ response, json: data });
+});
+
 // Motion off, and the UI font pinned to what Linux already renders for the app's stack:
 // resolving -apple-system / "Segoe UI" (absent here) races, and the loser shifts inline
 // icons and timestamps by a pixel from run to run.
@@ -118,9 +128,11 @@ async function waitUp(url, server) {
 // than every other render of the same page. Unhinted metrics and grayscale antialiasing
 // leave nothing for that answer to change. Subpixel glyph positioning flips on and off while
 // a page loads, which moved words in the dashboard's word cloud (it lays out by text pixels).
-// The fake media flags give Live Mode's voice a synthetic microphone, with no prompt.
+// The fake media flags give Live Mode's voice a synthetic microphone, with no prompt. No
+// session bus: every launch would ask the desktop portal for the network status, and some
+// portals keep state for every caller forever (openbus/scratch_sidecars.py, _shell).
 export const launch = () => chromium.launch({ args: ["--disable-lcd-text", "--font-render-hinting=none", "--disable-font-subpixel-positioning",
-  "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+  "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"], env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" } });
 
 // A new context per page, so nothing (storage, routes, the clock) leaks between shots. A
 // viewport under 700px wide is a phone: mobile, with touch.
