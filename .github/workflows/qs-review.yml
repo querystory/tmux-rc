@@ -79,7 +79,9 @@ jobs:
         if: steps.pr.outputs.ok == 'true'
         env:
           QS_REVIEW_APP_KEY: ${{ secrets.QS_REVIEW_APP_KEY }}
-        run: qs-review --pr "$PR" || [ $? -eq 1 ]  # findings are a review, not a failure; ERROR (2) fails
+        run: |  # check CODEX_HOME first: the last step can only delete the log from there
+          : "${CODEX_HOME:?set it in the .env of the runner}"
+          qs-review --pr "$PR" || [ $? -eq 1 ]  # findings are a review, not a failure; ERROR (2) fails
       - name: Delete the review's session log
         if: always() && steps.pr.outputs.ok == 'true'  # also after a timeout or a cancelled run
         run: rm -rf "${CODEX_HOME:?set it in the .env of the runner}/sessions"
