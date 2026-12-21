@@ -1047,6 +1047,19 @@ def test_question_retry_rereads_a_wait_on_a_dropped_rewind(offers, kept):
     assert (result.get("parse_ok") is False, bool(result.get("offers"))) == (not kept, kept)
 
 
+def test_question_retry_keeps_a_supported_rewind_when_its_question_fails():
+    replies = iter([{"tool": "codex", "question": {"prompt": "Old approval?"}},
+                    {"tool": "codex", "activity": "waiting", "waiting_on": "user",
+                     "question": {"prompt": "Unseen ask?"},
+                     "rewind": {"entries": [{"text": "a turn"}]}}])
+    result = classify(_pane("codex"),
+                      "Old approval?\n\x1e[visible screen]\x1f\nRewind to a previous point\n"
+                      "  a turn\nEnter to restore\n",
+                      lambda _prompt, _text: next(replies))
+    assert "question" not in result and result["rewind"]["entries"][0]["text"] == "a turn"
+    assert result.get("parse_ok") is not False
+
+
 def test_question_retry_keeps_an_external_wait():
     replies = iter([{"tool": "codex", "question": {"prompt": "Old approval?"}},
                     {"tool": "codex", "activity": "waiting", "waiting_on": "external",
