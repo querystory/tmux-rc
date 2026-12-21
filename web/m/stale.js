@@ -60,9 +60,9 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     // A redraw keeps the reader's place: the control they were on keeps focus.
     const on = card.contains(document.activeElement) && document.activeElement, was = on ? on.dataset : {};
     const at = ["pane", "read", "go", "act", "tab", "resume", "forget"].find((k) => was[k]);
-    // In sight before the redraw: on screen, and a row above the sticky bar rather than behind it.
-    const bar = on && !on.closest(".restore-actions") && card.querySelector(".restore-actions");
-    const r = on && on.getBoundingClientRect(), seen = r && r.bottom > 0 && r.top < Math.min(innerHeight, bar ? bar.getBoundingClientRect().top : innerHeight);
+    // In sight before the redraw: inside the scroller, and a row above the sticky bar rather than behind it.
+    const bar = on && !on.closest(".restore-actions") && card.querySelector(".restore-actions"), v = document.getElementById("landing").getBoundingClientRect();
+    const r = on && on.getBoundingClientRect(), seen = r && r.bottom > v.top && r.top < Math.min(v.bottom, bar ? bar.getBoundingClientRect().top : v.bottom);
     mount.hidden = !panes.length && !stopped.length;
     const what = panes.length ? `${panes.length} idle for days, holding ${total(panes)}` : `${stopped.length} stopped, ready to resume`;
     mount.innerHTML = `${licon("history", 18)}<span><strong>Old sessions</strong><small>${esc(what)}</small></span>${licon("chevron", 16)}`;

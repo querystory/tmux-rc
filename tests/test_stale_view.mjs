@@ -14,7 +14,7 @@ const node = () => ({ dataset: {}, listeners: {}, kids: [], html: "", addEventLi
   contains: (el) => !!el && el === document.activeElement, set innerHTML(html) { this.html = html; },
   querySelector: (sel) => ({ focus: () => focused.push(sel), scrollIntoView: (how) => scrolled.push([sel, how]), getBoundingClientRect: () => ({ top: 750 }) }), // the bar is at 750
   querySelectorAll() { return [...this.html.matchAll(/data-go="([^"]*)"/g)].map(([, go]) => ({ dataset: { go } })); } });
-globalThis.document = { createElement: node, activeElement: null };
+globalThis.document = { createElement: node, activeElement: null, getElementById: () => ({ getBoundingClientRect: () => ({ top: 60, bottom: innerHeight }) }) }; // the scroller, under a 60px header
 globalThis.CSS = { escape: (s) => s };
 globalThis.innerHeight = 800;
 const { setupStale, ranked } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
@@ -61,9 +61,9 @@ test("a redraw keeps the ticked checkbox focused", () => {
   assert.deepEqual(focused, ['[data-pane="%4 100 s-1"]']);
   // in sight, so kept in sight (a taller bar could cover it)
   assert.deepEqual(scrolled, [['[data-pane="%4 100 s-1"]', near]]);
-  // scrolled away, behind the bar, or below a short window's fold with the bar further down:
+  // scrolled away, under the header, behind the bar, or below a short window's fold with the bar further down:
   // a background update leaves the list still
-  for (const [top, id, h] of [[-500, "%5", 800], [760, "%6", 800], [650, "%7", 600]]) {
+  for (const [top, id, h] of [[-500, "%5", 800], [30, "%8", 800], [760, "%6", 800], [650, "%7", 600]]) {
     globalThis.innerHeight = h; document.activeElement = at(top); update({ panes: [pane("100"), pane("200", id)] });
   }
   assert.equal(scrolled.length, 1);
