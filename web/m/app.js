@@ -2959,7 +2959,6 @@ async function loadLaunch(switched = false) {
     if (!agentLists.has(machine)) {
       launchWait(machine); launchBody.classList.toggle("switched", switched);
       await asked;
-      if (!agentLists.has(machine)) await fetchAgents(machine); // an install replaced that ask
       if (!mine()) return;
     } else asked.catch(() => {});
     launchBody.classList.remove("waiting"); listSay("");
@@ -3054,7 +3053,7 @@ function moreAgents(more, machine) {
       launching = install.disabled = true; launchSay(`Installing ${agent.label}...`);
       try {
         const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {});
-        installedOn.add(machine); asking.delete(machine); // an answer still out is from before it
+        installedOn.add(machine);
         if (current()) { $("launch-dialog").close(); openLaunched(data.pane_id, undefined, undefined, "terminal"); }
       } catch (error) { if (current()) launchSay(error.detail || "The install could not be confirmed. Check sessions before retrying.", true); }
       finally { launching = install.disabled = false; }
