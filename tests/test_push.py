@@ -14,7 +14,6 @@ from py_vapid import Vapid
 from pydantic import ValidationError
 
 from openbus import push
-from openbus.classify import _visible as visible
 from openbus.classify import _widget_text, question_rows
 from openbus.push import typed_held  # the real one: conftest stubs push.typed_held
 from openbus.watcher import Watcher as RealWatcher
