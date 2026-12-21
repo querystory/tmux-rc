@@ -15,7 +15,7 @@ import { overscroll, overscrollState, RESIST_PX, IDLE_MS } from "/m/overscroll.j
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { tmuxKey, inputQueue } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
-import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, logo as providerLogo } from "/m/usage.js";
+import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, readingClock, logo as providerLogo } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
 import { setupAccounts, bareNames } from "/m/accounts.js";
 import { setupRestore } from "/m/restore.js";
@@ -851,7 +851,7 @@ const refreshHistory = (force) => refreshAtlasHistory(request, () => { if (dashb
 // The wide sidebar keeps them all unless the same setting is Off, the one choice Settings
 // offers there: someone paying per token has no plan limits to watch.
 const USAGE_MODES = { auto: "Auto", on: "On", off: "Off" };
-let usage = [], usageAt, usageGot = 0, usageGotWall = 0, usageSlept = 0, noDigest = false, cachedAt = 0, usageMode = "auto", usagePast = 0, cachedSeq = 0;
+let usage = [], usageAt, usageClock = Date.now, noDigest = false, cachedAt = 0, usageMode = "auto", usagePast = 0, cachedSeq = 0;
 try { const saved = localStorage.getItem("tmuxrc-usage"); if (Object.hasOwn(USAGE_MODES, saved)) usageMode = saved; } catch {}
 // A strip's last card: the quiet meters' "+N" and, when a reading was kept through failed
 // reads, how old, once rather than on every card. Redrawn only when changed or wiped.
@@ -892,19 +892,6 @@ const paintUsage = steady(() => {
   }).filter((a) => a.acct || !accounts.profiled(a.provider) || !accounts.list().length); // a removed account drops out, as in accounts.usage()
   renderUsageView(cardView("Plan usage", usageView), list, { clock: usageClock, refetch: () => refreshCached(true), icon: licon("filter", 16) });
 });
-// The instant the usage view charts up to, on the server's clock however wrong the phone's
-// is: the one it read them at while that is recent (a refresh is a minute apart, and the same
-// instant draws the same pixels), then moved on by the time since, so a window that has
-// reset meanwhile says so even while fetches fail. A server too old to say reads this clock.
-const USAGE_FRESH = 120000;
-const usageClock = () => {
-  // Monotonic, so a phone setting its clock back moves nothing, plus the sleep it missed: the
-  // most the wall clock has ever run ahead of it, kept, so the age never runs back.
-  const awake = performance.now() - usageGot;
-  usageSlept = Math.max(usageSlept, Date.now() - usageGotWall - awake);
-  const since = awake + usageSlept;
-  return usageAt === undefined ? Date.now() : usageAt + (since < USAGE_FRESH ? 0 : since);
-};
 // On that clock once the reading is stale, fetched or not: a window that resets offline says so.
 setInterval(() => { if (page === "usage" && !document.hidden && usageClock() !== usageAt) paintUsage(); }, 60000);
 const usageView = document.createElement("section");
@@ -1246,7 +1233,7 @@ async function refreshCached(force) {
   if (d.value) html($("digest-body"), d.value); // unread or unreadable: no card
   show("digest-card", d.value); show("digest-weekly", w.value?.ok);
   if (u.status === "fulfilled") {
-    ({ accounts: usage = [], now: usageAt } = u.value); usageGot = performance.now(); usageGotWall = Date.now(); usageSlept = 0;
+    ({ accounts: usage = [], now: usageAt } = u.value); usageClock = readingClock(usageAt);
   }
   paintUsage(); render();
 }

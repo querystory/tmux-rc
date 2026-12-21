@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, quotaNext, HIGH_PCT, logo } from "../web/m/usage.js";
+import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, quotaNext, HIGH_PCT, logo, readingClock, READING_FRESH_MS } from "../web/m/usage.js";
 import { badge } from "../web/m/accounts.js";
 import { LOGOS } from "../web/m/pane-model.js";
 
@@ -147,4 +147,23 @@ test("a quota-blocked agy pane names why from its own login's meters and offers 
   assert.equal(quotaNext(pane, [{ ...login, panes: ["%8"] }]), null); // on ADC already: no metered login
   assert.equal(quotaNext({ ...pane, activity: "running" }, [login]), null);
   assert.equal(quotaNext({ ...pane, tool: "claude" }, [login]), null);
+});
+
+test("a reading is charted at its own instant while fresh, then moves on, never back", () => {
+  const AT = 1_000_000, MIN = 60000;
+  let mono = 0, wall = 5 * MIN; // the phone's wall clock is five minutes off the server's
+  const clock = readingClock(AT, () => [mono, wall]);
+  assert.equal(clock(), AT);
+  mono += MIN; wall += MIN;
+  assert.equal(clock(), AT); // fresh: the same instant, the same pixels
+  mono += 2 * MIN; wall += 2 * MIN;
+  assert.equal(clock(), AT + 3 * MIN);
+  wall += 10 * MIN; // asleep: the monotonic clock paused
+  assert.equal(clock(), AT + 13 * MIN);
+  wall -= 6 * MIN; // the phone sets its clock back
+  assert.equal(clock(), AT + 13 * MIN);
+  mono += 3 * MIN; wall += 3 * MIN;
+  assert.equal(clock(), AT + 16 * MIN); // and it keeps moving
+  assert.ok(READING_FRESH_MS > MIN);
+  assert.equal(readingClock(undefined, () => [mono, wall])(), wall); // an older server: the phone's
 });
