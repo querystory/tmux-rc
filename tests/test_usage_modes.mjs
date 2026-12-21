@@ -164,6 +164,8 @@ test("a reading is charted at its own instant while fresh, then moves on, never 
   assert.equal(clock(), AT + 13 * MIN);
   mono += 3 * MIN; wall += 3 * MIN;
   assert.equal(clock(), AT + 16 * MIN); // and it keeps moving
+  wall += 5 * MIN; // asleep again
+  assert.equal(clock(), AT + 21 * MIN);
   assert.ok(READING_FRESH_MS > MIN);
   assert.equal(readingClock(undefined, () => [mono, wall])(), wall); // an older server: the phone's
 });

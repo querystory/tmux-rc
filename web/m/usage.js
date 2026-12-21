@@ -145,16 +145,16 @@ export function moreUsage(quiet) {
 // The instant the usage view charts readings taken at `at` up to, on the server's clock however
 // wrong the phone's is: `at` itself while it is recent (a refresh is a minute apart, and one
 // instant draws the same pixels), then moved on by the time since, so a window that has reset
-// meanwhile says so even while fetches fail. That time is monotonic, so a phone setting its
-// clock back moves nothing, plus the sleep it missed: the most the wall clock ever ran ahead
-// of it, kept, so it never runs back. A server too old to say `at` reads the phone's clock.
+// meanwhile says so even while fetches fail. That time adds up, between two asks, the more of
+// the two clocks: the monotonic one ignores a phone setting its clock back, the wall one counts
+// a sleep that paused the monotonic one. A server too old to say `at` reads the phone's clock.
 export const READING_FRESH_MS = 120000;
 export function readingClock(at, read = () => [performance.now(), Date.now()]) {
-  const [mono0, wall0] = read();
-  let slept = 0;
+  let [mono0, wall0] = read(), since = 0;
   return () => {
-    const [mono, wall] = read(), awake = mono - mono0;
-    slept = Math.max(slept, wall - wall0 - awake);
-    return at === undefined ? wall : at + (awake + slept < READING_FRESH_MS ? 0 : awake + slept);
+    const [mono, wall] = read();
+    since += Math.max(mono - mono0, wall - wall0);
+    [mono0, wall0] = [mono, wall];
+    return at === undefined ? wall : at + (since < READING_FRESH_MS ? 0 : since);
   };
 }
