@@ -193,6 +193,21 @@ def test_a_slow_request_is_not_started_twice(vertex):
     assert vertex.calls == ["create"]
 
 
+def test_a_refused_cache_is_dropped_even_when_the_retry_fails(vertex):
+    read()
+    settle()
+    vertex.read_error = RefusedError(404)
+    send = vertex.generate_content
+
+    def retry_limited(**kw):
+        if not kw["config"].cached_content:
+            raise RefusedError(429)
+        return send(**kw)
+    vertex.generate_content = retry_limited
+    assert read() is None
+    assert next(iter(llm._caches.values()))["name"] is None
+
+
 def test_a_rate_limit_is_not_blamed_on_the_cache(vertex):
     read()
     settle()

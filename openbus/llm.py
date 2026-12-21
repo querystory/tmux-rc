@@ -397,13 +397,12 @@ def generate(*, model: str, contents: list, config, cache: bool = False):
     except Exception as e:
         if getattr(e, "code", None) not in (400, 403, 404):  # not about the cache
             raise
-        resp = send(config=config)  # raises if the request itself was at fault
         logger.warning("Prompt cache refused, dropping it: %s", e)
-    with _caches_lock:
+    with _caches_lock:  # before the retry, so a retry that fails cannot keep it in use
         for entry in _caches.values():
             if entry["name"] == cached:  # not one made since
                 entry.update(name=None, until=0.0, next=time.time() + _CACHE_RETRY_S)
-    return resp
+    return send(config=config)  # raises if the request itself was at fault
 
 
 # Shared backoff for OPERATIONAL failures. Vertex quota errors come in bursts; without a
