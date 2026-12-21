@@ -189,12 +189,10 @@ the PR this session's work produced.
 Do NOT include PRs merely displayed or discussed: lists of open PRs, search/`gh pr list`
 results, dashboards, notification summaries, triage, comparisons, examples, related or
 dependency PRs, release notes, logs, or a request to inspect/list/report PRs without
-working on their changes. Seeing a URL or number is never enough. In particular, a pane
-asked "show all open PRs" must emit NO working_prs even if dozens fill the screen.
-A "PR #N" badge in Claude Code's footer (e.g. "auto mode on · PR #N") names the PR of
-the branch the pane's folder is checked out on, which is often not the agent's current
-work. List that PR only when the conversation names it as this session's work; the badge
-alone gives no working_prs.
+working on their changes. Seeing a URL or number is never enough, nor is Claude Code's
+footer "PR #N" badge, which names the PR of the branch the folder is checked out on. In
+particular, a pane asked "show all open PRs" must emit NO working_prs even if dozens fill
+the screen.
 
 An explicit full `owner/name` or GitHub PR URL identifying this work takes precedence
 over the tmux repository context: the agent can work in another checkout while its
