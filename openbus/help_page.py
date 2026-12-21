@@ -726,9 +726,14 @@ def main(args: list[str]) -> str | None:
     page = Page(data, panes, said(panes), prs, time.time()).html()
     if not made_here(folder):
         return f"{folder} holds a page that Catch up did not make"
+    fresh = not folder.exists()
     folder.mkdir(exist_ok=True)
-    scratch.replace(folder / "index.html", folder.parent, lambda tmp: tmp.write_text(page))
-    note(folder, description=data.headline, updating="", made_by="help")
+    with scratch.locked(folder) as fd:  # checked and written as one: Archive may move it
+        if folder.stat().st_ino != os.fstat(fd).st_ino or not (
+                made_here(folder) or (fresh and not any(folder.iterdir()))):
+            return f"{folder} holds a page that Catch up did not make"
+        scratch.replace(folder / "index.html", folder.parent, lambda tmp: tmp.write_text(page))
+        note(folder, held=True, description=data.headline, updating="", made_by="help")
     scratch.save(source.with_name(f"{source.stem}-last.json"), {"asked": [
         *(d.question for d in data.decisions), *(r.pr.ref for r in data.ready)]})
     sys.stdout.writelines(f"{ref} could not be read from GitHub, and its row says so\n"
