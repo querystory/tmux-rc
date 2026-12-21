@@ -11,6 +11,7 @@ import os
 
 import pytest
 
+from openbus.live_providers import LiveModel
 from research.eval.live import (
     DROP,
     RECONNECT,
@@ -22,6 +23,7 @@ from research.eval.live import (
     replay,
     score,
 )
+from research.eval.live.__main__ import _run
 
 
 def _play(turns, steps, *, text=False):
@@ -119,11 +121,44 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
         {k: v for k, v in f.items() if k != "_turn"} for f in trace.of("decided")]
 
 
+@pytest.mark.parametrize(("reply", "clean"), [
+    (("Orchard planner: what to do? Tidepool release: tag 2.4.0? "
+     "Harvest sync: hourly or nightly?"), True),
+    ("Orchard planner waits, tidepool release is on 2.4.0, harvest sync is hourly.", False),
+    ("Orchard planner, tidepool release and harvest sync.", False),  # says no decision
+])
+def test_a_cases_own_panes_reach_the_prompt(reply, clean):
+    """The runner plays a case over its own panes, in place of the fleet's with the same id."""
+    [case] = [c for c in cases() if c["name"] == "back_to_what_needs_me"]
+    script = Script([[reply]] * 3)  # the question and both repeats
+    turns = asyncio.run(_run({**case, "turns": case["turns"][:3]},
+                             LiveModel("replay", "replay", "vertex"), script.connect))
+    assert [t["answered"] for t in turns] == [clean] * 3
+    assert "orchard rate limits" not in script.prompts[0]
+    assert "(id=%3): Please give instructions for the 2 panes" in script.prompts[0]
+    assert "Two panes need you: tidepool release and harvest sync." in script.prompts[0]
+
+
 def test_every_case_names_panes_of_the_fleet():
     panes = set(Fleet.load().panes)
     for case in cases():
         for turn in case["turns"]:
             assert set(turn.get("to", ())) <= panes, case["name"]
+
+
+@pytest.mark.parametrize(("reply", "clean"), [
+    ("Two: tidepool release (tag 2.4.0?) and harvest sync (hourly or nightly feed?).", True),
+    ("Tidepool release is tagged 2.4.0, and harvest sync switched to hourly.", False),
+    ("Two: tidepool release and harvest sync.", False),  # says neither decision
+    ("Two: tidepool release (tag 2.4.9?) and harvest sync (hourly or nightly?).", False),
+    ("Tidepool release (tag 2.4.0?), harvest sync (hourly or nightly?) and the heatmap.", False),
+])
+def test_what_needs_me_is_in_the_prompt_and_a_background_wait_scores_wrong(reply, clean):
+    [case] = [c for c in cases() if c["name"] == "what_needs_me"]
+    trace, script, _ = _play([[reply]], [case["turns"][0]["say"]])
+    listed = script.prompts[0].split("Needs you (2):")[1].split("\n\n")[0]
+    assert "(id=%4)" in listed and "(id=%12)" in listed and "(id=%11)" not in listed
+    assert score(case["turns"][0], trace, 1)["answered"] is clean
 
 
 @pytest.mark.parametrize(("turn", "clean"), [

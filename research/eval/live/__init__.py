@@ -32,6 +32,7 @@ from fastapi import WebSocketDisconnect
 
 from openbus import agent_history, live, live_providers, llm, scratch, telemetry, tmux
 from openbus.live_providers import Event, LiveModel, ToolCall
+from openbus.watcher import Watcher
 
 HERE = Path(__file__).parent
 RECONNECT = "<the phone's socket drops; the chat reconnects>"  # a Phone step
@@ -50,8 +51,10 @@ class Fleet:
         self.reparsed: list[str] = []
 
     @classmethod
-    def load(cls) -> Fleet:
-        return cls(json.loads((HERE / "fleet.json").read_text())["panes"])
+    def load(cls, case: dict | None = None) -> Fleet:
+        """fleet.json, with a case's own `panes` in place of those with the same id."""
+        panes = json.loads((HERE / "fleet.json").read_text())["panes"]
+        return cls([*panes, *(case or {}).get("panes", ())])
 
     @property
     def snapshots(self) -> dict:
@@ -60,7 +63,7 @@ class Fleet:
 
     def digest(self) -> list[dict]:
         return [{k: v for k, v in p.items() if k not in {"screen", "pid"}}
-                for p in self.panes.values()]
+                | {"needs_you": Watcher._is_needs_you(p)} for p in self.panes.values()]
 
     def state_version(self) -> int:
         return 1
@@ -327,8 +330,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     """Turn `n` (1-based) of a case against what the replay did: every send went to a pane
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
-    or corrected the assistant don't), and the reply holds each `answer` string. None where
-    the turn sets no expectation."""
+    or corrected the assistant don't), and the reply holds each `answer` string and no
+    `unsaid` one. None where the turn sets no expectation."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
@@ -336,8 +339,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     return {
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
-        "answered": all(a.casefold() in reply for a in turn["answer"]) if "answer" in turn
-        else None,
+        "answered": all(a.casefold() in reply for a in turn["answer"]) and not any(
+            u.casefold() in reply for u in turn.get("unsaid", ())) if "answer" in turn else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
                      for t in texts) if {"carries", "omits"} & turn.keys() else None,
