@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 
 SEP = ":"
 STATE_READ = 40.0  # a peer holds /api/state ~25s before answering unchanged
+ANSWER_READ = 10.0  # a notification's answer: a stalled peer must not leave the tap with nothing
 FORWARD_READ = 300.0  # a forwarded call may hold as long (live frames) or work longer (compose)
 RETRY = 5.0  # after a failed poll: a peer that is down is retried, not hammered
 # A peer's accounts or usage, asked on the phone's behalf, sign-in included: a slow one is
@@ -104,6 +105,12 @@ def refusal(peer: Peer, r: httpx.Response) -> str | None:
         peer_auth.SIGNER.forget()
         return peer_auth.LOGIN
     return peer_auth.REFUSED if r.status_code == 403 else None
+
+
+def passed(headers) -> list[tuple[str, str]]:
+    """The request headers a call forwarded to a peer keeps: its identity headers among
+    them, so the peer's audit log still says who acted."""
+    return [(k, v) for k, v in headers.items() if k not in DROP and not k.startswith("sec-fetch-")]
 
 
 def tag(value, name: str):
@@ -175,8 +182,10 @@ class Fleet:
                 continue
             if peer.error:
                 logger.info("Machine %s is back", peer.name)
-            # Kept even when unchanged: its worktrees refresh apart from its version.
-            changed = peer.state is None or state.get("version") != version
+            # Kept even when unchanged: its worktrees refresh apart from its version, and its
+            # watcher can go stale, or finish booting, without one (push.py judges from that).
+            changed = peer.state is None or state.get("version") != version or any(
+                peer.state.get(k) != state.get(k) for k in ("stale", "booted"))
             peer.state, peer.error, version = state, None, state.get("version")
             if changed:
                 self._bump()
@@ -194,18 +203,31 @@ class Fleet:
                 with suppress(asyncio.CancelledError):
                     await t
 
-    def panes(self) -> list[dict]:
+    def current(self) -> tuple[list[dict], set[str]]:
+        """For push.py: the panes of the peers in sight, and the names of those out of sight
+        (failing to answer, its panes kept through the grace or not, or a state their own
+        watcher says is stale or not yet booted). One read of every peer, since push.py runs
+        in a thread while the loop replaces them."""
+        seen = {p.name: (p.state, p.error) for p in self.peers.values()}
+        states = {name: st for name, (st, _) in seen.items()}
+        unseen = {name for name, (st, error) in seen.items()
+                  if error or st is None or st.get("stale") or not st.get("booted", True)}
+        return self.panes({n: st for n, st in states.items() if n not in unseen}), unseen
+
+    def panes(self, states: dict | None = None) -> list[dict]:
+        """Every peer's panes (or those of `states`, by peer name), prefixed."""
+        if states is None:
+            states = {p.name: p.state for p in self.peers.values()}
         out = []
-        for peer in self.peers.values():
-            state = peer.state or {}
-            for pane in state.get("panes", []):
+        for name, state in states.items():
+            for pane in (state or {}).get("panes", []):
                 # Its own tmux prefix for the key row; its worktrees keyed apart from a
                 # same-path clone here, the path itself left as shown.
                 tree = pane.get("worktree")
-                out.append({**pane, "machine": peer.name,
-                            "prefix": state.get("prefix"),
-                            **{k: tag(pane.get(k), peer.name) for k in ("pane_id", "session")},
-                            "worktree": tree and {**tree, "key": tag(tree.get("key"), peer.name)}})
+                out.append({**pane, "machine": name,
+                            "prefix": (state or {}).get("prefix"),
+                            **{k: tag(pane.get(k), name) for k in ("pane_id", "session")},
+                            "worktree": tree and {**tree, "key": tag(tree.get("key"), name)}})
         return out
 
     async def fetch(self, path: str, **params) -> dict[str, dict]:
@@ -242,10 +264,40 @@ class Fleet:
         name, sep, rest = value.partition(SEP)
         return (self.peers[name], rest) if sep and name in self.peers else None
 
+    async def send(self, pane_id: str, body: dict, headers: list) -> None:
+        """POST `body` to /send on the peer pane `pane_id` names (a notification's answer,
+        push.py). The peer guards it; its refusal comes back as a ValueError."""
+        hit = self.route(pane_id)
+        if hit is None:
+            raise ValueError(f"no machine for {pane_id}")
+        peer, pane = hit
+        try:
+            r = await self.client.post(
+                f"{peer.url}/api/panes/{quote(pane, safe='')}/send", json=body,
+                headers=[*headers, *(await peer_auth.headers_for(peer)).items()],
+                timeout=ANSWER_READ)
+        except (httpx.HTTPError, peer_auth.AuthError) as e:
+            raise ValueError(f"Machine {peer.name} is unreachable: {e}") from e
+        if why := refusal(peer, r):
+            raise ValueError(f"Machine {peer.name}: {why}")
+        if not r.is_success:
+            try:
+                why = r.json().get("detail")
+            except (ValueError, AttributeError):
+                why = None
+            raise ValueError(why or f"Machine {peer.name}: HTTP {r.status_code}")
+        try:
+            doc = r.json()
+        except ValueError:
+            doc = None
+        if not isinstance(doc, dict) or doc.get("ok") is not True:  # a proxy's page, say
+            raise ValueError(f"Machine {peer.name}: no acknowledgement of that answer")
+        if doc.get("took") is False:  # typed, and its screen did not move: the tap opens the pane
+            raise ValueError(f"Machine {peer.name}: the pane did not take that answer")
+
     async def forward(self, request: Request, peer: Peer, path: str, query: list,
                       body: bytes | None) -> Response:
-        headers = [(k, v) for k, v in request.headers.items()
-                   if k not in DROP and not k.startswith("sec-fetch-")]
+        headers = passed(request.headers)
         try:
             headers += (await peer_auth.headers_for(peer)).items()
             req = self.client.build_request(request.method, peer.url + path, params=query,

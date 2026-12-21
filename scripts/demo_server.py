@@ -138,6 +138,7 @@ class DemoWatcher:
 
     def state_version(self): return self._version
     def pane_birth(self, _pane_id): return None
+    def pane_parse_valid(self, _pane_id): return True
     def is_stale(self): return False
     def booted(self): return True
     def session_prs(self, pane_id, sid): return [{"session": sid, "pane_id": pane_id}]
