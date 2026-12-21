@@ -26,7 +26,7 @@ from . import llm_compatible
 from .telemetry import emit_parse
 
 # config sorts above telemetry, on lines the compatible-endpoint client also fills in.
-from .config import summary_language_prompt  # isort: skip
+from .config import metrics_log, summary_language_prompt  # isort: skip
 
 logger = logging.getLogger(__name__)
 
@@ -64,10 +64,10 @@ _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 # so "add it all up / averages" is a real query (and the seed for QueryStory
 # introspection). We had this data in every response's usage_metadata and were throwing
 # it away — now it's recorded. Live totals also kept in-memory (see usage_totals()).
+# Each line names its feature (`kind`), so `make llm-costs` can price one feature alone.
 _metrics = logging.getLogger("openbus.llm.metrics")
 if not _metrics.handlers:
-    _mpath = os.environ.get("TMUXRC_METRICS_LOG", "/tmp/tmux-rc-metrics.jsonl")
-    _mh = logging.FileHandler(_mpath)
+    _mh = logging.FileHandler(metrics_log())
     _mh.setFormatter(logging.Formatter("%(message)s"))
     _metrics.addHandler(_mh)
     _metrics.setLevel(logging.INFO)
@@ -83,7 +83,8 @@ _live_totals = {"sessions": 0, "cost": 0.0, "in_tokens": 0, "out_tokens": 0}
 _started = time.time()
 
 
-def record_live_usage(*, in_tokens: int, out_tokens: int, cost: float) -> None:
+def record_live_usage(*, in_tokens: int, cached: int, out_tokens: int, cost: float,
+                      provider: str, model: str) -> None:
     """Fold one Live Mode session's cumulative usage into the running totals (called once
     at session end with the session's totals). Best-effort — metering never breaks a
     session."""
@@ -92,6 +93,7 @@ def record_live_usage(*, in_tokens: int, out_tokens: int, cost: float) -> None:
         _live_totals["in_tokens"] += in_tokens
         _live_totals["out_tokens"] += out_tokens
         _live_totals["cost"] += cost
+        _log_usage("live", provider, model, (in_tokens, cached, out_tokens, cost))
     except Exception:  # noqa: BLE001
         pass
 
@@ -669,7 +671,7 @@ def _log_usage(kind: str, backend: str, model: str, usage) -> None:
     in_tok, cached, out_tok, cost = usage
     _metrics.info(json.dumps({
         "ts": time.time(), "kind": kind, "provider": backend, "model": model,
-        "in": in_tok, "cached": cached, "out": out_tok, "cost": round(cost, 6),
+        "in": in_tok, "cached": cached, "out": out_tok, "cost": cost,
     }))
 
 
