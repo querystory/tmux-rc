@@ -130,6 +130,14 @@ def test_a_merge_that_cannot_be_saved_changes_nothing(pins, monkeypatch):
     assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]  # A's pin, the file still has it
 
 
+def test_a_restart_with_an_unwritable_file_still_shows_its_pins(pins, monkeypatch):
+    pins.pin(B.uid, B.card, "s-b")
+    monkeypatch.setattr(session_pins.scratch, "save", lambda *_a: (_ for _ in ()).throw(OSError()))
+    fresh = SessionPins()  # A's pin would join B's, which the file cannot take
+    assert shown(fresh, [B], {("%2", "20"): "s-a"}) == ["%2"]
+    fresh.pin(B.uid, B.card, "s-b")  # a second Pin of a saved one changes nothing
+
+
 def test_a_sample_from_before_the_pin_moves_it_nowhere():
     pins = SessionPins()
     pins.pin(A.uid, A.card, "s-a")  # resumed in A after B's last sample, which still has s-a
@@ -188,8 +196,7 @@ def agents(monkeypatch):
 
 
 def daemon(tmp_path, history=True):
-    """A daemon started over the same state, as after a restart, its first two ticks run:
-    the first samples the sessions, the next finds the pins by them."""
+    """A daemon started over the same state, as after a restart, its first ticks run."""
     w = Watcher(None, use_llm=False, history=History(tmp_path / "h.db") if history else None)
     S.app.state.watcher = w
     w._tick()
@@ -213,8 +220,7 @@ def test_a_pin_outlives_the_daemon_and_the_tmux_server(agents, tmp_path, monkeyp
     assert client.post(url, json={"birth": birth}).json() == {"ok": True}
     state = client.get(f"/api/state?v={version}").json()  # at once: the version moved
     assert [p["pane_id"] for p in state["panes"] if p["pinned"]] == [keep]
-    w._tick()  # samples the session, which the next tick puts on the pin
-    w._tick()
+    w._tick()  # samples the session and puts it on the pin
     assert pinned(w) == pinned(daemon(tmp_path)) == [keep]
     agents.live["s-cleared"] = agents.live.pop("s-keep")  # /clear: the same process
     w._recorder.due()

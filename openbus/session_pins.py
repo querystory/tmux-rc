@@ -40,10 +40,11 @@ class SessionPins:
     def pin(self, uid: str, card: dict, session: str | None) -> None:
         """Pin the pane on `card`, holding `session` if that can be told."""
         with self._lock:
-            if self.at(card):
+            saved = _load()
+            if self.at(card) or any(p["pane"] == uid for p in saved):
                 return
             now = time.time()
-            scratch.save(store(), [*_load(), {"pane": uid, "session": session, "at": now}])
+            scratch.save(store(), [*saved, {"pane": uid, "session": session, "at": now}])
             self._shown = {**self._shown, (card["pane_id"], card["birth"]): now}
 
     def unpin(self, at: float) -> None:
@@ -78,5 +79,5 @@ class SessionPins:
                 try:
                     scratch.save(store(), pins)
                 except OSError:  # tried again next tick, shown as the file still has them
-                    return
+                    pins = [p for p in saved if p["pane"] in here]
             self._shown = {here[p["pane"]]: p["at"] for p in pins if p["pane"] in here}
