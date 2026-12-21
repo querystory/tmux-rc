@@ -318,7 +318,7 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: () => { if (page === "restore") closePage(); } });
 const report = setupReport({ mount: $("report-section"), request, slow: NO_TIMEOUT, licon,
-  blocked: (p) => sendBlock({ sending, available: paneDeliverable(panes, p.pane_id, launched, Date.now(), staleFor(p.pane_id)), online: online() }) || (needsYou(p) ? "Answer its question first." : ""),
+  blocked: (p) => sendBlock({ sending, available: paneDeliverable(panes, p.pane_id, launched, Date.now(), staleFor(p.pane_id)), online: online() }) || (rawNeedsYou(p) ? "Answer its question first." : ""),
   rename: (p, title, session) => sendKeys({ keys: `/rename ${title}`, birth: p.birth ?? "", session }, p.pane_id) });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
