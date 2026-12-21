@@ -202,10 +202,11 @@ def test_blank_runs_reach_the_model_as_one_blank_row(monkeypatch):
 
 
 def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
-    # A tall window full of output: the viewport goes whole, history fills what is left
-    # of LLM_ROWS, and a dim run the cut lands in is reopened.
+    # A command streaming output into a tall window, its header long gone above the
+    # viewport: the viewport goes whole, history fills what is left of LLM_ROWS, and a dim
+    # run the cut lands in is reopened.
     dim = [f"\x1b[2mtool row {i}" for i in range(400)]
-    rows = [*dim[:-1], dim[-1] + "\x1b[0m", *[f"out {i}" for i in range(140)], "", "❯ "]
+    rows = ["● Bash(pytest -q)", *dim[:-1], dim[-1] + "\x1b[0m", *[f"out {i}" for i in range(140)], "", "❯ "]
     monkeypatch.setattr(tmux, "_run", _prints("\n".join(rows) + "\n-1 80\n"))
     text = tmux.capture_pane("%1", mark_dim=True)
     sent = []
