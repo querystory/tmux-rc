@@ -147,6 +147,19 @@ def test_check_reports_the_digest_timer(tmp_path, timer):
     assert out.returncode == 0 and "MISSING" not in out.stdout
 
 
+@pytest.mark.parametrize(("settings", "warned"), [(None, False), ({}, True),
+                                                  ({"useG1Credits": False}, True),
+                                                  ({"useG1Credits": True}, False)])
+def test_check_warns_while_agy_credits_are_off(tmp_path, settings, warned):
+    if settings is not None:
+        agy = tmp_path / ".gemini/antigravity-cli"
+        agy.mkdir(parents=True)
+        (agy / "settings.json").write_text(json.dumps(settings))
+    out = agent_hooks("check", tmp_path)
+    assert ("useG1Credits" in out.stdout) == warned
+    assert "Traceback" not in out.stderr
+
+
 @pytest.mark.parametrize("harness", ["opencode", "freehand"])
 @pytest.mark.parametrize(("installed", "configured"), [(False, False), (True, False), (True, True)])
 def test_other_history_hooks(tmp_path, harness, installed, configured):

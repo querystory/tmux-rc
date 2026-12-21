@@ -20,7 +20,8 @@ def test_default_launchers(monkeypatch):
     monkeypatch.delenv("TMUXRC_LAUNCHERS", raising=False)
     labels = [e["label"] for e in S._launchers()]
     assert labels == [
-        "Claude", "Codex", "OpenCode", "omp", "Freehand", "Gemini", "Antigravity", "Shell",
+        "Claude", "Codex", "OpenCode", "omp", "Freehand", "Gemini", "Antigravity",
+        "Copilot", "Grok", "Qwen Code", "Devin", "Amp", "Droid", "Kiro", "Auggie", "Shell",
     ]
 
 
@@ -34,7 +35,7 @@ def test_launchers_inline_json_override(monkeypatch):
         },
     ]
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(cfg))
-    got = S._launchers()
+    got = [e for e in S._launchers() if not e.get("auto")]  # known agents follow, by default
     assert [e["label"] for e in got] == ["Claude (Fable)", "Claude (Bedrock)"]
     assert got[0]["command"] == "claude --model fable"
 
@@ -43,7 +44,7 @@ def test_launchers_file_override(monkeypatch, tmp_path):
     p = tmp_path / "launchers.json"
     p.write_text(json.dumps([{"label": "Opus", "command": "claude --model opus"}]))
     monkeypatch.setenv("TMUXRC_LAUNCHERS", str(p))
-    assert [e["label"] for e in S._launchers()] == ["Opus"]
+    assert [e["label"] for e in S._launchers() if not e.get("auto")] == ["Opus"]
 
 
 def test_launchers_bad_config_falls_back(monkeypatch):
@@ -343,7 +344,75 @@ def test_launchers_endpoint_flags_unavailable(monkeypatch):
     ]))
     client = TestClient(S.app)
     got = client.get("/api/launchers").json()["launchers"]
-    assert [e["label"] for e in got] == ["Claude", "Codex"]  # never hidden
+    assert [e["label"] for e in got[:2]] == ["Claude", "Codex"]  # never hidden
     assert "unavailable" not in got[0]
     assert "no-such-command-xyz" in got[1]["unavailable"]
     assert all("command" not in e for e in got)  # commands still never leave the daemon
+
+
+ADC = [{"label": "Antigravity", "command": "agy", "icon": "antigravity"},
+       {"label": "Antigravity (gcloud)", "command": "AGY_ADC_AUTH=true agy", "icon": "antigravity"}]
+
+
+@pytest.mark.parametrize(("activity", "birth", "tmux_says", "launcher", "personal", "status"), [
+    ("quota_blocked", "111", "", "Antigravity (gcloud)", True, 200),
+    ("running", "111", "", "Antigravity (gcloud)", True, 409),
+    ("quota_blocked", "222", "", "Antigravity (gcloud)", True, 409),
+    ("quota_blocked", "111", "", "Antigravity", True, 409),  # not an ADC launcher (any more)
+    ("quota_blocked", "111", "", "Antigravity (gcloud)", False, 409),  # agy gone, or on ADC
+    ("quota_blocked", "111", "kept", "Antigravity (gcloud)", True, 409)])  # a first tap won
+def test_a_quota_blocked_pane_restarts_on_a_launcher(monkeypatch, activity, birth, tmux_says,
+                                                     launcher, personal, status):
+    """The pane itself, in its own cwd, only while the incarnation the card showed is still
+    quota-blocked, checked again inside tmux: a stale tap must not kill a pane that moved on."""
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(ADC))
+    _resolves(monkeypatch)
+    pane = T.Pane("work", "1", "w", "0", "%9", "agy", "t", cwd="/src/app;", pid="111")
+    monkeypatch.setattr(T, "list_panes", lambda: [pane])
+    monkeypatch.setattr(T, "find_pane", lambda target: pane if target == "%9" else None)
+    calls = []
+    monkeypatch.setattr(T, "_run", lambda argv: calls.append(argv) or tmux_says)
+    monkeypatch.setattr(S.plan_usage, "personal_agy", lambda pid: personal and pid == "111")
+    state = {"pane_id": "%9", "activity": activity, "birth": "111"}
+    S.app.state.watcher = type("W", (), {"states": [state],
+                                         "pane_parse_valid": lambda self, pane_id: True,
+                                         "request_reparse": lambda self, pane_id: None})()
+    try:
+        r = TestClient(S.app).post("/api/windows", json={
+            "session": "work", "launcher": launcher, "replace": ["%9", birth]})
+    finally:
+        del S.app.state.watcher
+    assert r.status_code == status
+    guarded = [a for a in calls if a[0] == "if-shell"]
+    assert guarded == ([["if-shell", "-F", "-t", "%9", "#{==:#{pane_pid},111}",
+                         "respawn-pane -k -c '/src/app;' -t %9 -- 'AGY_ADC_AUTH=true agy'",
+                         "display-message -p kept"]]
+                       if status == 200 or tmux_says else [])
+
+
+@pytest.mark.parametrize(("command", "adc"), [
+    ("AGY_ADC_AUTH=true agy", True), ("AGY_ADC_AUTH=1 /opt/bin/agy --effort high", True),
+    ("AGY_ADC_AUTH=true", False), ("AGY_ADC_AUTH=true gemini", False), ("agy", False),
+    ("AGY_ADC_AUTH='unbalanced agy", False), ("AGY_ADC_AUTH=true\nagy", False),
+    ("AGY_ADC_AUTH=true; agy", False), ("'AGY_ADC_AUTH=true' agy", False),
+    ("AGY_ADC_AUTH='true' agy", True), ("AGY_ADC_AUTH='true agy", False),
+    ('GOOGLE_APPLICATION_CREDENTIALS="/tmp/demo key (1).json" AGY_ADC_AUTH=true agy', True),
+    ("AGY_ADC_AUTH=true agy >", False), ("AGY_ADC_AUTH=true agy )", False),
+    ("AGY_ADC_AUTH=true agy&&x", False), ("AGY_ADC_AUTH=$X agy", False),
+    ("AGY_ADC_AUTH=true agy#note", False)])
+def test_only_an_agy_launcher_on_adc_is_the_restart(command, adc):
+    assert S._adc_launcher(command) is adc
+
+
+def test_usage_names_the_adc_launcher_on_agy_logins(monkeypatch):
+    rows = [{"provider": "antigravity", "windows": []}, {"provider": "claude", "windows": []}]
+    S.app.state.usage = type("U", (), {"report": lambda self, past=0: rows})()
+    try:
+        monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(ADC))
+        assert [a.get("adc") for a in TestClient(S.app).get("/api/usage").json()["accounts"]] == [
+            "Antigravity (gcloud)", None]
+        shadowed = [ADC[0], {**ADC[1], "label": ADC[0]["label"]}]  # new_window runs the first
+        monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(shadowed))
+        assert "adc" not in TestClient(S.app).get("/api/usage").json()["accounts"][0]
+    finally:
+        del S.app.state.usage
