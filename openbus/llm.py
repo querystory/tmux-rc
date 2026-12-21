@@ -21,6 +21,7 @@ from concurrent.futures import Future
 from contextlib import suppress
 from functools import cache, partial
 from http.client import HTTPException
+from pathlib import Path
 
 from . import llm_compatible
 from .telemetry import emit_parse
@@ -66,7 +67,7 @@ _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 # it away — now it's recorded. Live totals also kept in-memory (see usage_totals()).
 _metrics = logging.getLogger("openbus.llm.metrics")
 if not _metrics.handlers:
-    _mpath = metrics_log()
+    _mpath = Path(metrics_log())
     try:  # private, as History requires of the folder it shares, and so is the file
         _mpath.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.close(os.open(_mpath, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))

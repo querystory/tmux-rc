@@ -127,7 +127,7 @@ def _missing(error: OSError) -> None:
 def _local() -> list:
     """What stays this host's own, never archived nor replaced by an import: the user's voice, the
     cost ledger."""
-    return [(live_record.root(), None), (config.metrics_log(), None)]
+    return [(live_record.root(), None), (Path(config.metrics_log()), None)]
 
 
 def _entries(parts=PARTS):
