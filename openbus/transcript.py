@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime
 from functools import lru_cache
@@ -139,6 +140,13 @@ def _codex_file(pane: Pane, text: str) -> Path | None:
     return sid and _codex_rollout(home, sid, _stamp(home / "sessions" / time.strftime("%Y/%m/%d")))
 
 
+def latest(rollout: Path, thread: str) -> Path:
+    """Where a Codex thread goes on: resumed, it continues in a new rollout."""
+    home = rollout.parents[4]
+    today = home / "sessions" / time.strftime("%Y/%m/%d")
+    return _codex_rollout(home, thread, _stamp(today)) or rollout
+
+
 def _text(blocks) -> str | None:
     # Claude tags text blocks "text"; Codex has written both "Text" and "text".
     texts = [b["text"] for b in blocks if isinstance(b, dict) and b.get("type") in ("text", "Text")
@@ -205,7 +213,23 @@ def last_reply(pane: Pane, text: str) -> str | None:
     """The agent's latest message in its current turn: a new user message clears it, so
     a reply from an earlier turn is never mistaken for what is on screen now."""
     path = _path(pane, text)
-    return path and _reply(path, _stamp(path))
+    return path and reply(path)
+
+
+def reply(path: Path) -> str | None:
+    """The same, of a transcript: the agent's closing message once it has finished."""
+    return _reply(path, _stamp(path))
+
+
+def told(path: Path) -> str:
+    """What the agent told the user in all its turns, whole: links anywhere in one count."""
+    return _told(path, _stamp(path))
+
+
+@lru_cache(maxsize=1024)
+def _told(path: Path, _stat: tuple) -> str:
+    return "\n".join(said for who, said in turns(path, 50, sys.maxsize, reader=True)
+                     if who == "assistant")
 
 
 def turn(pane: Pane, text: str) -> str | None:
