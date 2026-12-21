@@ -7,7 +7,7 @@
 // could vary on.
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { PHONE, STILL, WIDE, chat, pace, settle, start, startDemo } from "./demo_browser.mjs";
+import { PHONE, STILL, WIDE, chat, pace, servePins, settle, start, startDemo } from "./demo_browser.mjs";
 
 const [out = ".screenshots", tree = process.cwd()] = process.argv.slice(2);
 const IS_BASE = process.env.TMUXRC_SHOT_SIDE === "base";
@@ -72,6 +72,9 @@ const SHOTS = [
   ["mobile-activity", PHONE, "dark", "#view=dashboard", reach(".atlas-pulse", true)],
   ["mobile-list", PHONE, "light", ""],
   ["mobile-list-dark", PHONE, "dark", ""],
+  // Two sessions pinned (docs/design/sidebar.md): a shell first, whose place its idleness doesn't move.
+  ["mobile-pinned", PHONE, "light", "", twoPinned("#pane-list")],
+  ["wide-pinned", WIDE, "light", "#pane=%259", twoPinned("#side-list")],
   ["mobile-settings", PHONE, "light", "", phoneSettings],
   ["mobile-usage", PHONE, "light", "", (page) => page.click("#usage")],
   ["mobile-usage-detail", PHONE, "dark", "#view=usage"],
@@ -141,6 +144,15 @@ const SHOTS = [
   ["wide-snoozed", WIDE, "light", "#pane=%2548", snoozePane],
 ];
 
+function twoPinned(list) {
+  return async (page) => {
+    if (!await page.locator("#pin-pane").count()) return; // a base without pins
+    await servePins(page, new Map([["%6", 1], ["%9", 2]]));
+    await page.reload();
+    await page.addStyleTag({ content: STILL });
+    await loud(page.locator(list).getByText("Pinned", { exact: true }).waitFor(), "no Pinned group");
+  };
+}
 async function openSnoozeSheet(page) {
   if (IS_BASE && !await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
   await loud(page.click("#question-snooze"), "could not click Snooze button");

@@ -39,6 +39,7 @@ from .llm import _DEADLINE_S, backing_off, classify_text, dated, summarize_event
 from .pr_titles import PRTitles, shown
 from .repository import github_repository
 from .restore import Recorder
+from .session_pins import SessionPins
 from .telemetry import emit_pane_event
 
 logger = logging.getLogger(__name__)
@@ -348,6 +349,7 @@ class Watcher:
         self.target = target
         # A one-pane watch list sees one pane, and must never replace a server's snapshot.
         self._recorder = Recorder(history) if history and not target else None
+        self.pins = SessionPins()
         self.use_llm = use_llm
         self._warned_no_target = False  # warn once, not every poll
         self.states: list[dict] = []  # raw LLM JSON dicts, piped straight to the UI
@@ -706,7 +708,8 @@ class Watcher:
             merged = []
             for x in self.states:
                 if x.get("pane_id") == pane_id:
-                    card = dict(_latest({**s, "tmux_active": x.get("tmux_active")}, x))
+                    card = dict(_latest({**s, "tmux_active": x.get("tmux_active"),
+                                                  "pinned": x.get("pinned")}, x))
                     self._apply_snooze_locked(card, now)
                     merged.append(card)
                 else:
@@ -727,6 +730,26 @@ class Watcher:
                 # don't fail the request over a wake we no longer need — a pane id stays
                 # in _force_parse (if forced) for a running loop's next tick.
                 pass
+
+    def pin(self, pane_id: str, birth: str, session: str | None, unpin: float | None) -> bool:
+        """Pin this pane's session, or `unpin` the pin made then (session_pins), published at
+        once; False if the deck no longer shows this incarnation, or nothing proves which tmux
+        server it is on."""
+        with self._publish_lock:
+            card = next((s for s in self.states
+                         if s.get("pane_id") == pane_id and s.get("birth") == birth), None)
+            if not (card and self._server):
+                return False
+            if unpin:
+                self.pins.unpin(unpin)
+            else:
+                self.pins.pin(pane_key(self._server, pane_id, birth), card, session)
+            self.states = [{**s, "pinned": self.pins.at(s)} for s in self.states]
+            self._bump_state_if_changed(self.states)
+        if self._recorder:  # follow it from now, not from up to a minute on
+            self._recorder.due()
+        self.wake()
+        return True
 
     def drop_panes(self, pane_ids: set[str]) -> None:
         """Unpublish panes the daemon just killed, so the next /api/state omits them rather
@@ -956,12 +979,12 @@ class Watcher:
             self._gc(set())  # confirmed server absence ends every pane lifetime
             self._publish_states([])
             return
-        history_server = None
-        if self.history is not None:
-            try:
-                history_server = tmux.server_uid(strict=True)
-            except (OSError, subprocess.CalledProcessError):
-                pass  # Publish UI state, but leave history unobserved without proof.
+        server = None
+        try:
+            server = tmux.server_uid(strict=True)
+        except (OSError, subprocess.CalledProcessError):
+            pass  # Publish UI state, but leave history unobserved without proof.
+        history_server = server if self.history is not None else None
         # Multi-pane: watch every pane (or just the configured target if set). Each
         # pane's per-tick work is keyed by pane.id, so panes are fully independent.
         if self.target:
@@ -985,7 +1008,7 @@ class Watcher:
             panes = tmux.dedupe_grouped(rows)
         if history_server and self._checkpoints is None:
             self._load_checkpoints(history_server, None if self.target else panes)
-        self._server = history_server
+        self._server = server
         if not panes:
             self._collection_failed = False
             if not self.target:
@@ -1010,6 +1033,10 @@ class Watcher:
                     self._forget(p.id)  # recycled id: emits pane_removed for the old occupant
                 self._birth[p.id] = p.pid
             self._pane_event("pane_created", pane_id=p.id, label=p.label, tool=None)
+        # The saved pins, before any card publishes; moves wait for the sample, taken this tick
+        # where a pin's pane has just closed.
+        if server and self.pins.resolve(server, panes, {}, 0) and self._recorder:
+            self._recorder.due()
         # Publish identity BEFORE the slow work whenever a pane the phone has never seen
         # is in this inventory — at startup (every pane is new) and equally when a window
         # is opened mid-session (#176 generalized). Discovery is cheap; making a brand-new
@@ -1127,8 +1154,10 @@ class Watcher:
         # it must match the window numbers the user sees in tmux's own status bar.
         # (Activity grouping is a client concern now; we used to sort waiting-first.)
         self._checkpoint(states, panes)
-        if self._recorder:
-            self._recorder.tick(states, screens=self.snapshots)
+        if r := self._recorder:
+            r.tick(states, screens=self.snapshots)
+        if server:  # after the sample, in this tick, so a restart finds the pins moved
+            self.pins.resolve(server, panes, r.sessions if r else {}, r.sampled if r else 0)
         self._collection_failed = not collected
         self._publish_states(states, record_history=history_complete and history_server is not None,
                              history_server=history_server, unread=unread)
@@ -1203,7 +1232,8 @@ class Watcher:
         now = time.time()
         with self._publish_lock:
             shown = {s.get("pane_id"): s for s in self.states}
-            self.states = [dict(_latest(s, shown.get(s.get("pane_id")))) for s in states]
+            self.states = [{**_latest(s, shown.get(s.get("pane_id"))), "pinned": self.pins.at(s)}
+                           for s in states]
             for s in self.states:
                 self._apply_snooze_locked(s, now)
             self._booted = True
@@ -1296,6 +1326,7 @@ class Watcher:
                 s.get("activity"), s.get("tool"), s.get("events_seq"),
                 s.get("model"),  # the transcript's, stamped on an unreparsed screen too
                 s.get("secret"),  # the composer mode: a tty change with an unchanged screen
+                s.get("pinned"),
                 bool(s.get("stale")),  # crossing the line moves the pane to Stale; idle as ever
                 (s.get("stale") or {}).get("verdict"),  # judged off the tick: lands on a later one
                 tuple(tuple(map(p.get, ("repo", "number", "title", "draft", "state")))

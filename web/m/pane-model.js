@@ -103,6 +103,9 @@ export function markWorking(img, pane, logos) {
 export const shownAt = (p) => Number(p.stale?.since) || Number(p.state_since) || lastActivity(p);
 // List order matches the ages shown: "now" rows first, then the youngest age.
 export const newestFirst = (a, b) => isRunning(b) - isRunning(a) || shownAt(b) - shownAt(a);
+// The list's Pinned group, in the order pinned (the daemon's `pinned`, when each was:
+// session_pins.py).
+export const pinnedOf = (panes) => panes.filter((p) => p.pinned).sort((a, b) => a.pinned - b.pinned);
 // How long the pane has been in its current state; a row shows "now" while it works.
 // No timestamp at all reads as no age, not as time since the epoch.
 export const since = (p, nowMs = Date.now()) => {

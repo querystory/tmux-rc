@@ -9,7 +9,7 @@ os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = ""  # set, so a later .env load can'
 
 import pytest
 
-from openbus import google_quota, llm, push, tmux, transcript, watcher
+from openbus import google_quota, llm, push, session_pins, tmux, transcript, watcher
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -48,6 +48,12 @@ def _vertex_project(monkeypatch):
 def _no_agent_transcripts(monkeypatch, tmp_path):
     """The watcher reads agent transcripts from these homes; never the dev's real ones."""
     monkeypatch.setattr(transcript, "_home", lambda pane, tool: tmp_path / tool)
+
+
+@pytest.fixture(autouse=True)
+def _own_session_pins(monkeypatch, tmp_path):
+    """Every watcher reads and saves the pinned sessions: never the dev's real ones."""
+    monkeypatch.setattr(session_pins, "store", lambda: tmp_path / "session_pins.json")
 
 
 @pytest.fixture(autouse=True)

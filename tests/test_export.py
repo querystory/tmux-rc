@@ -15,8 +15,10 @@ from pathlib import Path
 
 import pytest
 
-from openbus import config, export, history
+from openbus import accounts, config, export, history, session_pins
 from openbus.history import History
+
+PIN = '[{"pane": "boot:1:%1:10", "session": "s1", "at": 1.5}]'
 
 
 @pytest.fixture
@@ -27,6 +29,9 @@ def home(monkeypatch, tmp_path):
     monkeypatch.setattr(export, "_agents_running", list)
     places = export.places  # the checkout's own .env stays out of it
     monkeypatch.setattr(export, "places", lambda: {**places(), ".env": tmp_path / "none"})
+
+    monkeypatch.setattr(session_pins, "store",  # each home's own
+                        lambda: accounts.store_path().with_name("session_pins.json"))
 
     def at(name):
         (tmp_path / name).mkdir()
@@ -50,6 +55,7 @@ def source(home):
                    (f"{old}/.codex",))
     write(old / ".local/state/tmux-rc/accounts.json", json.dumps({f"{old}/.claude": {}}))
     write(old / ".local/state/tmux-rc/published.json", '{"gs://b/tea": {"a.txt": ""}}')
+    write(old / ".local/state/tmux-rc/session_pins.json", PIN)
     write(old / ".local/state/tmux-rc/push.json", "{}")
     write(old / ".local/share/tmux-rc/mocks/a/index.html")
     write(old / ".local/share/tmux-rc/docs/index.html")
@@ -96,6 +102,7 @@ def test_round_trip(home, monkeypatch, tmp_path):
     assert json.loads((new / ".local/state/tmux-rc/accounts.json").read_text()) == {
         f"{new}/.claude": {}}
     assert (new / ".local/state/tmux-rc/published.json").exists()  # unpublish finds the copy
+    assert (new / ".local/state/tmux-rc/session_pins.json").read_text() == PIN
     assert (new / ".claude/projects/-demo/s1.jsonl").exists()
     assert (new / ".claude-work/settings.json").readlink() == new / ".claude/projects"
     assert (new / ".claude/.credentials.json").read_text() == "this host's"  # kept, not imported

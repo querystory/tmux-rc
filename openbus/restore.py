@@ -31,6 +31,7 @@ from .expunge import (
     codex_thread,
     codex_thread_shown,
 )
+from .history import pane_key
 from .plan_usage import ENV
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,13 @@ class Recorder:
         self._bound: dict[str, tuple[tuple, dict]] = {}  # pane id -> ((pid, start), binding)
         self._named: set[str] = set()  # panes _bound holds by what their screen named
         self._titles: dict[str, tuple] = {}  # pane id -> (title, client, own) last seen
+        # pane_key (on tmux.server_uid) -> the session it held at `sampled`, for session_pins
+        self.sessions: dict[tuple, str] = {}
+        self.sampled = 0.0
+
+    def due(self) -> None:
+        """Sample on the next tick rather than up to a minute on."""
+        self._at = 0.0
 
     def tick(self, states: list[dict], now: float | None = None,
              screens: dict | None = None) -> None:
@@ -82,8 +90,9 @@ class Recorder:
         self._at = now
         try:
             server = identity()
-            payload = json.dumps(self._snapshot(states, screens or {}), sort_keys=True,
-                                 separators=(",", ":"))
+            snapshot = self._snapshot(states, screens or {}, server.rpartition(":")[0])
+            self.sampled = now  # this tick's, though a Pin may have reset _at meanwhile
+            payload = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
             if identity() != server:  # a replacement's workspace, not the dead one's
                 return
             with self.history.connect() as db:
@@ -99,14 +108,16 @@ class Recorder:
         except (OSError, IndexError, ValueError, sqlite3.Error, subprocess.SubprocessError):
             logger.warning("Could not record the workspace snapshot", exc_info=True)
 
-    def _snapshot(self, states: list[dict], screens: dict) -> dict:
+    def _snapshot(self, states: list[dict], screens: dict, server: str = "") -> dict:
         by_pane = {s.get("pane_id"): s for s in states}
         sessions: dict[str, dict] = {}
         windows: dict[str, dict] = {}
         rows = tmux.rows("list-panes", _PANES)
+        pids = {r[10]: r[13] for r in rows}
         # The title the agent set, never a name the user gave the pane (Pane.display_title).
         titles = {r[10]: "\t".join(r[16:]) for r in rows}
-        seen, bound = set(), self._bindings({r[10]: r[13] for r in rows}, screens, titles)
+        seen, bound = set(), self._bindings(pids, screens, titles)
+        self.sessions = {pane_key(server, p, pids[p]): b["session_id"] for p, b in bound.items()}
         for (name, path, group, wid, windex, current, wname, auto, zoomed, layout,
              pane, index, active, _pid, cwd, command, *_title) in rows:
             if name not in sessions:
