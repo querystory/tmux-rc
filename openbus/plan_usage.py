@@ -465,7 +465,7 @@ class PlanUsage:
         fam = name.split(" ", 1)[-1]
         return bool(self.history) and any(
             self.history.used_since(tool, key, f"{google_quota.window_name(s)} {fam}",
-                                    now - USED_DAYS * 86400) for s in google_quota.SPANS)
+                                    now - USED_DAYS * 86400, now) for s in google_quota.SPANS)
 
     def _prior(self, tool: str, key: str, now: float) -> dict:
         """The length each window still open was read as (google_quota.span)."""

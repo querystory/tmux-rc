@@ -299,7 +299,7 @@ function setup(root, refetch, icon) {
     const more = usageDays();
     picked = r; zoom = null;
     if (usageDays() > more) refetch();
-    paint();
+    view.again(); // its extent and the clock, read afresh
   });
   // Which accounts to chart: the header-picker menu the list's filter uses, several at once,
   // open while picking. None ticked is all.
