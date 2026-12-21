@@ -23,7 +23,7 @@ import { setupStale } from "/m/stale.js";
 import { setupSideBySide } from "/m/side-by-side.js";
 import { setupReport } from "/m/report.js";
 import { setupPrs } from "/m/prs.js";
-import { setupPrEntries, plainPr, plain } from "/m/pr-entry.js";
+import { setupPrEntries, plainPr, plain, needsLines } from "/m/pr-entry.js";
 import { setupMoves, mover, failure, carries, OTHER_AGENT, AGENT, MAYBE_MOVED } from "/m/move.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
 import { noteMachines, hasPeers, hubName, machineNames, machineChip, peerOf, onMachines, accountOnMachines, dirsOnMachines } from "/m/machines.js";
@@ -1749,8 +1749,8 @@ function renderRichContent(pane) {
   for (const [id, list] of [["screen-group", links], ["pr-group", prs], ["page-group", pages]]) { show(id, !!list.length); text($(id).querySelector(".count"), list.length); }
   // Three of each kind; the header unfolds the rest of the PRs, or opens all the pages.
   renderLinks($("links"), links);
-  // Only for a PR that is open and nothing more is known of: no export, or one newer than it.
-  const changes = prs.some((pr) => ["Open", "Draft"].includes(pr.state) && prEntries.at(pr.href) === null) ? prChanges(pane) : {};
+  // Only for a PR nothing more is known of: no export, or one newer than it.
+  const changes = prs.some((pr) => needsLines(pr, prEntries.at(pr.href))) ? prChanges(pane) : {};
   renderLinks($("pr-links"), prs.slice(0, 3), false, changes);
   renderLinks($("pr-more"), prs.slice(3), false, changes);
   show("more-prs", prs.length > 3); text($("more-prs").firstChild, `${prs.length - 3} more`);
