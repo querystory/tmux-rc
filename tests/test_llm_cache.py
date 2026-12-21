@@ -444,6 +444,53 @@ def test_discarded_replacement_created_during_cooldown_is_deleted(env):
     assert len(fake.deletes) == 1 and fake.deletes[0].endswith("/cachedContents/2")
 
 
+def test_discarded_successful_renewal_after_concurrent_403_is_deleted(env):
+    fake, clock = env
+    initial_ttl = llm._CACHE_INITIAL_TTL_S
+    margin = llm._CACHE_MARGIN_S
+    _warm_cache(clock, cached_reads=0)
+    clock.advance(initial_ttl - margin - 20)
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"recent-{i}") == {"activity": "idle"}
+        clock.advance(2)
+
+    update_started = threading.Event()
+    release_update = threading.Event()
+
+    def slow_succeeding_update(*, name, config):
+        update_started.set()
+        assert release_update.wait(5), "update not released"
+        fake.updates.append((name, config))
+        return SimpleNamespace(name=name)
+
+    fake.update_hook = slow_succeeding_update
+    clock.advance(20)
+    try:
+        assert llm.classify_text(_LONG_SYSTEM, "trigger-renew") == {"activity": "idle"}
+        assert update_started.wait(5)
+
+        # Concurrent generation gets cache-403 -> evicts live cache while renewal is in flight.
+        def reject_403(**kwargs):
+            if kwargs["config"].cached_content:
+                raise _APIError(
+                    "403 PERMISSION_DENIED on cachedContent",
+                    code=403, status="PERMISSION_DENIED",
+                )
+            return SimpleNamespace(text='{"activity": "idle"}', usage_metadata=None)
+
+        fake.generate_hook = reject_403
+        assert llm.classify_text(_LONG_SYSTEM, "concurrent-403") == {"activity": "idle"}
+    finally:
+        release_update.set()
+        llm._wait_prompt_caches()
+
+    # Renewed cache was concurrently evicted -> must not be reinstalled and must be deleted.
+    entry = next(iter(llm._prompt_caches.values()))
+    assert entry.live is None
+    assert len(fake.updates) == 1
+    assert len(fake.deletes) == 1 and fake.deletes[0].endswith("/cachedContents/1")
+
+
 def test_concurrent_cache_403_during_create_config_skips_caches_create(env, monkeypatch):
     fake, clock = env
     initial_ttl = llm._CACHE_INITIAL_TTL_S
@@ -1328,8 +1375,9 @@ def test_unrelated_403_and_429_are_not_retried_and_keep_cache(env):
 
 
 @pytest.mark.parametrize(("exc", "cooldown"), [
-    (_APIError("INVALID_ARGUMENT: content too small", code=400), llm._CACHE_RETRY_PERM_S),
-    (TimeoutError("cache create timed out"), llm._CACHE_RETRY_TEMP_S),
+    (_APIError("INVALID_ARGUMENT: content too small", code=400), 3600),
+    (TimeoutError("cache create timed out"), 600),
+    (_APIError("429 RESOURCE_EXHAUSTED", code=429, status="RESOURCE_EXHAUSTED"), 300),
 ])
 def test_create_failure_cools_down_without_arming_backoff(env, exc, cooldown):
     fake, clock = env
@@ -1343,13 +1391,15 @@ def test_create_failure_cools_down_without_arming_backoff(env, exc, cooldown):
     _warm_cache(clock, use_once=False)
     assert len(attempts) == 1 and not llm.backing_off()
 
-    # Inside cooldown: no retry of caches.create, parses keep succeeding uncached.
+    # Just before cooldown ends (exceeding the 3-hit gate): still paused, parses succeed inline.
     clock.advance(cooldown - 10)
-    assert llm.classify_text(_LONG_SYSTEM, "p-cd") == {"activity": "idle"}
+    for i in range(llm._CACHE_MIN_HITS):
+        assert llm.classify_text(_LONG_SYSTEM, f"p-cd-{i}") == {"activity": "idle"}
+        clock.advance(1)
     llm._wait_prompt_caches()
     assert len(attempts) == 1
 
-    # After cooldown expires: cache creation can succeed again once hit gate is met.
+    # After cooldown expires: cache creation resumes cleanly once hit gate is met.
     fake.create_hook = None
     clock.advance(20)
     _warm_cache(clock, use_once=True)

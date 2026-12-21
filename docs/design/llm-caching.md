@@ -135,15 +135,17 @@ operational guardrails for real multi-agent fleets:
   `TMUXRC_LLM_CACHE_TTL_S` only if at least 3 successful cached reads occurred within the
   tight recent renewal window (`min(240s, initial_ttl / 2)`); quieter caches expire
   naturally instead of paying for an extension.
-- **Fail-open error isolation**: cache creation failures cool down per key and leave reads
-  running inline without arming the shared backoff. Non-404 renewal failures pause renewal
-  and recreation attempts (5m for transient timeouts/429/5xx; 1h for permanent
-  `400`/`403`/`501`) without calling `caches.create`, while continuing to serve the
-  existing live cache until expiry (generation itself evicts it only if rejected). Only
-  `404` / `NOT_FOUND` on renewal falls through to recreate the replacement directly at
-  full `TMUXRC_LLM_CACHE_TTL_S` (rechecking pause/eviction immediately before
-  `caches.create`, and best-effort deleting the unused replacement if a concurrent
-  rejection arrives while creation is in flight). Mid-flight 404/400/403 cache rejections
-  on generation evict the entry, retry once inline with `system_instruction`, and apply
-  per-key cooldowns (1h for unsupported/permission 400/403; 5m if a newly created cache
-  fails before serving a single request).
+- **Fail-open error isolation**: cache creation failures cool down per key (5m on explicit
+  429, at least the requested cache TTL on ambiguous timeout/5xx so an already-created
+  cache isn't duplicated, 1h on permanent 400/403/404/501) and leave reads running inline
+  without arming the shared backoff. Non-404 renewal failures pause renewal and recreation
+  attempts (5m for transient timeouts/429/5xx; 1h for permanent `400`/`403`/`501`) without
+  calling `caches.create`, while continuing to serve the existing live cache until expiry
+  (generation itself evicts it only if rejected; a successful renewal whose entry was
+  concurrently evicted is best-effort deleted). Only `404` / `NOT_FOUND` on renewal falls
+  through to recreate the replacement directly at full `TMUXRC_LLM_CACHE_TTL_S`
+  (rechecking pause/eviction immediately before `caches.create`, and best-effort deleting
+  the unused replacement if a concurrent rejection arrives while creation is in flight).
+  Mid-flight 404/400/403 cache rejections on generation evict the entry, retry once inline
+  with `system_instruction`, and apply per-key cooldowns (1h for unsupported/permission
+  400/403; 5m if a newly created cache fails before serving a single request).

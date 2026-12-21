@@ -533,9 +533,12 @@ def _error_code(exc: BaseException) -> int | None:
     return code if isinstance(code, int) else None
 
 
-def _note_cache_failure(entry: _CacheEntry, exc: Exception, op: str) -> None:
+def _note_cache_failure(
+    entry: _CacheEntry, exc: Exception, op: str, *, min_cooldown: int = 0,
+) -> None:
     code = _error_code(exc)
-    cooldown = _CACHE_RETRY_PERM_S if code in (400, 403, 404, 501) else _CACHE_RETRY_TEMP_S
+    base = _CACHE_RETRY_PERM_S if code in (400, 403, 404, 501) else _CACHE_RETRY_TEMP_S
+    cooldown = max(base, min_cooldown)
     now = _cache_now()
     with _cache_lock:
         entry.retry_after = max(entry.retry_after or 0.0, now + cooldown)
@@ -548,6 +551,12 @@ def _note_cache_failure(entry: _CacheEntry, exc: Exception, op: str) -> None:
     logger.warning(
         "Prompt cache %s failed (%s); %s for %ds", op, str(exc)[:120], effect, remaining,
     )
+
+
+def _delete_cache_best_effort(caches, name: str) -> None:
+    if (delete := getattr(caches, "delete", None)) is not None:
+        with suppress(Exception):
+            delete(name=name)
 
 
 def _warm_cache_auth(client) -> None:
@@ -732,12 +741,17 @@ def _run_cache_worker(
                 )
                 t_recv = _cache_now()
                 server_exp, safe_until, max_until = _cache_expiry(updated, ttl, t_send, t_recv)
+                discarded = False
                 with _cache_lock:
                     if entry.live is not None and entry.live[0] == target_name:
                         entry.live = (target_name, safe_until, max_until)
                         entry.server_expire = server_exp
                         entry.ambiguous_update = None
                         entry.probe_retry_after = 0.0
+                    else:
+                        discarded = True
+                if discarded:
+                    _delete_cache_best_effort(caches, target_name)
                 return
             except Exception as e:  # noqa: BLE001 - recreate only on 404 / NOT_FOUND
                 code = _error_code(e)
@@ -786,12 +800,16 @@ def _run_cache_worker(
             elif paused:
                 return
 
+        create_sent = False
         t_send = _cache_now()
         try:
+            create_sent = True
             created = caches.create(model=model, config=create_config)
             t_recv = _cache_now()
         except Exception as e:  # noqa: BLE001 - cache failure must never break a parse
-            _note_cache_failure(entry, e, "create")
+            code = _error_code(e)
+            is_ambiguous = create_sent and (code is None or code >= 500) and code != 501
+            _note_cache_failure(entry, e, "create", min_cooldown=ttl if is_ambiguous else 0)
             return
         name = getattr(created, "name", None)
         if not name:
@@ -809,9 +827,8 @@ def _run_cache_worker(
                 entry.cached_hits.clear()
             else:
                 discarded = True
-        if discarded and (delete := getattr(caches, "delete", None)) is not None:
-            with suppress(Exception):
-                delete(name=name)
+        if discarded:
+            _delete_cache_best_effort(caches, name)
     finally:
         with _cache_lock:
             entry.inflight = False
