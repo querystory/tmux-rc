@@ -216,6 +216,10 @@ From then on the two diverge under one session id, each in its own dir, which is
 same thing as resuming one session twice and confuses nothing that looks a session up
 by its dir.
 
+The new pane starts with the pull requests the session worked on, under the id it has
+there. They are learned from screens, and the resumed one may never show an old PR again.
+One that was never tied to a session goes along untied, as it may be an earlier one's.
+
 What is copied is decided by testing what `--resume` needs, not by copying the whole
 session's footprint. The transcript alone is enough: a second, logged-in account given
 only the `.jsonl` answered from the conversation's context, with nothing tying the session
