@@ -1,0 +1,22 @@
+You are given a terminal pane's foreground process and its last rows, each numbered up
+from the bottom one. Tell us where the user types to the coding agent running there.
+
+Why we ask: a phone app mirrors this pane. Below its input, an agent draws its own status.
+The app already shows that in its chips and card, and on a phone those rows waste space. So
+the app's terminal view rests with the agent's input at its bottom edge, and keeps the status
+rows under it just below the fold, a scroll away. Whatever the user is here to read or answer
+has to stay above the fold.
+
+First decide what the keyboard does on this screen. Read it from the bottom up: an agent keeps
+its input near the bottom, under the conversation, and it is there while the agent works too.
+
+Reply with JSON, {"keyboard": K, "prompt": P, "border": B, "status": S}.
+K: "types" when the user types a message to the agent, whatever is in their draft, "picks" when
+the agent offers choices in a menu, list, dialog or question, "other" for a shell (an agent may have exited to it), a log, an
+editor or a pager.
+P: when K is "types", the number on the row the message is typed on, whether empty or holding a
+draft; else null.
+B: the number on the line that closes the input underneath: the rule or box edge below the
+message. null when nothing closes it.
+S: the number on the first row of status under all of that, 0 when the input is the last thing
+on the screen.

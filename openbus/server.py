@@ -111,6 +111,7 @@ from . import (  # noqa: E402
     teleport,
     tmux,
 )
+from . import footer as footers  # noqa: E402
 from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import picker_digest, prompt_gone  # noqa: E402
@@ -1238,6 +1239,14 @@ def _pane_err(e: subprocess.CalledProcessError) -> HTTPException:
     )
 
 
+def _footer_read_for(request: Request | None, pane_id: str) -> bool:
+    """May this viewer's frame go to the model? Not for a foreign page, whose GET reaches here
+    though it can't read the answer, nor for a pane the watcher was not set to read."""
+    states = getattr(getattr(app.state, "watcher", None), "states", ())
+    return not (request is not None and request.scope.get("foreign")) and any(
+        s.get("pane_id") == pane_id for s in states)
+
+
 # Live view (docs/design/live-view.md): long-poll — hold until the screen differs
 # from what the client displays, then send the WHOLE colored frame (v1 is full
 # frames by design: resize/reflow/alt-screen all reduce to "new frame", no delta
@@ -1257,17 +1266,22 @@ async def live_frame(
     frame: str = "",
     session: str = "",
     question: str = "",
+    footer: int | None = None,
 ):
     """One long-poll round: the client sends the hash of the frame it's showing and
     we answer with a newer colored frame, or {frame: same} after ~25s of no change
     (the client immediately re-holds). Captures run in a worker thread on a 250ms
-    cadence — decoupled from the watcher, never an LLM call. An idle watched pane
+    cadence — decoupled from the watcher, never waiting on an LLM call. An idle watched pane
     costs one request per hold; a busy one streams responses back-to-back.
 
     The change hash is over the RAW colored frame — every visible change (including a
     spinner tick or ticking timer) is a new frame, because live mode means live. The
     client repaints only when the rendered HTML actually differs (no-op skip otherwise),
     so full fidelity here does not flicker.
+
+    `footer` is how many status rows under the input the client rests above: a new count
+    (openbus/footer.py) is answered like a new frame, without the frame if that is the same.
+    A client that sends none (a page from before it existed) gets none, and no read is made.
 
     `session` is the client's per-page-load UUID: the summable spine for live-time /
     usage telemetry (see docs/design/live-telemetry.md). We stamp presence once per
@@ -1276,10 +1290,16 @@ async def live_frame(
     deadline = started + LIVE_HOLD_SECONDS
     stamped = False
     while True:
+        if request is not None and await request.is_disconnected():
+            return {}  # they left during the pause: nothing to capture for them
         try:
             text, top, screen, token = await asyncio.to_thread(_live, pane_id)
         except subprocess.CalledProcessError as e:
             raise _pane_err(e) from None
+        if request is not None and await request.is_disconnected():
+            return {}  # they left: this screen, maybe printed since, is not read for them
+        under = None if footer is None else (
+            footers.count(pane_id, text) if _footer_read_for(request, pane_id) else 0)
         # Presence ONCE per round, on the FIRST successful capture: a viewer of a live
         # pane counts (even mid-hold), but a 404/wedged pane never flips has_live_viewer
         # true (that would suppress parse-throttling for a phantom viewer). Stamping every
@@ -1291,7 +1311,8 @@ async def live_frame(
         h = tmux.frame_id(text, top, screen)  # full digest: a truncated hash could collide
         # a changed frame onto the client's hash and stall the stream
         changed = h != frame
-        if changed or token != (question or None) or time.monotonic() >= deadline:
+        if (changed or token != (question or None) or under != footer
+                or time.monotonic() >= deadline):
             _emit_live_round(
                 request,
                 pane_id,
@@ -1305,7 +1326,8 @@ async def live_frame(
             # coming and going (openbus/fit.py), even when that leaves the text unchanged.
             alt = await asyncio.to_thread(fit.alternate, pane_id)
             new = {"text": text, "top": top, "screen": screen} if changed else {}
-            return {"frame": h, "alt": alt, **new, **({"question": token} if token else {})}
+            return {"frame": h, "alt": alt, "footer": under, **new,
+                    **({"question": token} if token else {})}
         await asyncio.sleep(LIVE_CHECK_SECONDS)
 
 
