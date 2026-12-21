@@ -223,6 +223,9 @@ def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
     assert sent[0].count("tool row 348\n") == 2 and "tool row 347" not in sent[0]  # prior too
     panel = f"{tmux.SIDE_PANEL}\nfiles\n{tmux.VISIBLE_SCREEN}"  # goes whole, like the screen
     assert panel in tmux.llm_view(text.replace(tmux.VISIBLE_SCREEN, panel))
+    rows = [f"h{i}" for i in range(tmux.HISTORY_ROWS)]  # a marker-only row is not a row of ink
+    marked = "\n".join([tmux.DIM_OPEN, *rows, tmux.DIM_CLOSE + tmux.VISIBLE_SCREEN, "s"])
+    assert tmux.llm_view(marked) == marked
     plain = tmux.strip_dim(text)[-2000:]  # no boundary: all of it is the screen
     assert tmux.llm_view(plain) == plain
 

@@ -958,7 +958,7 @@ def llm_view(text: str) -> str:
     head, panel, side = head.rpartition(SIDE_PANEL)
     head, side = (head, side) if panel else (side, "")
     rows = head.split("\n")
-    inked = [i for i, row in enumerate(rows) if row.strip()]
+    inked = [i for i, row in enumerate(rows) if strip_dim(row).strip()]  # a lone marker is no ink
     if len(inked) <= HISTORY_ROWS:
         return text
     kept = "\n".join(rows[inked[-HISTORY_ROWS]:])
