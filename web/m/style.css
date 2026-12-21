@@ -1562,7 +1562,8 @@ dialog label.mv-s { margin: 0; color: var(--fg); cursor: pointer; }
 .mv-s.moved > svg { color: var(--accent); }
 .mv-s.refused > svg { color: var(--red); }
 .mv-s.later { color: var(--muted); }
-.mv-spin { flex: none; width: 18px; height: 18px; margin: 1px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: logo-spin .8s linear infinite; }
+.mv-spin { flex: none; width: 18px; height: 18px; margin: 1px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) { .mv-spin { animation: logo-spin .8s linear infinite; } }
 .mv-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 11px; padding: 0; text-align: left; }
 .mv-old { min-width: 0; max-width: 45%; font-size: 12.5px; color: var(--muted); }
 .mv-old button { min-height: 36px; padding: 0 12px; border-radius: 8px; color: var(--fg); font-size: 13px; font-weight: 600; }
