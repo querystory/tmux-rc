@@ -206,7 +206,8 @@ def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
     # viewport: the viewport goes whole, history fills what is left of LLM_ROWS, and a dim
     # run the cut lands in is reopened.
     dim = [f"\x1b[2mtool row {i}" for i in range(400)]
-    rows = ["● Bash(pytest -q)", *dim[:-1], dim[-1] + "\x1b[0m", *[f"out {i}" for i in range(140)], "", "❯ "]
+    rows = ["● Bash(pytest -q)", *dim[:-1], dim[-1] + "\x1b[0m",
+            *[f"out {i}" for i in range(140)], "", "❯ "]
     monkeypatch.setattr(tmux, "_run", _prints("\n".join(rows) + "\n-1 80\n"))
     text = tmux.capture_pane("%1", mark_dim=True)
     sent = []
