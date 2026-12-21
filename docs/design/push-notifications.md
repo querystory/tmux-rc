@@ -119,8 +119,21 @@ fingerprint**. This is deliberately
 while parsing is temporarily stale and remains unanswered should fire when valid
 state resumes. Pure edge-triggering misses that case; the
 notified-set makes "fire once, whenever conditions first allow" fall out naturally.
-Fingerprints are forgotten when the question clears, so a *re*-blocked pane can
-notify again.
+A *re*-blocked pane notifies again on a new turn, unless it shows the same ask inside
+that ask's cooldown (below), which outlives the question clearing.
+
+What counts as a new occurrence is the pane's *turn* (the last transcript entry, or
+the screen for a pane with no transcript), so the same ask in a later conversation
+still buzzes. But a turn also moves while the card holds still: an agent writing to
+its log under an open question, or the user's own answer redrawing a shell. So the
+same fingerprint on the same pane stays quiet for ten minutes whatever the turn, and
+a pane the app sent input to in the last thirty seconds stays quiet entirely: the
+user is on it. The cost is that a genuinely repeated identical ask inside ten minutes
+buzzes only once its cooldown ends, if it is still waiting then. Snoozing a pane
+clears its cooldowns with its told turn, so a snooze that ends still reminds. Both
+are kept in memory, not in the push store, to keep the store a plain told-turn map:
+a restart forgets them, so an ask whose turn moved since its last push (during the
+restart or inside the cooldown before it) can buzz once more.
 
 **3. Milestones will coalesce; blocking never waits.** A blocking push goes out
 immediately (modulo a short settle delay, below). Milestone events buffer ~60s and
@@ -184,6 +197,37 @@ page's subscribe request (re-sent on every boot) with the subscription. "Chat ne
 you" stays on the worker path, because a navigation would reload the page and lose the
 chat it holds. An iOS older than 18.4 hands the declarative message to the worker,
 which unwraps it.
+
+iOS opens `navigate` only when the tap starts the app. If the app is already running,
+in view or in the background, the tap leaves it on its current screen (often a scratch
+page). WebKit skips `notificationclick` for a declarative notification, so no worker code
+runs either, and a tap on a banner while the app is in view fires no page event. The device
+keeps one trace of the tap: the notification leaves the list `getNotifications()` returns.
+So the home-screen app polls that list, every second while in view and once when it comes
+back, and works out what disappeared.
+
+The tag that disappeared still has to be mapped to an address, and iOS returns no data for
+a declarative notification. So the daemon logs every push a device's relay accepted, per
+device. The app asks `/api/push/sent` with its own endpoint, and the answer carries the
+daemon's clock, which takes device clock skew out of the comparison. A phone therefore never
+acts on a push it was not sent, or one whose delivery failed.
+
+The app opens the newest push that is no longer listed and that either:
+
+- was listed at the last read, and was sent before that read (so a newer ask under the same
+  tag never takes its place), or
+- was sent between the hide and the return, more than three seconds ago. A younger one may
+  not have reached the phone yet, so the app reads again until it is old enough.
+
+If the screen changed meanwhile, or the app went away and came back, nothing more happens:
+either iOS did open the push, or the user moved on. A failed lookup is tried again at the
+next read.
+
+Costs: a notification swiped away looks the same as one tapped, so clearing notifications
+lands on the newest of them, which is a session that did ask for the user. An older
+notification stacked under the same tag hides a tap, and the app then stays where it was,
+as it did before. Browsers that run `notificationclick` (anything but an iOS home-screen
+app) never take this path.
 
 ### Subscriptions and keys
 
