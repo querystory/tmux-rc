@@ -103,12 +103,14 @@ def count(pane_id: str, text: str, now: float | None = None) -> int:
         if not same and not was.busy and now >= was.last + (GAP if gone else was.gap):
             was.busy = True
             _pool.submit(_refresh, was, pane_id, rows)
-        return was.count if at is None else at
+        return at or 0  # a footer no longer there is none: a menu in its place shows whole
 
 
 def _refresh(was: _Read, pane_id: str, rows: list[str]) -> None:
     new = None
     try:
+        if time.monotonic() - was.seen > AWAY:  # its viewer left while it waited for a worker
+            return
         command = _run(["display-message", "-p", "-t", pane_id, "#{pane_current_command}"])
         new = read(rows, command.strip(), pane_id)
     except subprocess.CalledProcessError:

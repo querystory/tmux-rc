@@ -1693,9 +1693,7 @@ $("tall-rows").onchange = (e) => {
 
 function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = footerRows = paintedRows = 0; resetEarlier(); }
 // The tail is where the user types: the status rows the daemon finds under it (`footer`, with
-// each frame) are on the chips and card already, so they stay a scroll below. The count
-// comes late, and goes while a menu is up, so the one the view was last put by (tailRows)
-// is kept: at either count's tail it is at the input.
+// each frame) are on the chips and card already, so they stay a scroll below.
 //
 // Where the view is has to be asked before rows, count or height change, and is restored
 // after: the old position says nothing in the new frame. So it is judged at the height last
@@ -1703,10 +1701,11 @@ function clearCapture() { $("capture").replaceChildren(); captureLines = []; cap
 // leaves behind until the observer sees it. A box that grew (the keyboard closing) may have
 // had its position clamped by then, so the last one scrolled to (termTop) stands in.
 //
-// The view is placed by the count of the frame on screen (paintedRows): measured on the old
-// frame and put back on the new one, so rows that arrive keep their place below the input,
-// and a count whose frame a selection holds back moves nothing yet.
-let termHeight = 0, termTop = 0, tailRows = 0, footerRows = 0, paintedRows = 0, rowsPast = 0;
+// The count comes late, and goes while a menu is up: the view is placed by the count of the
+// frame on screen (paintedRows), measured on the old frame and put back on the new one, so
+// rows that arrive keep their place below the input, and a count whose frame a selection
+// holds back moves nothing yet.
+let termHeight = 0, termTop = 0, footerRows = 0, paintedRows = 0, rowsPast = 0;
 function tailTop(rows, height) {
   const s = $("terminal-scroll"), row = rows > 0 && captureLines[shown.kept.findIndex((i) => i >= shown.count - rows)];
   return Math.max(0, (row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight) - height);
@@ -1715,16 +1714,15 @@ function tailTop(rows, height) {
 // `rowsPast` px past the input, which a frame or a resize then keeps.
 // "" further up, where the user is reading and the view is left alone.
 function following(top = $("terminal-scroll").scrollTop) {
-  const s = $("terminal-scroll"), height = termHeight || s.clientHeight, tops = [tailTop(paintedRows, height), tailTop(tailRows, height)];
-  if (top < Math.min(...tops) - FOLLOW_SLACK_PX) return "";
-  if (top <= Math.max(...tops) + 1) return "input";
-  rowsPast = top - tailTop(paintedRows, height);
+  const s = $("terminal-scroll"), height = termHeight || s.clientHeight, input = tailTop(paintedRows, height);
+  if (top < input - FOLLOW_SLACK_PX) return "";
+  if (top <= input + 1) return "input";
+  rowsPast = top - input;
   return top + height >= s.scrollHeight - 1 ? "end" : "rows";
 }
 function toTail(at = "input") {
   const s = $("terminal-scroll");
-  tailRows = paintedRows;
-  s.scrollTop = at === "end" ? s.scrollHeight : tailTop(tailRows, s.clientHeight) + (at === "rows" ? rowsPast : 0);
+  s.scrollTop = at === "end" ? s.scrollHeight : tailTop(paintedRows, s.clientHeight) + (at === "rows" ? rowsPast : 0);
   termHeight = s.clientHeight;
 }
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the

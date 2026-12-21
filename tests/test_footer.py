@@ -75,7 +75,7 @@ def test_a_menu_in_the_footers_place_is_read_at_once(pane):
     pane.answers = [3, 0]
     pane([*TALK, *BOX, *STATUS])
     assert pane([*TALK, *BOX, *STATUS], 30) == 3
-    pane([*TALK, *MENU], 0.25)  # the last good count while it is read
+    assert pane([*TALK, *MENU], 0.25) == 0  # no longer there while it is read
     assert pane([*TALK, *MENU], 0.25) == 0
     assert len(pane.asked) == 2
 
