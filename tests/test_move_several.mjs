@@ -54,6 +54,8 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
       await page.route("**/api/usage*", async (r) => {
         const response = await r.fetch(), json = await response.json();
         for (const a of json.accounts) if (a.windows?.some((w) => w.pct === 89)) a.dirs.unshift("~/.claude-empty"), a.windows.forEach((w) => { w.pct = { "5h": 95, "7d": 100 }[w.window] ?? w.pct; }); // Work's week is out
+        const personal = json.accounts.find((a) => a.provider === "claude" && !a.dirs.includes("~/.claude"));
+        json.accounts.push({ ...personal, family: "Fable", windows: [{ window: "7d", pct: 80, samples: [] }] }); // a second quota row, its fuller one
         await r.fulfill({ response, json });
       });
       await page.route("**/api/accounts", async (r) => { // Work's login is also in a folder with no sessions, listed first
@@ -96,6 +98,7 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     await tap('[data-act="move"]'); await foot("Choose Personal, Empty, or Codex first.");
 
     assert.match(await page.textContent('[data-to="1"]'), /Same login as Work/);
+    assert.match(await page.textContent('[data-to="0"]'), /80% used/); // the fullest of its quotas
     await tap('[data-to="2"]'); await tap('[data-act="move"]'); // to the other vendor: the consent first
     await page.waitForSelector('[data-act="send"]');
     assert.match(await page.textContent("#moves-title"), /^Send \d sessions to OpenAI\?$/);
