@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import accounts, agent_history, llm, tmux, transcript
 from .classify import _load_prompt
-from .restore import SHELLS, identity
+from .restore import identity
 
 DAYS = float(os.environ.get("TMUXRC_STALE_DAYS") or 7)
 SWAP_WARN = 75  # % of swap in use: systemd-oomd offers to kill things at 90
@@ -335,7 +335,7 @@ def _prompt(pane_id: str, tries: int = 30) -> list | None:
         if tmux.pane_dead(pane_id):
             tmux.run("respawn-pane", "-t", pane_id, os.environ.get("SHELL") or "/bin/sh")
         now = tmux.cursor(pane_id)
-        if now and now[0] in SHELLS and not now[3].strip() and now == last:
+        if now and now[0] in tmux.SHELLS and not now[3].strip() and now == last:
             return list(now[1:3])
         last = now
         time.sleep(0.1)
@@ -367,7 +367,7 @@ def resume(session_id: str) -> str:
     here = record.get("server") and record["server"] == _server()
     pane = next((p for p in panes if here and p.id == record["pane_id"]
                  and p.pid == record["birth"]), None)
-    if pane and pane.current_command in SHELLS and "prompt" in record:
+    if pane and pane.current_command in tmux.SHELLS and "prompt" in record:
         def empty() -> None:  # under send_keys' pane lock, last before typing
             now = tmux.cursor(pane.id)
             if not now or list(now[:3]) != [pane.current_command, *record["prompt"]] \
