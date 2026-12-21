@@ -513,3 +513,29 @@ def test_lead_cannot_outgrow_the_bucket_budget(tmp_path):
     now = 100 * 86400
     assert len(h.query("1h", now=now, lead="90d")["samples"]) <= LEAD_BUCKETS + 1
     assert h.query("24h", now=now, lead="7d")["step"] == h.query("24h", now=now)["step"]
+
+
+def test_the_chart_is_worked_out_in_a_process_of_its_own(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from openbus import server
+
+    h = History(tmp_path / "h.db")
+    h.record([pane()], "server", 600)
+    monkeypatch.setattr(server.app.state, "history", h, raising=False)
+    client = TestClient(server.app, base_url="http://127.0.0.1")
+    expected = h.query("24h", now=700, lead="1d")
+    monkeypatch.setattr(h, "query", lambda *a, **k: pytest.fail("read in the daemon"))
+    assert client.get("/api/history?window=24h&lead=1d&before=700000").json() == \
+        json.loads(json.dumps(expected))
+    assert client.get("/api/history?window=soon").status_code == 400
+
+
+def test_a_chart_whose_process_fails_says_why_and_is_never_empty(tmp_path, monkeypatch):
+    h = History(tmp_path / "h.db")
+    h.path = tmp_path / "gone" / "h.db"
+    with pytest.raises(RuntimeError, match="unable to open database file"):
+        h.chart("24h")
+    monkeypatch.setattr("openbus.history.sys.executable", "true")  # answers nothing
+    with pytest.raises(RuntimeError, match="failed"):
+        h.chart("24h")

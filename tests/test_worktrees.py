@@ -3,7 +3,7 @@ import subprocess
 from threading import Event
 
 from openbus import worktrees
-from openbus.worktrees import Worktrees, scan
+from openbus.worktrees import holding, scan
 
 
 def _git(*args, cwd):
@@ -43,12 +43,10 @@ def test_a_failed_git_listing_keeps_the_previous_rows(monkeypatch):
     assert scan(["/wt/drift/src"], Event(), before) == before[:1]
 
 
-def test_where_names_the_innermost_worktree():
-    held = Worktrees()
-    held.rows = [{"key": "/w/app/.git", "repo": "app", "path": "/w/app", "branch": "main"},
-                 {"key": "/w/app/.git", "repo": "app", "path": "/w/app/.worktrees/fix",
-                  "branch": "fix"}]
-    assert held.where("/w/app/src") == held.rows[0]
-    assert held.where("/w/app/.worktrees/fix/a") == held.rows[1]
-    assert held.where("/w/apple") is None
-    assert held.where(None) is None
+def test_holding_names_the_innermost_worktree():
+    app, fix = ({"path": p} for p in ("/w/app", "/w/app/.worktrees/fix"))
+    places = {w["path"]: w for w in (app, fix)}
+    assert holding(places, "/w/app/src") is app
+    assert holding(places, "/w/app/.worktrees/fix/a") is fix
+    assert holding(places, "/w/apple") is None
+    assert holding(places, None) is None

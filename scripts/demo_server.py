@@ -161,6 +161,9 @@ class DemoHistory(demo.History):
         now = demo.NOW if now is None else min(now, demo.NOW)
         return super().query(*args, **{**kwargs, "now": now})
 
+    def chart(self, *args, **kwargs):
+        return json.dumps(self.query(*args, **kwargs)).encode()
+
 
 def _expunge_demo(root: Path):
     """server._pane_session over a fictional Claude session in a temp config dir, so
