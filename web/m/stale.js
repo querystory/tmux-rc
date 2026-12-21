@@ -58,8 +58,9 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     if (key === drawn) return;
     drawn = key;
     // A redraw keeps the reader's place: the control they were on keeps focus.
-    const was = card.contains(document.activeElement) ? document.activeElement.dataset : {};
+    const on = card.contains(document.activeElement) && document.activeElement, was = on ? on.dataset : {};
     const at = ["pane", "read", "go", "act", "tab", "resume", "forget"].find((k) => was[k]);
+    const r = on && on.getBoundingClientRect(), seen = r && r.bottom > 0 && r.top < innerHeight; // in sight before the redraw
     mount.hidden = !panes.length && !stopped.length;
     const what = panes.length ? `${panes.length} idle for days, holding ${total(panes)}` : `${stopped.length} stopped, ready to resume`;
     mount.innerHTML = `${licon("history", 18)}<span><strong>Old sessions</strong><small>${esc(what)}</small></span>${licon("chevron", 16)}`;
@@ -106,8 +107,9 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     const to = aim || (at && `[data-${at}="${CSS.escape(was[at])}"]`);
     aim = null;
     const el = to && card.querySelector(to);
-    // Kept in view, as little as it takes: a redraw resets the bar's sideways scroll, and a wider bar can cover the row.
-    if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+    // A control in sight stays so, as little as it takes: a redraw resets the bar's sideways scroll, and
+    // a wider bar can cover the row. One scrolled away stays put: a background update must not pull the list back.
+    if (el) { el.focus({ preventScroll: true }); if (seen) el.scrollIntoView({ block: "nearest", inline: "nearest" }); }
   }
 
   async function act(url, body, done) {

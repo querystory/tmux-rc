@@ -9,13 +9,14 @@ const source = readFileSync(new URL("../web/m/stale.js", import.meta.url), "utf8
 
 // Just enough DOM for render(): each node keeps its markup, the card its parts, and the card
 // remembers its focused control and finds it again.
-const focused = [];
+const focused = [], scrolled = [];
 const node = () => ({ dataset: {}, listeners: {}, kids: [], html: "", addEventListener(t, fn) { this.listeners[t] = fn; }, append(...k) { this.kids = k; },
   contains: (el) => !!el && el === document.activeElement, set innerHTML(html) { this.html = html; },
-  querySelector: (sel) => ({ focus: () => focused.push(sel), scrollIntoView() {} }),
+  querySelector: (sel) => ({ focus: () => focused.push(sel), scrollIntoView: (how) => scrolled.push([sel, how]) }),
   querySelectorAll() { return [...this.html.matchAll(/data-go="([^"]*)"/g)].map(([, go]) => ({ dataset: { go } })); } });
 globalThis.document = { createElement: node, activeElement: null };
 globalThis.CSS = { escape: (s) => s };
+globalThis.innerHeight = 800;
 const { setupStale, ranked } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
 
 const pane = (birth, id = "%4", verdict) => ({ pane_id: id, birth, tool: "claude", activity: "idle", title: "Tidy docs", headline: `ended ${id}`,
@@ -52,10 +53,16 @@ test("a pick is dropped when its pane is replaced under it", () => {
 test("a redraw keeps the ticked checkbox focused", () => {
   const { card, update } = view();
   update({ panes: [pane("100")] });
-  document.activeElement = { dataset: { pane: "%4 100 s-1" } };
-  focused.length = 0;
+  const at = (top) => ({ dataset: { pane: "%4 100 s-1" }, getBoundingClientRect: () => ({ top, bottom: top + 20 }) });
+  document.activeElement = at(700);
+  focused.length = scrolled.length = 0;
   tick(card, "%4 100 s-1");
   assert.deepEqual(focused, ['[data-pane="%4 100 s-1"]']);
+  // in sight, so kept in sight (a taller bar could cover it); scrolled away, a background update leaves the list still
+  assert.deepEqual(scrolled, [['[data-pane="%4 100 s-1"]', { block: "nearest", inline: "nearest" }]]);
+  document.activeElement = at(-500);
+  update({ panes: [pane("100"), pane("200", "%5")] });
+  assert.equal(scrolled.length, 1);
   document.activeElement = null;
 });
 
