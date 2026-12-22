@@ -437,6 +437,13 @@ def test_an_omp_pane_is_a_pane_of_each_claude_account_its_profile_holds(tmp_path
     assert {k: a["panes"] for (_, k), a in found.items()} == {"u-home": [], "u-omp": ["%1", "%2"]}
     assert found[("claude", "u-omp")]["homes"] == [work, again]
     assert sorted(p for *_, p in runs) == ["", "spare"]
+    assert found[("claude", "u-omp")]["sole"] == {"%1": "1", "%2": "2"}
+    # %1's profile holds a second login no listed dir has: it could be on either.
+    plan_usage._omp[()] = (plan_usage._omp[()][0], {"u-omp", "u-other"})
+    found = usage.discover([{"pane_id": "%1", "tool": "omp"}, {"pane_id": "%2", "tool": "omp"}],
+                           lambda pane_id: pane_id[1:])
+    assert found[("claude", "u-omp")]["panes"] == ["%1", "%2"]
+    assert found[("claude", "u-omp")]["sole"] == {"%2": "2"}
 
 
 def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
@@ -460,7 +467,8 @@ def _blocked(tmp_path, readings, error=None):
     history = History(tmp_path / "h.sqlite3")
     history.record_usage([("claude", "a", w, 18000, t, pct, r) for w, t, pct, r in readings])
     usage = PlanUsage(history, fetch=None)
-    usage.accounts = {("claude", "a"): {"key": "a", "homes": [], "panes": ["%1"], "error": error}}
+    usage.accounts = {("claude", "a"): {"key": "a", "homes": [], "panes": ["%1"],
+                                        "sole": {"%1": "b1"}, "error": error}}
     return usage
 
 
@@ -478,19 +486,25 @@ def _blocked(tmp_path, readings, error=None):
 def test_a_quota_blocked_pane_lifts_only_once_its_meter_saw_the_reset(tmp_path, readings, error,
                                                                       lifted):
     usage = _blocked(tmp_path, readings, error)
-    assert usage.lifted("%1", since=1000, now=3000) == lifted
-    assert usage.lifted("%2", since=1000, now=3000) is None  # on no metered account
+    assert usage.lifted("%1", "b1", since=1000, now=3000) == lifted
+    assert usage.lifted("%2", "b2", since=1000, now=3000) is None  # on no metered account
+    # %1 reborn since discovery: the account it was on says nothing of the new one.
+    assert usage.lifted("%1", "b9", since=1000, now=3000) is None
 
 
 def test_a_pane_on_several_accounts_stays_blocked(tmp_path):
     usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
     usage.accounts[("claude", "b")] = {**usage.accounts[("claude", "a")], "key": "b"}
-    assert usage.lifted("%1", since=1000, now=3000) is None  # omp: which login is unknown
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None  # omp: which login is unknown
+    del usage.accounts[("claude", "b")]
+    usage.accounts[("claude", "a")]["sole"] = {}  # its profile holds a login not listed
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None
 
 
 def test_a_lifted_card_reads_idle_from_the_reset_and_stays(tmp_path):
     from openbus.watcher import Watcher
     w = Watcher(target=None)
+    w._birth["%1"] = "b1"
     w.quota_lifted = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)]).lifted
     # Restarted since: the screen last moved at the notice, before state_since.
     card = {"pane_id": "%1", "activity": "quota_blocked", "resets": "2pm",

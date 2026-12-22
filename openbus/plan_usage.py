@@ -17,6 +17,7 @@ import logging
 import os
 import re
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -174,10 +175,12 @@ def omp_accounts(launch: list[str], who: tuple, fresh: bool = False) -> set[str]
     return ids
 
 
-def pane_envs(panes: list[dict], birth, claude_dirs=(), fresh=False) -> list[tuple[str, dict, str]]:
+def pane_envs(panes: list[dict], birth, claude_dirs=(), fresh=False,
+              held: dict | None = None) -> list[tuple[str, dict, str]]:
     """(tool, pane_env, pane id) for each live Claude or Codex pane. An omp pane counts as
     a Claude pane on each of `claude_dirs` signed in to an account its profile holds: omp
-    may rotate between them, and which one a pane is on now is not exposed."""
+    may rotate between them, and which one a pane is on now is not exposed. `held` gets
+    each omp pane's count of logins, listed or not: one listed match proves no more."""
     out = []
     for p in panes:
         tool, pane_id = p.get("tool"), p["pane_id"]
@@ -185,6 +188,8 @@ def pane_envs(panes: list[dict], birth, claude_dirs=(), fresh=False) -> list[tup
             out.append((tool, pane_env(pid, tool), pane_id))
         elif tool == "omp" and claude_dirs and (pid := birth(pane_id)):
             ids = omp_accounts(*omp_launch(pid), fresh)
+            if held is not None:
+                held[pane_id] = len(ids)
             out += [("claude", env_for("claude", d), pane_id) for d in claude_dirs
                     if oauth_account(d, env_for("claude", d)).get("accountUuid") in ids]
     return out
@@ -393,13 +398,16 @@ class PlanUsage:
         self.accounts: dict[tuple[str, str], dict] = {}
         self._fetched: dict[str, float] = {}
         self._errors: dict[tuple[str, str], str | None] = {}
+        # poll() publishes accounts and writes their samples under it, and lifted() reads
+        # both under it: a cleared error must not meet the samples it replaced.
+        self._lock = threading.Lock()
 
     def discover(self, panes: list[dict], birth) -> dict[tuple[str, str], dict]:
         """Every account a live agent pane uses, plus the known profiles' (accounts.py)."""
         found: dict[tuple[str, str], dict] = {}
-        listed = self.profiles()
+        listed, held = self.profiles(), {}
         sources = [(t, env_for(t, d), None) for t, d in listed if t in ENV] + pane_envs(
-            panes, birth, [d for t, d in listed if t == "claude"], fresh=True)
+            panes, birth, [d for t, d in listed if t == "claude"], fresh=True, held=held)
         for tool, env, pane_id in sources:
             config = home(tool, env)
             if tool == "codex":  # a home that has logged nothing yet reads "no data yet"
@@ -409,9 +417,11 @@ class PlanUsage:
                 ident = uuid and {"key": uuid}
             if ident:
                 account = found.setdefault((tool, ident["key"]), {**ident, "homes": [],
-                                                                  "panes": []})
+                                                                  "panes": [], "sole": {}})
                 account["homes"] += [config] if config not in account["homes"] else []
                 account["panes"] += [pane_id] if pane_id not in (None, *account["panes"]) else []
+                if pane_id and held.get(pane_id, 1) == 1:  # surely on this account, as born
+                    account["sole"][pane_id] = birth(pane_id)
         if self.google:  # off unless the daemon passes it: a test must not read the keyring
             found |= self.google.accounts(google_envs(panes, birth),
                                           [d for t, d in listed if t == "antigravity"])
@@ -453,28 +463,33 @@ class PlanUsage:
             self._errors[(tool, key)] = account["error"]
             rows += [(tool, key, s["window"], s["seconds"], s["t"], s["pct"], s["resets_at"])
                      for s in samples]
-        self.accounts = accounts  # first: a failed write (logged by run()) loses only samples
-        if rows and self.history:
-            self.history.record_usage(rows)
+        with self._lock:
+            self.accounts = accounts  # first: a failed write (logged by run()) loses only samples
+            if rows and self.history:
+                self.history.record_usage(rows)
 
-    def lifted(self, pane_id: str, since: float, now: float) -> float | None:
+    def lifted(self, pane_id: str, birth: str | None, since: float, now: float) -> float | None:
         """When the limit a pane has read as quota-blocked since `since` reset, or None
         while its account's meter cannot show that. A pane's screen keeps its limit notice
         until the agent next works, so the model reads it blocked long after the reset.
         Lifted takes both: a window of the pane's one account read at 100% with its reset
         after the notice and now past, and every window of that account under its limit
-        now, as the meter reads it. A pane on several accounts (omp's) cannot tell which,
-        and stays blocked. The notice's own "resets 3pm" is not matched: it is free text,
-        which code must not read (AGENTS.md, Parser). So a limit the meter has no window
-        for stays blocked unless one of its windows hit and reset after the notice too."""
-        on = [(k, a) for k, a in self.accounts.items() if pane_id in a["panes"]]  # one snapshot
-        if len(on) != 1 or not self.history:
-            return None
-        rows = self._readings(*on[0][0], on[0][1], now)
-        if not rows or any(pct >= 100 and not (resets and resets <= now)  # still at it
-                           for *_, pct, resets in rows):
-            return None
-        return self.history.limit_reset(*on[0][0], since, now)
+        now, as the meter reads it. A pane that may be on several accounts (omp's, even
+        with one listed) cannot tell which, and stays blocked, as does one whose id was
+        reborn since discovery (`birth`). The notice's own "resets 3pm" is not matched: it
+        is free text, which code must not read (AGENTS.md, Parser). So a limit the meter
+        has no window for stays blocked unless one of its windows hit and reset after the
+        notice too."""
+        with self._lock:
+            on = [(k, a) for k, a in self.accounts.items() if pane_id in a["panes"]]
+            if (len(on) != 1 or not self.history or not birth
+                    or on[0][1].get("sole", {}).get(pane_id) != birth):
+                return None
+            rows = self._readings(*on[0][0], on[0][1], now)
+            if not rows or any(pct >= 100 and not (resets and resets <= now)  # still at it
+                               for *_, pct, resets in rows):
+                return None
+            return self.history.limit_reset(*on[0][0], since, now)
 
     def _readings(self, tool: str, key: str, account: dict, now: float) -> list[tuple]:
         """The latest reading, or none once a failed read leaves it older than STALE_OK:
