@@ -908,7 +908,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         # A writer alive in no pane found (a lookup that missed) leaves a sure pane named
         # standing, as a link only: no reply goes there, and progress reads as for no pane.
         missed = (s.get("running") and not open_in.get(s["session_id"]) and i["pane"] in sure
-                  and i["name"] not in bound)  # a pane the page was moved to stands as chosen
+                  and i["name"] not in moves)  # a pane the page was moved to stands as chosen
         located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
         at = open_in[s["session_id"]] if located else stand
         i["sure"] = bool(at) and located  # its writer's pane, found by session id
