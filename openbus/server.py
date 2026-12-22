@@ -2460,7 +2460,9 @@ def snooze_pane(pane_id: str, body: SnoozeBody, request: Request):
         raise HTTPException(code, reason)
     _audit(request, "snooze", pane_id, f"until={body.until}",
            **({"outcome": "ok: its sent push was not cleared"} if status == "unreset" else {}))
-    return {"ok": True, "snooze": {"until": body.until}}
+    return {"ok": True, "snooze": {"until": body.until},
+            **({"warning": "Snoozed, but its sent notification could not be reset, so it may "
+                           "not notify again when the snooze ends"} if status == "unreset" else {})}
 
 
 @app.delete("/api/panes/{pane_id}/snooze")

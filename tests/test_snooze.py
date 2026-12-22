@@ -256,12 +256,14 @@ def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest
                     json={"until": until, "birth": "100", "ask_id": ask_id})
     assert r.status_code == 200
     assert r.json() == {"ok": True, "snooze": {"until": until}}
-    # A push store that can't be written: the pane is snoozed, so the phone is told it was.
+    # A push store that can't be written: the pane is snoozed, so the phone is told it was,
+    # and warned that it may not notify again when the snooze ends.
     with monkeypatch.context() as m:
         m.setattr(push_mgr, "forget_turn", MagicMock(side_effect=OSError("disk full")))
         r = client.post("/api/panes/%254/snooze",
                         json={"until": until, "birth": "100", "ask_id": ask_id})
         assert r.status_code == 200 and w.is_snoozed("%4")
+        assert r.json()["ok"] and "may not notify again" in r.json()["warning"]
 
     # Submitting a reply via /send (enter=True) wakes the snoozed pane.
     r = client.post("/api/panes/%254/send", json={"keys": "yes", "enter": True, "literal": True})
