@@ -1285,12 +1285,10 @@ def running_pane(entry: dict, watcher, account: str | None = None) -> str | None
         home = Path(plan_usage.canonical(home)).resolve() if home else None
         # agent-history pairs a client with a held thread by id alone: it may run the copy.
         if not (pane and _codex_in(str(running["pid"]), home)):
-            other = pane
             pane = _codex_pane(watcher, entry, home)
-            if not pane and running and not account:
-                pane = other or next(filter(None, (
-                    _codex_pane(watcher, entry, Path(h).resolve())
-                    for h in accounts.codex_homes())), None)
+            if not pane and running and not account:  # another account's, if it shows the thread
+                pane = next(filter(None, (_codex_pane(watcher, entry, Path(h).resolve())
+                                          for h in accounts.codex_homes())), None)
     return pane or None
 
 

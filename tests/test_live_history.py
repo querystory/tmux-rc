@@ -582,6 +582,12 @@ def test_a_copied_codex_session_resumes_on_the_account_asked_for(history, monkey
     assert resume("/x/.codex-a", "%2") is None
     assert resume("/x/.codex-a", "%1", "%2") == "%1"
     assert resume("/x/.codex-b", "%2") == "%2"
+    # So one on another account than the indexed copy's counts only while it shows the thread:
+    # its client may have gone on to another since.
+    sessions[sid]["source"] = "/x/.codex-a/sessions/2026/01/02/rollout-x.jsonl"
+    assert resume(None, "%2") == "%2"
+    w.snapshots["%2"][0]["text"] = w.snapshots["%2"][0]["text"].replace(sid, sid[:-1] + "9")
+    assert resume(None, "%2") is None
     assert opened == []
 
 
