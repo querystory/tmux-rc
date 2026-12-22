@@ -255,13 +255,22 @@ def summary(body: str) -> str:
     """A description's opening line, the one sentence of what the user will notice (AGENTS.md
     has each open so): its first line outside comments that is not a heading, quote, table or
     HTML, without Markdown's bold and code marks."""
-    body = "`".join(part.replace("<!--", "\0") if i % 2 else part  # a code span's is text
-                    for i, part in enumerate(body.split("`")))
-    while (start := body.find("<!--")) >= 0:  # a comment, hidden on GitHub: an unclosed one
-        end = body.find("-->", start)  # to the end
-        body = body[:start] + ("" if end < 0 else body[end + 3:])
-    line = next((s for s in map(str.strip, body.splitlines()) if s and s[0] not in "#>|<"), "")
-    return line.replace("\0", "<!--").replace("**", "").replace("`", "")[:300]
+    shown, at = [], 0  # in source order: a comment hides what a code span shows as text
+    while at < len(body):
+        if body.startswith("<!--", at):  # hidden on GitHub, an unclosed one to the end
+            end = body.find("-->", at + 4)
+            at = len(body) if end < 0 else end + 3
+            continue
+        step = 1
+        if body[at] == "`":  # a code span: a run of backticks, to the next run as long
+            run = len(body[at:at + 50]) - len(body[at:at + 50].lstrip("`"))
+            end = body.find("`" * run, at + run)
+            step = run if end < 0 else end + run - at
+        shown.append(body[at:at + step])
+        at += step
+    line = next((s for s in map(str.strip, "".join(shown).splitlines())
+                 if s and s[0] not in "#>|<"), "")
+    return line.replace("**", "").replace("`", "")[:300]
 
 
 def moved(comment: str) -> list[str]:
