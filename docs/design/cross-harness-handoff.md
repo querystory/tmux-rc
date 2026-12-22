@@ -18,12 +18,14 @@ same registry, so the menu never offers a move the server refuses. Between Claud
 Codex the port stays one tap away as **Full transcript**, and the sheet offers AI Handoff when
 it fails.
 
-**Paste** is the third choice, for every target: the same chosen turns (or the screen), word for
-word, as the opening message, the newest kept and the oldest dropped to fit 10 kB, with the same
-facts and the same review step. No model reads it, so it works when the daemon's model is off
-and nothing is paraphrased away; the price is that 10 kB holds only the last few turns of a long
-session, where a brief can cover all of it. Only Codex can import a conversation natively, so
-for every other target this is the closest thing to taking the conversation along.
+**Paste** is the third choice, for every target: the same chosen turns (each cut to 8,000
+characters) or the screen, word for word, as the opening message, the newest kept and the
+oldest dropped to fit 10 kB, with the same facts and the same review step. No model writes it,
+so it works when the daemon's model is off and nothing is paraphrased away; the target's own
+model reads it once it starts, like a brief. The price is that 10 kB holds only the last few
+turns of a long session, where a brief can cover all of it. Between Claude Code and Codex, Full
+transcript carries the whole conversation and is the better choice; Paste is for every other
+pair.
 
 1. **Reading the source.** Claude Code and Codex are read from their transcripts, once the
    pane's running agent shows which conversation is its own. Every other agent, and a Claude

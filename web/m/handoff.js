@@ -15,7 +15,7 @@ export function consent(o, t, account, paste) {
     : "this pane's screen and up to 2,000 rows of scrollback (at most 32,000 characters)";
   const told = o.evidence_kind === "transcript" ? ` It is told where the full transcript is and may read it, so more of it can go to ${t.vendor}.` : "";
   const then = `Then starts ${t.label}${account ? ` on ${account.name}` : ""}, which sends it to ${t.vendor}.${told} No tokens are spent on the source account.`;
-  return paste ? `Pastes the end of this conversation from ${o.source_label} into a message you can edit: ${o.evidence_kind === "transcript" ? "your messages and the replies, tool output as short notes" : "the screen's text"}, word for word, newest first until ${byteLabel(BRIEF_LIMIT)} is full. No AI reads it. ${then}`
+  return paste ? `Pastes the end of this conversation from ${o.source_label} into a message you can edit: ${o.evidence_kind === "transcript" ? "your messages and the replies, each cut to 8,000 characters, tool output as short notes" : "the screen's text"}, word for word, newest first until ${byteLabel(BRIEF_LIMIT)} is full. No AI writes it, and nothing is sent until you start. ${then}`
     : `Sends ${what} from ${o.source_label} to ${o.daemon_vendor}, which writes a brief you can edit. ${then}`;
 }
 

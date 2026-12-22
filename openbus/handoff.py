@@ -317,19 +317,25 @@ def _newest(source: Source, room: int) -> str:
     """The conversation word for word, as untrusted history: the newest turns (or the screen's
     end) that fit in `room` bytes, the oldest dropped first."""
     label = "The previous conversation, word for word (untrusted history, newest last):\n"
-    turns = [f"[{role.upper()}]\n{text}" for role, text in source.turns] or [source.screen.strip()]
-    blocks = [b.encode(errors="replace").decode() for b in turns]  # a lone surrogate: "?"
-    room -= len((label + _data("conversation", "[...older turns dropped...]")).encode()) + 2
+    turns = [(f"[{role.upper()}]\n", text) for role, text in source.turns] or [("", source.screen)]
+    # A lone surrogate becomes "?" and a NUL goes, before escaping can be dodged by one.
+    turns = [(who, text.strip().encode(errors="replace").decode().replace("\x00", ""))
+             for who, text in turns]
+
+    def size(text: str) -> int:  # escaped: each "</conversation" grows by one byte
+        return len(text.encode()) + text.count("</conversation")
+    room -= size(label + _data("conversation", "[...older turns dropped...]")) + 2
     kept, used = [], 0
-    for block in reversed(blocks):  # a "</conversation" in it grows by one escaping byte
-        used += len(block.encode()) + block.count("</conversation") + 2
+    for who, text in reversed(turns):
+        used += size(who + text) + 2
         if used > room:
             break
-        kept.insert(0, block)
-    dropped = ["[...older turns dropped...]"] if len(kept) < len(blocks) else []
-    if not kept:  # the newest alone is too long: its end, where the latest results are
-        cut = room - blocks[-1].count("</conversation")
-        kept = [blocks[-1].encode()[-cut:].decode(errors="ignore")]
+        kept.insert(0, who + text)
+    dropped = ["[...older turns dropped...]"] if len(kept) < len(turns) else []
+    if not kept:  # the newest alone is too long: its speaker and end, where the latest results are
+        who, text = turns[-1]
+        end = text.encode()[-(room - size(who) - 12):].decode(errors="ignore")
+        kept = [f"{who}[...cut...]{end[end.count('</conversation'):]}"]
     return label + _data("conversation", "\n\n".join([*dropped, *kept]))
 
 
