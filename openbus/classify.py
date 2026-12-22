@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 import subprocess
 import textwrap
 from functools import lru_cache
@@ -49,6 +50,7 @@ from .tmux import (
 )
 
 logger = logging.getLogger(__name__)
+INPUT_ROWS = 40  # an agent's status under its input never runs taller than this
 
 # Cheap fast-path only (NOT semantic parsing): a bare shell prompt at the tail lets the
 # watcher/fallback call an obviously-idle shell "idle" without an LLM call.
@@ -1664,6 +1666,33 @@ _TURN_LEFT_RE = {"codex": re.compile(r"^• ", re.MULTILINE),
                  "gemini": re.compile(r"^[ \t]*(?:✦|> \S)", re.MULTILINE)}
 
 
+_ROW_SECRET = secrets.token_bytes(16)  # per process: a saved or synced key matches nothing
+
+
+def _row_key(row, pane: str) -> str:
+    """A row's identity in one pane, spacing and a box's side bars aside: a keyed digest, so
+    a card that keeps it (to recount after a reflow) holds nothing of an unsent draft, not
+    even that two panes hold the same one."""
+    bare = " ".join(row.split()).strip("│ ") if isinstance(row, str) else ""
+    try:
+        return bare and hashlib.blake2b(f"{pane}\n{bare}".encode(), key=_ROW_SECRET,
+                                        digest_size=8).hexdigest()
+    except UnicodeEncodeError:  # a quote the model mangled (half an emoji) matches no row
+        return ""
+
+
+def place_input(card: dict, text: str, pane: str) -> None:
+    """Count the rows this screen draws under the card's input_row (a _row_key), the last of
+    its bottom INPUT_ROWS that is that row, as `input_below`: never the model's own count, and
+    the row dropped where the screen does not show it."""
+    card.pop("input_below", None)
+    rows = [_row_key(r, pane) for r in _visible(text).rstrip().split("\n")[-INPUT_ROWS:]][::-1]
+    if (key := card.get("input_row")) and key in rows and (below := rows.index(key)):
+        card["input_below"] = below
+    else:
+        card.pop("input_row", None)
+
+
 def _ground_fresh(result: dict, text: str, visible: str) -> None:
     """Keep the model's "fresh" (an agent at its welcome screen, no conversation yet), or
     read it off a startup banner (_BANNER_RE), only where nothing on screen contradicts
@@ -2187,6 +2216,15 @@ def classify(  # noqa: PLR0913
     # Dropped after the filter above, so a guess copied into status_entries goes too.
     if not _quoted(result.get("model"), visible):
         result.pop("model", None)
+    # Where the user types: the open terminal rests on it (docs/design/live-view.md). A menu
+    # or key prompt read off the screen is no place to type, nor the composer an agent left
+    # above the shell it exited to, whatever row the model quotes.
+    question = result.get("question")
+    style = question.get("answer_style") if isinstance(question, dict) else None
+    if result.get("rewind") or result.get("tool") == "shell" or style in ("menu", "cursor", "key"):
+        result.pop("input_row", None)
+    result["input_row"] = _row_key(result.get("input_row"), pane.id)
+    place_input(result, text, pane.id)
     # The PRs a question asks about are grounded as the ones the session works on are.
     said = "\n".join([*(prior or []), text])
     for owner, field in ((result, "working_prs"), (result.get("question"), "prs")):

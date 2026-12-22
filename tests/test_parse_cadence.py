@@ -748,11 +748,12 @@ def test_failed_parse_still_publishes_the_links_it_read(monkeypatch):
 
 def test_failed_parse_never_restores_the_last_cards_offers(monkeypatch):
     """Offers are buttons that send: a failed parse keeps the card, but not offers this
-    parse did not read (the user may have typed since)."""
+    parse did not read (the user may have typed since), nor the rows under an input a menu
+    may have replaced."""
     frame = ["Done merge 415"]
     w, _calls = _harness(monkeypatch, frame)
     seq = [{"activity": "idle", "tool": "claude", "events": [],
-            "headline": "Done", "offers": ["merge 415"]},
+            "headline": "Done", "offers": ["merge 415"], "input_below": 2},
            {"activity": "unknown", "tool": "claude", "events": [], "parse_ok": False}]
     monkeypatch.setattr(W, "classify", lambda *_a, **_kw: dict(seq.pop(0)))
     pane = _Pane(current_command="node")
@@ -761,6 +762,7 @@ def test_failed_parse_never_restores_the_last_cards_offers(monkeypatch):
         w._forced_this_tick = set()
         state = w._tick_pane(pane)
         assert state["headline"] == "Done" and state.get("offers") == offers
+        assert state.get("input_below") == (2 if offers else None)
 
 
 def test_an_unreparsed_screen_still_holds_offers_to_itself(monkeypatch):
