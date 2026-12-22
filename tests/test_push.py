@@ -1541,6 +1541,12 @@ def test_send_refuses_a_boxed_menu_whose_last_option_lost_a_literal_bar(monkeypa
     assert tap(token()).status_code == 200
 
 
+@pytest.mark.parametrize("options", [{"1": "Build"}, 3, [], None])
+def test_a_menu_with_malformed_options_still_has_a_frame(options):
+    question = {"prompt": "Build it?", "answer_style": "menu", "options": options}
+    assert Watcher().frame_fp("Build it?\n1. Build", question)
+
+
 def test_send_refuses_a_menu_whose_file_write_lost_a_leading_bar(monkeypatch, _screen):
     """An unboxed menu's leading `│` can be the payload of the file it writes, not a
     gutter: approving `│ branch` must not write `branch`."""
