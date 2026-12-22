@@ -256,7 +256,7 @@ class _Opening(HTMLParser):
     """The text of a page's first paragraph that has some, outside quotes, folds, callouts and
     footnote marks."""
 
-    FOLDS = ("blockquote", "details", "sup", "div")  # a div folds only as a callout
+    FOLDS = ("blockquote", "details", "sup", "div")  # a div as a callout, a sup as a footnote
 
     def __init__(self):
         super().__init__()
@@ -264,7 +264,9 @@ class _Opening(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         if tag in self.FOLDS:
-            self.folds.append(tag != "div" or "admonition" in (dict(attrs).get("class") or ""))
+            got = {k: v or "" for k, v in attrs}
+            self.folds.append({"div": "admonition" in got.get("class", ""),
+                               "sup": got.get("id", "").startswith("fnref")}.get(tag, True))
         self.said += [" "] if tag == "br" and self.inside else []
         self.inside = self.inside or (tag == "p" and not any(self.folds) and not self.done)
 
@@ -279,26 +281,15 @@ class _Opening(HTMLParser):
             self.said.append(data)
 
 
-def _start(body: str, size: int = 2000) -> str:
-    """Enough of a body for its opening: to the first line end past `size` that is outside a
-    comment and a fence, so a long generated table is not rendered whole."""
-    at = size
-    while (at := body.find("\n", at)) >= 0:
-        head = body[:at]
-        if head.count("<!--") <= head.count("-->") and head.count("```") % 2 == 0:
-            return head
-        at += 1
-    return body
-
-
 @lru_cache(maxsize=256)  # the export is read again on each change, mostly the same bodies
 def summary(body: str) -> str:
     """A description's opening paragraph, the one sentence of what the user will notice
-    (AGENTS.md has each open so): its start rendered as scratch renders Markdown, GitHub's way,
+    (AGENTS.md has each open so): rendered as scratch renders Markdown, GitHub's way,
     and its first paragraph with text, so headings, comments, code, quotes and folds are
-    passed over."""
+    passed over. Rendered whole, off the export's lock (pull_requests.facts), so a link or
+    footnote defined at the end still reads as prose."""
     opening = _Opening()
-    opening.feed(scratch_markdown.convert(_start(body))[1])
+    opening.feed(scratch_markdown.convert(body)[1])
     return " ".join("".join(opening.said).split())[:300]
 
 
@@ -351,7 +342,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
             total, resolved = r["pr_review_thread_count"], r["pr_resolved_thread_count"]
             prs[repo.lower(), int(r["pr_number"])] = {
                 "repo": repo, "number": int(r["pr_number"]), "title": r["pr_title"],
-                "summary": summary(r.get("pr_body") or ""),  # an older export has no body
+                "body": r.get("pr_body") or "",  # an older export has none
                 "url": r["pr_url"], "state": r["pr_state"],
                 "author": r["pr_author"], "draft": r["pr_is_draft"] == "True",
                 "branch": r["pr_head_branch"], "base": r["pr_base_branch"],

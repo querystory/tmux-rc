@@ -166,7 +166,9 @@ def test_an_impact_that_is_not_whole_is_none(body):
     ("> [!NOTE]\n> Stacked on #3.\n\nTax shows.", "Tax shows."),
     ("Capped at $50[^cap].<br>Shipping below.\n\n[^cap]: Per order.",
      "Capped at $50. Shipping below."),
-    ("Tax shows.\n<!-- " + "a note\n" * 400 + "-->\nHidden.", "Tax shows."),
+    ("Tax shows. <!-- " + "a note\n" * 600 + "-->\n\nHidden? No.", "Tax shows."),
+    ("Paid by [transfer][t], m<sup>2</sup>.\n\n" + "| a |\n|---|\n" + "| b |\n" * 700
+     + "\n[t]: https://example.org", "Paid by transfer, m2."),
     ("Tax shows.\n\n| a | b |\n|---|---|\n" + "| a | b |\n" * 7000, "Tax shows."),
     ("", "")])
 def test_a_summary_is_the_descriptions_opening_sentence(body, said):
