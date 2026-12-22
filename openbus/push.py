@@ -823,9 +823,10 @@ class PushManager:
             # The question the shown buttons answer, and the last screen it was read on:
             # another question read off that same screen is a misread; off a new one, or
             # over another command where both name one (the normalized screen may not tell
-            # "sleep 10s" from "sleep 20s"), it ends the hold.
+            # "sleep 10s" from "sleep 20s"), it ends the hold. The rows and subject a
+            # generic prompt names ("Do 1 now?") are part of the question too.
             same = (str((question or {}).get("prompt")), (question or {}).get("context"),
-                    generation)
+                    generation, *(str((question or {}).get(k)) for k in ("items", "subject")))
             with self.snooze_lock:  # a snooze's forget_turn must not be undone
                 if held := self._held.get(key):
                     if held[0] == same:

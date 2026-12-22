@@ -1485,6 +1485,21 @@ def test_another_command_between_two_alike_ends_the_button_hold(tmp_path):
     assert [p["silent"] for p in sender.payloads] == [False, False]
 
 
+def test_other_rows_under_a_generic_prompt_end_the_button_hold(tmp_path):
+    """"Do 1 now?" means what its row says: another row 1 is another question, so it buzzes."""
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+    for row, turn in (("1. Paint the fence", "t0"), ("1. Mow the lawn", "t1")):
+        question = {"prompt": "Do 1 now?", "answer_style": "text", "ask": "Do 1 now?",
+                    "items": [row], "options": ["Yes", "No"]}
+        watcher.states = [{**waiting(question, box(row)), "turn": turn,
+                           "screen": Watcher().frame_fp(box(row))}]
+        for _ in range(2):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+    assert [p["silent"] for p in sender.payloads] == [False, False]
+
+
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
     """A turn moves with every line the agent writes, and on a pane with no transcript
     with every capture, the user's own answer included. Neither is a new ask."""
