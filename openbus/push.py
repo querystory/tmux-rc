@@ -718,6 +718,7 @@ class PushManager:
         waiting = {name for (name, _), verb in self._waiting.items() if verb == "Updated"}
         changed = [n for n, at in self._mtimes.items()
                    if (seen or {}).get(n) != at or n in waiting or n in self._published]
+        rewritten = [n for n in changed if (seen or {}).get(n) != self._mtimes[n]]  # _record's
         for name in changed:
             item = scratch.read(self.scratch, self.scratch / name)
             key = item and (name, item["inode"])
@@ -761,8 +762,7 @@ class PushManager:
                     self._waiting[key] = verb
                     self._mtimes.pop(name)
         with self._recording:
-            self._unrecorded.update(  # rewritten: a folder published or updating, as is, never
-                n for n in changed if (seen or {}).get(n) != self._mtimes.get(n))
+            self._unrecorded.update(rewritten)  # a folder published or updating, as is: never
             if self._unrecorded and not self._recorder.is_alive():
                 self._recorder = threading.Thread(target=self._record, daemon=True,
                                                   name="tmux-rc-scratch-record")

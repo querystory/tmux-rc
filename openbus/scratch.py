@@ -51,6 +51,7 @@ _making: set[tuple] = set()  # (name, inode) record saw in progress, or appear
 _ineligible: set[tuple] = set()  # (name, inode) restored by act, or seen revised: the search's
 _finished: set[tuple] = set()  # (name, inode) witness has seen with its page landed
 _paged: set[tuple] = set()  # (name, inode) witness has seen with a page and no update mark
+_bare: set[tuple] = set()  # (name, inode) witness has seen with no page yet
 SEARCHER = "scratch-writers"  # the author search's thread
 _QUEUE = threading.Lock()
 _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
@@ -628,13 +629,15 @@ def witness(item: dict, arrived: bool) -> None:
     or `arrived` (a folder never read before appeared); and the pane its meta.json named
     as it was first seen finished, which starts its window (_recordable). A pane still to
     be named then is taken from the next read. A folder restored from the archive, or
-    whose page, once seen, is then seen under an update mark before its writer was
-    recorded, is the search's (a mark over a folder with no page yet is its first
-    writer's: a handoff, scratch_publish.stamp)."""
+    seen with a page under an update mark before its writer was recorded, is the
+    search's, unless the folder was seen with no page before the mark: then the mark is
+    its first writer's (a handoff, scratch_publish.stamp)."""
     key = (item["name"], item["inode"])
-    if item["revising"] and key in _paged:  # a page seen before the mark, revised: whoever
-        _ineligible.add(key)  # named a pane since may be its reviser
-    elif item["page"]:
+    if item["revising"] and (key in _paged or (item["page"] and key not in _bare)):
+        _ineligible.add(key)  # a page revised: whoever named a pane since may be its reviser
+    elif not item["page"]:
+        _bare.add(key)
+    elif not item["revising"]:
         _paged.add(key)
     if key in _ineligible:
         _making.discard(key)
@@ -688,13 +691,15 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
             continue
         if (i["name"], i["inode"]) in _making and (i["name"], i["inode"]) not in _first:
             witness(i, arrived=False)  # landed by time alone (a lone PDF): no scan reread it
-        if not _recordable(i):
+        seen = _first.get((i["name"], i["inode"]))  # once: a scan may drop it meanwhile
+        if not seen or now - seen[1] >= _RETRY:  # not a first page seen landing, or too late
             continue
-        if not (first := _first[i["name"], i["inode"]][0]):  # meta.json's pane still to come
+        if not seen[0]:  # meta.json's pane still to come
             later([i])
             continue
-        if first != i["pane"]:
+        if seen[0] != i["pane"]:
             continue  # a reviser's pane, named since the page landed
+        i["seen"] = seen
         if i["pane"] not in panes:
             later([i])
         elif (panes[i["pane"]].get("tool") != "codex" and i["pane"] not in daemon_panes()
@@ -712,6 +717,8 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
             continue
         for i in group:
             if started > i["created"] + _RETRY:  # started later (a search's slack): a reviser
+                continue
+            if _first.get((i["name"], i["inode"])) != i["seen"]:  # revised meanwhile
                 continue
             if i["name"] not in named or not annotate(
                     i["folder"] / "meta.json", i["folder"].parent, "agent_session",

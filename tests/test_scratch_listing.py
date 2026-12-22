@@ -29,6 +29,7 @@ def _fresh_cache(monkeypatch):
     monkeypatch.setattr(scratch, "_ineligible", set())
     monkeypatch.setattr(scratch, "_finished", set())
     monkeypatch.setattr(scratch, "_paged", set())
+    monkeypatch.setattr(scratch, "_bare", set())
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
@@ -159,7 +160,8 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
                                                     "rep", "late", "old", "grav",
                                                     "aged", "away", "half", "rev",
                                                     "pdf", "back", "pdf2", "pdf3",
-                                                    "pdf4", "pdf5", "back2", "wip5"}))
+                                                    "pdf4", "pdf5", "back2", "wip5",
+                                                    "midrev"}))
     states = [{"pane_id": f"%{n}", "tool": "codex" if n == 9 else "claude",
                "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10, 11, 12)]
     folder = _folder(tmp_path, "tide-chart", time.time(), {"pane": " %7 "})
@@ -311,9 +313,14 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     scratch_publish.stamp(tmp_path / "wip5" / "meta.json", {"pane": "%8", "updating": "first"})
     _landed(tmp_path, "wip5", arrived=False)
     (tmp_path / "wip5" / "index.html").write_text("<title>first</title>")
-    _landed(tmp_path, "wip5", arrived=False)  # a scan between its page and finished
+    _landed(tmp_path, "wip5", arrived=False)  # two scans between its page and finished
+    _landed(tmp_path, "wip5", arrived=False)
     scratch_publish.finished(tmp_path / "wip5" / "meta.json")
     assert recorded(name="wip5", arrived=False) == "s-worker"
+    # A folder first seen with its page already under a mark: nothing says who made it.
+    _folder(tmp_path, "midrev", time.time(), {"pane": "%8", "updating": "x"})
+    _landed(tmp_path, "midrev")
+    assert recorded({"updating": ""}, "midrev", arrived=False) is None
     # A folder restored from the archive is an old page, however new to tmux-rc.
     (tmp_path / ".archive").mkdir()
     _folder(tmp_path / ".archive", "back", time.time(), {"pane": "%7"})
