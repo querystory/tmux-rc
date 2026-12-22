@@ -233,13 +233,13 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
 
 
 def read(root: Path, folder: Path, files: list | None = None) -> dict | None:
-    """A folder's card, None for one hidden, a symlink, or gone (deleted or rebuilt mid-scan,
-    which leaves it out, not the whole gallery)."""
+    """A folder's card, None for one hidden, a symlink, gone (deleted or rebuilt mid-scan,
+    which leaves it out, not the whole gallery) or named in bytes no link can carry."""
     try:
         if not (folder.name.startswith(".") or folder.is_symlink()) and folder.is_dir():
             return _item(root, folder, _files(root, folder)[folder.name]
                          if files is None else files)
-    except OSError:
+    except (OSError, UnicodeError):
         pass
     return None
 
@@ -441,15 +441,19 @@ def changes(root: Path) -> dict[str, float]:
         for d in os.scandir(root):
             with suppress(OSError):  # gone mid-scan
                 if not d.name.startswith(".") and d.is_dir(follow_symlinks=False):
-                    out[d.name] = _newest(d.path)
+                    out[d.name] = _newest(d.path) or 0.0
     return out
 
 
-def _newest(folder: str | Path) -> float:
-    """The newest entry at a folder's top (its page, meta.json, a folder of its assets): its
-    thumbnail aside (made after, no edit), nor anything hidden; 0 for none."""
-    return max((e.stat(follow_symlinks=False).st_mtime for e in os.scandir(folder)
-                if not e.name.startswith(".") and e.name != "thumb.webp"), default=0.0)
+def _newest(folder: str | Path) -> float | None:
+    """The time of the newest entry at a folder's top (its page, meta.json, a folder of its
+    assets): its thumbnail aside (made after, no edit), nor anything hidden; None for none."""
+    times = []
+    for e in os.scandir(folder):
+        if not e.name.startswith(".") and e.name != "thumb.webp":
+            with suppress(OSError):  # gone meanwhile
+                times.append(e.stat(follow_symlinks=False).st_mtime)
+    return max(times, default=None)
 
 
 def opened(root: Path, visits: list[tuple[str, float]], n: int,
@@ -641,8 +645,8 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
                 tmp.write_text(text)
                 if was:
                     os.utime(tmp, ns=(was.st_atime_ns, was.st_mtime_ns))
-                elif newest := _newest(meta.parent):  # one made here dates from its page:
-                    os.utime(tmp, (newest, newest))  # no edit for Recent scratch (changes)
+                elif (newest := _newest(meta.parent)) is not None:  # one made here dates
+                    os.utime(tmp, (newest, newest))  # from its page: no edit for Recent (changes)
             replace(meta, root, write, exclusive=fresh)
     except (OSError, ValueError):
         return False

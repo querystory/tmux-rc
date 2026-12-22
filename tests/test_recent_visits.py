@@ -58,7 +58,11 @@ def test_a_page_changed_since_it_was_opened_comes_first_and_says_what_its_update
     os.utime(tmp_path / "edited" / "index.html", (now - 2, now - 2))  # ...its page edited in place
     os.utime(tmp_path / "marked" / "meta.json", (now - 5, now - 5))  # ...and an update's mark set
     (tmp_path / "seen" / "thumb.webp").write_text("")  # its thumbnail made just now: no edit
-    scratch.annotate(tmp_path / "seen" / "meta.json", tmp_path, "description", "made here")  # nor
+    assert scratch.annotate(tmp_path / "seen" / "meta.json", tmp_path, "description", "here")  # nor
+    bad = os.fsencode(tmp_path) + b"/bad-\xff"  # a name no link carries: left out, no 500
+    os.mkdir(bad)
+    with open(bad + b"/index.html", "w") as f:
+        f.write("<title>bad</title>")
     assert [(s["href"], s["at"], s["updating"]) for s in scratch.opened(tmp_path, visits, 5)] == [
         ("edited/", now - 2, ""), ("marked/", now - 5, "adding costs"), ("seen/", now - 300, "")]
     assert scratch.opened(tmp_path / "unmounted", visits, 5) == []  # no scratch: no 500
