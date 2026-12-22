@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import os
+import string
 import threading
 import time
 from collections.abc import Iterator
@@ -263,6 +264,7 @@ def summary(body: str) -> str:
     """A description's opening line, the one sentence of what the user will notice (AGENTS.md
     has each open so), as GitHub shows it: its first line that is not a heading, quote, table
     or HTML, read in source order without comments, bold marks, escapes or code span marks."""
+    body = body.replace("\r\n", "\n").replace("\r", "\n")
     line, lead, at = [], "", 0  # the line so far, and the source character its text opens with
     while at <= len(body):
         if at == len(body) or body[at] == "\n":
@@ -276,12 +278,14 @@ def summary(body: str) -> str:
             piece, step = "", (len(body) if end < 0 else end + 3) - at
         elif body.startswith("**", at):
             piece, step = "", 2
-        elif body[at] == "\\":  # an escaped character is only itself
+        elif body[at] == "\\" and body[at + 1:at + 2] in set(string.punctuation):  # only itself
             piece, step = body[at + 1:at + 2], 2
         elif ticks := _ticks(body, at):  # a code span closes on a run as long, its text as is
             end = at + ticks
             while (end := body.find("`", end)) >= 0 and (n := _ticks(body, end)) != ticks:
                 end += n
+            if "\n\n" in body[at:max(end, at)]:  # it closes within its paragraph
+                end = -1
             piece = body[at:at + ticks] if end < 0 else body[at + ticks:end].replace("\n", " ")
             step = ticks if end < 0 else end + ticks - at
         lead = lead or (body[at] if piece.strip() else "")
