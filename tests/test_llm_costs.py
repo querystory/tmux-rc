@@ -100,6 +100,20 @@ def test_kinds_count_from_the_first_tagged_line_not_the_untagged_history():
     assert _costs(log) == {"unlabelled": (1, 0.01, 14), "parse": (2, 0.02, 2)}
 
 
+def test_kinds_that_began_to_log_later_count_from_their_own_first_line(tmp_path, capsys,
+                                                                     monkeypatch):
+    log = [_line(30, "parse"), _line(7, "parse", cost=1.4), _line(1, "live", cost=1),
+           _line(2, "describe", cost=0.14)]
+    assert _costs(log) == {"parse": (1, 1.4, 14), "live": (1, 1, 1), "describe": (1, 0.14, 2)}
+    assert _costs([_line(30, "live"), *log])["live"] == (1, 1, 14)
+    monkeypatch.setattr(llm_costs.time, "time", lambda: NOW)
+    path = tmp_path / "metrics.jsonl"
+    path.write_text("\n".join(log))
+    llm_costs.main(["--log", str(path)])
+    # Live's $30 at its own rate; descriptions were in the log before, as summaries.
+    assert capsys.readouterr().out.split("\n")[-2].split() == ["total", "14.0", "33.30"]
+
+
 def test_report_and_a_new_feature_priced_like_an_old_one(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(llm_costs.time, "time", lambda: NOW)
     log = tmp_path / "metrics.jsonl"
