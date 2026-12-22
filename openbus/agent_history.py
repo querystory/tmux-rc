@@ -343,7 +343,7 @@ def mentions(pattern: str, files: list[str], *, strict: bool = False
                               timeout=60, check=False, env={**os.environ, "LC_ALL": "C"})
     except (subprocess.SubprocessError, OSError):
         return None
-    if strict and done.returncode > 1:
+    if strict and done.returncode not in (0, 1):  # an error, or killed by a signal
         return None
     out = done.stdout
     hits = set()

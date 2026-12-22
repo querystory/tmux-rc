@@ -282,10 +282,11 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
 - **Who made it.** A page belongs to the agent session that wrote it, and the card links
   to the pane that session runs in now: after a tmux restart the old pane ids name other
   panes, and a restored session is in a new one. In the ten minutes after a page lands
-  (one tmux-rc saw being made, or created that recently), tmux-rc records the session
+  (one tmux-rc saw being made, or saw appear), tmux-rc records the session
   running in the pane its `meta.json` named as it landed into `meta.json` as
   `"agent_session"` (with the `"agent_pane"` it was read from), marked generated, if that session's
-  transcript names the folder and it had started by the time the page was created. Only
+  transcript names the folder and it had started no later than ten minutes after the
+  folder was created (time for an orchestrator's worker to start). Only
   Claude sessions are recorded this way. A recorded writer is final: a reviser in another
   pane never takes the page over, and the author stays its owner after. Every other page
   (Codex, Gemini and other agents, a pane closed before tmux-rc saw the page, a page from

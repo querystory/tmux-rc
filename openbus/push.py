@@ -616,7 +616,8 @@ class PushManager:
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
         self._done: set[tuple[str, int]] = set()
         self._unrecorded: set[str] = set()  # folders whose writer is to be recorded (_record)
-        self._recording = threading.Lock()  # guards _unrecorded and _recorder
+        self._arrived: set[str] = set()  # folders that appeared, for _record to know so
+        self._recording = threading.Lock()  # guards _unrecorded, _arrived and _recorder
         self._recorder = threading.Thread()  # the one _record running, or none
         self._ready: dict[tuple, float] = {}  # (pane, birth) -> when its "Ready" went out
         # The last pages that landed, as their push said it, for every open app (/api/state):
@@ -759,6 +760,8 @@ class PushManager:
         with self._recording:
             self._unrecorded.update(  # rewritten: a folder published or updating, as is, never
                 n for n in changed if (seen or {}).get(n) != self._mtimes.get(n))
+            if seen is not None:  # appeared since the scan before: a first publication
+                self._arrived.update(n for n in changed if n not in seen)
             if self._unrecorded and not self._recorder.is_alive():
                 self._recorder = threading.Thread(target=self._record, daemon=True,
                                                   name="tmux-rc-scratch-record")
@@ -770,9 +773,11 @@ class PushManager:
         batch: a scan sees an unchanged folder only once."""
         with self._recording:
             names, self._unrecorded = self._unrecorded, set()
+            arrived, self._arrived = frozenset(self._arrived), set()
         items = [i for n in names if (i := scratch.read(self.scratch, self.scratch / n))]
         try:
-            retry = scratch.record(items, self.watcher.states if self.watcher.booted() else None)
+            retry = scratch.record(items, self.watcher.states if self.watcher.booted() else None,
+                                   arrived)
         except Exception:  # a later change to the folder asks again
             logger.warning("scratch: recording a writer failed", exc_info=True)
             retry = set()

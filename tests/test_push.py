@@ -1081,7 +1081,7 @@ def test_a_writer_not_in_the_panes_yet_is_recorded_on_a_later_scan(tmp_path, mon
     service, _sender = manager(tmp_path, watcher, clock)
     service.scratch, batches = root, []
 
-    def record(items, states):
+    def record(items, states, _arrived=frozenset()):
         batches.append(([i["name"] for i in items], bool(states)))
         return set() if states else {i["name"] for i in items}
     monkeypatch.setattr(push.scratch, "record", record)

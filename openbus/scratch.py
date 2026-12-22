@@ -47,7 +47,7 @@ _RETRY = 600
 _FRESH = 86400  # a miss is retried while its folder is this young: after that, never found
 _LOCK = threading.Lock()
 _first: dict[tuple, tuple] = {}  # (name, inode) -> (pane named, when) as record saw it land
-_making: set[tuple] = set()  # (name, inode) record saw in progress
+_making: set[tuple] = set()  # (name, inode) record saw in progress, or appear
 SEARCHER = "scratch-writers"  # the author search's thread
 _QUEUE = threading.Lock()
 _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
@@ -489,21 +489,23 @@ def _key(i: dict) -> tuple:  # a page still to land is searched for again once i
 
 def _save(i: dict) -> None:
     """Save the author a search found into meta.json, once the page has landed and the
-    recorder can no longer say (_recordable): its pane is the stronger word, and goes
-    first. Never into a folder rebuilt during the search."""
-    if not (i["updating"] or i["pending"] or _recordable(i)):
+    recorder can no longer say (_recordable), nor is still to look (a page written in the
+    last _RETRY it has not read yet): its pane is the stronger word, and goes first. Never
+    into a folder rebuilt during the search."""
+    if not (i["updating"] or i["pending"] or _recordable(i)) and (
+            (i["name"], i["inode"]) in _first or time.time() - i["updated"] >= _RETRY):
         annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
                  i["session_id"], i["inode"])
 
 
 def _recordable(i: dict) -> bool:
     """Whether record may still name the writer of i, a landed page: within _RETRY of first
-    seeing it landed, which counts only for a page it saw in progress or created that
-    recently. Any other (one landed before tmux-rc saw it, one revised since) is the
-    search's: nothing says which pane it landed from."""
+    seeing it landed, which counts only for a page it saw in progress or saw appear. Any
+    other (one there before tmux-rc started, one revised since) is the search's: nothing
+    says which pane it landed from."""
     if (seen := _first.get((i["name"], i["inode"]))) is not None:
         return time.time() - seen[1] < _RETRY
-    return (i["name"], i["inode"]) in _making or time.time() - i["created"] < _RETRY
+    return (i["name"], i["inode"]) in _making
 
 
 def _due(todo: list[dict]) -> list[dict]:
@@ -616,7 +618,8 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
     return rewrite(meta, root, add, inode)
 
 
-def record(items: list[dict], states: list[dict] | None) -> set[str]:
+def record(items: list[dict], states: list[dict] | None,
+           arrived: frozenset = frozenset()) -> set[str]:
     """Note in each item's meta.json the Claude session running in the pane it named as its
     page landed, within _RETRY of that: the folder's writer, recorded rather than guessed
     later from who mentioned its path. A page that landed before it was seen is the
@@ -629,7 +632,8 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
     its update or after. Only a Claude session: a Codex pane, or a Codex daemon's, names
     whoever started Codex, and the other harnesses' are left to the transcript search
     (resolve) too. Read once per session for all its folders (written).
-    Returns the names to try again on the next scan, while their page is young: `states`
+    `arrived`: the folders that appeared since tmux-rc started (push.landed), each a first
+    publication. Returns the names to try again on the next scan, while recordable: `states`
     not known yet (None), a page in progress, a pane or transcript not there yet, or a
     meta.json rewritten meanwhile."""
     now, retry, by_pane = time.time(), set(), {}
@@ -643,13 +647,14 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
         key = (i["name"], i["inode"])
         if i["recorded"][0] or i["recorded"][1] or i["revising"]:
             continue
-        if i["pending"]:
+        if i["pending"] or i["name"] in arrived:  # first published while tmux-rc watched
             _making.add(key)
+        if i["pending"]:
             later([i])
             continue
         if not _recordable(i):
             continue
-        if not i["read"]:  # meta.json half-written: its pane is still to come
+        if not (i["read"] and i["pane"]):  # meta.json still to come, or half-written
             later([i])
             continue
         if _first.setdefault(key, (i["pane"], now))[0] != i["pane"]:

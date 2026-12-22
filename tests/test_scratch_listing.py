@@ -153,11 +153,12 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
                "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10, 11, 12)]
     folder = _folder(tmp_path, "tide-chart", time.time(), {"pane": " %7 "})
 
-    def recorded(meta=None, name="tide-chart"):
+    def recorded(meta=None, name="tide-chart", arrived=True):  # arrived: seen to appear
         if meta:
             old = json.loads((tmp_path / name / "meta.json").read_text())
             (tmp_path / name / "meta.json").write_text(json.dumps({**old, **meta}))
-        scratch.record([scratch.named(tmp_path, name)], states)
+        scratch.record([scratch.named(tmp_path, name)], states,
+                       frozenset({name} if arrived else ()))
         return scratch.named(tmp_path, name)["session_id"]
 
     assert scratch.record([scratch.named(tmp_path, "tide-chart")], None) == {"tide-chart"}
@@ -193,10 +194,10 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     _folder(tmp_path, "wip2", time.time(), {"pane": "%8"})
     item = scratch.named(tmp_path, "wip2")
     (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
-    assert scratch.record([item], states) == {"wip2"}
+    assert scratch.record([item], states, {"wip2"}) == {"wip2"}
     assert scratch.named(tmp_path, "wip2")["session_id"] is None
     _folder(tmp_path, "wip3", time.time(), {"pane": "%13"})
-    assert scratch.record([scratch.named(tmp_path, "wip3")], states) == {"wip3"}
+    assert scratch.record([scratch.named(tmp_path, "wip3")], states, {"wip3"}) == {"wip3"}
     # A producer regenerating a page from another pane (stamp, then finished), with or
     # without an index, keeps its writer.
     (tmp_path / "rep").mkdir()
@@ -221,13 +222,16 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     assert recorded({"pane": "%7"}, "orphan") is None
     # A page created long ago and revised since tmux-rc last saw it: nothing says which
     # pane it landed from; one from another tmux server is not this pane's either.
-    _folder(tmp_path, "aged", time.time() - 3600, {"pane": "%7", "created": "2026-01-01T00:00:00"})
+    _folder(tmp_path, "aged", time.time() - 3600, {"pane": "%7"})
     (tmp_path / "aged" / "index.html").write_text("<title>again</title>")
-    assert recorded(name="aged") is None
+    assert recorded(name="aged", arrived=False) is None
     _folder(tmp_path, "away", time.time(), {"pane": "%7", "server": "elsewhere:1:2"})
     assert recorded(name="away") is None
-    # meta.json half-written as its page lands: read again, its pane then recorded.
+    # meta.json half-written as its page lands, or still to come: read again, its pane
+    # then recorded.
     _folder(tmp_path, "half", time.time(), '{"pane": "%')
+    assert scratch.record([scratch.named(tmp_path, "half")], states, {"half"}) == {"half"}
+    (tmp_path / "half" / "meta.json").unlink()
     assert scratch.record([scratch.named(tmp_path, "half")], states) == {"half"}
     (tmp_path / "half" / "meta.json").write_text(json.dumps({"pane": "%7"}))
     assert recorded(name="half") == "s-writer"
@@ -235,7 +239,8 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     greps.clear()
     for name in ("one", "two"):
         _folder(tmp_path, name, time.time(), {"pane": "%7"})
-    scratch.record([scratch.named(tmp_path, n) for n in ("one", "two")], states)
+    scratch.record([scratch.named(tmp_path, n) for n in ("one", "two")], states,
+                   frozenset({"one", "two"}))
     assert greps == ["s-writer"]
 
 
@@ -266,7 +271,7 @@ def test_a_failed_transcript_read_is_tried_again(tmp_path, monkeypatch):
     root.mkdir()
     _folder(root, "map", time.time(), {"pane": "%7"})
     states = [{"pane_id": "%7", "tool": "claude", "birth": "1"}]
-    assert scratch.record([scratch.named(root, "map")], states) == {"map"}
+    assert scratch.record([scratch.named(root, "map")], states, {"map"}) == {"map"}
     assert scratch.record([scratch.named(root, "map")], states) == set()
     assert scratch.named(root, "map")["session_id"] == "w"
 
