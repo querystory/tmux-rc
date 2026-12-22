@@ -316,6 +316,10 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     (tmp_path / "wip5" / "index.html").write_text("<title>first</title>")
     _landed(tmp_path, "wip5", arrived=False)  # two scans between its page and finished
     _landed(tmp_path, "wip5", arrived=False)
+    meta5 = (tmp_path / "wip5" / "meta.json").read_text()
+    (tmp_path / "wip5" / "meta.json").write_text('{"pane": "%')  # finished() mid-write
+    _landed(tmp_path, "wip5", arrived=False)
+    (tmp_path / "wip5" / "meta.json").write_text(meta5)
     scratch_publish.finished(tmp_path / "wip5" / "meta.json")
     assert recorded(name="wip5", arrived=False) == "s-worker"
     # A handoff's page replaced under another pane's mark before it settled: a reviser's.
