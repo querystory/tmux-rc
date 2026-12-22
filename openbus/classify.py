@@ -1318,7 +1318,7 @@ def _rows_below(row, visible: str) -> int:
     the model's row, spacing and a box's side bars aside; 0 where none is."""
     def bare(text):
         return " ".join(text.split()).strip("│ ")
-    rows, row = [bare(r) for r in visible.rstrip().splitlines()[-INPUT_ROWS:]][::-1], (
+    rows, row = [bare(r) for r in visible.rstrip().split("\n")[-INPUT_ROWS:]][::-1], (
         bare(row) if isinstance(row, str) else "")
     return rows.index(row) if row and row in rows else 0
 

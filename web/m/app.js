@@ -3554,7 +3554,7 @@ function scratchNews(news = []) {
   if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]); openRecent(); }
 }
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
-document.addEventListener("selectionchange", () => { if (terminalVisible() && (captureDirty || footerRows !== paintedRows)) paintCapture(); });
+document.addEventListener("selectionchange", () => { if (terminalVisible() && (captureDirty || (footerRows !== paintedRows && !selecting()))) paintCapture(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done"
 window.addEventListener("online", () => { startState(); restartDetail(); });
 window.addEventListener("pageshow", () => { startState(); restartDetail(); fitViewport(); });
