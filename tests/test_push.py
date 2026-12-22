@@ -6,6 +6,7 @@ import subprocess
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from py_vapid import Vapid
@@ -1072,27 +1073,37 @@ def test_a_pane_gone_at_the_claim_refuses_it_as_changed(tmp_path, monkeypatch):
 
 
 def test_a_writer_not_in_the_panes_yet_is_recorded_on_a_later_scan(tmp_path, monkeypatch):
-    # The page lands before its pane is in the watcher's states; the folder never changes
-    # again, yet the next scan records its writer, apart from the scan itself.
+    # A page appears while the panes are still being read, then while its pane is not in
+    # them yet; the folder never changes again, yet a later scan records its writer, apart
+    # from the scan itself. One there before the first scan is never recorded.
     clock, watcher, root = [100.0], Watcher(), tmp_path / "scratch"
-    (root / "map").mkdir(parents=True)
-    (root / "map" / "index.html").write_text("<title>Map</title>")
-    (root / "map" / "meta.json").write_text('{"pane": "%1"}')
+    monkeypatch.setattr(push.scratch, "_first", {})
+    monkeypatch.setattr(push.scratch, "_making", set())
+    monkeypatch.setattr(push.scratch.expunge, "identify", lambda *_: SimpleNamespace(
+        session_id="s-map", start="0", harness="claude"))
+    monkeypatch.setattr(push.scratch, "written", lambda _s: {"map", "old"})
+    (root / "old").mkdir(parents=True)
+    (root / "old" / "index.html").write_text("<title>Old</title>")
+    (root / "old" / "meta.json").write_text('{"pane": "%1"}')
     service, _sender = manager(tmp_path, watcher, clock)
-    service.scratch, batches = root, []
+    service.scratch = root
+    booted = [False]
+    monkeypatch.setattr(watcher, "booted", lambda: booted[0])
 
-    def record(items, states, _arrived=frozenset()):
-        batches.append(([i["name"] for i in items], bool(states)))
-        return set() if states else {i["name"] for i in items}
-    monkeypatch.setattr(push.scratch, "record", record)
-    for states in ([], [waiting()]):
-        watcher.states = states
+    def scan(states=()):
+        watcher.states = list(states)
         service.landed()
         service._recorder.join(10)
-    assert batches == [(["map"], False), (["map"], True)]
+        return json.loads((root / "map" / "meta.json").read_text()).get("agent_session")
     service.landed()
-    service._recorder.join(10)
-    assert len(batches) == 2  # recorded: not read again
+    (root / "map").mkdir()
+    (root / "map" / "index.html").write_text("<title>Map</title>")
+    (root / "map" / "meta.json").write_text('{"pane": "%1"}')
+    assert scan() is None  # the panes not read yet
+    booted[0] = True
+    assert scan() is None  # %1 not among them yet
+    assert scan([{"pane_id": "%1", "tool": "claude", "birth": "123"}]) == "s-map"
+    assert "agent_session" not in json.loads((root / "old" / "meta.json").read_text())
 
 
 def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):

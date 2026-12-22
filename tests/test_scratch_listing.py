@@ -52,6 +52,12 @@ def _folder(root, name, at, meta=None, page="<title>Its own title</title>"):
     return folder
 
 
+def _landed(root, name, arrived=True):
+    """The card of folder `name` as push.landed reads it, `arrived` a folder new to it."""
+    scratch.witness(item := scratch.named(root, name), arrived)
+    return item
+
+
 def _resolved(root, states=(), profiles=(), pane_of=lambda _entry: None):
     listed = scratch.items(root)
     scratch.resolve(listed, list(states), list(profiles), pane_of, wait=True)
@@ -157,11 +163,10 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
         if meta:
             old = json.loads((tmp_path / name / "meta.json").read_text())
             (tmp_path / name / "meta.json").write_text(json.dumps({**old, **meta}))
-        scratch.record([scratch.named(tmp_path, name)], states,
-                       frozenset({name} if arrived else ()))
+        scratch.record([_landed(tmp_path, name, arrived)], states)
         return scratch.named(tmp_path, name)["session_id"]
 
-    assert scratch.record([scratch.named(tmp_path, "tide-chart")], None) == {"tide-chart"}
+    assert scratch.record([_landed(tmp_path, "tide-chart")], None) == {"tide-chart"}
     assert recorded() == "s-writer"  # " %7 " is %7, as the gallery reads it
     assert json.loads((folder / "meta.json").read_text())["agent_pane"] == "%7"
     assert recorded({"pane": "%8", "updating": "new chart"}) is None  # a reviser's update
@@ -192,12 +197,12 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     # Rewritten while its pane was read: nothing saved, tried again on the next scan; a
     # pane not in the panes yet is too.
     _folder(tmp_path, "wip2", time.time(), {"pane": "%8"})
-    item = scratch.named(tmp_path, "wip2")
+    item = _landed(tmp_path, "wip2")
     (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
-    assert scratch.record([item], states, {"wip2"}) == {"wip2"}
+    assert scratch.record([item], states) == {"wip2"}
     assert scratch.named(tmp_path, "wip2")["session_id"] is None
     _folder(tmp_path, "wip3", time.time(), {"pane": "%13"})
-    assert scratch.record([scratch.named(tmp_path, "wip3")], states, {"wip3"}) == {"wip3"}
+    assert scratch.record([_landed(tmp_path, "wip3")], states) == {"wip3"}
     # A producer regenerating a page from another pane (stamp, then finished), with or
     # without an index, keeps its writer.
     (tmp_path / "rep").mkdir()
@@ -230,17 +235,21 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     # meta.json half-written as its page lands, or still to come: read again, its pane
     # then recorded.
     _folder(tmp_path, "half", time.time(), '{"pane": "%')
-    assert scratch.record([scratch.named(tmp_path, "half")], states, {"half"}) == {"half"}
+    assert scratch.record([_landed(tmp_path, "half")], states) == {"half"}
     (tmp_path / "half" / "meta.json").unlink()
-    assert scratch.record([scratch.named(tmp_path, "half")], states) == {"half"}
+    assert scratch.record([_landed(tmp_path, "half")], states) == {"half"}
     (tmp_path / "half" / "meta.json").write_text(json.dumps({"pane": "%7"}))
     assert recorded(name="half") == "s-writer"
+    # A page whose pane is never named is retried only for its window, then the search's.
+    _folder(tmp_path, "bare", time.time())
+    assert scratch.record([_landed(tmp_path, "bare")], states) == {"bare"}
+    scratch._first["bare", scratch.named(tmp_path, "bare")["inode"]] = (None, time.time() - 700)
+    assert scratch.record([_landed(tmp_path, "bare")], states) == set()
     # One transcript read per session for all its folders.
     greps.clear()
     for name in ("one", "two"):
         _folder(tmp_path, name, time.time(), {"pane": "%7"})
-    scratch.record([scratch.named(tmp_path, n) for n in ("one", "two")], states,
-                   frozenset({"one", "two"}))
+    scratch.record([_landed(tmp_path, n) for n in ("one", "two")], states)
     assert greps == ["s-writer"]
 
 
@@ -271,8 +280,8 @@ def test_a_failed_transcript_read_is_tried_again(tmp_path, monkeypatch):
     root.mkdir()
     _folder(root, "map", time.time(), {"pane": "%7"})
     states = [{"pane_id": "%7", "tool": "claude", "birth": "1"}]
-    assert scratch.record([scratch.named(root, "map")], states, {"map"}) == {"map"}
-    assert scratch.record([scratch.named(root, "map")], states) == set()
+    assert scratch.record([_landed(root, "map")], states) == {"map"}
+    assert scratch.record([_landed(root, "map")], states) == set()
     assert scratch.named(root, "map")["session_id"] == "w"
 
 
