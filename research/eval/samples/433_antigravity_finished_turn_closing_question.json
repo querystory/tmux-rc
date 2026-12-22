@@ -1,0 +1,15 @@
+{
+ "description": "Synthetic, dim-marked as the daemon captures it: an Antigravity turn ends (no stamp; its empty > input box between faint borders) on a closing question that offers two next steps. A finished turn that asks is waiting on the user, whatever the agent's input glyph.",
+ "current_command": "agy",
+ "capture": "\n      ▄▀▀▄        Antigravity CLI 1.6.1\n     ▀▀▀▀▀▀       ⟪dim⟫reader@example.org\n    ⟪/dim⟫▀▀▀▀▀▀▀▀\n\n> why did the nightly backup skip the photos folder?\n\n  Read 2 files, ran 3 commands\n\n  The backup job's exclude list has \"*.heic\" in it, added last month with the thumbnail\n  change, so every photo from the new phone was skipped. Older JPEGs were copied as usual:\n\n  • Copied: 4,210 files (documents, JPEGs)\n  • Skipped by the exclude rule: 1,388 HEIC photos\n  • Failed: none\n\n  Want me to remove the \"*.heic\" rule and run the backup once now, or only list the\n  skipped files so you can check them first?\n\n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────\n⟪/dim⟫>\n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────\n? for shortcuts                                                    ⟪/dim⟫auto⟪dim⟫ · Gemini Neon · high⟪/dim⟫",
+ "expected": {
+  "tool": "antigravity",
+  "activity": "waiting",
+  "waiting_on": "user",
+  "question": {
+   "prompt": "Want me to remove the \"*.heic\" rule and run the backup once now, or only list the skipped files so you can check them first?",
+   "answer_style": "text"
+  },
+  "headline": "Backup skipped HEIC photos; asking whether to drop the exclude rule and rerun"
+ }
+}

@@ -1058,8 +1058,10 @@ def _auto_mode_trailer(visible: str) -> str:
         return ""
     return ("\n\n[auto mode: Claude Code ends a turn only when it is done or needs the user. "
             "Read its final message, the one just above the input box: when it asks the user "
-            "to act, decide, reply or give a go-ahead, the pane is waiting on the user, and "
-            "its offers are the replies it asks the user to say to it here (one per thing "
+            "to act, decide, reply or give a go-ahead (any question it ends on, also one that "
+            "names the next item), the pane is waiting on the user; when it only reports, even "
+            "on work that goes on in the background, it is idle, never running. Its offers are "
+            "the replies it asks the user to say to it here (one per thing "
             "it waits on the user for, and both answers to a proposal with an alternative, "
             'the proposed one first) and any "! command" it hands the user to run here. A '
             'command it wrote without the "!" and asks the user to run here is offered as '
