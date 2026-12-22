@@ -233,8 +233,19 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
         "entry": f"/index/{under[i]}/{i}.md", "started": begun} for i in ids if i in under})
     for launched, there in ((begun, codex["pane"]), ("2026-01-02T04:00:00Z", None)):
         sbs.change(run["id"], lambda r, at=launched: r["entries"][0].update(
-            fresh=True, started=datetime.fromisoformat(at).timestamp()))
+            fresh=datetime.fromisoformat(at).timestamp()))
         assert to("salt") == there  # its conversation is the one Continue began, or older
+
+
+def test_a_fresh_continue_takes_the_conversation_begun_since(client, repo, scratch_dir, tmp_path,
+                                                             monkeypatch):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    monkeypatch.setattr(sbs, "_work", lambda _e: None)  # the later one's transcript is invented
+    launched = datetime.fromisoformat("2026-01-02T12:00:00Z").timestamp()  # between its two
+    sbs.change(run["id"], lambda r: r["entries"][0].update(fresh=launched))
+    spoke(tmp_path, run["entries"][0], "Salted.")
+    sbs.observe([])
+    assert sbs.get(run["id"])["entries"][0]["session"] == "1"  # not the first one there
 
 
 def test_a_codex_agents_pages_are_those_it_links_to(client, repo, scratch_dir, tmp_path):

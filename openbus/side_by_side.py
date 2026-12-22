@@ -636,6 +636,7 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             await asyncio.to_thread(account, e["label"], e.get("account"),
                                     launcher.get("provider", ""))  # as the launcher is now
             args = ["--conversation", e["session"]] if e.get("session") else []  # Antigravity's
+            launched = time.time()  # before it starts: a fresh conversation begins after
             opened = await asyncio.to_thread(_window, launcher, e["model"], e, str(n + 1),
                                              run["repo"], *args)
             if not opened.get("birth"):
@@ -644,7 +645,7 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
                     await asyncio.to_thread(change, run_id, lambda r: r["entries"][n].update(
                         capture=opened["capture"]))
                 raise ValueError(opened.get("error") or "Its window closed at once.")
-            how, opened["fresh"] = ("resumed", False) if args else ("started", True)
+            how, opened["fresh"] = ("resumed", False) if args else ("started", launched)
             if not args:  # another agent: how long it takes is not how long the first did
                 opened["work"] = {"done": True}
         # Also if the pick moved on meanwhile: the window is this entry's agent all the same,
@@ -814,8 +815,9 @@ def _sessions(entries: list[dict]) -> dict[str, dict]:
     for home in {e["account"] for e in entries if due.get(e["worktree"]) == "claude"
                  and e.get("account") and not agent_history.scans(e["account"])}:
         agent_history.reconcile(claude_home=home)
+    since = {e["worktree"]: e["fresh"] for e in entries if e.get("fresh")}  # Continue's own
     found = {cwd: {"session": s["session_id"], "source": s.get("source")}
-             for cwd, s in agent_history.first_in(due).items()}
+             for cwd, s in agent_history.first_in(due, since).items()}
     if "antigravity" in due.values():
         kept = Path.home() / ".gemini/antigravity-cli/cache/last_conversations.json"
         ids = scratch.load(kept, {})
@@ -853,7 +855,7 @@ def owner(page: dict, states: list[dict]) -> dict | None:
         sid = Path((agent_history.indexed([sid]).get(sid) or {}).get("entry", "")).parent.name
     claims = [e for r in runs() for e in everyone(r) if e.get("session") in chain
               and (e.get("made") or {}).get(page["name"]) == page["inode"]
-              and not (e.get("fresh") and began(e["session"]) < e.get("started", 0))]
+              and not (e.get("fresh") and began(e["session"]) < e["fresh"])]
     if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid() or tmux.pane_dead(
             e["pane"]):  # remain-on-exit keeps an exited one
         return None
