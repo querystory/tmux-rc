@@ -981,7 +981,9 @@ class PushManager:
                 self.store.tell(key, turn)
                 self._asked[asked] = now
                 if offered:
-                    self._held[key] = (same, fp, nonce, now + NONCE_SECONDS, True,
+                    # a quiet refresh keeps the heading the held ask was last read with
+                    self._held[key] = ((*same[:4], same[4] or shown[0][4]) if quiet else same,
+                                       fp, nonce, now + NONCE_SECONDS, True,
                                        pane.get("screen"))
                 else:  # the phone shows a push without buttons now
                     self._held.pop(key, None)

@@ -1488,7 +1488,8 @@ def test_another_command_between_two_alike_ends_the_button_hold(tmp_path):
 def test_other_rows_under_a_generic_prompt_end_the_button_hold(tmp_path):
     """"Do 1 now?" means what its row and heading say. Another row 1 is another question,
     and so is a new screen whose heading differs from the held one, read or not. On one
-    screen a heading omitted or quoted at another length is still the held ask."""
+    screen a heading omitted or quoted at another length is still the held ask, and the
+    hold keeps the heading it knew."""
     clock, watcher = [100.0], Watcher()
     service, sender = manager(tmp_path, watcher, clock)
     for row, subject, ask, turn, screen in (
@@ -1499,7 +1500,9 @@ def test_other_rows_under_a_generic_prompt_end_the_button_hold(tmp_path):
             ("Mow the lawn", "Back", "Do 1 now?", "t2", "back"),
             (None, None, None, "t3", None),  # past the rate cap
             ("Mow the lawn", None, "Do 1 now?", "t3", "side"),
-            ("Mow the lawn", "Side", "1 now?", "t3", "side")):
+            ("Mow the lawn", "Side", "1 now?", "t3", "side"),
+            ("Mow the lawn", None, "Do 1?", "t3", "side"),  # keeps the heading it knew
+            ("Mow the lawn", "Side", "1?", "t3", "side, scrolled")):
         if row is None:
             clock[0] += push.RATE_WINDOW_SECONDS
             continue
@@ -1511,7 +1514,7 @@ def test_other_rows_under_a_generic_prompt_end_the_button_hold(tmp_path):
             service.evaluate()
             clock[0] += push.SETTLE_SECONDS
     assert [p["silent"] for p in sender.payloads] == [False, False, True, True, False,
-                                                      False, True]
+                                                      False, True, True, True]
 
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
