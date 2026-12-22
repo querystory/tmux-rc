@@ -86,10 +86,11 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     assert w.snooze_pane("%4", until, birth="999")[0] == "birth_mismatch"
     assert w.snooze_pane("%4", until, birth="100", ask_id="wrong-digest")[0] == "ask_mismatch"
     assert w.wake_pane("%4", birth="999") == "birth_mismatch"
-    # tmux reused the id: the watcher knows the new process, but the old card still shows.
-    w._birth["%4"] = "555"
-    assert w.snooze_pane("%4", until, birth="100", ask_id=ask_id)[0] == "birth_mismatch"
-    w._birth["%4"] = "100"
+    # The old card still shows after its process was forgotten, then after tmux reused the id.
+    for tracked in ({}, {"%4": "555"}):
+        w._birth = tracked
+        assert w.snooze_pane("%4", until, birth="100", ask_id=ask_id)[0] == "birth_mismatch"
+    w._birth = {"%4": "100"}
 
     v1 = w.state_version()
     assert w.wake_pane("%4", birth="100") == "ok"
