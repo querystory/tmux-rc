@@ -26,8 +26,9 @@ def _fresh_cache(monkeypatch):
     monkeypatch.setattr(scratch, "_found", {})
     monkeypatch.setattr(scratch, "_first", {})
     monkeypatch.setattr(scratch, "_making", set())
-    monkeypatch.setattr(scratch, "_restored", set())
+    monkeypatch.setattr(scratch, "_ineligible", set())
     monkeypatch.setattr(scratch, "_finished", set())
+    monkeypatch.setattr(scratch, "_paged", set())
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
@@ -157,7 +158,8 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
         set() if s.session_id == "s-stranger" else {"tide-chart", "wip", "stray", "wip2",
                                                     "rep", "late", "old", "grav",
                                                     "aged", "away", "half", "rev",
-                                                    "pdf", "back", "pdf2", "pdf3"}))
+                                                    "pdf", "back", "pdf2", "pdf3",
+                                                    "pdf4", "pdf5", "back2", "wip5"}))
     states = [{"pane_id": f"%{n}", "tool": "codex" if n == 9 else "claude",
                "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10, 11, 12)]
     folder = _folder(tmp_path, "tide-chart", time.time(), {"pane": " %7 "})
@@ -284,11 +286,46 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     (tmp_path / "pdf3" / "meta.json").write_text(json.dumps({"pane": "%8", "updating": "x"}))
     _landed(tmp_path, "pdf3", arrived=False)
     assert recorded({"updating": ""}, "pdf3", arrived=False) is None
+    # Seen being made, then replaced under a reviser's mark (pending again), or landed
+    # with no pane and then marked: the search's, however the mark clears.
+    (tmp_path / "pdf4").mkdir()
+    (tmp_path / "pdf4" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    (tmp_path / "pdf4" / "doc.pdf").write_bytes(b"%PDF")
+    _landed(tmp_path, "pdf4")
+    (tmp_path / "pdf4" / "meta.json").write_text(json.dumps({"pane": "%8", "updating": "x"}))
+    (tmp_path / "pdf4" / "doc.pdf").write_bytes(b"%PDF again")
+    _landed(tmp_path, "pdf4", arrived=False)
+    (tmp_path / "pdf4" / "meta.json").write_text(json.dumps({"pane": "%8"}))
+    os.utime(tmp_path / "pdf4" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    assert recorded(name="pdf4", arrived=False) is None
+    _folder(tmp_path, "pdf5", time.time(), {})
+    _landed(tmp_path, "pdf5")
+    (tmp_path / "pdf5" / "meta.json").write_text(json.dumps({"pane": "%8", "updating": "x"}))
+    _landed(tmp_path, "pdf5", arrived=False)
+    assert recorded({"updating": ""}, "pdf5", arrived=False) is None
+    # A producer's first page in an orchestrator's pending folder, under its own mark
+    # (stamp, then finished): its writer's.
+    (tmp_path / "wip5").mkdir()
+    (tmp_path / "wip5" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    _landed(tmp_path, "wip5")
+    scratch_publish.stamp(tmp_path / "wip5" / "meta.json", {"pane": "%8", "updating": "first"})
+    _landed(tmp_path, "wip5", arrived=False)
+    (tmp_path / "wip5" / "index.html").write_text("<title>first</title>")
+    _landed(tmp_path, "wip5", arrived=False)  # a scan between its page and finished
+    scratch_publish.finished(tmp_path / "wip5" / "meta.json")
+    assert recorded(name="wip5", arrived=False) == "s-worker"
     # A folder restored from the archive is an old page, however new to tmux-rc.
     (tmp_path / ".archive").mkdir()
     _folder(tmp_path / ".archive", "back", time.time(), {"pane": "%7"})
     assert scratch.act(tmp_path, "unarchive", ["back"]) == ["back"]
     assert recorded(name="back") is None
+    (tmp_path / ".archive" / "back2").mkdir()  # a lone PDF, rewritten just before
+    (tmp_path / ".archive" / "back2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    (tmp_path / ".archive" / "back2" / "doc.pdf").write_bytes(b"%PDF")
+    assert scratch.act(tmp_path, "unarchive", ["back2"]) == ["back2"]
+    _landed(tmp_path, "back2")  # pending for a minute
+    os.utime(tmp_path / "back2" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    assert recorded(name="back2", arrived=False) is None
     # One transcript read per session for all its folders.
     greps.clear()
     for name in ("one", "two"):

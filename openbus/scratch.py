@@ -48,8 +48,9 @@ _FRESH = 86400  # a miss is retried while its folder is this young: after that, 
 _LOCK = threading.Lock()
 _first: dict[tuple, tuple] = {}  # (name, inode) -> (pane named, when) as record saw it land
 _making: set[tuple] = set()  # (name, inode) record saw in progress, or appear
-_restored: set[tuple] = set()  # (name, inode) act moved back out of the archive
+_ineligible: set[tuple] = set()  # (name, inode) restored by act, or seen revised: the search's
 _finished: set[tuple] = set()  # (name, inode) witness has seen with its page landed
+_paged: set[tuple] = set()  # (name, inode) witness has seen with a page and no update mark
 SEARCHER = "scratch-writers"  # the author search's thread
 _QUEUE = threading.Lock()
 _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
@@ -376,7 +377,7 @@ def _move(name: str, src: int, dst: int, action: str) -> bool:
     except FileNotFoundError:
         return False
     if action not in ("archive", "delete"):  # restored: an old page, never a first (witness)
-        _restored.add((name, st.st_ino))
+        _ineligible.add((name, st.st_ino))
     if action == "delete":
         shutil.rmtree(name, dir_fd=src)
         return True
@@ -627,25 +628,31 @@ def witness(item: dict, arrived: bool) -> None:
     or `arrived` (a folder never read before appeared); and the pane its meta.json named
     as it was first seen finished, which starts its window (_recordable). A pane still to
     be named then is taken from the next read. A folder restored from the archive, or
-    first seen finished under an update mark, is the search's."""
+    whose page, once seen, is then seen under an update mark before its writer was
+    recorded, is the search's (a mark over a folder with no page yet is its first
+    writer's: a handoff, scratch_publish.stamp)."""
     key = (item["name"], item["inode"])
-    if key in _restored:
+    if item["revising"] and key in _paged:  # a page seen before the mark, revised: whoever
+        _ineligible.add(key)  # named a pane since may be its reviser
+    elif item["page"]:
+        _paged.add(key)
+    if key in _ineligible:
+        _making.discard(key)
+        _first.pop(key, None)
         return
     if item["pending"]:
-        if not item["revising"] and key not in _finished:
+        if key not in _finished:
             _making.add(key)
         return
     if arrived and key not in _finished:
         _making.add(key)
-    first, pane = key not in _finished, item["pane"] if item["read"] else None
+    pane = item["pane"] if item["read"] else None
     _finished.add(key)
     if key not in _making:
         return
-    if first and item["revising"]:  # a reviser's mark already: nothing says who landed it
-        _making.discard(key)
-    elif (seen := _first.get(key)) is None:
+    if (seen := _first.get(key)) is None:
         _first[key] = (pane, time.time())
-    elif not seen[0] and pane and not item["revising"]:
+    elif not seen[0] and pane:
         _first[key] = (pane, seen[1])
 
 
