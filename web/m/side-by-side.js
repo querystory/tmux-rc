@@ -197,7 +197,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span class="sbs-what"><b>${esc(r.name)}</b><small>${[stands(r), runs.some((x) => repoOf(x) !== repoOf(r)) && esc(repoOf(r)), `${esc(since({ state_since: r.created }))} ago`].filter(Boolean).join(" · ")}</small></span>${licon("chevron", 16)}<span class="sbs-tiles">${r.entries.map(tile(r)).join("")}</span></button>`;
   // New session's sheet, comparing: on the list and on a run, as one run opens straight in. One
   // button, moved into each repaint's head, so the sheet's close still has it to focus.
-  const add = document.createRange().createContextualFragment(`<button type="button" id="sbs-new" class="icon-button fab" data-act="new" aria-label="New comparison" title="New comparison">${licon("plus")}</button>`).firstChild;
+  const newButton = document.createRange().createContextualFragment(`<button type="button" id="sbs-new" class="icon-button fab" data-act="new" aria-label="New comparison" title="New comparison">${licon("plus")}</button>`).firstChild;
   function render() {
     const open = waiting(), todo = `${open.length} to compare`;
     row.hidden = !open.length;
@@ -227,7 +227,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
       card.querySelectorAll("[data-pages]").forEach((el) => pages(el, everyone(run)[el.dataset.pages].pages));
     }
-    card.querySelector(".landing-head").append(add);
+    card.querySelector(".landing-head").append(newButton);
     const same = data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
     if (on) (same?.querySelector("summary") || same || card.querySelector("h2")).focus({ preventScroll: true });
   }
