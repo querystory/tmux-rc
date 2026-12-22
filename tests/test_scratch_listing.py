@@ -27,6 +27,7 @@ def _fresh_cache(monkeypatch):
     monkeypatch.setattr(scratch, "_first", {})
     monkeypatch.setattr(scratch, "_making", set())
     monkeypatch.setattr(scratch, "_restored", set())
+    monkeypatch.setattr(scratch, "_finished", set())
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
@@ -156,7 +157,7 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
         set() if s.session_id == "s-stranger" else {"tide-chart", "wip", "stray", "wip2",
                                                     "rep", "late", "old", "grav",
                                                     "aged", "away", "half", "rev",
-                                                    "pdf", "back"}))
+                                                    "pdf", "back", "pdf2", "pdf3"}))
     states = [{"pane_id": f"%{n}", "tool": "codex" if n == 9 else "claude",
                "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10, 11, 12)]
     folder = _folder(tmp_path, "tide-chart", time.time(), {"pane": " %7 "})
@@ -263,6 +264,26 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     os.utime(tmp_path / "pdf" / "doc.pdf", (time.time() - 120, time.time() - 120))
     scratch.record([scratch.named(tmp_path, "pdf")], states)
     assert scratch.named(tmp_path, "pdf")["session_id"] == "s-writer"
+    # A lone PDF seen finished, then replaced by a reviser (pending for a minute again), or
+    # first seen finished under a reviser's mark, is the search's.
+    (tmp_path / "pdf2").mkdir()
+    (tmp_path / "pdf2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    (tmp_path / "pdf2" / "doc.pdf").write_bytes(b"%PDF")
+    os.utime(tmp_path / "pdf2" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    _landed(tmp_path, "pdf2", arrived=False)
+    (tmp_path / "pdf2" / "meta.json").write_text(json.dumps({"pane": "%8"}))
+    (tmp_path / "pdf2" / "doc.pdf").write_bytes(b"%PDF again")
+    _landed(tmp_path, "pdf2", arrived=False)
+    os.utime(tmp_path / "pdf2" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    assert recorded(name="pdf2", arrived=False) is None
+    (tmp_path / "pdf3").mkdir()
+    (tmp_path / "pdf3" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    (tmp_path / "pdf3" / "doc.pdf").write_bytes(b"%PDF")
+    _landed(tmp_path, "pdf3")
+    os.utime(tmp_path / "pdf3" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    (tmp_path / "pdf3" / "meta.json").write_text(json.dumps({"pane": "%8", "updating": "x"}))
+    _landed(tmp_path, "pdf3", arrived=False)
+    assert recorded({"updating": ""}, "pdf3", arrived=False) is None
     # A folder restored from the archive is an old page, however new to tmux-rc.
     (tmp_path / ".archive").mkdir()
     _folder(tmp_path / ".archive", "back", time.time(), {"pane": "%7"})

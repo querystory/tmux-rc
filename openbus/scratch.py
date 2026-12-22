@@ -49,6 +49,7 @@ _LOCK = threading.Lock()
 _first: dict[tuple, tuple] = {}  # (name, inode) -> (pane named, when) as record saw it land
 _making: set[tuple] = set()  # (name, inode) record saw in progress, or appear
 _restored: set[tuple] = set()  # (name, inode) act moved back out of the archive
+_finished: set[tuple] = set()  # (name, inode) witness has seen with its page landed
 SEARCHER = "scratch-writers"  # the author search's thread
 _QUEUE = threading.Lock()
 _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
@@ -622,19 +623,29 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
 
 def witness(item: dict, arrived: bool) -> None:
     """Note, as push.landed reads a folder, what record goes by: that it is a first
-    publication (seen in progress, not as a revision; or `arrived`: a folder never seen
-    before appeared, not one restored from the archive),
-    and the pane its meta.json named as its page was first seen landed, which starts its
-    window (_recordable). A pane still to be named then is taken from the next read."""
+    publication, seen in progress before it was ever seen finished (not as a revision),
+    or `arrived` (a folder never read before appeared); and the pane its meta.json named
+    as it was first seen finished, which starts its window (_recordable). A pane still to
+    be named then is taken from the next read. A folder restored from the archive, or
+    first seen finished under an update mark, is the search's."""
     key = (item["name"], item["inode"])
-    if (item["pending"] and not item["revising"]) or (arrived and key not in _restored):
-        _making.add(key)
-    if item["pending"] or key not in _making:
+    if key in _restored:
         return
-    pane = item["pane"] if item["read"] else None
-    if (seen := _first.get(key)) is None:
+    if item["pending"]:
+        if not item["revising"] and key not in _finished:
+            _making.add(key)
+        return
+    if arrived and key not in _finished:
+        _making.add(key)
+    first, pane = key not in _finished, item["pane"] if item["read"] else None
+    _finished.add(key)
+    if key not in _making:
+        return
+    if first and item["revising"]:  # a reviser's mark already: nothing says who landed it
+        _making.discard(key)
+    elif (seen := _first.get(key)) is None:
         _first[key] = (pane, time.time())
-    elif not seen[0] and pane:
+    elif not seen[0] and pane and not item["revising"]:
         _first[key] = (pane, seen[1])
 
 
