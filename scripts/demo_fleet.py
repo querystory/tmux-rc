@@ -1004,6 +1004,10 @@ SCRATCH_PUBLISHED = {
 SCRATCH_WRITERS = {"cost-breakdown": {"harness": "claude", "session_id": "demo-cost",
                                       "source": "~/.claude/projects/ops/demo-cost.jsonl",
                                       "title": "Billing export analysis"},
+                   # Its viewer sends only to a writer found running, here in %5.
+                   "checkout-variants": {"harness": "claude", "session_id": "demo-checkout",
+                                         "title": "preview deploy",
+                                         "running": {"tmux_pane": "%5"}},
                    # Codex stamps its app-server's pane, so its pages go by the transcript.
                    "ab-sweep-interim": {"harness": "codex", "session_id": "demo-sweep",
                                         "title": "prompt A/B sweep",
