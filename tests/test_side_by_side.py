@@ -525,8 +525,10 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
         for name in ("on.txt", "args.txt"):
             (Path(e["worktree"]) / name).unlink()
     close()
+    before = time.time()
     assert carry_on(client, run).json()["how"] == "started"  # no session was found
-    assert sbs.get(run["id"])["entries"][0]["fresh"]  # no reply about its old pages goes there
+    now = sbs.get(run["id"])["entries"][0]
+    assert before <= now["fresh"] <= now["started"]  # taken before its agent started
     assert ran_on(e)[0] == str(rye)
     close()
     # The name now starts another vendor's agent: never on this account.

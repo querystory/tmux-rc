@@ -647,7 +647,7 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
                 raise ValueError(opened.get("error") or "Its window closed at once.")
             how, opened["fresh"] = ("resumed", False) if args else ("started", launched)
             if not args:  # another agent: how long it takes is not how long the first did
-                opened["work"] = {"done": True}
+                opened |= {"work": {"done": True}, "session": None, "source": None}  # found anew
         # Also if the pick moved on meanwhile: the window is this entry's agent all the same,
         # and unrecorded, the next Continue would open a second one.
         await asyncio.to_thread(change, run_id, lambda r: r["entries"][n].update(opened))
@@ -821,7 +821,9 @@ def _sessions(entries: list[dict]) -> dict[str, dict]:
     if "antigravity" in due.values():
         kept = Path.home() / ".gemini/antigravity-cli/cache/last_conversations.json"
         ids = scratch.load(kept, {})
-        found |= {cwd: {"session": ids[cwd]} for cwd in due if isinstance(ids.get(cwd), str)}
+        found |= {cwd: {"session": ids[cwd]} for cwd in due if isinstance(ids.get(cwd), str)
+                  and agent_history._when((agent_history.indexed([ids[cwd]]).get(  # noqa: SLF001
+                      ids[cwd]) or {}).get("started")) >= since.get(cwd, 0)}
     return found
 
 
