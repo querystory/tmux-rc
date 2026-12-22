@@ -1758,7 +1758,7 @@ function paneAsk(path, shape) {
         kept.set(key, { at: Date.now() - (answer.pending ? 58000 : 0), value: shape(answer) });
         const repaint = () => { if (paneKey(active) === key) renderRichContent(panes.find((p) => p.pane_id === active)); };
         repaint(); if (answer.pending) setTimeout(repaint, 2100);
-      }, () => {});
+      }, () => kept.set(key, { at: Date.now() - 55000, value: had?.value })); // asked again in 5s
     }
     return had?.value;
   };
