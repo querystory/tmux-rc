@@ -1008,10 +1008,14 @@ def _reply_options(prompt: str, replies_fn, offers: list[str]) -> tuple[list[str
         if isinstance(reply, dict) and isinstance(reply.get("options"), list):
             got = _clean_options(reply["options"], prompt)
             if len(got) in (0, 2) and (got or not reply["options"]):
-                kept = reply.get("offers") if got else None  # no buttons: every offer adds
+                # No buttons, no say, or a reply that is not among the offers: all stay.
+                kept = reply.get("offers") if got else None
+                said = {str(k).casefold() for k in kept} if isinstance(kept, list) else set()
+                sent = {o.casefold() for o in offers}
                 if len(_replies) > 256:
                     _replies.clear()
-                _replies[key] = got, [o for o in offers if not isinstance(kept, list) or o in kept]
+                _replies[key] = got, [o for o in offers if not (
+                    isinstance(kept, list) and said <= sent) or o.casefold() in said]
     return _replies.get(key, ([], offers))
 
 
@@ -1496,24 +1500,25 @@ def classify(  # noqa: PLR0913
     if ran == offers and ran and not result.get("question") and result.get("activity") == "waiting":
         result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them
         result.pop("waiting_on", None)
-    if (offers := [o for o in offers if o not in ran]) and not blocked:
+    if offers := [] if blocked else [o for o in offers if o not in ran]:
         result["offers"] = [_from_reply(offer, reply) for offer in offers]
     # An agent's text question the model gave no replies for gets its buttons from their own
     # call; not a shell's (its program reads its own input, "y" rather than "Yes"), nor a
     # handed-over `! command`, whose Send it runs it ("Yes" typed back runs nothing).
-    question = result.get("question")
+    question, generated, repeated = result.get("question"), None, set()
     if (isinstance(question, dict) and question.get("answer_style", "text") == "text"
             and not question.get("options") and result.get("tool") != "shell"
-            and not any(o.startswith("! ") for o in result.get("offers", ()))
+            and not any(o.startswith("! ") for o in offers)
             and (asked := _question_prompt(question))):
-        # Buttons for the question as the phone prints it, so they read alone as it does.
-        options, offers = _reply_options(_card_line(question.get("ask"), ASK_MAX)
-                                         or asked.strip(), replies_fn, result.pop("offers", []))
+        # Buttons for the question as the phone prints it, so they read alone as it does. It
+        # sees the offers as the screen shows them, never a transcript's longer text.
+        options, kept = _reply_options(_card_line(question.get("ask"), ASK_MAX)
+                                       or asked.strip(), replies_fn, offers)
         if options:
-            question["options"] = options
+            question["options"] = generated = options
             question.pop("free_text", None)  # neither button opens the agent's own text field
-        if offers:
-            result["offers"] = offers
+            repeated = {sent for o, sent in zip(offers, result.get("offers", ()), strict=True)
+                        if o not in kept}
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
         # panel, so nothing is asked. Only a turn the model saw still running stays running
@@ -1779,6 +1784,12 @@ def classify(  # noqa: PLR0913
         result["working_prs"] = working_prs
     else:
         result.pop("working_prs", None)
+    # An offer the reply buttons say again goes, only while the card still shows them.
+    shown = result.get("question")
+    if repeated and isinstance(shown, dict) and shown.get("options") == generated:
+        offers = [o for o in result.pop("offers", ()) if o not in repeated]
+        if offers:
+            result["offers"] = offers
     _ground_fresh(result, text, visible)
     result["pane_id"] = pane.id
     # Prefer the agent's own session name (read from the pane by the LLM, e.g.
