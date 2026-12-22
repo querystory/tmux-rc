@@ -855,6 +855,12 @@ def test_a_writer_whose_pane_lookup_misses_keeps_its_link_not_that_panes_progres
                "activity": "running"}]
     items, _ = _resolved(tmp_path, states, pane_of=lambda _e: None)
     assert (items["mock"]["pane"], items["mock"]["state"]) == ("%20", "stopped")
+    # moved to a busy pane by hand: that pane's progress, as chosen
+    monkeypatch.setattr(scratch, "BINDINGS", tmp_path / "bindings.json")
+    scratch.save(scratch.BINDINGS, {"mock": {"pane": "%21", "birth": "7"}})
+    states.append({"pane_id": "%21", "tool": "claude", "birth": "7", "activity": "running"})
+    items, _ = _resolved(tmp_path, states, pane_of=lambda _e: None)
+    assert (items["mock"]["pane"], items["mock"]["state"]) == ("%21", "working")
 
 
 def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):
