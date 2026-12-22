@@ -352,17 +352,22 @@ def pane_uid(pane: Pane) -> str:
     return f"{server_uid()}:{pane.id}"
 
 
+def _no_server(error: subprocess.CalledProcessError) -> bool:
+    """The failure is tmux finding no server to talk to (after a reboot, say)."""
+    message = (error.stderr or "").lower()
+    return error.returncode == 1 and (
+        "no server running" in message
+        or ("no such file or directory" in message and "connect" in message)
+    )
+
+
 def server_running() -> bool:
     """False only for a confirmed absent server; collection failures must remain gaps."""
     try:
         _run(["list-sessions"])
         return True
     except subprocess.CalledProcessError as error:
-        message = (error.stderr or "").lower()
-        if error.returncode == 1 and (
-            "no server running" in message
-            or ("no such file or directory" in message and "connect" in message)
-        ):
+        if _no_server(error):
             return False
         raise
 
@@ -395,8 +400,14 @@ def list_panes() -> list[Pane]:
     deliberate here: a grouped session is a real session with a real name, so
     `find_pane("gtm-1:0")` must resolve and `/api/windows` must accept `session=gtm-1`
     even when the deck files that pane under `gtm-0`. Callers that show panes to a human
-    want dedupe_grouped(); callers that RESOLVE a name want these rows."""
-    out = _run(["list-panes", "-a", "-F", _PANE_FMT])
+    want dedupe_grouped(); callers that RESOLVE a name want these rows. No server running
+    is no panes, not an error: after a reboot that is the fleet's normal state."""
+    try:
+        out = _run(["list-panes", "-a", "-F", _PANE_FMT])
+    except subprocess.CalledProcessError as error:
+        if _no_server(error):
+            return []
+        raise
     panes: list[Pane] = []
     for line in out.splitlines():
         if not line.strip():

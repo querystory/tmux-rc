@@ -346,8 +346,8 @@ def _prompt(pane_id: str, tries: int = 30) -> list | None:
 def resume(session_id: str) -> str:
     """Start a stopped session again, `claude --resume` on the account and in the directory
     it ran in: in its own pane while that is the same pane back at its empty shell prompt,
-    else in a new window in its tmux session (or the first one there is). Returns the pane
-    id."""
+    else in a new window in its tmux session (or the first one there is, or a new one when
+    no tmux server runs). Returns the pane id."""
     record = next((r for r in stopped() if r.get("session_id") == session_id), None)
     if record is None:
         raise LookupError("no such stopped session")
@@ -382,7 +382,8 @@ def resume(session_id: str) -> str:
         session = record["session"] if any(p.session == record["session"] for p in panes) \
             else panes[0].session
         pane_id = tmux.new_window(session, record["title"] or "claude", argv, cwd=record["cwd"])
-    else:
-        raise ValueError("no tmux session to open it in")
+    else:  # no tmux server (a reboot): start one, its session named as the agent's was
+        pane_id = tmux.new_session(record["session"], record["cwd"], argv,
+                                   record["title"] or "claude")
     _keep(session_id)  # forgotten: not forget(), which waits on this same turn
     return pane_id

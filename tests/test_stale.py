@@ -419,6 +419,28 @@ def test_resume_opens_a_new_window_when_the_pane_is_gone(pane, monkeypatch):
     assert argv[-2:] == ["--resume", SID]
 
 
+@pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
+def test_resume_after_a_reboot_starts_tmux(pane, monkeypatch):
+    """No tmux server at all (the host rebooted): no panes is no error, and Resume starts
+    a server with the agent's session in it. A real tmux on a private socket nobody runs."""
+    stale.stop(IDLE, pane, SID)
+    socket = f"tr-noserver-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", socket)
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.delenv("INVOCATION_ID", raising=False)  # no systemd scope in tests
+    monkeypatch.setattr(agent_history, "live", lambda home=None: {"sessions": {}, "unknown": []})
+    monkeypatch.setattr(accounts, "command", lambda *a: ["sleep", "30"])  # never a real claude
+    assert tmux.list_panes() == []
+    pane_id = stale.resume(SID)
+    try:
+        [opened] = tmux.list_panes()
+        assert (opened.id, opened.session, opened.window_name) == (pane_id, "work", "Tidy docs")
+    finally:  # the exact pane it made, on its own socket; the last one takes the server along
+        subprocess.run(["tmux", "-L", socket, "kill-pane", "-t", pane_id], check=False,
+                       env={k: v for k, v in os.environ.items() if k != "TMUX"},
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def test_resume_on_another_tmux_server_never_types_into_a_pane_reusing_the_id(pane, monkeypatch):
     stale.stop(IDLE, pane, SID)
     monkeypatch.setattr(stale, "identity", lambda: "boot2:100:9")  # rebooted: %5 is reused
