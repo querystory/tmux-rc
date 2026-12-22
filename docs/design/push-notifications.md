@@ -138,11 +138,14 @@ command they decide, so a
 re-read that renders a long prompt anew (a link spelled out, a first line scrolled
 away) under the same restatement stays quiet. The model rewords a held question's
 restatement and button labels on almost every read while its prompt holds still, so
-while a pane holds the prompt and command its shown buttons went out on, unanswered,
+while a pane holds the prompt, command and named rows its shown
+buttons went out on, unanswered,
 each change to them is sent again silently under the same tag: the phone's buttons
 answer the ask as it now reads, at no buzz, whatever the turn, cooldown or rate cap. A
 pane that stops waiting, takes an answer, moves to another prompt or sends a push
-without buttons ends that hold, so the same prompt asked later buzzes.
+without buttons ends that hold, so the same prompt asked later buzzes. So does a new
+screen whose list heading differs from the held one: the model reads a heading only now
+and then, so on one screen it decides nothing.
 Snoozing a pane
 clears its cooldowns with its told turn, so a snooze that ends still reminds. Both
 are kept in memory, not in the push store, to keep the store a plain told-turn map:
