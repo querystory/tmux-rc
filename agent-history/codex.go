@@ -306,19 +306,11 @@ func IndexCodex(id string) error {
 // names its pane when it can (codexProcess). A fresh thread (`codex` with no ID) stays
 // live with no process until the daemon exits.
 func RunningCodex() (map[string]Running, error) {
-	out := map[string]Running{}
+	var dirs []string
 	for _, dir := range codexDirs() {
-		found, err := openTranscripts("codex", filepath.Join(dir, "sessions"), codexProcess, codexThreadID)
-		if err != nil {
-			return nil, err
-		}
-		for id, r := range found { // a thread in two accounts (Move): the copy in a pane
-			if had, ok := out[id]; !ok || had.TmuxPane == "" {
-				out[id] = r
-			}
-		}
+		dirs = append(dirs, filepath.Join(dir, "sessions"))
 	}
-	return out, nil
+	return openTranscripts("codex", ".jsonl", codexProcess, codexThreadID, dirs...)
 }
 
 // codexProcess reads a codex command line: the app-server daemon holds every client's

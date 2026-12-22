@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { BRIEF_LIMIT, briefBytes, byteLabel, consent, targetChoices } from "../web/m/handoff.js";
+
+const options = (over = {}) => ({
+  source_label: "Claude", evidence_kind: "transcript", size: 84_000, native_targets: ["codex"],
+  daemon_vendor: "Google Gemini (flash-lite)",
+  targets: [
+    { key: "codex", label: "Codex", vendor: "OpenAI", binary: "codex", available: true, profiled: true },
+    { key: "antigravity", label: "Antigravity", vendor: "the provider Antigravity is set to use", binary: "agy", available: true, profiled: true },
+    { key: "omp", label: "omp", vendor: "the provider omp is set to use", binary: "omp", available: false, profiled: false },
+    { key: "gemini", label: "Gemini", vendor: "Google", binary: "gemini", available: true, profiled: false },
+  ],
+  ...over,
+});
+
+test("the consent line names what is read, its cut, the model and the target before anything is sent", () => {
+  const codex = options().targets[0];
+  const said = consent(options(), codex, { name: "Work" });
+  for (const part of [/84 kB transcript/, /newest turns/, /160,000 characters/, /from Claude to Google Gemini/, /Codex on Work, which sends it to OpenAI/, /Codex may read it/]) assert.match(said, part);
+  assert.match(consent(options({ evidence_kind: "screen", size: 0 }), codex), /screen and up to 2,000 rows of scrollback \(at most 32,000 characters\)/);
+});
+
+test("a target can't be picked without its program, a signed-in account, or a way to move", () => {
+  const signedInTo = (key) => (key === "antigravity" ? [{ dir: "/agy", name: "Work" }] : []);
+  const [codex, agy, omp, gemini] = targetChoices(options(), signedInTo);
+  assert.equal(codex.reason, "No signed-in Codex account");
+  assert.deepEqual([agy.reason, agy.accounts.length], ["", 1]); // Antigravity's accounts count too
+  assert.equal(omp.reason, "omp is not on PATH");
+  assert.equal(gemini.reason, "");
+  const off = targetChoices(options({ daemon_vendor: null }), () => [{ dir: "/c", name: "Work" }]);
+  assert.equal(off[0].reason, ""); // Full transcript still moves it to Codex
+  assert.match(off[3].reason, /daemon's model, which is off/);
+});
+
+test("the brief's size is what the server will start, heading included", () => {
+  assert.equal(briefBytes("  go  "), 2);
+  assert.equal(briefBytes("- go"), "Handoff:\n\n- go".length);
+  assert.equal(briefBytes("é".repeat(BRIEF_LIMIT / 2)), BRIEF_LIMIT);
+  assert.equal(byteLabel(1_500_000), "1.5 MB");
+});

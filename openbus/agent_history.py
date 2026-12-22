@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 # Harnesses whose resume command the daemon will start. resume_argv comes from the
 # index, but it is still data from disk, so argv[0] must be a known agent.
-RESUMABLE = frozenset({"claude", "codex", "omp", "freehand"})
+RESUMABLE = frozenset({"claude", "codex", "omp", "freehand", "agy"})
 
 
 def binary() -> str | None:
@@ -86,12 +86,18 @@ def get(session_id: str, account: str | None = None) -> dict | None:
         **found, "running_unknown": True}
 
 
+# Where each harness's transcript sits in its config dir: the folder above it at a depth.
+_SOURCE = {"claude": ("projects", 2),  # <home>/projects/<p>/<id>.jsonl
+           "codex": ("sessions", 4),  # <home>/sessions/<y>/<m>/<d>/<rollout>
+           # <home>/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl
+           "antigravity": ("antigravity-cli", 5)}
+
+
 def account_of(entry: dict) -> str | None:
-    """The config dir a Claude or Codex session was written in: Claude's is the one of
-    <home>/projects/<p>/<id>.jsonl."""
+    """The config dir a Claude, Codex or agy session was written in."""
+    marker, depth = _SOURCE.get(entry.get("harness"), ("", 0))
     up = Path(entry.get("source") or "/").parents
-    return codex_home(entry) or (str(up[2]) if entry.get("harness") == "claude" and len(up) > 2
-                                 and up[1].name == "projects" else None)
+    return str(up[depth]) if depth and len(up) > depth and up[depth - 1].name == marker else None
 
 
 def scans(config: str) -> bool:
@@ -101,13 +107,6 @@ def scans(config: str) -> bool:
     if only := os.environ.get("CLAUDE_CONFIG_DIR"):
         return path == Path(only)
     return path.parent == Path.home() and f"{path.name}-".startswith(".claude-")
-
-
-def codex_home(entry: dict) -> str | None:
-    """The config dir a Codex session was written in: <home>/sessions/<y>/<m>/<d>/<rollout>."""
-    up = Path(entry.get("source") or "/").parents
-    return str(up[4]) if entry.get("harness") == "codex" and len(up) > 4 \
-        and up[3].name == "sessions" else None
 
 
 def get_many(session_ids: list[str]) -> dict[str, dict] | None:
@@ -351,6 +350,18 @@ def _root(e: dict, by_id: dict) -> dict:
         seen.add(id(parent))
         e = parent
     return e
+
+
+def opened() -> dict[str, tuple[str, float]]:
+    """{PR link: (the session that opened it, when that began)}, a subagent's counted as its
+    parent's. Claude links a PR to every session that works on it, so its opener is the first
+    of them to have started, unless even that was after the PR was: then none is known to be."""
+    entries = sorted(_entries(), key=lambda e: _when(e.get("started")))
+    by_id, first = {e.get("session_id"): e for e in entries}, {}
+    for e in entries:
+        for link in e.get("prs") or []:
+            first.setdefault(link, (_root(e, by_id)["session_id"], _when(e.get("started"))))
+    return first
 
 
 def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:

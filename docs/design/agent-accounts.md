@@ -1,4 +1,4 @@
-# Agent accounts: several Claude or Codex logins on one machine
+# Agent accounts: several Claude, Codex or Antigravity logins on one machine
 
 Status: implemented (`openbus/accounts.py`, `web/m/accounts.js`). Approved from the
 playable prototype in the scratch previews (`accounts/`).
@@ -14,12 +14,8 @@ A pane's account is fixed by the environment its agent started with, so nothing 
 transcripts and Expunge followed it. What was missing was naming the accounts, choosing
 one for a new pane, and adding a second one without leaving the phone.
 
-Other agents stay out of this model when they do not support per-dir isolation. In
-particular, Antigravity CLI (`agy`) has no config-dir override, stores one Google OAuth
-login in a single OS keyring slot, and shares a local daemon under
-`~/.gemini/antigravity-cli/daemon/`. To launch `agy` with personal OAuth alongside `gcloud`
-Application Default Credentials (`AGY_ADC_AUTH=true`), configure two `TMUXRC_LAUNCHERS`
-entries instead; see [agent setup](../agent-setup.md#antigravity-agy-accounts-and-gcloud-adc).
+Other agents stay out of this model when they do not support per-dir isolation. Antigravity
+CLI (`agy`) is in it on switches Google does not document; see "Antigravity" below.
 
 ## The model: a profile is a provider plus a config dir
 
@@ -218,6 +214,10 @@ From then on the two diverge under one session id, each in its own dir, which is
 same thing as resuming one session twice and confuses nothing that looks a session up
 by its dir.
 
+The new pane starts with the pull requests the session worked on, under the id it has
+there. They are learned from screens, and the resumed one may never show an old PR again.
+One that was never tied to a session goes along untied, as it may be an earlier one's.
+
 What is copied is decided by testing what `--resume` needs, not by copying the whole
 session's footprint. The transcript alone is enough: a second, logged-in account given
 only the `.jsonl` answered from the conversation's context, with nothing tying the session
@@ -271,16 +271,18 @@ the menu was drawn for, and it is audited with the session id and the target dir
 
 ## Moving a session to another agent
 
-Pane "…" → **Move to another agent…** carries a Claude Code conversation to Codex, or a
-Codex one to Claude Code, on one of the other agent's signed-in accounts. It is the same
-sheet, endpoint and guarantees as an account move (one request bound to the incarnation and
-session, one move at a time, the PATH check, a new window in the same session and cwd, the
-audit, **Exit the old pane**, never a kill); only what lands on the target differs. An
-earlier plan sent a short handoff file instead; the conversation itself replaced it once
-Codex's importer turned out to be scriptable with a session's path.
+Pane "…" → **Move to another agent…** offers two methods. **AI Handoff**, the default, starts
+any agent on a short brief the person edits first; it has its own endpoints and
+[design](cross-harness-handoff.md). **Full transcript**, described here, carries a Claude Code
+conversation to Codex, or a Codex one to Claude Code, on one of the other agent's signed-in
+accounts. It uses the account move's endpoint and guarantees (one request bound to the
+incarnation and session, one move at a time, the PATH check, a new window in the same session
+and cwd, the audit, never a kill); only what lands on the target differs. After either method
+the old pane is closed by hand.
 
-The target gets the conversation itself, not a summary. The person's messages and the
-replies carry over word for word, each tool call and result as a text note (a result cut to
+The target gets the conversation itself: no summary is written for the move. What Claude
+Code had already compacted arrives as Claude's own summary of it (below). Otherwise the
+person's messages and the replies carry over word for word, each tool call and result as a text note (a result cut to
 4,000 characters), and reasoning stays behind, since each vendor signs or encrypts its own.
 Those are the rules of Codex's own Claude Code importer, and both directions follow them, so
 the history reads the same either way:
@@ -290,16 +292,62 @@ the history reads the same either way:
   thread it names. The importer reads only `$HOME/.claude/projects` and resolves links, so
   the app-server runs with `HOME` on a staging folder holding a copy, under tmux-rc's state
   dir, and `CODEX_HOME` on the chosen account; its environment is only those and `PATH`,
-  never the daemon's keys. The copy's path is fixed per source account because Codex's
-  import ledger keys on it: moving the same session again appends its new turns to the
-  first imported thread, which is refused while that thread runs.
+  never the daemon's keys.
+
+  The copy starts at the session's last compaction: its summary, the few messages Claude
+  Code kept word for word beside it, and everything since, which is what Claude itself was
+  working from. The importer would otherwise replay all that came before, often more than
+  Codex's own window, and Codex would spend quota compacting it again. The price is that
+  older words arrive only as Claude's summary. A compaction still being written has no
+  summary yet, so it does not count, and neither does a subagent's. The source is only read.
+
+  Moving the same session again appends its new turns to the thread it made before, since
+  the copy's path is fixed per source account and Codex's import ledger keys on it. A thread
+  that is running is refused. Codex extends a thread only while it ends as the importer left
+  it and the copy still begins the same. After a turn of Codex's own, or another compaction,
+  it imports nothing and reports neither success nor failure. Returning the old thread then
+  would silently drop the new turns, so tmux-rc compares the copy's hash with the one in the
+  ledger: the same means nothing was said, and the existing thread is right; a different one
+  is imported from a new path into a new thread, which later moves then extend. The earlier
+  thread stays as it was, with Codex's own turns, which the new one does not have: merging
+  the two histories would mean inventing an order for them. The copy holds only the
+  messages and the session's title, and the comparison allows for a new title, so what an
+  idle session logs about itself does not look like a change. A failure the importer does
+  report refuses the move.
 - **Codex → Claude Code** writes a new Claude transcript under the chosen account, in the
   project folder Claude Code keeps for the cwd, and resumes it with `claude --resume`. The
   person's messages come from Codex's events, since its user-role items also carry the
   context Codex injects. A long thread keeps its first message and the newest turns that
-  fit about 100k tokens, with a note where turns were left out, so the first Claude turn
-  stays affordable. Claude's transcript format is undocumented, which is the risk of this
-  direction; a writer this small is cheap to follow when it changes.
+  fit about 100k tokens, with a note where turns were left out, and a turn over a quarter of
+  that keeps only its start, so the first Claude turn stays affordable. Claude's transcript
+  format is undocumented, which is the risk of this direction; a writer this small is cheap
+  to follow when it changes.
+
+The new session then gets one first message, a **handoff note** (`agent_move.note`),
+because the history alone does not tell the new agent that it moved, that the files may
+have changed since, or that a step was cut off. The note says which agent the conversation
+came from, where the full original transcript is, the git branch and the first lines of
+`git status` (a new folder is one line), and recent tool calls that had no result yet. It
+asks the agent to check where things stand, say what is done and what is left, and then
+wait: the old pane may still be running in the same folder, and two agents editing one
+checkout is the worst outcome of a move. Waiting is an instruction, not a lock. The turn
+is spent on the target account. The sheet says so, and that the branch, file names and the
+full transcript are within the new agent's reach: searching that file can show the new
+vendor what the notes leave out, uncut tool output and any reasoning saved as text. The
+path stays in because the notes are cut, and the agent is told to use it when they are not
+enough. An account move gets no note: it is the same agent with its whole transcript.
+
+Code builds the note, with no model call. What it says are facts tmux-rc can read for
+itself, and the conversation is already there. An AI summary would have to come from the
+old account, which is often out of quota when someone moves, or from the new one, which
+has to read the history anyway; and it can leave something out without anyone noticing.
+The note travels as an argument of the resume command, which both CLIs take as the first
+prompt, so it stays small (tmux refuses a command over 16 KB) and holds only what any
+local user may see in a process list: paths, branch and file names, and tool names, never
+the conversation or a tool's input or output. Nothing replays it, since a later resume is
+built from the session's id alone. Outside a repository, or when git is slow, the note
+goes without the git lines; git runs none of the repository's own helpers for it, as in
+side by side.
 
 Writing structured tool calls instead of notes was rejected: a model that "remembers"
 calling a tool it does not have, under another vendor's schema, is worse off than one told
@@ -309,19 +357,66 @@ the quota that running out of is a main reason to move.
 Crossing vendors is a consent decision, unlike an account move. The last step of the sheet
 says the conversation, tool output included, goes from one vendor to the other, and gives
 the transcript's size; nothing is sent before that tap. If the import fails the move is
-refused and nothing is opened. A fallback handoff file for that case, and agents other than
-these two, are left for later.
+refused, nothing is opened, and the sheet offers AI Handoff instead.
 
 ## Safety
 
 - No credentials file is ever shared, copied or linked, and discovering, naming or adding
-  an account never reads one. The Plan usage meter is the exception it always was: it
-  reads each metered account's OAuth token in-process to fetch its limits
+  a Claude or Codex account never reads one. The Plan usage meter is the exception it
+  always was: it reads each metered account's OAuth token in-process to fetch its limits
   ([plan usage](plan-usage.md)), now for every listed account rather than only those a
-  pane uses.
+  pane uses. Antigravity is the other: it keeps no non-secret identity, so discovering one
+  of its accounts reads its login the same way, in-process, for the email alone.
 - Nothing switches accounts automatically, and nothing routes work to "the plan with
   headroom". A full plan is shown, never worked around.
 - Login and logout stay in the provider's own UI.
+
+## Antigravity
+
+`agy` documents no config dir and keeps its Google login in one OS keyring slot for the
+whole machine, so on its documented surface two accounts cannot run at once. Two switches in
+its binary make it possible, and everything that rests on them is in `openbus/antigravity.py`
+(and agent-history's `antigravityDirs`):
+
+- `--gemini_dir=<dir>` makes `agy` keep in `<dir>` everything it keeps in `~/.gemini`:
+  settings, conversations, its local server and its token file.
+- With `SSH_TTY` set, `agy` believes it runs over SSH, skips the keyring, and signs in to
+  that dir's token file. Without it every dir would share the keyring's login.
+
+So an Antigravity account is a `~/.gemini-<name>` dir run as
+`env SSH_TTY=1 agy --gemini_dir=<dir>`, and the default `~/.gemini` runs as before, on the
+keyring, with an `SSH_TTY` inherited from tmux unset when it is picked by name: the user's
+existing login is never touched. Both were tested in sealed sandboxes with
+invented logins, on agy 1.5.32 and 1.6.1: two accounts ran side by side, a signed-out dir
+reached no keyring at all (no D-Bus traffic), and a sign-out in one dir left the keyring's
+login in place.
+
+What it costs, and why it is still worth it:
+
+- **An update can drop either switch.** Then `agy` refuses the unknown flag and the window
+  shows its error, or, with `SSH_TTY` ignored, a dir runs on the keyring's login. Only the
+  extra accounts stop working: their conversations stay in their dirs, still indexed, and
+  nothing deletes one. That is the fallback: a single account, as before.
+- **Commands `agy` runs see `SSH_TTY`** and may act as if remote (no browser opened, say).
+- **No session default and no side-by-side pick.** A tmux variable cannot add a flag after
+  a program, so an Antigravity account is picked per window in the + menu when two or more
+  are signed in; with one that is not `~/.gemini`, the server puts the window on it. Only a
+  launcher whose first word is `agy` is offered accounts, since the flag is added last. A side-by-side run offers no Antigravity account: it runs the launcher as
+  configured, in its session's environment (a run's wrapper script hides where the flag
+  would go).
+- **Signing in is done in a window**, not in the Add account sheet: run
+  `SSH_TTY=1 agy --gemini_dir="$HOME/.gemini-<name>" login --no-browser`, open the link it prints
+  and paste the code back. The dir then shows up by itself, named by its login's email,
+  which is read from the same token file its meter reads.
+
+The rest is the shape Claude and Codex already have. Usage is metered per dir (each dir's
+token, the keyring's for the default). A move copies the conversation's database, by
+SQLite's own backup since `agy` may be writing it, and its `brain/` folder, then resumes it
+with `--conversation` on the other dir. A folder holding a link (a dependency tree's, say)
+refuses the move rather than carry a link out of the account. agent-history indexes every
+`~/.gemini-*/antigravity-cli`, and reboot restore resumes a conversation on the dir its copy
+was written last. Restore does not yet record which account a pane ran on, so of two copies
+the newer wins.
 
 ## Alternatives considered
 

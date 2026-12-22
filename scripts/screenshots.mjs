@@ -49,6 +49,8 @@ const SHOTS = [
   ["wide-overview-folded", WIDE, "light", "#pane=%259", (page) => page.click("#overview-toggle")],
   ["wide-overview-folded-dark", WIDE, "dark", "#pane=%259", (page) => page.click("#overview-toggle")],
   ["wide-needs-you", WIDE, "light", "#pane=%2548"],
+  // A quota-blocked agy pane: why (its pool spent, its credits off) and the restart on gcloud ADC.
+  ["mobile-agy-blocked", PHONE, "light", "#pane=%2524"],
   ["wide-layout-menu", WIDE, "light", "#pane=%259", (page) => page.click("#review-layout-picker summary")],
   ["wide-dashboard", WIDE, "light", "#view=dashboard"],
   ["wide-dashboard-dark", WIDE, "dark", "#view=dashboard"],
@@ -63,6 +65,8 @@ const SHOTS = [
   // The Fleet graph (docs/design/fleet-graph.md): the Worktree lens wide, the default on a phone, under its bar.
   ["wide-graph", WIDE, "light", "#view=graph", (page) => page.click('.fg-lenses [data-lens="worktree"]')],
   ["mobile-graph", PHONE, "dark", "#view=graph"],
+  ["wide-prs", WIDE, "light", "#view=prs", prsView],
+  ["mobile-prs", PHONE, "light", "#view=prs", prsView],
   ["mobile-sessions", PHONE, "dark", "#view=dashboard", reach(".atlas-multiples")],
   ["wide-activity", WIDE, "light", "#view=dashboard", reach(".atlas-pulse", true)],
   ["mobile-activity", PHONE, "dark", "#view=dashboard", reach(".atlas-pulse", true)],
@@ -198,8 +202,33 @@ function openScratch(name, shows, select) {
 }
 
 // The website's Fleet graph, close up on the tmux-rc session that only its demo has
-// (TMUXRC_DEMO_GRAPH=1, demo_fleet.py): every label a node carries, readable.
-const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc")]];
+// (TMUXRC_DEMO_GRAPH=1, demo_fleet.py): every label a node carries, readable. And its
+// comparison, three agents' prototypes of one prompt (demo_fleet.showcase_run).
+const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc")],
+  ["website-compare", WIDE, "light", "#view=compare", showcase],
+  ["website-compare-read", WIDE, "light", "#view=compare", (page) => showcase(page, true)],
+  ["website-compare-phone", PHONE, "light", "#view=compare", (page) => showcase(page, true)]];
+// The showcase run itself with a page on each of its three cards, and `read`, its quick read. The
+// published shots (`make screenshots`, no diff side) need each card's thumbnail loaded; a diff
+// needs only those shown, as CI's demo shoots none. A base tree from before it has no such shot.
+async function showcase(page, read = false) {
+  const run = () => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype";
+  if (IS_BASE && !await page.waitForFunction(run, null, { timeout: 5000 }).catch(() => false)) return SKIP;
+  await loud(page.waitForFunction((side) => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype"
+    && [...document.querySelectorAll(".sbs-entry")].filter((e) => e.querySelector(".sbs-pages a")).length === 3
+    && [...document.querySelectorAll(".sbs-pages img:not([hidden])")].every((i) => i.complete && i.naturalWidth)
+    && (side || [...document.querySelectorAll(".sbs-entry")].every((e) => e.querySelector(".sbs-pages img:not([hidden])"))),
+  process.env.TMUXRC_SHOT_SIDE || ""),
+  "the showcase run, a page on each card, with its thumbnail when published");
+  if (read && await readRun(page) === SKIP) return SKIP;
+  // Its three groups, as the phone or the wide table names them, and both splits, in the
+  // layout on screen (the other is hidden).
+  if (read) await loud(page.waitForFunction(() => {
+    const groups = [...document.querySelectorAll(".cmp h4")].filter((h) => h.checkVisibility()).map((h) => h.textContent).join("|");
+    return ["They agree|They differ|Only some noticed", "They split on|They agree on|Only some noticed"].includes(groups)
+      && ["How does the map show a service's health?", "Does it show the last deploy?"].every((q) => document.querySelector(".cmp").innerText.includes(q));
+  }), "the quick read's three groups and two splits");
+}
 // Full screen, its neighbours folded, then Jump to the longest-waiting pane (the session's question), which flies
 // to it; Zoom in twice (x1.35 about the centre) passes 2, where each pane adds its
 // numbers. Then drag the session's hub, panes and sub-agents to the middle of the room the HUD
@@ -242,6 +271,25 @@ function closeUp(session) {
     await page.mouse.move(2 * plan.to.x - plan.from.x, 2 * plan.to.y - plan.from.y, { steps: 8 }); await page.mouse.up();
     await page.mouse.click(plan.empty.x, plan.empty.y);
     await page.mouse.move(1, 1); // off the canvas: a hovered node would light only itself
+  };
+}
+
+// Three agents missing (TMUXRC_DEMO_MISSING): New session's Try another agent, folded, then open on
+// one agent's install command.
+const MISSING = [
+  ["mobile-more-agents", PHONE, "light", "", moreAgents()],
+  ["mobile-more-agents-open", PHONE, "light", "", moreAgents("Gemini")],
+];
+function moreAgents(agent) {
+  return async (page) => {
+    await page.click("#new-window");
+    if (!await page.locator("#launch-more").count()) return; // a base without it
+    await loud(page.waitForSelector("#launch-more:not([hidden])"), "Try another agent did not appear");
+    if (agent) {
+      await page.click("#launch-more > summary");
+      await page.locator("#launch-more details summary", { hasText: agent }).click();
+    }
+    await page.locator(agent ? "#launch-more > details[open] > button" : "#launch-more").scrollIntoViewIfNeeded();
   };
 }
 
@@ -485,12 +533,17 @@ function stubVoice(socket) {
 }
 
 mkdirSync(out, { recursive: true });
+// Whether this tree serves the view `file` draws (`text` in it): the base may predate it.
+const hasView = (page, file, text = "") => !IS_BASE || loud(page.request.get(new URL(file, page.url()).href).then(async (r) => {
+  if (!r.ok() && r.status() !== 404) throw new Error(`HTTP ${r.status()}`);
+  return r.ok() && (await r.text()).includes(text);
+}), "the base's view could not be read");
+async function prsView(page) {
+  if (!await hasView(page, "/m/prs.js")) return SKIP; // a new shot, not a changed one
+  await loud(page.waitForSelector(".prs-view .pr-entry"), "no pull requests");
+}
 async function readRun(page) {
-  const had = !IS_BASE || await loud(page.request.get(new URL("/m/side-by-side.js", page.url()).href).then(async (r) => {
-    if (!r.ok() && r.status() !== 404) throw new Error(`HTTP ${r.status()}`);
-    return r.ok() && (await r.text()).includes("Compare these");
-  }), "the base's view could not be read");
-  if (!had) return SKIP; // the base tree predates it: a new shot, not a changed one
+  if (!await hasView(page, "/m/side-by-side.js", "Compare these")) return SKIP; // a new shot, not a changed one
   await loud(page.waitForSelector(".cmp"), "no comparison"); // not its thumbnails: CI's demo has none
   await loud(readThese(page), "no quick read");
 }
@@ -505,6 +558,7 @@ try {
   demos.push([SHOTS, await startDemo(tree)]); // each pushed as it starts, so a later failure closes it
   demos.push([TWO_ACCOUNTS, await startDemo(tree, { TMUXRC_DEMO_ACCOUNTS: "2" })]);
   demos.push([GRAPH, await startDemo(tree, { TMUXRC_DEMO_GRAPH: "1" })]);
+  demos.push([MISSING, await startDemo(tree, { TMUXRC_DEMO_MISSING: "omp,freehand,gemini" })]);
   for (const [shots, demo] of demos) for (const [name, viewport, colorScheme, hash, step, crop] of shots) {
     const speaking = name === "website-voice" || name === "website-voice-phone";
     const page = await demo.open(viewport, colorScheme, hash, speaking ? stubVoice : undefined, async (page) => {

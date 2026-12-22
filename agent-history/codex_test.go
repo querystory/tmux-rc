@@ -26,6 +26,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("CLAUDE_CONFIG_DIR", dir)
 	os.Setenv("PI_CODING_AGENT_DIR", dir)
 	os.Setenv("FREEHAND_HOME", dir)
+	os.Setenv("HOME", dir) // Antigravity has no variable of its own
 	os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	noDetach = true
 	code := m.Run()
@@ -455,6 +456,7 @@ func TestCodexProcess(t *testing.T) {
 		{[]string{"codex", "--model", "m", "resume", codexID}, codexID, client},
 		{[]string{"codex", "resume", "--model", "m", codexID}, codexID, client},
 		{[]string{"codex", "exec", "resume", codexID}, codexID, client},
+		{[]string{"codex", "resume", codexID, "Carried over.\n/h/projects/-p/0000eeee-0000-7000-8000-000000000005.jsonl"}, codexID, client}, // a move's note
 		{[]string{"codex", "resume", "--last"}, "", client},
 		{[]string{"codex", "resume"}, "", client},
 		{[]string{"codex", "fork", codexID}, "", client},
