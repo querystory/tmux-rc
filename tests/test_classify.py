@@ -2450,8 +2450,8 @@ def test_input_row_becomes_the_rows_under_it_where_it_is_on_screen():
                  _llm({"tool": "claude", "activity": "idle", "input_row": "❯ draft"}))
     assert r.get("input_below") == 3
     # A quote the model mangled (half an emoji) is no match, and the card stands.
-    r = classify(_pane("claude"), screen, _llm({"tool": "claude", "activity": "idle",
-                                                 "input_row": "❯ \ud83d"}))
+    r = classify(_pane("claude"), "❯ ?\n" + screen, _llm({"tool": "claude", "activity": "idle",
+                                                          "input_row": "❯ \ud83d"}))
     assert r["activity"] == "idle" and "input_below" not in r
 
 

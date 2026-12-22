@@ -1324,8 +1324,11 @@ def _row_key(row, pane: str) -> str:
     a card that keeps it (to recount after a reflow) holds nothing of an unsent draft, not
     even that two panes hold the same one."""
     bare = " ".join(row.split()).strip("│ ") if isinstance(row, str) else ""
-    return bare and hashlib.blake2b(f"{pane}\n{bare}".encode(errors="replace"),
-                                    key=_ROW_SECRET, digest_size=8).hexdigest()
+    try:
+        return bare and hashlib.blake2b(f"{pane}\n{bare}".encode(), key=_ROW_SECRET,
+                                        digest_size=8).hexdigest()
+    except UnicodeEncodeError:  # a quote the model mangled (half an emoji) matches no row
+        return ""
 
 
 def place_input(card: dict, text: str, pane: str) -> None:
