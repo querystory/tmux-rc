@@ -186,7 +186,8 @@ def picker_digest(text: str, prompt: str) -> str | None:
     found = prompt.strip() and _occurrences(prompt, visible, row=True)  # "" matches anywhere
     if not found:
         return None
-    *_, top = [0, *(m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, found[-1].start))]
+    # From its first whole row: a footer that repeats the prompt sits below the options.
+    *_, top = [0, *(m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, found[0].start))]
     return hashlib.sha256(visible[top:].encode()).hexdigest()
 
 

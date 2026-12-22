@@ -442,5 +442,8 @@ def test_a_marked_walk_is_held_to_the_command_above_its_prompt():
     prompt = "May the helper ring the bell?"
     assert picker_digest(RADIO, prompt) != picker_digest(RADIO.replace("touch", "rm"), prompt)
     ruled = ARROW.replace("\n", "\n $ preview chimes\n", 1)
+    footer = ARROW + "\nRing the bell? · Enter to select"  # its closing rule is no top edge
+    assert picker_digest(footer, "Ring the bell?") != picker_digest(
+        footer.replace("   Yes\n → No", " → Yes\n   No"), "Ring the bell?")
     assert picker_digest(ruled, "Ring the bell?") != picker_digest(
         ruled.replace("preview", "delete"), "Ring the bell?")
