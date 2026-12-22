@@ -97,6 +97,11 @@ class LiveModel:
         return _NEEDS[self.backend]
 
     @property
+    def provider(self) -> str:
+        """Who bills it: vertex-chat rides the classifier's client, so wherever that one goes."""
+        return llm.provider() if self.backend == "vertex-chat" else self.backend
+
+    @property
     def hint(self) -> str:
         """The picker's one-line 'what am I choosing': where it runs and what talking costs
         (audio rates for a voice model, text rates for a chat one). Rendered here so the client
@@ -108,9 +113,7 @@ class LiveModel:
             return own
         kind, i = ("text", 0) if self.text else ("audio", 2)  # a chat model bills text only
         price = f"${self.rates[i]:g}/${self.rates[i + 1]:g}"
-        # vertex-chat rides the classifier's client, so it names wherever that one goes.
-        where = llm.provider() if self.backend == "vertex-chat" else self.backend
-        return f"{_BACKEND_NAME[where]} · {price} per 1M {kind}"
+        return f"{_BACKEND_NAME[self.provider]} · {price} per 1M {kind}"
 
     @property
     def text(self) -> bool:

@@ -98,17 +98,19 @@ def _backend(model: str) -> str:
             else "anthropic" if model.startswith("claude") else "openai")
 
 
-def _rates(model: str) -> Split:
-    """The rates its Live Mode table entry states, the others at its list price; zeros, so
-    plainly unpriced, where it has neither. Never another model's."""
+def _rates(model: str) -> tuple[Split, frozenset]:
+    """The rates its Live Mode table entry states, the others at its list price; zero, and
+    named in the set of unpriced ones, where it has neither. Never another model's."""
     if model == gpt_live.BACKEND:
         text_in, cached, text_out = gpt_live.BACKEND_RATES
-        return Split(text_in, text_out, 0, 0, cached, 0)
+        return Split(text_in, text_out, 0, 0, cached, 0), frozenset()
     backend = _backend(model)
     if own := next((m for m in live_providers.models()
                     if (m.model, m.backend) == (model, backend)), None):
-        return own.rates._replace(**dict.fromkeys(own.guessed, 0))
-    return live_providers.list_rates(model, backend) or Split(*[0] * len(Split._fields))
+        return own.rates._replace(**dict.fromkeys(own.guessed, 0)), own.guessed
+    if listed := live_providers.list_rates(model, backend):
+        return listed, frozenset()
+    return Split(*[0] * len(Split._fields)), frozenset(Split._fields)
 
 
 async def _run(case: dict, model: LiveModel, connect) -> list[dict]:
@@ -151,7 +153,8 @@ def main() -> int:
     selected = [c for c in cases() if args.case in (None, c["name"])]
     if not selected:
         ap.error(f"no case named {args.case}")
-    model = LiveModel(args.model, args.model, _backend(args.model), _rates(args.model))
+    rates, unpriced = _rates(args.model)
+    model = LiveModel(args.model, args.model, _backend(args.model), rates, guessed=unpriced)
     load = live._load_prompt
     prompt = args.prompt.read_text(encoding="utf-8") if args.prompt else None
     with mock.patch.object(live, "_load_prompt", lambda name: (

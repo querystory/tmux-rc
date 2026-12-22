@@ -12,11 +12,15 @@ from openbus.config import metrics_log
 from openbus.live_providers import LiveModel
 from research.eval.__main__ import _vertex_caller
 from research.eval.live.__main__ import Backend
-from research.eval.live.__main__ import _rates as live_rates
+from research.eval.live.__main__ import _rates as live_card
 from scripts import llm_costs
 
 NOW = 2_000_000_000.0
 DAY = 86400
+
+
+def live_rates(model):
+    return live_card(model)[0]
 
 
 class Endpoint:
@@ -210,6 +214,8 @@ def test_a_live_replay_is_priced_or_plainly_unpriced(monkeypatch):
     assert live_rates(gpt_live.BACKEND).text_out > live_rates(gpt_live.BACKEND).text_in > 0
     assert live_rates("gemini-3.1-flash-lite")[:2] == (0.25, 1.50)  # its list price, priced
     assert not any(live_rates("example-unlisted"))
+    assert "text_in" in live_card("example-unlisted")[1]
+    assert not live_card("gemini-3.1-flash-lite")[1]
     monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([
         {"label": label, "model": "gemini-3-flash-preview", "backend": backend,
          "rates": {"text_in": rate, "text_out": rate * 4}}
@@ -236,6 +242,36 @@ def test_an_eval_in_a_worktree_uses_the_daemons_project(monkeypatch, tmp_path, o
     log = f"{main}/state/log"
     assert evals.os.environ == {"GOOGLE_CLOUD_PROJECT": project, "TMUXRC_METRICS_LOG": log}
     assert metrics_log() == log  # read at each write, so the eval's calls go there too
+
+
+def _daemon_env(monkeypatch, tmp_path, env, second="", shell=None):
+    """What a script's environment holds once it took the daemon's, whose files these are."""
+    (tmp_path / "research/eval").mkdir(parents=True)
+    (tmp_path / ".env").write_text(env)
+    (tmp_path / ".config/tmux-rc").mkdir(parents=True)
+    (tmp_path / ".config/tmux-rc/openai.env").write_text(second)
+    monkeypatch.setattr(evals, "_HERE", tmp_path / "research/eval")
+    monkeypatch.setattr(evals.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(evals.os, "environ", {"PATH": "/usr/bin:/bin", **(shell or {})})
+    evals.use_daemon_google.__wrapped__()
+    return evals.os.environ
+
+
+@pytest.mark.parametrize(("shell", "log"), [({}, "/state/a"), ({"STATE_DIR": "/shell"}, "/shell")])
+def test_the_daemons_files_name_each_others_variables(monkeypatch, tmp_path, shell, log):
+    got = _daemon_env(monkeypatch, tmp_path, "STATE_DIR=/state/a\n",
+                      "TMUXRC_METRICS_LOG=${STATE_DIR}/llm.jsonl\n", shell)
+    assert got["TMUXRC_METRICS_LOG"] == f"{log}/llm.jsonl"
+    assert got.get("STATE_DIR") == shell.get("STATE_DIR")  # read, not kept
+
+
+def test_the_daemons_price_comes_only_with_its_model(monkeypatch, tmp_path):
+    env = "TMUXRC_GEMINI_MODEL=example-daemon\nTMUXRC_IN_PER_M=1\nTMUXRC_OUT_PER_M=2\n"
+    got = _daemon_env(monkeypatch, tmp_path / "a", env)
+    assert (got["TMUXRC_GEMINI_MODEL"], got["TMUXRC_IN_PER_M"]) == ("example-daemon", "1")
+    got = _daemon_env(monkeypatch, tmp_path / "b", env, shell={"TMUXRC_GEMINI_MODEL": "other"})
+    assert got["TMUXRC_GEMINI_MODEL"] == "other"
+    assert "TMUXRC_IN_PER_M" not in got
 
 
 def test_a_token_sort_without_a_price_is_flagged_though_the_call_cost_something(lines, monkeypatch):
@@ -297,7 +333,49 @@ def test_a_live_session_at_a_guessed_rate_is_flagged(monkeypatch):
     assert used(model="example-voice")
     assert used(model="example-voice", rates={"audio_in": 3})
     assert not used(model="example-voice", rates={"audio_in": 3, "audio_out": 9})
+    assert not used(model="example-voice", rates={"audio_in": 0, "audio_out": 9})  # free
     assert not used(model="gemini-live-2.5-flash-native-audio")
+
+
+def test_cached_input_with_its_own_rate_needs_no_full_one(monkeypatch):
+    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([
+        {"label": "x", "model": "example-voice", "rates": {"audio_cached": 1}}]))
+    m = live_providers.models()[0]
+    usage = live._LiveUsage(m.rates, m.guessed)
+    usage.set((0, 0, 0, 0, 0, 5))
+    assert not usage.unpriced
+    usage.set((0, 0, 5, 0, 0, 5))
+    assert usage.unpriced
+
+
+def test_a_zero_price_the_environment_sets_is_a_price(monkeypatch):
+    reply = _response(prompt_token_count=5, candidates_token_count=5)
+    monkeypatch.setattr(llm, "_MODEL", "example-unlisted")
+    assert llm._tokens_cost(reply).unpriced
+    monkeypatch.setattr(llm, "_IN_PER_M", 0.0)
+    assert llm._tokens_cost(reply).unpriced  # no output price yet
+    monkeypatch.setattr(llm, "_OUT_PER_M", 0.0)
+    assert not llm._tokens_cost(reply).unpriced
+    assert not llm._unpriced(5, 5, llm._COMPAT_IN_PER_M, llm._COMPAT_OUT_PER_M)
+    assert llm._tokens_cost(reply, "example-other").unpriced  # it is not that model's price
+
+
+def test_a_session_that_used_nothing_is_not_a_sample_of_the_cost(lines):
+    def used(out_tokens, cost):
+        llm.record_live_usage(in_tokens=0, cached=0, out_tokens=out_tokens, cost=cost,
+                              provider="openai", model="example-live")
+    used(0, 0)
+    assert not lines
+    used(0, 0.25)  # voice billed by the minute
+    used(3, 0)
+    assert [r["cost"] for r in lines] == [0.25, 0]
+
+
+@pytest.mark.parametrize(("project", "provider"), [("example", "vertex"), ("", "gemini-api")])
+def test_a_chat_session_is_billed_to_where_its_client_goes(monkeypatch, project, provider):
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", project)
+    assert LiveModel("x", "example-model", "vertex-chat").provider == provider
+    assert LiveModel("x", "example-model", "openai").provider == "openai"
 
 
 def test_a_free_call_is_not_unpriced():

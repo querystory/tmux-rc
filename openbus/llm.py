@@ -104,8 +104,12 @@ class Usage(NamedTuple):
     unpriced: bool = False
 
 
-def _unpriced(in_tok: int, out_tok: int, per_in: float, per_out: float) -> bool:
-    return bool((in_tok and not per_in) or (out_tok and not per_out))
+def _unpriced(in_tok: int, out_tok: int, per_in: float, per_out: float, *,
+              named: bool = False) -> bool:
+    """Whether tokens were spent at no price. A $0 the environment sets is one, except for a
+    model the call `named`, whose price it doesn't set."""
+    return bool((in_tok and not per_in and (named or _IN_PER_M is None))
+                or (out_tok and not per_out and (named or _OUT_PER_M is None)))
 
 
 _metrics = logging.getLogger("openbus.llm.metrics")
@@ -135,7 +139,9 @@ def record_live_usage(*, in_tokens: int, cached: int, out_tokens: int, cost: flo
         _live_totals["in_tokens"] += in_tokens
         _live_totals["out_tokens"] += out_tokens
         _live_totals["cost"] += cost
-        _log_usage(kind, provider, model, Usage(in_tokens, cached, out_tokens, cost, unpriced))
+        if in_tokens or out_tokens or cost:  # one that never connected is no sample of the cost
+            _log_usage(kind, provider, model,
+                       Usage(in_tokens, cached, out_tokens, cost, unpriced))
     except Exception:  # noqa: BLE001
         pass
 
@@ -1256,7 +1262,8 @@ def _tokens_cost(resp, model: str | None = None) -> Usage:
         getattr(u, "thoughts_token_count", 0) or 0)
     per_in, per_out = rates(model)
     cost = ((in_tok - cached) + cached * 0.1) / 1e6 * per_in + out_tok / 1e6 * per_out
-    return Usage(in_tok, cached, out_tok, cost, _unpriced(in_tok, out_tok, per_in, per_out))
+    return Usage(in_tok, cached, out_tok, cost,
+                 _unpriced(in_tok, out_tok, per_in, per_out, named=model is not None))
 
 
 def _log_usage(kind: str, backend: str, model: str, usage) -> None:

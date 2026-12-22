@@ -25,21 +25,30 @@ import subprocess
 import sys
 from pathlib import Path
 
-from openbus import tmux
+from .eval import use_daemon_google
+
+use_daemon_google()  # before openbus.llm, which reads the daemon's model and price once
+
+from openbus import tmux  # noqa: E402
 
 # Prices AND the tokens→cost arithmetic come from the daemon (not a copy here): this file
 # used to hardcode 2.5-flash-lite's $0.10/$0.40 long after the move to 3.1, quoting costs
 # ~2.5x low. `_tokens_cost` is the daemon's single source of truth for both.
-from openbus.llm import _MODEL, _client, _parse_json, _record, _tokens_cost, provider
-from openbus.render import render_png
+from openbus.llm import (  # noqa: E402
+    _MODEL,
+    _client,
+    _parse_json,
+    _record,
+    _tokens_cost,
+    provider,
+)
+from openbus.render import render_png  # noqa: E402
 
 SAMPLES = Path(__file__).parent / "samples"
 
 # The parser prompt under test IS the production one — import it (single source of
 # truth) rather than keeping a copy here that silently drifts from what ships.
 from openbus.classify import parser_prompt  # noqa: E402
-
-from .eval import use_daemon_google  # noqa: E402
 
 PROMPT = parser_prompt()
 
@@ -62,7 +71,6 @@ def _parse(parts, model: str | None = None) -> dict:
 
     from google.genai import types
 
-    use_daemon_google()
     client = _client()
     t0 = time.time()
     resp = client.models.generate_content(
@@ -111,7 +119,7 @@ def _load_sample_text(path: Path) -> str:
         sys.exit(f'sample {path} has no top-level "pane_text"')
 
 
-def _bench_models(sample: Path, models: list[str], repeat: int) -> None:
+def _bench_models(sample: Path, models: list[str | None], repeat: int) -> None:
     """Text-only head-to-head: run one sample through each model `repeat` times, print the
     JSON once per model plus median latency / tokens / cost. Matches the daemon hot path
     (text-only, production prompt) so it's directly comparable to what ships."""
@@ -120,6 +128,7 @@ def _bench_models(sample: Path, models: list[str], repeat: int) -> None:
     summary = []
     for model in models:
         runs = [_parse([text], model=model) for _ in range(repeat)]
+        name = model or _MODEL  # None: the daemon's, at the daemon's price
         # Median every metric over the repeats — the point of --repeat is to smooth
         # run-to-run variance, so tokens/cost are aggregated like latency (not the last
         # run, which would skew the summary if responses vary even at temp=0).
@@ -128,8 +137,8 @@ def _bench_models(sample: Path, models: list[str], repeat: int) -> None:
 
         med_lat, cost = med("latency"), med("cost")
         itok, otok = round(med("in")), round(med("out"))
-        summary.append((model, itok, otok, med_lat, cost))
-        print(f"===== {model}  ({itok} in / {otok} out tok · "
+        summary.append((name, itok, otok, med_lat, cost))
+        print(f"===== {name}  ({itok} in / {otok} out tok · "
               f"median {med_lat:.2f}s over {repeat} · ${cost * 1000:.3f}/1k) =====")
         print(json.dumps(runs[-1]["json"], indent=2, ensure_ascii=False))
         print()
@@ -167,7 +176,7 @@ def main() -> None:
             sys.exit("--repeat must be >= 1")
         # Tolerate "a, b" / trailing commas; reject an all-empty list rather than send a
         # blank model id downstream to a confusing Vertex error.
-        model_ids = [m.strip() for m in (models or _MODEL).split(",") if m.strip()]
+        model_ids = [m.strip() for m in models.split(",") if m.strip()] if models else [None]
         if not model_ids:
             sys.exit("--models is empty")
         _bench_models(Path(sample), model_ids, repeat)

@@ -135,12 +135,8 @@ class _LiveUsage:
 
     @property
     def unpriced(self) -> bool:
-        """Tokens of a sort with no price of its own. Cached input goes by its full rate: free
-        is a price."""
-        r = self.rates
-        full = (*r[:4], r.text_in, r.audio_in)
-        return any(n and (not rate or k in self.guessed)
-                   for k, n, rate in zip(r._fields, self.split, full, strict=True))
+        """Tokens of a sort with no price of its own. A stated $0 is a price."""
+        return any(getattr(self.split, k) for k in self.guessed)
 
 
 class _Meter:
@@ -235,7 +231,7 @@ class _Meter:
             out_tokens=self.usage.out_tokens,
             cost=self.usage.cost(),
             unpriced=self.usage.unpriced,
-            provider=self.model.backend,
+            provider=self.model.provider,
             model=" + ".join(filter(None, (  # GPT-Live's cost is both models'
                 self.model.model, self.details.get("backend_model")))),
         )
