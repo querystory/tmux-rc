@@ -656,8 +656,10 @@ def daemon_panes() -> set[str]:
 def _gone(server: str, daemon: str) -> bool:
     """Whether the tmux server `daemon` was started under has exited: no process at its
     pid, a zombie not reaped yet, another program, or a server younger than the daemon."""
-    stat, born = tmux.proc_stat(server), tmux.proc_stat(daemon)[19:20]
-    return (len(stat) < 20 or stat[0] == "Z" or not born or int(stat[19]) > int(born[0])
+    if not (born := tmux.proc_stat(daemon)[19:20]):  # the daemon exited meanwhile: no word
+        return False
+    stat = tmux.proc_stat(server)
+    return (len(stat) < 20 or stat[0] == "Z" or int(stat[19]) > int(born[0])
             or not tmux.proc_read(server, "comm").startswith("tmux"))
 
 
