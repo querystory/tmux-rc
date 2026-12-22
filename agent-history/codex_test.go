@@ -442,6 +442,27 @@ func TestRunningCodex(t *testing.T) {
 	if r, ok := running(); ok {
 		t.Errorf("thread counted as running with nothing holding it: %+v", r)
 	}
+
+	// Open in two accounts (Move leaves a copy): the client is kept over the daemon's
+	// copy, whichever account is read first.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	var copies []string
+	for _, account := range []string{".codex", ".codex2"} {
+		f := filepath.Join(home, account, "sessions", name)
+		must(t, os.MkdirAll(filepath.Dir(f), 0o700))
+		must(t, os.WriteFile(f, nil, 0o600))
+		copies = append(copies, f)
+	}
+	for i := range copies {
+		client, daemon := start(codex, true, "hold", copies[i]), start(codex, true, "app-server", copies[1-i])
+		if r, ok := running(); !ok || r.PID != client.Process.Pid {
+			t.Errorf("client in %s, daemon in the other account = %+v, %v", copies[i], r, ok)
+		}
+		stop(client)
+		stop(daemon)
+	}
 }
 
 func TestCodexProcess(t *testing.T) {

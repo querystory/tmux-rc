@@ -1276,7 +1276,8 @@ def running_pane(entry: dict, watcher, account: str | None = None) -> str | None
     """The pane a running agent-history session is in, in THIS tmux server, or None.
     Blocking (it may ask tmux): the scratch gallery shares it. A Codex thread is in the pane
     showing it even when no process holds it (another CODEX_HOME's app-server has exited).
-    With `account`, the copy in that config dir is meant, whichever the index names."""
+    With `account`, the copy in that config dir is meant, whichever the index names. Without,
+    the thread is: the indexed copy's pane, else, while it runs, the one another account's is in."""
     running = entry.get("running") or {}
     pane = (at := running.get("tmux_pane")) and tmux.running_pane(running, watcher.pane_birth(at))
     if entry.get("harness") == "codex":
@@ -1284,7 +1285,12 @@ def running_pane(entry: dict, watcher, account: str | None = None) -> str | None
         home = Path(plan_usage.canonical(home)).resolve() if home else None
         # agent-history pairs a client with a held thread by id alone: it may run the copy.
         if not (pane and _codex_in(str(running["pid"]), home)):
+            other = pane
             pane = _codex_pane(watcher, entry, home)
+            if not pane and running and not account:
+                pane = other or next(filter(None, (
+                    _codex_pane(watcher, entry, Path(h).resolve())
+                    for h in accounts.codex_homes())), None)
     return pane or None
 
 

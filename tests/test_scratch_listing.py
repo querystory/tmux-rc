@@ -360,9 +360,11 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
         d.mkdir(parents=True)
     (day / "rollout-2026-01-01T09-00-00-t1_1.jsonl").write_text("/scratch/resumed/")
     (copy / "rollout-2026-01-01T09-00-00-t1.jsonl").write_text("/scratch/moved/")
-    backup = tmp_path / ".codex2.pre-import-1" / "sessions" / "2026" / "01" / "01"
-    backup.mkdir(parents=True)
-    (backup / "rollout-2026-01-01T09-00-00-t1.jsonl").write_text("/scratch/backed-up/")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for other, page in ((".codex2.pre-import-1", "backed-up"), ("codex-archive", "archived")):
+        kept = tmp_path / other / "sessions" / "2026" / "01" / "01"  # no account's copy
+        kept.mkdir(parents=True)
+        (kept / "rollout-2026-01-01T09-00-00-t1.jsonl").write_text(f"/scratch/{page}/")
     (day / "rollout-2026-01-01T09-30-00-t1.jsonl").write_text("later turns")
     _entry(index, "codex", "t1", day / "rollout-2026-01-01T09-30-00-t1.jsonl",
            "2026-01-01T09:00:00Z", "2026-01-01T12:00:00Z")
@@ -371,7 +373,7 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
                                                      "mockup": at, "missing": at,
                                                      "resumed": at, "mock+draft": at,
                                                      "design v2": at, "moved": at,
-                                                     "backed-up": at})
+                                                     "backed-up": at, "archived": at})
     # "mock" is not "mockup"; a subagent's work, nested or not, is its root's; the later one that
     # only mentions it is not its writer
     assert {n: e["session_id"] for n, e in found.items()} == {"mock": "a", "mockup": "b",

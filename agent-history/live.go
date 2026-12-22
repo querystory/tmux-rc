@@ -219,7 +219,8 @@ func openTranscripts(comm, ext string, roles func(argv []string) (session string
 			for prefix, dir := range resolved {
 				if rel, ok := strings.CutPrefix(target, prefix); ok && strings.HasSuffix(rel, ext) {
 					if session := id(filepath.Join(dir, rel)); session != "" {
-						if cur, ok := out[session]; !ok || cur.PID == 0 && own != 0 {
+						// Open in two accounts (Move leaves a copy): a client over a holder, one in a pane over one in none.
+						if cur, ok := out[session]; !ok || own != 0 && (cur.PID == 0 || pane(cur.PID) == "" && pane(own) != "") {
 							out[session] = Running{PID: own}
 						}
 					}
