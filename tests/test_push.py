@@ -1376,7 +1376,7 @@ def test_a_turn_already_told_about_never_buzzes_again(tmp_path, monkeypatch):
     assert json.loads(service.store.path.read_text())["turns"] == {"%2:123": "i"}
 
 
-def test_two_panes_showing_one_agent_notify_once(tmp_path, monkeypatch):
+def test_two_panes_showing_one_agent_notify_once(tmp_path):
     """A viewer pane (`scientists attach`) shows another pane's agent and reads its
     transcript's turn: the one question buzzes once, whichever pane settles first."""
     clock, watcher = [100.0], Watcher()
@@ -1388,6 +1388,48 @@ def test_two_panes_showing_one_agent_notify_once(tmp_path, monkeypatch):
         service.evaluate()
         clock[0] += push.SETTLE_SECONDS
     assert len(sender.payloads) == 1
+    # The agent writes on under the same ask: neither pane's is news (test below).
+    watcher.states = [{**s, "turn": "s.jsonl:t2"} for s in watcher.states]
+    for _ in range(3):
+        service.evaluate()
+        clock[0] += push.SETTLE_SECONDS
+    assert len(sender.payloads) == 1
+
+
+@pytest.mark.parametrize("snoozed", ["%1", "%2"])
+def test_a_snooze_on_either_pane_showing_one_agent_alerts_once_as_it_ends(tmp_path, snoozed):
+    clock, watcher = [100.0], Watcher()
+    watcher.births["%2"] = "456"
+    service, sender = manager(tmp_path, watcher, clock)
+    both = [{**waiting(held()), "turn": "s.jsonl:t1"},
+            {**waiting(held()), "pane_id": "%2", "birth": "456", "turn": "s.jsonl:t1"}]
+
+    def settle(states):
+        watcher.states = states
+        for _ in range(3):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+
+    settle(both)
+    service.forget_turn(snoozed, watcher.births[snoozed])
+    settle([s for s in both if s["pane_id"] != snoozed])  # the other stays quiet meanwhile
+    assert len(sender.payloads) == 1
+    settle(both)
+    assert [p["tag"] for p in sender.payloads] == ["block:%1", f"block:{snoozed}"]
+
+
+def test_two_panes_drawing_one_screen_each_notify(tmp_path):
+    """With no transcript a turn is a hash of the screen: two agents can stop on the very
+    same one, and each needs its own answer."""
+    clock, watcher = [100.0], Watcher()
+    watcher.births["%2"] = "456"
+    service, sender = manager(tmp_path, watcher, clock)
+    watcher.states = [{**waiting(held()), "turn": "abc123"},
+                      {**waiting(held()), "pane_id": "%2", "birth": "456", "turn": "abc123"}]
+    for _ in range(3):
+        service.evaluate()
+        clock[0] += push.SETTLE_SECONDS
+    assert len(sender.payloads) == 2
 
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):

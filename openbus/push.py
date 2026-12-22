@@ -220,12 +220,10 @@ class PushStore:
                 self._save()
             return changed
 
-    def told(self, turn: str | None) -> bool:
-        """Was the user already told about this turn, from any pane? Two panes can show
-        one agent (a tmux client inside a pane, as `scientists attach` runs, shows another
-        pane), and both read its transcript's turn: one question, one notification."""
+    def told(self, pane: str, turn: str | None) -> bool:
+        """Was the user already told about this pane (id and birth) at this turn?"""
         with self._lock:
-            return turn is not None and turn in self._load()["turns"].values()
+            return turn is not None and self._load()["turns"].get(pane) == turn
 
     def tell(self, pane: str, turn: str | None) -> None:
         """Remember `turn` as the pane's last one the user was told about, or that ended
@@ -236,13 +234,13 @@ class PushStore:
                 turns[pane] = turn
                 self._save()
 
-    def forget(self, pane: str) -> None:
-        """Clear a pane's told-turn record so an expiring snooze can alert once more."""
+    def forget(self, pane: str) -> str | None:
+        """Clear a pane's told-turn record so an expiring snooze can alert once more.
+        The turn it held."""
         with self._lock:
-            turns = self._load()["turns"]
-            if pane in turns:
-                turns.pop(pane, None)
+            if turn := self._load()["turns"].pop(pane, None):
                 self._save()
+            return turn
 
     def keep(self, panes: set[str]) -> None:
         """Forget the turns of panes gone (not in `panes`): what bounds the store."""
@@ -603,6 +601,9 @@ class PushManager:
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
         # (pane key, fp) -> when it was pushed; changed only under snooze_lock
         self._asked: dict[tuple[str, str], float] = {}
+        # The turns last notified, changed only under snooze_lock. Two panes can show one
+        # agent (transcript._shown): one question, one notification.
+        self._sent: deque[str] = deque(maxlen=64)
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -777,10 +778,19 @@ class PushManager:
             self._ready[(item["pane"], pane.get("birth"))] = now
         return message if sent or not self.store.subscriptions() else None
 
+    def _told(self, key: str, turn: str | None) -> None:
+        """The pane's user has this turn's news. A transcript's turn (transcript.turn, the one
+        kind with a ":") is news to no other pane showing that agent either; a screen's is,
+        since two agents can stop on the same one. Called under snooze_lock."""
+        self.store.tell(key, turn)
+        if turn and ":" in turn:
+            self._sent.append(turn)
+
     def forget_turn(self, pane_id: str, birth: str | None) -> None:
         """Forget any sent push for this pane's current turn (used on snooze)."""
         if birth:
-            self.store.forget(key := f"{pane_id}:{birth}")
+            if (turn := self.store.forget(key := f"{pane_id}:{birth}")) in self._sent:
+                self._sent.remove(turn)  # another pane showing it was told in its own name
             for asked in [k for k in self._asked if k[0] == key]:  # its cooldowns too
                 self._asked.pop(asked, None)
 
@@ -851,14 +861,19 @@ class PushManager:
             # Evidence, not wording: a turn already told about (before a restart, too) is
             # not news however its card reads now (re-read after a resize, by a new parser),
             # and a new one can be.
-            key = _pane_key(pane)
-            if self.store.told(turn := pane.get("turn")):
+            if self.store.told(key := _pane_key(pane), turn := pane.get("turn")):
                 continue
+            with self.snooze_lock:
+                if turn in self._sent:  # from another pane showing the same agent
+                    self.store.tell(key, turn)
+                    self._asked[key, fp] = now
+                    continue
             rate = self._rates[(pane_id, self.watcher.pane_birth(pane_id))]
             if len(rate) >= RATE_MAX:
                 continue
             if not question and (pane_id, pane.get("birth")) in self._ready:
-                self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
+                with self.snooze_lock:
+                    self._told(key, turn)  # a plain turn ended: "Ready" was the news
                 continue
             # A turn moves with every line the agent writes and every capture of a pane
             # with no transcript, the user's own answer among them; the ask on the card may
@@ -937,6 +952,6 @@ class PushManager:
                         with self._lock:
                             self._nonces.pop(nonce, None)
                     continue
-                self.store.tell(key, turn)
+                self._told(key, turn)
                 self._asked[key, fp] = now
             rate.append(now)

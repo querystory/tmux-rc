@@ -111,20 +111,24 @@ def _shown(pane: Pane) -> Pane:
     """The pane whose agent `pane` shows. Itself, unless it runs a tmux client attached to
     this server (a viewer, as `scientists attach` is): then the pane that client shows,
     whose agent's transcript is the one on screen. Without this a viewer's turn falls back
-    to the screen, which a nested status bar's clock changes every minute."""
-    if not pane.pid:
+    to the screen, which a nested status bar's clock changes every minute. An agent's own
+    pane is never a viewer, whatever client a command it runs has open."""
+    if not pane.pid or _host_tool(pane):
         return pane
     clients = [p for p in tmux.processes(pane.pid)
                if tmux.proc_read(p, "comm").strip() == "tmux: client"]
     if not clients:
         return pane
     try:
-        shows = dict(row.split("\t") for row in tmux.run(
-            "list-clients", "-F", "#{client_pid}\t#{pane_pid}").splitlines())
+        shows = {client: rest for client, *rest in (row.split("\t") for row in tmux.run(
+            "list-clients", "-F", "#{client_pid}\t#{pane_pid}\t#{pane_title}\t"
+            "#{pane_current_command}").splitlines())}
     except (OSError, ValueError, subprocess.SubprocessError):  # tmux gone or slow: no viewer
         return pane
-    shown = next((shows[c] for c in clients if c in shows), None)
-    return replace(pane, pid=shown) if shown else pane
+    if not (shown := next((shows[c] for c in clients if c in shows), None)):
+        return pane
+    pid, title, command = shown  # what codex_session tells Codex and its thread by
+    return replace(pane, pid=pid, current_command=command, title=title)
 
 
 @lru_cache(maxsize=16)
@@ -176,8 +180,8 @@ def _text(blocks) -> str | None:
 def claude_session(pane: Pane) -> dict | None:
     """The registration of the one Claude running under the pane (sessions/<pid>.json:
     pid, sessionId, cwd, status, ...) with its config dir as `home` and its transcript's
-    path, None until written, as `transcript`; or None."""
-    pane = _shown(pane)
+    path, None until written, as `transcript`; or None. Never a viewer's shown agent
+    (_shown): Stop acts on the process this names, which is another pane's."""
     claude = _home(pane, "claude")
     registry = tuple((p.name, _stamp(p)) for p in sorted((claude / "sessions").glob("*.json")))
     # Checked afresh: a process can exit (and its pid be reused) and the transcript
@@ -192,7 +196,7 @@ def claude_session(pane: Pane) -> dict | None:
 
 
 def _claude_file(pane: Pane) -> Path | None:
-    return (reg := claude_session(pane)) and reg["transcript"]
+    return (reg := claude_session(_shown(pane))) and reg["transcript"]
 
 
 def said_at(path: Path) -> float | None:

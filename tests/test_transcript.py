@@ -231,10 +231,15 @@ def test_a_viewer_pane_reads_the_transcript_of_the_pane_it_shows(homes, monkeypa
                         lambda pid: ["800", "900"] if pid == "800" else real_processes(pid))
     monkeypatch.setattr(transcript.tmux, "proc_read", lambda pid, name: "tmux: client\n" if (
         str(pid), name) == ("900", "comm") else real_read(pid, name))
-    monkeypatch.setattr(transcript.tmux, "run", lambda *_: f"900\t{os.getppid()}\n901\t1")
+    monkeypatch.setattr(transcript.tmux, "run", lambda *_: (
+        f"900\t{os.getppid()}\t\tclaude\n901\t1\t\tbash"))
     viewer, shown = _pane("800"), _pane(str(os.getppid()))
     assert transcript.last_reply(viewer, "") == "Close it?"
     assert transcript.turn(viewer, "") == transcript.turn(shown, "")
+    # Its process is the other pane's: stale.check must not offer to stop it from here.
+    assert transcript.claude_session(viewer) is None
+    # An agent whose command opened a client still reads as itself.
+    assert transcript.last_reply(replace(viewer, current_command="claude"), "") is None
     # A client on another server is not in this one's list: no transcript, as before.
     monkeypatch.setattr(transcript.tmux, "run", lambda *_: "")
     assert transcript.last_reply(viewer, "") is None
