@@ -906,10 +906,10 @@ def observe(states: list[dict], names: dict[str, str | None] | None = None) -> N
                 new["work"] = _work(e | {k: v for k, v in new.items() if v})
             new = {k: v for k, v in new.items() if v and e.get(k) != v}
             if new:
-                noted.append((run["id"], n, e["worktree"], new))
-    for run_id, n, at, new in noted:
+                noted.append((run["id"], n, (e["worktree"], e.get("birth")), new))
+    for run_id, n, at, new in noted:  # not its successor's, nor a pane Continue opened since
         change(run_id, lambda r, n=n, new=new, at=at: (
-            e := everyone(r)[n])["worktree"] == at and e.update(new))  # not its successor's
+            (e := everyone(r)[n])["worktree"], e.get("birth")) == at and e.update(new))
 
 
 def _work(e: dict) -> dict | None:
