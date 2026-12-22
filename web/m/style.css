@@ -2050,6 +2050,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 /* The page's lines (prs.js): a Ready one's session disc in its pill's place, a tick in select mode;
    its moves and session are in the opened line, so nothing takes width from the title. */
 .prs-view :is(.pr-do, .pr-from) { display: none; }
+.pr-sum { display: none; } .prs-view .pr-sum { display: block; grid-column: 1; line-height: 1.35; overflow-wrap: anywhere; } /* what the user will notice, under the title (the PR's opening sentence) */
 .prs-view .pr-row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } /* a long press selects */
 .pr-disc { position: relative; z-index: 1; flex: none; align-self: center; display: inline-grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 50%; box-sizing: border-box; background: var(--surface); color: var(--muted); }
 .pr-disc > * { grid-area: 1 / 1; }
@@ -2082,7 +2083,7 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
   .pr-wide { display: inline; } .pr-all { display: none; } /* a column for each kind */
   .pr-row > *, .pr-meta > * { grid-row: 1; }
   :is(.pr-s, .pr-disc) { grid-column: 1; justify-self: start; }
-  .pr-row .pr-name { grid-column: 2; }
+  .pr-row .pr-name { grid-column: 2; } .prs-view .pr-sum { grid-row: 2; grid-column: 2 / 6; }
   .pr-code { grid-column: 3; } .pr-tests { grid-column: 4; } .pr-docs { grid-column: 5; }
   .pr-meta > :is(.pr-code, .pr-tests, .pr-docs):has(> b) { display: grid; grid-template-columns: 1fr 1fr; } /* + under +, − under − */
   .pr-meta > :is(.pr-code, .pr-tests, .pr-docs, .pr-wait) { text-align: right; }
