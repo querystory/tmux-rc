@@ -1088,9 +1088,14 @@ def test_a_change_in_recent_scratch_wakes_every_open_app_once(tmp_path):
 
 
 def test_a_recent_read_held_up_delays_no_alert(tmp_path):
-    held, ran = threading.Event(), []
+    held, started, ran = threading.Event(), threading.Event(), []
+
+    def recent():  # held up on a folder's lock, say
+        started.set()
+        held.wait(10)
+        return []
     service, _sender = manager(tmp_path, Watcher(), [100.0])
-    service.scratch, service.recent = tmp_path, held.wait  # a folder's lock, say
+    service.scratch, service.recent = tmp_path, recent
     service.evaluate = lambda: ran.append("evaluate")
     service.landed = lambda: ran.append("landed")
 
@@ -1098,12 +1103,13 @@ def test_a_recent_read_held_up_delays_no_alert(tmp_path):
         service.start()
         try:
             await asyncio.sleep(2.5)
+            assert started.is_set()  # Recent is held...
+            assert ran.count("evaluate") >= 2  # ...and alerts and the Ready scan still ran
+            assert "landed" in ran
         finally:
             held.set()
             await service.stop()
     asyncio.run(run())
-    assert ran.count("evaluate") >= 2
-    assert "landed" in ran
 
 
 def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
