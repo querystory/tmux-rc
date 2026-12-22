@@ -2781,7 +2781,11 @@ function overscrollPane(dy) {
   wheelSpring = setTimeout(() => { if (!wheel.net) wheel.pull = 0; paintWheelCue(); }, IDLE_MS);
 }
 // Pinch-zoom arrives as a ctrl+wheel. deltaMode counts in px, ~16px lines (Firefox) or pages.
-$("terminal-scroll").addEventListener("scroll", loadEarlier, { passive: true });
+// A box that shrinks (the chips wrapping to a second row, the keyboard opening) keeps its
+// scrollTop, so the tail would slide out of view and stop being followed: one at it stays.
+let atTail = true;
+$("terminal-scroll").addEventListener("scroll", () => { atTail = following(); loadEarlier(); }, { passive: true });
+new ResizeObserver(() => { if (atTail) $("terminal-scroll").scrollTop = $("terminal-scroll").scrollHeight; }).observe($("terminal-scroll"));
 $("terminal-scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey) overscrollPane(e.deltaY * [1, 16, e.currentTarget.clientHeight][e.deltaMode]); }, { passive: true });
 $("terminal-scroll").addEventListener("touchstart", (e) => { touchY = e.touches.length === 1 ? e.touches[0].clientY : null; }, { passive: true });
 // A second finger drops the baseline, so the move after a pinch starts a new one.
