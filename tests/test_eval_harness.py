@@ -403,10 +403,12 @@ def test_matching_language_headline_can_pass_sample_340():
 
 
 @pytest.mark.parametrize(("verdicts", "shown", "code"), [
-    (["FAIL", "PASS", "PASS"], "(2/3)", 0), (["PASS", "FAIL", "FAIL"], "(1/3)", 1)])
+    (["FAIL", "PASS", "PASS"], " (2/3) ", 0), (["PASS", "FAIL", "FAIL"], " (1/3) ", 1),
+    (["PASS", "FAIL"], " (1/2) ", 1),  # a tie is no majority
+    (["PASS"], "  ", 0)])  # one run reads as it always did, no count
 def test_repeat_scores_each_sample_by_majority_of_fresh_runs(
         monkeypatch, capsys, verdicts, shown, code):
-    """--repeat 3 runs the sample three times, the reply-button call included (no run
+    """--repeat N runs the sample N times, the reply-button call included (no run
     reuses another's buttons), and the majority of the judge's verdicts decides."""
     sample, replies = _sample_340(), []
     asked = _parsed(sample.expected["headline"])
@@ -423,16 +425,19 @@ def test_repeat_scores_each_sample_by_majority_of_fresh_runs(
     callers = iter([model, lambda system, text: next(judge)])
     monkeypatch.setattr(cli, "_vertex_caller", lambda _model: next(callers))
     monkeypatch.setattr(cli, "load_corpus", lambda _only: [sample])
-    monkeypatch.setattr(sys, "argv", ["eval", "--repeat", "3"])
+    monkeypatch.setattr(sys, "argv", ["eval", "--repeat", str(len(verdicts))])
     assert cli.main() == code
-    assert len(replies) == 3
-    assert f"{sample.name} {shown}" in capsys.readouterr().out
+    assert len(replies) == len(verdicts)
+    assert f"{sample.name}{shown}" in capsys.readouterr().out
 
 
-def test_repeat_needs_a_positive_count(monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["eval", "--repeat", "0"])
-    with pytest.raises(SystemExit):
+@pytest.mark.parametrize("count", ["0", "-1"])
+def test_repeat_needs_a_positive_count(monkeypatch, capsys, count):
+    monkeypatch.setattr(cli, "load_corpus", lambda _only: pytest.fail("ran with no count"))
+    monkeypatch.setattr(sys, "argv", ["eval", "--repeat", count])
+    with pytest.raises(SystemExit) as stop:
         cli.main()
+    assert stop.value.code == 2 and "--repeat must be at least 1" in capsys.readouterr().err
 
 
 def test_a_sample_without_summary_language_keeps_the_judge_prompt():
