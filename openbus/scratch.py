@@ -33,7 +33,7 @@ from itertools import islice
 from pathlib import Path
 from urllib.parse import quote
 
-from . import agent_history, scratch_markdown, tmux
+from . import agent_history, expunge, scratch_markdown, tmux
 
 logger = logging.getLogger(__name__)
 _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.IGNORECASE)
@@ -460,13 +460,24 @@ def named(root: Path, name: str) -> dict | None:
 def maker(root: Path, name: str, states: list[dict],
           pane_of=lambda _entry: None) -> dict | None:
     """The open pane (its state) where the scratch viewer's composer sends for folder `name`:
-    the one it was moved to, else its maker as the gallery finds it (resolve), only where
-    that is sure, never a Codex meta.json's pane that no transcript confirms."""
+    the one it was moved to, else the pane its writer session runs in now: found by session
+    id (resolve), or the pane meta.json names while that session is the one running there.
+    A pane id alone is never a target: tmux deals ids out again after a restart, and a Codex
+    daemon hands its own to every session it serves. No writer checked, no target."""
     if not (item := named(root, name)):
         return None
     # waits for the author's search: a message must not go to the wrong agent
     panes = resolve([item], states, [], pane_of, wait=True)
-    return panes.get(item["pane"]) if item["sure"] else None
+    pane = panes.get(item["pane"])
+    return pane if pane and (item["sure"] or runs(pane, item["session_id"])) else None
+
+
+def runs(pane: dict, session: str | None) -> bool:
+    """Whether the agent running in `pane` now is `session`."""
+    try:
+        return bool(session) and expunge.identify(pane["birth"], "").session_id == session
+    except (expunge.Empty, expunge.Refused, KeyError, OSError, ValueError):
+        return False
 
 
 def about(root: Path, name: str) -> str | None:
@@ -791,7 +802,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
         located = s.get("session_id") in open_in and not s.get("running_unknown")
         at = open_in[s["session_id"]] if located else stand
-        i["sure"] = bool(at) if located else i["pane"] in sure
+        i["sure"] = bool(at) and located  # its writer's pane, found by session id
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
         if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
