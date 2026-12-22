@@ -1,7 +1,7 @@
 """Stale sessions (openbus/stale.py): which Claude panes count as stale, and stopping one
 keeps it resumable. Every process, pane and transcript here is a fake: nothing is signalled
-and the user's tmux is never reached. The tests of typing at a real prompt and of resuming
-after a reboot run a real tmux on a private socket, and skip where tmux is missing."""
+and the user's tmux is never reached. A few tests, resuming after a reboot among them, run
+a real tmux on a private socket, and skip where tmux is missing."""
 
 import json
 import os
