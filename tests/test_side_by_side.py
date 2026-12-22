@@ -224,11 +224,14 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     assert to("rye", []) is None  # its pane closed: the chooser
     sbs.change(run["id"], lambda r: r["entries"][1].update(pane="%5", birth="7"))  # resumed
     assert to("rye", [{"pane_id": "%5", "birth": "7"}]) == "%5"
-    sbs.change(run["id"], lambda r: r["entries"][1].update(fresh=True))  # Continue started anew
-    assert to("rye", [{"pane_id": "%5", "birth": "7"}]) is None
     (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
     page(scratch_dir / "rye", 4, pane=claude["pane"], agent_session="conv-1")  # another folder
     assert to("rye", [{"pane_id": "%5", "birth": "7"}]) is None
+    # Continue started anew in its pane: only what it makes since is answered there.
+    for at, there in ((60, None), (-60, codex["pane"])):
+        sbs.change(run["id"], lambda r, at=at: r["entries"][0].update(
+            fresh=True, started=time.time() + at))
+        assert to("salt") == there
 
 
 def test_a_codex_agents_pages_are_those_it_links_to(client, repo, scratch_dir, tmp_path):
@@ -509,6 +512,7 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
             (Path(e["worktree"]) / name).unlink()
     close()
     assert carry_on(client, run).json()["how"] == "started"  # no session was found
+    assert sbs.get(run["id"])["entries"][0]["fresh"]  # no reply about its old pages goes there
     assert ran_on(e)[0] == str(rye)
     close()
     # The name now starts another vendor's agent: never on this account.
@@ -539,6 +543,7 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
         "Claude: that account is no longer signed in here.")
     (rye / "signed-out").rename(rye / ".claude.json")
     assert carry_on(client, run).json()["how"] == "resumed"
+    assert not sbs.get(run["id"])["entries"][0]["fresh"]
     assert ran_on(e)[0] == str(rye)
     assert (Path(e["worktree"]) / "args.txt").read_text() == "--resume s-1\n"
     # Its window lost to the record, but the session open in it there: that window, no other.
