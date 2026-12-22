@@ -1502,7 +1502,7 @@ def classify(  # noqa: PLR0913
         result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them
         result.pop("waiting_on", None)
     if offers := [] if blocked else [o for o in offers if o not in ran]:
-        result["offers"] = [_from_reply(offer, reply) for offer in offers]
+        result["offers"] = list(dict.fromkeys(_from_reply(offer, reply) for offer in offers))
     # An agent's text question the model gave no replies for gets its buttons from their own
     # call; not a shell's (its program reads its own input, "y" rather than "Yes"), nor a
     # handed-over `! command`, whose Send it runs it ("Yes" typed back runs nothing).
@@ -1518,8 +1518,8 @@ def classify(  # noqa: PLR0913
         if options:
             question["options"] = generated = options
             question.pop("free_text", None)  # neither button opens the agent's own text field
-            pairs = list(zip(offers, result.get("offers", ()), strict=True))
-            repeated = {t for o, t in pairs if o not in kept} - {t for o, t in pairs if o in kept}
+            repeated = ({_from_reply(o, reply) for o in offers if o not in kept}
+                        - {_from_reply(o, reply) for o in kept})
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
         # panel, so nothing is asked. Only a turn the model saw still running stays running
@@ -1788,7 +1788,7 @@ def classify(  # noqa: PLR0913
     # An offer the reply buttons say again goes, only while the card still shows them.
     shown = result.get("question")
     if repeated and isinstance(shown, dict) and shown.get("options") == generated:
-        offers = [o for o in dict.fromkeys(result.pop("offers", ())) if o not in repeated]
+        offers = [o for o in result.pop("offers", ()) if o not in repeated]
         if offers:
             result["offers"] = offers
     _ground_fresh(result, text, visible)

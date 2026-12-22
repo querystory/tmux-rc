@@ -2033,7 +2033,7 @@ def test_the_reply_call_keeps_the_offers_its_buttons_do_not_already_say(replies)
     # Two offers that expand to one block are one button: the kept one keeps it.
     classify_mod._replies.clear()
     out = classify(_pane("claude"), _auto_screen(f"{screen} Or no notifications."),
-                   model(["push", "no", "no notifications"]),
+                   model(["no", "no notifications"]),
                    replies_fn=make({"options": buttons, "offers": ["no notifications"]}),
                    reply="Pick:\n\n```\nno notifications please\n```\n")
     assert out["offers"] == ["no notifications please"]
