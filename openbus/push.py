@@ -661,8 +661,8 @@ class PushManager:
         self.wall_clock = wall_clock
         self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
-        # (pane key, fp) -> when it was pushed; changed only under snooze_lock
-        self._asked: dict[tuple[str, str], float] = {}
+        # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
+        self._asked: dict[tuple[str, str | tuple], float] = {}
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -991,11 +991,7 @@ class PushManager:
             if not question and (pane_id, pane.get("birth")) in self._ready:
                 self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
                 continue
-            # A turn moves with every line the agent writes and every capture of a pane
-            # with no transcript, the user's own answer among them; the ask on the card may
-            # not. So the same ask is not news again for a while, whatever the turn, nor
-            # is anything on a pane the user has just answered from the app.
-            if (key, fp) in self._asked or now - inputs[key][1] < ANSWERED_QUIET_SECONDS:
+            if now - inputs[key][1] < ANSWERED_QUIET_SECONDS:  # the user has just answered
                 continue
             offered = renderable_options(question) if question else []
             # A widget's plain restatement ("Do you want to proceed?" alone says
@@ -1029,6 +1025,17 @@ class PushManager:
             # two-action cap comes after, so chords ahead of a "Retry" key can't crowd it out.
             keys = (question or {}).get("keys") or []
             offered = [(i, t) for i, t in offered if style != "key" or len(str(keys[i])) == 1][:2]
+            # A turn moves with every line the agent writes and every capture of a pane
+            # with no transcript, the user's own answer among them; the ask on the card may
+            # not. So the same ask is not news again for a while, whatever the turn. One
+            # with buttons is the exact ask they answer; one without is what the phone shows,
+            # the rows on offer and the command they decide, so a re-read that rewords a
+            # prompt the body does not show is no news.
+            body = _push_text(body, PUSH_BODY_MAX)
+            asked = (key, fp if offered else (body, (question or {}).get("context"),
+                                              *renderable_options(question or {})))
+            if asked in self._asked:
+                continue
             nonce = secrets.token_urlsafe(24) if offered else None
             if nonce:
                 with self._lock:
@@ -1053,7 +1060,7 @@ class PushManager:
                 "title": _push_text(
                     pane.get("title") or pane.get("label") or pane_id, 100
                 ),
-                "body": _push_text(body, PUSH_BODY_MAX),
+                "body": body,
                 "tag": f"block:{pane_id}",
                 "url": url,
                 "nonce": nonce,
@@ -1078,5 +1085,5 @@ class PushManager:
                             self._nonces.pop(nonce, None)
                     continue
                 self.store.tell(key, turn)
-                self._asked[key, fp] = now
+                self._asked[asked] = now
             rate.append(now)
