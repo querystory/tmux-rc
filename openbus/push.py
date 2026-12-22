@@ -602,8 +602,8 @@ class PushManager:
         # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
         self._asked: dict[tuple[str, str | tuple], float] = {}
         # pane key -> the prompt, command and input generation its shown buttons answer,
-        # and their fp, nonce and its expiry
-        self._held: dict[str, tuple[tuple, str, str, float]] = {}
+        # their fp, nonce and its expiry, and whether no other question was read since
+        self._held: dict[str, tuple[tuple, str, str, float, bool]] = {}
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -820,8 +820,11 @@ class PushManager:
             # a recycled pane id can never inherit this question.
             fp, question = contract(pane, pane.get("birth"))
             active.add((pane_id, fp))
+            # The question the shown buttons answer; any other reading ends its hold.
             same = (str((question or {}).get("prompt")), (question or {}).get("context"),
                     generation)
+            if (held := self._held.get(key)) and held[0] != same:
+                self._held[key] = (*held[:4], False)
             previous = self._stable.get(pane_id)
             if previous is None or (previous[0], previous[2]) != (fp, pane.get("turn")):
                 self._stable[pane_id] = (fp, now, pane.get("turn"))
@@ -854,9 +857,6 @@ class PushManager:
 
         for pane, fp, question, same in candidates:
             pane_id, key, turn = pane["pane_id"], _pane_key(pane), pane.get("turn")
-            # The question the shown buttons answer, until another one settles.
-            if self._held.get(key, (same,))[0] != same:
-                self._held.pop(key, None)
             if not question and (pane_id, pane.get("birth")) in self._ready:
                 self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
                 continue
@@ -899,10 +899,12 @@ class PushManager:
             # The model rewords a held question's ask and labels between reads while its
             # prompt stays put: while the pane holds it unanswered, its buttons go out again
             # whenever they change or a reading in between voided them (the nonce cleanup
-            # above), to answer the ask as it now reads, in place, unbuzzed.
+            # above), to answer the ask as it now reads, in place, unbuzzed. Once another
+            # question was read, only the exact ask they answered can bring them back.
             shown = self._held.get(key)
-            quiet = bool(offered and shown) and (shown[1] != fp or (
-                shown[2] not in self._nonces and now < shown[3]))
+            void = shown and shown[2] not in self._nonces and now < shown[3]
+            quiet = bool(offered and shown) and shown[0] == same and (
+                void if shown[1] == fp else shown[4])
             if not quiet and asked in self._asked:
                 continue
             # Evidence, not wording: a turn already told about (before a restart, too) is
@@ -961,7 +963,7 @@ class PushManager:
                 self.store.tell(key, turn)
                 self._asked[asked] = now
                 if offered:
-                    self._held[key] = (same, fp, nonce, now + NONCE_SECONDS)
+                    self._held[key] = (same, fp, nonce, now + NONCE_SECONDS, True)
                 else:  # the phone shows a push without buttons now
                     self._held.pop(key, None)
             if not quiet:

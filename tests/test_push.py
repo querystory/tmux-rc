@@ -1460,7 +1460,9 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     settle("ferns at last", "t5")
     clock[0] += push.ASK_COOLDOWN_SECONDS
     settle("ferns at last", "t5")  # unchanged on its turn: nothing to refresh
-    assert [p["silent"] for p in sender.payloads] == [False] * 3 + [True] * 5 + [False] * 4
+    settle("moss", "t6", prompt="Shall I water the moss?", scans=1)  # answered at the keys
+    settle("ferns anew", "t7")  # the same words, other choices: a new question
+    assert [p["silent"] for p in sender.payloads] == [False] * 3 + [True] * 5 + [False] * 5
 
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
