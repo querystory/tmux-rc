@@ -108,7 +108,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
   const bound = () => ({ birth: S.pane.birth, agent: S.target.key, dir: S.account?.dir || "", agent_token: S.options.agent_token, session_id: S.options.session_id, source_account: S.options.source_account });
 
   const writeBrief = () => run(
-    () => post(paneUrl(S.pane.pane_id, "handoff/preview"), { ...bound(), expected_evidence: S.options.evidence_kind, daemon_vendor: S.options.daemon_vendor || "", paste: S.mode === "paste" }, NO_TIMEOUT),
+    () => post(paneUrl(S.pane.pane_id, "handoff/preview"), { ...bound(), expected_evidence: S.options.evidence_kind, paste: S.mode === "paste", daemon_vendor: S.mode === "paste" ? "" : S.options.daemon_vendor || "" }, NO_TIMEOUT),
     (r) => { S.brief = r.brief; S.meta = r.used_screen ? "From the screen" : `From the transcript · ${r.source_turns} turns`; review(); },
     (error) => { S.error = why(error, "Connection lost while writing the brief."); configure(); });
 
