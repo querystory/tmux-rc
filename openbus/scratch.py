@@ -494,9 +494,10 @@ def maker(root: Path, name: str, states: list[dict],
     no target: the viewer offers the pane chooser."""
     if not (item := named(root, name)):
         return None
+    stamp = item["pane"]  # as meta.json names it: resolve rewrites it
     # waits for the author's search: a message must not go to the wrong agent
     panes = resolve([item], states, [], pane_of, wait=True)
-    return panes.get(item["pane"]) if item["sure"] else owner(item)
+    return panes.get(item["pane"]) if item["sure"] else owner(item | {"pane": stamp})
 
 
 def about(root: Path, name: str) -> str | None:
