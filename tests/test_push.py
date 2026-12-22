@@ -1410,6 +1410,10 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(tmp_path):
     for rows in (["north", "south"], ["east", "west"]):
         settle({"prompt": "Pick a wing", "answer_style": "cursor", "options": rows}, rows[0])
     assert [p["body"] for p in sender.payloads[5:]] == ["Pick a wing", "Pick a wing"]
+    clock[0] += push.RATE_WINDOW_SECONDS  # rows with no buttons, under a reworded prompt
+    for turn, prompt in (("m0", "Proceed?"), ("m1", "Proceed now?")):
+        settle(held(prompt=prompt, context=None), turn)
+    assert len(sender.payloads) == 8
 
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):

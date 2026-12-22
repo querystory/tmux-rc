@@ -132,8 +132,8 @@ same ask on the same pane stays quiet for ten minutes whatever the turn, and
 a pane the app sent input to in the last thirty seconds stays quiet entirely: the
 user is on it. The cost is that a genuinely repeated identical ask inside ten minutes
 buzzes only once its cooldown ends, if it is still waiting then. "The same ask" is the
-same fingerprint when the question offers choices, since an answer is minted against
-exactly those; a question without choices is only the text the phone shows, so a
+same fingerprint for a push with buttons, since an answer is minted against exactly
+that ask; a push without buttons is the text the phone shows and the rows on offer, so a
 re-read that renders a long prompt anew (a link spelled out, a first line scrolled
 away) under the same restatement stays quiet. Snoozing a pane
 clears its cooldowns with its told turn, so a snooze that ends still reminds. Both

@@ -599,8 +599,8 @@ class PushManager:
         self.wall_clock = wall_clock
         self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
-        # (pane key, fp or body) -> when it was pushed; changed only under snooze_lock
-        self._asked: dict[tuple[str, str], float] = {}
+        # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
+        self._asked: dict[tuple[str, str | tuple], float] = {}
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -887,10 +887,11 @@ class PushManager:
             # A turn moves with every line the agent writes and every capture of a pane
             # with no transcript, the user's own answer among them; the ask on the card may
             # not. So the same ask is not news again for a while, whatever the turn. One
-            # with choices is the exact ask they answer; one without is only what the phone
-            # shows, and a re-read that rewords a prompt the body does not show is no news.
+            # with buttons is the exact ask they answer; one without is what the phone shows
+            # and the rows on offer, so a re-read that rewords a prompt the body does not
+            # show is no news.
             body = _push_text(body, PUSH_BODY_MAX)
-            asked = (key, fp if question and renderable_options(question) else body)
+            asked = (key, fp if offered else (body, *renderable_options(question or {})))
             if asked in self._asked:
                 continue
             nonce = secrets.token_urlsafe(24) if offered else None
