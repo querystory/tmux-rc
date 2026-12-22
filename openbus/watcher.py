@@ -2111,6 +2111,7 @@ class Watcher:
                 if not hold and (offers := screen_offers(cached.pop("offers", None), text)):
                     cached["offers"] = offers
                 cached.setdefault("input_generation", generation)  # a restored card has none
+                cached["screen"] = fp  # nor, from before it was kept, this
                 if "turn" not in cached:  # nor one checkpointed before turns were kept
                     cached["turn"] = _turn(said, text)
                 # Same activity/question as the last parse (nothing re-classified), so this
@@ -2392,6 +2393,7 @@ class Watcher:
         # so they publish with it: input since (a menu answer above all) or a screen that
         # has moved on leaves the question unanswerable from the app (server.send).
         state["frame"] = self.frame_fp(text, state.get("question"))
+        state["screen"] = fp  # the screen alone, whatever was read off it (push._held)
         # Until then a parse of the answered screen keeps the consumed generation: the same
         # normalized screen (its key not drawn yet) or the same question rows (output still
         # streaming above a menu). Fail-safe: a key the agent ignored, or a successor that

@@ -115,8 +115,8 @@ contract matters for the reply path below: options can reorder or the style can 
 while the prompt text stays identical, and an action minted against the old contract
 must not validate against the new one. The fingerprint is what must hold still for
 the settle delay and what a reply is checked against; whether a push goes out is
-decided by the turn and the cooldown below, so the notifier pushes **at most once per
-turn**. This is deliberately
+decided by the turn and the cooldown below, so the notifier buzzes **at most once per
+turn** (the quiet button updates below aside). This is deliberately
 *level-triggered with a notified-set*, not edge-triggered: a question that appears
 while parsing is temporarily stale and remains unanswered should fire when valid
 state resumes. Pure edge-triggering misses that case; the
@@ -136,7 +136,14 @@ same fingerprint for a push with buttons, since an answer is minted against exac
 that ask; a push without buttons is the text the phone shows, the rows on offer and the
 command they decide, so a
 re-read that renders a long prompt anew (a link spelled out, a first line scrolled
-away) under the same restatement stays quiet. Snoozing a pane
+away) under the same restatement stays quiet. The model rewords a held question's
+restatement and button labels on almost every read while its prompt holds still, so
+while a pane holds the prompt and command its shown buttons went out on, unanswered,
+each change to them is sent again silently under the same tag: the phone's buttons
+answer the ask as it now reads, at no buzz, whatever the turn, cooldown or rate cap. A
+pane that stops waiting, takes an answer, moves to another prompt or sends a push
+without buttons ends that hold, so the same prompt asked later buzzes.
+Snoozing a pane
 clears its cooldowns with its told turn, so a snooze that ends still reminds. Both
 are kept in memory, not in the push store, to keep the store a plain told-turn map:
 a restart forgets them, so an ask whose turn moved since its last push (during the

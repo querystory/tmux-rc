@@ -110,7 +110,7 @@ def _declarative(payload: dict, subscription: dict) -> dict:
         return payload
     return {"web_push": 8030, "notification": {
         "title": payload["title"], "body": payload["body"], "tag": payload["tag"],
-        "navigate": origin + payload["url"]}}
+        "silent": bool(payload.get("silent")), "navigate": origin + payload["url"]}}
 
 
 def default_path() -> Path:
@@ -663,6 +663,9 @@ class PushManager:
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
         # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
         self._asked: dict[tuple[str, str | tuple], float] = {}
+        # pane key -> the prompt, command and input generation its shown buttons answer,
+        # their fp, nonce and its expiry, whether no other question was read since, and screen
+        self._held: dict[str, tuple] = {}
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -887,6 +890,7 @@ class PushManager:
         """A pane's told turn and its asks' cooldowns, so a snooze that ends still reminds.
         Under snooze_lock, as _asked always is."""
         self.store.forget(key)
+        self._held.pop(key, None)
         for asked in [k for k in self._asked if k[0] == key]:
             self._asked.pop(asked, None)
 
@@ -932,6 +936,7 @@ class PushManager:
                     or pane.get("waiting_on") == "external"):
                 if pane.get("activity") in ("idle", "waiting") and fresh:  # it ended asking nothing
                     self.store.tell(_pane_key(pane), pane.get("turn"))
+                self._held.pop(key, None)  # a question asked again later is news
                 continue
             if snoozed(pane, wall_now):
                 if peer:  # its snooze cleared the peer's record, not ours: remind when it ends
@@ -942,12 +947,25 @@ class PushManager:
             # a recycled pane id can never inherit this question.
             fp, question = contract(pane, pane.get("birth"))
             active.add((pane_id, fp))
+            # The question the shown buttons answer, and the last screen it was read on:
+            # another question read off that same screen is a misread; off a new one, or
+            # over another command where both name one (the normalized screen may not tell
+            # "sleep 10s" from "sleep 20s"), it ends the hold.
+            same = (str((question or {}).get("prompt")), (question or {}).get("context"),
+                    generation)
+            with self.snooze_lock:  # a snooze's forget_turn must not be undone
+                if held := self._held.get(key):
+                    if held[0] == same:
+                        self._held[key] = (*held[:5], pane.get("screen"))
+                    elif held[5] != pane.get("screen") or (
+                            held[0][1] and same[1] and held[0][1] != same[1]):
+                        self._held[key] = (*held[:4], False, held[5])
             previous = self._stable.get(pane_id)
             if previous is None or (previous[0], previous[2]) != (fp, pane.get("turn")):
                 self._stable[pane_id] = (fp, now, pane.get("turn"))
                 continue
             if now - previous[1] >= SETTLE_SECONDS and fresh:
-                candidates.append((pane, fp, question, peer))
+                candidates.append((pane, fp, question, peer, same))
 
         if booted:  # the rest are gone; an unreachable peer's are only out of sight
             self.store.keep({_pane_key(p) for p in panes + remote
@@ -955,6 +973,7 @@ class PushManager:
         self._inputs = inputs
         self._ready = {k: at for k, at in self._ready.items() if now - at < READY_QUIET_SECONDS}
         with self.snooze_lock:
+            self._held = {k: v for k, v in self._held.items() if k in inputs}
             for asked in [k for k, at in self._asked.items() if now - at >= ASK_COOLDOWN_SECONDS]:
                 self._asked.pop(asked, None)
         self._stable = {pid: value for pid, value in self._stable.items()
@@ -975,19 +994,10 @@ class PushManager:
                             and issued["pane_id"].partition(":")[0] not in unseen)):
                     self._nonces.pop(nonce, None)
 
-        for pane, fp, question, peer in candidates:
-            pane_id = pane["pane_id"]
+        for pane, fp, question, peer, same in candidates:
+            pane_id, key, turn = pane["pane_id"], _pane_key(pane), pane.get("turn")
             # A peer's pane's incarnation is the one its peer published; ours, the live one.
             birth = pane.get("birth") if peer else self.watcher.pane_birth(pane_id)
-            # Evidence, not wording: a turn already told about (before a restart, too) is
-            # not news however its card reads now (re-read after a resize, by a new parser),
-            # and a new one is, however alike.
-            key = _pane_key(pane)
-            if self.store.told(turn := pane.get("turn")):
-                continue
-            rate = self._rates[(pane_id, birth)]
-            if len(rate) >= RATE_MAX:
-                continue
             if not question and (pane_id, pane.get("birth")) in self._ready:
                 self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
                 continue
@@ -1034,7 +1044,22 @@ class PushManager:
             body = _push_text(body, PUSH_BODY_MAX)
             asked = (key, fp if offered else (body, (question or {}).get("context"),
                                               *renderable_options(question or {})))
-            if asked in self._asked:
+            # The model rewords a held question's ask and labels between reads while its
+            # prompt stays put: while the pane holds it unanswered, its buttons go out again
+            # whenever they change or a reading in between voided them (the nonce cleanup
+            # above), to answer the ask as it now reads, in place, unbuzzed. Once another
+            # question was read, only the exact ask they answered can bring them back.
+            shown = self._held.get(key)
+            void = shown and shown[2] not in self._nonces and now < shown[3]
+            quiet = bool(offered and shown) and shown[0] == same and (
+                void if shown[1] == fp else shown[4])
+            if not quiet and asked in self._asked:
+                continue
+            # Evidence, not wording: a turn already told about (before a restart, too) is
+            # not news however its card reads now (re-read after a resize, by a new parser),
+            # and a new one can be.
+            rate = self._rates[(pane_id, birth)]
+            if not quiet and (self.store.told(key, turn) or len(rate) >= RATE_MAX):
                 continue
             nonce = secrets.token_urlsafe(24) if offered else None
             if nonce:
@@ -1064,6 +1089,7 @@ class PushManager:
                 "tag": f"block:{pane_id}",
                 "url": url,
                 "nonce": nonce,
+                "silent": quiet,
                 "actions": [{"action": f"answer:{index}", "title": _push_text(text, 50)}
                             for index, text in offered],
             }
@@ -1086,4 +1112,10 @@ class PushManager:
                     continue
                 self.store.tell(key, turn)
                 self._asked[asked] = now
-            rate.append(now)
+                if offered:
+                    self._held[key] = (same, fp, nonce, now + NONCE_SECONDS, True,
+                                       pane.get("screen"))
+                else:  # the phone shows a push without buttons now
+                    self._held.pop(key, None)
+            if not quiet:
+                rate.append(now)
