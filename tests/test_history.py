@@ -302,7 +302,7 @@ config.dotenv_path = lambda: config.Path({str(env)!r})
 from openbus import server
 print(history.default_path(), os.environ.get("TMUXRC_PROBE"), sep="\\n")
 """], check=True, timeout=60, capture_output=True, text=True,
-        env={k: v for k, v in os.environ.items() if k != "PYTHON_DOTENV_DISABLED"})
+        env={k: v for k, v in os.environ.items() if k not in {"PYTHON_DOTENV_DISABLED", "TMUXRC_PROBE"}})
     assert loaded.stdout.splitlines() == [os.environ["TMUXRC_HISTORY_DB"], "read"]  # it was read
 
 
