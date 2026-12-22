@@ -1286,7 +1286,9 @@ def _auto_mode_trailer(visible: str) -> str:
             'the proposed one first) and any "! command" it hands the user to run here. A '
             'command it wrote without the "!" and asks the user to run here is offered as '
             '"! " then the command on one line, its wrapped rows joined; words meant for '
-            "another pane or tool are no offer]")
+            "another pane or tool are no offer. A final message that only says work goes on in the "
+            "background (an agent or a command it started) asks nothing: the pane is idle, "
+            "neither running nor waiting]")
 
 
 def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
