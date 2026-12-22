@@ -246,7 +246,7 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
         sender._deliver(item, payload, "test-key")
         sender._deliver(item, {**payload, "chat": "card"}, "test-key")
     declarative = {"web_push": 8030, "notification": {
-        "title": "Question", "body": "Ship it?", "tag": "block:%7",
+        "title": "Question", "body": "Ship it?", "tag": "block:%7", "silent": False,
         "navigate": "https://app.example.org/m#pane=%257"}}
     assert sent == [(subscription()["endpoint"], declarative),
                     (subscription()["endpoint"], {**payload, "chat": "card"})] + [
@@ -1417,6 +1417,32 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(tmp_path):
     for command in ("ls", "rm"):  # unrestated approvals of two commands: two asks
         settle(held(command, ask=None), command)
     assert [p["actions"] for p in sender.payloads[8:]] == [[], []]
+
+
+def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
+        tmp_path, monkeypatch):
+    """The model rewords a held question's ask and labels on almost every read while its
+    prompt stays put: one buzz, then quiet re-sends whose buttons answer the ask as it reads
+    now, outside the rate cap. A new prompt buzzes again."""
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+
+    def settle(ask, labels, prompt="Shall I water the ferns?"):
+        question = {"prompt": prompt, "answer_style": "text", "ask": ask, "options": labels}
+        watcher.states = [{**waiting(question), "turn": ask}]
+        for _ in range(2):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+
+    for n in range(push.RATE_MAX + 1):
+        settle(f"Water the ferns ({n})?", ["Yes", f"No, skip {n}"])
+    monkeypatch.setattr(push.tmux, "send_keys", lambda *a, **k: k["guard"]())
+    assert service.answer(sender.payloads[-1]["nonce"], 1) == ("%1", "No, skip 3")
+    service.evaluate()  # sees the answer
+    clock[0] += push.ANSWERED_QUIET_SECONDS
+    settle("Repot them?", ["Yes", "No"], prompt="Shall I repot them?")
+    assert [p["silent"] for p in sender.payloads] == [False] + [True] * push.RATE_MAX + [False]
+    assert [p["actions"][1]["title"] for p in sender.payloads[:2]] == ["No, skip 0", "No, skip 1"]
 
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):

@@ -136,7 +136,11 @@ same fingerprint for a push with buttons, since an answer is minted against exac
 that ask; a push without buttons is the text the phone shows, the rows on offer and the
 command they decide, so a
 re-read that renders a long prompt anew (a link spelled out, a first line scrolled
-away) under the same restatement stays quiet. Snoozing a pane
+away) under the same restatement stays quiet. The model rewords a held question's
+restatement and button labels on almost every read while its prompt holds still, so a
+push with buttons whose prompt and command went out inside the cooldown is sent again
+silently under the same tag: the phone's buttons answer the ask as it now reads, at no
+buzz and outside the rate cap. Snoozing a pane
 clears its cooldowns with its told turn, so a snooze that ends still reminds. Both
 are kept in memory, not in the push store, to keep the store a plain told-turn map:
 a restart forgets them, so an ask whose turn moved since its last push (during the

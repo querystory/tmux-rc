@@ -109,7 +109,7 @@ def _declarative(payload: dict, subscription: dict) -> dict:
         return payload
     return {"web_push": 8030, "notification": {
         "title": payload["title"], "body": payload["body"], "tag": payload["tag"],
-        "navigate": origin + payload["url"]}}
+        "silent": bool(payload.get("silent")), "navigate": origin + payload["url"]}}
 
 
 def default_path() -> Path:
@@ -599,8 +599,9 @@ class PushManager:
         self.wall_clock = wall_clock
         self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
-        # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
-        self._asked: dict[tuple[str, str | tuple], float] = {}
+        # (pane key, fp or body and rows; or prompt, command) -> when it was pushed;
+        # changed only under snooze_lock
+        self._asked: dict[tuple, float] = {}
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -895,6 +896,11 @@ class PushManager:
                                               *renderable_options(question or {})))
             if asked in self._asked:
                 continue
+            # The model rewords a held question's ask and labels between reads while its
+            # prompt stays put: buttons for the same prompt and command go out again, so
+            # they answer the ask as it now reads, in place of the last and without a buzz.
+            same = (key, str((question or {}).get("prompt")), (question or {}).get("context"))
+            quiet = bool(offered) and same in self._asked
             nonce = secrets.token_urlsafe(24) if offered else None
             if nonce:
                 with self._lock:
@@ -921,6 +927,7 @@ class PushManager:
                 "tag": f"block:{pane_id}",
                 "url": url,
                 "nonce": nonce,
+                "silent": quiet,
                 "actions": [{"action": f"answer:{index}", "title": _push_text(text, 50)}
                             for index, text in offered],
             }
@@ -943,4 +950,7 @@ class PushManager:
                     continue
                 self.store.tell(key, turn)
                 self._asked[asked] = now
-            rate.append(now)
+                if offered:
+                    self._asked[same] = now
+            if not quiet:
+                rate.append(now)
