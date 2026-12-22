@@ -228,10 +228,13 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     page(scratch_dir / "rye", 4, pane=claude["pane"], agent_session="conv-1")  # another folder
     assert to("rye", [{"pane_id": "%5", "birth": "7"}]) is None
     # Continue started anew in its pane: only what it makes since is answered there.
-    for at, there in ((60, None), (-60, codex["pane"])):
-        sbs.change(run["id"], lambda r, at=at: r["entries"][0].update(
-            fresh=True, started=time.time() + at))
-        assert to("salt") == there
+    under["conv-0"], begun = "codex", "2026-01-02T03:04:05Z"  # when its conversation began
+    monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: {i: {
+        "entry": f"/index/{under[i]}/{i}.md", "started": begun} for i in ids if i in under})
+    for launched, there in ((begun, codex["pane"]), ("2026-01-02T04:00:00Z", None)):
+        sbs.change(run["id"], lambda r, at=launched: r["entries"][0].update(
+            fresh=True, started=datetime.fromisoformat(at).timestamp()))
+        assert to("salt") == there  # its conversation is the one Continue began, or older
 
 
 def test_a_codex_agents_pages_are_those_it_links_to(client, repo, scratch_dir, tmp_path):
