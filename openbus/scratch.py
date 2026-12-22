@@ -52,6 +52,7 @@ _ineligible: set[tuple] = set()  # (name, inode) restored by act, or seen revise
 _finished: set[tuple] = set()  # (name, inode) witness has seen with its page landed
 _paged: set[tuple] = set()  # (name, inode) witness has seen with a page and no update mark
 _bare: set[tuple] = set()  # (name, inode) witness has seen with no page yet
+_shown: set[tuple] = set()  # (name, inode) witness has seen with a page, meta.json read or not
 _handoff: dict[tuple, str] = {}  # (name, inode) -> the pane under whose mark its page came
 SEARCHER = "scratch-writers"  # the author search's thread
 _QUEUE = threading.Lock()
@@ -635,6 +636,8 @@ def witness(item: dict, arrived: bool) -> None:
     the pane its page first came under is its first writer's (a handoff,
     scratch_publish.stamp), and one naming any other pane is a reviser's."""
     key = (item["name"], item["inode"])
+    if item["page"]:  # whatever meta.json says: a folder with a page is no placeholder
+        _shown.add(key)
     if not item["read"]:  # meta.json half-written: no word on its mark or pane
         if arrived and key not in _ineligible:
             _making.add(key)
@@ -647,7 +650,8 @@ def witness(item: dict, arrived: bool) -> None:
     if moved or (item["revising"] and (key in _paged or (item["page"] and key not in _bare))):
         _ineligible.add(key)  # a page revised: whoever named a pane since may be its reviser
     elif not item["page"]:
-        _bare.add(key)
+        if key not in _shown:
+            _bare.add(key)
     elif not item["revising"]:
         _paged.add(key)
     if key in _ineligible:
@@ -655,7 +659,7 @@ def witness(item: dict, arrived: bool) -> None:
         _first.pop(key, None)
         return
     if item["pending"]:
-        if key not in _finished:
+        if key not in _finished and (item["page"] or key in _bare):  # never a page removed
             _making.add(key)
         return
     if arrived and key not in _finished:
