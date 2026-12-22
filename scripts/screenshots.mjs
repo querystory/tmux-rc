@@ -539,17 +539,23 @@ const hasView = (page, file, text = "") => !IS_BASE || loud(page.request.get(new
   if (!r.ok() && r.status() !== 404) throw new Error(`HTTP ${r.status()}`);
   return r.ok() && (await r.text()).includes(text);
 }), "the base's view could not be read");
-async function prsView(page, text) {
-  if (!await hasView(page, "/m/prs.js", text)) return SKIP; // a new shot, not a changed one
+async function prsView(page) {
+  if (!await hasView(page, "/m/prs.js")) return SKIP; // a new shot, not a changed one
   await loud(page.waitForSelector(".prs-view .pr-entry"), "no pull requests");
 }
+// A long press on one Ready line, which every select mode has, then a tap on the next.
 async function prsSelect(page) {
-  if (await prsView(page, "pr-tick") === SKIP) return SKIP;
+  if (await prsView(page) === SKIP) return SKIP;
   const ready = page.locator('.prs-view [data-group="ready"] article');
   await loud((async () => {
-    for (const n of [0, 1]) { await ready.nth(n).hover(); await ready.nth(n).locator(".pr-tick").click(); }
-    await page.locator(".pr-pick [data-pick=merge]", { hasText: "Merge 2" }).waitFor();
-  })(), "two Ready lines did not tick");
+    for (const n of [0, 1]) {
+      const box = await ready.nth(n).boundingBox();
+      await page.mouse.move(box.x + box.width - 30, box.y + box.height / 2); // its age, off every link
+      await page.mouse.down(); if (!n) await page.waitForTimeout(600); await page.mouse.up();
+    }
+    await page.locator(".prs-view .pr-picked").nth(1).waitFor();
+    await page.getByRole("button", { name: "Merge 2", exact: true }).waitFor();
+  })(), "two Ready lines did not pick");
 }
 async function readRun(page) {
   if (!await hasView(page, "/m/side-by-side.js", "Compare these")) return SKIP; // a new shot, not a changed one
