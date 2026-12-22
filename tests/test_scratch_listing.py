@@ -707,6 +707,8 @@ def test_a_page_follows_its_writer_session_not_a_pane_id_dealt_out_again(tmp_pat
     assert (items["mock"]["pane"], items["mock"]["where"], items["mock"]["sure"]) == (
         "%15", "s:tides", True)
     assert scratch.maker(tmp_path, "mock", states, lambda _e: "%15") == states[1]
+    items, _ = _resolved(tmp_path, states, pane_of=lambda _e: None)  # alive, its pane not found
+    assert items["mock"]["pane"] == "%20"  # the Claude pane named stands, not no pane at all
     running["w1"] = {**running["w1"], "running": None}  # exited
     assert scratch.maker(tmp_path, "mock", states, lambda _e: None) is None
     items, _ = _resolved(tmp_path, states, pane_of=lambda _e: None)
