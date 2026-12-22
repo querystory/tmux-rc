@@ -843,8 +843,8 @@ def owner(page: dict, states: list[dict]) -> dict | None:
     scratch, the same folder (`made`, by inode), for the viewer to reply to when no open pane
     runs its writer: only in its recorded conversation, and only where that conversation (or
     a subagent under it) is the writer a transcript names. With none named, its pane stamp
-    counts while meta.json still names it, never a Codex entry's: every Codex session stamps
-    one pane."""
+    counts, unless an update in progress names another pane (a reviser's), and never a Codex
+    entry's: every Codex session stamps one pane."""
     def mine(e: dict) -> bool:
         if not ((e.get("made") or {}).get(page["name"]) == page["inode"] and e.get("session")
                 and e["server"] == tmux.server_uid()):
@@ -855,7 +855,7 @@ def owner(page: dict, states: list[dict]) -> dict | None:
             sid = Path((agent_history.indexed([sid]).get(sid) or {}).get("entry", "")).parent.name
         if chain:
             return e["session"] in chain
-        return e["icon"] != "codex" and page["pane"] == e["pane"]
+        return e["icon"] != "codex" and not (page["updating"] and page["pane"] != e["pane"])
     claims = [e for r in runs() for e in everyone(r) if mine(e)]
     if len(claims) != 1 or tmux.pane_dead((e := claims[0])["pane"]):  # remain-on-exit
         return None
