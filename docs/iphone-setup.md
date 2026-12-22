@@ -76,7 +76,7 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
   pane incarnation, wait state, question text, option list/order, and answer style.
   Changing those can create a new notification; clearing the wait allows a later
   occurrence of the same question to notify again.
-- The same question on a pane (for one without buttons: the same text and choices)
+- The same question on a pane (for one without buttons: the same text, choices and command)
   notifies at most once per **ten minutes**, however much
   the agent writes under it, and a pane you just answered from the app stays quiet for
   **thirty seconds**. Snoozing the pane, or a daemon restart, ends that ten minutes
