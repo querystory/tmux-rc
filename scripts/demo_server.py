@@ -45,10 +45,11 @@ atexit.register(shutil.rmtree, RUN, ignore_errors=True)
 # Before openbus.server loads .env: an existing variable wins over the file, so an empty
 # one keeps a checkout's real telemetry endpoint from receiving demo traffic and its own
 # launcher menu (labels, icons) out of the shots — empty means the shipped
-# defaults. The tab titles name an invented host, not this machine. The agent-history root
-# points nowhere so New session's directory suggestions never carry real paths. Scratch's
-# mount is decided at import, so its dir must exist now (install() fills it).
-os.environ.update(OTEL_EXPORTER_OTLP_ENDPOINT="", TMUXRC_LAUNCHERS="",
+# defaults — and its single-pane target from hiding New session's installers. The tab
+# titles name an invented host, not this machine. The agent-history root points nowhere
+# so New session's directory suggestions never carry real paths. Scratch's mount is
+# decided at import, so its dir must exist now (install() fills it).
+os.environ.update(OTEL_EXPORTER_OTLP_ENDPOINT="", TMUXRC_LAUNCHERS="", TMUXRC_TARGET="",
                   TMUXRC_HOST_NAME="kestrel", AGENT_HISTORY_DIR="/nonexistent-demo-agent-history",
                   TMUXRC_SCRATCH_DIR=tempfile.mkdtemp(prefix="scratch-", dir=RUN))
 
@@ -79,13 +80,9 @@ except ImportError:
 from . import demo_fleet as demo
 
 # The shipped launchers and a gcloud one, which a blocked agy pane is offered (demo_fleet.AGY),
-# on both sides of a screenshot diff; and the Antigravity login's credits off, never this
-# machine's agy settings.
+# on both sides of a screenshot diff.
 os.environ["TMUXRC_LAUNCHERS"] = json.dumps([*server._DEFAULT_LAUNCHERS, {  # noqa: SLF001
     "label": "Antigravity (gcloud)", "command": "AGY_ADC_AUTH=true agy", "icon": "antigravity"}])
-# A base tree that predates it reads none.
-if hasattr(getattr(server, "google_quota", None), "credits_off"):
-    server.google_quota.credits_off = lambda: True
 
 
 def _no_tmux(args, *_a, **_kw):
@@ -179,7 +176,7 @@ async def lifespan(app):
             app.state.worktrees.rows = demo.worktrees()
         app.state.pr_lines = SimpleNamespace(
             read=lambda prs, _rows: {"pending": False, "prs": demo.pr_lines(prs)},
-            diff=lambda *asked: demo.pr_diff(asked[-1]))
+            diff=lambda *asked: demo.pull_diff(asked[-1]))
         if restore and hasattr(demo, "seed_restore"):
             demo.seed_restore(app.state.history)
         yield
@@ -199,6 +196,14 @@ def install() -> None:
             (p for p in accounts.report()["profiles"] if p["dir"] == config
              and provider in (None, p["provider"])), None)
     tmux.capture_pane = _capture
+    # The agents New session offers to install (TMUXRC_DEMO_MISSING, comma-separated), never
+    # what this machine has.
+    known = getattr(server, "AGENTS", {})  # a base before the agent registry has none
+    gone = {c for name in os.environ.get("TMUXRC_DEMO_MISSING", "").split(",")
+            for c in known.get(name, {}).get("commands", ())}
+    found = server._unavailable  # noqa: SLF001
+    server._unavailable = lambda command, *a, **k: (  # noqa: SLF001
+        f"{command} is not installed" if command.split()[0] in gone else found(command, *a, **k))
     tmux.capture_live = lambda pane_id: (_capture(pane_id), 0, "120")  # no history to page back
     if restore and hasattr(demo, "restore_seams"):
         for name, seam in demo.restore_seams().items():
@@ -242,6 +247,12 @@ def install() -> None:
     if hasattr(server, "report"):  # no transcript, index or GitHub is read
         server.report.build = lambda _s, _files, worked: (
             demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
+    if hasattr(server, "pull_requests"):  # no export, clone or index is read
+        server.app.state.pr_board = SimpleNamespace(
+            read=lambda *_: None, diff=lambda *asked: demo.pull_diff(asked[-1]),
+            clones=SimpleNamespace(shot=lambda _repo, _n, *shot: demo.pull_shot(*shot)))
+        words = server.pull_requests.STATES, server.pr_export.IMPACT
+        server.pull_requests.report = lambda _read, _states, of=None: demo.pull_requests(*words, of)
     # A fixed model menu, so the chat button shows on every machine whatever keys it holds;
     # the socket itself is dropped (the screenshot browser stubs it), so no provider is called.
     server.DOCS_MOUNTED = True  # the Docs link shows as on a real deploy, built or not

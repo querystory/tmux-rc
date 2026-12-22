@@ -387,7 +387,7 @@ def test_client_runs_the_binary_with_a_literal_query(monkeypatch, tmp_path):
     [p] = agent_history.resolve("-all live mode")
     assert p["argv"].endswith("-- -all live mode")  # never read as a flag
     assert "-harness" not in p["argv"]  # every harness Live can resume is searched
-    assert "codex" in agent_history.RESUMABLE
+    assert {"codex", "agy"} <= agent_history.RESUMABLE
 
     fake.write_text("#!/bin/sh\nexit 1\n")
     assert agent_history.get("x") is None
