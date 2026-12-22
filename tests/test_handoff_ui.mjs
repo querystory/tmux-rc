@@ -17,8 +17,10 @@ const options = (over = {}) => ({
 test("the consent line names what is read, its cut, the model and the target before anything is sent", () => {
   const codex = options().targets[0];
   const said = consent(options(), codex, { name: "Work" });
-  for (const part of [/84 kB transcript/, /newest turns/, /160,000 characters/, /from Claude to Google Gemini/, /Codex on Work, which sends it to OpenAI/, /Codex may read it/]) assert.match(said, part);
+  for (const part of [/84 kB transcript/, /newest turns/, /160,000 characters/, /from Claude to Google Gemini/, /Codex on Work, which sends it to OpenAI/, /may read it, so more of it can go to OpenAI/]) assert.match(said, part);
   assert.match(consent(options({ evidence_kind: "screen", size: 0 }), codex), /screen and up to 2,000 rows of scrollback \(at most 32,000 characters\)/);
+  const pasted = consent(options({ daemon_vendor: null }), codex, null, true);
+  for (const part of [/your messages and the replies/, /word for word, newest first until 10 kB is full/, /No AI writes it, and nothing is sent until you start/, /Codex, which sends it to OpenAI/]) assert.match(pasted, part);
 });
 
 test("a target can't be picked without its program, a signed-in account, or a way to move", () => {
@@ -29,8 +31,7 @@ test("a target can't be picked without its program, a signed-in account, or a wa
   assert.equal(omp.reason, "omp is not on PATH");
   assert.equal(gemini.reason, "");
   const off = targetChoices(options({ daemon_vendor: null }), () => [{ dir: "/c", name: "Work" }]);
-  assert.equal(off[0].reason, ""); // Full transcript still moves it to Codex
-  assert.match(off[3].reason, /daemon's model, which is off/);
+  assert.deepEqual(off.map((t) => t.reason), ["", "", "omp is not on PATH", ""]); // Paste needs no model
 });
 
 test("the brief's size is what the server will start, heading included", () => {
