@@ -23,6 +23,8 @@ from openbus import gpt_live, live
 
 
 class Watcher:
+    use_llm = False  # no model reads this pane, so push.typed_held holds no send
+
     def __init__(self):
         self.snapshots = {"%1": [{"id": "smoke", "text": "$ "}]}
 
