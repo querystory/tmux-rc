@@ -54,7 +54,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `POST /api/panes/{id}/close` | Kill the window that contains the pane |
 | `GET`/`POST /api/panes/{id}/expunge` | Preview, then kill the window and delete the agent session's local files ([design](design/expunge.md)) |
 | `POST /api/panes/{id}/move`, `/exit` | Resume the agent session on another account, or port it between Claude Code and Codex; type `/exit` into the pane an account move left behind ([design](design/agent-accounts.md)) |
-| `GET /api/panes/{id}/handoff/options`, `POST .../handoff/preview`, `POST .../handoff` | What a pane can hand off and to which agents; write an editable brief, or with `paste` take the conversation word for word, no model; start the chosen agent on the reviewed brief ([design](design/cross-harness-handoff.md)) |
+| `GET /api/panes/{id}/handoff/options`, `POST .../handoff/preview`, `POST .../handoff` | What a pane can hand off and to which agents; write an editable brief, or with `paste` take the newest turns word for word (each cut to 8,000 characters, all within 10 kB), with no model writing it; start the chosen agent on the reviewed brief ([design](design/cross-harness-handoff.md)) |
 
 ### Sessions, accounts, workspace
 

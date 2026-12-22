@@ -24,8 +24,9 @@ oldest dropped to fit 10 kB, with the same facts and the same review step. No mo
 so it works when the daemon's model is off and nothing is paraphrased away; the target's own
 model reads it once it starts, like a brief. The price is that 10 kB holds only the last few
 turns of a long session, where a brief can cover all of it. Between Claude Code and Codex, Full
-transcript carries the whole conversation and is the better choice; Paste is for every other
-pair.
+transcript keeps far more of the conversation (it too drops the oldest turns of a very long
+one) and is the better choice when it works; Paste is for every other pair, and for when it
+fails.
 
 1. **Reading the source.** Claude Code and Codex are read from their transcripts, once the
    pane's running agent shows which conversation is its own. Every other agent, and a Claude
