@@ -128,12 +128,14 @@ def test_a_demo_run_leaves_no_temp_dir_and_clears_those_a_kill_left(tmp_path):
 
 def test_the_demo_keeps_its_state_in_its_run_not_the_callers(tmp_path):
     """Pins, bindings and accounts are the caller's own: screenshots never show them."""
-    where = subprocess.run([sys.executable, "-c", """
+    where = json.loads(subprocess.run([sys.executable, "-c", """
+import json
 from scripts import demo_server
-from openbus import accounts, scratch
-print(demo_server.RUN, accounts.store_path(), scratch.BINDINGS)
+from openbus import accounts, scratch, server
+print(json.dumps([str(p) for p in (demo_server.RUN, accounts.store_path(), server._pins(),
+                                   scratch.BINDINGS)]))
 """], check=True, timeout=60, capture_output=True, text=True,
-        env={**os.environ, "XDG_STATE_HOME": str(tmp_path)}).stdout.split()
+        env={**os.environ, "XDG_STATE_HOME": str(tmp_path)}).stdout)
     run, *paths = map(Path, where)
     assert all(path.is_relative_to(run) for path in paths), where
 

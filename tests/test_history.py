@@ -2,6 +2,7 @@
 import json
 import socket
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -247,7 +248,8 @@ def _start_app(monkeypatch, history):
     async def stop(_self):
         pass
 
-    monkeypatch.delenv("TMUXRC_MENTIONS_DIR", raising=False)  # its poller lists live tmux
+    for name in ("TMUXRC_MENTIONS_DIR", "TMUXRC_PEERS"):  # live tmux, real peers
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(server, "History", history)
     monkeypatch.setattr(server.Watcher, "start", lambda _self: None)
     monkeypatch.setattr(server.Watcher, "stop", stop)
@@ -270,10 +272,13 @@ def test_foreign_history_database_does_not_prevent_startup(monkeypatch):
 def test_the_suite_never_opens_the_live_state_dir(monkeypatch, tmp_path):
     """conftest points the state dir at this test's own: the app started here must not
     open the live daemon's history (a newer schema would lock that daemon out of it)."""
+    import os
+
     from openbus import accounts, history, push, scratch
 
-    for path in (history.default_path(), accounts.store_path(), push.default_path(),
-                 scratch.BINDINGS):
+    # Set, so the server's .env load cannot bring back a configured live database.
+    for path in (Path(os.environ["TMUXRC_HISTORY_DB"]), history.default_path(),
+                 accounts.store_path(), push.default_path(), scratch.BINDINGS):
         assert path.is_relative_to(tmp_path), path
     opened = []  # what startup hands History, recorded rather than opened
     _start_app(monkeypatch, opened.append)
