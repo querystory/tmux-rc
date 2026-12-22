@@ -28,6 +28,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import cached_property
 
+from .agents import PROCESS_TOOLS
+
 logger = logging.getLogger(__name__)
 
 _HOST = socket.gethostname()
@@ -248,14 +250,7 @@ _GENERIC_NAMES = {
     # agents self-names into a wall of "claude" / "codex" rows that identify nothing.
     # Someone who genuinely wants a window called "claude" is better served by the
     # qualified fallback than by three rows sharing one heading.
-    "claude",
-    "codex",
-    "gemini",
-    "agy",
-    "antigravity",
-    "opencode",
-    "omp",
-    "freehand",
+    *PROCESS_TOOLS,
     "aider",
 }
 
@@ -525,6 +520,13 @@ def kill_window(pane_id: str, pid: str | None = None) -> list[tuple[str, str]]:
     return [tuple(line.split(" ", 1)) for line in out.splitlines() if line not in ("", "kept")]
 
 
+def kill_pane(pane_id: str, pid: str) -> bool:
+    """Close this one pane, only while `pid` owns it (kill_window's guard), leaving any other
+    the user has put in its window. Whether it was closed."""
+    return not _run(["if-shell", "-F", "-t", pane_id, f"#{{==:#{{pane_pid}},{int(pid)}}}",
+                     shlex.join(["kill-pane", "-t", pane_id]), "display-message -p kept"]).strip()
+
+
 def _literal(arg: str) -> str:
     """tmux ends a command at an argument ending in ';' (after `--` too): escape that ';' as
     tmux's literal one."""
@@ -598,6 +600,18 @@ def new_window(session: str, name: str, command: str | list[str], cwd: str | Non
         ["new-window", "-d", "-P", "-F", "#{pane_id}", "-c", cwd or "#{session_path}",
          "-t", f"{session}:", "-n", _literal(name), "--", *_argv(command)]
     ).strip()
+
+
+def respawn(pane_id: str, command: str | list[str], cwd: str, pid: str) -> bool:
+    """Restart the pane on `command` in `cwd`, killing what runs in it (-k): the same pane,
+    so its place and card stay. Only while `pid` still owns it, checked and restarted in one
+    command as kill_window does, so a second tap cannot kill the restarted agent. False when
+    it declined."""
+    restart = shlex.join(["respawn-pane", "-k", "-c", cwd, "-t", pane_id, "--",
+                          *([command] if isinstance(command, str) else command)])
+    guard = f"#{{==:#{{pane_pid}},{int(pid)}}}"
+    return "kept" not in _run(["if-shell", "-F", "-t", pane_id, guard, restart,
+                               "display-message -p kept"])
 
 
 # What a tmux server this daemon STARTS may inherit. The server's environment becomes every
@@ -1226,13 +1240,16 @@ def proc_stat(pid: int | str) -> list[str]:
     return proc_read(pid, "stat").rpartition(")")[2].split()
 
 
-def running_pane(running: dict) -> str | None:
+def running_pane(running: dict, birth: str | None = None) -> str | None:
     """A running agent session's pane in THIS tmux server, or None. Its %N (agent-history's
     `running`) comes from whatever server the agent ran under, so it counts only if that
-    pane's process here is an ancestor of the agent's pid."""
+    pane's process here is an ancestor of the agent's pid. `birth`, that process as the
+    watcher last saw it, saves asking tmux where it still holds."""
     pane, pid = running.get("tmux_pane"), running.get("pid")
-    root = pane and isinstance(pid, int) and pane_pid(pane)
-    return pane if root and int(root) in ancestors(pid) else None
+    if not (pane and isinstance(pid, int)):
+        return None
+    above = {str(p) for p in ancestors(pid)}
+    return pane if birth in above or pane_pid(pane) in above else None
 
 
 def started_at(ticks: str) -> float:
@@ -1249,6 +1266,11 @@ SHELLS = frozenset({"bash", "zsh", "fish", "sh"})
 def is_interpreter(cmd: str) -> bool:
     """Whether `cmd` is a runtime (bun, node, python/python3/python3.x) that may host an agent."""
     return cmd in INTERPRETERS or cmd == "python" or cmd.startswith("python3")
+
+
+def executable(pid: int | str) -> str:
+    """The name a process runs under, as tmux's pane_current_command gives the foreground's."""
+    return os.path.basename(proc_read(pid, "cmdline").partition("\0")[0])
 
 
 def program(pid: int | str) -> str:

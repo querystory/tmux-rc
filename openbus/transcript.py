@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime
 from functools import lru_cache
@@ -111,10 +112,11 @@ def _codex_index(home: Path, _names: tuple, _config: tuple) -> tuple[dict, list]
     return codex_names(home), codex_status_line(home)
 
 
-def _codex_file(pane: Pane, text: str) -> Path | None:
-    """Codex's app-server, not the pane's process, holds the rollout, so the thread is the
-    id on the status bar, else the thread the pane's title names, as live._codex_pane finds
-    it: a bar cut to a phone's width, or configured without `session-id`, shows no id.
+def codex_session(pane: Pane, text: str) -> tuple[Path, str] | None:
+    """The Codex thread the pane shows, with its config dir, or None. Codex's app-server,
+    not the pane's process, holds the rollout, so the thread is the id on the status bar,
+    else the thread the pane's title names, as live._codex_pane finds it: a bar cut to a
+    phone's width, or configured without `session-id`, shows no id.
     A shell can print a captured footer, so Codex must also be running in the pane; for a
     title, which outlives Codex, in front of it (_host_tool), as no other pane is walked."""
     ids = {s for s in codex_status_segments(text) if _UUID_RE.fullmatch(s)}
@@ -125,7 +127,21 @@ def _codex_file(pane: Pane, text: str) -> Path | None:
     names, shown = _codex_index(home, _stamp(home / "session_index.jsonl"),
                                 _stamp(home / "config.toml"))
     sid = ids.pop() if one else codex_thread(names, pane.title, shown, text)
-    return sid and _codex_rollout(home, sid, _stamp(home / "sessions" / time.strftime("%Y/%m/%d")))
+    return (home, sid) if sid else None
+
+
+def _codex_file(pane: Pane, text: str) -> Path | None:
+    if not (found := codex_session(pane, text)):
+        return None
+    today = found[0] / "sessions" / time.strftime("%Y/%m/%d")
+    return _codex_rollout(*found, _stamp(today))
+
+
+def latest(rollout: Path, thread: str) -> Path:
+    """Where a Codex thread goes on: resumed, it continues in a new rollout."""
+    home = rollout.parents[4]
+    today = home / "sessions" / time.strftime("%Y/%m/%d")
+    return _codex_rollout(home, thread, _stamp(today)) or rollout
 
 
 def _text(blocks) -> str | None:
@@ -188,7 +204,23 @@ def last_reply(pane: Pane, text: str) -> str | None:
     """The agent's latest message in its current turn: a new user message clears it, so
     a reply from an earlier turn is never mistaken for what is on screen now."""
     path = _path(pane, text)
-    return path and _reply(path, _stamp(path))
+    return path and reply(path)
+
+
+def reply(path: Path) -> str | None:
+    """The same, of a transcript: the agent's closing message once it has finished."""
+    return _reply(path, _stamp(path))
+
+
+def told(path: Path) -> str:
+    """What the agent told the user in all its turns, whole: links anywhere in one count."""
+    return _told(path, _stamp(path))
+
+
+@lru_cache(maxsize=1024)
+def _told(path: Path, _stat: tuple) -> str:
+    return "\n".join(said for who, said in turns(path, 50, sys.maxsize, reader=True)
+                     if who == "assistant")
 
 
 def turn(pane: Pane, text: str) -> str | None:
