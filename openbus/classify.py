@@ -1315,24 +1315,23 @@ _TURN_LEFT_RE = {"codex": re.compile(r"^• ", re.MULTILINE),
                  "gemini": re.compile(r"^[ \t]*(?:✦|> \S)", re.MULTILINE)}
 
 
+def _row_key(row) -> str:
+    """A row's identity, spacing and a box's side bars aside: a digest, so a card that keeps
+    it (to recount after a reflow) never holds the text of an unsent draft."""
+    bare = " ".join(row.split()).strip("│ ") if isinstance(row, str) else ""
+    return bare and hashlib.sha256(bare.encode()).hexdigest()[:16]
+
+
 def place_input(card: dict, text: str) -> None:
-    """Count the rows this screen draws under the card's input_row, as `input_below`: never
-    the model's own count, and the row dropped where the screen does not show it."""
+    """Count the rows this screen draws under the card's input_row (a _row_key), the last of
+    its bottom INPUT_ROWS that is that row, as `input_below`: never the model's own count, and
+    the row dropped where the screen does not show it."""
     card.pop("input_below", None)
-    if below := _rows_below(card.get("input_row"), _visible(text)):
+    rows = [_row_key(r) for r in _visible(text).rstrip().split("\n")[-INPUT_ROWS:]][::-1]
+    if (key := card.get("input_row")) and key in rows and (below := rows.index(key)):
         card["input_below"] = below
     else:
         card.pop("input_row", None)
-
-
-def _rows_below(row, visible: str) -> int:
-    """How many rows the screen draws under `row`, the last of its bottom INPUT_ROWS that is
-    the model's row, spacing and a box's side bars aside; 0 where none is."""
-    def bare(text):
-        return " ".join(text.split()).strip("│ ")
-    rows, row = [bare(r) for r in visible.rstrip().split("\n")[-INPUT_ROWS:]][::-1], (
-        bare(row) if isinstance(row, str) else "")
-    return rows.index(row) if row and row in rows else 0
 
 
 def _ground_fresh(result: dict, text: str, visible: str) -> None:
@@ -1809,6 +1808,7 @@ def classify(  # noqa: PLR0913
     style = question.get("answer_style") if isinstance(question, dict) else None
     if result.get("rewind") or result.get("tool") == "shell" or style in ("menu", "cursor", "key"):
         result.pop("input_row", None)
+    result["input_row"] = _row_key(result.get("input_row"))
     place_input(result, text)
     working_prs = _working_prs(
         result.get("working_prs"), repository, "\n".join([*(prior or []), text]), known)
