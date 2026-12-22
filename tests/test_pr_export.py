@@ -160,6 +160,9 @@ def test_an_impact_that_is_not_whole_is_none(body):
     ("<!-- never closed\nSay why", ""),
     ("It shows ``<!--`` now.\n<!-- a note -->", "It shows <!-- now."),
     ("<!-- write `code` like ` this -->\n<!-- a note -->\nPlain.", "Plain."),
+    ("It reads ``a ````` run <!--`` and <!-- more.", "It reads a ````` run <!-- and"),
+    ("A \\` tick <!-- a note --> and `x` \\<!-- shows.", "A ` tick  and x <!-- shows."),
+    ("It globs `src/**/*.js` now.", "It globs src/**/*.js now."),
     ("", "")])
 def test_a_summary_is_the_descriptions_opening_sentence(body, said):
     assert pr_export.summary(body) == said

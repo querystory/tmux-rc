@@ -251,26 +251,45 @@ def impact(body: str) -> list[dict] | None:
             for name, word, why, _ in rows]
 
 
+def _ticks(text: str, at: int) -> int:
+    """How long the run of backticks at `at` is."""
+    end = at
+    while text.startswith("`", end):
+        end += 1
+    return end - at
+
+
+def _prose(line: str) -> bool:
+    """Not a heading, quote, table or HTML."""
+    return bool(line) and line[0] not in "#>|<"
+
+
 def summary(body: str) -> str:
     """A description's opening line, the one sentence of what the user will notice (AGENTS.md
-    has each open so): its first line outside comments that is not a heading, quote, table or
-    HTML, without Markdown's bold and code marks."""
-    shown, at = [], 0  # in source order: a comment hides what a code span shows as text
+    has each open so), as GitHub shows it: its first line that is not a heading, quote, table
+    or HTML, read in source order without comments, bold marks, escapes or code span marks."""
+    shown, at = [], 0
     while at < len(body):
         if body.startswith("<!--", at):  # hidden on GitHub, an unclosed one to the end
             end = body.find("-->", at + 4)
             at = len(body) if end < 0 else end + 3
-            continue
-        step = 1
-        if body[at] == "`":  # a code span: a run of backticks, to the next run as long
-            run = len(body[at:at + 50]) - len(body[at:at + 50].lstrip("`"))
-            end = body.find("`" * run, at + run)
-            step = run if end < 0 else end + run - at
-        shown.append(body[at:at + step])
-        at += step
-    line = next((s for s in map(str.strip, "".join(shown).splitlines())
-                 if s and s[0] not in "#>|<"), "")
-    return line.replace("**", "").replace("`", "")[:300]
+        elif body.startswith("**", at):
+            at += 2
+        elif body[at] == "\\":  # an escaped character is only itself
+            shown.append(body[at + 1:at + 2])
+            at += 2
+        elif ticks := _ticks(body, at):  # a code span closes on a run as long, its text as is
+            end = at + ticks
+            while (end := body.find("`", end)) >= 0 and (n := _ticks(body, end)) != ticks:
+                end += n
+            shown.append(body[at:at + ticks] if end < 0 else body[at + ticks:end])
+            at += ticks if end < 0 else end + ticks - at
+        elif body[at] == "\n" and _prose("".join(shown).rpartition("\n")[2].strip()):
+            break  # the line is found: the rest is not read
+        else:
+            shown.append(body[at])
+            at += 1
+    return next(filter(_prose, map(str.strip, "".join(shown).splitlines())), "")[:300]
 
 
 def moved(comment: str) -> list[str]:
