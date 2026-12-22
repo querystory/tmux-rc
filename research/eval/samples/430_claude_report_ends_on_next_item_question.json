@@ -8,7 +8,11 @@
   "waiting_on": "user",
   "headline": "Asking whether a crashed sync worker's half-done batch (#812) should wait in its memory or in the queue",
   "question": {
-   "answer_style": "text"
+   "answer_style": "text",
+   "shown_includes": [
+    "memory",
+    "queue"
+   ]
   }
  }
 }
