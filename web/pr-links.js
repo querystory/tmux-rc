@@ -7,12 +7,14 @@ export function paneLinks(pane, pages = []) {
 
 // The overview's Links, by kind: what the screen links now that is neither a PR nor a
 // page, then the PRs (newest first: the watcher keeps them oldest first) and the pages
-// (In progress first, then newest), each led by any the screen links now.
+// (In progress first, then newest), each led by any the screen links now, PRs then by
+// those the latest read works on (working_prs).
 export function linkGroups(pane, pages = []) {
   const { prs, kept, transient } = groups(pane, pages), shown = (l) => transient.includes(l);
+  const now = new Set((Array.isArray(pane?.working_prs) ? pane.working_prs : []).map((pr) => `https://github.com/${pr?.repo}/pull/${pr?.number}`.toLowerCase()));
   const first = (list, ...tests) => list.toSorted((a, b) => tests.reduce((d, t) => d || t(b) - t(a), 0));
   return { screen: transient.filter((l) => !prs.includes(l) && !kept.includes(l)),
-    prs: first(prs.reverse(), shown), pages: first(kept, shown, (p) => !!p.pending) };
+    prs: first(prs.reverse(), shown, (l) => now.has(l.href.toLowerCase())), pages: first(kept, shown, (p) => !!p.pending) };
 }
 
 function groups(pane, pages) {
@@ -25,7 +27,8 @@ function groups(pane, pages) {
     const ref = `${pr.repo}#${pr.number}`;
     const title = typeof pr.title === "string" && pr.title.trim();
     return [{ href: `https://github.com/${pr.repo}/pull/${pr.number}`,
-      text: title || ref, ...(title ? { detail: ref } : {}), state: pr.draft ? "Draft" : "Open" }];
+      text: title || ref, ...(title ? { detail: ref } : {}),
+      state: { MERGED: "Merged", CLOSED: "Closed" }[pr.state] || (pr.draft ? "Draft" : "Open") }];
   });
   const key = (href) => {
     try {
@@ -48,6 +51,13 @@ function groups(pane, pages) {
   const transient = [...new Set(screen.map((link) => durable.get(key(link?.href))).filter(Boolean)),
     ...screen.filter(accept).slice(0, 3).map(({ href, text }) => ({ href, text }))];
   return { prs, kept, transient };
+}
+
+// The pull requests a question is about: the one it links, then each of the pane's it names.
+export function askPrs(pane) {
+  const q = pane?.question || {}, link = askLink(pane)?.href.toLowerCase(), said = `${q.prompt || ""} ${q.ask || ""}`;
+  const linked = (pr) => pr.href.toLowerCase() === link;
+  return groups(pane, []).prs.filter((pr) => linked(pr) || new RegExp(`#${pr.href.split("/").pop()}(?!\\d)`).test(said)).toSorted((a, b) => linked(b) - linked(a)).slice(0, 8);
 }
 
 // The link a question asks the user to open (a sign-in or device-login URL): the screen

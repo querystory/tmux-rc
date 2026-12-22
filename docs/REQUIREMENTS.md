@@ -7,7 +7,7 @@ Current behaviour is documented from [docs/_index.md](_index.md), not here.
 ## Dev experience
 - [x] `make dev` runs uvicorn with auto-reload (reload ON by default). Verified: edits take effect ~1s.
 - [x] Makefile with dev/run/test/fmt.
-- [x] LLM trace log to grep (`/tmp/tmux-rc-llm.log`, override `TMUXRC_LLM_LOG`).
+- [x] LLM trace log to grep, off unless `TMUXRC_LLM_LOG` names a file.
 - [x] **Keep this REQUIREMENTS.md current, and commit as we go.** (The separate progress log was retired: git history is the log.)
 
 ## Model / LLM

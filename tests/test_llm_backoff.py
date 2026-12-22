@@ -138,7 +138,7 @@ def test_a_call_in_flight_does_not_lift_a_brake_armed_after_it_started(monkeypat
 
     monkeypatch.setattr(L, "_client", lambda: types.SimpleNamespace(
         models=types.SimpleNamespace(generate_content=generate)))
-    monkeypatch.setattr(L, "_record", lambda resp: None)
+    monkeypatch.setattr(L, "_record", lambda *args: None)
     monkeypatch.setattr(L, "_emit", lambda *a, **k: None)
     try:
         assert L.classify_text("system", "text") == {}
@@ -167,7 +167,7 @@ def test_a_brake_armed_while_a_call_is_admitted_stays_on(monkeypatch):
     monkeypatch.setattr(L, "_backoff_remaining", remaining)
     monkeypatch.setattr(L, "_client", lambda: types.SimpleNamespace(models=types.SimpleNamespace(
         generate_content=lambda **_k: types.SimpleNamespace(text="{}", usage_metadata=None))))
-    monkeypatch.setattr(L, "_record", lambda resp: None)
+    monkeypatch.setattr(L, "_record", lambda *args: None)
     monkeypatch.setattr(L, "_emit", lambda *a, **k: None)
     try:
         L.classify_text("s", "t")
@@ -203,7 +203,7 @@ def test_lifting_the_brake_waits_for_one_being_armed(monkeypatch):
     _clear()
     monkeypatch.setattr(L, "_client", lambda: types.SimpleNamespace(models=types.SimpleNamespace(
         generate_content=lambda **_k: types.SimpleNamespace(text="{}", usage_metadata=None))))
-    monkeypatch.setattr(L, "_record", lambda resp: None)
+    monkeypatch.setattr(L, "_record", lambda *args: None)
     monkeypatch.setattr(L, "_emit", lambda *a, **k: None)
     done = threading.Event()
     with L._backoff_lock:

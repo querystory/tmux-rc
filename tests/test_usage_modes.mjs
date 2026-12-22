@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, HIGH_PCT } from "../web/m/usage.js";
+import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, quotaNext, HIGH_PCT, logo } from "../web/m/usage.js";
+import { badge } from "../web/m/accounts.js";
+import { LOGOS } from "../web/m/pane-model.js";
 
 const w = (window, pct, limit_at = null) => ({ window, pct, limit_at });
 const ACCOUNTS = [
@@ -90,4 +92,66 @@ test("a kept reading's age is said once for the strip, by the oldest", () => {
   const now = Date.now();
   assert.equal(staleUsage([{ as_of: now - 6 * 60e3 }, {}, { as_of: now - 20 * 60e3 }], now), '<small class="usage-stale">as of 20m ago</small>');
   assert.equal(staleUsage([{}], now), "");
+});
+
+test("a Google login's model pool is a series named by its family, on the plain window", () => {
+  const quiet = [{ provider: "antigravity", family: "Gemini", windows: [w("5h", 30)] },
+    { provider: "antigravity", family: "Claude", windows: [w("5h", 5)] }];
+  assert.match(moreUsage(quiet), /title="Quiet: Antigravity · Gemini 5h 30%, Antigravity · Claude 5h 5%">\+2</);
+});
+
+test("two logins of one Google CLI are labelled by email, a lone one and profiles are not", async () => {
+  const { bareNames } = await import("../web/m/accounts.js");
+  const rows = bareNames([{ provider: "gemini", name: "a@example.com", family: "Pro" },
+    { provider: "gemini", name: "b@example.com", family: "Pro" },
+    { provider: "antigravity", name: "a@example.com" }, { provider: "claude" }]);
+  // Antigravity's logins are profiles (openbus/antigravity.py), named as Claude's are.
+  assert.deepEqual(rows.map((a) => a.label), ["a@example.com", "b@example.com", undefined, undefined]);
+  assert.match(rows[0].chip, /title="a@example.com"/); // the ungrouped meters' only identity
+  assert.equal(rows[2].chip, undefined);
+});
+
+test("one profile's model families get chips named apart", async () => {
+  const { familied } = await import("../web/m/accounts.js");
+  const acct = { name: "Work", color: 1 };
+  assert.deepEqual(["Gemini", "Claude & GPT", undefined].map((family) => familied(acct, family).name),
+    ["Work · Gemini", "Work · Claude & GPT", "Work"]);
+});
+
+test("Plan usage's chip leads with its provider's logo, so two accounts on one email tell apart", () => {
+  const p = { provider: "codex", name: "sam@example.com", tilde: "~/.codex", color: 2 };
+  const [claude, codex] = ["claude", "codex"].map((provider) => badge({ ...p, provider }, "", logo(provider)));
+  assert.notEqual(claude, codex);
+  assert.match(codex, new RegExp(`^<span class="acct-badge"[^>]*><img src="${LOGOS.codex}"[^>]*><i class="acct-dot"[^>]*></i><span>sam@example\\.com</span></span>$`));
+  assert.doesNotMatch(badge(p), /<img/); // the chip elsewhere is unchanged
+});
+
+test("an agy login with its credits off says so on its meter and strip card", () => {
+  // One login in two dirs, its credits off in /w: said on the row that shows /w, or no dir.
+  const agy = { provider: "antigravity", family: "Gemini", panes: [], windows: [w("5h", 100)] };
+  const says = (render, acct) => { const el = {}; render(el, [{ ...agy, acct }]); return [/credits off</, /aria-valuetext="[^"]*credits off/].map((re) => re.test(el.innerHTML)); };
+  for (const render of [renderUsage, renderStrip]) // its note, and to a screen reader, on its own profile alone
+    assert.deepEqual([{ dir: "/w", credits_off: true }, { dir: "/p" }, undefined].map((acct) => says(render, acct)),
+      [[true, true], [false, false], [false, false]]);
+});
+
+test("a quota-blocked agy pane names why from its own login's meters and offers the ADC launcher", () => {
+  const pane = { tool: "antigravity", activity: "quota_blocked", pane_id: "%7" };
+  const later = Date.now() + 3600e3, spent = { ...w("5h", 100), resets_at: later };
+  const login = { provider: "antigravity", family: "Gemini", panes: ["%7"], adc: "Antigravity (gcloud)", windows: [spent, w("7d", 40)] };
+  assert.deepEqual(quotaNext({ ...pane, credits_off: true }, [login, { ...login, family: "Claude & GPT", windows: [w("5h", 20)] }]),
+    { why: "5h Gemini pool spent · Google One AI credits off", launcher: "Antigravity (gcloud)" });
+  assert.equal(quotaNext({ ...pane, credits_off: false }, [login]).why, "5h Gemini pool spent"); // its own dir has them on
+  assert.deepEqual(quotaNext(pane, [{ ...login, adc: undefined, windows: [] }]), { why: "", launcher: undefined });
+  assert.equal(quotaNext(pane, [login], later + 1).why, ""); // a cached reading past its reset is spent no more
+  assert.equal(quotaNext(pane, [{ ...login, panes: ["%8"] }]), null); // on ADC already: no metered login
+  assert.equal(quotaNext({ ...pane, activity: "running" }, [login]), null);
+  assert.equal(quotaNext({ ...pane, tool: "claude" }, [login]), null);
+});
+
+test("a move names the account it went to, unless that is only the agent's own name", async () => {
+  const { onAccount } = await import("../web/m/accounts.js");
+  assert.equal(onAccount({ provider: "codex", name: "Codex", default: true, label: null, who: "" }), "");
+  assert.equal(onAccount({ provider: "codex", name: "Codex", default: false, label: "Codex", who: "" }), " on Codex");
+  assert.equal(onAccount({ provider: "codex", name: "ada@example.org", default: true, who: "ada@example.org" }), " on ada@example.org");
 });

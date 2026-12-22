@@ -1,0 +1,14 @@
+{
+  "description": "Invented Grok Build turn, finished: its input box is empty under the answer.",
+  "current_command": "grok",
+  "processes": [
+    "grok"
+  ],
+  "title": "Tally heron sightings by pond - grok",
+  "capture": "\u001e[visible screen]\u001f\n ❯ Tally the heron sightings in counts.csv by pond\n\n   North pond has 14 sightings, Mill pond 9 and Reed pond 3.\n   The totals are in tally.md.\n\n   Worked for 41s\n  ╭────────────────────────────────────────────╮\n  │ ❯                                          │\n  ╰─────────────────────── Auto · auto-review ─╯\n  Shift+Tab:mode  │  Ctrl+x:shortcuts\n",
+  "expected": {
+    "tool": "grok",
+    "activity": "idle",
+    "headline": "Tallied the heron sightings by pond"
+  }
+}

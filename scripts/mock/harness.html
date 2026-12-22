@@ -44,6 +44,7 @@ body.phone #bar h1, body.phone .desktop, body.phone figcaption, body.phone .ctl 
 body.phone :is(button, select) { flex:none; min-height:32px; font-size:13px; }
 body.phone .ctl { flex:none; padding:0; border:0; }
 body.phone figure { flex:1; }
+body.phone #pill { bottom:calc(76px + env(safe-area-inset-bottom)); } /* above the app's ~66px tab bar, not on it */
 </style>
 </head>
 <body>
