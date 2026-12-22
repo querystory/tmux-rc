@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 import openbus.server as S
 import openbus.tmux as T
+from openbus import scratch
 from openbus import side_by_side as sbs
 from openbus.history import History
 from tests.test_new_session import audits, pytestmark, sock  # noqa: F401  (fixtures, no-tmux skip)
@@ -193,6 +194,23 @@ def test_a_card_shows_every_page_its_pane_made_and_no_other(client, repo, scratc
     assert len(cards(client)[1]["pages"]) == 3
     picked = client.post(f"/api/side-by-side/{run['id']}/pick", json={"entry": 1}).json()
     assert picked["entries"] == cards(client)  # a tap's answer is drawn as the list is
+
+
+def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, repo, scratch_dir,
+                                                                      monkeypatch):
+    # No transcript names its writer (an agent agent-history does not index), yet its run knows.
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    e = run["entries"][1]
+    monkeypatch.setattr(scratch, "BINDINGS", scratch_dir.parent / "bindings.json")
+    page(scratch_dir / "rye", 2, pane=e["pane"])
+    page(scratch_dir / "oats", 2, pane=e["pane"])
+    scratch.bind(scratch_dir, "oats", "%5", "7", [{"pane_id": "%5", "birth": "7"}])  # moved
+    sbs.observe([])  # its pane closed: nothing to answer in
+    assert "rye" not in scratch.load(scratch.BINDINGS, {})
+    there = {"pane_id": e["pane"], "birth": e["birth"]}
+    sbs.observe([there])
+    assert scratch.maker(scratch_dir, "rye", [there])["pane_id"] == e["pane"]
+    assert scratch.load(scratch.BINDINGS, {})["oats"]["pane"] == "%5"  # the user's move stands
 
 
 def test_a_codex_agents_pages_are_those_it_links_to(client, repo, scratch_dir, tmp_path):

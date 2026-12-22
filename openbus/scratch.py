@@ -288,7 +288,8 @@ def save(store: Path, data: list | dict) -> None:
 
 def bind(root: Path, name: str, pane: str, birth: str, states: list[dict]) -> None:
     """Send what the scratch viewer says of folder `name` to this open pane, the one with
-    this birth (not another under a recycled id), whoever made it: the user moved it. Kept in
+    this birth (not another under a recycled id), whoever made it: the user moved it, or the
+    side-by-side run that started that pane knows it made it (side_by_side.observe). Kept in
     tmux-rc's state, not meta.json, which the page's agents rewrite."""
     if not (folder_name(name) and read(root, root / name)):
         raise ValueError("a page is one folder of scratch")
