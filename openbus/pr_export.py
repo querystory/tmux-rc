@@ -255,10 +255,13 @@ def summary(body: str) -> str:
     """A description's opening line, the one sentence of what the user will notice (AGENTS.md
     has each open so): its first line outside comments that is not a heading, quote, table or
     HTML, without Markdown's bold and code marks."""
-    while (start := body.find("<!--")) >= 0 and (end := body.find("-->", start)) >= 0:
-        body = body[:start] + body[end + 3:]  # a comment, hidden on GitHub
+    body = "`".join(part.replace("<!--", "\0") if i % 2 else part  # a code span's is text
+                    for i, part in enumerate(body.split("`")))
+    while (start := body.find("<!--")) >= 0:  # a comment, hidden on GitHub: an unclosed one
+        end = body.find("-->", start)  # to the end
+        body = body[:start] + ("" if end < 0 else body[end + 3:])
     line = next((s for s in map(str.strip, body.splitlines()) if s and s[0] not in "#>|<"), "")
-    return line.replace("**", "").replace("`", "")[:300]
+    return line.replace("\0", "<!--").replace("**", "").replace("`", "")[:300]
 
 
 def moved(comment: str) -> list[str]:
