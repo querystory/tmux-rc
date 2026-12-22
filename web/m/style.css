@@ -1478,8 +1478,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
   .uv-read > span { white-space: nowrap; overflow: hidden; }
   .uv-pick { min-width: 0; }
   .uv-acct { display: contents; }
-  .uv-sub > *, .uv-read.uv-sub > .uv-status { min-height: 20px; padding-block: 0; } /* tucked under its account's row */
-  .uv-sub .uv-pick, .uv-sub .uv-pick:not(:disabled):hover { padding: 0 0 0 14px; margin: 0; }
+  .uv-sub .uv-pick, .uv-sub .uv-pick:not(:disabled):hover { padding-left: 14px; } /* tucked under its account's row */
   .uv-pick .acct-badge { min-width: 0; flex: 0 1000 auto; } /* a long name truncates, before its quota (which then does) and line */
   .uv-at { display: none; }
   .uv-read > .uv-status { display: block; line-height: 20px; padding: 2px 0; white-space: normal; } /* the reset on a line of its own when it does not fit */
