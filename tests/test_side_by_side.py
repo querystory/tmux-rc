@@ -202,10 +202,11 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     # bar shows), yet its run knows which of its agents made it.
     run = started(client, repo, ("Codex", None), ("Claude", None))
     codex, claude = run["entries"]
-    monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: {  # a subagent: under its parent
-        i: {"entry": f"/index/codex/conv-0/{i}.md"} for i in ids if i.startswith("sub")})
+    under = {"sub-1": "conv-0", "sub-2": "sub-1", "conv-0": "codex"}  # a subagent: under its parent
+    monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: {
+        i: {"entry": f"/index/{under[i]}/{i}.md"} for i in ids if i in under})
     page(scratch_dir / "rye", 2, pane=claude["pane"])
-    page(scratch_dir / "salt", 2, pane="%77", agent_session="sub-1")  # its subagent wrote it
+    page(scratch_dir / "salt", 2, pane="%77", agent_session="sub-2")  # its subagent's subagent
     page(scratch_dir / "salt-2", 2, pane=codex["pane"])  # every Codex session stamps that pane
     page(scratch_dir / "oats", 2, pane="%77", agent_session="other")  # another's, cited
     link = "[See it](https://host.example/scratch/{}/)"
@@ -220,6 +221,9 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     assert [to(n) for n in ("rye", "salt", "salt-2", "oats")] == [
         claude["pane"], codex["pane"], None, None]
     assert to("rye", []) is None  # its pane closed: the chooser
+    meta = scratch_dir / "rye" / "meta.json"
+    meta.write_text(json.dumps({**json.loads(meta.read_text()), "pane": "%77"}))
+    assert to("rye") is None  # rewritten by another since
     (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
     page(scratch_dir / "rye", 4, pane=claude["pane"])  # another folder under its name
     assert to("rye") is None

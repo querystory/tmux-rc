@@ -842,16 +842,20 @@ def owner(page: dict, states: list[dict]) -> dict | None:
     """The open pane (its state) of the one entry whose record says it made this folder of
     scratch, the same folder (`made`, by inode), for the viewer to reply to when no open pane
     runs its writer: only in its recorded conversation, and only where that conversation (or
-    one of its subagents) is the writer a transcript names. With none named, a pane stamp
-    counts (_made), never a Codex entry's links: every Codex session stamps one pane."""
+    a subagent under it) is the writer a transcript names. With none named, its pane stamp
+    counts while meta.json still names it, never a Codex entry's: every Codex session stamps
+    one pane."""
     def mine(e: dict) -> bool:
         if not ((e.get("made") or {}).get(page["name"]) == page["inode"] and e.get("session")
                 and e["server"] == tmux.server_uid()):
             return False
-        if sid := page["session_id"]:
-            entry = (agent_history.indexed([sid]).get(sid) or {}).get("entry", "")
-            return e["session"] in (sid, Path(entry).parent.name)  # a subagent's is under it
-        return e["icon"] != "codex"
+        chain, sid = set(), page["session_id"]
+        while sid and sid not in chain:  # up through the subagents, each indexed under its parent
+            chain.add(sid)
+            sid = Path((agent_history.indexed([sid]).get(sid) or {}).get("entry", "")).parent.name
+        if chain:
+            return e["session"] in chain
+        return e["icon"] != "codex" and page["pane"] == e["pane"]
     claims = [e for r in runs() for e in everyone(r) if mine(e)]
     if len(claims) != 1 or tmux.pane_dead((e := claims[0])["pane"]):  # remain-on-exit
         return None
