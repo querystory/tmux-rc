@@ -629,8 +629,10 @@ def daemon_panes() -> set[str]:
     """The panes the running Codex app-server daemons were started from: the TMUX_PANE
     they inherited, which every Codex session's tool calls report as their own. Only a
     daemon started under this tmux server counts (the server pid in its TMUX), since pane
-    ids repeat across servers. Read afresh at most every DAEMONS seconds: walking /proc
-    takes tens of ms, and every card, overview and viewer bar resolves."""
+    ids repeat across servers, or under one gone since: a tmux restart deals its pane id to
+    some pane of this server, which that daemon's sessions go on naming. Read afresh at
+    most every DAEMONS seconds: walking /proc takes tens of ms, and every card, overview
+    and viewer bar resolves."""
     if time.monotonic() - _daemons[0] > DAEMONS:
         found, server = set(), tmux.server_uid().rpartition(":")[2]
         with suppress(OSError):  # no /proc: no daemon to know of
@@ -641,7 +643,9 @@ def daemon_panes() -> set[str]:
                     continue
                 env = dict(kv.partition("=")[::2]
                            for kv in tmux.proc_read(pid, "environ").split("\0"))
-                if env.get("TMUX_PANE") and env.get("TMUX", "").split(",")[1:2] == [server]:
+                started = env.get("TMUX", "").split(",")[1:2]
+                if env.get("TMUX_PANE") and started and (started == [server] or not tmux.proc_read(
+                        started[0], "comm").startswith("tmux")):
                     found.add(env["TMUX_PANE"])
         _daemons[:] = [time.monotonic(), found]
     return _daemons[1]

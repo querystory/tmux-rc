@@ -723,16 +723,19 @@ def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):
              "16": ("codex", "/opt/codex\0exec\0app-server\0", f"{here}TMUX_PANE=%5\0"),  # a prompt
              "13": ("bash", "bash\0-c\0codex app-server\0", f"{here}TMUX_PANE=%7\0"),
              "17": ("codex", "/opt/codex\0app-server\0", f"{there}TMUX_PANE=%4\0"),  # elsewhere
+             "600": ("tmux: server", "tmux\0", ""),  # elsewhere is still running
+             "18": ("codex", "/opt/codex\0app-server\0",  # a server gone: its %6 is ours now
+                    "TMUX=/tmp/tmux-1/default,400,0\0TMUX_PANE=%6\0"),
              "14": ("codex", "/opt/codex\0app-server\0", "HOME=/h\0")}  # outside tmux
     fields = ("comm", "cmdline", "environ")
     monkeypatch.setattr(scratch.os, "listdir", lambda _d: [*procs, "self"])
     monkeypatch.setattr(scratch.tmux, "proc_read",
-                        lambda pid, name: procs[pid][fields.index(name)])
+                        lambda pid, name: procs.get(pid, ("",) * 3)[fields.index(name)])
     monkeypatch.setattr(scratch.tmux, "server_uid", lambda: "boot:500")
     monkeypatch.setattr(scratch, "_daemons", [float("-inf"), set()])
-    assert DAEMON_PANES() == {"%3"}
+    assert DAEMON_PANES() == {"%3", "%6"}
     procs["15"] = ("codex", "/opt/codex\0app-server\0", f"{here}TMUX_PANE=%8\0")
-    assert DAEMON_PANES() == {"%3"}  # read again only after DAEMONS seconds
+    assert DAEMON_PANES() == {"%3", "%6"}  # read again only after DAEMONS seconds
 
 
 def test_a_page_moved_to_a_pane_goes_there_while_that_pane_lives(tmp_path, monkeypatch):
