@@ -222,8 +222,8 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
         claude["pane"], codex["pane"], None, None]
     assert to("rye", []) is None  # its pane closed: the chooser
     meta = scratch_dir / "rye" / "meta.json"
-    meta.write_text(json.dumps({**json.loads(meta.read_text()), "pane": "%77"}))
-    assert to("rye") is None  # rewritten by another since
+    meta.write_text(json.dumps({**json.loads(meta.read_text()), "pane": "%77", "updating": "x"}))
+    assert to("rye") is None  # another agent revising it
     (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
     page(scratch_dir / "rye", 4, pane=claude["pane"])  # another folder under its name
     assert to("rye") is None

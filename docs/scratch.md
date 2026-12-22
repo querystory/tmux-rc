@@ -107,8 +107,9 @@ Its **To** chip names that pane: the pane the session that wrote the page runs i
 found by its session id. Where no open pane runs the writer, a side-by-side run's page goes
 to the pane of the agent the run records as having made it, while that pane is open and if the
 page's writer, where a transcript names one, is that
-conversation or a subagent under it. A page a Codex agent only linked to, or one someone
-else has rewritten since, gets **Choose a pane**. A pane id alone is never a recipient (tmux hands ids out again after a
+conversation or a subagent under it. A page a Codex agent only linked to gets **Choose a
+pane**, and so does one another agent is revising (its `updating` mark naming another pane)
+while no transcript names that agent; once the update ends, the page is its run agent's again. A pane id alone is never a recipient (tmux hands ids out again after a
 restart, and a Codex daemon stamps its own pane into every session's pages), so the
 gallery's card may name a pane the box will not send to. When no open pane can be
 confirmed the chip reads **Choose a pane**; picking any agent pane there moves the page to
