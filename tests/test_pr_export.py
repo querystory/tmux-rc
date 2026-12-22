@@ -163,6 +163,8 @@ def test_an_impact_that_is_not_whole_is_none(body):
     ("It reads ``a ````` run <!--`` and <!-- more.", "It reads a ````` run <!-- and"),
     ("A \\` tick <!-- a note --> and `x` \\<!-- shows.", "A ` tick  and x <!-- shows."),
     ("It globs `src/**/*.js` now.", "It globs src/**/*.js now."),
+    ("`<!--` is text\nMore.", "<!-- is text"),
+    ("It runs `make\ntest` now.", "It runs make test now."),
     ("", "")])
 def test_a_summary_is_the_descriptions_opening_sentence(body, said):
     assert pr_export.summary(body) == said

@@ -259,37 +259,35 @@ def _ticks(text: str, at: int) -> int:
     return end - at
 
 
-def _prose(line: str) -> bool:
-    """Not a heading, quote, table or HTML."""
-    return bool(line) and line[0] not in "#>|<"
-
-
 def summary(body: str) -> str:
     """A description's opening line, the one sentence of what the user will notice (AGENTS.md
     has each open so), as GitHub shows it: its first line that is not a heading, quote, table
     or HTML, read in source order without comments, bold marks, escapes or code span marks."""
-    shown, at = [], 0
-    while at < len(body):
+    line, lead, at = [], "", 0  # the line so far, and the source character its text opens with
+    while at <= len(body):
+        if at == len(body) or body[at] == "\n":
+            if lead and lead not in "#>|<" and (text := "".join(line).strip()):
+                return text[:300]
+            line, lead, at = [], "", at + 1
+            continue
+        piece, step = body[at], 1
         if body.startswith("<!--", at):  # hidden on GitHub, an unclosed one to the end
             end = body.find("-->", at + 4)
-            at = len(body) if end < 0 else end + 3
+            piece, step = "", (len(body) if end < 0 else end + 3) - at
         elif body.startswith("**", at):
-            at += 2
+            piece, step = "", 2
         elif body[at] == "\\":  # an escaped character is only itself
-            shown.append(body[at + 1:at + 2])
-            at += 2
+            piece, step = body[at + 1:at + 2], 2
         elif ticks := _ticks(body, at):  # a code span closes on a run as long, its text as is
             end = at + ticks
             while (end := body.find("`", end)) >= 0 and (n := _ticks(body, end)) != ticks:
                 end += n
-            shown.append(body[at:at + ticks] if end < 0 else body[at + ticks:end])
-            at += ticks if end < 0 else end + ticks - at
-        elif body[at] == "\n" and _prose("".join(shown).rpartition("\n")[2].strip()):
-            break  # the line is found: the rest is not read
-        else:
-            shown.append(body[at])
-            at += 1
-    return next(filter(_prose, map(str.strip, "".join(shown).splitlines())), "")[:300]
+            piece = body[at:at + ticks] if end < 0 else body[at + ticks:end].replace("\n", " ")
+            step = ticks if end < 0 else end + ticks - at
+        lead = lead or (body[at] if piece.strip() else "")
+        line.append(piece)
+        at += step
+    return ""
 
 
 def moved(comment: str) -> list[str]:
