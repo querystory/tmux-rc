@@ -840,14 +840,20 @@ def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[s
 
 def owner(page: dict, states: list[dict]) -> dict | None:
     """The open pane (its state) of the one entry whose record says it made this folder of
-    scratch, the same folder (`made`, by inode), for the viewer to reply to when no transcript
-    names its writer. A Codex entry's record is the pages it linked to, so its claim stands
-    only for a page stamped with its own pane or a Codex daemon's, never one another agent's
-    pane wrote; a page two entries claim is neither's."""
-    claims = [e for r in runs() for e in everyone(r)
-              if (e.get("made") or {}).get(page["name"]) == page["inode"]]
-    if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid() or (
-            e["icon"] == "codex" and page["pane"] not in {e["pane"], *scratch.daemon_panes()}):
+    scratch, the same folder (`made`, by inode), for the viewer to reply to when no open pane
+    runs its writer: only in its recorded conversation, and only where that conversation (or
+    one of its subagents) is the writer a transcript names. With none named, a pane stamp
+    counts (_made), never a Codex entry's links: every Codex session stamps one pane."""
+    def mine(e: dict) -> bool:
+        if not ((e.get("made") or {}).get(page["name"]) == page["inode"] and e.get("session")
+                and e["server"] == tmux.server_uid()):
+            return False
+        if sid := page["session_id"]:
+            entry = (agent_history.indexed([sid]).get(sid) or {}).get("entry", "")
+            return e["session"] in (sid, Path(entry).parent.name)  # a subagent's is under it
+        return e["icon"] != "codex"
+    claims = [e for r in runs() for e in everyone(r) if mine(e)]
+    if len(claims) != 1 or tmux.pane_dead((e := claims[0])["pane"]):  # remain-on-exit
         return None
     at = (e["pane"], e.get("birth"))  # that pane, not another under its id since
     return next((s for s in states if (s.get("pane_id"), s.get("birth")) == at), None)
