@@ -48,6 +48,7 @@ _FRESH = 86400  # a miss is retried while its folder is this young: after that, 
 _LOCK = threading.Lock()
 _first: dict[tuple, tuple] = {}  # (name, inode) -> (pane named, when) as record saw it land
 _making: set[tuple] = set()  # (name, inode) record saw in progress, or appear
+_restored: set[tuple] = set()  # (name, inode) act moved back out of the archive
 SEARCHER = "scratch-writers"  # the author search's thread
 _QUEUE = threading.Lock()
 _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
@@ -369,10 +370,12 @@ def _move(name: str, src: int, dst: int, action: str) -> bool:
     replaces what is there, even a folder an agent makes that instant (renameat2's
     RENAME_NOREPLACE; where libc lacks it, the name is checked just before)."""
     try:  # the entry itself, never what a link points at
-        if not stat.S_ISDIR(os.stat(name, dir_fd=src, follow_symlinks=False).st_mode):
+        if not stat.S_ISDIR((st := os.stat(name, dir_fd=src, follow_symlinks=False)).st_mode):
             return False
     except FileNotFoundError:
         return False
+    if action not in ("archive", "delete"):  # restored: an old page, never a first (witness)
+        _restored.add((name, st.st_ino))
     if action == "delete":
         shutil.rmtree(name, dir_fd=src)
         return True
@@ -619,11 +622,12 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
 
 def witness(item: dict, arrived: bool) -> None:
     """Note, as push.landed reads a folder, what record goes by: that it is a first
-    publication (seen in progress, or `arrived`: a folder never seen before appeared),
+    publication (seen in progress, not as a revision; or `arrived`: a folder never seen
+    before appeared, not one restored from the archive),
     and the pane its meta.json named as its page was first seen landed, which starts its
     window (_recordable). A pane still to be named then is taken from the next read."""
     key = (item["name"], item["inode"])
-    if item["pending"] or arrived:
+    if (item["pending"] and not item["revising"]) or (arrived and key not in _restored):
         _making.add(key)
     if item["pending"] or key not in _making:
         return
@@ -664,6 +668,8 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
         if i["pending"]:
             later([i])
             continue
+        if (i["name"], i["inode"]) in _making and (i["name"], i["inode"]) not in _first:
+            witness(i, arrived=False)  # landed by time alone (a lone PDF): no scan reread it
         if not _recordable(i):
             continue
         if not (first := _first[i["name"], i["inode"]][0]):  # meta.json's pane still to come

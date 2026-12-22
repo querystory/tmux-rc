@@ -26,6 +26,7 @@ def _fresh_cache(monkeypatch):
     monkeypatch.setattr(scratch, "_found", {})
     monkeypatch.setattr(scratch, "_first", {})
     monkeypatch.setattr(scratch, "_making", set())
+    monkeypatch.setattr(scratch, "_restored", set())
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
@@ -154,7 +155,8 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     monkeypatch.setattr(scratch, "written", lambda s: greps.append(s.session_id) or (
         set() if s.session_id == "s-stranger" else {"tide-chart", "wip", "stray", "wip2",
                                                     "rep", "late", "old", "grav",
-                                                    "aged", "away", "half"}))
+                                                    "aged", "away", "half", "rev",
+                                                    "pdf", "back"}))
     states = [{"pane_id": f"%{n}", "tool": "codex" if n == 9 else "claude",
                "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10, 11, 12)]
     folder = _folder(tmp_path, "tide-chart", time.time(), {"pane": " %7 "})
@@ -245,6 +247,27 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     assert scratch.record([_landed(tmp_path, "bare")], states) == {"bare"}
     scratch._first["bare", scratch.named(tmp_path, "bare")["inode"]] = (None, time.time() - 700)
     assert scratch.record([_landed(tmp_path, "bare")], states) == set()
+    # An unattributed page revised with its index removed meanwhile is no first page.
+    _folder(tmp_path, "rev", time.time(), {"pane": "%7"})
+    _landed(tmp_path, "rev", arrived=False)
+    (tmp_path / "rev" / "index.html").unlink()
+    (tmp_path / "rev" / "meta.json").write_text(json.dumps({"pane": "%8", "updating": "x"}))
+    _landed(tmp_path, "rev", arrived=False)
+    (tmp_path / "rev" / "index.html").write_text("<title>again</title>")
+    assert recorded({"updating": ""}, "rev", arrived=False) is None
+    # A lone PDF lands by time alone, with no write for a scan to see: still recorded.
+    (tmp_path / "pdf").mkdir()
+    (tmp_path / "pdf" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    (tmp_path / "pdf" / "doc.pdf").write_bytes(b"%PDF")
+    assert scratch.record([_landed(tmp_path, "pdf")], states) == {"pdf"}
+    os.utime(tmp_path / "pdf" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    scratch.record([scratch.named(tmp_path, "pdf")], states)
+    assert scratch.named(tmp_path, "pdf")["session_id"] == "s-writer"
+    # A folder restored from the archive is an old page, however new to tmux-rc.
+    (tmp_path / ".archive").mkdir()
+    _folder(tmp_path / ".archive", "back", time.time(), {"pane": "%7"})
+    assert scratch.act(tmp_path, "unarchive", ["back"]) == ["back"]
+    assert recorded(name="back") is None
     # One transcript read per session for all its folders.
     greps.clear()
     for name in ("one", "two"):
