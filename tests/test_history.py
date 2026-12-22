@@ -2,7 +2,6 @@
 import json
 import socket
 from datetime import datetime
-from pathlib import Path
 
 import pytest
 
@@ -248,6 +247,7 @@ def _start_app(monkeypatch, history):
     async def stop(_self):
         pass
 
+    monkeypatch.delenv("TMUXRC_MENTIONS_DIR", raising=False)  # its poller lists live tmux
     monkeypatch.setattr(server, "History", history)
     monkeypatch.setattr(server.Watcher, "start", lambda _self: None)
     monkeypatch.setattr(server.Watcher, "stop", stop)
@@ -267,18 +267,17 @@ def test_foreign_history_database_does_not_prevent_startup(monkeypatch):
     assert _start_app(monkeypatch, foreign) is None
 
 
-def test_the_suite_never_opens_the_live_state_dir(monkeypatch):
-    """conftest points the state dir at a temp one: the app started here must not open
-    the live daemon's history (a newer schema would lock that daemon out of it)."""
-    from openbus import accounts, history, push
+def test_the_suite_never_opens_the_live_state_dir(monkeypatch, tmp_path):
+    """conftest points the state dir at this test's own: the app started here must not
+    open the live daemon's history (a newer schema would lock that daemon out of it)."""
+    from openbus import accounts, history, push, scratch
 
-    live = (Path.home() / ".local/state/tmux-rc").resolve()
-    for path in (history.default_path(), accounts.store_path(), push.default_path()):
-        assert not path.resolve().is_relative_to(live), path
+    for path in (history.default_path(), accounts.store_path(), push.default_path(),
+                 scratch.BINDINGS):
+        assert path.is_relative_to(tmp_path), path
     opened = []  # what startup hands History, recorded rather than opened
     _start_app(monkeypatch, opened.append)
-    assert opened
-    assert not opened[0].resolve().is_relative_to(live)
+    assert opened == [history.default_path()]
 
 
 def test_recycled_pane_records_identity_change_before_heartbeat(tmp_path):
