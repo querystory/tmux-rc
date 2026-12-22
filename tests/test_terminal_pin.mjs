@@ -38,6 +38,10 @@ test("the terminal's last line stays in view when the chip bar grows", { skip: !
       return Math.round(last.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom);
     });
     assert.ok(await hidden() <= 0, "at the tail once open");
+    // An idle terminal: no frame repaints it, so only the observer keeps the tail in view.
+    await page.evaluate(() => { document.getElementById("session-chips").style.paddingBottom = "60px"; });
+    await page.waitForTimeout(500);
+    assert.ok(await hidden() <= 0, `idle: last line ${await hidden()}px below the view`);
     const rows = await page.evaluate(() => document.getElementById("capture").childElementCount);
     await page.evaluate(() => { window.held = true; document.getElementById("session-chips").style.paddingBottom = "120px"; });
     grow();
