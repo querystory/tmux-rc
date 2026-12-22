@@ -1996,6 +1996,30 @@ def test_generated_reply_buttons_clear_the_models_free_text(replies):
     assert out["question"]["options"] == buttons and "free_text" not in out["question"]
 
 
+def test_the_reply_call_keeps_the_offers_its_buttons_do_not_already_say(replies):
+    """The reply call sees the parse's offers and returns those that still add something
+    beside its buttons: the model drops "no" beside "No, wait" and keeps "push"."""
+    make, calls = replies
+    ask = "Should I publish it now?"
+    screen = f'Say "push" to push it. You said "no" before the tasting.\n\n  {ask}'
+    model = lambda offers: lambda system, text: {  # noqa: E731  fresh: classify edits it
+        "question": {"prompt": ask, "answer_style": "text"}, "offers": offers}
+    buttons = ["Yes, publish it", "No, wait"]
+    for answer, offers in (({"options": buttons, "offers": ["push"]}, ["push"]),
+                           ({"options": buttons}, ["push", "no"]),  # no say: all stay
+                           ({"options": [], "offers": []}, ["push", "no"])):  # no buttons
+        classify_mod._replies.clear()
+        out = classify(_pane("claude"), _auto_screen(screen), model(["push", "no"]),
+                       replies_fn=make(answer))
+        assert out.get("offers") == offers and out["question"].get("options") == (
+            answer["options"] or None)
+    assert calls[-1] == f'{ask}\n\nOffers: ["push", "no"]'
+    # The offers are part of what was asked: other offers ask again.
+    classify(_pane("claude"), _auto_screen(screen), model(["push"]),
+             replies_fn=make({"options": buttons}))
+    assert calls[-1] == f'{ask}\n\nOffers: ["push"]'
+
+
 def test_only_an_accept_and_a_decline_are_usable(replies):
     """Two replies are asked for: any other count is the model off its task, never picked
     from by their words."""

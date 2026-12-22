@@ -15,6 +15,7 @@ minimal dict (idle vs running) so the pipe never breaks.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 import subprocess
@@ -974,33 +975,44 @@ def _clean_options(raw: object, *prompts: str) -> list[str]:
 
 
 # What kind of question it is, and so what the buttons are, is the model's call: one small
-# request per distinct question, seeing only the question text. It lives here, not in the
-# parser prompt. Empty means open-ended: no buttons, the free-text box is always there.
+# request per distinct question, seeing only the question text and the offers the parse
+# found. It lives here, not in the parser prompt. Empty means open-ended: no buttons, the
+# free-text box is always there. Beside its buttons it keeps only the offers that still add
+# something ("no" beside "No, wait" is that answer again): judging that is the model's too.
 _REPLIES_SYSTEM = (
     "The coding agent just asked the user the question below. Reply as JSON "
     '{"options": [...]} with reply buttons for it: short (under 8 words), distinct, each a '
     "complete reply the user could type. Use an EMPTY list when the question is open-ended "
     "(what, which, how, a choice between alternatives, a request for content). For a "
     'yes/no question give exactly two: the accept, starting "Yes", then the decline, '
-    'starting "No".'
+    'starting "No". '
+    'Under the question the card may list "Offers", replies it already shows as buttons. '
+    'Also return "offers": those that still add something beside your options, copied '
+    'exactly. Leave out an offer one of your options already says ("no" beside "No, wait"); '
+    'keep one they do not ("push" beside "Yes, merge it"). An offer the question asks the '
+    "user to say always stays."
 )
-_replies: dict[str, list[str]] = {}  # by question text: one call per question, not per tick
+_replies: dict[tuple, tuple] = {}  # by question and offers: one call each, not per tick
 
 
-def _reply_options(prompt: str, replies_fn) -> list[str]:
-    """The model's reply buttons for `prompt`, or [] without a model or on an unusable
-    answer (not cached: retried when the screen next changes or the daemon restarts, since
-    an unchanged screen is never re-parsed). Two are asked for, an accept and a decline:
-    any other count is unusable, as is an all-junk answer."""
-    if prompt not in _replies and replies_fn:
-        reply = replies_fn(_REPLIES_SYSTEM, prompt)
+def _reply_options(prompt: str, replies_fn, offers: list[str]) -> tuple[list[str], list[str]]:
+    """The model's reply buttons for `prompt`, and which of the card's `offers` still add
+    something beside them (all of them when there are no buttons). No buttons without a
+    model or on an unusable answer (not cached: retried when the screen next changes or the
+    daemon restarts, since an unchanged screen is never re-parsed). Two are asked for, an
+    accept and a decline: any other count is unusable, as is an all-junk answer."""
+    key = (prompt, *offers)
+    if key not in _replies and replies_fn:
+        listed = f"\n\nOffers: {json.dumps(offers)}" if offers else ""
+        reply = replies_fn(_REPLIES_SYSTEM, prompt + listed)
         if isinstance(reply, dict) and isinstance(reply.get("options"), list):
             got = _clean_options(reply["options"], prompt)
             if len(got) in (0, 2) and (got or not reply["options"]):
+                kept = reply.get("offers") if got else None  # no buttons: every offer adds
                 if len(_replies) > 256:
                     _replies.clear()
-                _replies[prompt] = got
-    return _replies.get(prompt, [])
+                _replies[key] = got, [o for o in offers if not isinstance(kept, list) or o in kept]
+    return _replies.get(key, ([], offers))
 
 
 def _obvious_idle(text: str) -> bool:
@@ -1493,12 +1505,15 @@ def classify(  # noqa: PLR0913
     if (isinstance(question, dict) and question.get("answer_style", "text") == "text"
             and not question.get("options") and result.get("tool") != "shell"
             and not any(o.startswith("! ") for o in result.get("offers", ()))
-            and (asked := _question_prompt(question))
-            # Buttons for the question as the phone prints it, so they read alone as it does.
-            and (options := _reply_options(
-                _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn))):
-        question["options"] = options
-        question.pop("free_text", None)  # neither button opens the agent's own text field
+            and (asked := _question_prompt(question))):
+        # Buttons for the question as the phone prints it, so they read alone as it does.
+        options, offers = _reply_options(_card_line(question.get("ask"), ASK_MAX)
+                                         or asked.strip(), replies_fn, result.pop("offers", []))
+        if options:
+            question["options"] = options
+            question.pop("free_text", None)  # neither button opens the agent's own text field
+        if offers:
+            result["offers"] = offers
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
         # panel, so nothing is asked. Only a turn the model saw still running stays running
