@@ -162,7 +162,7 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
                                                     "aged", "away", "half", "rev",
                                                     "pdf", "back", "pdf2", "pdf3",
                                                     "pdf4", "pdf5", "back2", "wip5",
-                                                    "midrev", "wip6", "wip7"}))
+                                                    "midrev", "wip6", "wip7", "wip8"}))
     states = [{"pane_id": f"%{n}", "tool": "codex" if n == 9 else "claude",
                "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10, 11, 12)]
     folder = _folder(tmp_path, "tide-chart", time.time(), {"pane": " %7 "})
@@ -330,6 +330,16 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     (tmp_path / "wip6" / "meta.json").write_text(json.dumps({"pane": "%7"}))
     os.utime(tmp_path / "wip6" / "doc.pdf", (time.time() - 120, time.time() - 120))
     assert recorded(name="wip6", arrived=False) is None
+    # Or replaced, and its mark cleared, between two scans.
+    (tmp_path / "wip8").mkdir()
+    (tmp_path / "wip8" / "meta.json").write_text(json.dumps({"pane": "%9"}))
+    _landed(tmp_path, "wip8")
+    (tmp_path / "wip8" / "meta.json").write_text(json.dumps({"pane": "%8", "updating": "a"}))
+    (tmp_path / "wip8" / "doc.pdf").write_bytes(b"%PDF")
+    _landed(tmp_path, "wip8", arrived=False)
+    (tmp_path / "wip8" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    os.utime(tmp_path / "wip8" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    assert recorded(name="wip8", arrived=False) is None
     # Or with its page removed while the other pane's mark is up.
     (tmp_path / "wip7").mkdir()
     (tmp_path / "wip7" / "meta.json").write_text(json.dumps({"pane": "%9"}))

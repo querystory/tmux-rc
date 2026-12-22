@@ -637,8 +637,9 @@ def witness(item: dict, arrived: bool) -> None:
     key = (item["name"], item["inode"])
     if item["page"] and item["revising"] and key in _bare:
         _handoff.setdefault(key, item["pane"])
-    if item["revising"] and (key in _paged or _handoff.get(key, item["pane"]) != item["pane"]
-                             or (item["page"] and key not in _bare)):
+    moved = _handoff.get(key, item["pane"]) != item["pane"] and (  # off its handoff's pane
+        item["revising"] or not item["pending"])
+    if moved or (item["revising"] and (key in _paged or (item["page"] and key not in _bare))):
         _ineligible.add(key)  # a page revised: whoever named a pane since may be its reviser
     elif not item["page"]:
         _bare.add(key)
