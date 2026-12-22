@@ -256,18 +256,22 @@ class _Opening(HTMLParser):
     """The text of a page's first paragraph that has some, outside quotes, folds, callouts and
     footnote marks."""
 
-    FOLDS = ("blockquote", "details", "sup", "div")  # a div as a callout, a sup as a footnote
+    FOLDS = ("blockquote", "details", "sup", "div")  # a div as a callout or footnotes, a sup
+    # as a footnote mark (another is a power, read as ^)
 
     def __init__(self):
         super().__init__()
         self.said, self.folds, self.inside, self.done = [], [], False, False
 
     def handle_starttag(self, tag, attrs):
+        self.handle_endtag("p") if tag == "p" else None  # a <p> ends the one before
         if tag in self.FOLDS:
             got = {k: v or "" for k, v in attrs}
-            self.folds.append({"div": "admonition" in got.get("class", ""),
+            kinds = set(got.get("class", "").split())
+            self.folds.append({"div": bool({"admonition", "footnote"} & kinds),
                                "sup": got.get("id", "").startswith("fnref")}.get(tag, True))
-        self.said += [" "] if tag == "br" and self.inside else []
+        self.said += [{"br": " ", "sup": "^"}.get(tag, "")] if self.inside and not any(self.folds) \
+            else []
         self.inside = self.inside or (tag == "p" and not any(self.folds) and not self.done)
 
     def handle_endtag(self, tag):

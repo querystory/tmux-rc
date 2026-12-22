@@ -60,7 +60,8 @@ def facts(row: dict, git: dict | None) -> dict:
     bots = rounds + [r for r in reviews if r["who"] == COPILOT]
     fix = bool(rounds) and covers(last) and last["fix"]  # the latest round, on these commits
     return {
-        **row, "summary": summary(row.get("body", "")),  # here, off the export's lock
+        # Off the export's lock, open ones only: each body is rendered once per edit (cached)
+        "summary": summary(row.get("body", "")) if row["state"] == "OPEN" else "", **row,
         "impact": last["impact"] and {"lines": last["impact"], "older": not covers(last)},
         "people": people, "stands": stands, "reviewed": bool(bots),
         "fix": fix, "clean": not fix and any(covers(r) for r in bots),
