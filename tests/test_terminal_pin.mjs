@@ -26,17 +26,21 @@ test("the terminal's last line stays in view when the chip bar grows", { skip: !
         const polled = route.fetch({ timeout: 0 }).then(async (response) => ({ response, data: await response.json() }));
         const got = await Promise.race([polled, grown.then(() => null)]).catch(() => undefined);
         if (got === undefined) return; // the page closed meanwhile
-        if (!got) return route.fulfill({ json: { ...last, text: last.text + "\nnew row".repeat(30), frame: "grown" } });
+        if (!got) { // output above the composer: its seven status rows stay under it
+          const rows = last.text.split("\n");
+          return route.fulfill({ json: { ...last, text: [...rows.slice(0, -8), ...Array(30).fill("new row"), ...rows.slice(-8)].join("\n"), frame: "grown" } });
+        }
         if (typeof got.data.text === "string") last = got.data;
         await route.fulfill({ response: got.response, json: got.data });
       });
     });
     await page.waitForFunction(() => document.getElementById("capture").textContent.trim());
     await page.waitForTimeout(1000); // the chips have landed and the view has settled at the tail
-    // The tail is the input row: the demo card's input_below (7) status rows stay below the fold.
+    // The tail is the composer: the demo card's input_below status rows stay below the fold.
     const hidden = () => page.evaluate(() => {
-      const box = document.getElementById("terminal-scroll"), rows = document.getElementById("capture").children;
-      return Math.round(rows[rows.length - 8].getBoundingClientRect().bottom - box.getBoundingClientRect().bottom);
+      const box = document.getElementById("terminal-scroll"), rows = [...document.getElementById("capture").children];
+      const input = rows.findLast((row) => row.textContent.trim() === "❯");
+      return Math.round(input.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom);
     });
     assert.ok(Math.abs(await hidden()) <= 1, "at the input once open");
     // An idle terminal: no frame repaints it, so only the observer keeps the tail in view.
