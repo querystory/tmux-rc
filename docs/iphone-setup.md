@@ -81,8 +81,9 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
   the agent writes under it, and a pane you just answered from the app stays quiet for
   **thirty seconds**. Snoozing the pane, or a daemon restart, ends that ten minutes
   early.
-- The cap is **three queued notifications per pane incarnation per rolling fifteen
-  minutes**. Being at the keyboard, viewing that pane, or having another browser
+- The cap is **three buzzing notifications per pane incarnation per rolling fifteen
+  minutes**. A question still held whose wording the reader changes is sent again
+  silently, to keep its buttons current; those quiet updates are not capped. Being at the keyboard, viewing that pane, or having another browser
   tab open does **not** suppress notifications.
 - Every subscribed device receives the push. The title uses the pane title, then
   label; the body uses the question, then headline. Notifications share a per-pane

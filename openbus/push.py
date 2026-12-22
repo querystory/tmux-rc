@@ -599,9 +599,9 @@ class PushManager:
         self.wall_clock = wall_clock
         self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
-        # (pane key, fp or body and rows; or prompt, command) -> when it was pushed;
-        # changed only under snooze_lock
-        self._asked: dict[tuple, float] = {}
+        # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
+        self._asked: dict[tuple[str, str | tuple], float] = {}
+        self._held: dict[str, tuple] = {}  # pane key -> prompt, command, generation pushed
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -780,6 +780,7 @@ class PushManager:
         """Forget any sent push for this pane's current turn (used on snooze)."""
         if birth:
             self.store.forget(key := f"{pane_id}:{birth}")
+            self._held.pop(key, None)
             for asked in [k for k in self._asked if k[0] == key]:  # its cooldowns too
                 self._asked.pop(asked, None)
 
@@ -809,6 +810,7 @@ class PushManager:
                     or pane.get("waiting_on") == "external"):
                 if pane.get("activity") in ("idle", "waiting"):  # it ended asking nothing
                     self.store.tell(_pane_key(pane), pane.get("turn"))
+                self._held.pop(key, None)  # a question asked again later is news
                 continue
             if snoozed(pane, wall_now):
                 continue
@@ -828,6 +830,7 @@ class PushManager:
         self._inputs = inputs
         self._ready = {k: at for k, at in self._ready.items() if now - at < READY_QUIET_SECONDS}
         with self.snooze_lock:
+            self._held = {k: v for k, v in self._held.items() if k in inputs}
             for asked in [k for k, at in self._asked.items() if now - at >= ASK_COOLDOWN_SECONDS]:
                 self._asked.pop(asked, None)
         self._stable = {pid: value for pid, value in self._stable.items()
@@ -846,15 +849,7 @@ class PushManager:
                     self._nonces.pop(nonce, None)
 
         for pane, fp, question in candidates:
-            pane_id = pane["pane_id"]
-            # Evidence, not wording: a turn already told about (before a restart, too) is
-            # not news however its card reads now (re-read after a resize, by a new parser),
-            # and a new one can be.
-            if self.store.told(key := _pane_key(pane), turn := pane.get("turn")):
-                continue
-            rate = self._rates[(pane_id, self.watcher.pane_birth(pane_id))]
-            if len(rate) >= RATE_MAX:
-                continue
+            pane_id, key, turn = pane["pane_id"], _pane_key(pane), pane.get("turn")
             if not question and (pane_id, pane.get("birth")) in self._ready:
                 self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
                 continue
@@ -897,10 +892,17 @@ class PushManager:
             if asked in self._asked:
                 continue
             # The model rewords a held question's ask and labels between reads while its
-            # prompt stays put: buttons for the same prompt and command go out again, so
-            # they answer the ask as it now reads, in place of the last and without a buzz.
-            same = (key, str((question or {}).get("prompt")), (question or {}).get("context"))
-            quiet = bool(offered) and same in self._asked
+            # prompt stays put: while the pane holds it unanswered, its buttons go out
+            # again, so they answer the ask as it now reads, in place of the last, unbuzzed.
+            same = (str((question or {}).get("prompt")), (question or {}).get("context"),
+                    inputs[key][0])
+            quiet = bool(offered) and self._held.get(key) == same
+            # Evidence, not wording: a turn already told about (before a restart, too) is
+            # not news however its card reads now (re-read after a resize, by a new parser),
+            # and a new one can be.
+            rate = self._rates[(pane_id, self.watcher.pane_birth(pane_id))]
+            if not quiet and (self.store.told(key, turn) or len(rate) >= RATE_MAX):
+                continue
             nonce = secrets.token_urlsafe(24) if offered else None
             if nonce:
                 with self._lock:
@@ -951,6 +953,6 @@ class PushManager:
                 self.store.tell(key, turn)
                 self._asked[asked] = now
                 if offered:
-                    self._asked[same] = now
+                    self._held[key] = same
             if not quiet:
                 rate.append(now)

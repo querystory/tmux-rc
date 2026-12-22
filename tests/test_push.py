@@ -1345,13 +1345,12 @@ def test_a_turn_already_told_about_never_buzzes_again(tmp_path, monkeypatch):
     watcher.states = [{**waiting(held()), "turn": "t1"}]  # a new turn, the same words:
     service.evaluate()  # it settles afresh
     assert len(sender.payloads) == 1
-    settle(held(), "t1")  # the same ask under a new turn: news only after the cooldown
+    settle(held(), "t1")  # the same ask under a new turn: nothing until the cooldown,
     assert len(sender.payloads) == 1
     clock[0] += push.ASK_COOLDOWN_SECONDS
-    settle(held(), "t1")
-    assert len(sender.payloads) == 2
-    settle(held(ask="Show the files?"), "t1")  # re-read in-run, reworded: the same ask
-    assert len(sender.payloads) == 2
+    settle(held(), "t1")  # then, still held, its buttons again without a buzz
+    settle(held(ask="Show the files?"), "t1")  # and so for a re-read in-run, reworded
+    assert [p["silent"] for p in sender.payloads] == [False, True, True]
     for reworded in (held(), held(ask="Show the files?")):  # a restart, or a version bump
         service, sender = manager(tmp_path, watcher, clock)
         settle(reworded, "t1")
@@ -1422,27 +1421,33 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(tmp_path):
 def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
         tmp_path, monkeypatch):
     """The model rewords a held question's ask and labels on almost every read while its
-    prompt stays put: one buzz, then quiet re-sends whose buttons answer the ask as it reads
-    now, outside the rate cap. A new prompt buzzes again."""
+    prompt stays put: while the pane holds it unanswered, quiet re-sends whose buttons
+    answer the ask as it reads now, past the rate cap and under a told turn. Asked again
+    after an answer or a stretch of work, it buzzes."""
     clock, watcher = [100.0], Watcher()
     service, sender = manager(tmp_path, watcher, clock)
+    monkeypatch.setattr(push.tmux, "send_keys", lambda *a, **k: k["guard"]())
 
-    def settle(ask, labels, prompt="Shall I water the ferns?"):
-        question = {"prompt": prompt, "answer_style": "text", "ask": ask, "options": labels}
-        watcher.states = [{**waiting(question), "turn": ask}]
+    def settle(ask, turn, prompt="Shall I water the ferns?"):
+        question = {"prompt": prompt, "answer_style": "text", "ask": ask,
+                    "options": ["Yes", f"No, not {ask}"]}
+        watcher.states = [{**waiting(question), "turn": turn}]
         for _ in range(2):
             service.evaluate()
             clock[0] += push.SETTLE_SECONDS
 
-    for n in range(push.RATE_MAX + 1):
-        settle(f"Water the ferns ({n})?", ["Yes", f"No, skip {n}"])
-    monkeypatch.setattr(push.tmux, "send_keys", lambda *a, **k: k["guard"]())
-    assert service.answer(sender.payloads[-1]["nonce"], 1) == ("%1", "No, skip 3")
+    for plant in ("moss", "ivy", "ferns"):  # three buzzes: the rate cap is reached
+        settle(plant, plant, prompt=f"Shall I water the {plant}?")
+    settle("the ferns", "t1")  # reworded: new turn
+    settle("all ferns", "t1")  # reworded: same turn
+    assert service.answer(sender.payloads[-1]["nonce"], 1) == ("%1", "No, not all ferns")
     service.evaluate()  # sees the answer
-    clock[0] += push.ANSWERED_QUIET_SECONDS
-    settle("Repot them?", ["Yes", "No"], prompt="Shall I repot them?")
-    assert [p["silent"] for p in sender.payloads] == [False] + [True] * push.RATE_MAX + [False]
-    assert [p["actions"][1]["title"] for p in sender.payloads[:2]] == ["No, skip 0", "No, skip 1"]
+    clock[0] += push.RATE_WINDOW_SECONDS
+    settle("ferns again", "t2")  # asked again once answered
+    watcher.states = [{**watcher.states[0], "activity": "working"}]
+    service.evaluate()
+    settle("ferns once more", "t3")  # and after a stretch of work
+    assert [p["silent"] for p in sender.payloads] == [False] * 3 + [True] * 2 + [False] * 2
 
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
