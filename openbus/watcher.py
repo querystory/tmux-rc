@@ -1877,7 +1877,7 @@ class Watcher:
                 self._prev_fp[pane.id] = fp
                 moved = False
                 # The rows under the input were counted at the old width: count them again.
-                place_input(self._state.get(pane.id) or {}, text)
+                place_input(self._state.get(pane.id) or {}, text, pane.id)
             else:
                 self._prev_fp.pop(pane.id)  # changed under the redraw: read it
                 moved = True

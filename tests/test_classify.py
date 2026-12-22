@@ -2449,6 +2449,10 @@ def test_input_row_becomes_the_rows_under_it_where_it_is_on_screen():
     r = classify(_pane("claude"), screen.replace("on main", "on\u2028main"),
                  _llm({"tool": "claude", "activity": "idle", "input_row": "❯ draft"}))
     assert r.get("input_below") == 3
+    # A quote the model mangled (half an emoji) is no match, and the card stands.
+    r = classify(_pane("claude"), screen, _llm({"tool": "claude", "activity": "idle",
+                                                 "input_row": "❯ \ud83d"}))
+    assert r["activity"] == "idle" and "input_below" not in r
 
 
 def test_a_menu_read_off_the_screen_has_no_input_row():
