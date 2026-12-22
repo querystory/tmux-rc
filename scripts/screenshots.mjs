@@ -168,9 +168,13 @@ async function stillFrame(page, selector = ".scratch-frame") {
   return frame;
 }
 // A run being set up: one harness twice with two models.
+// The agents arrive late and push its toggle down the sheet: clicked after them, the toggle
+// is always scrolled to, and the form that replaces them opens at its top.
 async function composeRun(page) {
   await page.click("#new-window");
+  await page.locator("#launch-choices button").first().waitFor();
   await page.click("#launch-several");
+  await page.locator("#launch-dialog .panel-body").evaluate((body) => { body.scrollTop = 0; });
   await page.fill("#compare-dir", "/work/shop-api");
   await page.fill("#compare-prompt", "Importing an empty CSV throws. Make it import zero rows, and add a test.");
   for (const n of [0, 1]) {
@@ -500,9 +504,13 @@ async function confirmExpunge(page) {
   await page.waitForSelector("#expunge-dialog[open]");
 }
 
-// The usage view at another range.
+// The usage view at another range, picked once it holds still: a click while it is still
+// laying out can find the chip lower down and scroll the view to reach it.
 function pickRange(label) {
-  return (page) => page.locator(".usage-view .fleet-seg button", { hasText: label }).first().click();
+  return async (page) => {
+    await settle(page, "pickRange");
+    await page.locator(".usage-view .fleet-seg button", { hasText: label }).first().click();
+  };
 }
 
 async function voice(page) {
