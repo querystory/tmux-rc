@@ -253,10 +253,10 @@ def impact(body: str) -> list[dict] | None:
 
 
 class _Opening(HTMLParser):
-    """The text of a page's first paragraph that has some, outside quotes, folds, callouts and
-    footnote marks."""
+    """The text of a page's first paragraph that has some, outside quotes, folds, tables,
+    callouts and footnote marks."""
 
-    FOLDS = ("blockquote", "details", "sup", "div")  # a div as a callout or footnotes, a sup
+    FOLDS = ("blockquote", "details", "table", "sup", "div")  # a div as a callout or footnotes, a sup
     # as a footnote mark (another is a power, read as ^)
 
     def __init__(self):
