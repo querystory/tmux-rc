@@ -1315,6 +1315,16 @@ _TURN_LEFT_RE = {"codex": re.compile(r"^• ", re.MULTILINE),
                  "gemini": re.compile(r"^[ \t]*(?:✦|> \S)", re.MULTILINE)}
 
 
+def place_input(card: dict, text: str) -> None:
+    """Count the rows this screen draws under the card's input_row, as `input_below`: never
+    the model's own count, and the row dropped where the screen does not show it."""
+    card.pop("input_below", None)
+    if below := _rows_below(card.get("input_row"), _visible(text)):
+        card["input_below"] = below
+    else:
+        card.pop("input_row", None)
+
+
 def _rows_below(row, visible: str) -> int:
     """How many rows the screen draws under `row`, the last of its bottom INPUT_ROWS that is
     the model's row, spacing and a box's side bars aside; 0 where none is."""
@@ -1793,13 +1803,13 @@ def classify(  # noqa: PLR0913
     if not _quoted(result.get("model"), visible):
         result.pop("model", None)
     # Where the user types: the open terminal rests on it (docs/design/live-view.md). A menu
-    # or key prompt read off the screen is no place to type, whatever row the model quotes.
-    row, question = result.pop("input_row", None), result.get("question")
-    result.pop("input_below", None)  # counted here, never taken from the model
-    typing = not result.get("rewind") and not (
-        isinstance(question, dict) and question.get("answer_style") in ("menu", "cursor", "key"))
-    if typing and (below := _rows_below(row, visible)):
-        result["input_below"] = below
+    # or key prompt read off the screen is no place to type, nor the composer an agent left
+    # above the shell it exited to, whatever row the model quotes.
+    question = result.get("question")
+    style = question.get("answer_style") if isinstance(question, dict) else None
+    if result.get("rewind") or result.get("tool") == "shell" or style in ("menu", "cursor", "key"):
+        result.pop("input_row", None)
+    place_input(result, text)
     working_prs = _working_prs(
         result.get("working_prs"), repository, "\n".join([*(prior or []), text]), known)
     if working_prs:

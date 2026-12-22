@@ -28,6 +28,7 @@ from .classify import (
     _host_tool,
     bootstrap,
     classify,
+    place_input,
     prompt_gone,
     question_rows,
     screen_offers,
@@ -1303,7 +1304,7 @@ class Watcher:
                 Watcher._question_prompt(s), s.get("parsed_at"),
                 s.get("last_activity_at"),
                 tuple(s.get("offers") or ()),  # re-read on an unreparsed screen (_tick_pane)
-                s.get("input_below"),  # dropped on a reflow, which reads nothing
+                s.get("input_below"),  # counted again on a reflow, which reads nothing
                 s["snooze"].get("until") if isinstance(s.get("snooze"), dict) else False,
             ))
             for s in states
@@ -1875,8 +1876,8 @@ class Watcher:
             elif _reflowed(text, last):
                 self._prev_fp[pane.id] = fp
                 moved = False
-                # The rows under the input were counted at the old width: none is known now.
-                (self._state.get(pane.id) or {}).pop("input_below", None)
+                # The rows under the input were counted at the old width: count them again.
+                place_input(self._state.get(pane.id) or {}, text)
             else:
                 self._prev_fp.pop(pane.id)  # changed under the redraw: read it
                 moved = True
@@ -2154,6 +2155,7 @@ class Watcher:
             state = {**previous, "links": state.get("links") or previous.get("links")}
             state.pop("offers", None)
             state.pop("input_below", None)
+            state.pop("input_row", None)
             if offers:
                 state["offers"] = offers
             if known_replacement:

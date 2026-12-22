@@ -2444,7 +2444,7 @@ def test_input_row_becomes_the_rows_under_it_where_it_is_on_screen():
     for said, want in (("❯ draft", 3), ("│ ❯  draft │", 3), ("❯ other", None), ("", None)):
         r = classify(_pane("claude"), screen, _llm({"tool": "claude", "activity": "idle",
                                                      "input_row": said}))
-        assert (r.get("input_below"), "input_row" in r) == (want, False), said
+        assert (r.get("input_below"), "input_row" in r) == (want, want is not None), said
     # Rows are the terminal's: a line separator inside a status row is not one.
     r = classify(_pane("claude"), screen.replace("on main", "on\u2028main"),
                  _llm({"tool": "claude", "activity": "idle", "input_row": "❯ draft"}))
@@ -2459,3 +2459,8 @@ def test_a_menu_read_off_the_screen_has_no_input_row():
         "question": {"prompt": "Run the tests?", "options": ["Yes", "No", "Tell Claude what to do"],
                      "answer_style": "menu"}}))
     assert r.get("question") and "input_below" not in r
+    # Nor is the composer an agent left above the shell it exited to.
+    left = "────\n❯ draft\n────\n  ⏵⏵ accept edits on\n\ndev@box:~/src$ "
+    r = classify(_pane("bash"), left, _llm({"tool": "claude", "activity": "idle",
+                                             "input_row": "❯ draft"}))
+    assert r["tool"] == "shell" and "input_below" not in r

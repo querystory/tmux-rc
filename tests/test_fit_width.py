@@ -245,7 +245,7 @@ def test_our_resize_is_not_activity(app, monkeypatch):
     real = watcher.screen_offers
     monkeypatch.setattr(watcher, "screen_offers", lambda *a: offered.append(1) or real(*a))
     held = (app.w._seen_fp[app.id], app.w._prev_fp[app.id])
-    app.w._state[app.id]["input_below"] = 2  # counted at the old width
+    app.w._state[app.id].update(input_below=2, input_row="gone")  # counted at the old width
     resize_and_wait(app, 50)
     assert app.tick()["last_activity_at"] == before  # mid-redraw: excused
     assert not offered
@@ -256,7 +256,7 @@ def test_our_resize_is_not_activity(app, monkeypatch):
     state = app.tick()  # settled: the same content, reflowed
     assert (len(app.parses), len(app.w.snapshots[app.id])) == (1, 1)
     assert state["last_activity_at"] == before
-    assert "input_below" not in state  # and the phone is told
+    assert "input_below" not in state  # counted again: its row is not on screen
     deck = watcher.Watcher._deck_fp
     assert deck([state]) != deck([{**state, "input_below": 2}])
     T._run(["resize-window", "-x", "60", "-t", app.id])  # not ours: the app's own change
