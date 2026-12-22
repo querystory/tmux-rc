@@ -1392,12 +1392,12 @@ function render() {
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
   // They sit under the terminal: changing its height in the frame that also changes them
   // keeps the view where it was, at the tail if it followed it. So does a new count of the
-  // rows under the input; a selection holds it back like a frame, until it clears.
+  // rows under the input, once no text is selected (selectionchange brings it then).
   holdView(() => {
     reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
     footerRows = pane?.input_below ?? 0;
     if (latestFrame !== paintedFrame || footerRows === paintedRows) return;
-    if (selecting()) captureDirty = true; else paintedRows = footerRows;
+    if (!selecting()) paintedRows = footerRows;
   });
   // A quota-blocked agy pane's reason, and a restart on gcloud ADC where a launcher sets it up.
   const next = quotaNext(pane && { ...pane, credits_off: accounts.creditsOff(pane.pane_id) }, usage);
@@ -1818,8 +1818,7 @@ function paintCapture(force = false) {
   if (screen !== earlier.screen || top < earlier.seen) resetEarlier(top, screen);
   earlier.seen = top;
   const lines = frameLines();
-  // The same frame again only brings a new count, which waits for the selection to end.
-  if (selecting() && (latestFrame === paintedFrame || selectionDirty(getSelection(), lines))) { captureDirty = true; return; }
+  if (selectionHolds(lines)) { captureDirty = true; return; }
   captureDirty = false;
   // Empty, the held range follows the frame while you follow the tail and no request is
   // using it as its edge. Reading further up, it stays, so the rows output scrolls out from
@@ -1828,7 +1827,8 @@ function paintCapture(force = false) {
   if (earlier.top === earlier.end && !earlier.busy && follow) earlier.top = earlier.end = top;
   if (!follow && !force && earlier.end < top && !backingOff()) { loadEarlier(); return; }
   paintLines(lines);
-  paintedFrame = latestFrame; shownTop = top; shown = lines; paintedRows = footerRows;
+  paintedFrame = latestFrame; shownTop = top; shown = lines;
+  if (!selecting()) paintedRows = footerRows; // a new count waits for the selection to end
   if (follow) toTail(follow);
   loadEarlier();
 }
@@ -3554,7 +3554,7 @@ function scratchNews(news = []) {
   if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]); openRecent(); }
 }
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
-document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
+document.addEventListener("selectionchange", () => { if (terminalVisible() && (captureDirty || footerRows !== paintedRows)) paintCapture(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done"
 window.addEventListener("online", () => { startState(); restartDetail(); });
 window.addEventListener("pageshow", () => { startState(); restartDetail(); fitViewport(); });
