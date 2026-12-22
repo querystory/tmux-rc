@@ -294,14 +294,16 @@ def test_a_configured_history_database_does_not_outrank_the_tests(tmp_path):
     import sys
 
     env = tmp_path / ".env"
-    env.write_text(f"TMUXRC_HISTORY_DB={tmp_path.parent / 'live.sqlite3'}\n")
+    env.write_text(f"TMUXRC_HISTORY_DB={tmp_path.parent / 'live.sqlite3'}\nTMUXRC_PROBE=read\n")
     loaded = subprocess.run([sys.executable, "-c", f"""
+import os
 from openbus import config, history
 config.dotenv_path = lambda: config.Path({str(env)!r})
 from openbus import server
-print(history.default_path())
-"""], check=True, timeout=60, capture_output=True, text=True).stdout.strip()
-    assert loaded == os.environ["TMUXRC_HISTORY_DB"]
+print(history.default_path(), os.environ.get("TMUXRC_PROBE"), sep="\\n")
+"""], check=True, timeout=60, capture_output=True, text=True,
+        env={k: v for k, v in os.environ.items() if k != "PYTHON_DOTENV_DISABLED"})
+    assert loaded.stdout.splitlines() == [os.environ["TMUXRC_HISTORY_DB"], "read"]  # it was read
 
 
 def test_recycled_pane_records_identity_change_before_heartbeat(tmp_path):
