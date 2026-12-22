@@ -48,6 +48,8 @@ logger = logging.getLogger(__name__)
 
 # Cheap fast-path only (NOT semantic parsing): a bare shell prompt at the tail lets the
 # watcher/fallback call an obviously-idle shell "idle" without an LLM call.
+# Why a quota_blocked tool turns every message away: absent, its usage limit (with `resets`).
+BLOCKS = ("signed_out", "no_credit")
 _SHELL_PROMPT_RE = re.compile(r"[\w.-]+@[\w.-]+.*[$#]\s*$")
 _OPAQUE_SESSION_RE = re.compile(
     r"(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,})", re.IGNORECASE,
@@ -671,8 +673,8 @@ def _ground_visible_fields(
         result.pop("links", None)
         if retry and isinstance(retry.get("links"), list) and retry["links"]:
             result["links"] = retry["links"]
-        state_fields = ("activity", "waiting_on", "resets", "headline", "question", "rewind",
-                        "offers", "copyables", "fresh", "recent_sessions")
+        state_fields = ("activity", "waiting_on", "resets", "block", "headline", "question",
+                        "rewind", "offers", "copyables", "fresh", "recent_sessions")
         if bad_question and result.get("tool") == "omp":
             state_fields += ("tables", "tasks")
         for key in state_fields:
@@ -1460,8 +1462,9 @@ def classify(  # noqa: PLR0913
     omp = result.get("tool") == "omp" and _omp_title(pane)
     state = omp and omp["state"]
     if state == ">":
-        result.pop("subagents", None)
-        if not (result.get("question") or result.get("rewind")):
+        result.pop("subagents", None)  # a turn refused for its quota, sign-in or credit stays so
+        if not (result.get("question") or result.get("rewind")
+                or result.get("activity") == "quota_blocked"):
             result["activity"] = "idle"
             result.pop("waiting_on", None)
             result.pop("parse_ok", None)
@@ -1484,7 +1487,13 @@ def classify(  # noqa: PLR0913
     if ran == offers and ran and not result.get("question") and result.get("activity") == "waiting":
         result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them
         result.pop("waiting_on", None)
-    if (offers := [o for o in offers if o not in ran]) and not blocked:
+    offers = [o for o in offers if o not in ran]
+    if blocked:  # a stopped tool reads no reply: only its own slash command ("/login"), sent as
+        # the screen shows it, never a reply or `! command` from the turn before the notice
+        commands = [o for o in offers if o.startswith("/")]
+        if commands and result.get("block") in BLOCKS:
+            result["offers"] = commands[:1]
+    elif offers:
         result["offers"] = [_from_reply(offer, reply) for offer in offers]
     # An agent's text question the model gave no replies for gets its buttons from their own
     # call; not a shell's (its program reads its own input, "y" rather than "Yes"), nor a
@@ -1606,8 +1615,10 @@ def classify(  # noqa: PLR0913
         result.update(activity="waiting", waiting_on="external")
     # The model's own answers must agree: a question, rewind or offer it returned (and the
     # screen showed) is something for the user to answer or send, so the pane waits on the
-    # user, whatever it put in "activity" (a stray "external" included).
-    if result.get("question") or result.get("rewind") or result.get("offers"):
+    # user, whatever it put in "activity" (a stray "external" included). A blocked tool's
+    # command is no turn waiting: the pane stays blocked, the command its one way out.
+    if result.get("question") or result.get("rewind") or (
+            result.get("offers") and result.get("activity") != "quota_blocked"):
         result["activity"] = "waiting"
         result["waiting_on"] = "user"
     # waiting_on says WHOM a WAITING pane is blocked on and is meaningful only then:
@@ -1622,6 +1633,8 @@ def classify(  # noqa: PLR0913
     # Likewise the reset time, which only a quota-blocked pane shows.
     if result.get("activity") != "quota_blocked" or not isinstance(result.get("resets"), str):
         result.pop("resets", None)
+    if result.get("activity") != "quota_blocked" or result.get("block") not in BLOCKS:
+        result.pop("block", None)
     if result.get("tool") == "claude":  # its agent list's workflow rows are chrome
         _read_workflow_rows(result, visible)
     # The model's quota read covers the workers too: they share the parent's limit, so a

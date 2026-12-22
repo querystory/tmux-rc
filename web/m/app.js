@@ -155,7 +155,7 @@ const onPeer = (p) => String(p?.pane_id || "").includes(":");
 const onMachine = (url, machine) => machine ? `${url}?machine=${encodeURIComponent(machine)}` : url;
 const NO_TMUX = "tmux is not running on this host (it does not survive a reboot).";
 // What an empty list says was filtered: "No Personal panes are working."
-const STATE_VERB = { attention: "need you", working: "are working", blocked: "are quota blocked", snoozed: "are snoozed", finished: "just finished", stale: "are stale", idle: "are idle" };
+const STATE_VERB = { attention: "need you", working: "are working", blocked: "are blocked", snoozed: "are snoozed", finished: "just finished", stale: "are stale", idle: "are idle" };
 // The desktop workspace shows context alongside the live terminal; phones retain tabs.
 // The Layout menu's wireframes, in a 38×24 box: a terminal panel is dark, with a prompt and
 // output lines; an overview panel is tinted, with a title bar and lines of text.
