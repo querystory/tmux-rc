@@ -67,6 +67,7 @@ const SHOTS = [
   ["mobile-graph", PHONE, "dark", "#view=graph"],
   ["wide-prs", WIDE, "light", "#view=prs", prsView],
   ["mobile-prs", PHONE, "light", "#view=prs", prsView],
+  ["wide-prs-select", WIDE, "light", "#view=prs", prsSelect], // select mode: two Ready lines ticked, and Merge 2
   ["mobile-sessions", PHONE, "dark", "#view=dashboard", reach(".atlas-multiples")],
   ["wide-activity", WIDE, "light", "#view=dashboard", reach(".atlas-pulse", true)],
   ["mobile-activity", PHONE, "dark", "#view=dashboard", reach(".atlas-pulse", true)],
@@ -538,9 +539,14 @@ const hasView = (page, file, text = "") => !IS_BASE || loud(page.request.get(new
   if (!r.ok() && r.status() !== 404) throw new Error(`HTTP ${r.status()}`);
   return r.ok() && (await r.text()).includes(text);
 }), "the base's view could not be read");
-async function prsView(page) {
-  if (!await hasView(page, "/m/prs.js")) return SKIP; // a new shot, not a changed one
+async function prsView(page, text) {
+  if (!await hasView(page, "/m/prs.js", text)) return SKIP; // a new shot, not a changed one
   await loud(page.waitForSelector(".prs-view .pr-entry"), "no pull requests");
+}
+async function prsSelect(page) {
+  if (await prsView(page, "pr-tick") === SKIP) return SKIP;
+  const ready = page.locator('.prs-view [data-group="ready"] article');
+  for (const n of [0, 1]) { await ready.nth(n).hover(); await loud(ready.nth(n).locator(".pr-tick").click(), "no tick on a Ready line"); }
 }
 async function readRun(page) {
   if (!await hasView(page, "/m/side-by-side.js", "Compare these")) return SKIP; // a new shot, not a changed one
