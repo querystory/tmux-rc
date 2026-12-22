@@ -348,7 +348,8 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
             state, why = "merging", "merge sent to its session, not on its base yet"
         out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "size", "areas", "since",
                                          "flags", "impact", "at", "head")},
-                    "summary": f.get("summary", ""), "files": len(f["files"]), "shots": f.get("shots", []),
+                    "summary": f.get("summary", ""),
+                    "files": len(f["files"]), "shots": f.get("shots", []),
                     "moved": None if f["moved"] is None else len(f["moved"]),
                     "changed": f["files"][:60],
                     "state": state, "why": why, "group": group,

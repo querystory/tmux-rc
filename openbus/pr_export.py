@@ -252,12 +252,14 @@ def impact(body: str) -> list[dict] | None:
 
 
 def summary(body: str) -> str:
-    """A description's opening sentence, which says what the user will notice (AGENTS.md has
-    each open so): its first line that is not a heading, quote, table or comment, to its first
-    full stop, without Markdown's emphasis and code marks."""
-    line = next((s for s in map(str.strip, body.splitlines()) if s and s[0] not in "#>|<"), "")
-    head, stop, _ = line.replace("**", "").replace("`", "").partition(". ")
-    return (head + stop).strip()[:300]
+    """A description's opening line, the one sentence of what the user will notice (AGENTS.md
+    has each open so): its first line outside comments that is not a heading, quote or table,
+    without Markdown's bold and code marks."""
+    while (start := body.find("<!--")) >= 0:
+        end = body.find("-->", start)
+        body = body[:start] + ("" if end < 0 else body[end + 3:])
+    line = next((s for s in map(str.strip, body.splitlines()) if s and s[0] not in "#>|"), "")
+    return line.replace("**", "").replace("`", "")[:300]
 
 
 def moved(comment: str) -> list[str]:

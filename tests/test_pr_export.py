@@ -152,9 +152,10 @@ def test_an_impact_that_is_not_whole_is_none(body):
 
 
 @pytest.mark.parametrize(("body", "said"), [
-    ("## Why\r\n\n<!-- note -->\n> Stacked on #3.\nBeds water **themselves** now. `Why`: rain.",
-     "Beds water themselves now."),
-    ("Seeds sort by name", "Seeds sort by name"), ("## What\n\n| a |", ""), ("", "")])
+    ("## Why\r\n\n<!-- say\nwhy -->\n> Stacked on #3.\nBeds water **themselves**, `U.S.` ones too.",
+     "Beds water themselves, U.S. ones too."),
+    ("Seeds sort by name.\nMore", "Seeds sort by name."), ("## What\n\n| a |", ""),
+    ("<!-- never closed\nSay why", ""), ("", "")])
 def test_a_summary_is_the_descriptions_opening_sentence(body, said):
     assert pr_export.summary(body) == said
 
