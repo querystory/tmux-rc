@@ -1433,6 +1433,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .uv-pick[aria-pressed="true"] .acct-badge { background: color-mix(in srgb, var(--a) 26%, transparent); border-color: var(--a); } /* the chart's bands follow it */
 .uv-q { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; white-space: pre; color: var(--fg); } /* the quota, after its account's chip: the chip gives way first */
 .uv-dash { flex: none; align-self: center; margin-right: 6px; } /* its line, as drawn, leading so every row's lines line up */
+.uv-sub { margin-left: -10px; } /* an account's other quota, its line and name only, close after the account's row */
 .uv-iso .uv-read:not(:has([aria-pressed="true"])) > * { opacity: 0.45; } /* the rows behind a picked one */
 .uv-read b { font-size: 18px; color: var(--fg); font-variant-numeric: tabular-nums; }
 .uv-read b.warn { color: var(--amber); }
@@ -1476,6 +1477,9 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
   .uv-read b { font-size: 15px; justify-content: flex-end; }
   .uv-read > span { white-space: nowrap; overflow: hidden; }
   .uv-pick { min-width: 0; }
+  .uv-sub { margin-left: 0; }
+  .uv-sub > *, .uv-read.uv-sub > .uv-status { min-height: 20px; padding-block: 0; } /* tucked under its account's row */
+  .uv-sub .uv-pick { padding-left: 14px; }
   .uv-pick .acct-badge { min-width: 0; flex: 0 1000 auto; } /* a long name truncates, before its quota (which then does) and line */
   .uv-at { display: none; }
   .uv-read > .uv-status { display: block; line-height: 20px; padding: 2px 0; white-space: normal; } /* the reset on a line of its own when it does not fit */

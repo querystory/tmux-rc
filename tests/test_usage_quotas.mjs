@@ -16,8 +16,11 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     assert.deepEqual(await page.locator(".uv-card h3").allTextContents(), ["5-hour 5h", "Weekly 7d"]); // no Weekly Fable
     const rows = weekly.locator(".uv-pick");
     assert.deepEqual((await rows.allTextContents()).map((t) => t.trim()).sort(),
-      ["Claude", "Claude & GPT", "Codex", "Fable", "Gemini"]); // each provider's only account: its quota, or the provider
-    // One account, one colour; its quotas by their lines, the plain one solid.
+      ["Claude", "Codex", "Gemini", "· Claude & GPT", "· Fable"]); // each provider's only account: its quota, or the provider
+    // An account's other quotas tucked under its row, their line and name only, without its chip again.
+    assert.deepEqual(await weekly.locator(".uv-read").evaluateAll((els) => els.map((e) => [e.classList.contains("uv-sub"), !!e.querySelector(".acct-badge")])),
+      [[false, true], [true, false], [false, true], [true, false], [false, true]]);
+    // One account, one colour; its quotas by their lines, the primary one solid (Antigravity's Gemini pool).
     // Each one's lines: its earlier windows, its current one, its forecast.
     const lines = () => weekly.locator(".uv-chart").evaluate((el) => window.echarts.getInstanceByDom(el).getOption().series
       .filter((s) => s.type === "line" && s.name).reduce((o, s) => ({ ...o, [s.name]: [...o[s.name] || [], s.lineStyle] }), {}));
@@ -25,6 +28,7 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     assert.equal(style.Fable[0].color, style.Claude[0].color);
     assert.equal(style.Gemini[0].color, style["Claude & GPT"][0].color);
     assert.equal(style.Claude[0].type, "solid");
+    assert.equal(style.Gemini[0].type, "solid");
     for (const i of [0, 2]) { // the line and its forecast, each its own
       assert.notDeepEqual(style.Fable[i].type, style.Claude[i].type);
       assert.notDeepEqual(style.Gemini[i].type, style["Claude & GPT"][i].type);
@@ -179,7 +183,7 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
         await route.fulfill({ response, json: { ...data, accounts: [...data.accounts, { ...work, dirs: ["~/.claude-two"] }] } });
       });
     });
-    const row = long.locator(".uv-card").nth(1).locator(".uv-read", { hasText: /a-rather.*Fable/ });
+    const row = long.locator(".uv-card").nth(1).locator(".uv-read:has-text('a-rather') + .uv-sub", { hasText: "Fable" });
     await row.locator(".uv-pick").click();
     await touch(long);
     const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1; };
