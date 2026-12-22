@@ -24,9 +24,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
 
-import markdown
-
-from . import accounts
+from . import accounts, scratch_markdown
 
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
@@ -255,35 +253,34 @@ def impact(body: str) -> list[dict] | None:
 
 
 class _Opening(HTMLParser):
-    """The text of a page's first paragraph that is not in a quote."""
+    """The text of a page's first paragraph that has some, outside quotes and folds."""
 
     def __init__(self):
         super().__init__()
-        self.said, self.quoted, self.state = [], 0, "before"  # then "in", then "done"
+        self.said, self.hidden, self.inside, self.done = [], 0, False, False
 
     def handle_starttag(self, tag, _attrs):
-        self.quoted += tag == "blockquote"
-        if tag == "p" and self.state == "before" and not self.quoted:
-            self.state = "in"
+        self.hidden += tag in ("blockquote", "details")
+        self.inside = self.inside or (tag == "p" and not self.hidden and not self.done)
 
     def handle_endtag(self, tag):
-        self.quoted -= tag == "blockquote"
-        if tag == "p" and self.state == "in":
-            self.state = "done"
+        self.hidden -= tag in ("blockquote", "details")
+        if tag == "p" and self.inside:  # one with no text (a screenshot) is passed over
+            self.inside, self.done = False, bool("".join(self.said).strip())
 
     def handle_data(self, data):
-        if self.state == "in":
+        if self.inside:
             self.said.append(data)
 
 
-@lru_cache(maxsize=4096)  # the export is read again on each change, mostly the same bodies
+@lru_cache(maxsize=256)  # the export is read again on each change, mostly the same bodies
 def summary(body: str) -> str:
     """A description's opening paragraph, the one sentence of what the user will notice
-    (AGENTS.md has each open so), as GitHub shows it: Markdown rendered, and its first
-    paragraph's text, so a heading, quote, table, comment or code block is passed over. Only
-    its start is rendered: the opening is near the top, and a long body takes milliseconds."""
+    (AGENTS.md has each open so): the body rendered as scratch renders Markdown, GitHub's way,
+    and its first paragraph with text, so headings, comments, code, quotes and folds are
+    passed over."""
     opening = _Opening()
-    opening.feed(markdown.markdown(body[:3000], extensions=["fenced_code", "tables"]))
+    opening.feed(scratch_markdown.convert(body)[1])
     return " ".join("".join(opening.said).split())[:300]
 
 
