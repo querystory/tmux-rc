@@ -107,8 +107,8 @@ Its **To** chip names that pane. The maker is the one the gallery's card names: 
 the session that wrote the page runs in now, whatever pane id its meta.json names. When no open pane can be confirmed
 the chip reads **Choose a pane**; picking any agent pane there moves the page to it, for
 every device, until that pane closes. The message box stays meanwhile, so you can write
-first and pick after: the text goes with the page to the pane you choose. Send stays
-greyed until then, and a tap on it says why.
+first and pick after: the text belongs to the page and stays in its box whichever pane
+you choose. Send stays greyed until then, and a tap on it says why.
 
 A page can also offer replies of its own, two ways, and neither sends anything by itself.
 A draft: inside the app's viewer the page posts `{pane, draft}` to its parent, and a page

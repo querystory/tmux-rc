@@ -1,15 +1,20 @@
 // The scratch viewer's footer keeps its message box whatever the page's pane: with none open
 // (it closed, or was never found) the To chip reads Choose a pane, the box still takes text,
-// and what was typed follows where messages go (the pane picked, or the folder when it closes). Runs app.js's useMaker and paintViewerForm
-// on a stub DOM.
+// and what was typed stays with its page. Runs app.js's own viewer form, submit handler,
+// compose and pruneDrafts on a stub DOM.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
 const app = readFileSync(new URL("../web/m/app.js", import.meta.url), "utf8");
-const from = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
-const block = from("const viewerDraft = ", "// The To chip") + from("const viewerKey = ", '$("viewer-to").onclick');
+const from = (start, end) => {
+  const a = app.indexOf(start), b = app.indexOf(end, a);
+  assert.ok(a >= 0 && b > a, `app.js has ${start}`);
+  return app.slice(a, b);
+};
+const block = from("function viewerDraft(", "// The To chip") + from("const viewerKey = ", 'enterSubmits($("viewer-form")')
+  + from("async function compose(", '$("reply-form").onsubmit') + from("function pruneDrafts(", "function updateComposer(");
 
 class Element {
   constructor(id) { this.id = id; this.attrs = {}; this.dataset = {}; this.kids = []; this.hidden = false; this.open = true; }
@@ -21,103 +26,102 @@ class Element {
 }
 let form;
 class Composer {
-  constructor(changed, error, { id }) { this.editor = new Element(id); this.typed = ""; }
+  constructor(changed, error, { id }) { this.changed = changed; this.editor = new Element(id); this.editor.composer = this; this.typed = ""; }
   segments() { return this.typed ? [{ text: this.typed }] : []; }
+  replace(segments) { this.typed = segments.map((s) => s.text).join(""); this.changed(); }
+  adopt(segments) { return segments; }
+  type(typed) { this.typed = typed; this.changed(); }
 }
 function harness(panes) {
   const els = {}; form = new Element("viewer-form");
   const $ = (id) => id === "viewer-form" ? form : els[id] ||= new Element(id);
-  const sandbox = { $, panes, Composer, document: { documentElement: { classList: { contains: () => false } } },
-    html() {}, text() {}, esc: (s) => s, paintMove() {}, formatHash: () => "", paneWhere: (p) => p.title, AGENT_TOOLS: new Set(["claude"]), onPeer: () => false,
-    viewerDrafts: new Map(), viewerTo: null, viewerShown: new Map(), viewerSent: null, moving: null, sending: false };
-  vm.runInNewContext(`${block}; this.useMaker = useMaker; this.reply = () => $("viewer-form").querySelector("#viewer-reply"); this.drafts = viewerDrafts; this.pending = (value) => { viewerSent = value; };`, sandbox);
-  return { ...sandbox, send: $("viewer-send") };
+  const h = { $, panes, server: null, posted: [] };
+  h.delivery = new Promise((resolve, reject) => { h.deliver = resolve; h.fail = reject; });
+  const sandbox = { $, panes, Composer, viewer: $("scratch-viewer"), document: { documentElement: { classList: { contains: () => false } } },
+    html() {}, text: (el, t) => { el.textContent = t; }, esc: (s) => s, paintMove() {}, formatHash: () => "", paneWhere: (p) => p.title,
+    AGENT_TOOLS: new Set(["claude"]), onPeer: () => false, inApp: (f) => f, viewerShot: () => false,
+    viewerDrafts: new Map(), viewerTo: null, moving: null, sending: false, active: null, launched: null,
+    drafts: new Map(), renderSidebar: { drafts: new Map() }, KEPT: "Not sent", rawNeedsYou: () => false, notice() {}, startState() {},
+    paneUrl: (id, path) => `${id}/${path}`, paneInput: { run: (id, f) => f() }, draftForm: async () => ({ append() {} }),
+    request: async (url) => { if (url.startsWith("/api/scratch/")) return h.server; h.posted.push(url); return h.delivery; } };
+  sandbox.render = () => sandbox.paintViewerForm();
+  vm.runInNewContext(`${block}; this.useMaker = useMaker; this.paintViewerForm = paintViewerForm; this.pruneDrafts = pruneDrafts;`, sandbox);
+  return Object.assign(h, { send: $("viewer-send"), useMaker: sandbox.useMaker, prune: sandbox.pruneDrafts,
+    box: () => form.querySelector("#viewer-reply")?.composer,
+    submit: () => form.onsubmit({ preventDefault() {} }) });
 }
-const agent = { pane_id: "%4", birth: "100", tool: "claude", session: "notes", title: "notes:draft" };
+const agent = { pane_id: "%4", birth: "100", tool: "claude", title: "notes:draft" };
+const other = { ...agent, pane_id: "%5", title: "notes:review" };
+const to = (folder, pane) => ({ pane: pane?.pane_id ?? null, birth: pane?.birth ?? null, folder, about: `Re scratch ${folder}: ` });
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("no open pane: the box stays, Send greyed until a pane is chosen", () => {
   const h = harness([agent]);
-  h.useMaker({ pane: "%9", birth: "1", folder: "orchard-map", about: "Re scratch orchard-map: " }); // its pane closed
-  const box = h.reply();
-  assert.ok(box, "the message box is there");
-  assert.equal(box.contentEditable, "true");
+  h.useMaker(to("orchard-map", { pane_id: "%9", birth: "1" })); // its pane closed
+  assert.equal(h.box().editor.contentEditable, "true");
   assert.equal(h.send.attrs["aria-disabled"], "true");
   assert.equal(h.$("viewer-to").hidden, true); // no pane to open
+  h.submit();
+  assert.equal(h.$("viewer-status").textContent, "Choose the pane to send to.");
 });
 
-test("what was typed before picking goes to the pane picked", () => {
-  const h = harness([agent]);
-  h.useMaker({ pane: null, birth: null, folder: "orchard-map", about: "Re scratch orchard-map: " });
-  const loose = h.drafts.get("scratch:orchard-map");
-  loose.typed = "label the pear rows";
-  h.useMaker({ pane: "%4", birth: "100", folder: "orchard-map", about: "Re scratch orchard-map: " });
-  assert.equal(h.drafts.get("%4@100"), loose);
-  assert.equal(h.reply(), loose.editor);
+test("a page's text stays in its box through a pick, a move and a close", () => {
+  const h = harness([agent, other]);
+  h.useMaker(to("orchard-map")); h.box().type("label the pear rows");
+  for (const pane of [agent, other]) {
+    h.useMaker(to("orchard-map", pane));
+    assert.equal(h.box().typed, "label the pear rows");
+    assert.equal(h.send.attrs["aria-disabled"], "false");
+  }
+  h.panes.length = 0; h.useMaker(to("orchard-map", other)); // the feed no longer has it
+  assert.equal(h.box().typed, "label the pear rows");
+  assert.equal(h.send.attrs["aria-disabled"], "true");
+});
+
+test("pages sharing a pane never show each other's text, whichever moves", () => {
+  const h = harness([agent, other]);
+  h.useMaker(to("orchard-map", agent)); h.useMaker(to("orchard-plan", agent));
+  h.box().type("the walnut rows");
+  h.useMaker(to("orchard-map", agent)); assert.equal(h.box().typed, "");
+  h.useMaker(to("orchard-map", other)); assert.equal(h.box().typed, "");
+  h.useMaker(to("orchard-plan", agent)); assert.equal(h.box().typed, "the walnut rows");
+});
+
+test("text written before picking a pane at a password prompt is kept, and can't go meanwhile", () => {
+  const asking = { ...agent, secret: true }, h = harness([asking]);
+  h.useMaker(to("orchard-map")); h.box().type("prune the plums");
+  h.useMaker(to("orchard-map", asking)); h.prune();
+  assert.equal(h.box().typed, "prune the plums");
+  assert.equal(h.box().editor.contentEditable, "false");
+  assert.equal(h.send.attrs["aria-disabled"], "true");
+  asking.secret = false; h.useMaker(to("orchard-map", asking));
   assert.equal(h.send.attrs["aria-disabled"], "false");
 });
 
-test("the pane closing keeps what was typed for it", () => {
-  const h = harness([agent]), to = { pane: "%4", birth: "100", folder: "orchard-map", about: "Re scratch orchard-map: " };
-  h.useMaker(to);
-  const typed = h.drafts.get("%4@100");
-  typed.typed = "and the plum rows";
-  h.panes.length = 0; h.useMaker(to); // the feed no longer has it
-  assert.equal(h.reply(), typed.editor);
-  assert.equal(h.drafts.get("scratch:orchard-map"), typed);
+test("text typed for a pane whose password prompt then appears is cleared, on screen or not", () => {
+  for (const next of ["orchard-map", "orchard-plan"]) {
+    const pane = { ...agent }, h = harness([pane]);
+    h.useMaker(to("orchard-map", pane));
+    const typed = h.box(); typed.type("hunter-two");
+    h.useMaker(to(next, pane)); pane.secret = true; h.prune();
+    assert.equal(typed.typed, "");
+  }
 });
 
-test("a pane closing while the viewer is shut hands its draft over on the next visit", () => {
-  const h = harness([agent]), to = { pane: "%4", birth: "100", folder: "orchard-map", about: "Re scratch orchard-map: " };
-  h.useMaker(to); h.drafts.get("%4@100").typed = "and the cherry rows";
-  const typed = h.drafts.get("%4@100");
-  h.panes.length = 0; h.useMaker({ ...to, pane: null, birth: null }); // reopened: the server finds no pane
-  assert.equal(h.reply(), typed.editor);
-});
-
-test("folders sharing a pane each find their own draft, wherever it went", () => {
-  const h = harness([agent]), to = (folder, pane = "%4", birth = "100") => ({ pane, birth, folder, about: `Re scratch ${folder}: ` });
-  h.useMaker(to("orchard-map")); h.useMaker(to("orchard-plan")); // both show %4's box
-  const typed = h.drafts.get("%4@100"); typed.typed = "the walnut rows";
-  h.panes.length = 0; h.useMaker(to("orchard-plan", null, null)); // %4 closes: the plan's box takes it
-  assert.equal(h.drafts.get("scratch:orchard-plan"), typed);
-  h.useMaker(to("orchard-map", null, null)); // the map's last box went with the plan: nothing to carry here
-  assert.equal(h.drafts.get("scratch:orchard-plan"), typed);
-  assert.notEqual(h.drafts.get("scratch:orchard-map"), typed);
-});
-
-// compose() empties a composer while its message is on the way and puts it back there on failure.
-test("the pane closing mid-send keeps the sent composer in the box", () => {
-  const h = harness([agent]), to = { pane: "%4", birth: "100", folder: "orchard-map", about: "Re scratch orchard-map: " };
-  h.useMaker(to);
-  const sent = h.drafts.get("%4@100");
-  h.pending(sent); // emptied, delivery pending
-  h.panes.length = 0; h.useMaker(to);
-  assert.equal(h.reply(), sent.editor);
-  assert.equal(h.drafts.get("scratch:orchard-map"), sent);
-});
-
-test("a draft typed for another pane mid-send never replaces the sent composer", () => {
-  const other = { ...agent, pane_id: "%5", title: "notes:review" };
-  const h = harness([agent, other]), to = { pane: "%4", birth: "100", folder: "orchard-map", about: "Re scratch orchard-map: " };
-  h.drafts.set("%5@100", Object.assign(new Composer(null, null, { id: "viewer-reply" }), { typed: "prune first" })); // B's own draft
-  h.useMaker(to);
-  const sent = h.drafts.get("%4@100");
-  h.pending(sent);
-  h.useMaker({ ...to, pane: "%5" }); h.useMaker(to); // A → B → A
-  assert.equal(h.drafts.get("%4@100"), sent);
-  assert.equal(h.reply(), sent.editor);
-  assert.equal(h.drafts.get("%5@100").typed, "prune first");
-});
-
-test("the sent composer follows a move made mid-send, and back", () => {
-  const other = { ...agent, pane_id: "%5", title: "notes:review" };
-  const h = harness([agent, other]), to = { pane: "%4", birth: "100", folder: "orchard-map", about: "Re scratch orchard-map: " };
-  h.useMaker(to);
-  const sent = h.drafts.get("%4@100");
-  h.pending(sent);
-  h.useMaker({ ...to, pane: "%5" });
-  assert.equal(h.reply(), sent.editor);
-  sent.typed = "and the quince"; h.useMaker(to);
-  assert.equal(h.drafts.get("%4@100"), sent);
-  assert.ok([...h.drafts.values()].includes(sent)); // where compose() looks for a viewer composer
-});
+for (const [name, change] of [
+  ["closes", (h) => { h.panes.length = 0; h.useMaker(to("orchard-map", agent)); }],
+  ["is swapped for another", (h) => h.useMaker(to("orchard-map", other))],
+]) {
+  test(`a send that fails after its pane ${name} comes back to the box on screen`, async () => {
+    const h = harness([agent, other]);
+    h.useMaker(to("orchard-map", agent)); h.box().type("and the quince");
+    h.server = { pane: "%4", birth: "100" };
+    const sent = h.submit(); await settle();
+    assert.deepEqual(h.posted, ["%4/compose"]);
+    assert.equal(h.box().typed, ""); // on its way
+    change(h);
+    h.fail(new Error("offline")); await sent;
+    assert.equal(h.box().typed, "and the quince");
+    assert.equal(h.$("viewer-status").textContent, "Not sent");
+  });
+}
