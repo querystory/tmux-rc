@@ -32,6 +32,10 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET /api/panes/{id}/history` | Colored scrollback rows above a live frame (`?before=&lines=`) |
 | `GET /api/history` | Fleet activity over time; `?before=<epoch ms>` pages back |
 | `GET /api/usage` | Each Claude and Codex account's plan windows, trend and projection ([design](design/plan-usage.md)) |
+| `GET /api/prs` | The pull requests that come from the panes ([design](design/pull-requests.md)); `of`, a link, repeated, for only those |
+| `GET /api/prs/diff` | The changed lines of one file of one, out of local git |
+| `GET /api/prs/shot` | One of CI's screenshots of one, out of local git: before, after or the difference |
+| `POST /api/prs/resume` | Resume the closed session one came from, in a new window |
 | `GET /api/recent` | Panes and scratch pages last opened |
 | `GET /api/version` | Web-asset hash plus feature flags the client gates on (`live_enabled`, `docs`, `scratch`) |
 
@@ -49,13 +53,15 @@ shaped for the phone and carries only the events new since the last parse.
 | `POST /api/panes/{id}/rename` | Rename the pane, its session, or both |
 | `POST /api/panes/{id}/close` | Kill the window that contains the pane |
 | `GET`/`POST /api/panes/{id}/expunge` | Preview, then kill the window and delete the agent session's local files ([design](design/expunge.md)) |
-| `POST /api/panes/{id}/move`, `/exit` | Resume the agent session on another account; type `/exit` into the pane left behind ([design](design/agent-accounts.md)) |
+| `POST /api/panes/{id}/move`, `/exit` | Resume the agent session on another account, or port it between Claude Code and Codex; type `/exit` into the pane an account move left behind ([design](design/agent-accounts.md)) |
+| `GET /api/panes/{id}/handoff/options`, `POST .../handoff/preview`, `POST .../handoff` | What a pane can hand off and to which agents; write an editable brief; start the chosen agent on the reviewed brief ([design](design/cross-harness-handoff.md)) |
 
 ### Sessions, accounts, workspace
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/launchers` | The **+** menu's entries (labels only; commands stay in the daemon, `TMUXRC_LAUNCHERS`) |
+| `GET /api/launchers` | The **+** menu's entries (labels only; commands stay in the daemon, `TMUXRC_LAUNCHERS`), and `more`: each known agent that is missing and can be installed now, with its install command to show |
+| `POST /api/agents/{name}/install` | Install a missing known agent, by name only, in a new `install-<name>` session (`install-<name>-2` and on beside an earlier one; the answer names its `pane_id`) ([setup](agent-setup.md)) |
 | `POST /api/windows`, `POST /api/sessions`, `GET /api/sessions/dirs` | Open a window or session running a configured launcher; directory suggestions |
 | `POST /api/launchers/models` `{launcher, cwd}` | The models a side-by-side entry may name |
 | `GET`/`POST /api/side-by-side`, `POST /api/side-by-side/source` `{cwd}`, `/repos` | The runs, each entry with the scratch pages its agent made (`pages`), else its closing message (`reply`); start one, `{cwd, prompt, entries: [{launcher, model?}]}`; the commit one would start from and what is uncommitted ([design](design/side-by-side.md)) |
