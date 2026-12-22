@@ -635,7 +635,11 @@ def witness(item: dict, arrived: bool) -> None:
     the pane its page first came under is its first writer's (a handoff,
     scratch_publish.stamp), and one naming any other pane is a reviser's."""
     key = (item["name"], item["inode"])
-    pane = item["pane"] if item["read"] else None  # none yet, or meta.json half-written
+    if not item["read"]:  # meta.json half-written: no word on its mark or pane
+        if arrived and key not in _ineligible:
+            _making.add(key)
+        return
+    pane = item["pane"]
     if item["page"] and item["revising"] and key in _bare and pane:
         _handoff.setdefault(key, pane)
     moved = bool(pane) and _handoff.get(key, pane) != pane and (  # off its handoff's pane
@@ -698,6 +702,9 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
         if (i["name"], i["inode"]) in _making and (i["name"], i["inode"]) not in _first:
             witness(i, arrived=False)  # landed by time alone (a lone PDF): no scan reread it
         seen = _first.get((i["name"], i["inode"]))  # once: a scan may drop it meanwhile
+        if not seen and (i["name"], i["inode"]) in _making and now - i["updated"] < _RETRY:
+            later([i])  # a first page not yet read whole
+            continue
         if not seen or now - seen[1] >= _RETRY:  # not a first page seen landing, or too late
             continue
         if not seen[0]:  # meta.json's pane still to come
