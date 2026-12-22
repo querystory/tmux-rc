@@ -105,23 +105,26 @@ def test_server_stopping_under_an_empty_deck_bumps_the_version(inventory, monkey
 
 
 def test_each_tmux_server_that_appears_is_told_once(inventory, monkeypatch):
-    """What tmux must be told (the scratch dir) waits for a server, after a reboot too."""
+    """What tmux must be told (the scratch dir) waits for a server, after a reboot too; a
+    replacement between two ticks is a new server, and a failed telling is tried again."""
     w, panes = inventory
     panes.clear()
-    told, running = [], False
-    w._on_server = lambda: told.append(running)
-    monkeypatch.setattr(W.tmux, "server_running", lambda: running)
+    told, server, ok = [], None, True
+    w._on_server = lambda: told.append(server) or ok
+    monkeypatch.setattr(W.tmux, "server_running", lambda: server is not None)
+    monkeypatch.setattr(W.tmux, "server_uid", lambda: server)
     w._tick()
     assert told == []
-    running = True
+    server = "boot:100"
     w._tick()
     w._tick()
-    assert told == [True]
-    running = False
+    assert told == ["boot:100"]
+    server, ok = "boot:200", False  # replaced between ticks; its first telling fails
     w._tick()
-    running = True
+    ok = True
     w._tick()
-    assert told == [True, True]
+    w._tick()
+    assert told == ["boot:100", "boot:200", "boot:200"]
 
 
 def test_failed_discovery_stays_loading_then_recovers(inventory, monkeypatch):

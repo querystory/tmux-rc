@@ -79,7 +79,10 @@ environment: `TMUXRC_SCRATCH_DIR`, `TMUXRC_SCRATCH_URL`, and `TMUXRC_SCRATCH_LOC
 behind your login: an agent that requests it gets a login redirect and cannot tell whether
 its page works, so it checks against the daemon directly. **Only panes opened after that
 inherit them**: shells and agents already running keep the environment they started with.
-In a new pane, `env | grep SCRATCH` shows them. Each restart re-applies the setting, so a variable that is
+In a new pane, `env | grep SCRATCH` shows them. A tmux server the daemon starts (Restore or
+Resume after a reboot) has them from its first pane; one you start yourself gets them
+on the daemon's next look, within two seconds, so only a pane opened before that misses
+them. Each restart re-applies the setting, so a variable that is
 no longer configured is removed rather than left pointing at nothing. Turning the flag off
 stops the writes but leaves the last values in place until tmux restarts or you run
 `tmux set-environment -gu` on them.
