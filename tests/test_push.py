@@ -1414,6 +1414,9 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(tmp_path):
     for turn, prompt in (("m0", "Proceed?"), ("m1", "Proceed now?")):
         settle(held(prompt=prompt, context=None), turn)
     assert len(sender.payloads) == 8
+    for command in ("ls", "rm"):  # unrestated approvals of two commands: two asks
+        settle(held(command, ask=None), command)
+    assert [p["actions"] for p in sender.payloads[8:]] == [[], []]
 
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
