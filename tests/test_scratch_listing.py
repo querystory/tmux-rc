@@ -821,6 +821,8 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
     os.utime(tmp_path / "status" / "thumb.webp", (now + 5, now + 5))  # shot again: a new URL
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
     assert made[0]["thumb"] == f"status/thumb.webp?v={int(now) + 5}"
+    # A starting daemon shows no panes yet: that is no answer (a 503), not "none made".
+    assert scratch.made_by(tmp_path, "%9", [], [], lambda e: e["running"]["tmux_pane"]) is None
 
 
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
