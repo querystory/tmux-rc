@@ -104,7 +104,7 @@ round found real bugs, and at most twice. Merge only on the user's explicit word
 
 ## A PR description opens with what the user will notice
 
-Its first line is one plain sentence of what changes for the person using the app, with no
+Its first paragraph is one plain sentence of what changes for the person using the app, with no
 jargon or internal names; headings, stacking notes and the why come after it. The PR view shows
 that sentence under the title, so it is what the user decides on.
 

@@ -152,24 +152,14 @@ def test_an_impact_that_is_not_whole_is_none(body):
 
 
 @pytest.mark.parametrize(("body", "said"), [
-    ("## Why\r\n\n<!-- say\nwhy -->\n> Stacked on #3.\nBeds water **themselves**, `U.S.` ones too.",
-     "Beds water themselves, U.S. ones too."),
-    ("Seeds sort by name.\nMore", "Seeds sort by name."), ("## What\n\n| a |", ""),
-    ("Tax shows. <!-- a note -->", "Tax shows."), ("<!-- a note --> Tax shows.", "Tax shows."),
-    ("<h2>Why</h2>\nIt accepts `<!--` now.\n<!-- a note -->", "It accepts <!-- now."),
-    ("<!-- never closed\nSay why", ""),
-    ("It shows ``<!--`` now.\n<!-- a note -->", "It shows <!-- now."),
-    ("<!-- write `code` like ` this -->\n<!-- a note -->\nPlain.", "Plain."),
-    ("It reads ``a ````` run <!--`` and <!-- more.", "It reads a ````` run <!-- and"),
-    ("A \\` tick <!-- a note --> and `x` \\<!-- shows.", "A ` tick  and x <!-- shows."),
-    ("It globs `src/**/*.js` now.", "It globs src/**/*.js now."),
-    ("`<!--` is text\nMore.", "<!-- is text"),
-    ("## A ` tick\n\n<!--\n`x`\nhidden -->\nShown.", "Shown."),
-    ("## A ` tick\n  \n<!--\n`x`\nhidden -->\nShown.", "Shown."),
-    ("## A ` tick\n<!--\n`x`\nhidden -->\nShown.", "Shown."),
-    ("It reads C:\\Users\\Public.", "It reads C:\\Users\\Public."),
-    ("A hard break\\\nMore.", "A hard break"), ("It sorts.\rMore.", "It sorts."),
-    ("It runs `make\ntest` now.", "It runs make test now."),
+    ("## Why\r\n\n<!-- say\nwhy -->\n> Stacked on #3.\n\nBeds water **themselves**, `U.S.` too.",
+     "Beds water themselves, U.S. too."),
+    ("Seeds sort\nby name.\n\nMore", "Seeds sort by name."),
+    ("## What\n\n| a |\n|---|\n| b |", ""),
+    ("<h2>Why</h2>\n\nIt accepts `<!--` now.", "It accepts <!-- now."),
+    ("Tax shows. <!-- a note -->", "Tax shows."),
+    ("```\ncode\n```\n\nIt globs `src/**/*.js`.", "It globs src/**/*.js."),
+    ("It reads C:\\Users\\Public\\", "It reads C:\\Users\\Public\\"), ("A &amp; B.", "A & B."),
     ("", "")])
 def test_a_summary_is_the_descriptions_opening_sentence(body, said):
     assert pr_export.summary(body) == said

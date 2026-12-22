@@ -15,14 +15,16 @@ import hashlib
 import json
 import logging
 import os
-import string
 import threading
 import time
 from collections.abc import Iterator
 from datetime import datetime
-from functools import cache
+from functools import cache, lru_cache
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
+
+import markdown
 
 from . import accounts
 
@@ -252,60 +254,37 @@ def impact(body: str) -> list[dict] | None:
             for name, word, why, _ in rows]
 
 
-def _ticks(text: str, at: int) -> int:
-    """How long the run of backticks at `at` is."""
-    end = at
-    while text.startswith("`", end):
-        end += 1
-    return end - at
+class _Opening(HTMLParser):
+    """The text of a page's first paragraph that is not in a quote."""
+
+    def __init__(self):
+        super().__init__()
+        self.said, self.quoted, self.state = [], 0, "before"  # then "in", then "done"
+
+    def handle_starttag(self, tag, _attrs):
+        self.quoted += tag == "blockquote"
+        if tag == "p" and self.state == "before" and not self.quoted:
+            self.state = "in"
+
+    def handle_endtag(self, tag):
+        self.quoted -= tag == "blockquote"
+        if tag == "p" and self.state == "in":
+            self.state = "done"
+
+    def handle_data(self, data):
+        if self.state == "in":
+            self.said.append(data)
 
 
-def _block_end(text: str, at: int, lead: str) -> int:
-    """Where the block `at` is in ends, as a code span cannot cross it: a heading, quote, table
-    or HTML line (`lead`, its first character) at its own line's end, a paragraph before a blank
-    line or one of those."""
-    pos = text.find("\n", at)
-    if pos < 0 or (lead and lead in "#>|<"):
-        return len(text) if pos < 0 else pos
-    for line in text[pos + 1:].split("\n"):
-        if not line.strip() or line.lstrip()[0] in "#>|<":
-            return pos
-        pos += len(line) + 1
-    return len(text)
-
-
+@lru_cache(maxsize=4096)  # the export is read again on each change, mostly the same bodies
 def summary(body: str) -> str:
-    """A description's opening line, the one sentence of what the user will notice (AGENTS.md
-    has each open so), as GitHub shows it: its first line that is not a heading, quote, table
-    or HTML, read in source order without comments, bold marks, escapes or code span marks."""
-    body = body.replace("\r\n", "\n").replace("\r", "\n")
-    line, lead, at = [], "", 0  # the line so far, and the source character its text opens with
-    while at <= len(body):
-        if at == len(body) or body[at] == "\n":
-            if lead and lead not in "#>|<" and (text := "".join(line).strip()):
-                return text[:300]
-            line, lead, at = [], "", at + 1
-            continue
-        piece, step = body[at], 1
-        if body.startswith("<!--", at):  # hidden on GitHub, an unclosed one to the end
-            end = body.find("-->", at + 4)
-            piece, step = "", (len(body) if end < 0 else end + 3) - at
-        elif body.startswith("**", at):
-            piece, step = "", 2
-        elif body.startswith("\\\n", at):  # a hard break: the line still ends
-            piece = ""
-        elif body[at] == "\\" and body[at + 1:at + 2] in set(string.punctuation):  # only itself
-            piece, step = body[at + 1:at + 2], 2
-        elif ticks := _ticks(body, at):  # a code span closes on a run as long, its text as is
-            end, limit = at + ticks, _block_end(body, at, lead)
-            while (end := body.find("`", end, limit)) >= 0 and (n := _ticks(body, end)) != ticks:
-                end += n
-            piece = body[at:at + ticks] if end < 0 else body[at + ticks:end].replace("\n", " ")
-            step = ticks if end < 0 else end + ticks - at
-        lead = lead or (body[at] if piece.strip() else "")
-        line.append(piece)
-        at += step
-    return ""
+    """A description's opening paragraph, the one sentence of what the user will notice
+    (AGENTS.md has each open so), as GitHub shows it: Markdown rendered, and its first
+    paragraph's text, so a heading, quote, table, comment or code block is passed over. Only
+    its start is rendered: the opening is near the top, and a long body takes milliseconds."""
+    opening = _Opening()
+    opening.feed(markdown.markdown(body[:3000], extensions=["fenced_code", "tables"]))
+    return " ".join("".join(opening.said).split())[:300]
 
 
 def moved(comment: str) -> list[str]:
