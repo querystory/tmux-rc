@@ -52,6 +52,7 @@ _ineligible: set[tuple] = set()  # (name, inode) restored by act, or seen revise
 _finished: set[tuple] = set()  # (name, inode) witness has seen with its page landed
 _paged: set[tuple] = set()  # (name, inode) witness has seen with a page and no update mark
 _bare: set[tuple] = set()  # (name, inode) witness has seen with no page yet
+_handoff: dict[tuple, str] = {}  # (name, inode) -> the pane under whose mark its page came
 SEARCHER = "scratch-writers"  # the author search's thread
 _QUEUE = threading.Lock()
 _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
@@ -630,10 +631,12 @@ def witness(item: dict, arrived: bool) -> None:
     as it was first seen finished, which starts its window (_recordable). A pane still to
     be named then is taken from the next read. A folder restored from the archive, or
     seen with a page under an update mark before its writer was recorded, is the
-    search's, unless the folder was seen with no page before the mark: then the mark is
-    its first writer's (a handoff, scratch_publish.stamp)."""
+    search's, unless the folder was seen with no page before the mark: then a mark naming
+    the pane its page first came under is its first writer's (a handoff,
+    scratch_publish.stamp), and one naming any other pane is a reviser's."""
     key = (item["name"], item["inode"])
-    if item["revising"] and (key in _paged or (item["page"] and key not in _bare)):
+    if item["revising"] and (key in _paged or (item["page"] and (
+            key not in _bare or _handoff.setdefault(key, item["pane"]) != item["pane"]))):
         _ineligible.add(key)  # a page revised: whoever named a pane since may be its reviser
     elif not item["page"]:
         _bare.add(key)
