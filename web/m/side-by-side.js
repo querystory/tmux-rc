@@ -207,23 +207,24 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || loading, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
     if (key === drawn) return;
     drawn = key;
-    if (!run) {
-      const done = runs.filter((r) => r.pick != null);
-      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2><button type="button" id="sbs-new" class="icon-button fab" data-act="new" aria-label="New comparison" title="New comparison">${licon("plus")}</button></div>${!runs.length ? `<p class="muted">${panes && !loading ? "No comparisons yet. Start one from New session." : "Reading the comparisons..."}</p>`
-        : `${open.length ? `<h3>${todo}</h3>${open.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
-      return;
-    }
     // A repaint keeps the keyboard's place, or the heading when its control is gone.
     const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
-    const prompt = `${run.id}/prompt`;
-    card.innerHTML = `<div class="landing-head">${runs.length > 1 ? `<button type="button" class="icon-button" data-act="runs" aria-label="All comparisons">${licon("back", 18)}</button>` : ""}<h2 tabindex="-1"${promptNamed(run) ? ' class="sbs-asked"' : ""}>${esc(run.name)}</h2></div>
+    const add = `<button type="button" id="sbs-new" class="icon-button fab" data-act="new" aria-label="New comparison" title="New comparison">${licon("plus")}</button>`; // New session's sheet, comparing: on the list and on a run, as one run opens straight in
+    if (!run) {
+      const done = runs.filter((r) => r.pick != null);
+      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2>${add}</div>${!runs.length ? `<p class="muted">${panes && !loading ? "No comparisons yet. Start one from New session." : "Reading the comparisons..."}</p>`
+        : `${open.length ? `<h3>${todo}</h3>${open.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
+    } else {
+      const prompt = `${run.id}/prompt`;
+      card.innerHTML = `<div class="landing-head">${runs.length > 1 ? `<button type="button" class="icon-button" data-act="runs" aria-label="All comparisons">${licon("back", 18)}</button>` : ""}<h2 tabindex="-1"${promptNamed(run) ? ' class="sbs-asked"' : ""}>${esc(run.name)}</h2>${add}</div>
       <details class="sbs-prompt" data-file="${esc(prompt)}"${opened.has(prompt) ? " open" : ""}><summary>Prompt</summary><p>${esc(run.prompt)}</p></details>
       <p class="muted" title="${esc(run.repo)}">${esc(repoOf(run))} · ${esc(run.from)} <code>${esc(run.base.slice(0, 7))}</code> · ${esc(since({ state_since: run.created }))} ago</p>
       <div class="sbs-grid">${run.entries.map((e, n) => [n !== run.pick, entry(run, e, n)]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).join("")}</div>${comparison(run)}
       <div class="restore-actions">${run.pick == null ? `<button type="button" data-pick="-1"${busy ? " disabled" : ""}>Pick none of them</button>` : run.pick < 0 ? `<button type="button" data-pick="null"${busy ? " disabled" : ""}>Undo: none picked</button>` : ""}<button type="button" data-act="refresh">Refresh</button></div>
       <p class="muted">Pages and messages are the agents' own words. No tests are run here.</p>`;
-    card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
-    card.querySelectorAll("[data-pages]").forEach((el) => pages(el, everyone(run)[el.dataset.pages].pages));
+      card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
+      card.querySelectorAll("[data-pages]").forEach((el) => pages(el, everyone(run)[el.dataset.pages].pages));
+    }
     const same = data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
     if (on) (same?.querySelector("summary") || same || card.querySelector("h2")).focus({ preventScroll: true });
   }
@@ -282,7 +283,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.continue) carryOn(+b.continue);
     if (b.commit) act("commit", { entry: +b.commit });
     if (b.request) { const e = current().entries[b.request]; if (askable(e)) go(paneOf(e).pane_id, e.ask); else render(); } // a draft: sending is the user's
-    if (b.act === "new") { launch(e.target.closest("button")); compare(true); } // New session's sheet, comparing
+    if (b.act === "new") { launch(e.target.closest("button")); compare(true); }
     if (b.act === "refresh") load().then(read);
     if (b.act === "read" && !b.why) quickRead(at);
     if (b.act === "review" && !b.why) choose(current());
