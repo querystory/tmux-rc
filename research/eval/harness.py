@@ -43,7 +43,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -135,7 +135,8 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
     }), patch.object(classify_mod, "processes", lambda _pid: list(procs)), \
          patch.object(classify_mod, "proc_stdin", lambda _pid: "/dev/pts/0"), \
          patch.object(tmux, "proc_read", lambda p, name:  # one foreground group, group 0
-                      procs[p] if name == "cmdline" else f"{p} (x) S 0 0 0 0 0"):
+                      procs[p] if name == "cmdline" else f"{p} (x) S 0 0 0 0 0"), \
+         patch.dict(classify_mod._replies, clear=True):  # each run asks for its own buttons
         return classify(
             pane, sample.capture, llm_fn=llm_fn, prior=list(sample.prior),
             repository=sample.repository, known=sample.known_repositories,
@@ -541,6 +542,15 @@ def evaluate(sample: Sample, classify_llm, judge_llm) -> Result:
         judge_reason=reason,
         candidate=candidate,
     )
+
+
+def majority(runs: list[Result]) -> Result:
+    """One verdict from repeated runs of a sample: it passes when most of them did, and
+    reads as the first run that agrees, its name carrying the count ("… (2/3)")."""
+    passes = sum(r.passed for r in runs)
+    verdict = passes * 2 > len(runs)
+    first = next(r for r in runs if r.passed == verdict)
+    return replace(first, name=f"{first.name} ({passes}/{len(runs)})") if len(runs) > 1 else first
 
 
 def format_table(results: list[Result]) -> str:
