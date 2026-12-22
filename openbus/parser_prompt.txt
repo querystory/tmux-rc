@@ -49,9 +49,10 @@ A finished turn (its stamp above the agent's own EMPTY input box, a bare ❯/›
 with "-- INSERT --") is what its final message leaves the user: a message that waits on
 them — a question, a decision, 'say X and I'll…', 'tell me when that's run', "your call:"
 — is "waiting" on "user", with that ask as a text "question" and the exact replies it
-invites ("done", "push", "yes, make the PR") as "offers". A question in its last lines
-asks the user however it is introduced: "Next up is #12: should it retry or fail?" asks
-them to decide #12. A message that only reports what was done and asks nothing is idle. A prompt the TOOL is holding open — a
+invites ("done", "push", "yes, make the PR") as "offers". A question in its last lines is
+put to the user even when it follows a long report or names the next item ("Next on the
+list is the cache: retry or fail?"); a message that only reports what was done and asks
+nothing is idle. A prompt the TOOL is holding open — a
 permission/approval box, a y/n confirmation, a selection menu, a prompt visibly awaiting a
 typed answer, where the choice IS the live bottom of the screen (no empty input box below
 it) — is a question in its own answer_style.
