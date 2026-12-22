@@ -466,16 +466,20 @@ def maker(root: Path, name: str, states: list[dict],
     daemon hands its own to every session it serves. No writer checked, no target."""
     if not (item := named(root, name)):
         return None
+    hint = item["pane"]  # meta.json's, checked below whatever resolve made of it
     # waits for the author's search: a message must not go to the wrong agent
     panes = resolve([item], states, [], pane_of, wait=True)
-    pane = panes.get(item["pane"])
-    return pane if pane and (item["sure"] or runs(pane, item["session_id"])) else None
+    if item["sure"]:
+        return panes.get(item["pane"])
+    pane = panes.get(hint)
+    return pane if pane and runs(pane, item["session_id"]) else None
 
 
 def runs(pane: dict, session: str | None) -> bool:
     """Whether the agent running in `pane` now is `session`."""
     try:
-        return bool(session) and expunge.identify(pane["birth"], "").session_id == session
+        return bool(session) and expunge.identify(  # a Codex one by its pane's title
+            pane["birth"], "", title=pane.get("title") or "").session_id == session
     except (expunge.Empty, expunge.Refused, KeyError, OSError, ValueError):
         return False
 
@@ -655,11 +659,17 @@ def daemon_panes() -> set[str]:
                 env = dict(kv.partition("=")[::2]
                            for kv in tmux.proc_read(pid, "environ").split("\0"))
                 started = env.get("TMUX", "").split(",")[1:2]
-                if env.get("TMUX_PANE") and started and (started == [server] or not tmux.proc_read(
-                        started[0], "comm").startswith("tmux")):
+                if env.get("TMUX_PANE") and started and (started == [server] or _gone(started[0])):
                     found.add(env["TMUX_PANE"])
         _daemons[:] = [time.monotonic(), found]
     return _daemons[1]
+
+
+def _gone(server: str) -> bool:
+    """Whether this tmux server pid has exited: no process, a zombie not reaped yet, or
+    another program that took its pid."""
+    stat = tmux.proc_stat(server)
+    return not stat or stat[0] == "Z" or not tmux.proc_read(server, "comm").startswith("tmux")
 
 
 def server_of(pane: dict) -> str | None:

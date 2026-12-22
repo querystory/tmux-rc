@@ -639,7 +639,7 @@ def test_the_maker_is_its_meta_pane_only_while_its_writer_runs_there(tmp_path, m
     monkeypatch.setattr(agent_history, "writers", lambda *_: {})
     there = {"999999999": "w1"}  # no such pid: its age unknown, so it was open then
 
-    def identify(birth, _screen):
+    def identify(birth, _screen, title=""):
         if birth not in there:
             raise scratch.expunge.Empty("no agent")
         return SimpleNamespace(session_id=there[birth])
@@ -656,6 +656,13 @@ def test_the_maker_is_its_meta_pane_only_while_its_writer_runs_there(tmp_path, m
     assert scratch.maker(tmp_path, "mine", live) is None
     assert [scratch.maker(tmp_path, n, live) for n in ("unsigned", "none", "gone", "..")] == [
         None] * 4
+    # The writer is back in %7, which a Codex daemon also names: the check still finds it,
+    # though only the index knows the writer (no agent-history binary).
+    there["999999999"] = "w1"
+    monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%7"})
+    monkeypatch.setattr(agent_history, "indexed", lambda ids: {
+        sid: {"session_id": sid, "harness": "claude"} for sid in ids})
+    assert scratch.maker(tmp_path, "mine", live) == live[0]
 
 
 def test_a_codex_page_goes_to_its_writer_never_to_the_pane_codex_stamped(tmp_path, monkeypatch):
@@ -747,6 +754,8 @@ def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):
              "13": ("bash", "bash\0-c\0codex app-server\0", f"{here}TMUX_PANE=%7\0"),
              "17": ("codex", "/opt/codex\0app-server\0", f"{there}TMUX_PANE=%4\0"),  # elsewhere
              "600": ("tmux: server", "tmux\0", ""),  # elsewhere is still running
+             "700": ("tmux: server", "tmux\0", ""),  # exited, not reaped yet: a zombie
+             "19": ("codex", "/opt/codex\0app-server\0", "TMUX=/s,700,0\0TMUX_PANE=%2\0"),
              "18": ("codex", "/opt/codex\0app-server\0",  # a server gone: its %6 is ours now
                     "TMUX=/tmp/tmux-1/default,400,0\0TMUX_PANE=%6\0"),
              "14": ("codex", "/opt/codex\0app-server\0", "HOME=/h\0")}  # outside tmux
@@ -754,11 +763,13 @@ def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):
     monkeypatch.setattr(scratch.os, "listdir", lambda _d: [*procs, "self"])
     monkeypatch.setattr(scratch.tmux, "proc_read",
                         lambda pid, name: procs.get(pid, ("",) * 3)[fields.index(name)])
+    monkeypatch.setattr(scratch.tmux, "proc_stat",
+                        lambda pid: [] if pid not in procs else ["Z" if pid == "700" else "S"])
     monkeypatch.setattr(scratch.tmux, "server_uid", lambda: "boot:500")
     monkeypatch.setattr(scratch, "_daemons", [float("-inf"), set()])
-    assert DAEMON_PANES() == {"%3", "%6"}
+    assert DAEMON_PANES() == {"%2", "%3", "%6"}
     procs["15"] = ("codex", "/opt/codex\0app-server\0", f"{here}TMUX_PANE=%8\0")
-    assert DAEMON_PANES() == {"%3", "%6"}  # read again only after DAEMONS seconds
+    assert DAEMON_PANES() == {"%2", "%3", "%6"}  # read again only after DAEMONS seconds
 
 
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
@@ -767,39 +778,48 @@ def test_a_daemon_outliving_its_tmux_server_has_its_pane_id_distrusted(tmp_path,
     # again, to some other pane, and the daemon's sessions still stamp %0. Two private
     # servers, each stopped by its own pid, never kill-server.
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
-    pids = []
+    servers, daemon = [], None
 
     def server(name):
         out = subprocess.run(["tmux", "-f", "/dev/null", "-L", name, "new-session", "-d", "-P",
                               "-F", "#{pane_id} #{pid} #{socket_path}", "sleep 60"], env=env,
                              text=True, capture_output=True, check=True).stdout.split()
-        pids.append(int(out[1]))
+        servers.append(out[1])
         return out
+
+    def stop(pid):
+        servers.remove(pid)
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(int(pid), signal.SIGTERM)
+
+    def distrusted():
+        monkeypatch.setattr(scratch, "_daemons", [float("-inf"), set()])
+        return DAEMON_PANES()
     tag = uuid.uuid4().hex[:8]
     try:
         old_pane, old_pid, old_socket = server(f"tmuxrc-old-{tag}")
         new_pane, new_pid, _ = server(f"tmuxrc-new-{tag}")
         assert old_pane == new_pane  # the id dealt out again
         shutil.copy("/bin/sh", tmp_path / "codex")  # comm "codex", argv[1] "app-server"
-        (tmp_path / "app-server").write_text("sleep 60\n")
-        daemon = subprocess.Popen(["./codex", "app-server"], cwd=tmp_path, env={
-            **env, "TMUX": f"{old_socket},{old_pid},0", "TMUX_PANE": old_pane})
-        pids.append(daemon.pid)
+        (tmp_path / "app-server").write_text("read line\n")  # waits on its stdin, no child
+        daemon = subprocess.Popen(["./codex", "app-server"], cwd=tmp_path, stdin=subprocess.PIPE,
+                                  env={**env, "TMUX": f"{old_socket},{old_pid},0",
+                                       "TMUX_PANE": old_pane})
         monkeypatch.setattr(scratch.os, "listdir", lambda _d: [str(daemon.pid)])
         monkeypatch.setattr(scratch.tmux, "server_uid", lambda: f"boot:{new_pid}")
-        monkeypatch.setattr(scratch, "_daemons", [float("-inf"), set()])
-        assert DAEMON_PANES() == set()  # its server still runs: its %0 is not ours
-        os.kill(int(old_pid), signal.SIGTERM)
-        for _ in range(100):
-            if not os.path.exists(f"/proc/{old_pid}"):
+        assert distrusted() == set()  # its server still runs: its %0 is not ours
+        stop(old_pid)
+        for _ in range(100):  # exited, reaped or not
+            if distrusted():
                 break
             time.sleep(0.05)
-        monkeypatch.setattr(scratch, "_daemons", [float("-inf"), set()])
-        assert DAEMON_PANES() == {new_pane}
+        assert distrusted() == {new_pane}
     finally:
-        for pid in pids:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGTERM)
+        if daemon:
+            daemon.kill()
+            daemon.wait()
+        while servers:
+            stop(servers[-1])
 
 
 def test_a_page_moved_to_a_pane_goes_there_while_that_pane_lives(tmp_path, monkeypatch):
