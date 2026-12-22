@@ -1617,9 +1617,7 @@ function render() {
     ...(Array.isArray(pane?.status_entries) ? pane.status_entries.slice(0, 4) : []),
     ({ "plan mode": "Plan mode", "accept edits": "Accept edits", "bypass permissions": "Bypass permissions" })[pane?.mode],
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
-  // They sit under the terminal: changing its height in the frame that also changes them
-  // keeps the view where it was, at the tail if it followed it.
-  holdView(() => reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value)));
+  reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
   // A quota-blocked agy pane's reason, and a restart on gcloud ADC where a launcher sets it up.
   const next = quotaNext(pane && { ...pane, credits_off: accounts.creditsOff(pane.pane_id) }, usage);
   show("quota-next", !!(next?.why || next?.launcher)); show("quota-restart", !!next?.launcher);
@@ -1959,40 +1957,8 @@ $("tall-rows").onchange = (e) => {
   e.target.value = tallRows; store("tmuxrc-tall-rows", tallRows); refitNow();
 };
 
-function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = footerRows = paintedRows = 0; resetEarlier(); }
-// The tail is where the user types: the status rows the daemon finds under it (`footer`, with
-// each frame) are on the chips and card already, so they stay a scroll below.
-//
-// Where the view is has to be asked before rows, count or height change, and is restored
-// after: the old position says nothing in the new frame. So it is judged at the height last
-// settled at (termHeight), which a resize (the session chips landing after the frame)
-// leaves behind until the observer sees it. A box that grew (the keyboard closing) may have
-// had its position clamped by then, so the last one scrolled to (termTop) stands in.
-//
-// The count comes late, and goes while a menu is up: the view is placed by the count of the
-// frame on screen (paintedRows), measured on the old frame and put back on the new one, so
-// rows that arrive keep their place below the input, and a count whose frame a selection
-// holds back moves nothing yet.
-let termHeight = 0, termTop = 0, footerRows = 0, paintedRows = 0, rowsPast = 0;
-function tailTop(rows, height) {
-  const s = $("terminal-scroll"), row = rows > 0 && captureLines[shown.kept.findIndex((i) => i >= shown.count - rows)];
-  return Math.max(0, (row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight) - height);
-}
-// "input", or reading the rows below it: "end" at the last one, "rows" on the way there,
-// `rowsPast` px past the input, which a frame or a resize then keeps.
-// "" further up, where the user is reading and the view is left alone.
-function following(top = $("terminal-scroll").scrollTop) {
-  const s = $("terminal-scroll"), height = termHeight || s.clientHeight, input = tailTop(paintedRows, height);
-  if (top < input - FOLLOW_SLACK_PX) return "";
-  if (top <= input + 1) return "input";
-  rowsPast = top - input;
-  return top + height >= s.scrollHeight - 1 ? "end" : "rows";
-}
-function toTail(at = "input") {
-  const s = $("terminal-scroll");
-  s.scrollTop = at === "end" ? s.scrollHeight : tailTop(paintedRows, s.clientHeight) + (at === "rows" ? rowsPast : 0);
-  termHeight = s.clientHeight;
-}
+function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = 0; resetEarlier(); }
+const following = () => { const s = $("terminal-scroll"); return s.scrollTop + s.clientHeight >= s.scrollHeight - FOLLOW_SLACK_PX; };
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
 // <pre>'s `white-space: pre` the layout and copied text are exactly what one innerHTML of
 // the whole frame gave — no extra CSS, and no block children to lose the newlines. The
@@ -2053,8 +2019,8 @@ function paintCapture(force = false) {
   if (earlier.top === earlier.end && !earlier.busy && follow) earlier.top = earlier.end = top;
   if (!follow && !force && earlier.end < top && !backingOff()) { loadEarlier(); return; }
   paintLines(lines);
-  paintedFrame = latestFrame; shownTop = top; shown = lines; paintedRows = footerRows; noteChord();
-  if (follow) toTail(follow);
+  paintedFrame = latestFrame; shownTop = top; shown = lines; noteChord();
+  if (follow) scroll.scrollTop = scroll.scrollHeight;
   loadEarlier();
 }
 function resetEarlier(top = 0, screen = "") {
@@ -2077,7 +2043,7 @@ function holdView(change, ifAbove = false) {
   const y = mark.getBoundingClientRect().top;
   const hold = !ifAbove || !$("earlier").firstChild || y < box.getBoundingClientRect().top; // nothing above: the frame it is
   change();
-  if (tail) toTail(tail);
+  if (tail) box.scrollTop = box.scrollHeight;
   else if (hold) box.scrollTop += mark.getBoundingClientRect().top - y;
 }
 const backingOff = () => performance.now() - (earlier.failed ?? -Infinity) < 3000; // after a failed request
@@ -2114,7 +2080,7 @@ async function loadEarlier() {
     const tail = following();
     for (const [node, markup] of redraws) draw(node, markup);
     pre.append(...held); Object.assign(h, { end: heldEnd, tail: heldTail, wraps: heldWraps }); if (whole(heldTail)) h.head = heldTail;
-    if (tail) toTail(tail);
+    if (tail) box.scrollTop = box.scrollHeight;
     if (paintedFrame !== latestFrame) paintCapture(force); // the frame that waited
   };
   try {
@@ -2188,7 +2154,7 @@ async function streamTerminal(id, signal) {
     try {
       // An unknown screen (loadEarlier met another numbering) asks for the whole frame again,
       // since only a full answer says how rows are numbered now.
-      const query = new URLSearchParams({ frame: latestGeometry[1] ? frame : "", footer: footerRows });
+      const query = new URLSearchParams({ frame: latestGeometry[1] ? frame : "" });
       if (liveSession) query.set("session", liveSession);
       if (liveQuestion) query.set("question", liveQuestion); // so a new one ends the hold
       const data = await request(`${paneUrl(id, "live")}?${query}`, { signal }, LONG_POLL_TIMEOUT_MS);
@@ -2200,10 +2166,7 @@ async function streamTerminal(id, signal) {
       // Before the frame: a full-screen app's is drawn squeezed (frameLines).
       if ("alt" in data && data.alt !== fitAlt) { if (fitMode(id) === "auto") refitNow(); fitAlt = data.alt; }
       liveQuestion = data.question || ""; // first: the frame painted below pairs with it
-      const moved = (data.footer ?? 0) !== footerRows;
-      footerRows = data.footer ?? 0;
-      if (typeof data.text !== "string") { if (moved && latestFrame === paintedFrame) holdView(() => { paintedRows = footerRows; }); }
-      else { latestCapture = data.text; latestFrame = frame; latestGeometry = [data.top, data.screen]; paintCapture(); }
+      if (typeof data.text === "string") { latestCapture = data.text; latestFrame = frame; latestGeometry = [data.top, data.screen]; paintCapture(); }
       noteChord();
       fitDue();
       text($("terminal-status"), "Live terminal");
@@ -3017,7 +2980,7 @@ for (const d of document.querySelectorAll("dialog:not(#drawer)")) { // the drawe
 WIDE.addEventListener?.("change", () => [$("settings"), $("launch-dialog"), $("drawer")].forEach((d) => d.close()));
 function zoom(delta) { fontSize = Math.max(9, Math.min(22, fontSize + delta)); $("terminal-scroll").style.setProperty("--term-font", `${fontSize}px`); text($("font-size"), fontSize); $("zoom-out").disabled = fontSize === 9; $("zoom-in").disabled = fontSize === 22; refit(); }
 $("zoom-in").onclick = () => zoom(1); $("zoom-out").onclick = () => zoom(-1);
-$("tail").onclick = () => { toTail(); wheelHome(active); };
+$("tail").onclick = () => { $("terminal-scroll").scrollTop = $("terminal-scroll").scrollHeight; wheelHome(active); };
 // Overscroll past the top of the live view scrolls the pane's own app (overscroll.js). Only
 // tools whose fullscreen mode takes the wheel: Codex, omp and shells write their history
 // into tmux, which the view already shows, and the daemon refuses anything else that has
@@ -3080,8 +3043,7 @@ function overscrollPane(dy) {
   wheelSpring = setTimeout(() => { if (!wheel.net) wheel.pull = 0; paintWheelCue(); }, IDLE_MS);
 }
 // Pinch-zoom arrives as a ctrl+wheel. deltaMode counts in px, ~16px lines (Firefox) or pages.
-$("terminal-scroll").addEventListener("scroll", (e) => { termTop = e.currentTarget.scrollTop; loadEarlier(); }, { passive: true });
-new ResizeObserver(() => { const { clientHeight, scrollTop } = $("terminal-scroll"), at = clientHeight !== termHeight && following(clientHeight > termHeight ? Math.max(scrollTop, termTop) : scrollTop); if (at) toTail(at); termHeight = clientHeight; }).observe($("terminal-scroll"));
+$("terminal-scroll").addEventListener("scroll", loadEarlier, { passive: true });
 $("terminal-scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey) overscrollPane(e.deltaY * [1, 16, e.currentTarget.clientHeight][e.deltaMode]); }, { passive: true });
 $("terminal-scroll").addEventListener("touchstart", (e) => { touchY = e.touches.length === 1 ? e.touches[0].clientY : null; }, { passive: true });
 // A second finger drops the baseline, so the move after a pinch starts a new one.

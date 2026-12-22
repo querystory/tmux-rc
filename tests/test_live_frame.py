@@ -5,10 +5,8 @@ capture / sleep / clock so no real tmux or wall-time is involved."""
 
 import asyncio
 import subprocess
-from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
 
 from openbus import server
 
@@ -27,9 +25,6 @@ def _inline_to_thread(monkeypatch):
         return fn(*a, **k)
 
     monkeypatch.setattr(server.asyncio, "to_thread", inline)
-    monkeypatch.setattr(server.footers, "count", lambda pane_id, text: 2)  # nor of a model
-    monkeypatch.setitem(server.app.state._state, "watcher",
-                        SimpleNamespace(states=[{"pane_id": "%1"}]))
 
 
 def test_changed_frame_returns_immediately(monkeypatch):
@@ -48,55 +43,8 @@ def test_unchanged_holds_then_replies_no_text(monkeypatch):
     monkeypatch.setattr(server, "LIVE_HOLD_SECONDS", 0.0)
     monkeypatch.setattr(server, "LIVE_CHECK_SECONDS", 0.0)
     h = server.tmux.frame_id("same", 0, "80")  # client already holds the current hash
-    out = _run(server.live_frame("%1", frame=h, footer=2))
-    assert out == {"frame": h, "alt": False, "footer": 2}  # no change, past deadline → no "text"
-
-
-def test_a_new_footer_count_is_answered_without_the_frame(monkeypatch):
-    """The count lands after the frame it was read from, on a screen that may not change."""
-    monkeypatch.setattr(server.tmux, "capture_live", lambda pid: ("same", 0, "80"))
-    monkeypatch.setattr(server, "LIVE_CHECK_SECONDS", None)  # sleeping at all would raise
-    h = server.tmux.frame_id("same", 0, "80")
-    assert _run(server.live_frame("%1", frame=h, footer=0)) == {
-        "frame": h, "alt": False, "footer": 2}
-
-
-def test_a_page_that_sends_no_count_still_holds(monkeypatch):
-    """One loaded before the count existed: answered a count, it would ask again at once."""
-    monkeypatch.setattr(server.tmux, "capture_live", lambda pid: ("same", 0, "80"))
-    monkeypatch.setattr(server.footers, "count", lambda *_: pytest.fail("read for nobody"))
-    monkeypatch.setattr(server, "LIVE_HOLD_SECONDS", 0.05)
-    monkeypatch.setattr(server, "LIVE_CHECK_SECONDS", 0.01)
-    h, t = server.tmux.frame_id("same", 0, "80"), server.time.monotonic()
-    assert _run(server.live_frame("%1", frame=h))["footer"] is None
-    assert server.time.monotonic() - t >= 0.05
-
-
-def test_a_screen_is_not_read_for_a_viewer_who_left(monkeypatch):
-    """They leave while the screen is captured: the capture ran, its screen is not read."""
-    left = []
-
-    class Gone:
-        async def is_disconnected(self):
-            return bool(left)
-
-    def capture(pid):
-        left.append(pid)
-        return "since", 0, "80"
-
-    monkeypatch.setattr(server.tmux, "capture_live", capture)
-    monkeypatch.setattr(server.footers, "count", lambda *_: pytest.fail("read for nobody"))
-    assert _run(server.live_frame("%1", request=Gone(), footer=0)) == {}
-    assert left == ["%1"]
-
-
-@pytest.mark.parametrize(("pane", "site"), [("%1", "cross-site"), ("%9", "same-origin")])
-def test_a_frame_is_not_read_for_a_foreign_page_or_an_unwatched_pane(monkeypatch, pane, site):
-    monkeypatch.setattr(server.tmux, "capture_live", lambda pid: ("x", 0, "80"))
-    monkeypatch.setattr(server.footers, "count", lambda *_: pytest.fail("read"))
-    out = TestClient(server.app).get(f"/api/panes/{pane.replace('%', '%25')}/live?footer=0",
-                                     headers={"Sec-Fetch-Site": site}).json()
-    assert (out["text"], out["footer"]) == ("x", 0)
+    out = _run(server.live_frame("%1", frame=h))
+    assert out == {"frame": h, "alt": False}  # no change, past deadline → no "text"
 
 
 def test_full_not_truncated_hash(monkeypatch):
@@ -143,8 +91,7 @@ def test_a_key_question_s_token_rides_with_its_frame_and_ends_the_hold(monkeypat
     so a token the client does not hold yet is news even when the screen is unchanged."""
     monkeypatch.setattr(server, "_live", lambda pid: ("same", 0, "80", "t1"))
     h = server.tmux.frame_id("same", 0, "80")
-    assert _run(server.live_frame("%1", frame=h)) == {"frame": h, "alt": False, "footer": None,
-                                                         "question": "t1"}
+    assert _run(server.live_frame("%1", frame=h)) == {"frame": h, "alt": False, "question": "t1"}
     monkeypatch.setattr(server, "LIVE_HOLD_SECONDS", 0.0)
     monkeypatch.setattr(server, "LIVE_CHECK_SECONDS", 0.0)
     assert _run(server.live_frame("%1", frame=h, question="t1"))["question"] == "t1"

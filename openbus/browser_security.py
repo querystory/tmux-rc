@@ -24,8 +24,7 @@ class BrowserOriginMiddleware:
     """Refuse foreign browser writes before reading bodies or opening model sessions.
 
     Non-browser clients may omit Origin and Fetch Metadata. Those headers are a browser
-    boundary, not credentials: the daemon remains an unauthenticated local API. A foreign
-    read passes, marked `foreign` in its scope for a route whose read starts something.
+    boundary, not credentials: the daemon remains an unauthenticated local API.
     """
 
     def __init__(self, app):
@@ -38,7 +37,8 @@ class BrowserOriginMiddleware:
 
     async def __call__(self, scope, receive, send):
         kind = scope["type"]
-        if kind not in ("http", "websocket"):
+        if kind not in ("http", "websocket") or (
+                kind == "http" and scope["method"] in ("GET", "HEAD", "OPTIONS")):
             return await self.app(scope, receive, send)
         headers = Headers(scope=scope)
         origins = headers.getlist("origin")
@@ -48,8 +48,8 @@ class BrowserOriginMiddleware:
                 allowed = _origin(origins[0]) in self.origins
             except ValueError:
                 allowed = False
-        if allowed or (kind == "http" and scope["method"] in ("GET", "HEAD", "OPTIONS")):
-            return await self.app({**scope, "foreign": not allowed}, receive, send)
+        if allowed:
+            return await self.app(scope, receive, send)
         if kind == "websocket":
             return await send({"type": "websocket.close", "code": 1008,
                                "reason": "Browser origin is not allowed"})

@@ -55,7 +55,6 @@ packages = ["openbus"]
 "openbus/help_prompt.txt" = "openbus/help_prompt.txt"
 "openbus/bootstrap_prompt.txt" = "openbus/bootstrap_prompt.txt"
 "openbus/stale_prompt.txt" = "openbus/stale_prompt.txt"
-"openbus/footer_prompt.txt" = "openbus/footer_prompt.txt"
 "openbus/report_prompt.txt" = "openbus/report_prompt.txt"
 "openbus/replaced_prompt.txt" = "openbus/replaced_prompt.txt"
 "openbus/handoff_prompt.txt" = "openbus/handoff_prompt.txt"

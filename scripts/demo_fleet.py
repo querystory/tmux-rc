@@ -323,9 +323,6 @@ CAPTURES = {
         f"{cyn('~/src/shop-web')} on {mag('fix/checkout-flake')} | {blu('Opus 5')}",
         f"{dim('session:')} {grn('+64')}/{red('-12')} lines · {yel('41% ctx')} · {yel('$3.12')}",
         f"{dim('-- INSERT --')} {mag('⏵⏵ accept edits on')} {dim('(shift+tab to cycle)')}",
-        f"{grn('●')} main",
-        f"  {yel('◯')} Diff passing and failing traces {dim('· 2m · ↓ 9.1k tokens')}",
-        f"  {grn('✓')} Search for other networkidle waits {dim('· 1m · ↓ 4.0k tokens')}",
     ]),
     "preview deploy": "\n".join([
         f"{b('●')} Preview is up at https://{ORG}/shop-api/deployments/preview",
@@ -339,9 +336,6 @@ CAPTURES = {
     "backup verify": "\n".join([
         f"{grn('dev@ops')}$ sudo ./verify-snapshots.sh", "[sudo] password for dev: "]),
 }
-
-# Status rows each screen draws under its input, as openbus/footer.py would read them.
-FOOTER = {"e2e triage": 6, "preview deploy": 2}
 
 # Extra card fields for the panes the screenshots open, so every section has something.
 DETAIL = {

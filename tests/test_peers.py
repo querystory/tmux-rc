@@ -9,7 +9,6 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from openbus import peers
-from openbus.browser_security import BrowserOriginMiddleware
 
 TREE = {"key": "/src/app/.git", "path": "/src/app"}
 STATE = {"version": 7, "prefix": "C-a",
@@ -454,18 +453,3 @@ def test_a_google_login_keeps_a_meter_per_pool_and_is_one_login_across_machines(
     out = peers.merge_usage({"profiles": []}, [row(agy, "Gemini", ["%1"])], {"lab": lab})
     assert [(r["family"], r["panes"]) for r in out] == [
         ("Gemini", ["%1", "lab:%3"]), ("Claude", ["lab:%3"])]
-
-
-def test_a_foreign_pages_terminal_is_not_read_by_the_peer():
-    """Its frames reach the peer; its footer query, which would send them to the peer's
-    model, does not, since the browser headers that would tell the peer are not forwarded."""
-    seen = []
-
-    def peer(request):
-        seen.append(dict(request.url.params))
-        return httpx.Response(200, json={})
-    client = hub(fleet_with(peer))
-    client.app.add_middleware(BrowserOriginMiddleware)
-    for site in ("cross-site", "same-origin"):
-        client.get("/api/panes/lab%3A%253/live?footer=0", headers={"Sec-Fetch-Site": site})
-    assert seen == [{}, {"footer": "0"}]
