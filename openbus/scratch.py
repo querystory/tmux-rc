@@ -476,13 +476,18 @@ def maker(root: Path, name: str, states: list[dict],
 
 
 def runs(pane: dict, session: str | None) -> bool:
-    """Whether the agent running in `pane` now is `session`, by its own process: a Claude
-    or agy one's registration. Never Codex's, which only pane chrome names (a label the user
-    can set): its writer is found by session id and account alone (live.running_pane)."""
+    """Whether the agent in the foreground of `pane` now is `session`, by its own process: a
+    Claude or agy one's registration (a suspended one leaves its shell to read the keys).
+    Never Codex's, which only pane chrome names (a label the user can set): its writer is
+    found by session id and account alone (live.running_pane)."""
+    if not session or pane.get("tool") == "codex":
+        return False
     try:
-        return bool(session) and expunge.identify(pane["birth"], "").session_id == session
+        found = expunge.identify(pane["birth"], "")
     except (expunge.Empty, expunge.Refused, KeyError, OSError, ValueError):
         return False
+    stat = tmux.proc_stat(found.pid)  # [2] its process group, [5] the terminal's foreground
+    return found.session_id == session and len(stat) > 5 and stat[2] == stat[5]
 
 
 def about(root: Path, name: str) -> str | None:
@@ -659,8 +664,9 @@ def daemon_panes() -> set[str]:
                     continue
                 env = dict(kv.partition("=")[::2]
                            for kv in tmux.proc_read(pid, "environ").split("\0"))
-                started = env.get("TMUX", "").split(",")[1:2]
-                if env.get("TMUX_PANE") and started and (started == [server] or _gone(started[0])):
+                started = env.get("TMUX", "").rsplit(",", 2)[1:2]  # socket,pid,session
+                if env.get("TMUX_PANE") and started and started[0].isdigit() and (
+                        started == [server] or _gone(started[0])):
                     found.add(env["TMUX_PANE"])
         _daemons[:] = [time.monotonic(), found]
     return _daemons[1]

@@ -640,14 +640,19 @@ def test_the_maker_is_its_meta_pane_only_while_its_writer_runs_there(tmp_path, m
     def identify(birth, _screen):
         if birth not in there:
             raise scratch.expunge.Empty("no agent")
-        return SimpleNamespace(session_id=there[birth])
+        return SimpleNamespace(session_id=there[birth], pid=birth)
     monkeypatch.setattr(scratch.expunge, "identify", identify)
+    group = {"999999999": ["S", "1", "7", "0", "0", "7"]}  # its own group in the foreground
+    monkeypatch.setattr(scratch.tmux, "proc_stat", lambda pid: group.get(pid, []))
     _folder(tmp_path, "mine", 1000, {"pane": "%7", "agent_session": "w1"})
     _folder(tmp_path, "unsigned", 1000, {"pane": "%7"})
     _folder(tmp_path, "none", 1000)
     live = [{"pane_id": "%7", "session": "s", "birth": "999999999"}]
     assert scratch.maker(tmp_path, "mine", live) == live[0]
     assert scratch.maker(tmp_path, "mine", []) is None  # closed
+    group["999999999"] = ["T", "1", "7", "0", "0", "3"]  # suspended: its shell has the keys
+    assert scratch.maker(tmp_path, "mine", live) is None
+    group["999999999"][5] = "7"
     there["999999999"] = "other"  # a live pane, run by a different session
     assert scratch.maker(tmp_path, "mine", live) is None
     del there["999999999"]  # a shell
@@ -661,6 +666,9 @@ def test_the_maker_is_its_meta_pane_only_while_its_writer_runs_there(tmp_path, m
     monkeypatch.setattr(agent_history, "indexed", lambda ids: {
         sid: {"session_id": sid, "harness": "claude"} for sid in ids})
     assert scratch.maker(tmp_path, "mine", live) == live[0]
+    # A Codex pane is never checked from its process (only its chrome names its thread).
+    monkeypatch.setattr(scratch.expunge, "identify", lambda *_: pytest.fail("read Codex"))
+    assert scratch.maker(tmp_path, "mine", [{**live[0], "tool": "codex"}]) is None
 
 
 def test_a_codex_page_goes_to_its_writer_never_to_the_pane_codex_stamped(tmp_path, monkeypatch):
@@ -754,6 +762,8 @@ def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):
              "600": ("tmux: server", "tmux\0", ""),  # elsewhere is still running
              "700": ("tmux: server", "tmux\0", ""),  # exited, not reaped yet: a zombie
              "19": ("codex", "/opt/codex\0app-server\0", "TMUX=/s,700,0\0TMUX_PANE=%2\0"),
+             "20": ("codex", "/opt/codex\0app-server\0",  # a comma in its socket's dir
+                    "TMUX=/tmp/a,b/other,600,0\0TMUX_PANE=%1\0"),
              "18": ("codex", "/opt/codex\0app-server\0",  # a server gone: its %6 is ours now
                     "TMUX=/tmp/tmux-1/default,400,0\0TMUX_PANE=%6\0"),
              "14": ("codex", "/opt/codex\0app-server\0", "HOME=/h\0")}  # outside tmux
@@ -774,7 +784,8 @@ def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):
 def test_a_daemon_outliving_its_tmux_server_has_its_pane_id_distrusted(tmp_path, monkeypatch):
     # A Codex daemon started in %0 of a server that then quit: the next server deals %0 out
     # again, to some other pane, and the daemon's sessions still stamp %0. Two private
-    # servers, each stopped by its own pid, never kill-server.
+    # servers on their own -L sockets, each ended by closing its only pane there: never
+    # kill-server, nor a signal to a pid that may be another process's by then.
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
     servers, daemon = [], None
 
@@ -783,8 +794,10 @@ def test_a_daemon_outliving_its_tmux_server_has_its_pane_id_distrusted(tmp_path,
                               text=True, capture_output=True, check=False).stdout.split()
 
     def server(name):
-        out = tmux(name, "new-session", "-d", "-P", "-F", "#{pane_id} #{pid} #{socket_path}",
-                   "sleep 60")
+        out = subprocess.run(["tmux", "-f", "/dev/null", "-L", name, "new-session", "-d", "-P",
+                              "-F", "#{pane_id} #{pid} #{socket_path}", "sleep 60"], env=env,
+                             text=True, capture_output=True, check=True).stdout.strip()
+        out = out.split(" ", 2)  # the socket's path may hold a space
         servers.append((name, out[0]))
         return out
 
