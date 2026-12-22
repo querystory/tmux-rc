@@ -844,14 +844,16 @@ def owner(page: dict, states: list[dict]) -> dict | None:
     is found running its writer (an Antigravity pane, a Codex one whose status bar shows no
     session): only where the writer a transcript names is that entry's conversation, or a
     subagent under it. A pane stamp alone is never enough: a daemon or a reviser writes one."""
+    def began(sid: str) -> float:  # after a fresh Continue, its conversation is the new one
+        return agent_history._when(  # noqa: SLF001 - its index's one reading of a time
+            (agent_history.indexed([sid]).get(sid) or {}).get("started"))
     chain, sid = set(), page["session_id"]
     while sid and sid not in chain:  # up through the subagents, each indexed under its parent
         chain.add(sid)
         sid = Path((agent_history.indexed([sid]).get(sid) or {}).get("entry", "")).parent.name
     claims = [e for r in runs() for e in everyone(r) if e.get("session") in chain
               and (e.get("made") or {}).get(page["name"]) == page["inode"]
-              # one Continue started anew answers only for what it made since
-              and not (e.get("fresh") and (page["created"] or 0) < e.get("started", 0))]
+              and not (e.get("fresh") and began(e["session"]) < e.get("started", 0))]
     if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid() or tmux.pane_dead(
             e["pane"]):  # remain-on-exit keeps an exited one
         return None
