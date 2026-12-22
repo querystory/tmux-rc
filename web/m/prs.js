@@ -70,7 +70,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   // A Ready line's session disc stands where its pill would, a tick in select mode; the line opens on its moves.
   function own(p) {
     const live = pane(p.pane), tag = live ? "a" : "span", at = live ? ` data-pane="${esc(p.pane)}" aria-label="Open ${esc(paneName(live))}"` : "";
-    return { pill: p.state === "ready" ? `<${tag} class="pr-disc"${at}>${disc(live)}${licon("check", 13)}</${tag}>` : "",
+    return { pill: p.state === "ready" ? `<${tag} class="pr-disc"${at}>${disc(live)}${licon("check", 13)}</${tag}><span class="pr-disc pr-tick" title="Select">${licon("check", 13)}</span>` : "",
       acts: `<div class="pr-acts">${button(p)}${live ? `<a class="pr-go"${at}>${disc(live)}${p.listed ? "Listed in " : ""}${esc(paneName(live))}</a>` : p.session_id ? `<button type="button" data-act="resume">Resume ${p.listed ? "the session that listed it" : "its session"}</button>` : ""}</div>`,
       after: (node) => { for (const a of node.querySelectorAll("a[data-pane]")) { paneLink(a, p.pane); logo(a.querySelector("img"), live); } } };
   }
@@ -156,7 +156,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   sort.onchange = () => { try { localStorage.setItem(SORT_KEY, sort.value); } catch {} render(); };
   $(".search-clear").onclick = () => { input.value = ""; render(); input.focus(); };
   card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && render(), true); // it doesn't bubble
-  // A long press on a line starts select mode with it picked; then a tap on a line picks it, not opens it.
+  // A long press on a line, or a click on its tick or with shift, starts select mode with it picked; then a tap on a line picks it, not opens it.
   const line = (e) => !e.target.closest(".pr-body") && e.target.closest(".pr-group article");
   card.addEventListener("pointerdown", (e) => {
     held = false; clearTimeout(hold);
@@ -167,9 +167,9 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   card.addEventListener("contextmenu", (e) => line(e) && e.preventDefault());
   card.addEventListener("click", (e) => {
     const node = line(e);
-    if (!node || !(picking || held)) return;
+    if (!node || !(picking || held || e.shiftKey || e.target.closest(".pr-tick"))) return;
     e.preventDefault(); e.stopPropagation();
-    if (held) held = false; else pick(node._pr);
+    if (held) held = false; else { picking ||= node._pr.state === "ready"; pick(node._pr); }
   }, true);
   card.addEventListener("click", async (e) => {
     const act = e.target.closest("[data-pick]")?.dataset.pick;

@@ -69,6 +69,23 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
   } finally { await demo.close(); }
 });
 
+test("with a mouse, a Ready line's tick shows on hover and starts select mode; a click or shift-click then picks", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.WIDE, "light", "#view=prs");
+    const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
+    await line(414).waitFor();
+    assert.ok(await line(414).locator(".pr-tick").isHidden());
+    await line(414).hover();
+    await line(414).locator(".pr-tick").click();
+    assert.equal(await bar.locator("span").textContent(), "1 selected");
+    assert.ok(await line(412).locator(".pr-tick").isVisible()); // every Ready line's tick, hovered or not
+    await line(412).locator(".pr-name").click();
+    await line(413).locator(".pr-name").click({ modifiers: ["Shift"] });
+    assert.deepEqual([await bar.locator("[data-pick=merge]").textContent(), await page.locator(".prs-view .pr-body").count()], ["Merge 3", 0]);
+  } finally { await demo.close(); }
+});
+
 test("a merge sent shows its line as Merging at once, with no Merge and nothing to pick; the select bar leaves the last line in reach", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await browser.startDemo();
   try {
