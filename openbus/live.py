@@ -1287,14 +1287,14 @@ def resumed_pane(sid: str) -> str | None:
     return (at := resumed_at(sid)) and at[0]
 
 
-def refusal(entry: dict, *, alone: bool = False) -> str | None:
+def refusal(entry: dict, pane: str | None = None, *, alone: bool = False) -> str | None:
     """Why resume would neither open agent-history `entry` nor find it running, or None:
-    shared with what offers Resume, so it offers only what resume will do. `alone` is
-    resume's."""
+    shared with what offers Resume, so it offers only what resume will do. `pane` is where
+    it runs in this tmux, if it does; `alone` is resume's."""
     if entry.get("running_unknown") and not alone:
         return "can't tell whether it's already running"
     if entry.get("running"):
-        return None
+        return None if pane else "already running outside this tmux"
     argv = entry.get("resume_argv") or []
     if not argv or argv[0] not in agent_history.RESUMABLE:
         return "session can't be resumed"
@@ -1406,7 +1406,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
         # The registry, not the watcher's last tick, is what says which pane it's in.
         pane = await asyncio.to_thread(running_pane, entry, watcher, account)
         if not pane:
-            return {"status": "rejected", "reason": "already running outside this tmux"}
+            return {"status": "rejected", "reason": refusal(entry, alone=True)}
         rec["pane_id"] = pane
         labels = _labels(watcher)
         if pane not in labels:

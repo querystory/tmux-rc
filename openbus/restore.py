@@ -18,6 +18,7 @@ import shlex
 import sqlite3
 import subprocess
 import time
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -502,13 +503,15 @@ async def ready(watcher, pane: str, alive=lambda: True) -> None:
     still busy. One read is asked for now; the watcher's own polling sees what follows,
     where a forced read each second would spend a model call on an unchanged screen."""
     watcher.request_reparse(pane)
-    for _ in range(READY):
-        state = next((s for s in watcher.states if s.get("pane_id") == pane), {})
-        at_prompt = state.get("activity") in ("idle", "waiting") and \
-            state.get("tool") in AGENTS and state.get("waiting_on") != "external"
-        if at_prompt or not await asyncio.to_thread(alive):
-            return
-        await asyncio.sleep(1)
+    with suppress(TimeoutError):
+        async with asyncio.timeout(READY):  # on the clock: `alive` may be slow to answer
+            while True:
+                state = next((s for s in watcher.states if s.get("pane_id") == pane), {})
+                at_prompt = state.get("activity") in ("idle", "waiting") and \
+                    state.get("tool") in AGENTS and state.get("waiting_on") != "external"
+                if at_prompt or not await asyncio.to_thread(alive):
+                    return
+                await asyncio.sleep(1)
 
 
 async def launch(built: list[tuple[str, dict]], watcher, audit) -> None:

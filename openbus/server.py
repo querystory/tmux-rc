@@ -3472,15 +3472,18 @@ if _scratch_dir:
         """scratch_maker, but a page whose conversation Resume is still waking is answered
         once its agent is at its prompt (or READY passes), so no device sends to an agent
         still starting. Marked by conversation from before the window opens: its pane can be
-        found before resume returns it. A pick (PUT) never waits."""
+        found before resume returns it, so the mark is looked for after the pane is, and a
+        Resume begun during the lookup counts. A pick (PUT) never waits."""
         def waking() -> asyncio.Event | None:  # blocking: it reads the folder
             page = {} if archived else scratch.named(Path(_scratch_dir), name) or {}
             if name in scratch.bound(list(app.state.watcher.states)):
                 return None  # the user moved it to a pane of their choice: never the waking one's
             return _waking.get(page.get("session_id"))
-        if (wait := await asyncio.to_thread(waking)) is not None:
+        while True:
+            to = await asyncio.to_thread(scratch_maker, name, archived)
+            if (wait := await asyncio.to_thread(waking)) is None:
+                return to
             await wait.wait()
-        return await asyncio.to_thread(scratch_maker, name, archived)
 
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
@@ -3497,16 +3500,19 @@ if _scratch_dir:
         live_page = scratch.named(root, name)
         page = live_page or scratch.named(scratch.archive(root), name) or {}
         sid = (live_page or {}).get("session_id")
-        if not pane and sid and (resumed := live.resumed_at(sid)):
+        resumed = None if pane or not sid else live.resumed_at(sid)
+        if resumed:
             # Resume's own pane, where agent-history's scan can't see it running (a Claude
             # config dir outside it): bound to nothing, it ends with that process, so a
             # snapshot of an earlier occupant of its id is not it
             pane = next((s for s in states if (s.get("pane_id"), s.get("birth")) == resumed), {})
-        return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
-                # with no pane, the conversation Resume would reopen: a live page's, where a
-                # window can open, that resume would open or find (live.refusal)
-                "session": None if pane or not sid or os.environ.get("TMUXRC_TARGET") or
-                live.refusal(agent_history.get(sid) or {"running_unknown": True}) else sid,
+        offer = None  # with no pane, the conversation Resume would reopen: a live page's, where
+        if not pane and sid and not os.environ.get("TMUXRC_TARGET"):  # a window can open
+            entry = agent_history.get(sid) or {"running_unknown": True}
+            at = resumed[0] if resumed else (
+                entry.get("running") and live.running_pane(entry, watcher))
+            offer = None if live.refusal(entry, at) else sid  # only what resume would open or find
+        return {"pane": pane.get("pane_id"), "birth": pane.get("birth"), "session": offer,
                 "about": scratch.about(root, name), "title": page.get("title"),
                 "icon": page.get("icon")}
 

@@ -176,9 +176,11 @@ server.app.state.history = server.History(server.Path(sys.argv[1]))
 running, waited = {}, []
 server.agent_history.get_many = lambda ids: {i: running[i] for i in ids if i in running}
 server.agent_history.indexed = lambda _ids: {}
-server.live.running_pane = lambda entry, _watcher: entry["running"]
+server.live.running_pane = lambda entry, _watcher: (
+    None if entry["running"] == "elsewhere" else entry["running"])
 server.agent_history.get = lambda sid, _account=None: {  # s4's harness can't say if it runs
-    "session_id": sid, "resume_argv": ["claude"], "cwd": "/", "running_unknown": sid == "s4"}
+    "session_id": sid, "resume_argv": ["claude"], "cwd": "/", "running_unknown": sid == "s4",
+    "running": "elsewhere" if sid == "s5" else None}  # s5: in a plain terminal
 async def resume(sid, _watcher, _rec):  # Live Mode's: opens a window, or says why not
     if sid != "s1":
         return {"status": "rejected", "reason": "session directory is gone"}
@@ -191,7 +193,7 @@ server.live.resume, server.restore.ready = resume, ready
 c = TestClient(server.app)
 to = lambda name: c.get(f"/api/scratch/{name}/pane").json()
 print(to("made")["session"], to("anon")["session"], to("old")["session"],  # old: archived
-      to("unsure")["session"])
+      to("unsure")["session"], to("outside")["session"])
 tap = lambda name, s="s1": c.post(f"/api/scratch/{name}/resume?session={s}")
 r = tap("made").json()
 print(r["pane"], r["birth"], r["session"], *waited)
@@ -206,6 +208,25 @@ print(to("made")["pane"])
 # The watcher's snapshot is of an earlier occupant of that id: not Resume's pane yet.
 watcher.states = [{"pane_id": "%40", "birth": "9", "tool": "claude", "session": "s"}]
 print(to("made")["pane"])
+# Resume begins while a page is being looked up: its new pane is held back till it is ready.
+async def opened_just_before():
+    import asyncio
+    find, looked, woke = server.scratch_maker, asyncio.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+    def lookup(*args):
+        if not looked.is_set():
+            server._waking["s1"] = woke
+            watcher.states = [{"pane_id": "%40", "birth": "77", "tool": "claude", "session": "s"}]
+            loop.call_soon_threadsafe(looked.set)
+        return find(*args)
+    server.scratch_maker = lookup
+    page = asyncio.create_task(server.scratch_pane("made"))
+    await looked.wait()
+    held = not (await asyncio.wait({page}, timeout=0.5))[0]
+    server._waking.pop("s1").set()
+    print(held, (await page)["pane"])
+    server.scratch_maker = find
+__import__("asyncio").run(opened_just_before())
 # Still waking, a page the user moved to another pane is answered at once, with that pane.
 server._waking["s1"] = __import__("asyncio").Event()
 watcher.states.append({"pane_id": "%41", "birth": "5", "tool": "claude", "session": "t"})
@@ -220,20 +241,21 @@ def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path
     # any session's. One that can't come back says why; a page with none recorded has none.
     scratch = tmp_path / "scratch"
     for name, session in (("made", "s1"), ("lost", "s2"), ("anon", None),
-                          (".archive/old", "s3"), ("unsure", "s4")):
+                          (".archive/old", "s3"), ("unsure", "s4"), ("outside", "s5")):
         (scratch / name).mkdir(parents=True)
         (scratch / name / "index.html").write_text("page")
         (scratch / name / "meta.json").write_text(json.dumps(
             {"pane": "%7", **({"agent_session": session} if session else {})}))
     env = {"TMUXRC_SCRATCH_DIR": str(scratch), "XDG_STATE_HOME": str(tmp_path / "state")}
     assert _probe(env, tmp_path, RESUME, str) == [
-        "s1", "None", "None", "None", "%40", "77", "None", "%40", "%40", "1", "0",
+        "s1", "None", "None", "None", "None", "%40", "77", "None", "%40", "%40", "1", "0",
         "session-directory-is-gone", "no-conversation-was-recorded-for-this-page",
-        "this-page-has-changed-since-it-was-opened:-open-it-again", "%40", "None", "%41"]
+        "this-page-has-changed-since-it-was-opened:-open-it-again", "%40", "None",
+        "True", "%40", "%41"]
     # Single-pane mode shows no new window: Resume is neither offered nor run.
     single = RESUME.partition("r = tap")[0] + 'print(tap("made").status_code)'
     assert _probe({**env, "TMUXRC_TARGET": "%1"}, tmp_path, single, str) == [
-        "None", "None", "None", "None", "409"]
+        "None", "None", "None", "None", "None", "409"]
 
 
 def _probe(env, tmp_path, probe=PROBE, read=int):

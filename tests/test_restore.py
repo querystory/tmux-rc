@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -719,3 +720,17 @@ def test_ready_waits_out_an_external_wait_asks_one_read_and_ends_when_the_agent_
     watcher.states = []
     asyncio.run(R.ready(watcher, "%5", alive=lambda: False))
     assert len(slept) == 3
+
+
+def test_ready_is_a_minute_on_the_clock_however_slowly_tmux_answers(monkeypatch):
+    monkeypatch.setattr(R, "READY", 0.2)
+    watcher = type("W", (), {"states": [], "request_reparse": lambda *_: None})()
+    release = threading.Event()
+
+    async def timed():
+        start = time.monotonic()
+        await R.ready(watcher, "%5", alive=lambda: release.wait(5))
+        took = time.monotonic() - start
+        release.set()
+        return took
+    assert asyncio.run(timed()) < 2
