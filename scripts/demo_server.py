@@ -47,10 +47,12 @@ atexit.register(shutil.rmtree, RUN, ignore_errors=True)
 # launcher menu (labels, icons) out of the shots — empty means the shipped
 # defaults — and its single-pane target from hiding New session's installers. The tab
 # titles name an invented host, not this machine. The agent-history root points nowhere
-# so New session's directory suggestions never carry real paths. Scratch's mount is
+# so New session's directory suggestions never carry real paths, and the state dir (pins,
+# accounts, bindings) is this run's, never the live daemon's. Scratch's mount is
 # decided at import, so its dir must exist now (install() fills it).
 os.environ.update(OTEL_EXPORTER_OTLP_ENDPOINT="", TMUXRC_LAUNCHERS="", TMUXRC_TARGET="",
                   TMUXRC_HOST_NAME="kestrel", AGENT_HISTORY_DIR="/nonexistent-demo-agent-history",
+                  XDG_STATE_HOME=str(RUN / "state"),
                   TMUXRC_SCRATCH_DIR=tempfile.mkdtemp(prefix="scratch-", dir=RUN))
 
 import uvicorn
