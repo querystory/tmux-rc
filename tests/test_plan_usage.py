@@ -432,11 +432,16 @@ def test_an_omp_pane_is_a_pane_of_each_claude_account_its_profile_holds(tmp_path
                         lambda pid: (BUN, {"1": (), "2": (("OMP_PROFILE", "spare"),)}[pid]))
     usage = PlanUsage(None, fetch=lambda config, now: [], profiles=lambda: [
         ("claude", home / ".claude"), ("claude", work), ("claude", again)])
+    calls = []
+    def reborn(pane_id):  # each read finds a newer process under the same id
+        calls.append(pane_id)
+        return f"{pane_id[1:]}{'' if calls.count(pane_id) == 1 else 'x'}"
     found = usage.discover([{"pane_id": "%1", "tool": "omp"}, {"pane_id": "%2", "tool": "omp"}],
-                           lambda pane_id: pane_id[1:])
+                           reborn)
     assert {k: a["panes"] for (_, k), a in found.items()} == {"u-home": [], "u-omp": ["%1", "%2"]}
     assert found[("claude", "u-omp")]["homes"] == [work, again]
     assert sorted(p for *_, p in runs) == ["", "spare"]
+    # Born as the process whose env was read, though the id was reborn since.
     assert found[("claude", "u-omp")]["sole"] == {"%1": "1", "%2": "2"}
     # %1's profile holds a second login no listed dir has: it could be on either.
     plan_usage._omp[()] = (plan_usage._omp[()][0], {"u-omp", "u-other"})
@@ -490,6 +495,24 @@ def test_a_quota_blocked_pane_lifts_only_once_its_meter_saw_the_reset(tmp_path, 
     assert usage.lifted("%2", "b2", since=1000, now=3000) is None  # on no metered account
     # %1 reborn since discovery: the account it was on says nothing of the new one.
     assert usage.lifted("%1", "b9", since=1000, now=3000) is None
+
+
+def test_a_failed_write_keeps_the_pane_blocked_until_its_samples_land(tmp_path):
+    usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
+    usage.discover = lambda panes, birth: {k: {**a, "homes": [tmp_path]}
+                                           for k, a in usage.accounts.items()}
+    usage.fetch = lambda config, now: [{"window": "5h", "seconds": 18000, "t": now,
+                                        "pct": 100, "resets_at": 20000}]  # at it again
+    record, usage.history.record_usage = usage.history.record_usage, None  # write fails
+    with pytest.raises(TypeError):
+        usage.poll([], None, now=3000)
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None
+    usage.poll([], None, now=3001)  # throttled: no fetch, and still not lifted
+    assert usage.lifted("%1", "b1", since=1000, now=3001) is None
+    usage.history.record_usage, usage._fetched = record, {}
+    usage.poll([], None, now=3002)  # the samples land: the limit is back, not lifted
+    assert usage.lifted("%1", "b1", since=1000, now=3002) is None
+    assert ("claude", "a") not in usage._unsaved
 
 
 def test_a_pane_on_several_accounts_stays_blocked(tmp_path):

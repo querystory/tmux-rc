@@ -398,6 +398,7 @@ class PlanUsage:
         self.accounts: dict[tuple[str, str], dict] = {}
         self._fetched: dict[str, float] = {}
         self._errors: dict[tuple[str, str], str | None] = {}
+        self._unsaved: set[tuple[str, str]] = set()  # fetched, but the write failed
         # poll() publishes accounts and writes their samples under it, and lifted() reads
         # both under it: a cleared error must not meet the samples it replaced.
         self._lock = threading.Lock()
@@ -406,8 +407,15 @@ class PlanUsage:
         """Every account a live agent pane uses, plus the known profiles' (accounts.py)."""
         found: dict[tuple[str, str], dict] = {}
         listed, held = self.profiles(), {}
+        # Once per pane: a pane id reborn mid-discovery must not read one process's env and
+        # record the next one's birth as the pane it was read from.
+        births: dict[str, str | None] = {}
+        def born(pane_id: str) -> str | None:
+            if pane_id not in births:
+                births[pane_id] = birth(pane_id)
+            return births[pane_id]
         sources = [(t, env_for(t, d), None) for t, d in listed if t in ENV] + pane_envs(
-            panes, birth, [d for t, d in listed if t == "claude"], fresh=True, held=held)
+            panes, born, [d for t, d in listed if t == "claude"], fresh=True, held=held)
         for tool, env, pane_id in sources:
             config = home(tool, env)
             if tool == "codex":  # a home that has logged nothing yet reads "no data yet"
@@ -421,12 +429,12 @@ class PlanUsage:
                 account["homes"] += [config] if config not in account["homes"] else []
                 account["panes"] += [pane_id] if pane_id not in (None, *account["panes"]) else []
                 if pane_id and held.get(pane_id, 1) == 1:  # surely on this account, as born
-                    account["sole"][pane_id] = birth(pane_id)
+                    account["sole"][pane_id] = born(pane_id)
         if self.google:  # off unless the daemon passes it: a test must not read the keyring
-            google = self.google.accounts(google_envs(panes, birth),
+            google = self.google.accounts(google_envs(panes, born),
                                           [d for t, d in listed if t == "antigravity"])
             for account in google.values():  # a Google pane's one login dir is one login
-                account["sole"] = {p: birth(p) for p in account["panes"]}
+                account["sole"] = {p: born(p) for p in account["panes"]}
             found |= google
         return found
 
@@ -469,7 +477,12 @@ class PlanUsage:
         with self._lock:
             self.accounts = accounts  # first: a failed write (logged by run()) loses only samples
             if rows and self.history:
+                # Until its samples land, an account's published verdict is newer than
+                # its stored readings, so lifted() must not read them.
+                written = {(r[0], r[1]) for r in rows}
+                self._unsaved |= written
                 self.history.record_usage(rows)
+                self._unsaved -= written
 
     def lifted(self, pane_id: str, birth: str | None, since: float, now: float) -> float | None:
         """When the limit a pane has read as quota-blocked since `since` reset, or None
@@ -485,7 +498,7 @@ class PlanUsage:
         notice too."""
         with self._lock:
             on = [(k, a) for k, a in self.accounts.items() if pane_id in a["panes"]]
-            if (len(on) != 1 or not self.history or not birth
+            if (len(on) != 1 or not self.history or not birth or on[0][0] in self._unsaved
                     or on[0][1].get("sole", {}).get(pane_id) != birth):
                 return None
             rows = self._readings(*on[0][0], on[0][1], now)
