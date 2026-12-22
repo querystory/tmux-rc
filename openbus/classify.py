@@ -177,14 +177,21 @@ def prompt_gone(text: str, prompt: str) -> bool:
 
 
 def picker_digest(text: str, prompt: str) -> str | None:
-    """The screen /send holds a cursor walk's keys to, or None where `prompt` is no whole row
-    of it. The whole screen counts, so a moved highlight, a redrawn or replaced picker and
-    the command a generic approval refers to all change it."""
+    """The picker /send holds a cursor walk's keys to, or None where `prompt` is no whole row
+    of it: the screen from the widget's top edge (else the prompt's row) down, and the
+    letters of the whole screen. So a moved highlight, a redrawn or replaced picker and
+    the command a generic approval shows above it all change it, while an agent still
+    working behind a picker, whose spinner glyph and timers tick every second, does not.
+    Any prompt row of one framed widget gives the same digest, whichever the model quotes."""
     visible = _visible(text)
     found = prompt.strip() and _occurrences(prompt, visible, row=True)  # "" matches anywhere
     if not found:
         return None
-    return hashlib.sha256(visible.encode()).hexdigest()
+    above = visible[:found[-1].start].splitlines(keepends=True)  # whole rows
+    top = _widget_top(above)
+    start = len("".join(above[:top] if top is not None else above))
+    letters = "".join(filter(str.isalpha, visible))
+    return hashlib.sha256(f"{letters}\0{visible[start:]}".encode()).hexdigest()
 
 
 # The last prompt row, when empty (its greyed suggestion already stripped): an agent idle
@@ -889,6 +896,12 @@ def _indent(row: str) -> int:
     return len(row) - len(row.lstrip(_FRAME))
 
 
+def _widget_top(above: list[str]) -> int | None:
+    """The index of the widget's top edge among the rows above its prompt, if close above."""
+    return next((i for i in reversed(range(max(len(above) - 16, 0), len(above)))
+                 if _WIDGET_TOP_RE.match(above[i])), None)
+
+
 def _widget_text(prompt: str, visible: str) -> str:
     """What a menu asks about, read off its own widget: the rows from the widget's top
     edge down to the prompt (Claude's tool, description, command and any blocking notice)
@@ -912,8 +925,7 @@ def _widget_text(prompt: str, visible: str) -> str:
         return ""
     found = found[-1]
     above = visible[:found.start].splitlines()  # whole rows
-    top = next((i for i in reversed(range(max(len(above) - 16, 0), len(above)))
-                if _WIDGET_TOP_RE.match(above[i])), None)
+    top = _widget_top(above)
     # A prompt sentence may open a longer row: the rest of it is the widget's too, kept
     # at the prompt's own margin so the frame and common margin go as on every row.
     rest, *below = visible[found.stop:end].split("\n")
