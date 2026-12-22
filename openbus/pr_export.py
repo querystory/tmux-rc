@@ -251,6 +251,15 @@ def impact(body: str) -> list[dict] | None:
             for name, word, why, _ in rows]
 
 
+def summary(body: str) -> str:
+    """A description's opening sentence, which says what the user will notice (AGENTS.md has
+    each open so): its first line that is not a heading, quote, table or comment, to its first
+    full stop, without Markdown's emphasis and code marks."""
+    line = next((s for s in map(str.strip, body.splitlines()) if s and s[0] not in "#>|<"), "")
+    head, stop, _ = line.replace("**", "").replace("`", "").partition(". ")
+    return (head + stop).strip()[:300]
+
+
 def moved(comment: str) -> list[str]:
     """The screenshots CI says a pull request moved, the largest change first (a new or resized
     one is a whole one); [] when it moved none."""
@@ -300,6 +309,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
             total, resolved = r["pr_review_thread_count"], r["pr_resolved_thread_count"]
             prs[repo.lower(), int(r["pr_number"])] = {
                 "repo": repo, "number": int(r["pr_number"]), "title": r["pr_title"],
+                "summary": summary(r.get("pr_body") or ""),  # an older export has no body
                 "url": r["pr_url"], "state": r["pr_state"],
                 "author": r["pr_author"], "draft": r["pr_is_draft"] == "True",
                 "branch": r["pr_head_branch"], "base": r["pr_base_branch"],

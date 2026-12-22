@@ -1903,6 +1903,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 /* The page's lines (prs.js): a Ready one's session disc in its pill's place, a tick in select mode;
    its moves and session are in the opened line, so nothing takes width from the title. */
 .prs-view :is(.pr-do, .pr-from) { display: none; }
+.pr-sum { display: none; } .prs-view .pr-sum { display: block; grid-column: 1; line-height: 1.35; } /* what the user will notice, under the title (the PR's opening sentence) */
 .prs-view .pr-row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } /* a long press selects */
 .pr-disc { position: relative; z-index: 1; flex: none; align-self: center; display: inline-grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 50%; box-sizing: border-box; background: var(--surface); color: var(--muted); }
 .pr-disc > * { grid-area: 1 / 1; }

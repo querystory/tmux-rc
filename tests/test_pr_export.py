@@ -151,6 +151,14 @@ def test_an_impact_that_is_not_whole_is_none(body):
     assert pr_export.impact(body) is None
 
 
+@pytest.mark.parametrize(("body", "said"), [
+    ("## Why\r\n\n<!-- note -->\n> Stacked on #3.\nBeds water **themselves** now. `Why`: rain.",
+     "Beds water themselves now."),
+    ("Seeds sort by name", "Seeds sort by name"), ("## What\n\n| a |", ""), ("", "")])
+def test_a_summary_is_the_descriptions_opening_sentence(body, said):
+    assert pr_export.summary(body) == said
+
+
 def test_the_screenshots_ci_moved_largest_first():
     table = "| shot | changed |\n|---|---|\n"
     assert pr_export.moved(

@@ -494,6 +494,17 @@ PULLS = [
      {"code": [18, 5], "tests": [44, 0]}),
 ]
 
+# What each says the user will notice, its description's opening sentence (pr_export.summary).
+PULL_SUMMARY = {
+    398: "Cancelling an order now asks the shopper why, and the reason shows on the order.",
+    388: "The database keeps a snapshot a day for a week, so a bad deploy can be rolled back.",
+    412: "Checkout is one page instead of four, with the total always in view.",
+    413: "Support can refund part of an order, not only all of it.",
+    81: "The refund guide explains each state a refund can be in.",
+    377: "The old search box is gone; the new one is the only search.",
+    401: "A returning shopper's last shipping address is filled in for them.",
+    414: "The order page gets a Refund button for orders that can still be refunded."}
+
 
 # What reviews say some of them do, (word, reason) in pr_export.IMPACT's order, and their shots.
 PULL_IMPACT = {
@@ -538,7 +549,7 @@ def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
     """What GET /api/prs answers, with the words its `states` have."""
     return {"prs": [{
         "repo": f"example-org/{repo}", "number": n, "title": title, "state": state, "why": why,
-        "url": f"https://{ORG}/{repo}/pull/{n}", "size": size,
+        "summary": PULL_SUMMARY.get(n, ""), "url": f"https://{ORG}/{repo}/pull/{n}", "size": size,
         "files": len(PULL_FILES.get(n, size)),
         "areas": ["src", "tests", "docs"][:len(size)], "since": NOW - hours * 3600,
         "group": state if state in ("call", "ready") and pane else "more", "people": ["mara"],
