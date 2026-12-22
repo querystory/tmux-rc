@@ -70,7 +70,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   // A Ready line's session disc stands where its pill would, a tick in select mode; the line opens on its moves.
   function own(p) {
     const live = pane(p.pane), tag = live ? "a" : "span", at = live ? ` data-pane="${esc(p.pane)}" aria-label="Open ${esc(paneName(live))}"` : "";
-    return { pill: p.state === "ready" ? `<${tag} class="pr-disc"${at}>${disc(live)}${licon("check", 13)}</${tag}><span class="pr-disc pr-tick" title="Select">${licon("check", 13)}</span>` : "",
+    return { pill: p.state === "ready" ? `<${tag} class="pr-disc"${at}>${disc(live)}${licon("check", 13)}</${tag}><button type="button" class="pr-disc pr-tick" title="Select" aria-label="Select #${p.number}" aria-pressed="false">${licon("check", 13)}</button>` : "",
       acts: `<div class="pr-acts">${button(p)}${live ? `<a class="pr-go"${at}>${disc(live)}${p.listed ? "Listed in " : ""}${esc(paneName(live))}</a>` : p.session_id ? `<button type="button" data-act="resume">Resume ${p.listed ? "the session that listed it" : "its session"}</button>` : ""}</div>`,
       after: (node) => { for (const a of node.querySelectorAll("a[data-pane]")) { paneLink(a, p.pane); logo(a.querySelector("img"), live); } } };
   }
@@ -79,7 +79,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   function paintPicks() {
     const n = picks().length, go = $("[data-pick=merge]");
     card.classList.toggle("picking", picking);
-    for (const [url, node] of nodes) node.classList.toggle("pr-picked", picking && picked.has(url));
+    for (const [url, node] of nodes) node.querySelector(".pr-tick")?.setAttribute("aria-pressed", node.classList.toggle("pr-picked", picking && picked.has(url)));
     $(".pr-pick").hidden = !picking;
     text($(".pr-pick span"), n ? `${n} selected` : "Pick Ready ones");
     text(go, `Merge${n ? ` ${n}` : ""}`);
@@ -167,7 +167,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   card.addEventListener("contextmenu", (e) => line(e) && e.preventDefault());
   card.addEventListener("click", (e) => {
     const node = line(e);
-    if (!node || !(picking || held || e.shiftKey || e.target.closest(".pr-tick"))) return;
+    if (!node || !(picking || held || e.target.closest(".pr-tick") || (e.shiftKey && node._pr.state === "ready" && !e.target.closest("a")))) return;
     e.preventDefault(); e.stopPropagation();
     if (held) held = false; else { picking ||= node._pr.state === "ready"; pick(node._pr); }
   }, true);

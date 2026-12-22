@@ -1941,8 +1941,8 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
   .pr-body { padding-left: 96px; }
   /* With a mouse, a Ready line's tick beside its disc on hover starts select mode; there the tick stands alone. */
   @media (hover: hover) {
-    .pr-row .pr-tick { justify-self: start; margin-left: 30px; cursor: pointer; }
-    .pr-entry:hover .pr-tick, .picking .pr-tick { display: inline-grid; border: 2px solid var(--muted); color: #fff; }
+    .pr-row .pr-tick { justify-self: start; min-height: 0; margin-left: 30px; padding: 0; }
+    .pr-entry:is(:hover, :focus-within) .pr-tick, .picking .pr-tick { display: inline-grid; border: 2px solid var(--muted); color: #fff; }
     .pr-tick > svg:last-child { display: block; visibility: hidden; } .picking .pr-row .pr-disc:not(.pr-tick) { display: none; }
   }
 }

@@ -81,8 +81,10 @@ test("with a mouse, a Ready line's tick shows on hover and starts select mode; a
     assert.equal(await bar.locator("span").textContent(), "1 selected");
     assert.ok(await line(412).locator(".pr-tick").isVisible()); // every Ready line's tick, hovered or not
     await line(412).locator(".pr-name").click();
-    await line(413).locator(".pr-name").click({ modifiers: ["Shift"] });
-    assert.deepEqual([await bar.locator("[data-pick=merge]").textContent(), await page.locator(".prs-view .pr-body").count()], ["Merge 3", 0]);
+    assert.equal(await bar.locator("[data-pick=merge]").textContent(), "Merge 2");
+    await bar.locator("[data-pick=cancel]").click();
+    await line(413).locator(".pr-name").click({ modifiers: ["Shift"] }); // a shift-click starts it too
+    assert.deepEqual([await bar.locator("span").textContent(), await page.locator(".prs-view .pr-body").count()], ["1 selected", 0]);
   } finally { await demo.close(); }
 });
 
