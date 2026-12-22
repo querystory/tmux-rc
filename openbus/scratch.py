@@ -476,10 +476,11 @@ def maker(root: Path, name: str, states: list[dict],
 
 
 def runs(pane: dict, session: str | None) -> bool:
-    """Whether the agent running in `pane` now is `session`."""
+    """Whether the agent running in `pane` now is `session`, by its own process: a Claude
+    or agy one's registration. Never Codex's, which only pane chrome names (a label the user
+    can set): its writer is found by session id and account alone (live.running_pane)."""
     try:
-        return bool(session) and expunge.identify(  # a Codex one by its pane's title
-            pane["birth"], "", title=pane.get("title") or "").session_id == session
+        return bool(session) and expunge.identify(pane["birth"], "").session_id == session
     except (expunge.Empty, expunge.Refused, KeyError, OSError, ValueError):
         return False
 

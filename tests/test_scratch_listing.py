@@ -1,12 +1,10 @@
 """The /scratch/ gallery (openbus/scratch.py): what it lists, in what order, and who it
 says made each folder."""
 
-import contextlib
 import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import threading
 import time
@@ -639,7 +637,7 @@ def test_the_maker_is_its_meta_pane_only_while_its_writer_runs_there(tmp_path, m
     monkeypatch.setattr(agent_history, "writers", lambda *_: {})
     there = {"999999999": "w1"}  # no such pid: its age unknown, so it was open then
 
-    def identify(birth, _screen, title=""):
+    def identify(birth, _screen):
         if birth not in there:
             raise scratch.expunge.Empty("no agent")
         return SimpleNamespace(session_id=there[birth])
@@ -780,17 +778,19 @@ def test_a_daemon_outliving_its_tmux_server_has_its_pane_id_distrusted(tmp_path,
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
     servers, daemon = [], None
 
+    def tmux(name, *args):
+        return subprocess.run(["tmux", "-f", "/dev/null", "-L", name, *args], env=env,
+                              text=True, capture_output=True, check=False).stdout.split()
+
     def server(name):
-        out = subprocess.run(["tmux", "-f", "/dev/null", "-L", name, "new-session", "-d", "-P",
-                              "-F", "#{pane_id} #{pid} #{socket_path}", "sleep 60"], env=env,
-                             text=True, capture_output=True, check=True).stdout.split()
-        servers.append(out[1])
+        out = tmux(name, "new-session", "-d", "-P", "-F", "#{pane_id} #{pid} #{socket_path}",
+                   "sleep 60")
+        servers.append((name, out[0]))
         return out
 
-    def stop(pid):
-        servers.remove(pid)
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(int(pid), signal.SIGTERM)
+    def stop(name, pane):  # its only pane closed through its own socket: the server exits
+        servers.remove((name, pane))
+        tmux(name, "kill-pane", "-t", pane)
 
     def distrusted():
         monkeypatch.setattr(scratch, "_daemons", [float("-inf"), set()])
@@ -808,7 +808,7 @@ def test_a_daemon_outliving_its_tmux_server_has_its_pane_id_distrusted(tmp_path,
         monkeypatch.setattr(scratch.os, "listdir", lambda _d: [str(daemon.pid)])
         monkeypatch.setattr(scratch.tmux, "server_uid", lambda: f"boot:{new_pid}")
         assert distrusted() == set()  # its server still runs: its %0 is not ours
-        stop(old_pid)
+        stop(f"tmuxrc-old-{tag}", old_pane)
         for _ in range(100):  # exited, reaped or not
             if distrusted():
                 break
@@ -819,7 +819,7 @@ def test_a_daemon_outliving_its_tmux_server_has_its_pane_id_distrusted(tmp_path,
             daemon.kill()
             daemon.wait()
         while servers:
-            stop(servers[-1])
+            stop(*servers[-1])
 
 
 def test_a_page_moved_to_a_pane_goes_there_while_that_pane_lives(tmp_path, monkeypatch):
