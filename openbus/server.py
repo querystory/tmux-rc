@@ -1116,6 +1116,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
         "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
+        "scratch_changes": push.changes if push else 0,  # grows: Recent scratch is read again
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again

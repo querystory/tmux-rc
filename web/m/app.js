@@ -7,7 +7,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink, askPrs } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, onChange, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -2028,7 +2028,7 @@ async function pollState(signal) {
       const ids = (data.panes || []).map((p) => `${p.pane_id}:${p.birth}:${p.tool}`).join(); // birth: a recycled id is a new pane
       if (ids !== paneIds || Date.now() - accountsAt > 20000) { paneIds = ids; accountsAt = Date.now(); accounts.refresh(); }
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
-      scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
+      scratchNews(data.scratch); scratchChanged(data.scratch_changes); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
       // The notice says which machines are down now: it changes as they do, and goes once all answer.
       const said = ["notice", "viewer-notice"].some((id) => !$(id).hidden && $(id).textContent.startsWith("Can't reach ")); // notice() shows it in either
@@ -2449,11 +2449,12 @@ $("drawer").onclick = (e) => {
   if (row || e.target === drawer) settle(false, () => row?.dataset.via ? $(row.dataset.via).click() : row?.dataset.pane ? navigate(row.dataset.pane) : page && viewLink(row));
 };
 $("drawer").addEventListener("cancel", (e) => { e.preventDefault(); keyed = true; settle(false); });
-// Below the places, what you opened last (GET /api/recent, read as the drawer opens and as the
-// app or the viewer's page loads: never a poll), each with when it was opened. The panes paint at once, as
-// last read (before any visit, the list's most active, with their age), and again when the read
-// lands; scratch's pages then, beneath them and in the wide sidebar, each opening in the
-// viewer as the gallery's cards do.
+// Below the places, what you opened last (GET /api/recent, read as the drawer opens, as the
+// app or the viewer's page loads, and as /api/state says scratch changed: never a poll), each
+// with when it was opened. The panes paint at once, as last read (before any visit, the list's
+// most active, with their age), and again when the read lands; scratch's pages then, opened or
+// changed last, beneath them and in the wide sidebar, each opening in the viewer as the
+// gallery's cards do.
 let opened = [];
 const recentList = (label, rows) => rows.length ? `<h2>${label}</h2>${rows.join("")}` : "";
 function paintRecent() {
@@ -2467,7 +2468,7 @@ function openRecent() { paintRecent(); loadPins(); loadRecent(); }
 function loadRecent() {
   request("/api/recent").then((recent) => {
     opened = recent.panes; paintRecent();
-    const rows = recentList("Recent scratch", recent.scratch.map((s) => `<a href="/scratch/${esc(s.href)}" title="${esc(s.title)}">${s.pending ? '<span class="pane-icon pending"></span>' : licon("images")}<span>${esc(s.title)}</span><time>${since({ state_since: s.at })}</time></a>`));
+    const rows = recentList("Recent scratch", recent.scratch.map((s) => scratchRow(s, licon("images"))));
     for (const id of ["drawer-scratch", "sb-recent"]) html($(id), rows);
   }, () => {});
 }
@@ -3510,6 +3511,9 @@ function scratchNews(news = []) {
   const open = one ? [() => openLink(one.url), parseHash(new URL(one.url, location.href).hash).open] : [gallery, "#view=scratch"];
   if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]); openRecent(); }
 }
+// A page made, edited or marked updating (push.py counts the scans that saw scratch change):
+// Recent scratch is read again, so it never lags the gallery.
+const scratchChanged = onChange(() => loadRecent());
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done"

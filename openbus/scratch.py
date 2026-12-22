@@ -433,22 +433,42 @@ def items(root: Path) -> list[dict]:
     return listed
 
 
+def changes(root: Path) -> dict[str, tuple]:
+    """Each entry of scratch by the mtimes (ns) that show it changed: its folder's (a file
+    came, went or was replaced), its meta.json's (rewritten in place, say an update's mark
+    set or cleared) and its index's (a page edited in place). Stats only, for every scan."""
+    return {e.name: (e.stat(follow_symlinks=False).st_mtime_ns, *(
+        _mtime(Path(e.path, f)) for f in ("meta.json", "index.html", "index.md")))
+        for e in os.scandir(root)}
+
+
+def _mtime(path: Path) -> int | None:
+    try:
+        return path.stat(follow_symlinks=False).st_mtime_ns
+    except OSError:
+        return None
+
+
 def opened(root: Path, visits: list[tuple[str, float]], n: int,
            states: list[dict] = ()) -> list[dict]:
-    """The first `n` folders of these visits, (name, when), still in scratch: the title and
-    link the gallery gives each, whether its page is still in progress (not stopped), and
-    when it was opened."""
-    found = list(islice(((item, at) for name, at in visits
+    """The first `n` folders of scratch by when each was last opened (`visits`, (name,
+    when)) or changed (changes): the title and link the gallery gives each, whether its page
+    is still in progress or being updated (not stopped), and that time."""
+    seen = dict(visits)
+    at = {name: max(max(filter(None, ns)) / 1e9, seen.get(name, 0))
+          for name, ns in changes(root).items()}
+    found = list(islice(((item, t) for name, t in sorted(at.items(), key=lambda a: -a[1])
                          if (item := read(root, root / name))), n))
     _progress([i for i, _ in found], states)
     return [_link(i, at) for i, at in found]
 
 
 def _link(i: dict, at: float) -> dict:
-    """A page as the app links it: its title and link, `at`, and whether it is still being
-    made (not stopped)."""
+    """A page as the app links it: its title and link, `at`, whether it is still being made,
+    and what its update is, while it is (not stopped)."""
+    live = i.get("state") != "stopped"  # unresolved: not stopped
     return {"title": i["title"], "href": i["href"], "at": at,
-            "pending": i["pending"] and i.get("state") != "stopped"}  # unresolved: not stopped
+            "pending": i["pending"] and live, "updating": i["updating"] if live else ""}
 
 
 def named(root: Path, name: str) -> dict | None:

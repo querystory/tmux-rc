@@ -110,6 +110,11 @@ export const since = (p, nowMs = Date.now()) => {
   const s = Math.max(0, nowMs / 1000 - t);
   return s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
 };
+// A Recent scratch row (GET /api/recent): a page still being made, or being updated, spins
+// in place of its glyph, and its update's words are its tooltip.
+export const scratchRow = (s, glyph) => `<a href="/scratch/${esc(s.href)}" title="${esc(s.updating ? `${s.title}: ${s.updating}` : s.title)}">${s.pending || s.updating ? '<span class="pane-icon pending"></span>' : glyph}<span>${esc(s.title)}</span><time>${since({ state_since: s.at })}</time></a>`;
+// Calls `then` each time it is given a value other than the last, never for the first.
+export const onChange = (then) => { let last; return (v) => { if (last !== undefined && v !== last) then(); last = v; }; };
 export const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
 // A stale pane's age is how long nothing has used it, and beside it what keeping it costs.
 export const age = (p, nowMs) => isRunning(p) ? "now" : [since(p, nowMs), p.stale && bytes(p.stale.rss)].filter(Boolean).join(" · ");

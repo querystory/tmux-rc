@@ -1105,7 +1105,8 @@ def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
     assert [i["name"] for i in shot] == ["wip"]
     # Every open app is told the same, once, waking its long-poll (/api/state's news)
     assert [{k: v for k, v in n.items() if k != "at"} for n in service.news] == sender.payloads
-    assert watcher.nudged == 1
+    assert watcher.nudged == 1 + service.changes  # and once a scan that saw scratch change
+    assert service.changes == 3  # its asset, its index, and the queue's retry (a forced re-read)
     # The turn ends and the pane waits on the user: its plain Needs-you is the same news...
     watcher.states = [waiting()]
     for _ in range(2):

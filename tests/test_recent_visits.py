@@ -35,14 +35,30 @@ def test_opened_skips_folders_gone_and_takes_titles_as_the_gallery_does(tmp_path
     (tmp_path / "wip" / "meta.json").write_text('{"title": "Soon"}')
     (tmp_path / "quit").mkdir()  # its pane gone: stopped, so no spinner
     (tmp_path / "quit" / "meta.json").write_text('{"title": "Never", "pane": "%9"}')
-    visits = [("gone", 9), ("loose.html", 8), ("link", 7), ("..", 6), ("two", 5), ("one", 4),
-              ("wip", 3), ("quit", 2)]
+    now = scratch.time.time() + 60  # each opened after it last changed
+    visits = [("gone", now + 9), ("loose.html", now + 8), ("link", now + 7), ("..", now + 6),
+              ("two", now + 5), ("one", now + 4), ("wip", now + 3), ("quit", now + 2)]
     assert scratch.opened(tmp_path, visits, 5) == [
-        {"title": "Second", "href": "two/", "pending": False, "at": 5},
-        {"title": "First", "href": "one/", "pending": False, "at": 4},
-        {"title": "Soon", "href": "wip/", "pending": True, "at": 3},
-        {"title": "Never", "href": "quit/", "pending": False, "at": 2}]
+        {"title": "Second", "href": "two/", "pending": False, "updating": "", "at": now + 5},
+        {"title": "First", "href": "one/", "pending": False, "updating": "", "at": now + 4},
+        {"title": "Soon", "href": "wip/", "pending": True, "updating": "", "at": now + 3},
+        {"title": "Never", "href": "quit/", "pending": False, "updating": "", "at": now + 2}]
     assert len(scratch.opened(tmp_path, visits, 1)) == 1
+
+
+def test_a_page_changed_since_it_was_opened_comes_first_and_says_what_its_update_is(tmp_path):
+    for name in ("seen", "edited", "marked"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "index.html").write_text(f"<title>{name}</title>")
+    (tmp_path / "marked" / "meta.json").write_text('{"updating": "adding costs"}')
+    now = int(scratch.time.time())
+    for path in [tmp_path, *tmp_path.rglob("*")]:  # all of it last changed an hour ago, but...
+        os.utime(path, (now - 3600, now - 3600))
+    visits = [("seen", now - 300), ("edited", now - 3000), ("marked", now - 3000)]
+    os.utime(tmp_path / "edited" / "index.html", (now - 2, now - 2))  # ...its page edited in place
+    os.utime(tmp_path / "marked" / "meta.json", (now - 5, now - 5))  # ...and an update's mark set
+    assert [(s["href"], s["at"], s["updating"]) for s in scratch.opened(tmp_path, visits, 5)] == [
+        ("edited/", now - 2, ""), ("marked/", now - 5, "adding costs"), ("seen/", now - 300, "")]
 
 
 def test_opening_a_pane_is_a_visit_and_recent_lists_only_live_ones(tmp_path, monkeypatch):
@@ -72,8 +88,10 @@ def test_opening_a_pane_is_a_visit_and_recent_lists_only_live_ones(tmp_path, mon
     body = client.get("/api/recent").json()
     assert [p["pane_id"] for p in body["panes"]] == ["%1", "%2"]
     at = h.visits("scratch")[0][1]
-    assert body["scratch"] == [{"title": "A mock", "href": "mock/", "pending": False, "at": at}]
+    assert body["scratch"] == [{"title": "A mock", "href": "mock/", "pending": False,
+                               "updating": "", "at": at}]
     assert client.get("/api/recent?n=1").json()["panes"] == body["panes"][:1]
     assert client.get("/api/recent?n=0").status_code == 422
     monkeypatch.setitem(server.app.state._state, "history", None)  # no database: nothing opened yet
-    assert client.get("/api/recent").json() == {"panes": [], "scratch": []}
+    body = client.get("/api/recent").json()  # nothing opened yet: the pages changed last
+    assert (body["panes"], [s["href"] for s in body["scratch"]]) == ([], ["mock/"])
