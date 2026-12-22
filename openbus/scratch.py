@@ -905,7 +905,9 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         # Nor does an unsure pane while its writer is first searched for: it may be another's.
         unknown = i["name"] in searching and i["pane"] not in sure
         stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
-        located = s.get("session_id") in open_in and not s.get("running_unknown")
+        # A writer alive in no pane found (a lookup that missed) leaves a sure pane named standing.
+        missed = s.get("running") and not open_in.get(s["session_id"]) and i["pane"] in sure
+        located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
         at = open_in[s["session_id"]] if located else stand
         i["sure"] = bool(at) and located  # its writer's pane, found by session id
         if moved := moves.get(i["name"]):
