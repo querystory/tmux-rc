@@ -224,6 +224,8 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     assert to("rye", []) is None  # its pane closed: the chooser
     sbs.change(run["id"], lambda r: r["entries"][1].update(pane="%5", birth="7"))  # resumed
     assert to("rye", [{"pane_id": "%5", "birth": "7"}]) == "%5"
+    sbs.change(run["id"], lambda r: r["entries"][1].update(fresh=True))  # Continue started anew
+    assert to("rye", [{"pane_id": "%5", "birth": "7"}]) is None
     (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
     page(scratch_dir / "rye", 4, pane=claude["pane"], agent_session="conv-1")  # another folder
     assert to("rye", [{"pane_id": "%5", "birth": "7"}]) is None

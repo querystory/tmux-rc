@@ -628,7 +628,7 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
                 return pane_id, "open"
             opened = await asyncio.to_thread(lambda: {
                 "pane": pane_id, "birth": tmux.pane_pid(pane_id), "server": tmux.server_uid(),
-                "started": time.time(), "capture": "none.exit"})  # its window writes none
+                "started": time.time(), "capture": "none.exit", "fresh": False})  # writes none
         else:
             launcher = next((x for x in launchers if x["label"] == e["label"]), None)
             if not launcher:
@@ -644,7 +644,7 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
                     await asyncio.to_thread(change, run_id, lambda r: r["entries"][n].update(
                         capture=opened["capture"]))
                 raise ValueError(opened.get("error") or "Its window closed at once.")
-            how = "resumed" if args else "started"
+            how, opened["fresh"] = ("resumed", False) if args else ("started", True)
             if not args:  # another agent: how long it takes is not how long the first did
                 opened["work"] = {"done": True}
         # Also if the pick moved on meanwhile: the window is this entry's agent all the same,
@@ -849,7 +849,8 @@ def owner(page: dict, states: list[dict]) -> dict | None:
         chain.add(sid)
         sid = Path((agent_history.indexed([sid]).get(sid) or {}).get("entry", "")).parent.name
     claims = [e for r in runs() for e in everyone(r) if e.get("session") in chain
-              and (e.get("made") or {}).get(page["name"]) == page["inode"]]
+              and (e.get("made") or {}).get(page["name"]) == page["inode"]
+              and not e.get("fresh")]  # Continue started another conversation in its pane
     if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid() or tmux.pane_dead(
             e["pane"]):  # remain-on-exit keeps an exited one
         return None

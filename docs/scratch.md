@@ -104,8 +104,8 @@ message. The agent finds the sentence by its words, so nothing else is stored. A
 script can offer a quote the same way; like a draft, it only reaches the box at your tap.
 
 Its **To** chip names that pane: the pane the session that wrote the page runs in now,
-found by its session id. Where that session runs in a pane no lookup can find (Antigravity,
-or Codex, whose status bar shows no session id), a side-by-side run's page goes to its agent's
+found by its session id. Where that session's pane cannot be found (Antigravity, or Codex
+without `session-id` in its status bar), a side-by-side run's page goes to its agent's
 pane while it is open, if the run records that agent made the page and the session is that
 agent's conversation or a subagent under it. A pane id alone is never a recipient (tmux hands
 ids out again after a restart, and a Codex daemon stamps its own pane into every session's pages), so the
