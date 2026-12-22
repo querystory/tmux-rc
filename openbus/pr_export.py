@@ -262,7 +262,7 @@ class _Opening(HTMLParser):
     def __init__(self):
         super().__init__()
         self.said, self.folds, self.inside, self.done = [], [], False, False
-        self.powers = []  # where each open power's text starts in `said`
+        self.powers = []  # where each open sup's text starts in `said`, None for a hidden one
 
     def handle_starttag(self, tag, attrs):
         self.handle_endtag("p") if tag == "p" else None  # a <p> ends the one before
@@ -271,16 +271,16 @@ class _Opening(HTMLParser):
             kinds = set(got.get("class", "").split())
             self.folds.append({"div": bool({"admonition", "footnote"} & kinds),
                                "sup": got.get("id", "").startswith("fnref")}.get(tag, True))
-        if self.inside and not any(self.folds) and tag in ("br", "sup"):
+        shown = self.inside and not any(self.folds)
+        if shown and tag in ("br", "sup"):
             self.said.append(" " if tag == "br" else "^")
-            self.powers += [len(self.said)] if tag == "sup" else []
+        self.powers += [len(self.said) if shown else None] if tag == "sup" else []
         self.inside = self.inside or (tag == "p" and not any(self.folds) and not self.done)
 
     def handle_endtag(self, tag):
         if tag in self.FOLDS and self.folds:
             self.folds.pop()
-        if tag == "sup" and self.powers:  # 2^(n + 1), not 2^n + 1
-            at = self.powers.pop()
+        if tag == "sup" and self.powers and (at := self.powers.pop()) is not None:  # 2^(n + 1)
             power = "".join(self.said[at:])
             self.said[at:] = [power if power.isalnum() else f"({power})"]
         if tag == "p" and self.inside:  # one with no text (a screenshot) is passed over
