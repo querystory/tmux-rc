@@ -113,8 +113,10 @@ tmux recycles `%N` ids) plus a hash of `question.prompt`, `options`, and
 `answer_style` (or the headline, for questionless waits like rewind). The full
 contract matters for the reply path below: options can reorder or the style can flip
 while the prompt text stays identical, and an action minted against the old contract
-must not validate against the new one. The notifier pushes **at most once per
-fingerprint**. This is deliberately
+must not validate against the new one. The fingerprint is what must hold still for
+the settle delay and what a reply is checked against; whether a push goes out is
+decided by the turn and the cooldown below, so the notifier pushes **at most once per
+turn**. This is deliberately
 *level-triggered with a notified-set*, not edge-triggered: a question that appears
 while parsing is temporarily stale and remains unanswered should fire when valid
 state resumes. Pure edge-triggering misses that case; the

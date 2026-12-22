@@ -1402,10 +1402,14 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(tmp_path):
     settle(held(prompt="Proceed now?"), "t4")
     settle(held(prompt="Proceed, then?"), "t5")
     assert [len(p["actions"]) for p in sender.payloads[2:]] == [2, 2]
-    clock[0] += push.RATE_WINDOW_SECONDS  # a picker shows no buttons, yet its rows count
+    clock[0] += push.RATE_WINDOW_SECONDS  # two asks the phone cuts off at the same word
+    for tail in ("atlas", "globe"):
+        settle(text("Which shelf?", ask="Which shelf? " + "x" * push.PUSH_BODY_MAX + tail), tail)
+    assert len(sender.payloads) == 5
+    # a picker shows no buttons, yet its rows count
     for rows in (["north", "south"], ["east", "west"]):
         settle({"prompt": "Pick a wing", "answer_style": "cursor", "options": rows}, rows[0])
-    assert [p["body"] for p in sender.payloads[4:]] == ["Pick a wing", "Pick a wing"]
+    assert [p["body"] for p in sender.payloads[5:]] == ["Pick a wing", "Pick a wing"]
 
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
