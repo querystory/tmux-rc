@@ -164,7 +164,7 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
                                                     "pdf", "back", "pdf2", "pdf3",
                                                     "pdf4", "pdf5", "back2", "wip5",
                                                     "midrev", "wip6", "wip7", "wip8",
-                                                    "gap"}))
+                                                    "gap", "gap2"}))
     states = [{"pane_id": f"%{n}", "tool": "codex" if n == 9 else "claude",
                "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10, 11, 12)]
     folder = _folder(tmp_path, "tide-chart", time.time(), {"pane": " %7 "})
@@ -370,6 +370,17 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     _landed(tmp_path, "gap", arrived=False)
     (tmp_path / "gap" / "index.html").write_text("<title>new</title>")
     assert recorded({"updating": ""}, "gap", arrived=False) is None
+    _folder(tmp_path, "gap2", time.time(), '{"pane": "%')  # the same with a lone PDF
+    (tmp_path / "gap2" / "index.html").rename(tmp_path / "gap2" / "doc.pdf")
+    _landed(tmp_path, "gap2", arrived=False)
+    (tmp_path / "gap2" / "doc.pdf").unlink()
+    (tmp_path / "gap2" / "meta.json").write_text(json.dumps({"pane": "%7", "updating": "x"}))
+    _landed(tmp_path, "gap2", arrived=False)
+    (tmp_path / "gap2" / "doc.pdf").write_bytes(b"%PDF")
+    (tmp_path / "gap2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    _landed(tmp_path, "gap2", arrived=False)  # pending for a minute
+    os.utime(tmp_path / "gap2" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    assert recorded(name="gap2", arrived=False) is None
     # A folder first seen with its page already under a mark: nothing says who made it.
     _folder(tmp_path, "midrev", time.time(), {"pane": "%8", "updating": "x"})
     _landed(tmp_path, "midrev")

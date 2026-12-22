@@ -647,7 +647,7 @@ def witness(item: dict, arrived: bool) -> None:
         _handoff.setdefault(key, pane)
     moved = bool(pane) and _handoff.get(key, pane) != pane and (  # off its handoff's pane
         item["revising"] or not item["pending"])
-    if moved or (item["revising"] and (key in _paged or (item["page"] and key not in _bare))):
+    if moved or (item["revising"] and (key in _paged or (key in _shown and key not in _bare))):
         _ineligible.add(key)  # a page revised: whoever named a pane since may be its reviser
     elif not item["page"]:
         if key not in _shown:
