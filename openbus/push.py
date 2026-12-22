@@ -599,7 +599,7 @@ class PushManager:
         self.wall_clock = wall_clock
         self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
-        # (pane key, fp) -> when it was pushed; changed only under snooze_lock
+        # (pane key, fp or body) -> when it was pushed; changed only under snooze_lock
         self._asked: dict[tuple[str, str], float] = {}
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
@@ -857,11 +857,7 @@ class PushManager:
             if not question and (pane_id, pane.get("birth")) in self._ready:
                 self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
                 continue
-            # A turn moves with every line the agent writes and every capture of a pane
-            # with no transcript, the user's own answer among them; the ask on the card may
-            # not. So the same ask is not news again for a while, whatever the turn, nor
-            # is anything on a pane the user has just answered from the app.
-            if (key, fp) in self._asked or now - inputs[key][1] < ANSWERED_QUIET_SECONDS:
+            if now - inputs[key][1] < ANSWERED_QUIET_SECONDS:  # the user has just answered
                 continue
             offered = renderable_options(question)[:2] if question else []
             # A widget's plain restatement ("Do you want to proceed?" alone says
@@ -888,6 +884,14 @@ class PushManager:
                     or (items and len(body) > PUSH_BODY_MAX)
                     or not self.watcher.pane_birth(pane_id)):
                 offered = []
+            # A turn moves with every line the agent writes and every capture of a pane
+            # with no transcript, the user's own answer among them; the ask on the card may
+            # not. So the same ask is not news again for a while, whatever the turn. One
+            # with buttons is the exact ask they answer; one without is only what it says,
+            # and a re-read that rewords a prompt the body does not show says nothing new.
+            asked = (key, fp if offered else body)
+            if asked in self._asked:
+                continue
             nonce = secrets.token_urlsafe(24) if offered else None
             if nonce:
                 with self._lock:
@@ -935,5 +939,5 @@ class PushManager:
                             self._nonces.pop(nonce, None)
                     continue
                 self.store.tell(key, turn)
-                self._asked[key, fp] = now
+                self._asked[asked] = now
             rate.append(now)

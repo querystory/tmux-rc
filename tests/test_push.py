@@ -1376,6 +1376,34 @@ def test_a_turn_already_told_about_never_buzzes_again(tmp_path, monkeypatch):
     assert json.loads(service.store.path.read_text())["turns"] == {"%2:123": "i"}
 
 
+def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(tmp_path):
+    """Each re-read may render a long question's prompt anew (a link spelled out, a first
+    line scrolled away) while the restatement the push shows stays put: the same push.
+    One with buttons still goes again, since its buttons answer only the exact ask."""
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+
+    def settle(question, turn):
+        watcher.states = [{**waiting(question), "turn": turn}]
+        for _ in range(2):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+
+    def text(prompt, ask="Which shelf gets the new atlas?"):
+        return {"prompt": prompt, "answer_style": "text", "ask": ask}
+
+    settle(text("I sorted the maps. Which shelf gets the new atlas?"), "t0")
+    settle(text("I sorted the [maps](https://example.org/maps). Which shelf?"), "t1")
+    settle(text("Which shelf gets the new atlas?"), "t2")
+    assert [p["body"] for p in sender.payloads] == ["Which shelf gets the new atlas?"]
+    settle(text("Which shelf?", ask="Which shelf gets the old globe?"), "t3")
+    assert len(sender.payloads) == 2
+    clock[0] += push.RATE_WINDOW_SECONDS  # past the rate cap
+    settle(held(prompt="Proceed now?"), "t4")
+    settle(held(prompt="Proceed, then?"), "t5")
+    assert [len(p["actions"]) for p in sender.payloads[2:]] == [2, 2]
+
+
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
     """A turn moves with every line the agent writes, and on a pane with no transcript
     with every capture, the user's own answer included. Neither is a new ask."""
