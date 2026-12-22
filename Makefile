@@ -79,6 +79,7 @@ install-digest:
 	$(STAMP) deploy/systemd/tmux-rc-digest.service > $(UNITS)/tmux-rc-digest.service
 	systemctl --user daemon-reload
 	systemctl --user enable --now tmux-rc-digest.timer
+	@echo "The digest needs gh signed in where this service runs (docs/getting-started.md, GitHub CLI)"
 
 # The PR steward (scripts/pr_steward.py) on a ten-minute timer, plus `pr-steward` and
 # `pr-clean <repo> <N>` on PATH. Its config is ~/.config/tmux-rc/pr-steward.json

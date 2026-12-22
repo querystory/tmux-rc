@@ -6,6 +6,7 @@ sample fails (so it's CI-usable and A/B-usable).
     python -m research.eval --sample <name>         # one sample
     python -m research.eval --model gemini-3.5-flash-lite   # A/B a different model
     python -m research.eval --prompt path/to/candidate_prompt.txt  # A/B a prompt edit
+    python -m research.eval --repeat 3              # each sample 3 times, scored by majority
 
 Needs the three Vertex vars in the environment (GOOGLE_CLOUD_PROJECT,
 VERTEX_AI_REGION_GEMINI, GOOGLE_APPLICATION_CREDENTIALS) — see research/eval/README.md.
@@ -22,7 +23,7 @@ from openbus import llm
 from openbus.classify import PARSER_SUMMARY_FIELDS, compose_prompt, parser_prompt
 from openbus.config import summary_language_prompt
 
-from .harness import evaluate, format_table, load_corpus
+from .harness import evaluate, format_table, load_corpus, majority
 
 
 def candidate_parser_prompt(composed: str):
@@ -81,7 +82,11 @@ def main() -> int:
         default=llm._MODEL,
         help="model id for the free-text judge (default: same as --model's family)",
     )
+    ap.add_argument("--repeat", type=int, default=1,
+                    help="run each sample N times and score it by majority (see README)")
     args = ap.parse_args()
+    if args.repeat < 1:
+        ap.error("--repeat must be at least 1")
 
     samples = load_corpus(args.sample)
 
@@ -108,7 +113,8 @@ def main() -> int:
 
     classify_llm = _vertex_caller(args.model)
     judge_llm = _vertex_caller(args.judge_model)
-    results = [evaluate(s, classify_llm, judge_llm) for s in samples]
+    results = [majority([evaluate(s, classify_llm, judge_llm) for _ in range(args.repeat)])
+               for s in samples]
 
     print(format_table(results))
     return 0 if all(r.passed for r in results) else 1

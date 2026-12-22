@@ -206,7 +206,9 @@ staged image as un-sent draft state the auto-update reload won't eat. On send, t
 image is staged to disk on the daemon and delivered by clipboard-paste when the desktop
 session is unlocked, or by typing the file path when it's locked or headless — a small
 **presence-aware** decision, since a locked GNOME session blocks clipboard reads (see
-[deployment](deployment.md)).
+[deployment](deployment.md)). Freehand is the exception: it reads the clipboard only
+through the display its own environment names, which a pane started outside the desktop
+lacks, so it always gets the path, sent as a paste, which it attaches as an image.
 
 ## Live mode
 
@@ -326,6 +328,60 @@ Live Mode and push answers together, so a page that is out of date, or a model t
 password aloud, can't send it down a path that records it. A secret aimed at a pane that is not at a prompt is refused too, so a stale page
 can't type a password into an agent's prompt. The browser keeps the value only in the
 input, which is never a draft and never stored, and is cleared once it is sent.
+
+## Typed messages at a pick list
+
+A typed message goes in as a paste and an Enter. At a permission box or a multiple-choice
+question most agents ignore the paste, and the Enter takes the highlighted row, usually
+Yes: "no, leave it alone" ran the command in every agent tried except Claude Code, which
+keeps its box open and queues the text. So while the pane's last read shows a menu, cursor
+list or key notice, `/compose` holds the message: nothing is typed, the draft comes back,
+and the phone says why and offers **Send anyway**, which sends it with one more tap. Tapped
+answers are unchanged, since each is the pick itself.
+
+Claude Code is left out. It already does the safe thing, so a hold there would only cost
+the user a tap. It is known by its process, as the classifier knows it, and never by its
+screen: a pane that merely looks like Claude Code is still held.
+
+**The model's read decides, not the screen's wording.** A check of our own for boxes would
+be a regex on each agent's chrome, which breaks the day an agent redraws it. The risk is
+the read lagging the screen: a box that opened after the last read. So when the screen
+has changed since it was read, the pane is read again before the message goes, and that
+read decides. It is not compared with the screen again: a working agent keeps printing
+output (its whole-second clock alone is ignored), so no read would ever match, and
+holding on a moving screen held every message to every busy agent, the most common time
+to type to one. With no read in time the message is held as unread, with Send anyway on
+the phone and a retry for Live Mode; with no model at all (`TMUXRC_NO_LLM`) nothing
+reads choices, so nothing is held. That costs a few seconds and one read on a message to
+a busy pane, and nothing on one to a pane sitting still.
+
+**The check holds the pane's send lock**, the one its keys then go in under, so no other
+send through tmux-rc (a tapped answer, a push action, Live Chat) can open a box between the
+check and the keys. Workspace restore is the exception: it types its resume line into the
+shell it just built without that lock. A Live Chat that ends during the check sends nothing. That lock can now be held for the few seconds of a fresh read, but only
+against other sends to that one pane, which would otherwise race the message. Splitting it
+into a cheap check outside the lock and a decisive one inside saves nothing: on a busy pane
+the screen has moved by the time the lock is taken, so the inside check reads again anyway.
+The hold is checked ahead of the send's invalidation of the pane's answer buttons, since a
+held message sends nothing. What remains is the agent itself: it can open a box between
+the read and the keys, and tmux has no compare-and-send to refuse them then, the same gap
+a tapped answer has.
+
+**The check is on the server**, so the pane composer, a sidebar Reply, a scratch page's
+box and its Send-to sheet all get it through the one route. **Send anyway** is offered
+only in the pane's composer and a sidebar Reply, and only while that composer holds the
+held draft alone: a scratch message also carries a page and a screenshot the user can
+change while it is checked, so there it says Held and goes again as a new, checked send.
+Live Mode types for the user too: there `type_in_pane` with its Enter is refused with
+the reason, and the model is told to type the option's own number or key without Enter,
+or press keys, which are deliberate picks; a screen that could not be read is refused as
+nothing sent, to try again. A push notification's buttons are answers, so they are not
+held.
+
+An agent whose No asks for a reason (a text field after No) needs no special case: once
+that field opens it is read as a question answered in words, and the typed reason goes
+straight in. Sending the No and the words in one tap would need to know beforehand which
+agents open a field, which only per-agent code could say.
 
 ## Where to go deeper
 
