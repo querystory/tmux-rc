@@ -29,7 +29,7 @@ def _folder(root, name, page, body, meta=None, at=1000.0):
 @pytest.fixture
 def root(monkeypatch, tmp_path):
     monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path))
-    monkeypatch.setattr(scratch, "_writers", lambda todo: None)  # no transcript search
+    monkeypatch.setattr(scratch, "_writers", lambda _todo, **_: set())  # no transcript search
     monkeypatch.setattr(L, "_audit", lambda *a, **k: None)
     return tmp_path
 

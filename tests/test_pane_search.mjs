@@ -143,6 +143,12 @@ test("Links group by kind: the screen's own first, then PRs and pages, each led 
   assert.deepEqual(shown.pages.map((l) => l.text), ["p3", "p2", "p4", "p1"]);
 });
 
+test("A PR the latest read works on leads the PRs, a merged one marked so", () => {
+  const prs = [{ repo: "example-org/example-app", number: 41, state: "MERGED" }, { repo: "example-org/example-app", number: 42 }];
+  const links = linkGroups({ prs, working_prs: [{ repo: "Example-Org/example-app", number: 41 }] });
+  assert.deepEqual(links.prs.map((l) => [l.detail || l.text, l.state]), [["example-org/example-app#41", "Merged"], ["example-org/example-app#42", "Open"]]);
+});
+
 test("On screen leads with the link that showed last", () => {
   const links = [{ href: "https://old.example/", seen: 100 }, { href: "https://new.example/", seen: 200 }, { href: "https://plain.example/" }];
   assert.deepEqual(linkGroups({ links }).screen.map((l) => l.href), ["https://new.example/", "https://old.example/", "https://plain.example/"]);

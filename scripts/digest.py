@@ -11,6 +11,7 @@ import os
 import re
 import statistics
 import subprocess
+import sys
 import time
 import urllib.request
 from collections import Counter
@@ -62,9 +63,13 @@ def search(query: str) -> list[dict]:
         body = (f'query {{ s: search(type: ISSUE, first: 40, query: "{query}"{after}) {{ pageInfo '
                 f"{{ hasNextPage endCursor }} nodes {{ ... on PullRequest {{ {FIELDS} }} }} }} }}")
         reply = run_gh(["api", "graphql", "-f", f"query={body}"], 90)
-        found = json.loads(reply or "{}")["data"]["s"]
-        nodes += [n for n in found["nodes"] if n]
-        page = found["pageInfo"]
+        try:
+            found = json.loads(reply or "{}")["data"]["s"]
+            page, more = found["pageInfo"], [n for n in found["nodes"] if n]
+        except (ValueError, KeyError, TypeError):
+            sys.exit("GitHub did not answer, and the digest is made of your pull requests there. "
+                     "Is gh installed and signed in? See docs/getting-started.md, GitHub CLI.")
+        nodes += more
         after = f', after: "{page["endCursor"]}"' if page["hasNextPage"] else None
     return nodes
 
@@ -604,17 +609,19 @@ def publish(d: dict, root: Path) -> None:
 
 
 def model():
-    """(ask, usage): openbus.llm's own Gemini call, given the minutes one large request
-    needs (its timeout is read at import), a model that writes better than the parser's fast
-    one, and that model's price from the repo's rate cards."""
     load_dotenv(dotenv_path())  # the daemon's own configuration and model credentials
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")
     os.environ.setdefault("TMUXRC_LLM_TIMEOUT_MS", "600000")
-    name = os.environ["TMUXRC_GEMINI_MODEL"] = os.environ.get(
-        "TMUXRC_DIGEST_MODEL", "gemini-3-flash-preview")
-    from openbus import live_providers, llm
-    for card in (m.rates for m in live_providers.models() if m.model == name):
-        llm._IN_PER_M, llm._OUT_PER_M = card.text_in, card.text_out  # noqa: SLF001 - its rates
+    from openbus.llm_compatible import classifier_configured
+    legacy = not classifier_configured() and os.environ.get("TMUXRC_NO_LLM") != "1"
+    if legacy:
+        name = os.environ["TMUXRC_GEMINI_MODEL"] = os.environ.get(
+            "TMUXRC_DIGEST_MODEL", "gemini-3-flash-preview")
+    from openbus import llm
+    if legacy:
+        from openbus import live_providers
+        for card in (m.rates for m in live_providers.models() if m.model == name):
+            llm._IN_PER_M, llm._OUT_PER_M = card.text_in, card.text_out  # noqa: SLF001 - its rates
     effort = os.environ.get("TMUXRC_DIGEST_THINKING", "low") or None  # "" for its default
     return (lambda system, text: llm.classify_text(system, text, kind="digest", thinking=effort),
             llm.usage_totals)
@@ -622,6 +629,7 @@ def model():
 
 def main() -> None:
     ask, usage = model()
+    facts = gather(time.time())  # first: a failure here leaves no page marked as updating
     STATE.mkdir(parents=True, exist_ok=True)
     root = Path(os.environ.get("TMUXRC_SCRATCH_DIR") or STATE.parent / "scratch")
     for meta in (root / "digest-daily/meta.json", root / "digest-weekly/meta.json"):
@@ -629,7 +637,6 @@ def main() -> None:
             with locked(meta.parent):  # opt()'s lock: an Unpublish meanwhile stays made
                 meta.write_text(json.dumps(json.loads(meta.read_text())
                                            | {"updating": "Today's digest"}))
-    facts = gather(time.time())
     (STATE / "facts.json").write_text(json.dumps(facts))  # what `make digest-eval DIR=` scores
     registry = STATE / "themes.json"
     reg = json.loads(registry.read_text()) if registry.exists() else {}

@@ -7,14 +7,14 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from .agents import AGENTS
+
 Activity = Literal["running", "idle", "waiting", "compacting", "quota_blocked", "unknown"]
 # WHOM a `waiting` pane is blocked on: "user" (an input affordance the human must fill —
 # actionable) vs "external" (a background subagent / Copilot / CI / poll it spawned —
 # just busy). Absent ⇒ treat as "user" (the safe default; never hide a real user-wait).
 WaitingOn = Literal["user", "external"]
-Tool = Literal[
-    "claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand", "shell", "unknown",
-]
+Tool = Literal[*AGENTS, "shell", "unknown"]
 # Permission/interaction mode, mirroring Claude Code's shift-tab cycle.
 Mode = Literal["auto mode", "accept edits", "plan mode", "bypass permissions", "unknown"]
 

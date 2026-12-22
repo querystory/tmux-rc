@@ -37,6 +37,7 @@ class Watcher:
     """Two panes; the active one has a pending yes/no question. One state change fires ~1s
     in so the context-updater sends an ambient update before anyone speaks."""
 
+    use_llm = False  # no model reads these panes, so push.typed_held holds no send
     snapshots = {  # noqa: RUF012 - one fake watcher, one instance; nothing shares it
         "%1": [{"id": "s1", "text": "Run the tests? 1) yes 2) no", "ts": 1.0}],
         "%2": [{"id": "s2", "text": "$ ", "ts": 1.0}],

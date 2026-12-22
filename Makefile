@@ -10,6 +10,18 @@ dev:
 run:
 	uv run python -m openbus.server
 
+# Peers behind an identity-aware proxy (iap+https:// in TMUXRC_PEERS) are reached as you:
+# sign in once per hub (docs/design/peer-reachability.md). NO_BROWSER=1 over ssh.
+.PHONY: peer-login peer-doctor doctor
+peer-login:
+	uv run python -m openbus.peer_auth login $(if $(NO_BROWSER),--no-browser)
+
+# Each configured peer: reachable, login needed, refused or no route. A prerequisite of
+# `doctor`, which may have recipes of its own; "-" so a down peer doesn't stop the rest.
+peer-doctor:
+	-uv run python -m openbus.peers
+doctor: peer-doctor
+
 # Install/refresh the systemd --user units (see docs/design/deployment.md). Idempotent:
 # safe to re-run after editing a unit. enable-linger is what moves the units' start from
 # "first login" to "boot", so an unattended reboot brings the phone back by itself; set
@@ -67,6 +79,7 @@ install-digest:
 	$(STAMP) deploy/systemd/tmux-rc-digest.service > $(UNITS)/tmux-rc-digest.service
 	systemctl --user daemon-reload
 	systemctl --user enable --now tmux-rc-digest.timer
+	@echo "The digest needs gh signed in where this service runs (docs/getting-started.md, GitHub CLI)"
 
 # The suite starts demo servers (tests/*.mjs, scripts/demo_browser.mjs), each with a run dir
 # in the temp root: fail if it left one behind (scripts/demo_runs.py lists the orphans).

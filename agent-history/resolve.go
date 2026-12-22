@@ -64,8 +64,8 @@ func ReadEntry(path string) (Entry, error) {
 }
 
 // headless are the entrypoints of runs with no human at the keyboard: Claude's
-// `claude -p` and Agent SDK, and `codex exec`.
-var headless = []string{"sdk-cli", "exec"}
+// `claude -p` and Agent SDK, `codex exec`, and Freehand's non-interactive sessions.
+var headless = []string{"sdk-cli", "exec", "headless"}
 
 type Project struct {
 	Repo     string   `json:"repo"`
@@ -222,7 +222,7 @@ func normalize(text string) string {
 // into their main repo so a feature worked across PR worktrees groups as one project.
 // A cwd that no longer exists (a removed worktree) falls back to its nearest ancestor.
 func repoOf(cwd string) string {
-	for dir := cwd; dir != "/" && dir != "."; dir = filepath.Dir(dir) {
+	for dir := cwd; dir != "" && dir != "/" && dir != "."; dir = filepath.Dir(dir) {
 		info, err := os.Stat(filepath.Join(dir, ".git"))
 		if err != nil {
 			continue

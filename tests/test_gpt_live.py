@@ -466,7 +466,7 @@ def test_stop_or_phone_disconnect_collects_final_usage(monkeypatch, disconnected
     asyncio.run(run())
     assert meter.usage.final and meter.usage.seconds == 10
     assert wire.sent[0]["type"] == "session.start"
-    assert wire.sent[0]["session"]["model"] == G.ENTRY.model  # the picked entry's id
+    assert wire.sent[0]["session"]["model"] == "gpt-live-1.2"  # not just the label
     assert wire.sent[-1]["type"] == "session.close"
     assert meter.model.backend == "openai"
 
@@ -584,7 +584,7 @@ def test_provider_diagnostic_reaches_browser(monkeypatch):
         raise G.ProviderError({"error": {"code": "invalid_api_key", "message": "private context"}})
 
     monkeypatch.setattr(G, "run_session", fail)
-    with TestClient(server.app).websocket_connect("/api/live-mode?model=GPT-Live%201.1") as ws:
+    with TestClient(server.app).websocket_connect("/api/live-mode?model=GPT-Live%201.2") as ws:
         assert ws.receive_json() == {"type": "error", "message": "GPT-Live: invalid_api_key"}
 
 

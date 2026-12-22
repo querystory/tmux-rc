@@ -13,9 +13,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import live, scratch, telemetry, tmux
+from .agents import AGENTS
 
 logger = logging.getLogger(__name__)
-AGENTS = ("claude", "codex", "gemini", "omp")  # each takes an opening prompt as its last argument
 POLL = 5    # seconds between looks at the folder
 QUIET = 30  # a file rests this long first: a note saved mid-sentence is not yet a request
 OPEN = 5    # windows started here that may be open at once: all an agent's own mentions can cost
@@ -41,7 +41,7 @@ def mentions(text: str) -> list[str]:
         elif line.startswith("@"):
             agent, _, request = line[1:].partition(" ")
             agent = agent.lower().rstrip(",:")
-            if agent in AGENTS and request.strip():
+            if AGENTS.get(agent, {}).get("mention") and request.strip():
                 out.append(f"{agent} {request.strip()}")
     return out
 
@@ -52,6 +52,11 @@ def windows() -> int:
     listed = tmux.run("list-windows", "-a", "-F", f"#{{{MARK}}}#{{window_id}}") \
         if tmux.server_running() else ""
     return len({w for w in listed.splitlines() if w.startswith("1")})
+
+
+def argv(command: str, *args: str) -> list[str]:
+    """A launcher's command line (configuration, which sh reads) given `args` no shell parses."""
+    return ["sh", "-c", f'{command} "$@"', "sh", *args]
 
 
 def _identity(at: os.stat_result) -> str:
@@ -140,15 +145,17 @@ class Mentions:
 
     def poll(self) -> list[str]:
         """Start what is due: the panes opened. The request reaches the agent as one
-        argument (sh's "$1"), which no shell parses, inside a prompt, so it is no option
+        argument (sh's "$@"), which no shell parses, inside a prompt, so it is no option
         either; the launcher's own command is configuration, and sh reads that."""
         panes = []
         for file, mention in self.due(time.time(), windows()):
             agent, _, request = mention.partition(" ")
-            command = next((e["command"] for e in self.launchers() if e["icon"] == agent), agent)
-            argv = ["sh", "-c", f'{command} "$1"', "sh", PROMPT.format(file=file, request=request)]
+            command = next((e["command"] for e in self.launchers() if e["icon"] == agent),
+                           AGENTS[agent]["commands"][0])
+            opening = argv(command, PROMPT.format(file=file, request=request))
+            name = f"@{agent} {Path(file).stem}"[:40]
             try:
-                pane, _ = live.open_window(f"@{agent} {Path(file).stem}"[:40], argv, str(self.root))
+                pane, _ = live.open_window(name, opening, str(self.root))
                 tmux.run("set-option", "-w", "-t", pane, MARK, "1")
             except Exception as e:  # noqa: BLE001 - the rest of what is due still starts
                 telemetry.audit("mention", "-", "mentions", file, outcome=f"error: {e}"[:80])

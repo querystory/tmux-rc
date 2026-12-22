@@ -14,6 +14,24 @@ const PUSH_LABELS = {
   Orphaned: "Notify me when a session needs me", // permission revoked in the OS: it reads, and acts, as Off
 };
 
+// The push a tap was for, when iOS did not open its address (app.js): of the pushes sent
+// (`sent`, push.py, on the server's clock, `now` its time as it answered at `answered` on the
+// device's), the newest whose notification is no longer listed (`shown`, their tags) and
+// either was listed at the last read (`listed`: its tags, and when it was taken), so was sent
+// before it, or was sent while the app was away (`away`: the device's clock at the hide and
+// at the return). One sent in the last DELIVERY_MS and never seen listed may not be on the
+// device yet, so being unlisted says nothing about it.
+// `fresh` says whether one sent while away is still that young, for the caller to read again.
+const DELIVERY_MS = 3000;
+export function tappedPush({ sent = [], now }, answered, shown, listed = { tags: [], at: -Infinity }, away = null) {
+  const skew = now - answered; // device clock to the server's
+  const seen = (push) => listed.tags.includes(push.tag) && push.at < listed.at + skew;
+  const whileAway = (push) => away && push.at > away.at + skew && push.at < away.back + skew;
+  const sentAway = (push) => whileAway(push) && push.at < now - DELIVERY_MS;
+  const url = sent.filter((push) => !shown.includes(push.tag) && (seen(push) || sentAway(push))).at(-1)?.url ?? null;
+  return { url, fresh: sent.some((push) => whileAway(push) && !sentAway(push)) };
+}
+
 export async function setupPush(button, announce = () => {}, bell = "") {
   if (!button || !("serviceWorker" in navigator) || !("PushManager" in window)
       || !("Notification" in window)) return;

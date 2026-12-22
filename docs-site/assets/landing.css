@@ -825,3 +825,5 @@ footer p,footer>a:last-child {
     display:none
   }
 }
+/* The hand-drawn diagram is phone-sized line art on its own backdrop, not a screenshot: no frame, never scaled up. */
+.feature-detail>img.diagram { max-width:382px; justify-self:center; border:0; box-shadow:none; }
