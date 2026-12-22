@@ -425,7 +425,8 @@ def test_repeat_scores_each_sample_by_majority_of_fresh_runs(
     callers = iter([model, lambda system, text: next(judge)])
     monkeypatch.setattr(cli, "_vertex_caller", lambda _model: next(callers))
     monkeypatch.setattr(cli, "load_corpus", lambda _only: [sample])
-    monkeypatch.setattr(sys, "argv", ["eval", "--repeat", str(len(verdicts))])
+    repeat = ["--repeat", str(len(verdicts))] if len(verdicts) > 1 else []  # 1: the default
+    monkeypatch.setattr(sys, "argv", ["eval", *repeat])
     assert cli.main() == code
     assert len(replies) == len(verdicts)
     assert f"{sample.name}{shown}" in capsys.readouterr().out
