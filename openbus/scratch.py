@@ -140,7 +140,8 @@ def _meta(folder: Path) -> dict | None:
         return None
     if not isinstance(meta, dict):
         return None
-    return {k: v.strip() for k, v in meta.items() if isinstance(v, str) and v.strip()}
+    return {k: v.strip().encode(errors="replace").decode()  # a lone surrogate: no JSON reply
+            for k, v in meta.items() if isinstance(v, str) and v.strip()}
 
 
 def _when(stamp: str | None) -> float | None:
@@ -635,6 +636,7 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
                 return False
             fresh = not os.path.lexists(meta)
             was = None if fresh else meta.stat(follow_symlinks=False)
+            newest = _newest(meta.parent) if fresh else None  # read before anything is staged
             current = {} if fresh else None if meta.is_symlink() else json.loads(
                 meta.read_text())
             if not isinstance(current, dict) or (data := change(current)) is None:
@@ -645,8 +647,8 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
                 tmp.write_text(text)
                 if was:
                     os.utime(tmp, ns=(was.st_atime_ns, was.st_mtime_ns))
-                elif (newest := _newest(meta.parent)) is not None:  # one made here dates
-                    os.utime(tmp, (newest, newest))  # from its page: no edit for Recent (changes)
+                elif newest is not None:  # one made here dates from its page: no edit for
+                    os.utime(tmp, (newest, newest))  # Recent scratch (changes)
             replace(meta, root, write, exclusive=fresh)
     except (OSError, ValueError):
         return False

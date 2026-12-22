@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import queue
@@ -1084,6 +1085,25 @@ def test_a_change_in_recent_scratch_wakes_every_open_app_once(tmp_path):
     service.reread()
     assert service.recent_rev not in ("", first)
     assert watcher.nudged == 1
+
+
+def test_a_recent_read_held_up_delays_no_alert(tmp_path):
+    held, ran = threading.Event(), []
+    service, _sender = manager(tmp_path, Watcher(), [100.0])
+    service.scratch, service.recent = tmp_path, held.wait  # a folder's lock, say
+    service.evaluate = lambda: ran.append("evaluate")
+    service.landed = lambda: ran.append("landed")
+
+    async def run():
+        service.start()
+        try:
+            await asyncio.sleep(2.5)
+        finally:
+            held.set()
+            await service.stop()
+    asyncio.run(run())
+    assert ran.count("evaluate") >= 2
+    assert "landed" in ran
 
 
 def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):

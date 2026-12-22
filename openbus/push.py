@@ -693,9 +693,9 @@ class PushManager:
                     logger.warning("push %s failed", step.__name__, exc_info=True)
 
     def reread(self) -> None:
-        """Every ten seconds, in a loop of its own (start): when Recent
-        scratch changed (a page made, edited, marked updating, or its agent stopped), every
-        open app reads it again. A new process's hash differs: a restart reads it too."""
+        """Every ten seconds, in a loop of its own (start): when Recent scratch changed (a
+        page made, edited, marked updating, or its agent stopped), every open app reads it
+        again. A new process's hash differs: a restart reads it too."""
         if not self.scratch:
             return
         was, self.recent_rev = self.recent_rev, str(hash(json.dumps(self.recent(), sort_keys=True)))

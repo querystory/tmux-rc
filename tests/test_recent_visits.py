@@ -50,7 +50,7 @@ def test_a_page_changed_since_it_was_opened_comes_first_and_says_what_its_update
     for name in ("seen", "edited", "marked"):
         (tmp_path / name).mkdir()
         (tmp_path / name / "index.html").write_text(f"<title>{name}</title>")
-    (tmp_path / "marked" / "meta.json").write_text('{"updating": "adding costs"}')
+    (tmp_path / "marked" / "meta.json").write_text('{"updating": "adding costs\\ud800"}')
     now = int(scratch.time.time())
     for path in [tmp_path, *tmp_path.rglob("*")]:  # all of it last changed an hour ago, but...
         os.utime(path, (now - 3600, now - 3600))
@@ -59,12 +59,17 @@ def test_a_page_changed_since_it_was_opened_comes_first_and_says_what_its_update
     os.utime(tmp_path / "marked" / "meta.json", (now - 5, now - 5))  # ...and an update's mark set
     (tmp_path / "seen" / "thumb.webp").write_text("")  # its thumbnail made just now: no edit
     assert scratch.annotate(tmp_path / "seen" / "meta.json", tmp_path, "description", "here")  # nor
+    (tmp_path / "restored").mkdir()  # its description made here: still dated at the epoch
+    (tmp_path / "restored" / "index.html").write_text("<title>restored</title>")
+    os.utime(tmp_path / "restored" / "index.html", (0, 0))
+    assert scratch.annotate(tmp_path / "restored" / "meta.json", tmp_path, "description", "old")
     bad = os.fsencode(tmp_path) + b"/bad-\xff"  # a name no link carries: left out, no 500
     os.mkdir(bad)
     with open(bad + b"/index.html", "w") as f:
         f.write("<title>bad</title>")
     assert [(s["href"], s["at"], s["updating"]) for s in scratch.opened(tmp_path, visits, 5)] == [
-        ("edited/", now - 2, ""), ("marked/", now - 5, "adding costs"), ("seen/", now - 300, "")]
+        ("edited/", now - 2, ""), ("marked/", now - 5, "adding costs?"),  # a lone surrogate
+        ("seen/", now - 300, ""), ("restored/", 0, "")]
     assert scratch.opened(tmp_path / "unmounted", visits, 5) == []  # no scratch: no 500
 
 
