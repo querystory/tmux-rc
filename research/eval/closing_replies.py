@@ -70,7 +70,7 @@ def _call(model: str, system: str, text: str, kind: str) -> dict | None:
     llm._record(llm._tokens_cost(resp, model), llm.provider(), model, "eval")
     u = resp.usage_metadata
     try:
-        out = llm._parse_json(resp.text)
+        out = llm._parse_json(resp.text or "")
     except (json.JSONDecodeError, ValueError):
         out = None
     if kind != "judge":

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import research.eval as evals
-from openbus import gpt_live, live_chat, llm
+from openbus import gpt_live, live, live_chat, live_providers, llm
 from openbus.config import metrics_log
 from openbus.live_providers import LiveModel
 from research.eval.__main__ import _vertex_caller
@@ -68,7 +68,7 @@ def test_a_live_session_logs_as_live(lines):
                           model="example-live")
     assert lines[-1] | {"ts": 0} == {"ts": 0, "kind": "live", "provider": "vertex",
                                      "model": "example-live", "in": 5, "cached": 4,
-                                     "out": 7, "cost": 0.25}
+                                     "out": 7, "cost": 0.25, "unpriced": False}
 
 
 def _line(age_days, kind=None, cost=0.01, **extra):
@@ -125,7 +125,7 @@ def test_an_unpriced_kind_is_flagged_not_counted_as_free(tmp_path, capsys, monke
     log.write_text("\n".join([_line(1, "parse", cost=0, out=3), _line(1, "parse"),
                               _line(1, "digest"), _line(1, "digest", cost=0, out=0)]))
     llm_costs.main(["--log", str(log)])
-    assert "some calls unpriced, so short of the total: parse " in capsys.readouterr().out
+    assert "some calls unpriced, so the total is off: parse " in capsys.readouterr().out
     with pytest.raises(SystemExit):
         llm_costs.main(["--log", str(log), "--like", "parse", "--calls-per-day", "5"])
 
@@ -166,6 +166,8 @@ def test_an_eval_logs_its_own_model_at_its_own_price(lines, monkeypatch, model, 
     monkeypatch.setattr(llm, "_client", lambda: SimpleNamespace(
         models=SimpleNamespace(generate_content=lambda **_k: reply)))
     assert _vertex_caller(model)("system", "the tomato bed") == {}
+    monkeypatch.setattr(reply, "text", None)  # billed, and one unusable answer, not a crash
+    assert _vertex_caller(model)("system", "the tomato bed") is None
     assert (lines[-1]["kind"], lines[-1]["model"], lines[-1]["in"]) == ("eval", model, 1_000_000)
     assert lines[-1]["cost"] == pytest.approx(cost)
 
@@ -215,9 +217,11 @@ def test_a_live_replay_is_priced_or_plainly_unpriced(monkeypatch):
     assert live_rates("gemini-3-flash-preview")[:2] == (1, 4)  # the table's, by provider
 
 
-@pytest.mark.parametrize(("own", "project"), [
-    ("", "example-daemon"), ("example-own", "example-own")])
-def test_an_eval_in_a_worktree_uses_the_daemons_project(monkeypatch, tmp_path, own, project):
+@pytest.mark.parametrize(("own", "project", "shell"), [
+    ("", "example-daemon", {}), ("example-own", "example-own", {}),
+    ("", "example-daemon", {"TMUXRC_METRICS_LOG": "state/log"})])
+def test_an_eval_in_a_worktree_uses_the_daemons_project(monkeypatch, tmp_path, own, project,
+                                                        shell):
     main, tree = tmp_path / "main", tmp_path / "tree"
     (tree / "research/eval").mkdir(parents=True)
     main.mkdir()
@@ -227,7 +231,7 @@ def test_an_eval_in_a_worktree_uses_the_daemons_project(monkeypatch, tmp_path, o
     monkeypatch.setattr(evals.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(evals.subprocess, "run",
                         lambda *_a, **_k: SimpleNamespace(stdout=f"{main}/.git\n"))
-    monkeypatch.setattr(evals.os, "environ", {"GOOGLE_CLOUD_PROJECT": own})
+    monkeypatch.setattr(evals.os, "environ", {"GOOGLE_CLOUD_PROJECT": own, **shell})
     evals.use_daemon_google.__wrapped__()
     log = f"{main}/state/log"
     assert evals.os.environ == {"GOOGLE_CLOUD_PROJECT": project, "TMUXRC_METRICS_LOG": log}
@@ -243,7 +247,7 @@ def test_a_token_sort_without_a_price_is_flagged_though_the_call_cost_something(
     assert llm_costs.costs([json.dumps(lines[-1])], 14, lines[-1]["ts"])[2] == {"parse"}
     monkeypatch.setattr(llm, "_COMPAT_OUT_PER_M", 3)
     llm.classify_text("system", "the tomato bed", kind="parse")
-    assert "unpriced" not in lines[-1]
+    assert lines[-1]["unpriced"] is False
 
 
 @pytest.mark.parametrize("call", [
@@ -279,6 +283,27 @@ def test_a_replay_never_takes_another_models_default_price(monkeypatch):
     assert not any(live_rates("gemini-unlisted"))
     table(text_in=1)
     assert live_rates("gemini-3.1-flash-lite") == (1, 1.50, 0, 0, 1, 0)
+    assert live_rates("gemini-unlisted") == (1, 0, 0, 0, 1, 0)
+
+
+def test_a_live_session_at_a_guessed_rate_is_flagged(monkeypatch):
+    def used(**entry):
+        monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([{"label": "x", **entry}]))
+        m = live_providers.models()[0]
+        usage = live._LiveUsage(m.rates, m.guessed)
+        usage.set((0, 0, 5, 5, 0, 5))
+        assert usage.cost() > 0
+        return usage.unpriced
+    assert used(model="example-voice")
+    assert used(model="example-voice", rates={"audio_in": 3})
+    assert not used(model="example-voice", rates={"audio_in": 3, "audio_out": 9})
+    assert not used(model="gemini-live-2.5-flash-native-audio")
+
+
+def test_a_free_call_is_not_unpriced():
+    row = {"ts": NOW, "kind": "live", "in": 5, "out": 0, "cost": 0}
+    assert llm_costs.costs([json.dumps(row)], 14, NOW)[2] == {"live"}  # before the flag
+    assert not llm_costs.costs([json.dumps(row | {"unpriced": False})], 14, NOW)[2]
 
 
 def test_a_cut_off_replay_reply_is_billed_and_not_acted_on(monkeypatch):

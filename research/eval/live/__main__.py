@@ -23,7 +23,7 @@ from unittest import mock
 import httpx
 from dotenv import load_dotenv
 
-from openbus import gpt_live, live, live_chat, live_providers, llm
+from openbus import gpt_live, live, live_chat, live_providers
 from openbus.live_providers import LiveModel, Split, ToolCall
 
 from .. import use_daemon_google
@@ -100,22 +100,15 @@ def _backend(model: str) -> str:
 
 def _rates(model: str) -> Split:
     """The rates its Live Mode table entry states, the others at its list price; zeros, so
-    plainly unpriced, where it has neither. Never the table's own default, another model's."""
+    plainly unpriced, where it has neither. Never another model's."""
     if model == gpt_live.BACKEND:
         text_in, cached, text_out = gpt_live.BACKEND_RATES
         return Split(text_in, text_out, 0, 0, cached, 0)
-    def entry(table):
-        return next((m for m in table if (m.model, m.backend) == (model, _backend(model))), None)
-    if chat := entry(live_providers._CHAT_DEFAULT):
-        listed = chat.rates
-    else:
-        text_in, text_out = llm.list_price(model)
-        listed = Split(text_in, text_out, 0, 0, text_in * 0.1, 0)
-    if not (own := entry(live_providers.models())):
-        return listed
-    # A stated input rate sets the cached one too, unless that is stated (live_providers).
-    stated = own.given | ({"text_cached"} if "text_in" in own.given else set())
-    return listed._replace(**{k: getattr(own.rates, k) for k in stated})
+    backend = _backend(model)
+    if own := next((m for m in live_providers.models()
+                    if (m.model, m.backend) == (model, backend)), None):
+        return own.rates._replace(**dict.fromkeys(own.guessed, 0))
+    return live_providers.list_rates(model, backend) or Split(*[0] * len(Split._fields))
 
 
 async def _run(case: dict, model: LiveModel, connect) -> list[dict]:

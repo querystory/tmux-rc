@@ -62,7 +62,7 @@ def _vertex_caller(model: str):
             # model emits trailing garbage after valid JSON — happens even with
             # response_mime_type=application/json), so the harness sees exactly what
             # openbus.llm.classify_text would parse, not a stricter subset.
-            return llm._parse_json(resp.text)
+            return llm._parse_json(resp.text or "")
         except (json.JSONDecodeError, ValueError):
             return None
 

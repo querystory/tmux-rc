@@ -331,7 +331,8 @@ parsing. It gets its own accounting rather than being folded into the parser's:
   card is per entry because one global card would be wrong the moment a second model is
   on the menu, and an OpenAI session at ten times Gemini's audio rate must show up as
   such in the status bar, not be quietly priced as Gemini. A missing rate defaults to
-  Gemini 2.5's, so a new entry is never a silent zero.
+  a known chat model's list price, else to Gemini 2.5's, so a new entry is never a silent
+  zero; the metrics log flags the 2.5 guess as unpriced.
 - **Cached input has its own two rates.** Realtime re-bills the entire conversation as
   input on every response, and the server caches most of it at a 97-99% discount — so
   in any session longer than a few turns, cached tokens are the majority of input.

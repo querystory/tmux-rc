@@ -100,8 +100,8 @@ class _LiveUsage:
     Providers report CONNECTION-cumulative totals (live_providers.Event.usage), so the
     last event carries that connection's; `before` holds the earlier connections'."""
 
-    def __init__(self, rates: live_providers.Split) -> None:
-        self.rates = rates
+    def __init__(self, rates: live_providers.Split, guessed: frozenset = frozenset()) -> None:
+        self.rates, self.guessed = rates, guessed  # guessed: another model's (LiveModel)
         self.split = self.before = live_providers.Split(*[0] * len(rates))
 
     def connecting(self) -> None:
@@ -135,10 +135,12 @@ class _LiveUsage:
 
     @property
     def unpriced(self) -> bool:
-        """Tokens of a sort with no price. Cached input goes by its full rate: free is a price."""
+        """Tokens of a sort with no price of its own. Cached input goes by its full rate: free
+        is a price."""
         r = self.rates
         full = (*r[:4], r.text_in, r.audio_in)
-        return any(n and not rate for n, rate in zip(self.split, full, strict=True))
+        return any(n and (not rate or k in self.guessed)
+                   for k, n, rate in zip(r._fields, self.split, full, strict=True))
 
 
 class _Meter:
@@ -168,7 +170,7 @@ class _Meter:
         self.image_total = 0
         self._image_turns: deque[dict[int, tuple[str, bytes]]] = deque(
             maxlen=TURNS_KEPT + TURNS_QUEUED + 1)
-        self.usage = _LiveUsage(model.rates)
+        self.usage = _LiveUsage(model.rates, model.guessed)
         self.turns = 0
         # Which user request this is, and the pane each recent request's voice actions
         # reached, by request: GPT-Live's delegations can interleave. On the seam the first

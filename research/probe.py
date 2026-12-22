@@ -51,11 +51,11 @@ def _capture_ansi(pane_id: str) -> str:
     ).stdout
 
 
-def _parse(parts, model: str = _MODEL) -> dict:
+def _parse(parts, model: str | None = None) -> dict:
     """Run one parse and return quality + tokens + latency + cost estimate.
 
-    `model` defaults to the daemon's configured model; the head-to-head mode passes each
-    id under test. Everything else (prompt, temp 0, JSON mime, out-token cost) matches
+    `model` defaults to the daemon's configured model, at the daemon's price; the
+    head-to-head mode passes each id under test. Everything else (prompt, temp 0, JSON mime, out-token cost) matches
     the daemon's classify_text call so results are apples-to-apples with production."""
     import time
 
@@ -65,7 +65,7 @@ def _parse(parts, model: str = _MODEL) -> dict:
     client = _client()
     t0 = time.time()
     resp = client.models.generate_content(
-        model=model, contents=parts,
+        model=model or _MODEL, contents=parts,
         config=types.GenerateContentConfig(
             system_instruction=PROMPT, response_mime_type="application/json", temperature=0.0
         ),
@@ -79,7 +79,7 @@ def _parse(parts, model: str = _MODEL) -> dict:
     # `cached` is broken out because prompt_token_count INCLUDES it and it bills at 10% of
     # list — _tokens_cost already discounts it, so cost here is cache-aware like production's.
     usage = in_tokens, cached, out_tokens, cost, _ = _tokens_cost(resp, model)
-    _record(usage, provider(), model, "eval")
+    _record(usage, provider(), model or _MODEL, "eval")
     # The daemon's own salvage, not a private one: llm._parse_json tolerates the trailing
     # garbage flash-lite sometimes emits. Re-implementing "did it parse?" here would score
     # a model as failing on output production accepts.

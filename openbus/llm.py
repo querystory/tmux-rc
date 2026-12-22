@@ -1264,7 +1264,7 @@ def _log_usage(kind: str, backend: str, model: str, usage) -> None:
     _metrics.info(json.dumps({
         "ts": time.time(), "kind": kind, "provider": backend, "model": model,
         "in": u.in_tok, "cached": u.cached, "out": u.out_tok, "cost": u.cost,
-        **({"unpriced": True} if u.unpriced else {}),
+        "unpriced": u.unpriced,
     }))
 
 

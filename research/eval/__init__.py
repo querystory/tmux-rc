@@ -34,6 +34,9 @@ def use_daemon_google() -> None:
     for k in _FILES:
         if (v := daemon.get(k)) and not v.strip().startswith("["):  # a path, not inline JSON
             daemon[k] = str(env.parent / v)  # as config.metrics_log reads it
+    for k in _FILES[:2]:  # the shell's too: a worktree would read it beside another .env
+        if v := os.environ.get(k):
+            os.environ[k] = str(env.parent / v)
     named = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GEMINI_API_KEY")
     for k in (*_FILES, *(() if named else _GOOGLE)):
         if daemon.get(k) and not os.environ.get(k):
