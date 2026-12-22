@@ -1075,13 +1075,13 @@ def test_a_change_in_recent_scratch_wakes_every_open_app_once(tmp_path):
     watcher, listed = Watcher(), [{"href": "old/", "updating": ""}]
     service, _sender = manager(tmp_path, watcher, [100.0])
     service.scratch, service.recent = tmp_path, lambda: listed
-    service.landed()  # the first scan: a version for the apps to compare with, no wake
+    service.reread()  # the first scan: a version for the apps to compare with, no wake
     first = service.recent_rev
-    service.landed()
+    service.reread()
     assert service.recent_rev == first
     assert not hasattr(watcher, "nudged")  # unchanged: no wake
     listed[0]["updating"] = "adding costs"  # marked updating, or edited, or its agent stopped
-    service.landed()
+    service.reread()
     assert service.recent_rev not in ("", first)
     assert watcher.nudged == 1
 

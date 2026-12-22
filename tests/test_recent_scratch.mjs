@@ -10,27 +10,29 @@ test("a state naming a newer Recent reads it again, once, and the edited page go
   const asks = [], shown = [];
   const recent = liveRecent(() => { const [p, s] = later(); asks.push(s); return p; }, (r) => shown.push(r));
   recent.load(); // the app's first read
-  asks[0].ok({ rev: "a", scratch: [{ title: "Old", href: "old/", at: 1 }] });
-  await new Promise(setImmediate);
-  recent.seen("a"); // the same version: nothing to read
-  assert.equal(asks.length, 1);
-  recent.seen("b"); recent.seen("b"); // a scan saw a page edited: one read, however many states
+  asks[0].ok({ scratch: [{ title: "Old", href: "old/", at: 1 }] });
+  recent.seen("a"); recent.seen("a"); // the first state's version: read once, it may be newer
   assert.equal(asks.length, 2);
-  asks[1].no(new Error("offline")); // failed: the next state asks again
+  asks[1].ok({ scratch: [{ title: "Old", href: "old/", at: 1 }] });
+  await new Promise(setImmediate);
+  recent.seen("a"); // read whole: nothing to do
+  assert.equal(asks.length, 2);
+  recent.seen("b"); // a scan saw a page edited
+  asks[2].no(new Error("offline")); // failed: the next state asks again
   await new Promise(setImmediate);
   recent.seen("b");
-  asks[2].ok({ rev: "b", scratch: [{ title: "Fresh", href: "fresh/", at: 2 }, { title: "Old", href: "old/", at: 1 }] });
+  asks[3].ok({ scratch: [{ title: "Fresh", href: "fresh/", at: 2 }, { title: "Old", href: "old/", at: 1 }] });
   await new Promise(setImmediate);
   assert.match(shown.at(-1).scratch.map((s) => scratchRow(s, "<svg>")).join(""), /^<a href="\/scratch\/fresh\/"/);
   recent.seen("b");
-  assert.equal(asks.length, 3);
+  assert.equal(asks.length, 4);
 });
 
 test("an older read answering last never replaces a newer one", async () => {
   const asks = [], shown = [];
   const recent = liveRecent(() => { const [p, s] = later(); asks.push(s); return p; }, (r) => shown.push(r.rev));
   recent.load(); recent.seen("new"); // the drawer opened, then a state named a newer version
-  asks[1].ok({ rev: "new" }); asks[0].ok({ rev: "old" });
+  asks[1].ok({ rev: "new" }); asks[0].ok({ rev: "old" }); // each answer, as of when it was read
   await new Promise(setImmediate);
   assert.deepEqual(shown, ["new"]);
 });

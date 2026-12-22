@@ -434,19 +434,22 @@ def items(root: Path) -> list[dict]:
 
 
 def changes(root: Path) -> dict[str, float]:
-    """When each folder of scratch last changed: the newest entry at its top (its page,
-    meta.json, a folder of its assets), its thumbnail aside (made after, no edit), nor
-    anything hidden. One level only: cheap enough for every scan (push.landed)."""
+    """When each folder of scratch last changed (_newest), gone or unreadable ones left out.
+    One level only: cheap enough for every scan (push.reread)."""
     out = {}
     with suppress(OSError):  # no scratch: nothing changed
         for d in os.scandir(root):
             with suppress(OSError):  # gone mid-scan
                 if not d.name.startswith(".") and d.is_dir(follow_symlinks=False):
-                    out[d.name] = max((e.stat(follow_symlinks=False).st_mtime
-                                       for e in os.scandir(d.path)
-                                       if not e.name.startswith(".") and e.name != "thumb.webp"),
-                                      default=0.0)
+                    out[d.name] = _newest(d.path)
     return out
+
+
+def _newest(folder: str | Path) -> float:
+    """The newest entry at a folder's top (its page, meta.json, a folder of its assets): its
+    thumbnail aside (made after, no edit), nor anything hidden; 0 for none."""
+    return max((e.stat(follow_symlinks=False).st_mtime for e in os.scandir(folder)
+                if not e.name.startswith(".") and e.name != "thumb.webp"), default=0.0)
 
 
 def opened(root: Path, visits: list[tuple[str, float]], n: int,
@@ -638,6 +641,8 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
                 tmp.write_text(text)
                 if was:
                     os.utime(tmp, ns=(was.st_atime_ns, was.st_mtime_ns))
+                elif newest := _newest(meta.parent):  # one made here dates from its page:
+                    os.utime(tmp, (newest, newest))  # no edit for Recent scratch (changes)
             replace(meta, root, write, exclusive=fresh)
     except (OSError, ValueError):
         return False

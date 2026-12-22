@@ -113,17 +113,18 @@ export const since = (p, nowMs = Date.now()) => {
 // A Recent scratch row (GET /api/recent): a page still being made, or being updated, spins
 // in place of its glyph, and its update's words are its tooltip.
 export const scratchRow = (s, glyph) => `<a href="/scratch/${esc(s.href)}" title="${esc(s.updating ? `${s.title}: ${s.updating}` : s.title)}">${s.pending || s.updating ? '<span class="pane-icon pending"></span>' : glyph}<span>${esc(s.title)}</span><time>${since({ state_since: s.at })}</time></a>`;
-// Keeps Recent scratch at the version /api/state names (push.py recent_rev): `seen` reads it
-// again while the shown one differs, one read per version at a time, so a failed read goes
-// again on the next state. Only the latest read paints: an older answer may predate an edit.
+// Keeps Recent scratch up with the version /api/state names (push.py recent_rev): `seen`
+// reads it again each time the state names one not yet read whole, one read per version at
+// a time, so a failed read goes again on the next state. Only the latest read paints: an
+// older answer may predate an edit.
 export function liveRecent(read, paint) {
-  let latest = 0, shown, asking;
+  let latest = 0, done, asking;
   const load = (rev) => {
     const ask = ++latest; asking = rev;
-    return read().then((r) => { if (ask === latest) { shown = r.rev; paint(r); } }, () => {})
+    return read().then((r) => { if (ask === latest) { done = rev ?? done; paint(r); } }, () => {})
       .finally(() => { if (ask === latest) asking = undefined; });
   };
-  return { load: () => load(), seen: (rev) => rev === undefined || rev === shown || rev === asking ? null : load(rev) };
+  return { load: () => load(), seen: (rev) => rev === undefined || rev === done || rev === asking ? null : load(rev) };
 }
 export const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
 // A stale pane's age is how long nothing has used it, and beside it what keeping it costs.

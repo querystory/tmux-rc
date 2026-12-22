@@ -3563,16 +3563,14 @@ def _recent_scratch(n: int = RECENT) -> list[dict]:
 @app.get("/api/recent")
 def recent(n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
     """The ☰ drawer's Recent: the panes last opened and the scratch pages last opened or
-    changed, newest first, those still there, and the version of Recent scratch the push
-    scan last saw (`rev`: /api/state's `scratch_rev` differing from it reads Recent again)."""
-    history, push = getattr(app.state, "history", None), getattr(app.state, "push", None)
+    changed, newest first, those still there. Read again as /api/state's scratch_rev moves."""
+    history = getattr(app.state, "history", None)
     seen = history.visits if history else lambda _kind: []
     watcher, server = app.state.watcher, tmux.server_uid()
     alive = {pane_key(server, s["pane_id"], watcher.pane_birth(s["pane_id"])): s["pane_id"]
              for s in watcher.states}
     panes = [{"pane_id": alive[k], "at": at} for k, at in seen("pane") if k in alive]
-    return {"panes": panes[:n], "scratch": _recent_scratch(n),
-            "rev": push.recent_rev if push else ""}
+    return {"panes": panes[:n], "scratch": _recent_scratch(n)}
 
 
 def _bind() -> tuple[str, int]:

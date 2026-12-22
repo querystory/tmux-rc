@@ -620,7 +620,7 @@ class PushManager:
         # its notice and its Recent.
         self.news: deque[dict] = deque(maxlen=10)
         self.recent = recent  # what the app's Recent scratch lists now (server._recent_scratch)
-        self.recent_rev = ""  # its version at the last scan, in /api/state and /api/recent
+        self.recent_rev = ""  # its version at the last scan, in /api/state
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._loop())
@@ -680,14 +680,24 @@ class PushManager:
         for tick in itertools.count():
             await asyncio.sleep(1)
             # Needs-you each second; scratch, which stats every folder, every ten.
-            for step in (self.evaluate, self.landed):
-                if step == self.landed and tick % 10:
+            for step in (self.evaluate, self.landed, self.reread):
+                if step != self.evaluate and tick % 10:
                     break
                 try:
                     # Keep notification evaluation off the server event loop.
                     await asyncio.to_thread(step)
                 except Exception:
                     logger.warning("push %s failed", step.__name__, exc_info=True)
+
+    def reread(self) -> None:
+        """Every ten seconds, a step of its own (a failure here holds up no Ready): when Recent
+        scratch changed (a page made, edited, marked updating, or its agent stopped), every
+        open app reads it again. A new process's hash differs: a restart reads it too."""
+        if not self.scratch:
+            return
+        was, self.recent_rev = self.recent_rev, str(hash(json.dumps(self.recent(), sort_keys=True)))
+        if was and was != self.recent_rev:
+            self.watcher.nudge()
 
     def landed(self) -> None:
         """Each tick, read again the scratch folders whose entries, or meta.json, changed
@@ -702,11 +712,6 @@ class PushManager:
         now = self.clock()
         if not self.scratch:
             return
-        # Recent scratch changed (a page made, edited, marked updating, or its agent stopped):
-        # every open app reads it again. A new process's hash differs: a restart reads it too.
-        was, self.recent_rev = self.recent_rev, str(hash(json.dumps(self.recent(), sort_keys=True)))
-        if was and was != self.recent_rev:
-            self.watcher.nudge()
         seen, self._mtimes = self._mtimes, {  # a meta.json finished in place: the folder's alone
             e.name: (e.stat(follow_symlinks=False).st_mtime_ns, _mtime(Path(e.path, "meta.json")))
             for e in os.scandir(self.scratch)}
