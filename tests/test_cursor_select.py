@@ -83,10 +83,14 @@ def test_the_models_selected_row_binds_the_picker():
     assert "picker" not in _cursor(toggles, "Garden settings", ["Water at dawn", "Frost alerts"], 1)
 
 
-def test_a_picker_digest_changes_with_anything_drawn_from_its_prompt_down():
+def test_a_picker_digest_changes_with_the_picker_not_a_ticking_spinner():
     """What /send holds a walk's keys to: the parse's own record of the picker."""
     wait = "Delay?\n❯ Wait 30s\n  Now"
     assert picker_digest(wait, "Delay?") != picker_digest("old output\n" + wait, "Delay?")
+    # An agent still working behind the picker ticks its spinner above it every second.
+    assert picker_digest("✻ Busy (9s · ↓ 1.2k)\n" + wait, "Delay?") == picker_digest(
+        "✶ Busy (10s · ↓ 1.3k)\n" + wait, "Delay?")
+    assert picker_digest(wait, "Delay?") != picker_digest("Delay?\n  Wait 30s\n❯ Now", "Delay?")
     assert picker_digest(wait, "Delay?") != picker_digest(wait.replace("30s", "60s"), "Delay?")
     # A replacement drawn with a colour highlight (no glyph) below the old picker.
     assert picker_digest(wait, "Delay?") != picker_digest(wait + "\nNew?\n  Red", "Delay?")
