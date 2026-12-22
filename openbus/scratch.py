@@ -476,8 +476,10 @@ def named(root: Path, name: str) -> dict | None:
 def maker(root: Path, name: str, states: list[dict],
           pane_of=lambda _entry: None) -> dict | None:
     """The open pane (its state) where the scratch viewer's composer sends for folder `name`:
-    the one it was moved to, else its maker as the gallery finds it (resolve), only where
-    that is sure, never a Codex meta.json's pane that no transcript confirms."""
+    the one it was moved to, else the pane its writer session runs in now, found by session
+    id (resolve). A pane id alone is never a target: tmux deals ids out again after a
+    restart, and a Codex daemon hands its own to every session it serves. No writer found
+    in a pane, no target: the viewer offers the pane chooser."""
     if not (item := named(root, name)):
         return None
     # waits for the author's search: a message must not go to the wrong agent
@@ -692,8 +694,10 @@ def daemon_panes() -> set[str]:
     """The panes the running Codex app-server daemons were started from: the TMUX_PANE
     they inherited, which every Codex session's tool calls report as their own. Only a
     daemon started under this tmux server counts (the server pid in its TMUX), since pane
-    ids repeat across servers. Read afresh at most every DAEMONS seconds: walking /proc
-    takes tens of ms, and every card, overview and viewer bar resolves."""
+    ids repeat across servers, or under one gone since: a tmux restart deals its pane id to
+    some pane of this server, which that daemon's sessions go on naming. Read afresh at
+    most every DAEMONS seconds: walking /proc takes tens of ms, and every card, overview
+    and viewer bar resolves."""
     if time.monotonic() - _daemons[0] > DAEMONS:
         found, server = set(), tmux.server_uid().rpartition(":")[2]
         with suppress(OSError):  # no /proc: no daemon to know of
@@ -704,10 +708,22 @@ def daemon_panes() -> set[str]:
                     continue
                 env = dict(kv.partition("=")[::2]
                            for kv in tmux.proc_read(pid, "environ").split("\0"))
-                if env.get("TMUX_PANE") and env.get("TMUX", "").split(",")[1:2] == [server]:
+                started = env.get("TMUX", "").rsplit(",", 2)[1:2]  # socket,pid,session
+                if env.get("TMUX_PANE") and started and started[0].isdigit() and (
+                        started == [server] or _gone(started[0], pid)):
                     found.add(env["TMUX_PANE"])
         _daemons[:] = [time.monotonic(), found]
     return _daemons[1]
+
+
+def _gone(server: str, daemon: str) -> bool:
+    """Whether the tmux server `daemon` was started under has exited: no process at its
+    pid, a zombie not reaped yet, another program, or a server younger than the daemon."""
+    if not (born := tmux.proc_stat(daemon)[19:20]):  # the daemon exited meanwhile: no word
+        return False
+    stat = tmux.proc_stat(server)
+    return (len(stat) < 20 or stat[0] == "Z" or int(stat[19]) > int(born[0])
+            or not tmux.proc_read(server, "comm").startswith("tmux"))
 
 
 def server_of(pane: dict) -> str | None:
@@ -850,7 +866,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
         located = s.get("session_id") in open_in and not s.get("running_unknown")
         at = open_in[s["session_id"]] if located else stand
-        i["sure"] = bool(at) if located else i["pane"] in sure
+        i["sure"] = bool(at) and located  # its writer's pane, found by session id
         if moved := moves.get(i["name"]):
             at, i["sure"] = moved, True
         if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
