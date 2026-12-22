@@ -17,7 +17,7 @@ const options = (over = {}) => ({
 test("the consent line names what is read, its cut, the model and the target before anything is sent", () => {
   const codex = options().targets[0];
   const said = consent(options(), codex, { name: "Work" });
-  for (const part of [/84 kB transcript/, /newest turns/, /160,000 characters/, /from Claude to Google Gemini/, /Codex on Work, which sends it to OpenAI/]) assert.match(said, part);
+  for (const part of [/84 kB transcript/, /newest turns/, /160,000 characters/, /from Claude to Google Gemini/, /Codex on Work, which sends it to OpenAI/, /Codex may read it/]) assert.match(said, part);
   assert.match(consent(options({ evidence_kind: "screen", size: 0 }), codex), /screen and up to 2,000 rows of scrollback \(at most 32,000 characters\)/);
 });
 

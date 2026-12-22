@@ -141,7 +141,7 @@ class _Turns:
         """Append to the open turn, or start the next when the role changes."""
         if not (text := text.strip()):
             return
-        if role != self._role:
+        if role != self._role or role == "user":  # each of the person's messages on its own
             self._flush()
             self._role = role
         elif self._text:

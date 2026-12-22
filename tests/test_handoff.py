@@ -97,6 +97,13 @@ def test_a_long_one_keeps_its_first_ask_its_end_and_the_persons_newest_messages(
     assert asked == list(range(asked[0], 400)) and asked[0] > 300  # the newest, in order
 
 
+def test_a_correction_after_a_long_ask_is_kept():
+    buf = handoff._Turns()
+    buf.add("user", "Fix the pump " + "u" * 9_000)
+    buf.add("user", "Actually fix the fan instead")
+    assert buf.finish()[-1] == ("user", "Actually fix the fan instead")
+
+
 def test_many_short_messages_stay_bounded_too():
     assert len(handoff.evidence(_source(turns=tuple(_long(20_000, 1))))) < 160_000
 
@@ -324,7 +331,7 @@ def desk(tmp_path, monkeypatch):
         {"dir": path, "name": "Work", "signed_in": True} if path in ("/codex", "/agy") else None))
     monkeypatch.setattr(llm, "ask", lambda _sys, text, **_kw: d.sent.append(text) or REPLY)
     monkeypatch.setattr(server.app.state, "watcher", SimpleNamespace(
-        states=[{"pane_id": "%9", "title": "Pump"}], session_prs=lambda *_a: [],
+        states=[{"pane_id": "%9", "birth": "4242", "title": "Pump"}], session_prs=lambda *_a: [],
         wake=lambda: None, request_reparse=lambda _id: None), raising=False)
     client = TestClient(server.app)
     d.options = lambda: client.get("/api/panes/%259/handoff/options?birth=4242")
@@ -374,6 +381,18 @@ def test_preview_then_launch(desk, tmp_path):
     (session, title, argv), kw = desk.opened[0]
     assert (session, title, kw["cwd"]) == ("work", "Pump (Codex)", str(tmp_path))
     assert argv[-1].endswith("Mind the fan.")
+
+
+def test_a_reused_pane_id_never_lends_its_old_title(desk, monkeypatch):
+    monkeypatch.setitem(desk.shown, "agent_token", desk.live.token)
+    server.app.state.watcher.states[0]["birth"] = "1111"
+    assert desk.post("handoff").status_code == 200
+    assert desk.opened[0][0][1] == "Fix drip valve (Codex)"
+
+
+def test_full_transcript_is_refused_once_the_agent_shown_changed(desk):
+    r = desk.post("move", agent_token="claude:1:1")
+    assert r.status_code == 409 and "changed since the menu opened" in r.json()["detail"]
 
 
 def test_an_antigravity_target_starts_on_the_account_picked(desk):

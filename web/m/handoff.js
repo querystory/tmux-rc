@@ -13,7 +13,8 @@ export function consent(o, t, account) {
   const what = o.evidence_kind === "transcript"
     ? `the first request, your later messages and the newest turns of this ${byteLabel(o.size)} transcript (at most about 160,000 characters)`
     : "this pane's screen and up to 2,000 rows of scrollback (at most 32,000 characters)";
-  return `Sends ${what} from ${o.source_label} to ${o.daemon_vendor}, which writes a brief you can edit. Then starts ${t.label}${account ? ` on ${account.name}` : ""}, which sends it to ${t.vendor}. No tokens are spent on the source account.`;
+  const told = o.evidence_kind === "transcript" ? ` The brief says where the full transcript is, and ${t.label} may read it, so more of it can go to ${t.vendor}.` : "";
+  return `Sends ${what} from ${o.source_label} to ${o.daemon_vendor}, which writes a brief you can edit. Then starts ${t.label}${account ? ` on ${account.name}` : ""}, which sends it to ${t.vendor}.${told} No tokens are spent on the source account.`;
 }
 
 // Each target with its accounts and, when it can't be picked, why.
@@ -131,7 +132,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
 
   const start = () => run(() => post(paneUrl(S.pane.pane_id, "handoff"), { ...bound(), brief: S.brief }, NO_TIMEOUT), done,
     (error) => { S.error = why(error, "Connection lost; look for a new window before trying again."); review(); });
-  const moveNative = () => run(() => post(paneUrl(S.pane.pane_id, "move"), { dir: S.account?.dir || "", birth: S.pane.birth, session_id: S.options.session_id, agent: S.target.key }, NO_TIMEOUT), done,
+  const moveNative = () => run(() => post(paneUrl(S.pane.pane_id, "move"), bound(), NO_TIMEOUT), done,
     (error) => { S.error = error.status === undefined ? "Connection lost; the move may have completed. Look for its new window before trying again." : `The transcript could not be carried over (${why(error)}).${S.options.daemon_vendor ? " AI Handoff may still work." : ""}`; configure(); });
 
   // The old pane is closed by hand: typing /exit into it could submit a draft left there.
