@@ -291,8 +291,8 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   another machine) is left to [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history),
   asked which session was active when the folder appeared and mentioned its path; the
   answer is written the same way, so each folder is searched once. Mentioning is weaker
-  evidence than the pane, since a session that only read the folder mentions it too, so a
-  recording replaces it. For a page being updated, the session asked for is the
+  evidence than the pane, since a session that only read the folder mentions it too, so
+  the search saves no author for a page still being made: its pane is recorded first. For a page being updated, the session asked for is the
   reviser's, active when the `updating` mark was written. The pane named in `meta.json`
   stands only until the session is found, or when nobody can say where it runs (no
   agent-history), and never for Codex: its shared app server stamps every session's

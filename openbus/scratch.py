@@ -5,9 +5,9 @@ each card saying who made it and linking to that pane while it is still open
 Who made a folder is the agent session that wrote it, found where that session runs now;
 its meta.json "pane" stands only until that session is found, or while nobody can say
 where it runs. Once its page lands, the Claude session running in the pane meta.json names
-is recorded into meta.json if its transcript names the folder (record). Otherwise, and
-never at all once Codex may have written it (a Codex pane, or the pane a Codex app-server
-daemon was started from, daemon_panes, which every Codex session names as its own), the
+is recorded into meta.json if its transcript names the folder (record), but never once
+Codex may have written it (a Codex pane, or the pane a Codex app-server daemon was started
+from, daemon_panes, which every Codex session names as its own). Otherwise the agent-history
 transcripts are searched for the folder's path, once per folder: a found author never
 changes, so its session id goes into the folder's meta.json (marked generated, like a
 description) and is never searched for again; a miss is retried after a while, since
@@ -42,7 +42,7 @@ _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.IGNORECASE)
 # How an agent names the folder: the served URL, the usual dir, or one of the variables.
 # The whole path component, so "mock" never takes "mock+draft"'s author, up to what
 # ends a path in prose, markdown, JSON or a URL.
-_MENTION = r"(scratch|SCRATCH_[A-Z_]+)/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
+_MENTION = r"(scratch|SCRATCH_[A-Z_]+\}?)/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
 _RETRY = 600
 _FRESH = 86400  # a miss is retried while its folder is this young: after that, never found
 _LOCK = threading.Lock()
@@ -550,7 +550,9 @@ def _search(todo: list[dict]) -> None:
         for i in due:
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
-                if not i["updating"]:  # not into a folder rebuilt during the search
+                # not into a folder rebuilt during the search, nor one whose page is still to
+                # land: the pane meta.json names then is recorded (record), a stronger word
+                if not (i["updating"] or i["pending"]):
                     annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
                              i["session_id"], i["inode"])
             else:
@@ -600,11 +602,12 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
     its page has landed: the folder's writer, recorded rather than guessed later from who
     mentioned its path. Only a session that started by the time the page was created (a
     worker given an orchestrator's pending folder starts within minutes of it) and whose
-    transcript, or a subagent's of it, names the folder. Once: a recorded writer is final,
-    so a reviser in another pane never takes the page over, during its update or after.
-    It replaces a transcript search's guess, which a session that only read the folder can
-    win. A Codex pane, or a Codex daemon's, names whoever started Codex: those are left to
-    the transcript search (resolve). Searched once per session for all its folders.
+    transcript, or a subagent's of it, names the folder. Never over an author already
+    saved (a transcript search's, which never saves one for a page still to land), and a
+    recorded writer is final: a reviser in another pane never takes the page over, during
+    its update or after. Only a Claude session: a Codex pane, or a Codex daemon's, names
+    whoever started Codex, and the other harnesses' are left to the transcript search
+    (resolve) too. Read once per session for all its folders (written).
     Returns the names to try again on the next scan, while their page is young: `states`
     not known yet (None), a page in progress, a pane or transcript not there yet, or a
     meta.json rewritten meanwhile."""
@@ -616,7 +619,7 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
     if states is None:  # the panes are read in moments, after a start
         return {i["name"] for i in items}
     for i in items:
-        if i["recorded"][1] or i["revising"]:
+        if i["recorded"][0] or i["recorded"][1] or i["revising"]:
             continue
         if i["pending"] or i["pane"] not in panes:
             later([i])
@@ -629,14 +632,15 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
         except (expunge.Empty, expunge.Refused, KeyError, OSError, ValueError):
             later(group)  # no agent, or no transcript, there yet
             continue
+        if found.harness != "claude":
+            continue
         named = written(found)
         for i in group:
             if started > i["created"] + _RETRY:  # a later session (as a search's slack): a reviser
                 continue
             if i["name"] not in named or not annotate(
                     i["folder"] / "meta.json", i["folder"].parent, "agent_session",
-                    found.session_id, i["inode"], was=i["recorded"][0],
-                    also={"agent_pane": pane},
+                    found.session_id, i["inode"], also={"agent_pane": pane},
                     expect={"pane": pane, "agent_pane": None, "updating": None}):
                 later([i])
     return retry
@@ -644,9 +648,19 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
 
 def written(session: "expunge.Session") -> set[str]:
     """The scratch folders the session's transcript, or a subagent's of it, names: a pane
-    id alone never makes the agent running there a page's writer."""
-    files = [str(p) for p in expunge.transcripts(session)]
-    return {n for _, n in agent_history.mentions(_MENTION, files)}
+    id alone never makes the agent running there a page's writer. Read again only once one
+    of its files changes or a new one appears (a retry every scan reads none)."""
+    files = []
+    for top in expunge.transcripts(session):
+        found = [top] if top.is_file() else [Path(d, f) for d, _, fs in os.walk(top) for f in fs]
+        with suppress(OSError):
+            files += [(str(f), f.stat().st_mtime_ns, f.stat().st_size) for f in found]
+    return _written(tuple(sorted(files)))
+
+
+@functools.lru_cache(maxsize=256)
+def _written(files: tuple) -> set[str]:
+    return {n for _, n in agent_history.mentions(_MENTION, [f for f, *_ in files])}
 
 
 @contextlib.contextmanager

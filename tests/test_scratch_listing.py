@@ -138,16 +138,17 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     sessions = {"999999901": ("s-writer", "0"), "999999902": ("s-worker", "0"),
                 "999999904": ("s-newer", "999999999999")}  # no such pids; s-newer started later
     sessions["999999905"] = ("s-stranger", "0")  # runs in %11 now, never wrote a page
+    sessions["999999906"] = ("s-gravity", "0")  # an Antigravity session in %12
     monkeypatch.setattr(scratch.expunge, "identify", lambda birth, _screen: SimpleNamespace(
-        session_id=sessions[birth][0], start=sessions[birth][1]))
+        session_id=sessions[birth][0], start=sessions[birth][1],
+        harness="antigravity" if birth == "999999906" else "claude"))
     greps = []
     monkeypatch.setattr(scratch, "written", lambda s: greps.append(s.session_id) or (
         set() if s.session_id == "s-stranger" else {"tide-chart", "wip", "stray", "wip2",
-                                                    "rep", "late"}))
+                                                    "rep", "late", "old", "grav"}))
     states = [{"pane_id": f"%{n}", "tool": "codex" if n == 9 else "claude",
-               "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10, 11)]
-    folder = _folder(tmp_path, "tide-chart", time.time(), {
-        "pane": " %7 ", "agent_session": "s-reader", "generated": ["agent_session"]})
+               "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10, 11, 12)]
+    folder = _folder(tmp_path, "tide-chart", time.time(), {"pane": " %7 "})
 
     def recorded(meta=None, name="tide-chart"):
         if meta:
@@ -190,7 +191,7 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
     assert scratch.record([item], states) == {"wip2"}
     assert scratch.named(tmp_path, "wip2")["session_id"] is None
-    (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%12"}))
+    (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%13"}))
     assert scratch.record([scratch.named(tmp_path, "wip2")], states) == {"wip2"}
     # A producer regenerating a page from another pane (stamp, then finished), with or
     # without an index, keeps its writer.
@@ -203,6 +204,12 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
         (tmp_path / name / page).write_text("<title>again</title>")
         scratch_publish.finished(tmp_path / name / "meta.json")
         assert recorded(name=name) == "s-writer"
+    # An author saved before (a search's, without agent_pane) is kept through a revision
+    # from a pane whose session started right after; only Claude sessions are recorded.
+    _folder(tmp_path, "old", time.time(), {"pane": "%8", "agent_session": "s-author"})
+    assert recorded(name="old") == "s-author"
+    _folder(tmp_path, "grav", time.time(), {"pane": "%12"})
+    assert recorded(name="grav") is None
     # One transcript read per session for all its folders.
     greps.clear()
     for name in ("one", "two"):
@@ -222,6 +229,9 @@ def test_a_session_wrote_a_folder_only_if_its_transcript_names_it(tmp_path):
     (tmp_path / "projects" / "p" / "w1" / "subagents" / "agent-a.jsonl").write_text(
         '{"cmd": "cat > $TMUXRC_SCRATCH_DIR/tide/meta.json"}\n')
     assert scratch.written(session) == {"tide-chart", "tide"}
+    with (tmp_path / "projects" / "p" / "w1.jsonl").open("a") as f:
+        f.write('{"cmd": "cat > ${TMUXRC_SCRATCH_DIR}/map/index.html"}\n')
+    assert scratch.written(session) == {"tide-chart", "tide", "map"}
 
 
 def test_stamp_ignores_a_malformed_generated(tmp_path):
