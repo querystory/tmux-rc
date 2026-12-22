@@ -78,7 +78,7 @@ def test_newest_first_and_titles_fall_back(tmp_path, monkeypatch):
 
 
 def test_a_live_pane_names_its_window_and_account(tmp_path, monkeypatch):
-    monkeypatch.setattr(agent_history, "writers", lambda *_: pytest.fail("pane was enough"))
+    monkeypatch.setattr(agent_history, "writers", lambda *_: {})  # no writer found: the pane stands
     _folder(tmp_path, "mock", 1000, {"pane": "%7", "created": "2026-01-02T03:04:05+00:00"})
     states = [{"pane_id": "%7", "tool": "claude", "session": "web", "window_name": "ui"}]
     profiles = [{"name": "Work", "dir": "/c", "panes": ["%7"], "color": 2}]
@@ -131,105 +131,104 @@ def test_a_closed_pane_falls_back_to_the_transcript_once(tmp_path, monkeypatch):
 
 
 def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeypatch):
-    # A session that only read the folder mentions its path as its writer does, and may
-    # have started later: the writer is the session running in the pane meta.json names,
-    # recorded over a guess made before, and kept through a revision from another pane.
+    # A session that only read the folder mentions its path as its writer does: the writer
+    # is the session running in the pane meta.json names once the page lands, recorded
+    # over a guess made before, final through a revision from another pane, and the one
+    # the page's message box sends to after it.
     sessions = {"999999901": ("s-writer", "0"), "999999902": ("s-worker", "0"),
                 "999999904": ("s-newer", "999999999999")}  # no such pids; s-newer started later
     sessions["999999905"] = ("s-stranger", "0")  # runs in %11 now, never wrote a page
     monkeypatch.setattr(scratch.expunge, "identify", lambda birth, _screen: SimpleNamespace(
         session_id=sessions[birth][0], start=sessions[birth][1]))
-    monkeypatch.setattr(scratch, "wrote", lambda s, _name: s.session_id != "s-stranger")
+    greps = []
+    monkeypatch.setattr(scratch, "written", lambda s: greps.append(s.session_id) or (
+        set() if s.session_id == "s-stranger" else {"tide-chart", "wip", "stray", "wip2",
+                                                    "rep", "late"}))
     states = [{"pane_id": f"%{n}", "tool": "codex" if n == 9 else "claude",
                "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10, 11)]
     folder = _folder(tmp_path, "tide-chart", time.time(), {
-        "pane": "%7", "agent_session": "s-reader", "generated": ["agent_session"]})
+        "pane": " %7 ", "agent_session": "s-reader", "generated": ["agent_session"]})
 
     def recorded(meta=None, name="tide-chart"):
         if meta:
             old = json.loads((tmp_path / name / "meta.json").read_text())
             (tmp_path / name / "meta.json").write_text(json.dumps({**old, **meta}))
-        assert scratch.record(scratch.named(tmp_path, name), states)
+        scratch.record([scratch.named(tmp_path, name)], states)
         return scratch.named(tmp_path, name)["session_id"]
 
-    assert not scratch.record(scratch.named(tmp_path, "tide-chart"), None)  # panes not read yet
-    assert recorded() == "s-writer"
+    assert scratch.record([scratch.named(tmp_path, "tide-chart")], None) == {"tide-chart"}
+    assert recorded() == "s-writer"  # " %7 " is %7, as the gallery reads it
     assert json.loads((folder / "meta.json").read_text())["agent_pane"] == "%7"
     assert recorded({"pane": "%8", "updating": "new chart"}) is None  # a reviser's update
     assert recorded({"updating": ""}) == "s-writer"  # and after: still the author's
+    monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
+        "s-writer": {"session_id": "s-writer", "harness": "claude", "running": {"pid": 1}}})
+    revisers = [*states, {"pane_id": "%3", "tool": "claude", "session": "s"}]
+    assert scratch.maker(tmp_path, "tide-chart", revisers, lambda _e: "%3")["pane_id"] == "%3"
     monkeypatch.setattr(agent_history, "writers", lambda *_: pytest.fail("recorded"))
     items, _ = _resolved(tmp_path)  # its pane gone: the recorded session, never a search
     assert items["tide-chart"]["session_id"] == "s-writer"
-    # In progress, a worker names its own pane over its orchestrator's; never a Codex pane,
-    # nor a session started after meta.json named its pane.
+    # In progress, nothing is recorded: the page is whoever's pane meta.json names as it
+    # lands, a worker's over its orchestrator's, never a Codex pane's.
     (tmp_path / "wip").mkdir()
     (tmp_path / "wip" / "meta.json").write_text(json.dumps({"pane": "%7"}))
-    assert recorded(name="wip") == "s-writer"
+    assert recorded(name="wip") is None
+    assert recorded({"pane": "%9"}, "wip") is None
+    (tmp_path / "wip" / "index.html").write_text("<title>w</title>")
+    assert recorded(name="wip") is None  # Codex: left to the transcript search
     assert recorded({"pane": "%8"}, "wip") == "s-worker"
-    assert recorded({"pane": "%9"}, "wip") == "s-worker"
-    assert recorded({"pane": "%10"}, "wip") == "s-worker"
-    # A pane id another session runs under now (a tmux restart's, a Codex daemon's): the
-    # agent there never wrote the folder, so it is not recorded.
-    (tmp_path / "stray").mkdir()
-    (tmp_path / "stray" / "meta.json").write_text(json.dumps({"pane": "%11"}))
+    # A session that started well after the page was created is revising it: never its
+    # writer, nor is one in a pane whose id another session runs under now.
+    _folder(tmp_path, "late", time.time(), {"pane": "%10"})
+    assert recorded(name="late") is None
+    _folder(tmp_path, "stray", time.time(), {"pane": "%11"})
     assert recorded(name="stray") is None
-    # Rewritten while its pane was read: nothing saved, tried again on the next scan.
-    (tmp_path / "wip2").mkdir()
-    (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%8"}))
+    # Rewritten while its pane was read: nothing saved, tried again on the next scan; a
+    # pane not in the panes yet is too.
+    _folder(tmp_path, "wip2", time.time(), {"pane": "%8"})
     item = scratch.named(tmp_path, "wip2")
     (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
-    assert not scratch.record(item, states)
+    assert scratch.record([item], states) == {"wip2"}
     assert scratch.named(tmp_path, "wip2")["session_id"] is None
-    # A worker names its pane and lands the page between two scans: still the worker's.
-    (tmp_path / "wip3").mkdir()
-    (tmp_path / "wip3" / "meta.json").write_text(json.dumps({"pane": "%7"}))
-    assert recorded(name="wip3") == "s-writer"
-    (tmp_path / "wip3" / "meta.json").write_text(json.dumps({  # no scan sees it pending
-        **json.loads((tmp_path / "wip3" / "meta.json").read_text()), "pane": "%8"}))
-    page = tmp_path / "wip3" / "index.html"
-    page.write_text("<title>w</title>")
-    os.utime(page, (time.time() + 5, time.time() + 5))
-    assert recorded(name="wip3") == "s-worker"
-    # A producer regenerating it from another pane (stamp, then finished) keeps its writer.
-    scratch_publish.stamp(folder / "meta.json", {"pane": "%8", "updating": "again"})
-    (folder / "index.html").write_text("<title>again</title>")
-    scratch_publish.finished(folder / "meta.json")
-    os.utime(folder / "index.html", (time.time() - 5, time.time() - 5))
-    assert recorded() == "s-writer"
-    # A worker's first page through stamp, then finished, in its orchestrator's pending
-    # folder: the worker's, though finished leaves meta.json newer than the page.
-    (tmp_path / "wip4").mkdir()
-    (tmp_path / "wip4" / "meta.json").write_text(json.dumps({"pane": "%7"}))
-    assert recorded(name="wip4") == "s-writer"
-    scratch_publish.stamp(tmp_path / "wip4" / "meta.json", {"pane": "%8", "updating": "first"})
-    (tmp_path / "wip4" / "index.html").write_text("<title>first</title>")
-    scratch_publish.finished(tmp_path / "wip4" / "meta.json")
-    os.utime(tmp_path / "wip4" / "index.html", (time.time() - 5, time.time() - 5))
-    assert recorded(name="wip4") == "s-worker"
-    # A page published without an index (report.html) is a page too: its writer is kept.
+    (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%12"}))
+    assert scratch.record([scratch.named(tmp_path, "wip2")], states) == {"wip2"}
+    # A producer regenerating a page from another pane (stamp, then finished), with or
+    # without an index, keeps its writer.
     (tmp_path / "rep").mkdir()
     (tmp_path / "rep" / "meta.json").write_text(json.dumps({"pane": "%7"}))
     (tmp_path / "rep" / "report.html").write_text("<title>r</title>")
-    assert recorded(name="rep") == "s-writer"
-    scratch_publish.stamp(tmp_path / "rep" / "meta.json", {"pane": "%8", "updating": "again"})
-    (tmp_path / "rep" / "report.html").write_text("<title>again</title>")
-    scratch_publish.finished(tmp_path / "rep" / "meta.json")
-    os.utime(tmp_path / "rep" / "report.html", (time.time() - 5, time.time() - 5))
-    assert recorded(name="rep") == "s-writer"
+    for name, page in (("tide-chart", "index.html"), ("rep", "report.html")):
+        assert recorded(name=name) == "s-writer"
+        scratch_publish.stamp(tmp_path / name / "meta.json", {"pane": "%8", "updating": "x"})
+        (tmp_path / name / page).write_text("<title>again</title>")
+        scratch_publish.finished(tmp_path / name / "meta.json")
+        assert recorded(name=name) == "s-writer"
+    # One transcript read per session for all its folders.
+    greps.clear()
+    for name in ("one", "two"):
+        _folder(tmp_path, name, time.time(), {"pane": "%7"})
+    scratch.record([scratch.named(tmp_path, n) for n in ("one", "two")], states)
+    assert greps == ["s-writer"]
 
 
 def test_a_session_wrote_a_folder_only_if_its_transcript_names_it(tmp_path):
     session = scratch.expunge.Session("claude", "w1", tmp_path, tmp_path / "index", 1, "0")
-    assert not scratch.wrote(session, "tide-chart")  # no transcript yet
+    assert scratch.written(session) == set()  # no transcript yet
     (tmp_path / "projects" / "p" / "w1").mkdir(parents=True)  # its subagents' dir
     (tmp_path / "projects" / "p" / "w1.jsonl").write_text(
         '{"cmd": "cat > $TMUXRC_SCRATCH_DIR/tide-chart/meta.json"}\n')
-    assert scratch.wrote(session, "tide-chart")
-    assert not scratch.wrote(session, "tide")
+    assert scratch.written(session) == {"tide-chart"}
     (tmp_path / "projects" / "p" / "w1" / "subagents").mkdir()  # a worker built this one
     (tmp_path / "projects" / "p" / "w1" / "subagents" / "agent-a.jsonl").write_text(
         '{"cmd": "cat > $TMUXRC_SCRATCH_DIR/tide/meta.json"}\n')
-    assert scratch.wrote(session, "tide")
+    assert scratch.written(session) == {"tide-chart", "tide"}
+
+
+def test_stamp_ignores_a_malformed_generated(tmp_path):
+    _folder(tmp_path, "digest", time.time(), {"agent_session": "a", "generated": True})
+    scratch_publish.stamp(tmp_path / "digest" / "meta.json", {"pane": "%8"})
+    assert json.loads((tmp_path / "digest" / "meta.json").read_text()) == {
+        "agent_session": "a", "pane": "%8"}
 
 
 def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
@@ -762,7 +761,7 @@ def test_a_codex_page_goes_to_its_writer_never_to_the_pane_codex_stamped(tmp_pat
 def test_the_codex_daemons_pane_is_distrusted_whatever_it_runs_now(tmp_path, monkeypatch):
     # The daemon was forked from %3 by a Codex long since quit there; %3 runs Claude now. A
     # page a Codex session wrote names %3 all the same: the transcript's writer wins, while
-    # a page %5's Claude wrote stays its own, never searched for.
+    # a page %5's Claude wrote stays its own while no writer is found.
     monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%3"})
     searched = []
     monkeypatch.setattr(agent_history, "writers", lambda _p, due: searched.append(set(due))
@@ -780,7 +779,7 @@ def test_the_codex_daemons_pane_is_distrusted_whatever_it_runs_now(tmp_path, mon
     assert (items["atlas"]["pane"], items["atlas"]["who"]) == ("%44", "codex")
     assert items["atlas"]["where"] == "s:Tide tables" and items["atlas"]["sure"]
     assert (items["notes"]["pane"], items["notes"]["sure"]) == ("%5", True)
-    assert searched == [{"atlas"}]
+    assert searched == [{"atlas", "notes"}]
     assert scratch.maker(tmp_path, "atlas", states, lambda _e: "%44")["pane_id"] == "%44"
     assert scratch.maker(tmp_path, "atlas", states, lambda _e: None) is None  # in no pane
     # A subagent only the index knows has no pane to follow, and the daemon's is not one.
@@ -790,6 +789,33 @@ def test_the_codex_daemons_pane_is_distrusted_whatever_it_runs_now(tmp_path, mon
     items, _ = _resolved(tmp_path, states, pane_of=lambda _e: "%44")
     found = {"pane": None, "who": "codex", "where": "Survey tides"}
     assert items["atlas"] | found == items["atlas"]
+
+
+def test_a_page_follows_its_writer_session_not_a_pane_id_dealt_out_again(tmp_path, monkeypatch):
+    # tmux restarted: the pane id meta.json names (%20) now runs another session, and the
+    # writer was restored into %15. A subagent resumed after the restart wrote the old id
+    # afresh, so the pane's age cannot tell. The writer's session wins: in its pane, in none
+    # once it has exited, and the id stands only while
+    # nobody can say where the writer runs.
+    monkeypatch.setattr(agent_history, "writers", lambda *_: {})
+    monkeypatch.setattr(scratch, "made_in", lambda *_: True)
+    running = {"w1": {"session_id": "w1", "harness": "claude", "running": {"pid": 1},
+                      "title": "Tide tables"}}
+    monkeypatch.setattr(agent_history, "get_many", lambda _ids: running)
+    _folder(tmp_path, "mock", 1000, {"pane": "%20", "agent_session": "w1"})
+    states = [{"pane_id": "%20", "tool": "claude", "session": "s", "window_name": "other"},
+              {"pane_id": "%15", "tool": "claude", "session": "s", "window_name": "tides"}]
+    items, _ = _resolved(tmp_path, states, pane_of=lambda _e: "%15")
+    assert (items["mock"]["pane"], items["mock"]["where"], items["mock"]["sure"]) == (
+        "%15", "s:tides", True)
+    assert scratch.maker(tmp_path, "mock", states, lambda _e: "%15") == states[1]
+    running["w1"] = {**running["w1"], "running": None}  # exited
+    assert scratch.maker(tmp_path, "mock", states, lambda _e: None) is None
+    items, _ = _resolved(tmp_path, states, pane_of=lambda _e: None)
+    assert (items["mock"]["pane"], items["mock"]["where"]) == (None, "Tide tables")
+    monkeypatch.setattr(agent_history, "get_many", lambda _ids: None)  # no binary
+    monkeypatch.setattr(agent_history, "indexed", lambda _ids: {})
+    assert scratch.maker(tmp_path, "mock", states) == states[0]
 
 
 def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):

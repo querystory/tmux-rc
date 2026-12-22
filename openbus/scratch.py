@@ -2,13 +2,13 @@
 each card saying who made it and linking to that pane while it is still open
 (docs/deploy/previews.md).
 
-Who made a folder comes from its meta.json "pane" while that pane lives, unless Codex may
-have written it: a Codex pane, or the pane a Codex app-server daemon was started from
-(daemon_panes), which every Codex session names as its own. The agent session running in
-that pane is recorded into meta.json as the folder first appears, or names another pane
-(record), so the page stays its session's wherever that runs later. Only where nothing
-was recorded (Codex, a pane gone before it was seen, a page from elsewhere) are the agent
-transcripts searched for the folder's path, once per folder: a found author never
+Who made a folder is the agent session that wrote it, found where that session runs now;
+its meta.json "pane" stands only until that session is found, or while nobody can say
+where it runs. Once its page lands, the Claude session running in the pane meta.json names
+is recorded into meta.json if its transcript names the folder (record). Otherwise, and
+never at all once Codex may have written it (a Codex pane, or the pane a Codex app-server
+daemon was started from, daemon_panes, which every Codex session names as its own), the
+transcripts are searched for the folder's path, once per folder: a found author never
 changes, so its session id goes into the folder's meta.json (marked generated, like a
 description) and is never searched for again; a miss is retried after a while, since
 agent-history indexes a session only some time after it starts."""
@@ -227,6 +227,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "named": named, "since": named if updating else created,
             "inode": folder.stat().st_ino,  # the folder until replaced, however rewritten
             "page": page, "pending": pending, "files": len(files),
+            "listing": hash(frozenset(files)),  # its files and their mtimes: any one's change
             "revising": bool(meta.get("updating")),  # its mark, pending a moment or not
             "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
@@ -585,7 +586,8 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
 
     def add(current: dict) -> dict | None:
         if (str(current.get(field) or "").strip() and current.get(field) != was) or any(
-                (current.get(k) or None) != (v or None) for k, v in (expect or {}).items()):
+                (str(current.get(k) or "").strip() or None) != v  # as _meta reads it
+                for k, v in (expect or {}).items()):
             return None
         made = current.get("generated")
         made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
@@ -593,55 +595,58 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
     return rewrite(meta, root, add, inode)
 
 
-def record(item: dict, states: list[dict] | None) -> bool:
-    """Note in meta.json which agent session runs in the pane it names: the folder's writer,
-    recorded rather than guessed later from who mentioned its path. Once, replacing only a
-    guess, or a pane named before its page landed: a worker's over its orchestrator's, even
-    if the page landed between two scans. Never during or after a revision: a reviser in
-    another pane names that pane after the page, and the page stays its author's. Only a
-    session already running when meta.json was written whose transcript names the folder
-    (wrote), and never in a Codex pane or a
-    Codex daemon's, which name whoever started Codex: those are left to the transcript
-    search (resolve). False to try again later: `states` not known yet (None), an agent
-    there that cannot be told apart for now, or meta.json rewritten meanwhile."""
-    if states is None:
-        return False
-    session, pane_id = item["recorded"]
-    pane = next((s for s in states if s.get("pane_id") == item["pane"]), None)
-    if (not pane or item["revising"] or pane_id == item["pane"]
-            or (pane_id and not item["pending"] and item["named"] > _landed(item))
-            or pane.get("tool") == "codex"
-            or item["pane"] in daemon_panes()):
-        return True
-    try:
-        found = expunge.identify(pane["birth"], "")
-    except expunge.Empty:  # no agent there: nobody to record
-        return True
-    except (expunge.Refused, KeyError, OSError, ValueError):
-        return False
-    if tmux.started_at(found.start) > item["named"] + 60:  # it started after meta.json named
-        return True
-    if not wrote(found, item["name"]):  # another's id: a tmux restart's, a Codex daemon's
-        return True  # left to the transcript search
-    return annotate(item["folder"] / "meta.json", item["folder"].parent, "agent_session",
-                    found.session_id, item["inode"], was=session,
-                    also={"agent_pane": item["pane"]},  # as read: a rewrite since, retried
-                    expect={"pane": item["pane"], "agent_pane": pane_id, "updating": None})
+def record(items: list[dict], states: list[dict] | None) -> set[str]:
+    """Note in each item's meta.json the Claude session running in the pane it names, once
+    its page has landed: the folder's writer, recorded rather than guessed later from who
+    mentioned its path. Only a session that started by the time the page was created (a
+    worker given an orchestrator's pending folder starts within minutes of it) and whose
+    transcript, or a subagent's of it, names the folder. Once: a recorded writer is final,
+    so a reviser in another pane never takes the page over, during its update or after.
+    It replaces a transcript search's guess, which a session that only read the folder can
+    win. A Codex pane, or a Codex daemon's, names whoever started Codex: those are left to
+    the transcript search (resolve). Searched once per session for all its folders.
+    Returns the names to try again on the next scan, while their page is young: `states`
+    not known yet (None), a page in progress, a pane or transcript not there yet, or a
+    meta.json rewritten meanwhile."""
+    now, retry, by_pane = time.time(), set(), {}
+    panes = {s.get("pane_id"): s for s in states or []}
+
+    def later(group: list[dict]) -> None:
+        retry.update(i["name"] for i in group if now - i["updated"] < _RETRY)
+    if states is None:  # the panes are read in moments, after a start
+        return {i["name"] for i in items}
+    for i in items:
+        if i["recorded"][1] or i["revising"]:
+            continue
+        if i["pending"] or i["pane"] not in panes:
+            later([i])
+        elif panes[i["pane"]].get("tool") != "codex" and i["pane"] not in daemon_panes():
+            by_pane.setdefault(i["pane"], []).append(i)
+    for pane, group in by_pane.items():
+        try:
+            found = expunge.identify(panes[pane]["birth"], "")
+            started = tmux.started_at(found.start)
+        except (expunge.Empty, expunge.Refused, KeyError, OSError, ValueError):
+            later(group)  # no agent, or no transcript, there yet
+            continue
+        named = written(found)
+        for i in group:
+            if started > i["created"] + _RETRY:  # a later session (as a search's slack): a reviser
+                continue
+            if i["name"] not in named or not annotate(
+                    i["folder"] / "meta.json", i["folder"].parent, "agent_session",
+                    found.session_id, i["inode"], was=i["recorded"][0],
+                    also={"agent_pane": pane},
+                    expect={"pane": pane, "agent_pane": None, "updating": None}):
+                later([i])
+    return retry
 
 
-def wrote(session: "expunge.Session", name: str) -> bool:
-    """Whether the session's transcript, or a subagent's of it, names folder `name` in
-    scratch: a pane id alone never makes the agent running there a page's writer."""
+def written(session: "expunge.Session") -> set[str]:
+    """The scratch folders the session's transcript, or a subagent's of it, names: a pane
+    id alone never makes the agent running there a page's writer."""
     files = [str(p) for p in expunge.transcripts(session)]
-    return any(n == name for _, n in agent_history.mentions(_MENTION, files))
-
-
-def _landed(item: dict) -> float:
-    """When its page was last written; never, for one gone meanwhile."""
-    try:
-        return item["page"].stat().st_mtime
-    except (AttributeError, OSError):
-        return 0.0
+    return {n for _, n in agent_history.mentions(_MENTION, files)}
 
 
 @contextlib.contextmanager
@@ -820,17 +825,20 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # (a daemon on another CODEX_HOME may have exited since its sessions wrote).
     daemons = daemon_panes()
     sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
+    # Every page is its writer session's, wherever that session runs now: a pane id is only
+    # a hint, as a tmux restart deals the old ids out to other panes, and an agent can write
+    # one it noted before the restart (a subagent resumed days later). The named pane stands
+    # only while nobody can say where the writer is.
     account = {p: a for a in profiles for p in a.get("panes", [])}
-    todo = [i for i in listed if i["pane"] not in sure]
-    searching = _writers(todo, wait=wait)
-    ids = sorted({i["session_id"] for i in todo if i["session_id"]})
+    searching = _writers(listed, wait=wait)
+    ids = sorted({i["session_id"] for i in listed if i["session_id"]})
     running = agent_history.get_many(ids) or {} if ids else {}
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     bound = _bound(states)
     for i in listed:
-        s = running.get(i["session_id"]) or {} if i["pane"] not in sure else {}
+        s = running.get(i["session_id"]) or {}
         # The writer's pane, if open; else the pane named, which stands when nobody can say
         # where the writer is: only the index knows it (no binary, a subagent), or the
         # process scan failed (`running_unknown`). A pending card follows its writer; one
@@ -840,8 +848,9 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         # Nor does an unsure pane while its writer is first searched for: it may be another's.
         unknown = i["name"] in searching and i["pane"] not in sure
         stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
-        at = stand if s.get("running_unknown") else open_in.get(s.get("session_id"), stand)
-        i["sure"] = i["pane"] in sure or (bool(at) and at == open_in.get(s.get("session_id")))
+        located = s.get("session_id") in open_in and not s.get("running_unknown")
+        at = open_in[s["session_id"]] if located else stand
+        i["sure"] = bool(at) if located else i["pane"] in sure
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
         if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed

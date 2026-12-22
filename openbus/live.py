@@ -34,6 +34,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from . import (
     accounts,
     agent_history,
+    agents,
     live_providers,
     live_record,
     llm,
@@ -492,6 +493,8 @@ def _system_prompt(watcher, *, text: bool = False, spoken: bool = True) -> str:
         prompt = prompt.replace("(via voice)", "(via text)") + _TEXT_NOTE
     elif spoken:
         prompt += _SPOKEN_NOTE
+    if added := agents.added():
+        prompt += f"\nThese are AI coding agents too, read as agent panes: {', '.join(added)}.\n"
     pages = _scratch_index(watcher)
     return (
         f"{prompt}\nNow: {stamp}"
@@ -548,13 +551,20 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
                     del meter.reached[next(iter(meter.reached))]
     finally:
         _audit_call(meter, fc.name if known else "unknown_tool", result, started, rec)
-    if known and not meter.text and fc.name in _CONSENT and result["status"] in _NOT_DONE:
+    if known and not meter.text:
         # The phone shows what the voice did not do too: the voice may not say so (GPT-Live's
-        # stays quiet while its backend retries). A reason's first clause is the user's.
+        # stays quiet while its backend retries).
+        await _not_sent(websocket, watcher, call, result)
+    await session.send_tool_result(fc, result)
+
+
+async def _not_sent(websocket, watcher, call, result: dict) -> None:
+    """Tell the phone a consented action did not happen, in its reason's first clause,
+    which is the user's."""
+    if call.name in _CONSENT and result["status"] in _NOT_DONE:
         name = _labels(watcher).get(_pane_arg(call)) or "a window"
         await websocket.send_json({"type": "transcript", "role": "note", "text": (
             f"Not sent to {name}: {result['reason'].split(';')[0]}")})
-    await session.send_tool_result(fc, result)
 
 
 REQUESTS_KEPT = 32  # requests whose pane is remembered: far more than can still be running
@@ -791,6 +801,8 @@ async def _resume(websocket: WebSocket, proposal: str, parked: tuple, ok: bool,
             raise
         result = await _focusing(session, watcher, rec,
                                  _act(websocket, None, call, watcher, meter, rec, ok, pid))
+        if ok:  # the model that could explain a refusal went with the old connection
+            await _not_sent(websocket, watcher, call, result)
     finally:
         _audit_call(meter, call.name, result, started, rec)
 
@@ -969,13 +981,15 @@ async def _dispatch(
     if send_args is None:
         return {"status": "rejected", "reason": "malformed call"}
 
-    from .server import _input_attempt  # noqa: PLC0415 - server imports this module
+    from .server import _attempt, _input_attempt  # noqa: PLC0415 - server imports this module
 
     label = labels[pane_id]
     try:
-        await asyncio.to_thread(
+        await _attempt(
             _input_attempt, pane_id, lambda: tmux.send_keys(*send_args, expected_pid=expected_pid),
-            watcher=watcher)
+            watcher=watcher, reply=submitted, typed=fc.name == "type_in_pane" and submitted)
+    except push.Held as held:
+        return _held(held)
     except Exception as e:  # report, don't kill the session
         # The error's text can quote the typed text (send-keys argv): speech, so only
         # the class leaves here unless QSDEBUG.
@@ -1060,6 +1074,18 @@ def _closes_last(text: str) -> bool:
     return False
 
 
+def _held(held: push.Held) -> dict:
+    """A message with its Enter refused at a pane showing choices (push.typed_held): the
+    picker ignores the words and the Enter picks its highlighted row. An option's own
+    number or key without Enter, or press_key, is a deliberate pick, and goes. A screen that
+    could not be read gets no pick advice: what is on it is unknown."""
+    why = str(held)
+    return {"status": "rejected", "reason": f"held, as {why[0].lower()}{why[1:-1]}; " + (
+        "to pick the option the user named, type its number or key with press_enter false, "
+        "or move with press_key and press Enter; otherwise tell them to pick it on the "
+        "window's card" if why == push.PICKS else "nothing was sent: try again")}
+
+
 def _typed(args: dict) -> tuple[str, bool] | None:
     """A well-formed type_in_pane's (text, press_enter), else None. Never coerce press_enter:
     bool("false") is True and would submit an unsent command, so a non-bool is malformed."""
@@ -1114,7 +1140,9 @@ async def _send_image(websocket, args: dict, watcher, rec: dict, expected_pid, m
     rec["detail"] = f"{mime} {len(data)}B into {labels[pane_id]}"
     rec["keys"] = caption  # speech, like typed text
     try:
-        _, mode = await attach_image(pane_id, expected_pid, data, mime, caption)
+        _, mode = await attach_image(pane_id, expected_pid, data, mime, caption, watcher)
+    except push.Held as held:
+        return _held(held)
     except Exception as e:  # report, don't kill the session
         rec["detail"] += f" ({type(e).__name__})"
         logger.warning("[live] send_image_to_pane failed for %s: %s", pane_id, type(e).__name__,
@@ -1240,38 +1268,48 @@ async def _find_sessions(_websocket, args: dict, watcher, rec: dict) -> dict:
 # holds its session for as long as the pane it opened lives. The pane's pid, not its
 # id, is the identity: tmux reuses ids.
 _resume_lock = asyncio.Lock()
-_resumed: dict[str, tuple[str, str, dict]] = {}  # session id -> (pane id, pid, audit rec)
+# session id -> (pane id, pid, audit rec, the config dir it runs in)
+_resumed: dict[str, tuple[str, str, dict, str | None]] = {}
 
 
-def running_pane(entry: dict, watcher) -> str | None:
+def running_pane(entry: dict, watcher, account: str | None = None) -> str | None:
     """The pane a running agent-history session is in, in THIS tmux server, or None.
     Blocking (it may ask tmux): the scratch gallery shares it. A Codex thread is in the pane
-    showing it even when no process holds it (another CODEX_HOME's app-server has exited)."""
+    showing it even when no process holds it (another CODEX_HOME's app-server has exited).
+    With `account`, the copy in that config dir is meant, whichever the index names."""
     running = entry.get("running") or {}
     pane = (at := running.get("tmux_pane")) and tmux.running_pane(running, watcher.pane_birth(at))
-    if not pane and entry.get("harness") == "codex":
-        pane = _codex_pane(watcher, entry)
+    if entry.get("harness") == "codex":
+        home = account or (entry.get("source") or "").rpartition("/sessions/")[0]
+        home = Path(plan_usage.canonical(home)).resolve() if home else None
+        # agent-history pairs a client with a held thread by id alone: it may run the copy.
+        if not (pane and _codex_in(str(running["pid"]), home)):
+            pane = _codex_pane(watcher, entry, home)
     return pane or None
 
 
-def _codex_pane(watcher, entry: dict) -> str | None:
+def _codex_in(pid: str | None, home: Path | None) -> bool:
+    """Whether the Codex at or under this process runs on `home`, through any link; None is any."""
+    return home is None or (bool(pid) and plan_usage.home(
+        "codex", plan_usage.pane_env(pid, "codex")).resolve() == home)
+
+
+def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
     """The one watched Codex pane showing this thread: its id on the status bar, else its
     name (expunge.codex_thread). Codex's app-server daemon, not the terminal client, holds
     a thread's rollout, so the process that proves it's running names no pane. Only status
     chrome the parser validates counts, in panes classified as Codex (a shell can print a
-    captured footer). A name counts only in a pane on the CODEX_HOME the rollout is in."""
+    captured footer). Either counts only in a pane on `home`, where there is one: Move leaves
+    a copy of the thread, same id, in another account's, and the index names one of them."""
     codex = {d["pane_id"]: d.get("title") or "" for d in watcher.digest()
              if d.get("tool") == "codex"}
     sid = entry["session_id"]
+    codex = {p: title for p, title in codex.items() if _codex_in(watcher.pane_birth(p), home)}
     panes = {p for p in codex if sid in codex_status_segments(_screen(watcher, p))}
-    home, sep, _ = (entry.get("source") or "").rpartition("/sessions/")
-    if not panes and sep:
-        home = Path(plan_usage.canonical(home))
+    if not panes and home:
         shown, names = codex_status_line(home), codex_names(home)
         panes = {p for p, title in codex.items()
-                 if (pid := watcher.pane_birth(p))
-                 and plan_usage.home("codex", plan_usage.pane_env(pid, "codex")) == home
-                 and codex_thread(names, title, shown, _screen(watcher, p)) == sid}
+                 if codex_thread(names, title, shown, _screen(watcher, p)) == sid}
     return panes.pop() if len(panes) == 1 else None
 
 
@@ -1312,11 +1350,13 @@ async def resume(sid: str, watcher, rec: dict, websocket=None, **how) -> dict:
 
 
 async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str = "",
-                         home: str = "", model: str | None = None, alone: bool = False) -> dict:
-    """`near` and `home` are open_window's, `model` what the session ran on, and `alone` a
-    caller's word that nothing has it open, where its harness can't tell."""
-    if sid in _resumed:
-        pane, pid, launched = _resumed[sid]
+                         home: str = "", model: str | None = None, alone: bool = False,
+                         account: str | None = None) -> dict:
+    """`near` and `home` are open_window's, `model` what the session ran on, `alone` a
+    caller's word that nothing has it open, where its harness can't tell, and `account` the
+    config dir to resume it in, where Move may have left a copy in another."""
+    if sid in _resumed and account in (None, _resumed[sid][3]):  # else another account's copy
+        pane, pid, launched, _ = _resumed[sid]
         # Held while that same process lives in the pane (tmux reuses pane ids).
         # A pane tmux keeps after its program left still reports the old pid.
         if await asyncio.to_thread(tmux.pane_pid, pane) == pid and not (
@@ -1324,7 +1364,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
             rec.update({**launched, **rec}, detail="resumed moments ago")  # this call's id
             return {"status": "already_running", "pane_id": pane}
         _resumed.pop(sid)  # that pane is gone; fall through to the registry
-    entry = await asyncio.to_thread(agent_history.get, sid)
+    entry = await asyncio.to_thread(agent_history.get, sid, account)
     if entry is None:
         return {"status": "rejected", "reason": "unknown session"}
     argv, cwd = entry.get("resume_argv") or [], entry.get("cwd") or ""
@@ -1337,7 +1377,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
     running = entry.get("running")
     if running:
         # The registry, not the watcher's last tick, is what says which pane it's in.
-        pane = await asyncio.to_thread(running_pane, entry, watcher)
+        pane = await asyncio.to_thread(running_pane, entry, watcher, account)
         if not pane:
             return {"status": "rejected", "reason": "already running outside this tmux"}
         rec["pane_id"] = pane
@@ -1351,7 +1391,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
     if not os.path.isdir(cwd):
         return {"status": "rejected", "reason": "session directory is gone"}
 
-    argv = [*accounts.resume_command(entry), *(["--model", model] if model else [])]
+    argv = [*accounts.resume_command(entry, account), *(["--model", model] if model else [])]
     title = entry.get("title") or entry["session_id"][:8]
     name = title[:24]
     try:  # tmux can fail here too; report, don't kill the session
@@ -1364,7 +1404,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
     pid = await _launched_pid(pane_id)
     if pid is None:  # the window closed at once: the command failed to start
         return {"status": "error", "reason": "the resumed session exited immediately"}
-    _resumed[sid] = (pane_id, pid, dict(rec))
+    _resumed[sid] = (pane_id, pid, dict(rec), account or agent_history.account_of(entry))
     watcher.request_reparse(pane_id)  # wakes a full tick, so the new pane is addressable
     if websocket:
         await _delivered(websocket, {"pane_id": pane_id, "label": name,
@@ -1847,7 +1887,7 @@ def offered() -> list[live_providers.LiveModel]:
     GPT-Live is added rather than configured: the seam opens a CONNECTION and hands it
     to the shared coroutines, while the adapter owns a whole SESSION, so it cannot be a
     table entry. The TABLE wins a label collision — an operator who names an entry
-    "GPT-Live 1.1" gets the entry they configured, not a second row shadowing it — and it
+    "GPT-Live 1.2" gets the entry they configured, not a second row shadowing it — and it
     wins even while that entry is KEYLESS and therefore off the menu. A label is owned by
     whoever configured it, not by whoever currently has credentials: otherwise a remembered
     pick would silently change which model answers as keys come and go, which is the one

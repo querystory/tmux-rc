@@ -3,10 +3,11 @@
 [Website & documentation](https://querystory.github.io/tmux-rc/)
 
 Watch and control whatever runs in a tmux pane — AI coding agents like Codex, Claude
-Code, Gemini CLI, OpenCode, omp and Freehand, or any other program that prints text — from your
+Code, Gemini CLI, OpenCode, omp, Freehand, Copilot CLI and Qwen Code, or any other program that prints text — from your
 phone. A small local service reads a `tmux` pane, figures out what's happening, and
 shows a phone-native dashboard: status at a glance, alerts when an agent is blocked on
-a question, tappable answers, and a snapshot timeline.
+a question, tappable answers, and a snapshot timeline. [Which agents, and how
+well](docs/agents.md).
 
 **Away for the holidays?** Your agents keep working while you are away from the laptop: a
 pane that needs you notifies your phone, and you answer it with a tap. And when the machine
@@ -69,6 +70,9 @@ phone](#run), [keep it running as a service](#run-it-as-a-service), and
 [notifications](#phone-notifications-chat-and-voice). The daemon has no login of its own:
 read the warning under [Run](#run) before you open it up to anything but this machine.
 
+GitHub CLI (`gh`) is optional: signed in, it adds pull request titles and states, and the
+digest ([how to set it up](docs/getting-started.md#github-cli-optional)).
+
 ## What it does
 
 - **Drive tmux from anywhere.** Every pane, any agent, from a phone or a browser: the live
@@ -83,6 +87,10 @@ read the warning under [Run](#run) before you open it up to anything but this ma
   the machine your agents run on, with nothing to upload and no hosted, vendor-locked
   service. Artifacts for any model or harness: planning docs, drafts, mocks and reports, as
   HTML or in a Markdown viewer with tables, mermaid and callouts ([below](#review-agents-work)).
+- **Compare agents side by side.** One prompt to two to four agents or models at once, each
+  in its own worktree of the same commit. See what each one built, and how long it took
+  and what it spent where its agent records that. A quick read says where they agree, where
+  they differ and which it would pick ([below](#compare-agents-side-by-side)).
 
 <p align="center">
   <img src="docs/img/eyes-on-screen.svg" alt="Three tmux panes on a desk run Codex, a shell and Claude Code. A model reads each one. Away from the desk, the Claude pane reaches the phone as a Needs you card asking whether to merge a pull request, with Merge and Not yet buttons, and the answer is typed back into the pane. Below, the rest of the app: Live mode answering a spoken question, Chat proposing a message for approval, the fleet graph, plan usage with a forecast, the activity dashboard, Scratch pages and restore after a reboot." width="382">
@@ -197,6 +205,47 @@ sentence). And nothing locks you to a vendor: any model, any harness, any script
 a file can publish one. The full comparison with claude.ai Artifacts, and setup:
 [Scratch](docs/scratch.md#scratch-and-claudes-artifacts).
 
+## Compare agents side by side
+
+Which agent, or which model, is best at your work? Leaderboards rank them on other people's
+tasks, and your own history says little, since each agent got different work. The fair test
+is the same prompt, from the same commit, at the same moment, with you choosing the result.
+tmux-rc runs that test for you, from the phone.
+
+<img src="docs/img/website-compare.png" alt="A comparison in the wide layout: the prompt asked for a service map prototype, and three cards, Claude, Codex and Antigravity, each show a thumbnail of the page its agent built, its title and description, its time and tokens, and Open pane and Pick buttons; below them the Compare these box with Quick read and Send to an agent">
+
+- **One prompt, several agents.** In New session, tap **Compare several agents**, write the
+  prompt once and add two to four entries: different harnesses, or one harness on two
+  models, each on an account of its own if you have several.
+- **Each in its own copy.** Every agent works in a git worktree of one pinned commit, on a
+  branch of its own, so none edits another's files. Only the files are separate: each is
+  told not to push or deploy, and the sheet says so before you start.
+- **Results you can see.** Each card leads with what its agent made: its Scratch pages as
+  thumbnails with their titles and descriptions (with Scratch set up, every agent is asked
+  for a short report page). Without a page it shows the agent's closing message or its
+  pane's last headline where there is one. An agent that exited shows its exit code and
+  whatever it last printed, and one with nothing at all to show says so. Time and tokens come from the agent's own records, where it keeps
+  them (Claude, Codex, Freehand and Antigravity do).
+- **Compare these.** Once two agents have a page or a closing message, and a model is set
+  up, one tap under the cards gets a quick read of the results: where the agents agree,
+  where they differ, what only some of them noticed, and, set apart, which one the model
+  would pick and why. A phone shows the short summary, each split with the answers it has;
+  a wide screen shows a table with the quote under each answer it has. The model is
+  not told which agent is which, and a finding whose quote is not in that agent's own words
+  is dropped. **Send to an agent**, also once two have results, starts an agent of your
+  choice on the same commit to review them in depth: it can open their pages and folders and check what they
+  claim, and writes its review as a Scratch page, or as its closing message without Scratch.
+
+<img src="docs/img/website-compare-read.png" alt="Compare these in the wide layout: a table with a column for Claude, Codex and Antigravity. Under They split on, how each prototype shows a service's health and whether it shows the last deploy, each answer with its quote; under They agree on, that checkout-api is failing; under Only some noticed, its open alerts. Below, Its opinion: it would pick Claude, and a Send to an agent button">
+
+- **Pick one, then keep going.** Pick records your choice and merges nothing. **Continue
+  with** takes you to that agent: its pane, or its conversation resumed in its worktree for
+  the agents that can resume one.
+  When it has commits to push, a request to push the branch and open a pull request waits in
+  the composer, unsent.
+
+Why it works this way: [docs/design/side-by-side.md](docs/design/side-by-side.md).
+
 > **Status.** In daily use on real fleets: every pane on the server is watched,
 > classified and answerable from the phone, with push notifications, chat and voice over
 > the fleet, restore after a reboot, scratch previews, agent accounts and a history
@@ -230,7 +279,7 @@ key** rather than developer ADC (which expires and needs a browser reauth — se
 does not expand `~` (`.env.example` has the mint command).
 
 **Live Mode (voice) with GPT-Live:** set `OPENAI_API_KEY` and `TMUXRC_LIVE_MODE=1`, and
-voice uses `gpt-live-1.1` by default. Without the key it
+voice uses `gpt-live-1.2` by default. Without the key it
 falls back to Gemini on Vertex ([details](docs/design/live-mode.md#gpt-live)).
 
 ```bash
@@ -289,7 +338,7 @@ the tunnel client ship in [`deploy/systemd/`](deploy/systemd/):
 
 ```bash
 make install-units                        # copy units, enable + start them, enable-linger
-make install-digest                       # daily + weekly digest pages and the dashboard's Digest card
+make install-digest                       # optional, needs gh: daily + weekly digest pages and the Digest card
 make install-agent-hooks                  # Claude Code hooks: agent-history index + safety guard
 make doctor                               # what this host is missing (hooks, guard, units)
 journalctl --user -fu tmux-rc             # daemon logs (replaces watching a pane)
@@ -385,7 +434,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `GOOGLE_CLOUD_PROJECT` | — | GCP project for Vertex, the alternative to `GEMINI_API_KEY`; when set, Vertex is used |
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | absolute path to the Vertex service-account key ([why](docs/design/durable-vertex-auth.md)) |
 | `VERTEX_AI_REGION_GEMINI` | `global` | Vertex region |
-| `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model |
+| `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model. A comparison's quick read uses `gemini-3.8-flash` instead (its box says about what one costs), or a compatible endpoint's own model where one is set |
 | `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With these settings unset or blank, the classifier uses Vertex or AI Studio |
 | `TMUXRC_LLM_BASE_URL` | unset | API base URL including any path prefix |
 | `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |
@@ -406,12 +455,12 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_API_DOCS` | unset | `1` serves `/apidocs` and `/apiredoc` (they load third-party JS); `/openapi.json` is always on |
 | `TMUXRC_DOCS_DIR` | `docs-site/serve` beside the package | the built docs site served at `/docs/` (`make docs`); absent = no Docs button |
 | `TMUXRC_ENTER_SETTLE_S` | `0.3` | pause between typed text and the Return that submits it; agent TUIs read a Return inside a paste burst as a newline. Raise it if a TUI swallows submits, `0` disables |
-| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say; `models` (a list) replaces the ones a [side-by-side run](docs/design/side-by-side.md) offers |
+| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Copilot, Grok, Qwen Code, Devin, Amp, Droid, Kiro, Auggie, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/copilot/grok/qwen/devin/amp/droid/kiro/auggie/shell) or an image URL; `provider` (`claude`/`codex`/`antigravity`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say; `models` (a list) replaces the ones a [side-by-side run](docs/design/side-by-side.md) offers |
 | `TMUXRC_LIVE_MODE` | unset (off) | `1` enables Chat and Voice ([Live Mode](docs/design/live-mode.md)) |
 | `TMUXRC_LIVE_REGION` | `us-central1` | Vertex region for voice models (needs one that serves them; not `global`) |
 | `TMUXRC_LIVE_MODELS` | Gemini 2.5 voice on Vertex, plus the chat defaults | the models Chat and Voice offer, inline JSON or a path (`.env.example` has the shape, backends and rates) |
 | `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY` + `AZURE_OPENAI_ENDPOINT` | — | keys for the other Live backends, read from `~/.config/tmux-rc/openai.env`, never `.env`; a model whose key is missing is listed greyed with the reason |
-| `TMUXRC_GPT_LIVE_VOICE` / `TMUXRC_GPT_LIVE_BACKEND` | `marin` / `gpt-5.6-luna` | GPT-Live's voice and backend model; `OPENAI_API_KEY` makes GPT-Live 1.1 the default voice model ([details](docs/design/live-mode.md#gpt-live)); `TMUXRC_GPT_LIVE_{INPUT,CACHED,OUTPUT}_PER_M` price a backend override |
+| `TMUXRC_GPT_LIVE_VOICE` / `TMUXRC_GPT_LIVE_BACKEND` | `marin` / `gpt-5.6-luna` | GPT-Live's voice and backend model; `OPENAI_API_KEY` makes GPT-Live 1.2 the default voice model ([details](docs/design/live-mode.md#gpt-live)); `TMUXRC_GPT_LIVE_{INPUT,CACHED,OUTPUT}_PER_M` price a backend override |
 | `TMUXRC_PUSH_SUBJECT` | `mailto:tmux-rc@openbus.io` | VAPID contact; a real `mailto:`, or Apple rejects delivery |
 | `TMUXRC_PUSH_ALLOWED_HOSTS` | Apple, Google, Mozilla, Microsoft relays | push endpoints accepted at subscribe, hosts or `.suffix`es |
 | `TMUXRC_SCRATCH_DIR` | unset (not served) | directory served read-only at `/scratch/` for agents' previews — [docs/scratch.md](docs/scratch.md) |

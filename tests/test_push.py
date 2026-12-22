@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from openbus import push
 from openbus.classify import _widget_text, question_rows
+from openbus.push import typed_held  # the real one: conftest stubs push.typed_held
 from openbus.watcher import Watcher as RealWatcher
 from openbus.watcher import _fingerprint, _turn
 
@@ -502,6 +503,51 @@ def test_free_text_question_deep_links_to_the_composer(tmp_path, monkeypatch):
     assert sender.payloads[0]["url"].endswith("&compose=1")
 
 
+def test_each_push_a_relay_took_is_logged_for_its_device(monkeypatch):
+    """iOS brings a running home-screen app forward without opening a push's address: the
+    app reads the pushes its own relay took (/api/push/sent), and none that failed to reach
+    it, nor any chat (its tap is the worker's)."""
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from openbus import server
+
+    one, two = (subscription(f"https://web.push.apple.com/Q1/{n}") for n in ("one", "two"))
+
+    class Store:
+        @staticmethod
+        def subscriptions():
+            return [one, two]
+
+        @staticmethod
+        def keys():
+            return push._new_keys()[0], "unused"
+
+        @staticmethod
+        def remove(_endpoint):
+            return False
+
+    def webpush(**kwargs):
+        if kwargs["subscription_info"] is two:
+            raise push.WebPushException("relay down")
+
+    monkeypatch.setattr(push, "webpush", webpush)
+    sender = push.PushSender(Store())
+    for payload in ({"title": "Q", "tag": "block:%1", "url": "/m#pane=%251&from=push"},
+                    {"title": "Chat needs you", "tag": "chat", "url": "/m", "chat": "card"}):
+        assert sender.send(payload)
+    sender.close()  # drains the queue first
+    monkeypatch.setitem(server.app.state._state, "push", SimpleNamespace(sender=sender))
+    def ask(endpoint):
+        return TestClient(server.app).post("/api/push/sent", json={"endpoint": endpoint}).json()
+    answer = ask(one["endpoint"])
+    took = [(d["tag"], d["url"]) for d in answer["sent"]]
+    assert took == [("block:%1", "/m#pane=%251&from=push")]
+    assert abs(answer["now"] - answer["sent"][0]["at"]) < 60_000  # one clock, in ms
+    assert ask(two["endpoint"])["sent"] == []  # its relay never took it
+
+
 def test_cursor_question_never_focuses_the_text_composer(tmp_path, monkeypatch):
     clock = [100.0]
     watcher = Watcher()
@@ -759,8 +805,8 @@ def _send_app(monkeypatch, watcher):
     monkeypatch.setattr(server.tmux, "send_keys", send)
     monkeypatch.setitem(server.app.state._state, "watcher", watcher)
     client = TestClient(server.app)
-    def tap(token):
-        body = {"keys": "1", "enter": False, "literal": True, "question": token}
+    def tap(token, key="1"):
+        body = {"keys": key, "enter": False, "literal": True, "question": token}
         return client.post("/api/panes/%1/send", json=body)
     def token():
         return client.get("/api/state").json()["panes"][0]["question"]["fp"]
@@ -809,6 +855,29 @@ def test_only_a_menu_question_carries_an_answer_token(monkeypatch, _screen):
         token()
 
 
+def test_a_typed_question_holds_the_whole_screen():
+    """Reply buttons are no dialog: an approval opening below them must change the frame,
+    so a typed question (the default style) keeps the whole normalized screen."""
+    typed = {"prompt": "Which bed?", "options": ["Roses", "Herbs"]}
+    for question in (typed, {**typed, "answer_style": "text"}):
+        assert question_rows(question, f"{'─' * 40}\nWhich bed?\n\nRoses\nHerbs\n") == ""
+
+
+def test_a_prompt_ending_a_paragraph_frames_its_dialog():
+    """The model quotes the question out of the paragraph it ends: the dialog's rows hold,
+    so a timer ticking above its edge leaves the frame alone. With no edge, where the
+    paragraph starts is unknown, so the context before the question still counts."""
+    def screen(timer, done="Pruning", edge="─" * 40):
+        return (f"✻ Baking… ({timer})\n{edge}\n {done} is done. What should I do?\n\n"
+                " ❯ 1. Water the beds\n   2. Rest\n")
+
+    question = {"prompt": "What should I do?", "answer_style": "menu",
+                "options": ["Water the beds", "Rest"]}
+    assert question_rows(question, screen("1m 12s")) == question_rows(question, screen("1m 13s"))
+    assert question_rows(question, screen("1m", edge="")) != question_rows(
+        question, screen("1m", "Weeding", edge=""))
+
+
 def test_send_compares_a_menu_without_widget_rows_losslessly_too(monkeypatch, _screen):
     """A menu with no widget edge has no context, so its frame takes the viewport down to
     its last option verbatim: the command in the conversation above still counts."""
@@ -844,26 +913,12 @@ def test_send_ignores_output_streaming_above_the_menu_s_edge(monkeypatch, _scree
     watcher.states = [waiting(question, screen("Searching related issues"))]
     _screen[0] = screen("Reading related issue 4640")  # streamed on; reparse not landed
     tap, token, sent = _send_app(monkeypatch, watcher)
+    # A frame the screen no longer shows (a new menu drawn below) holds the whole screen.
+    _screen[0] = screen("Searching related issues") + " Switch model?\n"
+    assert tap(token()).status_code == 409
+    _screen[0] = screen("Reading related issue 4640")
     assert tap(token()).status_code == 200
     assert sent == ["1"]
-    menu = {"answer_style": "menu"}
-    codex = "  Run this?\n    cat > R <<EOF\n    ━━━━━━\n    EOF\n\n  1. Yes\n  2. No\n"
-    assert question_rows({**menu, "options": ["Yes", "No"]}, codex) == codex.rstrip("\n")
-    assert question_rows({"answer_style": "text", "options": ["Yes", "No"]}, codex) == ""
-    # The last option's own description is its meaning; the footer below is not.
-    claude = f"{'─' * 9}\n❯ 1. Stage\n     Resets\n  2. Prod\n     Waits 20s\n\nEsc to cancel\n"
-    assert question_rows({**menu, "options": ["Stage", "Prod"]}, claude).endswith(
-        "Prod\n     Waits 20s")
-    # A replacement menu with an extra option, or a new menu below the old one's rows,
-    # is a different screen even though the old question's own rows are all still there.
-    yes_no = {**menu, "options": ["Yes", "No"]}
-    more = codex + "  3. Always\n"
-    assert question_rows(yes_no, more) != question_rows(yes_no, codex)
-    # A rule under the options (AskUserQuestion's) is no edge: the question stays in.
-    ask = f"{'─' * 9}\n Pick one?\n❯ 1. A\n  2. B\n{'─' * 9}\n  3. Chat about this\n"
-    assert question_rows({**menu, "options": ["A", "B"]}, ask) == ask.rstrip("\n")
-    below = f"  1. A\n  2. B\n  3. C\n{codex}"
-    assert question_rows({**menu, "options": ["A", "B", "C"]}, below).endswith("2. No")
 
 
 def test_send_refuses_a_digit_once_the_next_ask_user_question_is_up(monkeypatch, _screen):
@@ -933,6 +988,59 @@ def test_an_input_attempt_reparses_only_after_its_delivery():
     assert order == ["bump", "deliver", "bump", "reparse"]  # a failed delivery too
 
 
+def test_a_typed_message_is_checked_under_the_send_lock_its_keys_go_in_under(monkeypatch):
+    """No other send to the pane can take its lock from the check for choices until the keys
+    are in. A hold, or a caller that stopped meanwhile, sends nothing and invalidates no
+    answer buttons."""
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    from openbus import server
+
+    lock, order, waiter, result = push.tmux._pane_lock("%1"), [], [], {}
+    def free_elsewhere() -> bool:  # whether another thread could take the lock now
+        free = []
+        t = threading.Thread(target=lambda: free.append(
+            lock.acquire(blocking=False) and (lock.release() or True)))
+        t.start()
+        t.join()
+        return free[0]
+    def check(_w, pane_id):
+        order.append("unlocked check" if free_elsewhere() else "check")
+        waiter.append(threading.Thread(target=lambda: push.tmux.before_send(
+            pane_id, lambda: order.append("other send"))))
+        waiter[-1].start()
+        if result.get("stop"):
+            result["stop"].set()
+        return result.get("held")
+    watcher = SimpleNamespace(invalidate_input_actions=lambda _p: order.append("bump"),
+                              request_reparse=lambda _p: None)
+    monkeypatch.setattr(push, "typed_held", check)
+    def attempt(**kw):
+        order.clear()
+        try:
+            server._input_attempt("%1", lambda: order.append("keys"), watcher=watcher,
+                                  typed=True, **kw)
+        finally:
+            waiter[-1].join()
+    attempt()
+    assert order == ["check", "bump", "keys", "bump", "other send"]
+    result["held"] = push.PICKS
+    with pytest.raises(push.Held, match="choices"):
+        attempt()
+    assert order == ["check", "other send"]
+    result.update(held=None, stop=threading.Event())
+    with pytest.raises(asyncio.CancelledError):
+        attempt(stop=result["stop"])
+    assert order == ["check", "other send"]
+    order.clear()  # stopped while it waited for the lock: not even checked
+    with pytest.raises(asyncio.CancelledError):
+        server._input_attempt("%1", lambda: order.append("keys"), watcher=watcher, typed=True,
+                              stop=result["stop"])
+    assert order == []
+
+
 def test_chat_card_notifies_without_answer_actions(tmp_path: Path):
     """A chat proposal is approved in the app, never from the notification: no nonce, no
     actions, and the chat flag tells sw.js to bring the chat back rather than navigate."""
@@ -961,6 +1069,30 @@ def test_a_pane_gone_at_the_claim_refuses_it_as_changed(tmp_path, monkeypatch):
     monkeypatch.setattr(push.tmux, "capture_pane", gone)
     with pytest.raises(ValueError, match="pane has changed"):
         service.answer(sender.payloads[0]["nonce"], 0)
+
+
+def test_a_writer_not_in_the_panes_yet_is_recorded_on_a_later_scan(tmp_path, monkeypatch):
+    # The page lands before its pane is in the watcher's states; the folder never changes
+    # again, yet the next scan records its writer, apart from the scan itself.
+    clock, watcher, root = [100.0], Watcher(), tmp_path / "scratch"
+    (root / "map").mkdir(parents=True)
+    (root / "map" / "index.html").write_text("<title>Map</title>")
+    (root / "map" / "meta.json").write_text('{"pane": "%1"}')
+    service, _sender = manager(tmp_path, watcher, clock)
+    service.scratch, batches = root, []
+
+    def record(items, states):
+        batches.append(([i["name"] for i in items], bool(states)))
+        return set() if states else {i["name"] for i in items}
+    monkeypatch.setattr(push.scratch, "record", record)
+    for states in ([], [waiting()]):
+        watcher.states = states
+        service.landed()
+        service._recorder.join(10)
+    assert batches == [(["map"], False), (["map"], True)]
+    service.landed()
+    service._recorder.join(10)
+    assert len(batches) == 2  # recorded: not read again
 
 
 def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
@@ -1050,6 +1182,21 @@ def test_every_folder_seen_whole_after_a_change_is_settled(tmp_path):
     service.landed()
     service.landed()  # nothing changed since
     assert settled == ["page", "page"]
+    meta.write_text('{"publish": "https://pages.example/page/"}')
+    service.landed()
+    (root / "page" / "index.html").write_text("v3")  # rewritten in place: only its mtime says
+    os.utime(root / "page" / "index.html", (5e9, 5e9))
+    service.landed()
+    (root / "page" / "old").mkdir()  # and a file deleted below its top
+    (root / "page" / "old" / "a.js").write_text("")
+    service.landed()
+    (root / "page" / "old" / "a.js").unlink()
+    service.landed()
+    meta.write_text('{"publish": "https://pages.example/page/", "publish_failed": "full"}')
+    os.utime(meta, ns=(1, 1))
+    service.landed()
+    service.landed()  # failed: offered again each scan, scratch_publish.ready backs off
+    assert settled == ["page"] * 8
 
 
 def test_a_page_being_updated_notifies_once_its_mark_is_gone(tmp_path, monkeypatch):
@@ -1222,6 +1369,9 @@ def test_a_turn_already_told_about_never_buzzes_again(tmp_path, monkeypatch):
     watcher.states = [{**waiting(held()), "turn": "t1"}]  # a new turn, the same words:
     service.evaluate()  # it settles afresh
     assert len(sender.payloads) == 1
+    settle(held(), "t1")  # the same ask under a new turn: news only after the cooldown
+    assert len(sender.payloads) == 1
+    clock[0] += push.ASK_COOLDOWN_SECONDS
     settle(held(), "t1")
     assert len(sender.payloads) == 2
     settle(held(ask="Show the files?"), "t1")  # re-read in-run, reworded: the same ask
@@ -1250,6 +1400,50 @@ def test_a_turn_already_told_about_never_buzzes_again(tmp_path, monkeypatch):
     assert json.loads(service.store.path.read_text())["turns"] == {"%2:123": "i"}
 
 
+def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
+    """A turn moves with every line the agent writes, and on a pane with no transcript
+    with every capture, the user's own answer included. Neither is a new ask."""
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+
+    def settle(question, turn):
+        watcher.states = [{**waiting(question), "turn": turn}]
+        for _ in range(2):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+
+    for turn in ("t0", "t1", "t2"):  # the agent keeps writing under the same ask
+        settle(held(), turn)
+    assert len(sender.payloads) == 1
+    settle(held("rm"), "t3")  # a different ask is news at once
+    assert len(sender.payloads) == 2
+    settle(held(), "t3b")  # and the first one back is still within its cooldown
+    assert len(sender.payloads) == 2
+    watcher.invalidate_input_actions("%1")  # answered from the app: its echo is no news
+    settle(held("cat"), "t4")
+    assert len(sender.payloads) == 2
+    clock[0] += push.ANSWERED_QUIET_SECONDS
+    clock[0] += push.ANSWERED_QUIET_SECONDS
+    # Answered from the app after the scan sampled the pane, just before its push went out.
+    watcher.is_snoozed = lambda pane, _now: watcher.invalidate_input_actions(pane)
+    settle(held("cat"), "t5")
+    assert len(sender.payloads) == 2
+    del watcher.is_snoozed
+    service.evaluate()  # the next scan sees that answer and starts its quiet window
+    clock[0] += push.ANSWERED_QUIET_SECONDS
+    settle(held("cat"), "t5")  # still asking once the answer has had its time: news
+    assert len(sender.payloads) == 3
+    # A plain wait whose turn a "Ready" covered stays told after both quiet windows end.
+    clock[0] += push.RATE_WINDOW_SECONDS  # past the rate cap
+    settle(None, "t6")
+    assert len(sender.payloads) == 4
+    service._ready[("%1", "123")] = clock[0]  # a page landed: its "Ready" went out
+    settle(None, "t7")
+    clock[0] += push.ASK_COOLDOWN_SECONDS + push.READY_QUIET_SECONDS
+    settle(None, "t7")
+    assert len(sender.payloads) == 4
+
+
 def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch):
     """With no agent transcript the screen is the turn: a new parser or a reflow leaves it
     be, and a menu's own rows tell "sleep 10s" from "sleep 20s"."""
@@ -1260,3 +1454,99 @@ def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch
     assert _turn(None, box("sleep 10s")) != _turn(None, box("sleep 20s"))
     assert _turn(None, box("ls a b")) != _turn(None, box("ls ab"))
     assert _turn("t1", box("ls")) == "t1"  # the transcript, when there is one
+
+
+@pytest.fixture
+def program(monkeypatch):
+    """The program the pane runs, as tmux names it: a shell unless a test says. A model
+    reads the screen: with none, nothing is held."""
+    running = ["bash"]
+    monkeypatch.setattr(Watcher, "use_llm", True)
+    monkeypatch.setattr(push.tmux, "find_pane", lambda _pane: push.tmux.Pane(
+        "lab", "1", "x", "0", "%1", running[0], "", pid=""))
+    return running
+
+
+@pytest.mark.usefixtures("program")
+@pytest.mark.parametrize(("style", "is_held"), [
+    ("menu", True), ("cursor", True), ("key", True), ("text", False)])
+def test_a_typed_message_is_held_at_choices_only(style, is_held):
+    """A menu, cursor list or key notice takes a pick, and the Enter after typed text makes
+    one; a question answered in words takes the message."""
+    w = Watcher()
+    w.states = [waiting({**held(), "answer_style": style})]
+    assert typed_held(w, "%1") == (push.PICKS if is_held else None)
+    assert w.reparsed == []  # the read matched the screen: no new read
+    w.use_llm = False
+    assert typed_held(w, "%1") is None
+
+
+def test_claude_code_takes_a_message_at_its_box(program):
+    """It keeps its box open and queues the text, so nothing is held, by its process."""
+    w = Watcher()
+    w.states = [waiting(held())]
+    program[0] = "claude"
+    assert typed_held(w, "%1") is None
+
+
+@pytest.mark.usefixtures("program")
+def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
+    """A box may have opened since the last read: the pane is read now and that read
+    decides. With no read in time, it is held: the last read predates the screen."""
+    monkeypatch.setattr(push, "FRESH_READ_SECONDS", 0.5)
+    w = Watcher()
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    _screen[0] = box("rm -r build")
+    assert typed_held(w, "%1") == push.UNREAD  # no read in time, though the last showed none
+    assert w.reparsed == ["%1"]
+
+    shown = box("rm -r build")
+
+    def reread(pane_id):  # the read lands, and shows the box
+        w.states = [{**waiting(held("rm -r build"), shown), "parsed_at": 2e9}]
+    w.request_reparse = reread
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    assert typed_held(w, "%1") == push.PICKS
+    def unconfirmed(pane_id):  # read, but its recapture moved on: not shown, held unread
+        w.states = [{**waiting(None, shown), "unconfirmed": held("rm -r build"), "parsed_at": 2e9}]
+    w.request_reparse = unconfirmed
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    assert typed_held(w, "%1") == push.UNREAD
+    w.states = [waiting(held())]  # choices read off a screen since answered: read again
+    _screen[0] = "$ "
+    w.request_reparse = lambda _p: setattr(w, "states", [{**waiting(None, "$ "), "parsed_at": 2e9}])
+    assert typed_held(w, "%1") is None
+
+
+@pytest.mark.usefixtures("program")
+def test_a_working_agent_s_moving_screen_never_holds_a_message(_screen):
+    """A busy agent's output keeps moving, so no read ever matches the screen it is
+    compared with: one fresh read with no choices lets the message go."""
+    w = Watcher()
+    reads = []
+
+    def moved_on(pane_id):  # each read is off a screen that has printed more since
+        reads.append(pane_id)
+        _screen[0] = f"compiled {40 + len(reads)} files"
+        w.states = [{**waiting(None, f"compiled {39 + len(reads)} files"),
+                     "activity": "running", "parsed_at": 2e9}]
+    w.request_reparse = moved_on
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    _screen[0] = "compiled 40 files"
+    assert typed_held(w, "%1") is None
+    assert len(reads) == 1
+    assert w.frame_fp(_screen[0]) != w.states[0]["frame"]  # the read really is behind
+
+
+@pytest.mark.usefixtures("program")
+def test_a_tmux_timeout_holds(_screen, monkeypatch):
+    w = Watcher()
+    w.states = [waiting(held())]
+    def timeout(*_a, **_kw):
+        raise subprocess.CalledProcessError(1, "tmux")
+    monkeypatch.setattr(push.tmux, "capture_pane", timeout)
+    assert typed_held(w, "%1") == push.UNREAD  # nothing checked: held
+    monkeypatch.setattr(push.tmux, "find_pane", timeout)
+    assert typed_held(w, "%1") == push.UNREAD
+    w.use_llm = False  # with no model, no lookup to fail
+    assert typed_held(w, "%1") is None
