@@ -2011,14 +2011,18 @@ def test_the_reply_call_keeps_the_offers_its_buttons_do_not_already_say(replies)
                            ({"options": buttons}, ["push", "no"]),  # no say: all stay
                            ({"options": [], "offers": []}, ["push", "no"]),  # no buttons
                            ({"options": buttons, "offers": ["Push"]}, ["push"]),  # its case
-                           ({"options": buttons, "offers": ["push it"]}, ["push", "no"]),
-                           ({"options": buttons, "offers": [7]}, ["push", "no"])):
+                           ({"options": buttons, "offers": ["push it"]}, ["push", "no"])):
         classify_mod._replies.clear()
         out = classify(_pane("claude"), _auto_screen(screen), model(["push", "no"]),
                        replies_fn=make(answer))
         assert out.get("offers") == offers and out["question"].get("options") == (
             answer["options"] or None)
     assert calls[-1] == f'{ask}\n\nOffers: ["push", "no"]'
+    # A number is not the offer it reads as: every offer stays.
+    classify_mod._replies.clear()
+    out = classify(_pane("claude"), _auto_screen(f"{screen} Or say 7."), model(["push", "7"]),
+                   replies_fn=make({"options": buttons, "offers": [7]}))
+    assert out["offers"] == ["push", "7"]
     # The call sees an offer as the screen shows it, not the transcript's longer block.
     classify_mod._replies.clear()
     out = classify(_pane("claude"), _auto_screen(screen), model(["push", "no"]),
@@ -2032,7 +2036,7 @@ def test_the_reply_call_keeps_the_offers_its_buttons_do_not_already_say(replies)
                    model(["push", "no", "no notifications"]),
                    replies_fn=make({"options": buttons, "offers": ["no notifications"]}),
                    reply="Pick:\n\n```\nno notifications please\n```\n")
-    assert set(out["offers"]) == {"no notifications please"}
+    assert out["offers"] == ["no notifications please"]
     # The offers are part of what was asked: other offers ask again.
     classify(_pane("claude"), _auto_screen(screen), model(["push"]),
              replies_fn=make({"options": buttons}))

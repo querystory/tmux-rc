@@ -1788,7 +1788,7 @@ def classify(  # noqa: PLR0913
     # An offer the reply buttons say again goes, only while the card still shows them.
     shown = result.get("question")
     if repeated and isinstance(shown, dict) and shown.get("options") == generated:
-        offers = [o for o in result.pop("offers", ()) if o not in repeated]
+        offers = [o for o in dict.fromkeys(result.pop("offers", ())) if o not in repeated]
         if offers:
             result["offers"] = offers
     _ground_fresh(result, text, visible)
