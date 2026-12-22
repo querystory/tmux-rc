@@ -1452,6 +1452,49 @@ def test_two_panes_showing_one_agent_notify_once(tmp_path, monkeypatch):
     assert len(sender.payloads) == 1
 
 
+def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(tmp_path):
+    """Each re-read may render a long question's prompt anew (a link spelled out, a first
+    line scrolled away) while the restatement the push shows stays put: the same push.
+    One with choices still goes again, since an answer is minted against those exact rows."""
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+
+    def settle(question, turn):
+        watcher.states = [{**waiting(question), "turn": turn}]
+        for _ in range(2):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+
+    def text(prompt, ask="Which shelf gets the new atlas?"):
+        return {"prompt": prompt, "answer_style": "text", "ask": ask}
+
+    settle(text("I sorted the maps. Which shelf gets the new atlas?"), "t0")
+    settle(text("I sorted the [maps](https://example.org/maps). Which shelf?"), "t1")
+    settle(text("Which shelf gets the new atlas?"), "t2")
+    assert [p["body"] for p in sender.payloads] == ["Which shelf gets the new atlas?"]
+    settle(text("Which shelf?", ask="Which shelf gets the old globe?"), "t3")
+    assert len(sender.payloads) == 2
+    clock[0] += push.RATE_WINDOW_SECONDS  # past the rate cap
+    settle(held(prompt="Proceed now?"), "t4")
+    settle(held(prompt="Proceed, then?"), "t5")
+    assert [len(p["actions"]) for p in sender.payloads[2:]] == [2, 2]
+    clock[0] += push.RATE_WINDOW_SECONDS  # two asks the phone cuts off at the same word
+    for tail in ("atlas", "globe"):
+        settle(text("Which shelf?", ask="Which shelf? " + "x" * push.PUSH_BODY_MAX + tail), tail)
+    assert len(sender.payloads) == 5
+    # a picker shows no buttons, yet its rows count
+    for rows in (["north", "south"], ["east", "west"]):
+        settle({"prompt": "Pick a wing", "answer_style": "cursor", "options": rows}, rows[0])
+    assert [p["body"] for p in sender.payloads[5:]] == ["Pick a wing", "Pick a wing"]
+    clock[0] += push.RATE_WINDOW_SECONDS  # rows with no buttons, under a reworded prompt
+    for turn, prompt in (("m0", "Proceed?"), ("m1", "Proceed now?")):
+        settle(held(prompt=prompt, context=None), turn)
+    assert len(sender.payloads) == 8
+    for command in ("ls", "rm"):  # unrestated approvals of two commands: two asks
+        settle(held(command, ask=None), command)
+    assert [p["actions"] for p in sender.payloads[8:]] == [[], []]
+
+
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
     """A turn moves with every line the agent writes, and on a pane with no transcript
     with every capture, the user's own answer included. Neither is a new ask."""
