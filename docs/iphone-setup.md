@@ -72,8 +72,8 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
   questionless user-waits (such as a rewind picker) use the headline.
 - The same answer contract must remain stable for **five seconds**. The notifier
   checks roughly once per second, so this is not a five-second delivery guarantee.
-- Each contract buzzes once while it remains active. Its identity includes the
-  pane incarnation, wait state, question text, option list/order, and answer style.
+- Each contract buzzes once per turn of its pane, subject to the cooldown and cap
+  below. Its identity includes the pane incarnation, wait state, question text, option list/order, and answer style.
   Changing those can create a new notification; clearing the wait allows a later
   occurrence of the same question to notify again.
 - The same question on a pane (for one without buttons: the same text, choices and command)

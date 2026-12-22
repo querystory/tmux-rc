@@ -602,7 +602,7 @@ class PushManager:
         # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
         self._asked: dict[tuple[str, str | tuple], float] = {}
         # pane key -> the prompt, command and input generation its shown buttons answer,
-        # their fp, nonce and its expiry, whether no other question was read since, and frame
+        # their fp, nonce and its expiry, whether no other question was read since, and screen
         self._held: dict[str, tuple] = {}
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
@@ -820,16 +820,17 @@ class PushManager:
             # a recycled pane id can never inherit this question.
             fp, question = contract(pane, pane.get("birth"))
             active.add((pane_id, fp))
-            # The question the shown buttons answer, and the last screen (frame) it was read
-            # on: another question read on that same screen is a misread; on a new one, it
+            # The question the shown buttons answer, and the last screen it was read on:
+            # another question read off that same screen is a misread; off a new one, it
             # ends the hold.
             same = (str((question or {}).get("prompt")), (question or {}).get("context"),
                     generation)
-            if held := self._held.get(key):
-                if held[0] == same:
-                    self._held[key] = (*held[:5], pane.get("frame"))
-                elif held[5] != pane.get("frame"):
-                    self._held[key] = (*held[:4], False, held[5])
+            with self.snooze_lock:  # a snooze's forget_turn must not be undone
+                if held := self._held.get(key):
+                    if held[0] == same:
+                        self._held[key] = (*held[:5], pane.get("screen"))
+                    elif held[5] != pane.get("screen"):
+                        self._held[key] = (*held[:4], False, held[5])
             previous = self._stable.get(pane_id)
             if previous is None or (previous[0], previous[2]) != (fp, pane.get("turn")):
                 self._stable[pane_id] = (fp, now, pane.get("turn"))
@@ -969,7 +970,7 @@ class PushManager:
                 self._asked[asked] = now
                 if offered:
                     self._held[key] = (same, fp, nonce, now + NONCE_SECONDS, True,
-                                       pane.get("frame"))
+                                       pane.get("screen"))
                 else:  # the phone shows a push without buttons now
                     self._held.pop(key, None)
             if not quiet:
