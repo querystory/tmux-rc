@@ -546,7 +546,10 @@ async function prsView(page, text) {
 async function prsSelect(page) {
   if (await prsView(page, "pr-tick") === SKIP) return SKIP;
   const ready = page.locator('.prs-view [data-group="ready"] article');
-  for (const n of [0, 1]) { await ready.nth(n).hover(); await loud(ready.nth(n).locator(".pr-tick").click(), "no tick on a Ready line"); }
+  await loud((async () => {
+    for (const n of [0, 1]) { await ready.nth(n).hover(); await ready.nth(n).locator(".pr-tick").click(); }
+    await page.locator(".pr-pick [data-pick=merge]", { hasText: "Merge 2" }).waitFor();
+  })(), "two Ready lines did not tick");
 }
 async function readRun(page) {
   if (!await hasView(page, "/m/side-by-side.js", "Compare these")) return SKIP; // a new shot, not a changed one
