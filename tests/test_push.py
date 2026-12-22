@@ -1443,6 +1443,8 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     settle("the ferns", "t1")  # and back
     settle("a fern", "t1", scans=1)  # a reading too brief to settle voids its buttons,
     settle("the ferns", "t1")  # so they go again once it settles back
+    settle("the ferns", "t1", prompt="Water the ferns?", scans=1)  # so for a brief prompt
+    settle("the ferns", "t1")
     assert service.answer(sender.payloads[-1]["nonce"], 1) == ("%1", "No, not the ferns")
     service.evaluate()  # sees the answer
     clock[0] += push.RATE_WINDOW_SECONDS
@@ -1458,7 +1460,7 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     settle("ferns at last", "t5")
     clock[0] += push.ASK_COOLDOWN_SECONDS
     settle("ferns at last", "t5")  # unchanged on its turn: nothing to refresh
-    assert [p["silent"] for p in sender.payloads] == [False] * 3 + [True] * 4 + [False] * 4
+    assert [p["silent"] for p in sender.payloads] == [False] * 3 + [True] * 5 + [False] * 4
 
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):

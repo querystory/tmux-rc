@@ -820,11 +820,8 @@ class PushManager:
             # a recycled pane id can never inherit this question.
             fp, question = contract(pane, pane.get("birth"))
             active.add((pane_id, fp))
-            # The question the shown buttons answer, while it is the one on the pane.
             same = (str((question or {}).get("prompt")), (question or {}).get("context"),
                     generation)
-            if self._held.get(key, (same,))[0] != same:
-                self._held.pop(key, None)
             previous = self._stable.get(pane_id)
             if previous is None or (previous[0], previous[2]) != (fp, pane.get("turn")):
                 self._stable[pane_id] = (fp, now, pane.get("turn"))
@@ -857,6 +854,9 @@ class PushManager:
 
         for pane, fp, question, same in candidates:
             pane_id, key, turn = pane["pane_id"], _pane_key(pane), pane.get("turn")
+            # The question the shown buttons answer, until another one settles.
+            if self._held.get(key, (same,))[0] != same:
+                self._held.pop(key, None)
             if not question and (pane_id, pane.get("birth")) in self._ready:
                 self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
                 continue
