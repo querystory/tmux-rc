@@ -1397,7 +1397,7 @@ function render() {
     reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
     footerRows = pane?.input_below ?? 0;
     if (latestFrame !== paintedFrame || footerRows === paintedRows) return;
-    if (getSelection()?.isCollapsed === false) captureDirty = true; else paintedRows = footerRows;
+    if (selecting()) captureDirty = true; else paintedRows = footerRows;
   });
   // A quota-blocked agy pane's reason, and a restart on gcloud ADC where a launcher sets it up.
   const next = quotaNext(pane && { ...pane, credits_off: accounts.creditsOff(pane.pane_id) }, usage);
@@ -1805,7 +1805,8 @@ function frameLines() {
   const all = renderCaptureLines(latestCapture, { color: true }), kept = fitAlt ? keptRows(all) : [...all.keys()];
   return Object.assign(lineMarkup(kept.map((i) => all[i])), { kept, count: all.length });
 }
-const selectionHolds = (lines) => { const s = getSelection(); return !!s && !s.isCollapsed && selectionDirty(s, lines); };
+const selecting = () => getSelection()?.isCollapsed === false;
+const selectionHolds = (lines) => selecting() && selectionDirty(getSelection(), lines);
 function paintCapture(force = false) {
   // A reflow (new width) or a switch of screen renumbers every row, and trimmed or cleared
   // history moves the frame's first row back: the rows held here no longer line up, so drop them
@@ -1817,7 +1818,8 @@ function paintCapture(force = false) {
   if (screen !== earlier.screen || top < earlier.seen) resetEarlier(top, screen);
   earlier.seen = top;
   const lines = frameLines();
-  if (selectionHolds(lines)) { captureDirty = true; return; }
+  // The same frame again only brings a new count, which waits for the selection to end.
+  if (selecting() && (latestFrame === paintedFrame || selectionDirty(getSelection(), lines))) { captureDirty = true; return; }
   captureDirty = false;
   // Empty, the held range follows the frame while you follow the tail and no request is
   // using it as its edge. Reading further up, it stays, so the rows output scrolls out from
