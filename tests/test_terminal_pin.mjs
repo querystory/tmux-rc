@@ -21,5 +21,13 @@ test("the terminal's last line stays in view when the chip bar grows", { skip: !
     await page.evaluate(() => { document.getElementById("session-chips").style.paddingBottom = "120px"; });
     await page.waitForTimeout(500);
     assert.ok(await hidden() <= 0, `last line ${await hidden()}px below the view`);
+    // Read further up, a shrink leaves the view where it was.
+    const first = () => page.evaluate(() => Math.round(document.getElementById("capture").firstElementChild.getBoundingClientRect().top));
+    await page.evaluate(() => { const box = document.getElementById("terminal-scroll"); box.scrollTop = box.scrollHeight - box.clientHeight - 200; });
+    await page.waitForTimeout(500);
+    const before = await first();
+    await page.evaluate(() => { document.getElementById("session-chips").style.paddingBottom = "240px"; });
+    await page.waitForTimeout(500);
+    assert.equal(await first(), before);
   } finally { await api.close(); }
 });
