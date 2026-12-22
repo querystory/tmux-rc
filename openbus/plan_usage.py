@@ -423,8 +423,11 @@ class PlanUsage:
                 if pane_id and held.get(pane_id, 1) == 1:  # surely on this account, as born
                     account["sole"][pane_id] = birth(pane_id)
         if self.google:  # off unless the daemon passes it: a test must not read the keyring
-            found |= self.google.accounts(google_envs(panes, birth),
+            google = self.google.accounts(google_envs(panes, birth),
                                           [d for t, d in listed if t == "antigravity"])
+            for account in google.values():  # a Google pane's one login dir is one login
+                account["sole"] = {p: birth(p) for p in account["panes"]}
+            found |= google
         return found
 
     def _fetch_any(self, homes: list[Path], now: float) -> list[dict]:

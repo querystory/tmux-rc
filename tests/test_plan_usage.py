@@ -529,3 +529,17 @@ def test_a_lifted_card_reads_idle_from_the_reset_and_stays(tmp_path):
     blocked = {"pane_id": "%2", "activity": "quota_blocked", "state_since": 1000}
     w._lift_quota(blocked, "%2", 3000)
     assert blocked["activity"] == "quota_blocked"
+
+
+def test_a_google_pane_lifts_from_discovery(tmp_path):
+    class Google:
+        def accounts(self, envs, agy_dirs):
+            return {("gemini", "g"): {"key": "g", "homes": [], "panes": ["%1"]}}
+    history = History(tmp_path / "h.sqlite3")
+    history.record_usage([("gemini", "g", w, 18000, t, pct, r)
+                          for w, t, pct, r in (("5h", 900, 100, 2000), ("1d", 2900, 0, 90000))])
+    usage = PlanUsage(history, fetch=None, profiles=list, google=Google())
+    found = usage.discover([], lambda pane_id: "b" + pane_id[1:])
+    assert found[("gemini", "g")]["sole"] == {"%1": "b1"}
+    usage.accounts = {k: {**a, "error": None} for k, a in found.items()}
+    assert usage.lifted("%1", "b1", since=1000, now=3000) == 2000
