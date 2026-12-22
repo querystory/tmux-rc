@@ -506,14 +506,13 @@ def maker(root: Path, name: str, states: list[dict],
     the one it was moved to, else the pane its writer session runs in now, found by session
     id (resolve). A pane id alone is never a target: tmux deals ids out again after a
     restart, and a Codex daemon hands its own to every session it serves. No writer found
-    in a pane, the `owner` of the page as it reads (a side-by-side run's record) if any, else
-    no target: the viewer offers the pane chooser."""
+    in a pane, its `owner` (a side-by-side run's agent, side_by_side.owner) if any, else no
+    target: the viewer offers the pane chooser."""
     if not (item := named(root, name)):
         return None
-    stamp = item["pane"]  # as meta.json names it: resolve rewrites it
     # waits for the author's search: a message must not go to the wrong agent
     panes = resolve([item], states, [], pane_of, wait=True)
-    return panes.get(item["pane"]) if item["sure"] else owner(item | {"pane": stamp})
+    return panes.get(item["pane"]) if item["sure"] else owner(item)
 
 
 def about(root: Path, name: str) -> str | None:

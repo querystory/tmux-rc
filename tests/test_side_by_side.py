@@ -198,17 +198,18 @@ def test_a_card_shows_every_page_its_pane_made_and_no_other(client, repo, scratc
 
 def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, repo, scratch_dir,
                                                                       tmp_path, monkeypatch):
-    # No open pane runs its writer (an agent no transcript names, a Codex one that no status
-    # bar shows), yet its run knows which of its agents made it.
+    # Its writer's transcript is found, but no pane is seen running it (an Antigravity pane,
+    # a Codex one whose status bar shows no session): its run knows which agent's pane it is.
     run = started(client, repo, ("Codex", None), ("Claude", None))
     codex, claude = run["entries"]
     under = {"sub-1": "conv-0", "sub-2": "sub-1", "conv-0": "codex"}  # a subagent: under its parent
     monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: {
         i: {"entry": f"/index/{under[i]}/{i}.md"} for i in ids if i in under})
-    page(scratch_dir / "rye", 2, pane=claude["pane"])
+    page(scratch_dir / "rye", 2, pane=claude["pane"], agent_session="conv-1")
     page(scratch_dir / "salt", 2, pane="%77", agent_session="sub-2")  # its subagent's subagent
     page(scratch_dir / "salt-2", 2, pane=codex["pane"])  # every Codex session stamps that pane
     page(scratch_dir / "oats", 2, pane="%77", agent_session="other")  # another's, cited
+    page(scratch_dir / "rolls", 2, pane=claude["pane"])  # no transcript names its writer
     link = "[See it](https://host.example/scratch/{}/)"
     spoke(tmp_path, codex, " ".join(link.format(n) for n in ("salt", "salt-2", "oats")))
     sbs.observe([])
@@ -218,15 +219,14 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     def to(name, states=states):
         pane = scratch.maker(scratch_dir, name, states, owner=lambda p: sbs.owner(p, states))
         return pane and pane["pane_id"]
-    assert [to(n) for n in ("rye", "salt", "salt-2", "oats")] == [
-        claude["pane"], codex["pane"], None, None]
+    assert [to(n) for n in ("rye", "salt", "salt-2", "oats", "rolls")] == [
+        claude["pane"], codex["pane"], None, None, None]
     assert to("rye", []) is None  # its pane closed: the chooser
-    meta = scratch_dir / "rye" / "meta.json"
-    meta.write_text(json.dumps({**json.loads(meta.read_text()), "pane": "%77", "updating": "x"}))
-    assert to("rye") is None  # another agent revising it
+    sbs.change(run["id"], lambda r: r["entries"][1].update(pane="%5", birth="7"))  # resumed
+    assert to("rye", [{"pane_id": "%5", "birth": "7"}]) == "%5"
     (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
-    page(scratch_dir / "rye", 4, pane=claude["pane"])  # another folder under its name
-    assert to("rye") is None
+    page(scratch_dir / "rye", 4, pane=claude["pane"], agent_session="conv-1")  # another folder
+    assert to("rye", [{"pane_id": "%5", "birth": "7"}]) is None
 
 
 def test_a_codex_agents_pages_are_those_it_links_to(client, repo, scratch_dir, tmp_path):
