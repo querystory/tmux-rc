@@ -197,21 +197,28 @@ def test_a_card_shows_every_page_its_pane_made_and_no_other(client, repo, scratc
 
 
 def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, repo, scratch_dir,
-                                                                      tmp_path):
-    # No transcript names its writer (an agent agent-history does not index), yet its run knows.
+                                                                      tmp_path, monkeypatch):
+    # No open pane runs its writer (an agent no transcript names, a Codex one that no status
+    # bar shows), yet its run knows which of its agents made it.
     run = started(client, repo, ("Codex", None), ("Claude", None))
     codex, claude = run["entries"]
+    monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: {  # a subagent: under its parent
+        i: {"entry": f"/index/codex/conv-0/{i}.md"} for i in ids if i.startswith("sub")})
     page(scratch_dir / "rye", 2, pane=claude["pane"])
-    page(scratch_dir / "salt", 2, pane=codex["pane"])
-    page(scratch_dir / "oats", 2, pane="%77")  # another agent's, which the Codex one cites
+    page(scratch_dir / "salt", 2, pane="%77", agent_session="sub-1")  # its subagent wrote it
+    page(scratch_dir / "salt-2", 2, pane=codex["pane"])  # every Codex session stamps that pane
+    page(scratch_dir / "oats", 2, pane="%77", agent_session="other")  # another's, cited
     link = "[See it](https://host.example/scratch/{}/)"
-    spoke(tmp_path, codex, f"{link.format('salt')} beside {link.format('oats')}")
+    spoke(tmp_path, codex, " ".join(link.format(n) for n in ("salt", "salt-2", "oats")))
     sbs.observe([])
+    for n in (0, 1):  # their conversations, as observe finds them
+        sbs.change(run["id"], lambda r, n=n: r["entries"][n].update(session=f"conv-{n}"))
     states = [{"pane_id": e["pane"], "birth": e["birth"]} for e in run["entries"]]
     def to(name, states=states):
         pane = scratch.maker(scratch_dir, name, states, owner=lambda p: sbs.owner(p, states))
         return pane and pane["pane_id"]
-    assert (to("rye"), to("salt"), to("oats")) == (claude["pane"], codex["pane"], None)
+    assert [to(n) for n in ("rye", "salt", "salt-2", "oats")] == [
+        claude["pane"], codex["pane"], None, None]
     assert to("rye", []) is None  # its pane closed: the chooser
     (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
     page(scratch_dir / "rye", 4, pane=claude["pane"])  # another folder under its name

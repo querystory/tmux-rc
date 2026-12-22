@@ -758,6 +758,7 @@ def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):
 
 
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
+@pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="no procfs to read")
 def test_a_daemon_outliving_its_tmux_server_has_its_pane_id_distrusted(tmp_path, monkeypatch):
     # A Codex daemon started in %0 of a server that then quit: the next server deals %0 out
     # again, to some other pane, and the daemon's sessions still stamp %0. Two private
