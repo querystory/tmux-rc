@@ -2428,7 +2428,9 @@ SNOOZE_REFUSED = {
 def snooze(watcher, push, pane_id: str, until: float | None, birth: str = "",
            ask_id: str = "") -> str:
     """Snooze a Needs-you pane until `until` (epoch seconds), or until its prompt changes or
-    the user wakes it: "ok", or a SNOOZE_REFUSED status. The phone's sheet and Live share it,
+    the user wakes it: "ok", "unreset" (snoozed, but its sent push could not be cleared, so
+    it may not notify again when the snooze ends), or a SNOOZE_REFUSED status. The phone's
+    sheet and Live share it,
     each passing the serving app's watcher and push manager: Live, imported from a daemon run
     as `python -m openbus.server`, would otherwise reach a second, empty copy of this app."""
     now = time.time()
@@ -2438,7 +2440,11 @@ def snooze(watcher, push, pane_id: str, until: float | None, birth: str = "",
     with push.snooze_lock if push is not None else nullcontext():
         status, _ = watcher.snooze_pane(pane_id, until, birth=birth, ask_id=ask_id)
         if status == "ok" and push is not None:
-            push.forget_turn(pane_id, watcher.pane_birth(pane_id))
+            try:
+                push.forget_turn(pane_id, watcher.pane_birth(pane_id))
+            except (OSError, ValueError, RecursionError):  # the push store; the snooze stands
+                logger.warning("snooze %s: the sent push was not cleared", pane_id, exc_info=True)
+                return "unreset"
     return status if status == "ok" or status in SNOOZE_REFUSED else "not_needs_you"
 
 
@@ -2447,12 +2453,13 @@ def snooze_pane(pane_id: str, body: SnoozeBody, request: Request):
     """Snooze a Needs-you pane until `until` (or until its prompt changes / manual wake)."""
     status = snooze(app.state.watcher, getattr(app.state, "push", None), pane_id, body.until,
                     body.birth, body.ask_id)
-    if status != "ok":
+    if status not in {"ok", "unreset"}:
         code, reason = SNOOZE_REFUSED[status]
         _audit(request, "snooze", pane_id, f"until={body.until}",
                outcome=f"{'error' if code == 503 else 'rejected'}: {reason}")
         raise HTTPException(code, reason)
-    _audit(request, "snooze", pane_id, f"until={body.until}")
+    _audit(request, "snooze", pane_id, f"until={body.until}",
+           **({"outcome": "ok: its sent push was not cleared"} if status == "unreset" else {}))
     return {"ok": True, "snooze": {"until": body.until}}
 
 

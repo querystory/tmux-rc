@@ -86,6 +86,10 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     assert w.snooze_pane("%4", until, birth="999")[0] == "birth_mismatch"
     assert w.snooze_pane("%4", until, birth="100", ask_id="wrong-digest")[0] == "ask_mismatch"
     assert w.wake_pane("%4", birth="999") == "birth_mismatch"
+    # tmux reused the id: the watcher knows the new process, but the old card still shows.
+    w._birth["%4"] = "555"
+    assert w.snooze_pane("%4", until, birth="100", ask_id=ask_id)[0] == "birth_mismatch"
+    w._birth["%4"] = "100"
 
     v1 = w.state_version()
     assert w.wake_pane("%4", birth="100") == "ok"
@@ -252,6 +256,12 @@ def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest
                     json={"until": until, "birth": "100", "ask_id": ask_id})
     assert r.status_code == 200
     assert r.json() == {"ok": True, "snooze": {"until": until}}
+    # A push store that can't be written: the pane is snoozed, so the phone is told it was.
+    with monkeypatch.context() as m:
+        m.setattr(push_mgr, "forget_turn", MagicMock(side_effect=OSError("disk full")))
+        r = client.post("/api/panes/%254/snooze",
+                        json={"until": until, "birth": "100", "ask_id": ask_id})
+        assert r.status_code == 200 and w.is_snoozed("%4")
 
     # Submitting a reply via /send (enter=True) wakes the snoozed pane.
     r = client.post("/api/panes/%254/send", json={"keys": "yes", "enter": True, "literal": True})

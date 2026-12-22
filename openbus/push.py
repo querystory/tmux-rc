@@ -178,8 +178,7 @@ class PushStore:
                 json.dump(self._data, out, separators=(",", ":"))
                 out.flush()
                 os.fsync(out.fileno())
-            os.replace(name, self.path)
-            os.chmod(self.path, 0o600)
+            os.replace(name, self.path)  # last: already 0600, so a raise means nothing landed
         except Exception:
             try:
                 os.unlink(name)
