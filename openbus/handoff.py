@@ -141,7 +141,7 @@ class _Turns:
         """Append to the open turn, or start the next when the role changes."""
         if not (text := text.strip()):
             return
-        if role != self._role:
+        if role != self._role or role == "user":  # each of the person's messages on its own
             self._flush()
             self._role = role
         elif self._text:
@@ -176,6 +176,9 @@ def _claude_items(path: Path) -> Iterator[tuple[str, str]]:
         content = msg.get("content") if isinstance(msg, dict) else None
         if e.get("isSidechain") or e.get("isMeta"):
             continue
+        if e.get("isCompactSummary"):  # what Claude Code compacted: the earlier turns' gist
+            yield "assistant", "[Summary of the earlier conversation]\n" + (
+                transcript._words(content) or "")  # noqa: SLF001
         if e.get("type") == "user" and transcript._typed(e):  # noqa: SLF001 - shared predicate
             yield "user", transcript._words(content) or ""  # noqa: SLF001
         elif e.get("type") == "user" and isinstance(content, list):
@@ -278,7 +281,8 @@ def git_context(cwd: str) -> dict[str, str]:
         out["branch"] = _clean_line(git("rev-parse", "--abbrev-ref", "HEAD").strip(), 120)
         out["head"] = _clean_line(
             git("log", "-1", "--no-show-signature", "--pretty=%h %s").strip(), 160)
-        inert = side_by_side._inert(cwd)  # noqa: SLF001
+        inert = side_by_side._inert(  # noqa: SLF001
+            cwd, wait=max(0.1, deadline - time.monotonic()))
         out["status"] = lines(git("status", "--short", "--untracked-files=normal",
                                   "--ignore-submodules=dirty", env=inert), 40)
         out["diff_stat"] = lines(git("diff", "--no-ext-diff", "--no-textconv", "--stat",

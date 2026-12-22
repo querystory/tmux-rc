@@ -337,6 +337,8 @@ class MoveBody(ExpungeBody):  # bound to the pane incarnation and session, likew
     replace: bool = False  # the account has an older copy of the session: copy over it
     resume_existing: bool = False  # ...or resume that copy as it is
     agent: Literal["claude", "codex"] | None = None  # the agent to carry it to; None: its own
+    agent_token: str = ""  # the handoff sheet's agent process and account, when it sent them
+    source_account: str = ""
 
 
 class NewWindowBody(BaseModel):
@@ -2922,6 +2924,8 @@ def move_session(pane_id: str, body: MoveBody, request: Request):
 def _move(pane_id: str, body: MoveBody, request: Request):
     detail = f"dir={body.dir[:120]!r} agent={body.agent}"
     try:
+        if body.agent_token:  # from the handoff sheet: the agent it showed, still in front
+            _handoff_source(pane_id, body.birth, body)
         pane, s, _ = _pane_session(pane_id, body.birth, body.session_id)
         cwd = os.readlink(f"/proc/{s.pid}/cwd")
     except HTTPException as e:
@@ -3036,13 +3040,18 @@ def _handoff_source(pane_id: str, birth: str, expected: HandoffBody | None = Non
     return pane, live, session, account
 
 
+def _pane_title(pane) -> str:
+    """The pane's card title, from this incarnation's snapshot only: tmux reuses ids."""
+    return next((s.get("title") for s in app.state.watcher.states
+                 if (s.get("pane_id"), s.get("birth")) == (pane.id, pane.pid)), None) or pane.title
+
+
 def _handoff_extract(pane, live, session) -> handoff.Source:
     watcher = app.state.watcher
-    state = next((s for s in watcher.states if s.get("pane_id") == pane.id), {})
     # Only PRs known to be this conversation's: an untagged one may be the pane's last one's.
     prs = [f"{p['repo']}#{p['number']}" for p in watcher.session_prs(pane.id, session.session_id)
            if p.get("session") and p.get("repo") and p.get("number")] if session else []
-    return handoff.extract_source(pane, live.tool, state.get("title") or pane.title, session, prs)
+    return handoff.extract_source(pane, live.tool, _pane_title(pane), session, prs)
 
 
 def _handoff_profile(body: HandoffBody) -> dict | None:
@@ -3090,7 +3099,8 @@ def handoff_options(pane_id: str, birth: str):
         "source_account": account,
         "evidence_kind": kind,
         "size": size,
-        "native_targets": [{"claude": "codex", "codex": "claude"}[live.tool]] if session else [],
+        "native_targets": [{"claude": "codex", "codex": "claude"}[live.tool]]
+        if kind == "transcript" else [],
         "daemon_vendor": vendor,
         "targets": [{
             "key": key, "label": handoff.label(key), "vendor": handoff.vendor(key),
@@ -3140,10 +3150,8 @@ def handoff_launch(pane_id: str, body: HandoffLaunchBody, request: Request):
                      f"{AGENTS[body.agent]['commands'][0]} is not on the tmux session's PATH, "
                      "so no window could start it")
             _require(os.path.isdir(pane.cwd), 409, "the agent's working directory no longer exists")
-            title = next((s.get("title") for s in app.state.watcher.states
-                          if s.get("pane_id") == pane.id), None) or pane.title
-            new = tmux.new_window(pane.session, handoff.window_title(title, body.agent), argv,
-                                  cwd=pane.cwd)
+            title = handoff.window_title(_pane_title(pane), body.agent)
+            new = tmux.new_window(pane.session, title, argv, cwd=pane.cwd)
             status = _handoff_started(new, body.agent)
     except HTTPException as e:
         _refuse(request, "handoff", detail, e.status_code, e.detail)
