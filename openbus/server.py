@@ -3465,25 +3465,34 @@ if _scratch_dir:
         _audit(request, f"scratch_{body.action}", "-", ",".join(done))
         return {"done": done}
 
-    _waking: dict[str, asyncio.Event] = {}  # session -> set at its resumed agent's prompt
-
     @app.get("/api/scratch/{name}/pane")
     async def scratch_pane(name: str, archived: bool = False) -> dict:
-        """scratch_maker, but a page whose conversation Resume is still waking is answered
-        once its agent is at its prompt (or READY passes), so no device sends to an agent
-        still starting. Marked by conversation from before the window opens: its pane can be
-        found before resume returns it, so the mark is looked for after the pane is, and a
-        Resume begun during the lookup counts. A pick (PUT) never waits."""
-        def waking() -> asyncio.Event | None:  # blocking: it reads the folder
+        """scratch_maker, but a page whose conversation was just reopened, here or by Live
+        Mode, is answered once its agent is at its prompt (live.starting), so no device sends
+        to an agent still starting. Held no longer than a tunnelled request may be, then
+        `waking`: ask again. The mark is looked for after the pane is, so a launch begun
+        during the lookup counts. A page the user moved (PUT) never waits, once the pane
+        found is the one they picked."""
+        until = asyncio.get_running_loop().time() + LIVE_HOLD_SECONDS
+
+        def look() -> tuple[dict, asyncio.Event | None, tuple | None]:
+            to = scratch_maker(name, archived)
             page = {} if archived else scratch.named(Path(_scratch_dir), name) or {}
-            if name in scratch.bound(list(app.state.watcher.states)):
-                return None  # the user moved it to a pane of their choice: never the waking one's
-            return _waking.get(page.get("session_id"))
+            states = list(app.state.watcher.states)
+            pick = scratch.bound(states).get(name)
+            return to, live.starting.get(page.get("session_id")), pick and next(
+                (pick, s.get("birth")) for s in states if s.get("pane_id") == pick)
         while True:
-            to = await asyncio.to_thread(scratch_maker, name, archived)
-            if (wait := await asyncio.to_thread(waking)) is None:
+            to, up, picked = await asyncio.to_thread(look)
+            if up is None or picked == (to.get("pane"), to.get("birth")):
                 return to
-            await wait.wait()
+            if picked:  # during the lookup: look again
+                continue
+            try:
+                async with asyncio.timeout_at(until):
+                    await up.wait()
+            except TimeoutError:
+                return {"waking": True}
 
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
@@ -3501,13 +3510,16 @@ if _scratch_dir:
         page = live_page or scratch.named(scratch.archive(root), name) or {}
         sid = (live_page or {}).get("session_id")
         resumed = None if pane or not sid else live.resumed_at(sid)
-        if resumed:
-            # Resume's own pane, where agent-history's scan can't see it running (a Claude
-            # config dir outside it): bound to nothing, it ends with that process, so a
-            # snapshot of an earlier occupant of its id is not it
-            pane = next((s for s in states if (s.get("pane_id"), s.get("birth")) == resumed), {})
+        elsewhere = False
+        if resumed and (seen := next((s for s in states if (
+                s.get("pane_id"), s.get("birth")) == resumed), None)):
+            # Resume's own pane (not an earlier occupant of its id), where agent-history's scan
+            # can't see it running: the page's only while it still shows this conversation
+            elsewhere = live.showing(sid, watcher) != resumed[0]
+            pane = {} if elsewhere else seen
         offer = None  # with no pane, the conversation Resume would reopen: a live page's, where
-        if not pane and sid and not os.environ.get("TMUXRC_TARGET"):  # a window can open
+        # a window can open (not while Resume's pane, showing another, would be all it found)
+        if not pane and sid and not elsewhere and not os.environ.get("TMUXRC_TARGET"):
             entry = agent_history.get(sid) or {"running_unknown": True}
             at = resumed[0] if resumed else (
                 entry.get("running") and live.running_pane(entry, watcher))
@@ -3546,41 +3558,27 @@ if _scratch_dir:
         _audit(request, "scratch_move", body.pane, name[:120])
         return scratch_maker(name)
 
-    _resuming = asyncio.Lock()  # a second tap, from any device, waits out the first's wait
-
     @app.post("/api/scratch/{name}/resume")
     async def scratch_resume(name: str, request: Request, session: str = "") -> dict:
         """Reopen `session`, the conversation that made a scratch folder whose pane has closed
-        (only while the folder still names it), as Live Mode resumes one (live.resume), and
-        once its agent is at its prompt (restore.ready) answer as GET .../pane: the gallery
-        follows a session to its new pane (scratch.resolve), so nothing is bound."""
+        (only while the folder still names it), as Live Mode resumes one (live.resume, which
+        never starts it twice). Answered as soon as its window is open: GET .../pane then
+        says where it is, once its agent is at its prompt. The gallery follows a session to
+        its new pane (scratch.resolve), so nothing is bound."""
         refuse = partial(_refuse, request, "scratch_resume", name[:120])
         _single_pane(refuse, "a resumed conversation")
-        async with _resuming:
-            if (to := await asyncio.to_thread(scratch_maker, name))["pane"]:
-                return to  # resumed meanwhile
-            page = await asyncio.to_thread(scratch.named, Path(_scratch_dir), name) or {}
-            if not page.get("session_id"):
-                refuse(409, "no conversation was recorded for this page")
-            if page["session_id"] != session:
-                refuse(409, "this page has changed since it was opened: open it again")
-            _waking[session] = asyncio.Event()  # before its pane can be found: scratch_pane
-            try:
-                found = await live.resume(session, app.state.watcher, {})
-                if not (pane := found.get("pane_id")):
-                    refuse(409, found["reason"])
-                # one just opened here or by Live Mode: not yet seen
-                if found["status"] == "opened" or not any(
-                        s.get("pane_id") == pane for s in app.state.watcher.states):
-                    await restore.ready(app.state.watcher, pane, lambda: live.resumed_pane(
-                        session) == pane if found["status"] == "opened" else bool(
-                        tmux.pane_pid(pane)) and not tmux.pane_dead(pane))
-            finally:
-                _waking.pop(session).set()
-            if not (to := await asyncio.to_thread(scratch_maker, name))["pane"]:  # or it exited
-                refuse(409, "its conversation came back in no pane this page can confirm")
-            _audit(request, "scratch_resume", pane, name[:120])
-            return to
+        if (await asyncio.to_thread(scratch_maker, name))["pane"]:
+            return {"waking": True}  # resumed or moved meanwhile
+        page = await asyncio.to_thread(scratch.named, Path(_scratch_dir), name) or {}
+        if not page.get("session_id"):
+            refuse(409, "no conversation was recorded for this page")
+        if page["session_id"] != session:
+            refuse(409, "this page has changed since it was opened: open it again")
+        found = await live.resume(session, app.state.watcher, {})
+        if not (pane := found.get("pane_id")):
+            refuse(409, found["reason"])
+        _audit(request, "scratch_resume", pane, name[:120])
+        return {"waking": True}
 
     def _pins() -> Path:
         return accounts.store_path().with_name("pins.json")  # the state dir: every device's
