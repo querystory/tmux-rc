@@ -3,6 +3,7 @@ and does nothing unless opted in. Runs against a private tmux server, never the 
 
 import shutil
 import subprocess
+import uuid
 
 import pytest
 
@@ -52,3 +53,17 @@ def test_advertise_scratch_only_when_opted_in(tmp_path, monkeypatch):
     finally:
         # Ending the only pane ends this private server; never kill-server.
         run(["kill-pane", "-t", pane])
+
+
+def test_advertise_scratch_is_quiet_with_no_tmux_server(tmp_path, monkeypatch, caplog):
+    """After a reboot the daemon starts before any tmux server: nothing to tell, no
+    traceback. A private socket nobody runs a server on."""
+    if not shutil.which("tmux"):
+        pytest.skip("tmux is not installed")
+    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", f"tr-noserver-{uuid.uuid4().hex[:8]}")
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.setenv("TMUXRC_SCRATCH_ADVERTISE", "1")
+    monkeypatch.setattr(server, "_scratch_dir", str(tmp_path))
+    assert not tmux.server_running()
+    server._advertise_scratch()
+    assert "Could not advertise" not in caplog.text

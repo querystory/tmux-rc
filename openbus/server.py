@@ -624,10 +624,10 @@ async def lifespan(app: FastAPI):
     except (OSError, sqlite3.Error, ValueError):
         logger.warning("Pane history unavailable; recording disabled", exc_info=True)
         app.state.history = None
-    app.state.watcher = Watcher(target=target, use_llm=use_llm, history=app.state.history)
+    app.state.watcher = Watcher(target=target, use_llm=use_llm, history=app.state.history,
+                                on_server=_advertise_scratch)
     names = side_by_side.kept_names(app.state.history)
     app.state.watcher.start()
-    _advertise_scratch()
     app.state.push = PushManager(app.state.watcher, scratch=_scratch_dir and Path(_scratch_dir),
                                  shoot=lambda item: _sidecars([item]),
                                  settled=lambda item: _republish(item))  # defined below
@@ -3571,7 +3571,8 @@ def _advertise_scratch() -> None:
     when TMUXRC_SCRATCH_URL is set, and a local URL (the public one sits behind the user's
     login, so an agent checks its page here) to tmux's global environment, which new panes
     and their agents inherit. Off by default: it writes to the user's own tmux server.
-    tmux outlives the daemon, so whatever is no longer configured is removed, not kept."""
+    tmux outlives the daemon, so whatever is no longer configured is removed, not kept.
+    The watcher calls it whenever a tmux server appears; with none, there is nothing to tell."""
     if os.environ.get("TMUXRC_SCRATCH_ADVERTISE") != "1":
         return
     host, port = _bind()
@@ -3583,8 +3584,10 @@ def _advertise_scratch() -> None:
     try:
         for name, value in env.items():
             tmux.set_env(name, value if _scratch_dir else None)
-    except (subprocess.CalledProcessError, OSError):  # no server yet, or no tmux binary
-        logger.warning("Could not advertise the scratch dir to tmux", exc_info=True)
+    except (subprocess.CalledProcessError, OSError) as error:  # OSError: no tmux binary
+        # No server: gone since the watcher saw it, which calls again when one is back.
+        if not (isinstance(error, subprocess.CalledProcessError) and tmux.no_server(error)):
+            logger.warning("Could not advertise the scratch dir to tmux", exc_info=True)
 
 # The app's page, at every address it answers: /m/ and /m/index.html, and bare /m, which the
 # "/" mount below would answer with a 307 built from the request's own scheme/host — behind

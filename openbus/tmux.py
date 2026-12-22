@@ -352,7 +352,7 @@ def pane_uid(pane: Pane) -> str:
     return f"{server_uid()}:{pane.id}"
 
 
-def _no_server(error: subprocess.CalledProcessError) -> bool:
+def no_server(error: subprocess.CalledProcessError) -> bool:
     """The failure is tmux finding no server to talk to (after a reboot, say)."""
     message = (error.stderr or "").lower()
     return error.returncode == 1 and (
@@ -367,7 +367,7 @@ def server_running() -> bool:
         _run(["list-sessions"])
         return True
     except subprocess.CalledProcessError as error:
-        if _no_server(error):
+        if no_server(error):
             return False
         raise
 
@@ -405,7 +405,7 @@ def list_panes() -> list[Pane]:
     try:
         out = _run(["list-panes", "-a", "-F", _PANE_FMT])
     except subprocess.CalledProcessError as error:
-        if _no_server(error):
+        if no_server(error):
             return []
         raise
     panes: list[Pane] = []

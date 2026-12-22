@@ -342,8 +342,12 @@ def _server_alive(server: str, current: str) -> bool:
 class Watcher:
     """Holds current pane state + snapshot history, refreshed by an async loop."""
 
-    def __init__(self, target: str | None, use_llm: bool = True, history=None):
+    def __init__(self, target: str | None, use_llm: bool = True, history=None,
+                 on_server=None):
         self.history = history
+        # Called on the tick that first sees a tmux server, and again each time one comes
+        # back (after a reboot the daemon starts first): for what tmux must be told.
+        self._on_server, self._server_up = on_server, False
         self.target = target
         # A one-pane watch list sees one pane, and must never replace a server's snapshot.
         self._recorder = Recorder(history) if history and not target else None
@@ -946,6 +950,9 @@ class Watcher:
         self._delete_forgotten()
         self._write_snoozes()
         self.tmux_running = tmux.server_running()
+        if self.tmux_running and not self._server_up and self._on_server:
+            self._on_server()
+        self._server_up = self.tmux_running
         if not self.tmux_running:
             self._collection_failed = False
             self._gc(set())  # confirmed server absence ends every pane lifetime
