@@ -599,7 +599,8 @@ def record(item: dict, states: list[dict] | None) -> bool:
     guess, or a pane named before its page landed: a worker's over its orchestrator's, even
     if the page landed between two scans. Never during or after a revision: a reviser in
     another pane names that pane after the page, and the page stays its author's. Only a
-    session already running when meta.json was written, and never in a Codex pane or a
+    session already running when meta.json was written whose transcript names the folder
+    (wrote), and never in a Codex pane or a
     Codex daemon's, which name whoever started Codex: those are left to the transcript
     search (resolve). False to try again later: `states` not known yet (None), an agent
     there that cannot be told apart for now, or meta.json rewritten meanwhile."""
@@ -620,10 +621,19 @@ def record(item: dict, states: list[dict] | None) -> bool:
         return False
     if tmux.started_at(found.start) > item["named"] + 60:  # it started after meta.json named
         return True
+    if not wrote(found, item["name"]):  # another's id: a tmux restart's, a Codex daemon's
+        return True  # left to the transcript search
     return annotate(item["folder"] / "meta.json", item["folder"].parent, "agent_session",
                     found.session_id, item["inode"], was=session,
                     also={"agent_pane": item["pane"]},  # as read: a rewrite since, retried
                     expect={"pane": item["pane"], "agent_pane": pane_id, "updating": None})
+
+
+def wrote(session: "expunge.Session", name: str) -> bool:
+    """Whether the session's transcript names folder `name` in scratch: a pane id alone
+    never makes the agent running there a page's writer."""
+    files = [str(p) for p in expunge.transcripts(session) if p.is_file()]
+    return any(n == name for _, n in agent_history.mentions(_MENTION, files))
 
 
 def _landed(item: dict) -> float:

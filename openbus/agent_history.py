@@ -271,6 +271,23 @@ def _root(e: dict, by_id: dict) -> dict:
     return e
 
 
+def mentions(pattern: str, files: list[str]) -> set[tuple[str, str]]:
+    """{(file, name)} for each match of `pattern` (an ERE) in `files` ending in "/<name>"."""
+    if not files:
+        return set()
+    try:  # -Z: a NUL after the file name, which may itself hold a colon
+        out = subprocess.run(["grep", "-soaHZE", "--", pattern, *files], capture_output=True,
+                             timeout=60, check=False, env={**os.environ, "LC_ALL": "C"}).stdout
+    except (subprocess.SubprocessError, OSError):
+        return set()
+    hits = set()
+    for line in out.splitlines():
+        source, _, match = line.partition(b"\0")
+        name = unquote(match.rpartition(b"/")[2].decode(errors="replace"))  # a URL's %20
+        hits.add((source.decode(errors="replace"), name))
+    return hits
+
+
 def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:
     """{name: the top-level session that wrote it} for each name in `due` (name -> when it
     appeared): the latest-started session active around that time whose transcript has a
@@ -287,18 +304,7 @@ def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:
                 names := {n for n, t in due.items() if start <= t <= end}):
             for source in _transcripts(e):
                 wanted.setdefault(source, (e, names))
-    if not wanted:
-        return {}
-    try:  # -Z: a NUL after the file name, which may itself hold a colon
-        out = subprocess.run(["grep", "-oaHZE", "--", pattern, *wanted], capture_output=True,
-                             timeout=60, check=False, env={**os.environ, "LC_ALL": "C"}).stdout
-    except (subprocess.SubprocessError, OSError):
-        return {}
-    hits = set()
-    for line in out.splitlines():
-        source, _, match = line.partition(b"\0")
-        name = unquote(match.rpartition(b"/")[2].decode(errors="replace"))  # a URL's %20
-        hits.add((source.decode(errors="replace"), name))
+    hits = mentions(pattern, list(wanted))
     found: dict[str, dict] = {}
     for source, (e, names) in wanted.items():  # the latest started wins
         for name in names - found.keys():
