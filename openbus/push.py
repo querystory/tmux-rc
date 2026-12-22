@@ -601,7 +601,9 @@ class PushManager:
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
         # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
         self._asked: dict[tuple[str, str | tuple], float] = {}
-        self._held: dict[str, tuple] = {}  # pane key -> prompt, command, generation pushed
+        # pane key -> the prompt, command and input generation its shown buttons answer, and
+        # their fp
+        self._held: dict[str, tuple[tuple, str]] = {}
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -818,12 +820,17 @@ class PushManager:
             # a recycled pane id can never inherit this question.
             fp, question = contract(pane, pane.get("birth"))
             active.add((pane_id, fp))
+            # The question the shown buttons answer, while it is the one on the pane.
+            same = (str((question or {}).get("prompt")), (question or {}).get("context"),
+                    generation)
+            if self._held.get(key, (same,))[0] != same:
+                self._held.pop(key, None)
             previous = self._stable.get(pane_id)
             if previous is None or (previous[0], previous[2]) != (fp, pane.get("turn")):
                 self._stable[pane_id] = (fp, now, pane.get("turn"))
                 continue
             if now - previous[1] >= SETTLE_SECONDS:
-                candidates.append((pane, fp, question))
+                candidates.append((pane, fp, question, same))
 
         if booted:  # the rest are gone
             self.store.keep({_pane_key(p) for p in panes if isinstance(p.get("pane_id"), str)})
@@ -848,7 +855,7 @@ class PushManager:
                         or (issued["pane_id"], issued["fingerprint"]) not in active):
                     self._nonces.pop(nonce, None)
 
-        for pane, fp, question in candidates:
+        for pane, fp, question, same in candidates:
             pane_id, key, turn = pane["pane_id"], _pane_key(pane), pane.get("turn")
             if not question and (pane_id, pane.get("birth")) in self._ready:
                 self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
@@ -889,14 +896,12 @@ class PushManager:
             body = _push_text(body, PUSH_BODY_MAX)
             asked = (key, fp if offered else (body, (question or {}).get("context"),
                                               *renderable_options(question or {})))
-            if asked in self._asked:
-                continue
             # The model rewords a held question's ask and labels between reads while its
-            # prompt stays put: while the pane holds it unanswered, its buttons go out
-            # again, so they answer the ask as it now reads, in place of the last, unbuzzed.
-            same = (str((question or {}).get("prompt")), (question or {}).get("context"),
-                    inputs[key][0])
-            quiet = bool(offered) and self._held.get(key) == same
+            # prompt stays put: while the pane holds it unanswered, its buttons go out again
+            # whenever they change, to answer the ask as it now reads, in place, unbuzzed.
+            quiet = bool(offered) and self._held.get(key, (same, fp))[1] != fp
+            if not quiet and asked in self._asked:
+                continue
             # Evidence, not wording: a turn already told about (before a restart, too) is
             # not news however its card reads now (re-read after a resize, by a new parser),
             # and a new one can be.
@@ -953,6 +958,8 @@ class PushManager:
                 self.store.tell(key, turn)
                 self._asked[asked] = now
                 if offered:
-                    self._held[key] = same
+                    self._held[key] = (same, fp)
+                else:  # the phone shows a push without buttons now
+                    self._held.pop(key, None)
             if not quiet:
                 rate.append(now)
