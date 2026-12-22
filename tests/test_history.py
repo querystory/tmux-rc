@@ -282,7 +282,8 @@ def test_the_suite_never_opens_the_live_state_dir(monkeypatch, tmp_path):
         assert path.is_relative_to(tmp_path), path
     opened = []  # what startup hands History, recorded rather than opened
     _start_app(monkeypatch, opened.append)
-    assert opened == [history.default_path()]
+    assert len(opened) == 1  # and this test's own, even after the import loaded .env:
+    assert opened[0].is_relative_to(tmp_path), opened
 
 
 def test_recycled_pane_records_identity_change_before_heartbeat(tmp_path):
