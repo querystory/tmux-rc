@@ -104,8 +104,7 @@ message. The agent finds the sentence by its words, so nothing else is stored. A
 script can offer a quote the same way; like a draft, it only reaches the box at your tap.
 
 Its **To** chip names that pane: the pane the session that wrote the page runs in now,
-found by its session id, or the pane meta.json names only while the agent running there is
-that session. A pane id alone is never a recipient (tmux hands ids out again after a
+found by its session id. A pane id alone is never a recipient (tmux hands ids out again after a
 restart, and a Codex daemon stamps its own pane into every session's pages), so the
 gallery's card may name a pane the box will not send to. When no open pane can be
 confirmed the chip reads **Choose a pane**; picking any agent pane there moves the page to

@@ -11,7 +11,6 @@ import time
 import uuid
 from html import unescape
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -631,44 +630,24 @@ def test_dot_dot_is_not_inside(tmp_path):
     assert scratch.inside(tmp_path / "x", tmp_path)
 
 
-def test_the_maker_is_its_meta_pane_only_while_its_writer_runs_there(tmp_path, monkeypatch):
-    # A pane id is only a hint: %7 may run another session now (a tmux restart dealt the id
-    # out again, or a Codex daemon stamped its own), and then nothing is sent at all.
+def test_the_maker_is_its_writers_pane_never_a_pane_id_alone(tmp_path, monkeypatch):
+    # The pane meta.json names (%7) is open, but nothing says who runs there now: a tmux
+    # restart may have dealt the id out again, or a Codex daemon stamped its own. Only the
+    # writer found by session id, in the pane it runs in now, is sent to.
     monkeypatch.setattr(agent_history, "writers", lambda *_: {})
-    there = {"999999999": "w1"}  # no such pid: its age unknown, so it was open then
-
-    def identify(birth, _screen):
-        if birth not in there:
-            raise scratch.expunge.Empty("no agent")
-        return SimpleNamespace(session_id=there[birth], pid=birth)
-    monkeypatch.setattr(scratch.expunge, "identify", identify)
-    group = {"999999999": ["S", "1", "7", "0", "0", "7"]}  # its own group in the foreground
-    monkeypatch.setattr(scratch.tmux, "proc_stat", lambda pid: group.get(pid, []))
+    running = {}
+    monkeypatch.setattr(agent_history, "get_many", lambda _ids: running)
     _folder(tmp_path, "mine", 1000, {"pane": "%7", "agent_session": "w1"})
     _folder(tmp_path, "unsigned", 1000, {"pane": "%7"})
     _folder(tmp_path, "none", 1000)
-    live = [{"pane_id": "%7", "session": "s", "birth": "999999999"}]
-    assert scratch.maker(tmp_path, "mine", live) == live[0]
-    assert scratch.maker(tmp_path, "mine", []) is None  # closed
-    group["999999999"] = ["T", "1", "7", "0", "0", "3"]  # suspended: its shell has the keys
-    assert scratch.maker(tmp_path, "mine", live) is None
-    group["999999999"][5] = "7"
-    there["999999999"] = "other"  # a live pane, run by a different session
-    assert scratch.maker(tmp_path, "mine", live) is None
-    del there["999999999"]  # a shell
-    assert scratch.maker(tmp_path, "mine", live) is None
-    assert [scratch.maker(tmp_path, n, live) for n in ("unsigned", "none", "gone", "..")] == [
-        None] * 4
-    # The writer is back in %7, which a Codex daemon also names: the check still finds it,
-    # though only the index knows the writer (no agent-history binary).
-    there["999999999"] = "w1"
-    monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%7"})
-    monkeypatch.setattr(agent_history, "indexed", lambda ids: {
-        sid: {"session_id": sid, "harness": "claude"} for sid in ids})
-    assert scratch.maker(tmp_path, "mine", live) == live[0]
-    # A Codex pane is never checked from its process (only its chrome names its thread).
-    monkeypatch.setattr(scratch.expunge, "identify", lambda *_: pytest.fail("read Codex"))
-    assert scratch.maker(tmp_path, "mine", [{**live[0], "tool": "codex"}]) is None
+    live = [{"pane_id": "%7", "session": "s", "tool": "claude"},
+            {"pane_id": "%8", "session": "s", "tool": "claude"}]
+    assert [scratch.maker(tmp_path, n, live) for n in ("mine", "unsigned", "none", "gone",
+                                                       "..")] == [None] * 5
+    running["w1"] = {"session_id": "w1", "harness": "claude", "running": {"pid": 1}}
+    assert scratch.maker(tmp_path, "mine", live, lambda _e: "%7") == live[0]
+    assert scratch.maker(tmp_path, "mine", live, lambda _e: "%8") == live[1]  # moved on
+    assert scratch.maker(tmp_path, "mine", [], lambda _e: "%7") is None  # closed
 
 
 def test_a_codex_page_goes_to_its_writer_never_to_the_pane_codex_stamped(tmp_path, monkeypatch):
@@ -745,11 +724,7 @@ def test_a_page_follows_its_writer_session_not_a_pane_id_dealt_out_again(tmp_pat
     assert (items["mock"]["pane"], items["mock"]["where"]) == (None, "Tide tables")
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: None)  # no binary
     monkeypatch.setattr(agent_history, "indexed", lambda _ids: {})
-    monkeypatch.setattr(scratch, "runs", lambda pane, sid: pane is states[1] and sid == "w1")
     assert scratch.maker(tmp_path, "mock", states) is None  # %20 runs another session now
-    states[0] = {**states[1], "pane_id": "%20"}  # the writer, back in its old pane
-    monkeypatch.setattr(scratch, "runs", lambda pane, sid: pane is states[0] and sid == "w1")
-    assert scratch.maker(tmp_path, "mock", states) == states[0]
 
 
 def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):
@@ -764,6 +739,8 @@ def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):
              "19": ("codex", "/opt/codex\0app-server\0", "TMUX=/s,700,0\0TMUX_PANE=%2\0"),
              "20": ("codex", "/opt/codex\0app-server\0",  # a comma in its socket's dir
                     "TMUX=/tmp/a,b/other,600,0\0TMUX_PANE=%1\0"),
+             "800": ("tmux: server", "tmux\0", ""),  # a later server that took a gone one's pid
+             "21": ("codex", "/opt/codex\0app-server\0", "TMUX=/s,800,0\0TMUX_PANE=%11\0"),
              "18": ("codex", "/opt/codex\0app-server\0",  # a server gone: its %6 is ours now
                     "TMUX=/tmp/tmux-1/default,400,0\0TMUX_PANE=%6\0"),
              "14": ("codex", "/opt/codex\0app-server\0", "HOME=/h\0")}  # outside tmux
@@ -771,13 +748,13 @@ def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):
     monkeypatch.setattr(scratch.os, "listdir", lambda _d: [*procs, "self"])
     monkeypatch.setattr(scratch.tmux, "proc_read",
                         lambda pid, name: procs.get(pid, ("",) * 3)[fields.index(name)])
-    monkeypatch.setattr(scratch.tmux, "proc_stat",
-                        lambda pid: [] if pid not in procs else ["Z" if pid == "700" else "S"])
+    monkeypatch.setattr(scratch.tmux, "proc_stat", lambda pid: [] if pid not in procs else [
+        "Z" if pid == "700" else "S", *["0"] * 18, "9" if pid == "800" else "0"])
     monkeypatch.setattr(scratch.tmux, "server_uid", lambda: "boot:500")
     monkeypatch.setattr(scratch, "_daemons", [float("-inf"), set()])
-    assert DAEMON_PANES() == {"%2", "%3", "%6"}
+    assert DAEMON_PANES() == {"%2", "%3", "%6", "%11"}
     procs["15"] = ("codex", "/opt/codex\0app-server\0", f"{here}TMUX_PANE=%8\0")
-    assert DAEMON_PANES() == {"%2", "%3", "%6"}  # read again only after DAEMONS seconds
+    assert DAEMON_PANES() == {"%2", "%3", "%6", "%11"}  # read again only after DAEMONS seconds
 
 
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
@@ -842,7 +819,9 @@ def test_a_page_moved_to_a_pane_goes_there_while_that_pane_lives(tmp_path, monke
     root.mkdir()
     _folder(root, "plan", 1000, {"pane": "%6", "agent_session": "w"})
     _folder(root, "other", 1000, {"pane": "%6", "agent_session": "w"})
-    monkeypatch.setattr(scratch, "runs", lambda pane, sid: (pane["pane_id"], sid) == ("%6", "w"))
+    monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
+        "w": {"session_id": "w", "harness": "claude", "running": {"pid": 1}}})
+    at = lambda _e: "%6"  # where its writer runs  # noqa: E731
     states = [{"pane_id": "%6", "session": "s", "tool": "claude", "window_name": "first"},
               {"pane_id": "%8", "session": "s", "tool": "codex", "title": "Billing",
                "birth": "41"}]
@@ -854,13 +833,13 @@ def test_a_page_moved_to_a_pane_goes_there_while_that_pane_lives(tmp_path, monke
     seen = scratch.tag(scratch.items(root))
     scratch.bind(root, "plan", "%8", "41", states)
     assert scratch.tag(scratch.items(root)) != seen  # an open gallery reloads to show it
-    assert scratch.maker(root, "plan", states)["pane_id"] == "%8"
-    assert scratch.maker(root, "other", states)["pane_id"] == "%6"  # only the page moved
+    assert scratch.maker(root, "plan", states, at)["pane_id"] == "%8"
+    assert scratch.maker(root, "other", states, at)["pane_id"] == "%6"  # only the page moved
     items, _ = _resolved(root, states)  # its card says so too
     assert (items["plan"]["pane"], items["plan"]["where"]) == ("%8", "s:Billing")
     # A new pane under the recycled id is another agent: back to the maker.
     states[1]["birth"] = "42"
-    assert scratch.maker(root, "plan", states)["pane_id"] == "%6"
+    assert scratch.maker(root, "plan", states, at)["pane_id"] == "%6"
     # A deleted folder's binding goes at the next move.
     states[1]["birth"] = "41"
     scratch.bind(root, "other", "%8", "41", states)

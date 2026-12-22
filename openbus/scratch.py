@@ -33,7 +33,7 @@ from itertools import islice
 from pathlib import Path
 from urllib.parse import quote
 
-from . import agent_history, expunge, scratch_markdown, tmux
+from . import agent_history, scratch_markdown, tmux
 
 logger = logging.getLogger(__name__)
 _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.IGNORECASE)
@@ -460,34 +460,15 @@ def named(root: Path, name: str) -> dict | None:
 def maker(root: Path, name: str, states: list[dict],
           pane_of=lambda _entry: None) -> dict | None:
     """The open pane (its state) where the scratch viewer's composer sends for folder `name`:
-    the one it was moved to, else the pane its writer session runs in now: found by session
-    id (resolve), or the pane meta.json names while that session is the one running there.
-    A pane id alone is never a target: tmux deals ids out again after a restart, and a Codex
-    daemon hands its own to every session it serves. No writer checked, no target."""
+    the one it was moved to, else the pane its writer session runs in now, found by session
+    id (resolve). A pane id alone is never a target: tmux deals ids out again after a
+    restart, and a Codex daemon hands its own to every session it serves. No writer found
+    in a pane, no target: the viewer offers the pane chooser."""
     if not (item := named(root, name)):
         return None
-    hint = item["pane"]  # meta.json's, checked below whatever resolve made of it
     # waits for the author's search: a message must not go to the wrong agent
     panes = resolve([item], states, [], pane_of, wait=True)
-    if item["sure"]:
-        return panes.get(item["pane"])
-    pane = panes.get(hint)
-    return pane if pane and runs(pane, item["session_id"]) else None
-
-
-def runs(pane: dict, session: str | None) -> bool:
-    """Whether the agent in the foreground of `pane` now is `session`, by its own process: a
-    Claude or agy one's registration (a suspended one leaves its shell to read the keys).
-    Never Codex's, which only pane chrome names (a label the user can set): its writer is
-    found by session id and account alone (live.running_pane)."""
-    if not session or pane.get("tool") == "codex":
-        return False
-    try:
-        found = expunge.identify(pane["birth"], "")
-    except (expunge.Empty, expunge.Refused, KeyError, OSError, ValueError):
-        return False
-    stat = tmux.proc_stat(found.pid)  # [2] its process group, [5] the terminal's foreground
-    return found.session_id == session and len(stat) > 5 and stat[2] == stat[5]
+    return panes.get(item["pane"]) if item["sure"] else None
 
 
 def about(root: Path, name: str) -> str | None:
@@ -666,17 +647,18 @@ def daemon_panes() -> set[str]:
                            for kv in tmux.proc_read(pid, "environ").split("\0"))
                 started = env.get("TMUX", "").rsplit(",", 2)[1:2]  # socket,pid,session
                 if env.get("TMUX_PANE") and started and started[0].isdigit() and (
-                        started == [server] or _gone(started[0])):
+                        started == [server] or _gone(started[0], pid)):
                     found.add(env["TMUX_PANE"])
         _daemons[:] = [time.monotonic(), found]
     return _daemons[1]
 
 
-def _gone(server: str) -> bool:
-    """Whether this tmux server pid has exited: no process, a zombie not reaped yet, or
-    another program that took its pid."""
-    stat = tmux.proc_stat(server)
-    return not stat or stat[0] == "Z" or not tmux.proc_read(server, "comm").startswith("tmux")
+def _gone(server: str, daemon: str) -> bool:
+    """Whether the tmux server `daemon` was started under has exited: no process at its
+    pid, a zombie not reaped yet, another program, or a server younger than the daemon."""
+    stat, born = tmux.proc_stat(server), tmux.proc_stat(daemon)[19:20]
+    return (len(stat) < 20 or stat[0] == "Z" or not born or int(stat[19]) > int(born[0])
+            or not tmux.proc_read(server, "comm").startswith("tmux"))
 
 
 def server_of(pane: dict) -> str | None:
