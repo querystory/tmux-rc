@@ -378,6 +378,15 @@ def renderable_options(question: dict) -> list[tuple[int, str]]:
     return out
 
 
+def _same_ask(held: tuple, same: tuple) -> tuple | None:
+    """The held ask both reads are, with every heading either names, or None for two asks
+    (PushService.evaluate). The model reads a heading only now and then, so one read
+    without it matches either way."""
+    if held[:4] == same[:4] and (not held[4] or not same[4] or held[4] == same[4]):
+        return (*same[:4], same[4] or held[4])
+    return None
+
+
 def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
     question = pane.get("question") if isinstance(pane.get("question"), dict) else None
     value = {
@@ -823,15 +832,15 @@ class PushManager:
             # The question the shown buttons answer, and the last screen it was read on:
             # another question read off that same screen is a misread; off a new one, or
             # over another command where both name one (the normalized screen may not tell
-            # "sleep 10s" from "sleep 20s"), it ends the hold. The rows a generic prompt
-            # names ("Do 1 now?") are part of the question too; its heading, read only now
-            # and then, is not.
+            # "sleep 10s" from "sleep 20s"), it ends the hold. The rows and heading a generic
+            # prompt names ("Do 1 now?") are part of the question too (_same_ask).
             same = (str((question or {}).get("prompt")), (question or {}).get("context"),
-                    generation, str((question or {}).get("items")))
+                    generation, str((question or {}).get("items")),
+                    str((question or {}).get("subject") or ""))
             with self.snooze_lock:  # a snooze's forget_turn must not be undone
                 if held := self._held.get(key):
-                    if held[0] == same:
-                        self._held[key] = (*held[:5], pane.get("screen"))
+                    if ask := _same_ask(held[0], same):
+                        self._held[key] = (ask, *held[1:5], pane.get("screen"))
                     elif held[5] != pane.get("screen") or (
                             held[0][1] and same[1] and held[0][1] != same[1]):
                         self._held[key] = (*held[:4], False, held[5])
@@ -913,7 +922,8 @@ class PushManager:
             # question was read, only the exact ask they answered can bring them back.
             shown = self._held.get(key)
             void = shown and shown[2] not in self._nonces and now < shown[3]
-            quiet = bool(offered and shown) and shown[0] == same and (
+            ask = shown and _same_ask(shown[0], same)
+            quiet = bool(offered and ask) and (
                 void if shown[1] == fp else shown[4])
             if not quiet and asked in self._asked:
                 continue
@@ -973,7 +983,7 @@ class PushManager:
                 self.store.tell(key, turn)
                 self._asked[asked] = now
                 if offered:
-                    self._held[key] = (same, fp, nonce, now + NONCE_SECONDS, True,
+                    self._held[key] = (ask or same, fp, nonce, now + NONCE_SECONDS, True,
                                        pane.get("screen"))
                 else:  # the phone shows a push without buttons now
                     self._held.pop(key, None)

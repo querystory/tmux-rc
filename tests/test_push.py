@@ -1486,18 +1486,24 @@ def test_another_command_between_two_alike_ends_the_button_hold(tmp_path):
 
 
 def test_other_rows_under_a_generic_prompt_end_the_button_hold(tmp_path):
-    """"Do 1 now?" means what its row says: another row 1 is another question, so it buzzes."""
+    """"Do 1 now?" means what its row and heading say: another row 1, or the same row under
+    another heading on a new screen, is another question, so it buzzes. A read that omits
+    the heading on the same screen is still the held ask: its buttons refresh quietly."""
     clock, watcher = [100.0], Watcher()
     service, sender = manager(tmp_path, watcher, clock)
-    for row, turn in (("1. Paint the fence", "t0"), ("1. Mow the lawn", "t1")):
-        question = {"prompt": "Do 1 now?", "answer_style": "text", "ask": "Do 1 now?",
-                    "items": [row], "options": ["Yes", "No"]}
-        watcher.states = [{**waiting(question, box(row)), "turn": turn,
-                           "screen": Watcher().frame_fp(box(row))}]
+    for row, subject, ask, turn in (
+            ("1. Paint the fence", None, "Do 1?", "t0"),
+            ("1. Mow the lawn", "Front", "Do 1?", "t1"), ("1. Mow the lawn", None, "1 now?", "t1"),
+            ("1. Mow the lawn", "Back", "1 now?", "t2")):
+        question = {"prompt": "Do 1 now?", "answer_style": "text", "ask": ask,
+                    "items": [row], "subject": subject, "options": ["Yes", "No"]}
+        screen = box(row + (subject or "Front"))
+        watcher.states = [{**waiting(question, screen), "turn": turn,
+                           "screen": Watcher().frame_fp(screen)}]
         for _ in range(2):
             service.evaluate()
             clock[0] += push.SETTLE_SECONDS
-    assert [p["silent"] for p in sender.payloads] == [False, False]
+    assert [p["silent"] for p in sender.payloads] == [False, False, True, False]
 
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
