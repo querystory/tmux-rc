@@ -609,7 +609,8 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
     """Note in each item's meta.json the Claude session running in the pane it named as its
     page landed, within _RETRY of that: the folder's writer, recorded rather than guessed
     later from who mentioned its path. A page that landed before it was seen is the
-    search's, as is one whose meta.json names another pane since (a reviser's). Only a session that started by the time the page was created (a
+    search's, as is one whose meta.json names another pane since (a reviser's).
+    Only a session that started by the time the page was created (a
     worker given an orchestrator's pending folder starts within minutes of it) and whose
     transcript, or a subagent's of it, names the folder. Never over an author already
     saved (a transcript search's, which saves one only after this window: _save), and a
