@@ -282,8 +282,26 @@ def test_the_suite_never_opens_the_live_state_dir(monkeypatch, tmp_path):
         assert path.is_relative_to(tmp_path), path
     opened = []  # what startup hands History, recorded rather than opened
     _start_app(monkeypatch, opened.append)
-    assert len(opened) == 1  # and this test's own, even after the import loaded .env:
+    assert len(opened) == 1
     assert opened[0].is_relative_to(tmp_path), opened
+
+
+def test_a_configured_history_database_does_not_outrank_the_tests(tmp_path):
+    """The server's import loads .env; a database configured there must not replace the
+    suite's (a fresh process, so the import really happens)."""
+    import os
+    import subprocess
+    import sys
+
+    env = tmp_path / ".env"
+    env.write_text(f"TMUXRC_HISTORY_DB={tmp_path.parent / 'live.sqlite3'}\n")
+    loaded = subprocess.run([sys.executable, "-c", f"""
+from openbus import config, history
+config.dotenv_path = lambda: config.Path({str(env)!r})
+from openbus import server
+print(history.default_path())
+"""], check=True, timeout=60, capture_output=True, text=True).stdout.strip()
+    assert loaded == os.environ["TMUXRC_HISTORY_DB"]
 
 
 def test_recycled_pane_records_identity_change_before_heartbeat(tmp_path):
