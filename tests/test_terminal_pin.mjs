@@ -10,7 +10,27 @@ const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 test("the terminal's last line stays in view when the chip bar grows", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
-    const page = await api.open(demo.PHONE, "light", "#pane=%259&view=terminal");
+    // Output can land between the shrink and the ResizeObserver's callback: hold the callback
+    // (window.release() delivers it), and grow() answers the live poll with 30 rows more.
+    let grow, last;
+    const grown = new Promise((r) => { grow = r; });
+    const page = await api.open(demo.PHONE, "light", "#pane=%259&view=terminal", undefined, async (p) => {
+      await p.addInitScript(() => {
+        const Native = window.ResizeObserver;
+        window.ResizeObserver = class extends Native {
+          constructor(cb) { super((...a) => { if (window.held) window.held = () => cb(...a); else cb(...a); }); }
+        };
+        window.release = () => { const cb = window.held; window.held = null; if (typeof cb === "function") cb(); };
+      });
+      await p.route("**/api/panes/*/live*", async (route) => {
+        const polled = route.fetch({ timeout: 0 }).then(async (response) => ({ response, data: await response.json() }));
+        const got = await Promise.race([polled, grown.then(() => null)]).catch(() => undefined);
+        if (got === undefined) return; // the page closed meanwhile
+        if (!got) return route.fulfill({ json: { ...last, text: last.text + "\nnew row".repeat(30), frame: "grown" } });
+        if (typeof got.data.text === "string") last = got.data;
+        await route.fulfill({ response: got.response, json: got.data });
+      });
+    });
     await page.waitForFunction(() => document.getElementById("capture").textContent.trim());
     await page.waitForTimeout(1000); // the chips have landed and the view has settled at the tail
     const hidden = () => page.evaluate(() => {
@@ -18,7 +38,11 @@ test("the terminal's last line stays in view when the chip bar grows", { skip: !
       return Math.round(last.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom);
     });
     assert.ok(await hidden() <= 0, "at the tail once open");
-    await page.evaluate(() => { document.getElementById("session-chips").style.paddingBottom = "120px"; });
+    const rows = await page.evaluate(() => document.getElementById("capture").childElementCount);
+    await page.evaluate(() => { window.held = true; document.getElementById("session-chips").style.paddingBottom = "120px"; });
+    grow();
+    await page.waitForFunction((n) => document.getElementById("capture").childElementCount > n, rows);
+    await page.evaluate(() => window.release());
     await page.waitForTimeout(500);
     assert.ok(await hidden() <= 0, `last line ${await hidden()}px below the view`);
     // Read further up, a shrink leaves the view where it was.
