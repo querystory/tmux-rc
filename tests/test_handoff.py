@@ -97,6 +97,13 @@ def test_a_long_one_keeps_its_first_ask_its_end_and_the_persons_newest_messages(
     assert asked == list(range(asked[0], 400)) and asked[0] > 300  # the newest, in order
 
 
+def test_claude_codes_compaction_summary_is_kept(tmp_path):
+    path = _jsonl(tmp_path / "s.jsonl", [
+        {"type": "user", "isCompactSummary": True, "message": {"content": "Goal: quiet pump"}},
+        {"type": "user", "origin": {"kind": "human"}, "message": {"content": "continue"}}])
+    assert "Goal: quiet pump" in handoff._turns(handoff._claude_items(path))[0][1]
+
+
 def test_a_correction_after_a_long_ask_is_kept():
     buf = handoff._Turns()
     buf.add("user", "Fix the pump " + "u" * 9_000)
@@ -463,7 +470,8 @@ def test_only_the_evidence_shown_is_sent(desk, tmp_path):
     assert desk.post("handoff/preview", expected_evidence="screen").status_code == 409
     _jsonl(tmp_path / f"one/projects/p/{SID}.jsonl", [{"type": "summary"}])  # no turn yet
     assert desk.post("handoff/preview").status_code == 409  # the screen was never shown
-    assert desk.options().json()["evidence_kind"] == "screen" and desk.sent == []
+    shown = desk.options().json()  # nor is Full transcript, with nothing to carry
+    assert shown["evidence_kind"] == "screen" and shown["native_targets"] == desk.sent == []
 
 
 def test_nothing_is_sent_once_the_model_is_turned_off(desk, monkeypatch):

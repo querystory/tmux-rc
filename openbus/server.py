@@ -2632,10 +2632,9 @@ def move_session(pane_id: str, body: MoveBody, request: Request):
 def _move(pane_id: str, body: MoveBody, request: Request):
     detail = f"dir={body.dir[:120]!r} agent={body.agent}"
     try:
+        if body.agent_token:  # from the handoff sheet: the agent it showed, still in front
+            _handoff_source(pane_id, body.birth, body)
         pane, s, _ = _pane_session(pane_id, body.birth, body.session_id)
-        _require(not body.agent_token or (body.agent_token, body.source_account) == (
-            f"{s.harness}:{s.pid}:{s.start}", str(s.root.resolve())), 409,
-            "the agent or account in this pane changed since the menu opened: open Move again")
         cwd = os.readlink(f"/proc/{s.pid}/cwd")
     except HTTPException as e:
         _refuse(request, "move_session", detail, e.status_code, e.detail)
@@ -2808,7 +2807,8 @@ def handoff_options(pane_id: str, birth: str):
         "source_account": account,
         "evidence_kind": kind,
         "size": size,
-        "native_targets": [{"claude": "codex", "codex": "claude"}[live.tool]] if session else [],
+        "native_targets": [{"claude": "codex", "codex": "claude"}[live.tool]]
+        if kind == "transcript" else [],
         "daemon_vendor": vendor,
         "targets": [{
             "key": key, "label": handoff.label(key), "vendor": handoff.vendor(key),
