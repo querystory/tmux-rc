@@ -138,10 +138,12 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     # recorded over a guess made before, and kept through a revision from another pane.
     sessions = {"999999901": ("s-writer", "0"), "999999902": ("s-worker", "0"),
                 "999999904": ("s-newer", "999999999999")}  # no such pids; s-newer started later
+    sessions["999999905"] = ("s-stranger", "0")  # runs in %11 now, never wrote a page
     monkeypatch.setattr(scratch.expunge, "identify", lambda birth, _screen: SimpleNamespace(
         session_id=sessions[birth][0], start=sessions[birth][1]))
+    monkeypatch.setattr(scratch, "wrote", lambda s, _name: s.session_id != "s-stranger")
     states = [{"pane_id": f"%{n}", "tool": "codex" if n == 9 else "claude",
-               "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10)]
+               "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10, 11)]
     folder = _folder(tmp_path, "tide-chart", time.time(), {
         "pane": "%7", "agent_session": "s-reader", "generated": ["agent_session"]})
 
@@ -168,6 +170,11 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     assert recorded({"pane": "%8"}, "wip") == "s-worker"
     assert recorded({"pane": "%9"}, "wip") == "s-worker"
     assert recorded({"pane": "%10"}, "wip") == "s-worker"
+    # A pane id another session runs under now (a tmux restart's, a Codex daemon's): the
+    # agent there never wrote the folder, so it is not recorded.
+    (tmp_path / "stray").mkdir()
+    (tmp_path / "stray" / "meta.json").write_text(json.dumps({"pane": "%11"}))
+    assert recorded(name="stray") is None
     # Rewritten while its pane was read: nothing saved, tried again on the next scan.
     (tmp_path / "wip2").mkdir()
     (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%8"}))
@@ -211,6 +218,20 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     scratch_publish.finished(tmp_path / "rep" / "meta.json")
     os.utime(tmp_path / "rep" / "report.html", (time.time() - 5, time.time() - 5))
     assert recorded(name="rep") == "s-writer"
+
+
+def test_a_session_wrote_a_folder_only_if_its_transcript_names_it(tmp_path):
+    session = scratch.expunge.Session("claude", "w1", tmp_path, tmp_path / "index", 1, "0")
+    assert not scratch.wrote(session, "tide-chart")  # no transcript yet
+    (tmp_path / "projects" / "p" / "w1").mkdir(parents=True)  # its subagents' dir
+    (tmp_path / "projects" / "p" / "w1.jsonl").write_text(
+        '{"cmd": "cat > $TMUXRC_SCRATCH_DIR/tide-chart/meta.json"}\n')
+    assert scratch.wrote(session, "tide-chart")
+    assert not scratch.wrote(session, "tide")
+    (tmp_path / "projects" / "p" / "w1" / "subagents").mkdir()  # a worker built this one
+    (tmp_path / "projects" / "p" / "w1" / "subagents" / "agent-a.jsonl").write_text(
+        '{"cmd": "cat > $TMUXRC_SCRATCH_DIR/tide/meta.json"}\n')
+    assert scratch.wrote(session, "tide")
 
 
 def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):

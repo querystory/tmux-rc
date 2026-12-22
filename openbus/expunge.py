@@ -282,10 +282,16 @@ def identify(pane_pid: str, screen: str, expected: str | None = None,
     # Each harness writes its transcript (the first two of _FILES) only once there is a turn;
     # agent-history's entry outlives the transcript's retention, so it counts as saved too.
     s = found[0]
-    if not (any(True for g in _FILES[s.harness][:2] for _ in s.root.glob(g.format(id=s.session_id)))
-            or (s.index / f"{s.session_id}.md").exists() or (s.index / s.session_id).is_dir()):
+    if not (transcripts(s) or (s.index / f"{s.session_id}.md").exists()
+            or (s.index / s.session_id).is_dir()):
         raise Empty("this agent has not saved a conversation yet")
     return s
+
+
+def transcripts(s: Session) -> list[Path]:
+    """The session's transcript (the first two of _FILES): its files, and a Claude
+    session's dir of subagents."""
+    return [p for g in _FILES[s.harness][:2] for p in s.root.glob(g.format(id=s.session_id))]
 
 
 def targets(s: Session) -> tuple[list[Path], list[Path]]:
