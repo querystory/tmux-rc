@@ -277,7 +277,8 @@ export function renderUsageView(root, all, options) {
     if (card.meters.length) // the fullest shown now, as readings change; a pick (pickBy) overrides it
       focusBy[card.type] = card.meters.reduce((a, b) => b.w.pct > a.w.pct ? b : a).id; // by its dirs: names need not be unique
     if (!isolated(card)) delete pickBy[card.type]; // a pick the account filter hid
-    const head = `<h3>${esc(title(card.type))} <small>${esc(card.type)}</small></h3>${card.meters.map(m => readout(m, now, card.type)).join('')
+    // An account's rows as one group (`uv-acct`), so a wrapping legend never parts a quota from its account.
+    const head = `<h3>${esc(title(card.type))} <small>${esc(card.type)}</small></h3>${card.meters.map((m, i, ms) => `${m.sub ? '' : '<span class="uv-acct">'}${readout(m, now, card.type)}${ms[i + 1]?.sub ? '' : '</span>'}`).join('')
       || '<span class="uv-none">Not reported for the accounts selected</span>'}`;
     if (card.head !== head) { // against what was written: the DOM re-spells entities, and a rewrite drops focus, so it is put back
       const was = card.headEl.contains(document.activeElement) && document.activeElement.dataset.id;

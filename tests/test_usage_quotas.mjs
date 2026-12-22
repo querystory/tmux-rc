@@ -20,6 +20,16 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     // An account's other quotas tucked under its row, their line and name only, without its chip again.
     assert.deepEqual(await weekly.locator(".uv-read").evaluateAll((els) => els.map((e) => [e.classList.contains("uv-sub"), !!e.querySelector(".acct-badge")])),
       [[false, true], [true, false], [false, true], [true, false], [false, true]]);
+    // On a desktop too narrow for one line, the legend wraps whole accounts: a quota stays on its account's line.
+    const wide = await api.open({ width: 760, height: 900 }, "light", "#view=usage");
+    const lines5h = await wide.locator(".uv-card").first().locator(".uv-head").evaluate(async (head) => {
+      while (!head.querySelector(".uv-sub")) await new Promise((r) => setTimeout(r, 50));
+      const top = (e) => Math.round(e.getBoundingClientRect().top);
+      return { lines: new Set([...head.querySelectorAll(".uv-read")].map(top)).size,
+        split: [...head.querySelectorAll(".uv-sub")].filter((e) => top(e) !== top(e.previousElementSibling)).length };
+    });
+    assert.ok(lines5h.lines > 1 && lines5h.split === 0, JSON.stringify(lines5h));
+    await wide.context().close();
     // One account, one colour; its quotas by their lines, the primary one solid (Antigravity's Gemini pool).
     // Each one's lines: its earlier windows, its current one, its forecast.
     const lines = () => weekly.locator(".uv-chart").evaluate((el) => window.echarts.getInstanceByDom(el).getOption().series

@@ -115,14 +115,19 @@ not a window (Antigravity, below): the question is still "which plan has room th
 and one chart answers it. So every quota of a window is one more series on that window's
 chart, and an account's quotas share its colour, so one account reads as one family. They
 are told apart twice over, never by colour alone: the row says the quota ("Work · Fable"), and
-the line's pattern differs. A provider with one account does not name it: its chip says the
+the line's pattern differs. An account's other quotas sit under its row, grouped with it so a
+wrapping legend never parts them: each shows its line and quota only ("· Fable"), not the
+account's chip again, since the row above already names the account. A provider with one account does not name it: its chip says the
 quota beside the provider's logo ("Gemini", "Claude & GPT"), or the provider for its plain one
 ("Codex"), as its row in the account menu does; an email repeated on every row said nothing and
 truncated differently on each. A provider with several keeps each account's chip, its quota
 after it. Each row leads with its line, so the lines align whatever the chips' widths. The
-patterns: an account's quotas
-take solid, dotted, dash-dot, long dashes, then dash-dot-dot in order (`DASHES`), the plain quota first, so it is the solid one
-(Antigravity has none, so its "Claude & GPT" is solid and "Gemini" dotted). Each row draws its
+patterns: an account's primary quota is solid, and only its others are patterned (dotted,
+dash-dot, long dashes, then dash-dot-dot, `DASHES`), so the pattern itself says "a model's own
+quota". The primary is the plain quota, or a Google login's own Gemini pool, so Antigravity's
+Gemini is solid and "Claude & GPT" dotted; it is read off the quota names /api/usage sends, in
+one comparator (`byQuota`). An account with no primary (Gemini CLI's Pro and Flash) has its
+first quota solid. Each row draws its
 line as its key. The account filter still saves its picks by row, a Google login with its
 family ("<login> Gemini"), and its menu picks or drops a login's rows together; a login counts
 as picked by any family's key saved for it, reported now or not. So a pick
