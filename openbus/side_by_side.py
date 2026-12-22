@@ -850,7 +850,8 @@ def owner(page: dict, states: list[dict]) -> dict | None:
         sid = Path((agent_history.indexed([sid]).get(sid) or {}).get("entry", "")).parent.name
     claims = [e for r in runs() for e in everyone(r) if e.get("session") in chain
               and (e.get("made") or {}).get(page["name"]) == page["inode"]
-              and not e.get("fresh")]  # Continue started another conversation in its pane
+              # one Continue started anew answers only for what it made since
+              and not (e.get("fresh") and (page["created"] or 0) < e.get("started", 0))]
     if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid() or tmux.pane_dead(
             e["pane"]):  # remain-on-exit keeps an exited one
         return None
