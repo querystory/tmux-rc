@@ -268,7 +268,7 @@ def test_a_scratch_description_dates_its_page_from_before_it_is_read(
     assert not cap.exists() and not log.exists()
 
 
-@pytest.mark.parametrize("env", [None, "low"])
+@pytest.mark.parametrize("env", [None, "low", "enormous"])
 def test_capture_names_the_thinking_the_call_used(log, tmp_path, monkeypatch, env):
     """Resolved before sending, so a replay never inherits its own environment's setting."""
     cap = tmp_path / "capture.jsonl"
@@ -278,11 +278,45 @@ def test_capture_names_the_thinking_the_call_used(log, tmp_path, monkeypatch, en
         monkeypatch.delenv("TMUXRC_LLM_THINKING", raising=False)
     else:
         monkeypatch.setenv("TMUXRC_LLM_THINKING", env)
-    monkeypatch.setattr(llm, "_generate", lambda **_: SimpleNamespace(text="{}"))
+    sent = []
+
+    def generate(config, **_):
+        level = config.thinking_config and config.thinking_config.thinking_level
+        sent.append(level.value.lower() if level else "")
+        return SimpleNamespace(text="{}")
+    monkeypatch.setattr(llm, "_generate", generate)
     llm.classify_text("system", "shed colours")
     llm.one_sentence("shed colours")
     calls = [c for c in map(json.loads, cap.read_text().splitlines()) if "text" in c]
-    assert [c["thinking"] for c in calls] == [env or ""] * 2
+    expected = env if env == "low" else ""  # an unknown level is not sent
+    assert [c["thinking"] for c in calls] == sent == [expected, ""]
+
+
+def test_capture_names_no_thinking_for_a_compatible_endpoint(log, tmp_path, monkeypatch):
+    cap = tmp_path / "capture.jsonl"
+    monkeypatch.setattr(llm, "_CAPTURE", str(cap))
+    monkeypatch.setattr(llm, "_captured", set())
+    for name, value in {"API": "openai", "MODEL": "m", "THINKING": "low",
+                        "BASE_URL": "https://gateway.example/s3cret/v1"}.items():
+        monkeypatch.setenv(f"TMUXRC_LLM_{name}", value)
+    monkeypatch.setattr(llm.llm_compatible, "complete", lambda *_a, **_k: ("{}", (1, 0, 1)))
+    assert llm.classify_text("system", "shed colours") == {}
+    assert json.loads(cap.read_text().splitlines()[1])["thinking"] == ""
+    assert "s3cret" not in cap.read_text()
+
+
+@pytest.mark.parametrize(("project", "name"), [
+    ("garden", "GOOGLE_VERTEX_BASE_URL"), ("", "GOOGLE_GEMINI_BASE_URL")])
+def test_a_destination_tells_gateways_apart_without_their_urls(monkeypatch, project, name):
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", project)
+    monkeypatch.delenv(name, raising=False)
+    seen = {llm.destination(None)}
+    for word in ("hunter", "fisher"):
+        monkeypatch.setenv(name, f"https://user:{word}@gateway.example/?key={word}")
+        seen.add(llm.destination(None))
+        assert word not in llm.destination(None)
+        assert "gateway.example" not in llm.destination(None)
+    assert len(seen) == 3
 
 
 def test_a_report_is_dated_from_before_its_pane_is_resolved(log, monkeypatch):

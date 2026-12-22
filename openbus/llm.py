@@ -48,12 +48,14 @@ def genai_types():
 
 # Gemini 3.1 Flash Lite — cheap/fast, strong at reading terminal text & screenshots.
 # Override with TMUXRC_GEMINI_MODEL if a newer flash-lite ships.
-_MODEL = os.environ.get("TMUXRC_GEMINI_MODEL", "gemini-3.1-flash-lite")
+DEFAULT_MODEL = "gemini-3.1-flash-lite"
+_MODEL = os.environ.get("TMUXRC_GEMINI_MODEL", DEFAULT_MODEL)
 # Flash-Lite pricing (USD per 1M tokens); override if it changes. These defaults were
 # 2.5-flash-lite's prices ($0.10/$0.40) long after the model moved to 3.1 — every cost
 # this daemon ever reported was ~2.5x under reality. Cached input bills at 10% of list.
-_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", "0.25"))
-_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "1.50"))
+DEFAULT_RATES = (0.25, 1.50)
+_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", DEFAULT_RATES[0]))
+_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", DEFAULT_RATES[1]))
 # The list prices of a model a call may name in place of _MODEL, each from when it applies: its
 # cost is its own, never _MODEL's. (from, USD per 1M tokens in, out); ai.google.dev, Dec 2026.
 QUALITY = "gemini-3.8-flash"
@@ -158,25 +160,37 @@ def dated():
 
 
 def destination(endpoint) -> str:
-    """Where a call goes, without secrets, so a replay can go to the same place."""
+    """Where a call goes, so a replay can go to the same place. A URL is hashed: a gateway's
+    may carry a credential, which has no place in the capture."""
+    def hashed(url: str) -> str:
+        return url and hashlib.sha256(url.encode()).hexdigest()[:16]
+
     if endpoint is not None:
-        return f"{endpoint.api}:{endpoint.base_url.geturl()}"
+        return f"{endpoint.api}:{hashed(endpoint.base_url.geturl())}"
     if provider() == "vertex":
         return (f"vertex:{os.environ['GOOGLE_CLOUD_PROJECT']}:"
                 f"{os.environ.get('VERTEX_AI_REGION_GEMINI', 'global')}:"
-                f"{os.environ.get('GOOGLE_VERTEX_BASE_URL', '')}")
-    return f"gemini-api:{os.environ.get('GOOGLE_GEMINI_BASE_URL', '')}"  # the SDK's overrides
+                f"{hashed(os.environ.get('GOOGLE_VERTEX_BASE_URL', ''))}")
+    # The SDK's own overrides, both.
+    return f"gemini-api:{hashed(os.environ.get('GOOGLE_GEMINI_BASE_URL', ''))}"
+
+
+def _vet(fd: int, path: str, flags: int) -> None:
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):  # a FIFO would hand the text to its reader
+        raise OSError(f"{path} is not a regular file")
+    if flags & (os.O_WRONLY | os.O_RDWR):
+        os.fchmod(fd, 0o600)  # a file that already existed kept its own mode
+    elif info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        # A reader leaves the mode alone, and sends on what it reads: only the user's words.
+        raise OSError(f"{path} belongs to, or can be written by, another user")
 
 
 def _owner_only(path: str, flags: int) -> int:
     # Nonblocking: opening a FIFO planted at the path would wait for a reader, lock held.
     fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-    if not stat.S_ISREG(os.fstat(fd).st_mode):  # a FIFO would hand the text to its reader
-        os.close(fd)
-        raise OSError(f"{path} is not a regular file")
     try:
-        if flags & (os.O_WRONLY | os.O_RDWR):  # a reader leaves the mode alone
-            os.fchmod(fd, 0o600)  # a file that already existed kept its own mode
+        _vet(fd, path, flags)
     except OSError:
         os.close(fd)
         raise
@@ -1131,22 +1145,25 @@ def _unwrap_json_fence(text: str) -> str:
 _THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
 
 
-def _thinking(thinking: str | None) -> str:
-    """`thinking`, else TMUXRC_LLM_THINKING, else "" (none): resolved before a call, so its
-    capture names the setting and a replay never inherits a different environment's."""
-    return os.environ.get("TMUXRC_LLM_THINKING", "") if thinking is None else thinking
+def _thinking(thinking: str | None, endpoint=None) -> str:
+    """The level a structured call sends: `thinking`, else TMUXRC_LLM_THINKING; "" for none, as
+    a compatible `endpoint` always gets. Resolved before a call, so its capture names what was
+    sent and a replay never inherits a different environment's."""
+    if endpoint is not None:
+        return ""
+    raw = os.environ.get("TMUXRC_LLM_THINKING") if thinking is None else thinking
+    val = (raw or "").strip().lower()
+    if val and val not in _THINKING_LEVELS:
+        logger.warning("Ignoring unknown thinking setting %r", raw)
+        return ""
+    return val
 
 
 def _thinking_config(thinking: str | None, types):
-    """A Gemini thinking level from `thinking`, else TMUXRC_LLM_THINKING; unset sends none.
-    No zero budget: Google warns it can fail Gemini 3 calls, and minimal is the floor."""
-    raw = os.environ.get("TMUXRC_LLM_THINKING") if thinking is None else thinking
-    val = (raw or "").strip().lower()
-    if val in _THINKING_LEVELS:
-        return types.ThinkingConfig(thinking_level=val)
-    if val:
-        logger.warning("Ignoring unknown thinking setting %r", raw)
-    return None
+    """A Gemini thinking level (see _thinking), or None to send none. No zero budget: Google
+    warns it can fail Gemini 3 calls, and minimal is the floor."""
+    level = _thinking(thinking)
+    return types.ThinkingConfig(thinking_level=level) if level else None
 
 
 def classify_text(
@@ -1177,12 +1194,12 @@ def classify_text(
     # every call, so it can't tell one call from another or spot a resend.
     # The uid too: split panes share a window label.
     epoch = trace_epoch() if epoch is None else epoch
-    thinking = _thinking(thinking)
     who = pane_label
     backend, model, usage = "configuration", None, None
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
+        thinking = _thinking(thinking, endpoint)
         who = f"{pane_label} {pane_uid} {hashlib.sha256(text.encode()).hexdigest()[:12]}"
         result, usage = _ask(endpoint, system, text, epoch, image_png=image_png, thinking=thinking)
         _trace(epoch, f"IN{'+img' if image_png else ''} [{who}]: {text[-500:]!r}",
@@ -1273,14 +1290,14 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
-        answer, usage = _ask(endpoint, None, prompt, thinking=(thinking := _thinking(None)))
+        answer, usage = _ask(endpoint, None, prompt)
     except Exception as e:  # noqa: BLE001
         if billed := getattr(e, "usage", None):
             _record(billed, backend, model, kind)
         _failure(e, t0, backend, kind, epoch)
         return None
     _record(usage, backend, model, kind)
-    _capture(epoch, kind, endpoint, model, None, prompt, thinking, answer, usage)
+    _capture(epoch, kind, endpoint, model, None, prompt, "", answer, usage)  # sends no thinking
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _success(t0)
     return answer
@@ -1304,9 +1321,11 @@ def _tokens_cost(resp, model: str | None = None) -> tuple[int, int, int, float]:
     # Thinking is billed as output, and a thinking model spends most of its output there.
     out_tok = (getattr(u, "candidates_token_count", 0) or 0) + (
         getattr(u, "thoughts_token_count", 0) or 0)
-    per_in, per_out = rates(model)
-    cost = ((in_tok - cached) + cached * 0.1) / 1e6 * per_in + out_tok / 1e6 * per_out
-    return in_tok, cached, out_tok, cost
+    return in_tok, cached, out_tok, gemini_cost(in_tok, cached, out_tok, rates(model))
+
+
+def gemini_cost(in_tok: int, cached: int, out_tok: int, per_m: tuple[float, float]) -> float:
+    return ((in_tok - cached) + cached * 0.1) / 1e6 * per_m[0] + out_tok / 1e6 * per_m[1]
 
 
 def _log_usage(kind: str, backend: str, model: str, usage) -> None:
