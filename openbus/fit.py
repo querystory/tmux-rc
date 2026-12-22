@@ -81,7 +81,8 @@ def answer_key(rows: str) -> str:
     still counts), and a box's
     gutters on each row with their padding. A box is only the dialog's own: framed on its
     rows from column 0 (a `╭` top, then only `│…│` rows) and still open at the last row,
-    since question_rows ends at the last option, inside it. Its rows key as one `│ … │`
+    since question_rows ends at the last option's text, inside it, which leaves that row
+    without its right gutter. Its rows key as one `│ … │`
     cell, so its text may rewrap, opened and closed by the one gutter glyph it uses (a
     row that swaps `│` for `┃` is another command). A box mixing both glyphs keys row by
     row, gutters and all, since which side or row each sits on is content, and so does
@@ -96,6 +97,9 @@ def answer_key(rows: str) -> str:
     mid-word wrap ("--dry-" / "run") keeps the key changed, costing a reparse rather than a
     collision."""
     lines = rows.split("\n")
+    last = lines[-1].rstrip()
+    if len(lines) > 1 and last[:1] in _GUTTERS and last[-1] not in _GUTTERS:
+        lines[-1] = f"{last} {last[0]}"  # cut at the option's text: close it as its box does
     inside: set[int] = set()  # rows between a box's own top and bottom
     top = None
 

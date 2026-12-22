@@ -467,11 +467,13 @@ def test_a_reflow_ignores_timers_but_not_news():
     assert not watcher._reflowed(f"the release\n{screen}ships on\nthursday\n", wide)
 
 
-def test_fit_reflow_with_a_menu_question_keeps_the_card_and_frame(monkeypatch):
+@pytest.mark.parametrize("style", ["menu", "cursor"])
+def test_fit_reflow_with_a_menu_question_keeps_the_card_and_frame(monkeypatch, style):
     """Reflowing a pane holding a menu question does not reparse when its reflow-invariant
     frame_fp still matches, and still reparses if the menu's command changed under the
-    redraw (even when _fingerprint strips the duration)."""
-    menu = {"prompt": "Run this command?", "answer_style": "menu",
+    redraw (even when _fingerprint strips the duration). A cursor picker is read again:
+    its picker digest is the screen as laid out."""
+    menu = {"prompt": "Run sleep 10s?", "answer_style": style,
             "options": ["Yes", "No"]}
     narrow = f"{'─' * 40}\nRun sleep 10s?\n> 1. Yes\n  2. No\n"
     wide = f"{'─' * 100}\nRun sleep 10s?\n> 1. Yes\n  2. No\n"
@@ -503,6 +505,9 @@ def test_fit_reflow_with_a_menu_question_keeps_the_card_and_frame(monkeypatch):
     screens[0] = wide
     monkeypatch.setattr(fit, "just_resized", lambda *a: "redraw")
     w._tick()
+    if style == "cursor":
+        assert len(parses) == 2
+        return
     assert len(parses) == 1
     monkeypatch.setattr(fit, "just_resized", lambda *a: "settled")
     w._tick()

@@ -74,6 +74,7 @@ class Sample:
     capture: str
     expected: dict
     repository: str | None = None
+    known_repositories: tuple[str, ...] = ()  # other local checkouts' GitHub repositories
     title: str | None = None  # tmux pane title, for agents identified by it (omp)
     prior: tuple[str, ...] = ()  # earlier frames, sent with the capture as in production
     reply: str | None = None  # the agent's last transcript message, as the watcher reads it
@@ -89,6 +90,7 @@ class Sample:
             description=d.get("description", ""),
             current_command=d.get("current_command", "bash"),
             repository=d.get("repository"),
+            known_repositories=tuple(d.get("known_repositories", ())),
             title=d.get("title"),
             prior=tuple(d.get("prior", ())),
             reply=d.get("reply"),
@@ -134,8 +136,8 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
          patch.object(tmux, "proc_read", lambda p, _name: procs[p]):  # program() reads it
         return classify(
             pane, sample.capture, llm_fn=llm_fn, prior=list(sample.prior),
-            repository=sample.repository, replies_fn=llm_fn, reply=sample.reply,
-            turn_live=sample.turn_live,
+            repository=sample.repository, known=sample.known_repositories,
+            replies_fn=llm_fn, reply=sample.reply, turn_live=sample.turn_live,
         )
 
 
@@ -190,16 +192,21 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
     reads around a menu's prompt), `items` (the list rows a typed question names) and
     `subject` (the paragraph leading into them) are pinned too. The model quotes items and
     subject, so items are scored by the labels they lead with ("1", "B") and subject by its
-    presence; `context` is read by code and is exact. An `ask` pinned null asserts a menu
-    is NOT restated (a present one is left to the judge)."""
+    presence; `context` is read by code and is exact. `picker` is scored by presence: code
+    sets it only where the model's highlighted label is on screen, so a tap can walk it. An
+    `ask` pinned null asserts a menu is NOT restated (a present one is left to the judge)."""
     if field is None:
         return None
     if isinstance(field, dict):
         vals = tuple(_keymap(field.get(k)) if k == "keymap" else _labels(field.get(k))
-                     if k == "items" else bool(field.get(k)) if k in {"subject", "picker_layout"}
-                     else field.get(k) for k in extra)
+                     if k == "items" else bool(field.get(k)) if k in _PRESENCE
+                     else (isinstance(v := field.get(k), bool), v) if k == "free_text"
+                     else field.get(k) for k in extra)  # free_text: JS false !== 0
         return ("present", field.get("answer_style"), *vals)
     return ("present", None) if field else None
+
+
+_PRESENCE = {"subject", "picker"}  # question fields scored by presence
 
 
 def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
@@ -251,7 +258,8 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # question — presence + answer_style, plus whichever cursor/context fields the sample pins
     want_q = expected.get("question")
     extra = tuple(k for k in ("selected", "keymap", "context", "items", "subject",
-                              "options", "ask", "picker_layout")  # ask: only its absence
+                              "free_text", "options", "ask", "picker")
+                  # ask: only its absence
                   if isinstance(want_q, dict) and k in want_q and (k != "ask" or not want_q[k]))
     cq, eq = _shape(candidate.get("question"), extra), _shape(want_q, extra)
     # `optional`: a handoff's Send it is the ask, so the model may quote it as a question or not.
@@ -298,6 +306,9 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     prompt = str(got_q.get("prompt")) if isinstance(got_q, dict) else ""
     if quoted := [t for t in (want_q or {}).get("prompt_excludes", []) if t in prompt]:
         diffs.append(f"question.prompt: quotes {quoted!r}")
+    # Opt-in: the exact line the prompt must quote, when one line on screen is the ask.
+    if (want_p := (want_q or {}).get("prompt_is")) is not None and prompt.strip() != want_p:
+        diffs.append(f"question.prompt: got {prompt!r} want {want_p!r}")
     # Opt-in: the question as the phone prints it (its ask, else its prompt), away from the
     # screen: words it must carry, and words neither it nor a reply pill (above) may (a bare row
     # number says nothing there).
@@ -494,6 +505,12 @@ def evaluate(sample: Sample, classify_llm, judge_llm) -> Result:
     when structured already failed) run the free-text judge. Pass = both."""
     candidate = run_classifier(sample, classify_llm)
     struct_ok, diffs = score_structured(candidate, sample.expected)
+    # Opt-in: the rows a tap is held to (classify.question_rows) must hold the command the
+    # question approves.
+    held, q = (sample.expected.get("question") or {}).get("rows_hold"), candidate.get("question")
+    rows = classify_mod.question_rows(q if isinstance(q, dict) else {}, sample.capture)
+    if held and held not in rows:
+        struct_ok, diffs = False, [*diffs, f"question: its rows lack {held!r}: {q!r}"]
     judge_ok, reason = judge_freetext(sample, candidate, judge_llm)
     return Result(
         name=sample.name,
