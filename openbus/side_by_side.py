@@ -841,23 +841,17 @@ def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[s
 def owner(page: dict, states: list[dict]) -> dict | None:
     """The open pane (its state) of the one entry whose record says it made this folder of
     scratch, the same folder (`made`, by inode), for the viewer to reply to when no open pane
-    runs its writer: only in its recorded conversation, and only where that conversation (or
-    a subagent under it) is the writer a transcript names. With none named, its pane stamp
-    counts, unless an update in progress names another pane (a reviser's), and never a Codex
-    entry's: every Codex session stamps one pane."""
-    def mine(e: dict) -> bool:
-        if not ((e.get("made") or {}).get(page["name"]) == page["inode"] and e.get("session")
-                and e["server"] == tmux.server_uid()):
-            return False
-        chain, sid = set(), page["session_id"]
-        while sid and sid not in chain:  # up through the subagents, each indexed under its parent
-            chain.add(sid)
-            sid = Path((agent_history.indexed([sid]).get(sid) or {}).get("entry", "")).parent.name
-        if chain:
-            return e["session"] in chain
-        return e["icon"] != "codex" and not (page["updating"] and page["pane"] != e["pane"])
-    claims = [e for r in runs() for e in everyone(r) if mine(e)]
-    if len(claims) != 1 or tmux.pane_dead((e := claims[0])["pane"]):  # remain-on-exit
+    is found running its writer (an Antigravity pane, a Codex one whose status bar shows no
+    session): only where the writer a transcript names is that entry's conversation, or a
+    subagent under it. A pane stamp alone is never enough: a daemon or a reviser writes one."""
+    chain, sid = set(), page["session_id"]
+    while sid and sid not in chain:  # up through the subagents, each indexed under its parent
+        chain.add(sid)
+        sid = Path((agent_history.indexed([sid]).get(sid) or {}).get("entry", "")).parent.name
+    claims = [e for r in runs() for e in everyone(r) if e.get("session") in chain
+              and (e.get("made") or {}).get(page["name"]) == page["inode"]]
+    if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid() or tmux.pane_dead(
+            e["pane"]):  # remain-on-exit keeps an exited one
         return None
     at = (e["pane"], e.get("birth"))  # that pane, not another under its id since
     return next((s for s in states if (s.get("pane_id"), s.get("birth")) == at), None)
