@@ -149,7 +149,12 @@ export function liveRecent(read, paint) {
     return read().then((r) => { if (ask === latest) { done = rev ?? done; paint(r); } }, () => {})
       .finally(() => { if (ask === latest) asking = undefined; });
   };
-  return { load: () => load(), seen: (rev) => rev === undefined || rev === done || rev === asking ? null : load(rev) };
+  return { load: () => load(), seen: (rev) => {
+    if (rev === undefined || rev === asking) return null;
+    if (rev !== done) return load(rev);
+    if (asking !== undefined) { latest++; asking = undefined; } // back to what is shown: a read for another version is stale
+    return null;
+  } };
 }
 export const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
 // A stale pane's age is how long nothing has used it, and beside it what keeping it costs.
