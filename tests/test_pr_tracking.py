@@ -1,6 +1,7 @@
 """PR associations are semantic classifier evidence accumulated for a pane lifetime."""
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -172,12 +173,23 @@ def test_repository_cache_retries_failures_and_refreshes_changed_origins(monkeyp
     assert w._repository_for(pane) == "org/renamed"
 
 
+def test_known_repositories_are_the_fleets_checkouts(monkeypatch):
+    repos = {"/a": "example-org/widgets", "/b": None, "/c": "example-org/gears"}
+    monkeypatch.setattr(W, "github_repository", repos.get)
+    w = Watcher(None)
+    for i, cwd in enumerate([*repos, "/a"]):
+        pane = _Pane()
+        pane.id, pane.cwd = f"%{i}", cwd
+        w._repository_for(pane)
+    assert w._known_repositories() == ("example-org/gears", "example-org/widgets")
+
+
 def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
     monkeypatch.setattr(W, "backing_off", lambda: False)
     monkeypatch.setattr(W.tmux, "capture_pane", lambda *args, **kwargs: "scrollback")
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "server:%1")
 
-    def bootstrap(pane, text, llm_fn, repository=None):
+    def bootstrap(pane, text, llm_fn, repository=None, known=()):
         assert repository == "example-org/example-app"
         return {
             "summary": "Addressed review feedback",
@@ -245,3 +257,79 @@ def test_a_new_conversation_in_the_pane_does_not_inherit_the_last_ones_prs(monke
     s = w._finish({"pane_id": "%1"}, _Pane())
     assert [p["number"] for p in s["stale"]["prs"]] == [2, 3]  # the verdict never reads #1
     assert [p["number"] for p in s["prs"]] == [1, 2, 3]  # the links are the pane's, as ever
+
+
+def _numbers(prs):
+    return [(p["number"], p.get("session")) for p in prs]
+
+
+def test_a_codex_threads_prs_carry_its_id_and_an_untied_one_gains_it(monkeypatch):
+    w, shown = Watcher(None), None
+    monkeypatch.setattr(W.transcript, "claude_session", lambda pane: None)
+    monkeypatch.setattr(W.transcript, "codex_session", lambda pane, text: shown)
+    pr = {"repo": "example-org/example-app", "number": 1}
+    w._accumulate_prs("%1", [pr, {**pr, "number": 2}], _Pane(), "a bar cut short")
+    assert _numbers(w._prs["%1"]) == [(1, None), (2, None)]  # as before: the thread is unknown
+    shown = (Path("/x/.codex"), "thread-1")
+    w._accumulate_prs("%1", [pr], _Pane(), "a bar with the id")
+    assert _numbers(w._prs["%1"]) == [(2, None), (1, "thread-1")]
+    shown = None
+    w._accumulate_prs("%1", [pr], _Pane(), "a bar cut short")
+    assert _numbers(w._prs["%1"])[-1] == (1, "thread-1")  # an unknown thread unties nothing
+
+
+@pytest.mark.parametrize("moves", ["after the listing", "in a read"])
+def test_a_moved_sessions_prs_are_in_its_new_pane_at_once_and_outlive_the_tick_under_way(
+        monkeypatch, moves):
+    w = Watcher(None, use_llm=False)
+    pr = {"repo": "example-org/example-app", "number": 1}
+    w._prs["%1"] = [{**pr, "session": "old", "state": "MERGED"}, {**pr, "number": 2},
+                    {**pr, "number": 3, "session": "another conversation"}]
+
+    def move(now):
+        if now != moves or w.session_prs("%7", "new"):
+            return
+        w._accumulate_prs("%7", [{**pr, "number": 4, "session": "new"}])  # read already
+        with w._pane_lock("%7"):  # a read of the new pane holds its lock: the move goes on
+            mover = threading.Thread(target=w.carry_prs, args=("%1", "old", "%7", "new"))
+            mover.start()
+            mover.join(5)
+            assert not mover.is_alive()
+
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: [_Pane()])  # never the new window
+    monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
+    monkeypatch.setattr(W.fit, "release_attached", lambda rows: move("after the listing"))
+    monkeypatch.setattr(w, "_tick_pane", lambda pane, *_: move("in a read") or {"pane_id": "%1"})
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+    w._tick()
+    moved = w.session_prs("%7", "new")
+    assert _numbers(moved) == [(1, "new"), (2, None), (4, "new")]  # its own work last
+    assert moved[0]["state"] == "MERGED"
+    assert len(w._prs["%1"]) == 3  # a copy: the source keeps its own
+    moves = None
+    w._tick()
+    assert "%7" not in w._prs  # closed before it was ever seen: nothing is left behind
+
+
+@pytest.mark.parametrize("read", ["live", "summary"])
+def test_both_reads_tie_a_codex_pr_to_the_thread_on_their_screen(monkeypatch, read):
+    sid = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+    screen = f"› Ask Codex to do anything\n  {sid} · gpt-6-sol medium · ~/src/app · Ready"
+    found = {"working_prs": [{"repo": "example-org/example-app", "number": 1}], "events": []}
+    monkeypatch.setattr(W.transcript, "_programs", lambda pid: {"codex"})
+    monkeypatch.setattr(W.transcript, "claude_session", lambda pane: None)
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda *_a, **_k: screen)
+    monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "server:%1")
+    monkeypatch.setattr(W, "github_repository", lambda cwd: "example-org/example-app")
+    monkeypatch.setattr(W, "classify", lambda *_a, **_k: {"tool": "codex", "activity": "idle",
+                                                           **found})
+    monkeypatch.setattr(W, "bootstrap", lambda *_a, **_k: {"summary": "s", "name": None, **found})
+    w = Watcher(None, use_llm=True)
+    w._forced_this_tick = set()
+    if read == "live":
+        w._tick_pane(_Pane())
+    else:
+        w._maybe_bootstrap([_Pane()])
+    assert _numbers(w._prs["%1"]) == [(1, sid)]

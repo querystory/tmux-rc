@@ -53,6 +53,10 @@ _MODEL = os.environ.get("TMUXRC_GEMINI_MODEL", "gemini-3.1-flash-lite")
 # this daemon ever reported was ~2.5x under reality. Cached input bills at 10% of list.
 _IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", "0.25"))
 _OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "1.50"))
+# The list prices of a model a call may name in place of _MODEL, each from when it applies: its
+# cost is its own, never _MODEL's. (from, USD per 1M tokens in, out); ai.google.dev, Dec 2026.
+QUALITY = "gemini-3.8-flash"
+_RATES = {QUALITY: ((0, 0.75, 3.75), (1798761600, 1.50, 7.50))}  # doubles on 2027-01-01
 _COMPAT_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", "0"))
 _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 
@@ -190,15 +194,17 @@ _TIMEOUT_MS = int(os.environ.get("TMUXRC_LLM_TIMEOUT_MS", "20000"))
 _DEADLINE_S = _TIMEOUT_MS / 1000 + 10
 _MAX_CALLS = 8
 _slots = threading.BoundedSemaphore(_MAX_CALLS)
+_ask_slots = threading.BoundedSemaphore(2)  # ask's own: a person's call never takes a pane's
 
 
-def _generate(**kwargs):
+def _generate(deadline: float | None = None, slots=None, **kwargs):
     """generate_content under the overall deadline (see _DEADLINE_S)."""
-    return _with_deadline(lambda: _client().models.generate_content(**kwargs), "vertex")
+    return _with_deadline(lambda: _client().models.generate_content(**kwargs), "vertex", deadline,
+                          slots)
 
 
-def _with_deadline(request, backend: str):
-    slots = _slots  # the one this call took, released by this call's thread
+def _with_deadline(request, backend: str, deadline: float | None = None, slots=None):
+    slots = slots or _slots  # the one this call took, released by this call's thread
     if not slots.acquire(blocking=False):
         raise TimeoutError
     future = Future()
@@ -216,7 +222,7 @@ def _with_deadline(request, backend: str):
     except RuntimeError:
         slots.release()
         raise
-    return future.result(timeout=_DEADLINE_S)
+    return future.result(timeout=deadline or _DEADLINE_S)
 
 
 _client_lock = threading.Lock()
@@ -343,7 +349,8 @@ def backing_off() -> bool:
     return _backoff_remaining() > 0
 
 
-def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Google") -> str:
+def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Google",
+                      private: bool = False) -> str:
     """Log an LLM failure and return a short user-facing message.
 
     Known operational failures — quota, expired auth, timeouts, HTTP status, a
@@ -380,9 +387,11 @@ def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Goo
     elif "Reauthentication is needed" in message or "RefreshError" in type(e).__name__:
         short = "Google auth expired — run: gcloud auth application-default login"
         _arm_backoff(short, t0)
-    elif "timeout" in message.lower():
+    elif "timeout" in message.lower() or "DEADLINE_EXCEEDED" in message:
         short = "Vertex request timed out" if google else f"{backend} request timed out"
         _arm_backoff(short, t0)
+    elif private:  # its text may echo what was sent: its type alone
+        short = f"{backend} request failed ({type(e).__name__})"
     else:
         short = message[:200]
         # exc_info=e, not True: this helper is called from the handler rather than being
@@ -394,13 +403,13 @@ def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Goo
 
 
 def _rate_limited(t0: float) -> str:
-    delay = _arm_backoff("rate limited (429)", t0)
-    short = f"rate limited (429) — backing off {delay:.0f}s"
+    delay = t0 and _arm_backoff("rate limited (429)", t0)  # 0: a call that waits for no one (ask)
+    short = "rate limited (429)" + (f" — backing off {delay:.0f}s" if delay else "")
     logger.warning("LLM %s", short)
     return short
 
 
-def _parse_json(text: str, epoch: int | None = None) -> dict:
+def _parse_json(text: str, epoch: int | None = None, *, redact: bool = False) -> dict:
     """Parse the model's JSON reply, tolerating trailing garbage.
 
     flash-lite sometimes emits a valid object and then keeps going (e.g. the same block
@@ -417,11 +426,507 @@ def _parse_json(text: str, epoch: int | None = None) -> dict:
         logger.warning(
             "LLM model returned trailing data after JSON; salvaged first object"
         )
-        _trace(_trace_epoch if epoch is None else epoch,
-               f"TRAILING after salvaged JSON: {stripped[end:][:500]!r}")
+        if not redact:
+            _trace(_trace_epoch if epoch is None else epoch,
+                   f"TRAILING after salvaged JSON: {stripped[end:][:500]!r}")
     if not isinstance(obj, dict):
         raise llm_compatible.InvalidCompletionError
     return obj
+
+
+# Explicit Vertex/Gemini context caching (see docs/design/llm-caching.md). Implicit prefix
+# caching misses on parser calls (~0% hit rate), whereas an explicit CachedContent holding
+# the system prompt gets deterministic 90%-discounted hits. Only prompts >= _CACHE_MIN_CHARS
+# (~4k tokens, Gemini 3.x minimum) and seen >= _CACHE_MIN_HITS times within
+# _CACHE_HIT_WINDOW_S are cached, starting at a 10m TTL and extending to full TTL on active
+# refresh. Create/update runs on a bounded background worker pool isolated from _slots so
+# caching never adds latency to pane reads or starves generation calls.
+_CACHE_DISABLED = frozenset({"0", "false", "off", "no"})
+_CACHE_MIN_CHARS = 16_000
+_CACHE_DEFAULT_TTL_S = 1800
+_CACHE_INITIAL_TTL_S = 600
+_CACHE_MARGIN_S = 120
+_CACHE_MIN_HITS = 3
+_CACHE_HIT_WINDOW_S = 600
+_CACHE_RENEW_WINDOW_S = 240
+_CACHE_RETRY_PERM_S = 3600
+_CACHE_RETRY_TEMP_S = 300
+_CACHE_MAX_WORKERS = 4
+_cache_slots = threading.BoundedSemaphore(_CACHE_MAX_WORKERS)
+_bad_ttl_warned: str | None = None
+_BOOTTIME = getattr(time, "CLOCK_BOOTTIME", None)
+
+
+def _cache_now() -> float:
+    """Monotonic clock that advances across host suspend (Linux CLOCK_BOOTTIME), so cache
+    expiry bounds stay aligned with Gemini's server clock across host sleep."""
+    return time.clock_gettime(_BOOTTIME) if _BOOTTIME is not None else time.monotonic()
+
+
+class _CacheEntry:
+    __slots__ = (
+        "ambiguous_update",
+        "cached_hits",
+        "hits",
+        "inflight",
+        "live",
+        "probe_retry_after",
+        "retry_after",
+        "server_expire",
+        "used",
+    )
+
+    def __init__(self) -> None:
+        self.live: tuple[str, float, float] | None = None  # (name, safe_until, max_until)
+        self.used = False                           # True once current live cache served a call
+        self.inflight = False                       # True while background create/update/probe runs
+        self.ambiguous_update: float | None = None  # pre-bump orig_max_until after timeout/5xx
+        self.server_expire: float | None = None     # last confirmed server expire_time timestamp
+        self.retry_after: float | None = None
+        self.probe_retry_after = 0.0                # throttles caches.get() without blocking create
+        self.hits: list[float] = []                 # last <= _CACHE_MIN_HITS request stamps
+        self.cached_hits: list[float] = []          # last <= _CACHE_MIN_HITS cached read stamps
+
+
+_cache_lock = threading.Lock()  # guards only in-memory cache state; never held across I/O
+_prompt_caches: dict[tuple[str, str, str, str, str], _CacheEntry] = {}
+_cache_workers: set[threading.Thread] = set()
+
+
+def _clear_prompt_caches() -> None:
+    with _cache_lock:
+        _prompt_caches.clear()
+
+
+def _wait_prompt_caches(timeout: float = 5.0) -> None:
+    """Wait for any in-flight background cache workers to finish (for deterministic tests)."""
+    with _cache_lock:
+        workers = list(_cache_workers)
+    for worker in workers:
+        worker.join(timeout)
+
+
+def _cache_enabled() -> bool:
+    return os.environ.get("TMUXRC_LLM_CACHE", "").strip().lower() not in _CACHE_DISABLED
+
+
+def _cache_ttl_s() -> int:
+    global _bad_ttl_warned  # noqa: PLW0603 - warn once per distinct invalid env value
+    raw = (os.environ.get("TMUXRC_LLM_CACHE_TTL_S") or "").strip()
+    if not raw:
+        return _CACHE_DEFAULT_TTL_S
+    try:
+        return max(60, int(raw))
+    except ValueError:
+        if _bad_ttl_warned != raw:
+            _bad_ttl_warned = raw
+            logger.warning(
+                "Ignoring invalid TMUXRC_LLM_CACHE_TTL_S=%r; using %ds",
+                raw, _CACHE_DEFAULT_TTL_S,
+            )
+        return _CACHE_DEFAULT_TTL_S
+
+
+def _cache_key(model: str, system: str) -> tuple[str, str, str, str, str]:
+    dest = provider()
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT", "") if dest == "vertex" else ""
+    location = os.environ.get("VERTEX_AI_REGION_GEMINI", "global") if dest == "vertex" else ""
+    return dest, project, location, model, hashlib.sha256(system.encode()).hexdigest()
+
+
+def _error_code(exc: BaseException) -> int | None:
+    code = getattr(exc, "code", None)
+    return code if isinstance(code, int) else None
+
+
+def _note_cache_failure(
+    entry: _CacheEntry, exc: Exception, op: str, *, min_cooldown: int = 0,
+) -> None:
+    code = _error_code(exc)
+    base = _CACHE_RETRY_PERM_S if code in (400, 403, 404, 501) else _CACHE_RETRY_TEMP_S
+    cooldown = max(base, min_cooldown)
+    now = _cache_now()
+    with _cache_lock:
+        entry.retry_after = max(entry.retry_after or 0.0, now + cooldown)
+        remaining = round(max(0.0, entry.retry_after - now))
+        keep_live = op == "update" and entry.live is not None and now < entry.live[1]
+    effect = (
+        "pausing renewal (keeping live cache until expiry)"
+        if keep_live else "falling back uncached"
+    )
+    logger.warning(
+        "Prompt cache %s failed (%s); %s for %ds", op, str(exc)[:120], effect, remaining,
+    )
+
+
+def _delete_cache_best_effort(caches, name: str) -> None:
+    if (delete := getattr(caches, "delete", None)) is not None:
+        with suppress(Exception):
+            delete(name=name)
+
+
+def _warm_cache_auth(client) -> None:
+    """Refresh Vertex ADC credentials before stamping t_send so a slow token refresh does
+    not widen the [t_send, t_recv] expiry uncertainty interval."""
+    api = getattr(client, "_api_client", None)
+    if api is None or not getattr(api, "vertexai", False) or getattr(api, "api_key", None):
+        return
+    token_fn = getattr(api, "_access_token", None)
+    if callable(token_fn):
+        token_fn()
+
+
+def _note_probe_failure(entry: _CacheEntry, exc: Exception, *, permanent: bool = False) -> None:
+    """Throttle read-only caches.get() probes without touching entry.retry_after so failed
+    probes never delay new cache creation once max_until elapses."""
+    code = _error_code(exc)
+    cooldown = (
+        _CACHE_RETRY_PERM_S if (permanent or code in (400, 403, 404, 501))
+        else _CACHE_RETRY_TEMP_S
+    )
+    now = _cache_now()
+    with _cache_lock:
+        entry.probe_retry_after = max(entry.probe_retry_after, now + cooldown)
+        remaining = round(max(0.0, entry.probe_retry_after - now))
+    logger.warning(
+        "Prompt cache probe failed (%s); pausing probe for %ds", str(exc)[:120], remaining,
+    )
+
+
+def _timestamp(val) -> float | None:
+    ts = getattr(val, "timestamp", None)
+    return ts() if callable(ts) else None
+
+
+def _cache_expiry(
+    res, ttl: int, t_send: float, t_recv: float,
+) -> tuple[float | None, float, float]:
+    """Return (server_expire_ts, safe_until, max_until) monotonic bounds.
+
+    Because Gemini executed the create/update at some instant in [t_send, t_recv], its
+    true expiry lies in [t_send + remaining, t_recv + remaining]. Reads stop at
+    safe_until (never hitting an expired cache), while replacements wait until max_until
+    (never buying a duplicate cache while the old one could still be alive)."""
+    exp_ts = _timestamp(getattr(res, "expire_time", None))
+    orig_ts = _timestamp(getattr(res, "update_time", None) or getattr(res, "create_time", None))
+    remaining = max(0.0, exp_ts - orig_ts) if exp_ts is not None and orig_ts is not None else ttl
+    return exp_ts, t_send + remaining, t_recv + remaining
+
+
+def _record_stamp(stamps: list[float], now: float) -> list[float]:
+    cutoff = now - _CACHE_HIT_WINDOW_S
+    kept = [t for t in stamps if t > cutoff]
+    kept.append(now)
+    return kept[-_CACHE_MIN_HITS:]
+
+
+def _mark_cache_used(entry: _CacheEntry, cache_name: str) -> None:
+    now = _cache_now()
+    with _cache_lock:
+        if entry.live is not None and entry.live[0] == cache_name:
+            entry.used = True
+            entry.cached_hits = _record_stamp(entry.cached_hits, now)
+
+
+def _evict_cache(entry: _CacheEntry, cache_name: str, *, permanent: bool = False) -> None:
+    """Compare-and-clear an evicted cache. Permanent errors get a 1h cooldown; a fresh cache
+    rejected before its first successful use gets a 5m cooldown to stop create→404 loops."""
+    with _cache_lock:
+        was_used = True
+        if entry.live is not None and entry.live[0] == cache_name:
+            was_used = entry.used
+            entry.live = None
+            entry.used = False
+            entry.ambiguous_update = None
+            entry.server_expire = None
+            entry.probe_retry_after = 0.0
+            entry.cached_hits.clear()
+        cooldown = (
+            _CACHE_RETRY_PERM_S if permanent
+            else (_CACHE_RETRY_TEMP_S if not was_used else 0.0)
+        )
+        if cooldown > 0:
+            until = _cache_now() + cooldown
+            entry.retry_after = max(entry.retry_after or 0.0, until)
+
+
+def _is_cache_error(exc: Exception) -> tuple[bool, bool]:
+    """(is_cache_error, is_permanent) for a generate_content failure using cached_content."""
+    code = _error_code(exc)
+    status = (getattr(exc, "status", None) or "").upper()
+    msg = str(exc)
+    low = msg.lower()
+    if code == 404 or status == "NOT_FOUND" or "NOT_FOUND" in msg:
+        return True, False
+    if code == 400 and "cache" in low:
+        return True, ("expired" not in low and "not found" not in low)
+    if (code == 403 or status == "PERMISSION_DENIED" or "PERMISSION_DENIED" in msg) and (
+        "cached" in low or "cachedcontent" in low
+    ):
+        return True, True
+    return False, False
+
+
+def _run_cache_worker(
+    entry: _CacheEntry,
+    model: str,
+    system: str,
+    types,
+    ttl: int,
+    target_name: str | None,
+    slots: threading.BoundedSemaphore,
+    *,
+    probe: bool = False,
+) -> None:
+    try:
+        try:
+            client = _client()
+            caches = getattr(client, "caches", None)
+        except Exception:  # noqa: BLE001 - _generate surfaces any client config error
+            return
+        if caches is None:
+            return
+
+        if probe and target_name is not None:
+            get_fn = getattr(caches, "get", None)
+            if not callable(get_fn):
+                _note_probe_failure(entry, RuntimeError("caches.get unavailable"), permanent=True)
+                return
+            try:
+                _warm_cache_auth(client)
+                fetched = get_fn(name=target_name)
+            except Exception as e:  # noqa: BLE001 - 404 confirms gone; other errors hold
+                code = _error_code(e)
+                status = (getattr(e, "status", None) or "").upper()
+                if not (code == 404 or status == "NOT_FOUND" or "NOT_FOUND" in str(e)):
+                    _note_probe_failure(entry, e)
+                    return
+                logger.warning("Prompt cache probe confirmed expired (%s)", str(e)[:120])
+                # Cache is confirmed dead: fall through to recreate at short initial TTL.
+                ttl = min(ttl, _CACHE_INITIAL_TTL_S)
+            else:
+                new_expire = _timestamp(getattr(fetched, "expire_time", None))
+                unconfirmable = False
+                with _cache_lock:
+                    if (entry.live is None or entry.live[0] != target_name
+                            or entry.ambiguous_update is None):
+                        return
+                    if new_expire is None or entry.server_expire is None:
+                        unconfirmable = True
+                    else:
+                        orig_max_until = entry.ambiguous_update
+                        old_safe_until = entry.live[1]
+                        delta = new_expire - entry.server_expire
+                        if delta > 0:
+                            entry.live = (
+                                target_name,
+                                old_safe_until + delta,
+                                orig_max_until + delta,
+                            )
+                            entry.server_expire = new_expire
+                        else:
+                            entry.live = (target_name, old_safe_until, orig_max_until)
+                        entry.ambiguous_update = None
+                        entry.probe_retry_after = 0.0
+                if unconfirmable:
+                    _note_probe_failure(
+                        entry, RuntimeError("caches.get missing expire_time"), permanent=True,
+                    )
+                return
+
+        ttl_str = f"{ttl}s"
+        if not probe and target_name is not None:
+            update_sent = False
+            try:
+                _warm_cache_auth(client)
+                t_send = _cache_now()
+                update_sent = True
+                updated = caches.update(
+                    name=target_name,
+                    config=types.UpdateCachedContentConfig(ttl=ttl_str),
+                )
+                t_recv = _cache_now()
+                server_exp, safe_until, max_until = _cache_expiry(updated, ttl, t_send, t_recv)
+                discarded = False
+                with _cache_lock:
+                    if entry.live is not None and entry.live[0] == target_name:
+                        entry.live = (target_name, safe_until, max_until)
+                        entry.server_expire = server_exp
+                        entry.ambiguous_update = None
+                        entry.probe_retry_after = 0.0
+                    else:
+                        discarded = True
+                if discarded:
+                    _delete_cache_best_effort(caches, target_name)
+                return
+            except Exception as e:  # noqa: BLE001 - recreate only on 404 / NOT_FOUND
+                code = _error_code(e)
+                status = (getattr(e, "status", None) or "").upper()
+                if not (code == 404 or status == "NOT_FOUND" or "NOT_FOUND" in str(e)):
+                    is_ambiguous = update_sent and (code is None or code >= 500) and code != 501
+                    if is_ambiguous:
+                        # Server may have already extended TTL before the timeout/5xx: keep
+                        # safe_until conservative for reads, bump max_until to avoid dups.
+                        possible_until = _cache_now() + ttl
+                        with _cache_lock:
+                            if entry.live is not None and entry.live[0] == target_name:
+                                orig_max = entry.live[2]
+                                entry.live = (
+                                    target_name,
+                                    entry.live[1],
+                                    max(orig_max, possible_until),
+                                )
+                                entry.ambiguous_update = orig_max
+                    _note_cache_failure(entry, e, "update")
+                    return
+                logger.warning("Prompt cache update failed (%s)", str(e)[:120])
+
+        try:
+            create_config = types.CreateCachedContentConfig(
+                system_instruction=system, ttl=ttl_str,
+            )
+            _warm_cache_auth(client)
+        except Exception as e:  # noqa: BLE001 - cache failure must never break a parse
+            _note_cache_failure(entry, e, "create")
+            return
+
+        with _cache_lock:
+            paused = entry.retry_after is not None and _cache_now() < entry.retry_after
+            if target_name is not None:
+                evicted = entry.live is None or entry.live[0] != target_name
+                if not evicted:
+                    entry.live = None
+                    entry.used = False
+                    entry.ambiguous_update = None
+                    entry.server_expire = None
+                    entry.probe_retry_after = 0.0
+                    entry.cached_hits.clear()
+                if paused or evicted:
+                    return
+            elif paused:
+                return
+
+        create_sent = False
+        t_send = _cache_now()
+        try:
+            create_sent = True
+            created = caches.create(model=model, config=create_config)
+            t_recv = _cache_now()
+        except Exception as e:  # noqa: BLE001 - cache failure must never break a parse
+            code = _error_code(e)
+            is_ambiguous = create_sent and (code is None or code >= 500) and code != 501
+            _note_cache_failure(entry, e, "create", min_cooldown=ttl if is_ambiguous else 0)
+            return
+        name = getattr(created, "name", None)
+        if not name:
+            _note_cache_failure(entry, RuntimeError("cache create returned no name"), "create")
+            return
+        server_exp, safe_until, max_until = _cache_expiry(created, ttl, t_send, t_recv)
+        discarded = False
+        with _cache_lock:
+            if entry.retry_after is None or _cache_now() >= entry.retry_after:
+                entry.live = (name, safe_until, max_until)
+                entry.used = False
+                entry.ambiguous_update = None
+                entry.server_expire = server_exp
+                entry.probe_retry_after = 0.0
+                entry.cached_hits.clear()
+            else:
+                discarded = True
+        if discarded:
+            _delete_cache_best_effort(caches, name)
+    finally:
+        with _cache_lock:
+            entry.inflight = False
+            _cache_workers.discard(threading.current_thread())
+        slots.release()
+
+
+def _spawn_cache_worker(
+    entry: _CacheEntry,
+    model: str,
+    system: str,
+    types,
+    ttl: int,
+    target_name: str | None,
+    *,
+    probe: bool = False,
+) -> None:
+    """Start at most one background worker for `entry`, bounded by `_cache_slots`.
+    Caller holds `_cache_lock` and has verified `not entry.inflight`."""
+    slots = _cache_slots
+    if not slots.acquire(blocking=False):
+        return
+    entry.inflight = True
+    worker = threading.Thread(
+        target=_run_cache_worker,
+        args=(entry, model, system, types, ttl, target_name, slots),
+        kwargs={"probe": probe},
+        daemon=True,
+        name="vertex-cache",
+    )
+    _cache_workers.add(worker)
+    try:
+        worker.start()
+    except RuntimeError:
+        _cache_workers.discard(worker)
+        entry.inflight = False
+        slots.release()
+
+
+def _get_prompt_cache(model: str, system: str, types) -> tuple[_CacheEntry | None, str | None]:
+    """Return (entry, cached_content_name) immediately without blocking on network I/O.
+
+    Cache creation and TTL refresh run asynchronously on `_cache_slots` (isolated from
+    `_slots`). Never raises and never arms the global `_backoff`."""
+    if len(system) < _CACHE_MIN_CHARS or not _cache_enabled():
+        return None, None
+    key = _cache_key(model, system)
+    full_ttl = _cache_ttl_s()
+    initial_ttl = min(full_ttl, _CACHE_INITIAL_TTL_S)
+    margin = min(_CACHE_MARGIN_S, initial_ttl / 3)
+    renew_window = min(_CACHE_RENEW_WINDOW_S, initial_ttl / 2)
+    now = _cache_now()
+
+    with _cache_lock:
+        entry = _prompt_caches.get(key)
+        if entry is None:
+            entry = _CacheEntry()
+            _prompt_caches[key] = entry
+
+        entry.hits = _record_stamp(entry.hits, now)
+
+        in_cooldown = entry.retry_after is not None and now < entry.retry_after
+        live = entry.live
+        if live is not None and now < live[1]:
+            if now >= live[1] - margin and not entry.inflight and not in_cooldown:
+                renew_cutoff = now - renew_window
+                entry.cached_hits = [t for t in entry.cached_hits if t > renew_cutoff]
+                if len(entry.cached_hits) >= _CACHE_MIN_HITS:
+                    _spawn_cache_worker(entry, model, system, types, full_ttl, live[0])
+            return entry, live[0]
+
+        if entry.inflight:
+            return entry, None
+        if live is not None and now < live[2]:
+            # Inside [safe_until, max_until): never serve a potentially-expired cache or buy
+            # a blind duplicate. After an ambiguous update timeout's cooldown, probe read-only
+            # via caches.get to restore an extended cache or confirm 404.
+            probe_ready = not in_cooldown and now >= entry.probe_retry_after
+            if (entry.ambiguous_update is not None and probe_ready
+                    and len(entry.hits) >= _CACHE_MIN_HITS):
+                _spawn_cache_worker(entry, model, system, types, full_ttl, live[0], probe=True)
+            return entry, None
+        if live is not None:
+            entry.live = None
+            entry.used = False
+            entry.ambiguous_update = None
+            entry.server_expire = None
+            entry.probe_retry_after = 0.0
+            entry.cached_hits.clear()
+        if not in_cooldown and len(entry.hits) >= _CACHE_MIN_HITS:
+            _spawn_cache_worker(entry, model, system, types, initial_ttl, None)
+        return entry, None
 
 
 def _complete(
@@ -431,27 +936,71 @@ def _complete(
     *,
     image_png: bytes | None = None,
     thinking: str | None = None,
+    model: str | None = None,
+    timeout: float | None = None,
+    slots=None,
 ) -> tuple[str, tuple[int, int, int, float]]:
+    # A `timeout` other than the panes' (the client's own) moves the overall deadline too.
+    deadline = timeout and timeout + 10
     if endpoint is not None:
-        answer, (in_tok, cached, out_tok) = _with_deadline(partial(
-            llm_compatible.complete, endpoint, system, text, image_png=image_png,
-            timeout=_TIMEOUT_MS / 1000,
-        ), endpoint.api)
-        cost = (in_tok * _COMPAT_IN_PER_M + out_tok * _COMPAT_OUT_PER_M) / 1e6
-        return answer, (in_tok, cached, out_tok, cost)
+        def priced(in_tok, cached, out_tok):
+            return in_tok, cached, out_tok, (
+                in_tok * _COMPAT_IN_PER_M + out_tok * _COMPAT_OUT_PER_M) / 1e6
+        try:
+            answer, usage = _with_deadline(partial(
+                llm_compatible.complete, endpoint, system, text, image_png=image_png,
+                timeout=timeout or _TIMEOUT_MS / 1000,
+            ), endpoint.api, deadline, slots)
+        except llm_compatible.InvalidCompletionError as e:
+            e.usage = e.usage and priced(*e.usage)
+            raise
+        return answer, priced(*usage)
     types = genai_types()
     parts = [text]
     if image_png is not None:
         parts.append(types.Part.from_bytes(data=image_png, mime_type="image/png"))
+    model_name = model or _MODEL
     config = {"temperature": 0.0}
+    cache_entry, cache_name = None, None
     if system is not None:
-        config.update(system_instruction=system, response_mime_type="application/json",
-                      thinking_config=_thinking_config(thinking, types))
-    resp = _generate(model=_MODEL, contents=parts, config=types.GenerateContentConfig(**config))
+        config.update(
+            response_mime_type="application/json",
+            thinking_config=_thinking_config(thinking, types),
+        )
+        cache_entry, cache_name = _get_prompt_cache(model_name, system, types)
+        if cache_name is not None:
+            config["cached_content"] = cache_name
+        else:
+            config["system_instruction"] = system
+    if timeout:
+        config["http_options"] = types.HttpOptions(timeout=int(timeout * 1000))
+    try:
+        resp = _generate(model=model_name, contents=parts,
+                         config=types.GenerateContentConfig(**config), deadline=deadline,
+                         slots=slots)
+    except Exception as e:
+        is_cache_err, permanent = _is_cache_error(e) if cache_name is not None else (False, False)
+        if not is_cache_err or cache_entry is None or cache_name is None:
+            raise
+        logger.warning(
+            "Prompt cache %s rejected (%s); retrying uncached", cache_name, str(e)[:120],
+        )
+        _evict_cache(cache_entry, cache_name, permanent=permanent)
+        config.pop("cached_content", None)
+        config["system_instruction"] = system
+        resp = _generate(model=model_name, contents=parts,
+                         config=types.GenerateContentConfig(**config), deadline=deadline,
+                         slots=slots)
+    else:
+        if cache_entry is not None and cache_name is not None:
+            _mark_cache_used(cache_entry, cache_name)
     answer = resp.text
+    usage = _tokens_cost(resp, model)
     if not isinstance(answer, str) or not answer.strip():
-        raise llm_compatible.InvalidCompletionError
-    return answer, _tokens_cost(resp)
+        e = llm_compatible.InvalidCompletionError()
+        e.usage = usage  # billed all the same: all of it thought, say
+        raise e
+    return answer, usage
 
 
 def _success(t0: float) -> None:
@@ -465,7 +1014,7 @@ def _failure(exc: Exception, t0: float, backend: str, kind: str, epoch: int) -> 
     msg = _handle_llm_error(exc, t0, backend)
     last_error["msg"] = msg
     _totals["errors"] += 1
-    _metrics.info(json.dumps({"ts": time.time(), "provider": backend, "error": msg}))
+    _metrics.info(json.dumps({"ts": time.time(), "kind": kind, "provider": backend, "error": msg}))
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s error={msg}")
     return msg
 
@@ -525,7 +1074,7 @@ def classify_text(
     # The uid too: split panes share a window label.
     epoch = _trace_epoch
     who = pane_label
-    backend, model = "configuration", None
+    backend, model, usage = "configuration", None, None
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
@@ -538,20 +1087,60 @@ def classify_text(
                f"OUT: {json.dumps(result)}")
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
         _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
+        usage = usage or getattr(e, "usage", None)
+        if usage:  # an answer that would not parse was still billed
+            _record(usage, backend, model, kind)
         msg = _failure(e, t0, backend, kind, epoch)
         if model is not None:
             _emit(
-                text, None, time.time() - t0, None, changed, pane_uid, pane_label, msg,
+                text, None, time.time() - t0, usage, changed, pane_uid, pane_label, msg,
                 kind, backend, model,
             )
         return None
-    _record(usage, backend, model)
+    _record(usage, backend, model, kind)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _emit(
         text, result, time.time() - t0, usage, changed, pane_uid, pane_label, None,
         kind, backend, model,
     )
     _success(t0)
+    return result
+
+
+def ask(system: str, text: str, *, kind: str, model: str | None = None,
+        thinking: str | None = None, timeout: float | None = None) -> dict:
+    """One call a person asked for, on `model` (one of _RATES, else the panes'; a compatible
+    endpoint answers with its own): the parsed object, else a ValueError saying why. Unlike
+    classify_text's, its failures are told to who asked: they say nothing of the panes' model,
+    so they neither pause the panes' calls nor show as theirs, and a pause of those does not
+    stop it. `timeout`: a long input may need longer than a pane read."""
+    t0, epoch = time.time(), _trace_epoch
+    backend, used, usage = "configuration", model, None
+    try:
+        endpoint = llm_compatible.classifier_endpoint()
+        backend, used = (endpoint.api, endpoint.model) if endpoint else (provider(),
+                                                                         model or _MODEL)
+        answer, usage = _complete(endpoint, system, text, thinking=thinking, model=model,
+                                  timeout=timeout, slots=_ask_slots)
+        if endpoint is not None and endpoint.api == "anthropic":
+            answer = _unwrap_json_fence(answer)
+        result, msg = _parse_json(answer, epoch, redact=True), None
+    except Exception as e:  # noqa: BLE001 - whatever it was, the person is told
+        # At 0: before any pause, so none. Private: its words are a person's pages, not the
+        # pane text the logs are for, and an unknown error's text may echo them.
+        result, msg = None, _handle_llm_error(e, 0, backend, private=True)
+        usage = usage or getattr(e, "usage", None)
+    if usage:  # an answer of no use was still billed
+        _record(usage, backend, used, kind)
+    if msg:
+        _totals["errors"] += 1
+        _metrics.info(json.dumps(
+            {"ts": time.time(), "kind": kind, "provider": backend, "error": msg}))
+    _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s {msg or 'ok'}")
+    _emit("", None, time.time() - t0, usage, changed=True, pane_uid="", pane_label="",
+          error=msg, kind=kind, backend=backend, model=used)
+    if msg:
+        raise ValueError(msg)
     return result
 
 
@@ -564,9 +1153,9 @@ def summarize_events(event_texts: list[str]) -> str | None:
                         f"(what was accomplished, past tense):\n{joined}")
 
 
-def one_sentence(prompt: str) -> str | None:
+def one_sentence(prompt: str, kind: str = "summary") -> str | None:
     """The model's one-line answer to `prompt` as plain text, or None on failure. Cheap: no
-    schema, tiny output."""
+    schema, tiny output. `kind` names the feature in the metrics log."""
     if os.environ.get("TMUXRC_NO_LLM") == "1":
         return None
     wait, t0 = _admit()
@@ -582,15 +1171,24 @@ def one_sentence(prompt: str) -> str | None:
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
         answer, usage = _complete(endpoint, None, prompt)
     except Exception as e:  # noqa: BLE001
-        _failure(e, t0, backend, "summary", epoch)
+        if billed := getattr(e, "usage", None):
+            _record(billed, backend, model, kind)
+        _failure(e, t0, backend, kind, epoch)
         return None
-    _record(usage, backend, model)
-    _trace(epoch, f"summary provider={backend} latency={time.time() - t0:.3f}s ok")
+    _record(usage, backend, model, kind)
+    _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _success(t0)
     return answer.strip()[:200]
 
 
-def _tokens_cost(resp) -> tuple[int, int, int, float]:
+def rates(model: str | None = None) -> tuple[float, float]:
+    """USD per 1M tokens, in and out, of a `model` a call named, now; with none, _MODEL's."""
+    if model is None:
+        return _IN_PER_M, _OUT_PER_M
+    return next(r[1:] for r in reversed(_RATES[model]) if r[0] <= time.time())
+
+
+def _tokens_cost(resp, model: str | None = None) -> tuple[int, int, int, float]:
     """(in_tokens, cached_tokens, out_tokens, cost) off a Gemini response — one source of
     truth for how usage comes off the wire, shared by _record (running totals) and _emit
     (telemetry). prompt_token_count INCLUDES cached tokens, which bill at 10% of list —
@@ -601,32 +1199,29 @@ def _tokens_cost(resp) -> tuple[int, int, int, float]:
     # Thinking is billed as output, and a thinking model spends most of its output there.
     out_tok = (getattr(u, "candidates_token_count", 0) or 0) + (
         getattr(u, "thoughts_token_count", 0) or 0)
-    cost = ((in_tok - cached) + cached * 0.1) / 1e6 * _IN_PER_M + out_tok / 1e6 * _OUT_PER_M
+    per_in, per_out = rates(model)
+    cost = ((in_tok - cached) + cached * 0.1) / 1e6 * per_in + out_tok / 1e6 * per_out
     return in_tok, cached, out_tok, cost
 
 
-def _record(usage, backend: str, model: str) -> None:
+def _log_usage(kind: str, backend: str, model: str, usage) -> None:
+    in_tok, cached, out_tok, cost = usage
+    _metrics.info(json.dumps({
+        "ts": time.time(), "kind": kind, "provider": backend, "model": model,
+        "in": in_tok, "cached": cached, "out": out_tok, "cost": round(cost, 6),
+    }))
+
+
+def _record(usage, backend: str, model: str, kind: str) -> None:
     """Update running totals and append a metrics line. Best-effort — metering must
     never break a parse."""
     try:
-        in_tok, cached, out_tok, cost = usage
+        in_tok, _cached, out_tok, cost = usage
         _totals["calls"] += 1
         _totals["in_tokens"] += in_tok
         _totals["out_tokens"] += out_tok
         _totals["cost"] += cost
-        _metrics.info(
-            json.dumps(
-                {
-                    "ts": time.time(),
-                    "provider": backend,
-                    "model": model,
-                    "in": in_tok,
-                    "cached": cached,
-                    "out": out_tok,
-                    "cost": round(cost, 6),
-                }
-            )
-        )
+        _log_usage(kind, backend, model, usage)
     except Exception:  # noqa: BLE001
         pass
 

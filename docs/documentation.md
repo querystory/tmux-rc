@@ -19,8 +19,10 @@ Search the documentation or choose a topic below.
 {{< cards >}}
   {{< card link="../getting-started/" title="Get started" subtitle="Run the service against your existing tmux sessions." >}}
   {{< card link="../scratch/" title="Scratch" subtitle="Pages your agents publish to you, on your own machine, and how that compares with claude.ai Artifacts." >}}
+  {{< card link="../big-fleet/" title="Running a big fleet" subtitle="Plan usage across every agent, cleaning up old sessions, and what to do when a plan runs out." >}}
   {{< card link="../client-setup/" title="Install the client" subtitle="The web app on iOS, Android, and desktop." >}}
   {{< card link="../iphone-setup/" title="iPhone setup" subtitle="Install the web app, enable notifications, and use Live Mode." >}}
+  {{< card link="../agents/" title="Supported agents" subtitle="Which terminal agents tmux-rc reads, names and resumes, and what each still lacks." >}}
   {{< card link="../agent-setup/" title="Configure your agents" subtitle="Settings that make your agents easier to read and cheaper to watch." >}}
   {{< card link="../deploy/" title="Remote access" subtitle="The daemon has no auth: reach it through an authenticating tunnel or private network." >}}
 {{< /cards >}}

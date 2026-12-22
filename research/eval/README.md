@@ -87,6 +87,9 @@ strictness is correct:
   says what the question decides. Scored by presence.
 - `question.context` — opt-in exact string: the widget rows classify() reads around a
   menu's prompt (deterministic, so pinned exactly).
+- `question.rows_hold` — opt-in string: the rows a tap is held to (classify.question_rows,
+  from the dialog's edge above the prompt the model quotes down to its last option) must
+  hold it: the command an approval asks about.
 - `copyable_texts` — opt-in exact list of copyable texts, for payloads lifted from the
   agent's transcript (`reply`), which are deterministic.
 - `copyables_include` — opt-in list of texts that must each be a copyable, compared with
@@ -105,6 +108,8 @@ strictness is correct:
   options and the offers, together), so a list put to the user stays one ask's few replies.
 - `question.prompt_excludes` — opt-in list of strings the question's prompt must not
   contain (text drawn beside the message, such as a side panel's rows).
+- `question.prompt_is` — opt-in: the exact text the question's prompt must be (stripped),
+  for a screen where one line, such as a heading over a list, is the ask.
 - `question.shown_includes` / `question.shown_excludes` — opt-in: the question as the phone
   prints it away from the screen (its `ask`, else its prompt) must carry each included
   string, and neither it nor a reply button may hold an excluded word (a bare row number).
@@ -147,6 +152,18 @@ and author captures so the load-bearing signal is unambiguous — the corpus is 
 regression gate, not a coin flip. If a sample flakes, tighten the capture rather than
 loosen the score.
 
+A single run still cannot tell a fix from luck: one full run of the corpus moves by a
+few samples on an unchanged tree, so an A/B read off one run each credits or blames a
+change for noise. `--repeat N` runs every sample N times and scores it by majority, and
+the table shows how many runs passed ("(2/3)"). Use it to compare a change with main:
+a sample that drops from 3/3 to 1/3 points at a possible regression (an unchanged
+sample that passes half the time does that about one comparison in twenty, so read its
+failures or run more before blaming the change), and one at 2/3 on both sides is a
+flake to tighten. Majority rather than "all runs pass" keeps a flaky sample from failing
+every comparison; the count beside it is what keeps the flake visible. Each run asks
+the reply-button call afresh (its cache is cleared per sample run), so repeats sample
+that call too.
+
 ## The corpus
 
 `samples/*.json` — one file per sample, bundling everything so a case is atomic:
@@ -156,6 +173,7 @@ loosen the score.
   "description": "why this sample exists / what it asserts",
   "current_command": "node",          // the pane's tmux foreground process
   "repository": "owner/name",         // optional local GitHub repository context
+  "known_repositories": ["owner/b"],  // optional: other local checkouts' repositories
   "capture": "…the pane text…",       // what the model sees
   "prior": ["…an earlier frame…"],    // optional: earlier captures, sent as production does
   "reply": "…agent message…",         // optional: the agent's last message, from its transcript
@@ -198,6 +216,7 @@ actually hit:
 | `26_pr_list_is_not_work` | a visible `gh pr list` does not create associations |
 | `101_bare_pr_numbers_outside_a_checkout` | synthetic: a pane outside any checkout → only the PR written with its repo; bare `#N`s get no repo guessed from the folder or another mention |
 | `104_bare_pr_numbers_beside_another_repos_link` | synthetic: outside a checkout, bare `#N`s beside a status-line link to another repo → only the PR whose github.com URL is on screen |
+| `331_claude_bare_prs_in_another_known_checkout` | synthetic: a pane in one checkout, bare `#N`s the screen ties to another known checkout by its short name → that repository, not the cwd's, not a third listed one merely mentioned |
 | `28_opencode_claude_model` | OpenCode using Claude/Bedrock → tool=opencode, not claude |
 | `29_opencode_interrupt_spinner` | OpenCode `esc interrupt` spinner → running, not idle |
 | `54_claude_user_turn_is_not_question` | the user's own ❯ turn above a live spinner → running, no question |
@@ -254,6 +273,7 @@ actually hit:
 | `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
 | `341_freehand_setup_picker` | synthetic: Freehand's setup cursor picker under its welcome banner, with a heading row above a two-sentence wrapped intro paragraph → `question.prompt` quotes the heading row so `question.picker` is grounded |
+| `372_codex_auto_review_row_is_running` | synthetic: Codex's "Reviewing approval request (…)" row over the command its own reviewer weighs, no menu → running, no question |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.

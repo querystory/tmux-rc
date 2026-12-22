@@ -3,6 +3,13 @@ CORPUS integrity, with NO Vertex calls (stub llm_fns), so `make test` / CI prote
 harness itself without needing credentials or network. The live model runs are the
 harness's job; these tests keep its plumbing honest."""
 
+import sys
+
+import pytest
+
+from openbus import classify as classifier
+from openbus.agents import AGENTS
+from research.eval import __main__ as cli
 from research.eval.harness import (
     _JUDGE_SYSTEM,
     Sample,
@@ -12,9 +19,7 @@ from research.eval.harness import (
 )
 
 _VALID_ACTIVITY = {"running", "waiting", "idle", "compacting", "quota_blocked"}
-_VALID_TOOL = {
-    "claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand", "shell", "unknown",
-}
+_VALID_TOOL = {*AGENTS, "shell", "unknown"}
 
 
 def _sample(**expected) -> Sample:
@@ -98,6 +103,13 @@ def test_an_optional_question_may_be_missed_but_not_misshapen():
     pinned = {"question": {"answer_style": "text", "options": ["go"], "optional": True}}
     assert not score_structured({"question": {"answer_style": "text", "options": []}}, pinned)[0]
     assert not score_structured({}, {"question": {"answer_style": "text"}})[0]
+
+
+def test_prompt_is_pins_the_quoted_line():
+    want = {"question": {"prompt_is": "Decisions for you:"}}
+    assert score_structured({"question": {"prompt": " Decisions for you:\n"}}, want)[0]
+    assert not score_structured({"question": {"prompt": "Run the trial?"}}, want)[0]
+    assert not score_structured({}, want)[0]
 
 
 def test_empty_question_dict_counts_as_present():
@@ -390,6 +402,45 @@ def test_matching_language_headline_can_pass_sample_340():
     assert "not in the same language as the expected headline" in seen[0]
 
 
+@pytest.mark.parametrize(("verdicts", "shown", "code"), [
+    (["FAIL", "PASS", "PASS"], " (2/3) ", 0), (["PASS", "FAIL", "FAIL"], " (1/3) ", 1),
+    (["PASS", "FAIL"], " (1/2) ", 1),  # a tie is no majority
+    (["PASS"], "  ", 0)])  # one run reads as it always did, no count
+def test_repeat_scores_each_sample_by_majority_of_fresh_runs(
+        monkeypatch, capsys, verdicts, shown, code):
+    """--repeat N runs the sample N times, the reply-button call included (no run
+    reuses another's buttons), and the majority of the judge's verdicts decides."""
+    sample, replies = _sample_340(), []
+    asked = _parsed(sample.expected["headline"])
+
+    def model(system, text):
+        if system == classifier._REPLIES_SYSTEM:
+            replies.append(text)
+            return {"options": ["Yes, open it", "No, wait"]}
+        out = asked(system, text)
+        del out["question"]["options"]  # so its buttons come from the reply call
+        return out
+
+    judge = iter({"verdict": v, "reason": "r"} for v in verdicts)
+    callers = iter([model, lambda system, text: next(judge)])
+    monkeypatch.setattr(cli, "_vertex_caller", lambda _model: next(callers))
+    monkeypatch.setattr(cli, "load_corpus", lambda _only: [sample])
+    repeat = ["--repeat", str(len(verdicts))] if len(verdicts) > 1 else []  # 1: the default
+    monkeypatch.setattr(sys, "argv", ["eval", *repeat])
+    assert cli.main() == code
+    assert len(replies) == len(verdicts)
+    assert f"{sample.name}{shown}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("count", ["0", "-1"])
+def test_repeat_needs_a_positive_count(monkeypatch, capsys, count):
+    monkeypatch.setattr(cli, "load_corpus", lambda _only: pytest.fail("ran with no count"))
+    monkeypatch.setattr(sys, "argv", ["eval", "--repeat", count])
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 2 and "--repeat must be at least 1" in capsys.readouterr().err
+
+
 def test_a_sample_without_summary_language_keeps_the_judge_prompt():
     seen = []
 
@@ -460,3 +511,15 @@ def test_picker_expectation_requires_grounded_picker_digest():
     want = {"question": {"answer_style": "cursor", "picker": True}}
     assert score_structured({"question": {"answer_style": "cursor", "picker": "abc123"}}, want)[0]
     assert not score_structured({"question": {"answer_style": "cursor"}}, want)[0]
+
+
+def test_a_pinned_free_text_rejects_a_hidden_button():
+    """The phone hides the free_text row's button, so a sample pinning none (Qwen Code's
+    decline) must fail a model that marks one, and the phone's !== keeps false apart from 0."""
+    want = {"question": {"answer_style": "menu", "free_text": None}}
+    assert score_structured({"question": {"answer_style": "menu"}}, want)[0]
+    assert not score_structured({"question": {"answer_style": "menu", "free_text": 3}}, want)[0]
+    first = {"question": {"answer_style": "menu", "free_text": 0}}
+    assert not score_structured({"question": {"answer_style": "menu", "free_text": False}},
+                                first)[0]
+    assert score_structured({"question": {"answer_style": "menu", "free_text": 0.0}}, first)[0]

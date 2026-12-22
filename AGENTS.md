@@ -96,8 +96,11 @@ one machine is the failure this section is for.
 
 ## Review before merge
 
-No PR merges with unaddressed review comments. Drive Copilot review to clean (resolve
-every thread, re-request, repeat) before merging. Merge only on the user's explicit word.
+No PR merges with unaddressed review comments. Each Copilot review round is billed to the
+maintainers, so do the fix rounds locally: open the PR as a draft, self-review the diff with
+whatever reviewer your setup has until it comes back clean, then mark it ready, which gets
+one automatic Copilot review. Resolve every Copilot thread; re-request Copilot only if that
+round found real bugs, and at most twice. Merge only on the user's explicit word.
 
 ## Contributors' PRs land as theirs
 
