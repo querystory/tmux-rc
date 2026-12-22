@@ -10,7 +10,7 @@
    "prompt": "Want me to remove the \"*.heic\" rule and run the backup once now, or only list the skipped files so you can check them first?",
    "answer_style": "text",
    "shown_includes": [
-    "backup",
+    "rule",
     "list"
    ]
   },
