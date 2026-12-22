@@ -1,6 +1,7 @@
 """Stale sessions (openbus/stale.py): which Claude panes count as stale, and stopping one
 keeps it resumable. Every process, pane and transcript here is a fake: nothing is signalled
-and no tmux is reached."""
+and the user's tmux is never reached. A few tests, resuming after a reboot among them, run
+a real tmux on a private socket, and skip where tmux is missing."""
 
 import json
 import os
@@ -417,6 +418,43 @@ def test_resume_opens_a_new_window_when_the_pane_is_gone(pane, monkeypatch):
     [((session, name, argv), kw)] = opened
     assert (session, name, kw) == ("ops", "Tidy docs", {"cwd": "/work/docs"})
     assert argv[-2:] == ["--resume", SID]
+
+
+@pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
+def test_resume_after_a_reboot_starts_tmux(pane, monkeypatch, tmp_path):
+    """No tmux server at all (the host rebooted): no panes is no error, and Resume starts
+    a server with the agent's session in it, running its resume in its directory. A real
+    tmux on a private socket nobody runs; a title or directory ending in ';' must not end
+    the command."""
+    stale.stop(IDLE, pane, SID)
+    work, out = tmp_path / "work;", tmp_path / "ran"  # tmux reads a trailing ';' as a separator
+    work.mkdir()
+    [record] = stale.stopped()
+    monkeypatch.setattr(stale, "stopped", lambda: [{**record, "cwd": str(work),
+                                                    "title": "Tidy docs;"}])
+    monkeypatch.setattr(os.path, "isdir", lambda path: path == str(work))
+    socket = f"tr-noserver-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", socket)
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.delenv("INVOCATION_ID", raising=False)  # no systemd scope in tests
+    monkeypatch.setattr(agent_history, "live", lambda home=None: {"sessions": {}, "unknown": []})
+    monkeypatch.setattr(accounts, "command", lambda tool, home, args: [  # never a real claude
+        "sh", "-c", 'out=$1; shift; echo "$PWD $*" > "$out"; exec sleep 30', "sh", str(out),
+        *args])
+    assert tmux.list_panes() == []
+    pane_id = stale.resume(SID)
+    try:
+        [opened] = tmux.list_panes()
+        assert (opened.id, opened.session, opened.window_name) == (pane_id, "work", "Tidy docs;")
+        for _ in range(50):
+            if out.exists() and out.read_text():
+                break
+            time.sleep(0.1)
+        assert out.read_text() == f"{work} claude --resume {SID}\n"
+    finally:  # the exact pane it made, on its own socket; the last one takes the server along
+        subprocess.run(["tmux", "-L", socket, "kill-pane", "-t", pane_id], check=False,
+                       env={k: v for k, v in os.environ.items() if k != "TMUX"},
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def test_resume_on_another_tmux_server_never_types_into_a_pane_reusing_the_id(pane, monkeypatch):

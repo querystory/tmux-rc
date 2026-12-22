@@ -1553,8 +1553,7 @@ def open_window(name: str, argv: list[str], cwd: str, near: str = "",
     already working in `near` (else in `cwd`) if any, else session `home` when given, made
     in `near` if missing; `outright`, session `home` whatever works there. After a reboot no
     server runs: start one with its own session, as Restore does."""
-    target = session_for(tmux.list_panes() if tmux.server_running() else [],
-                         "" if outright else near or cwd, home)
+    target = session_for(tmux.list_panes(), "" if outright else near or cwd, home)
     if target:
         return tmux.new_window(target, name, argv, cwd), target
     if home:  # rooted where it is named for, so its next window starts there; this one in cwd
