@@ -32,7 +32,7 @@ def test_opened_skips_folders_gone_and_takes_titles_as_the_gallery_does(tmp_path
     (tmp_path / "loose.html").write_text("a file, not a folder")
     os.symlink(tmp_path / "one", tmp_path / "link")
     (tmp_path / "wip").mkdir()  # its page still in progress: the drawer spins for it
-    (tmp_path / "wip" / "meta.json").write_text('{"title": "Soon"}')
+    (tmp_path / "wip" / "meta.json").write_text('{"title": "Soon", "updating": "drafting"}')
     (tmp_path / "quit").mkdir()  # its pane gone: stopped, so no spinner
     (tmp_path / "quit" / "meta.json").write_text('{"title": "Never", "pane": "%9"}')
     now = scratch.time.time() + 60  # each opened after it last changed
@@ -41,7 +41,7 @@ def test_opened_skips_folders_gone_and_takes_titles_as_the_gallery_does(tmp_path
     assert scratch.opened(tmp_path, visits, 5) == [
         {"title": "Second", "href": "two/", "pending": False, "updating": "", "at": now + 5},
         {"title": "First", "href": "one/", "pending": False, "updating": "", "at": now + 4},
-        {"title": "Soon", "href": "wip/", "pending": True, "updating": "", "at": now + 3},
+        {"title": "Soon", "href": "wip/", "pending": True, "updating": "drafting", "at": now + 3},
         {"title": "Never", "href": "quit/", "pending": False, "updating": "", "at": now + 2}]
     assert len(scratch.opened(tmp_path, visits, 1)) == 1
 

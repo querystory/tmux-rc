@@ -226,7 +226,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "inode": folder.stat().st_ino,  # the folder until replaced, however rewritten
             "page": page, "pending": pending, "files": len(files),
             "listing": hash(frozenset(files)),  # its files and their mtimes: any one's change
-            "revising": bool(meta.get("updating")),  # its mark, pending a moment or not
+            "revising": meta.get("updating", ""),  # its mark, pending a moment or not
             "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet
@@ -472,10 +472,10 @@ def opened(root: Path, visits: list[tuple[str, float]], n: int,
 
 def _link(i: dict, at: float) -> dict:
     """A page as the app links it: its title and link, `at`, whether it is still being made,
-    and what its update is, while it is (not stopped)."""
+    and what its update mark says, a new page's too, while it is (not stopped)."""
     live = i.get("state") != "stopped"  # unresolved: not stopped
     return {"title": i["title"], "href": i["href"], "at": at,
-            "pending": i["pending"] and live, "updating": i["updating"] if live else ""}
+            "pending": i["pending"] and live, "updating": i["revising"] if live else ""}
 
 
 def named(root: Path, name: str) -> dict | None:
