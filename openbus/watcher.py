@@ -1935,6 +1935,7 @@ class Watcher:
             if not hold and (offers := screen_offers(cached.pop("offers", None), text)):
                 cached["offers"] = offers
             cached.setdefault("input_generation", generation)  # a restored card has none
+            cached["screen"] = fp  # nor, from before it was kept, this
             if "turn" not in cached:  # nor one checkpointed before turns were kept
                 cached["turn"] = _turn(said, text)
             # Same activity/question as the last parse (nothing re-classified), so this

@@ -821,15 +821,17 @@ class PushManager:
             fp, question = contract(pane, pane.get("birth"))
             active.add((pane_id, fp))
             # The question the shown buttons answer, and the last screen it was read on:
-            # another question read off that same screen is a misread; off a new one, it
-            # ends the hold.
+            # another question read off that same screen is a misread; off a new one, or
+            # over another command where both name one (the normalized screen may not tell
+            # "sleep 10s" from "sleep 20s"), it ends the hold.
             same = (str((question or {}).get("prompt")), (question or {}).get("context"),
                     generation)
             with self.snooze_lock:  # a snooze's forget_turn must not be undone
                 if held := self._held.get(key):
                     if held[0] == same:
                         self._held[key] = (*held[:5], pane.get("screen"))
-                    elif held[5] != pane.get("screen"):
+                    elif held[5] != pane.get("screen") or (
+                            held[0][1] and same[1] and held[0][1] != same[1]):
                         self._held[key] = (*held[:4], False, held[5])
             previous = self._stable.get(pane_id)
             if previous is None or (previous[0], previous[2]) != (fp, pane.get("turn")):

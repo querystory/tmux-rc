@@ -1470,6 +1470,21 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     assert [p["silent"] for p in sender.payloads] == [False] * 3 + [True] * 5 + [False] * 5
 
 
+def test_another_command_between_two_alike_ends_the_button_hold(tmp_path):
+    """The normalized screen cannot tell "sleep 10s" from "sleep 20s"; the command can. One
+    answered at the keyboard in between makes the next "sleep 10s" a new ask."""
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+    for command, turn, scans, ask in (("sleep 10s", "t0", 2, "Wait?"), ("sleep 20s", "t0", 1,
+                                      "Wait?"), ("sleep 10s", "t1", 2, "Wait ten seconds?")):
+        watcher.states = [{**waiting(held(command, ask=ask), box(command)), "turn": turn,
+                           "screen": Watcher().frame_fp(box(command))}]
+        for _ in range(scans):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+    assert [p["silent"] for p in sender.payloads] == [False, False]
+
+
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
     """A turn moves with every line the agent writes, and on a pane with no transcript
     with every capture, the user's own answer included. Neither is a new ask."""
