@@ -12,7 +12,8 @@
    "shown_includes": [
     "memory",
     "queue"
-   ]
+   ],
+   "prompt_is": "Next in \"Do first\" is #812: when a sync worker crashes, should its half-done batch wait in that worker's memory or in the queue?"
   }
  }
 }
