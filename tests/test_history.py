@@ -2,6 +2,7 @@
 import json
 import socket
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -237,27 +238,47 @@ def test_confirmed_absent_server_records_empty_inventory(tmp_path, monkeypatch):
     assert history.query()["samples"][-1]["n"] == [0, 0, 0, 0, 0, 0, 0]
 
 
-def test_foreign_history_database_does_not_prevent_startup(monkeypatch):
+def _start_app(monkeypatch, history):
+    """Run the app's startup and shutdown with `history` standing in for History, and
+    return the app's history once started."""
     import asyncio
 
     from openbus import server
 
-    def foreign(_path):
-        raise ValueError("host mismatch")
-
     async def stop(_self):
         pass
 
-    monkeypatch.setattr(server, "History", foreign)
+    monkeypatch.setattr(server, "History", history)
     monkeypatch.setattr(server.Watcher, "start", lambda _self: None)
     monkeypatch.setattr(server.Watcher, "stop", stop)
     monkeypatch.setattr(server, "_advertise_scratch", lambda: None)  # never the live tmux
 
     async def check():
         async with server.lifespan(server.app):
-            assert server.app.state.history is None
+            return server.app.state.history
 
-    asyncio.run(check())
+    return asyncio.run(check())
+
+
+def test_foreign_history_database_does_not_prevent_startup(monkeypatch):
+    def foreign(_path):
+        raise ValueError("host mismatch")
+
+    assert _start_app(monkeypatch, foreign) is None
+
+
+def test_the_suite_never_opens_the_live_state_dir(monkeypatch):
+    """conftest points the state dir at a temp one: the app started here must not open
+    the live daemon's history (a newer schema would lock that daemon out of it)."""
+    from openbus import accounts, history, push
+
+    live = (Path.home() / ".local/state/tmux-rc").resolve()
+    for path in (history.default_path(), accounts.store_path(), push.default_path()):
+        assert not path.resolve().is_relative_to(live), path
+    opened = []  # what startup hands History, recorded rather than opened
+    _start_app(monkeypatch, opened.append)
+    assert opened
+    assert not opened[0].resolve().is_relative_to(live)
 
 
 def test_recycled_pane_records_identity_change_before_heartbeat(tmp_path):

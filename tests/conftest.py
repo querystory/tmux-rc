@@ -24,6 +24,15 @@ def _test_client_host(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_state(monkeypatch, tmp_path):
+    """Everything under the dev's ~/.local/state/tmux-rc (history database, accounts, push,
+    PR board) belongs to the live daemon. A test that starts the app would otherwise open
+    it, and a newer checkout upgrades the history schema the older daemon then refuses."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.delenv("TMUXRC_HISTORY_DB", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _vertex_project(monkeypatch):
     """Vertex entries are offered only when a project is set. Supply one so the suite does
     not depend on the checkout's .env (a worktree has none) for what it offers."""
