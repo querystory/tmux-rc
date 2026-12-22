@@ -99,6 +99,7 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
     range.value = Math.floor(cursor / 60);
     line.style.left = `calc(var(--label) + (100% - var(--label)) * ${cursor / E})`;
     readout.textContent = time(cursor);
+    range.setAttribute('aria-valuetext', readout.textContent); // spoken, for the minute's number
     const n = countsAt(cursor);
     counts.replaceChildren(...ORDER.filter(i => n[i]).map(i => { const c = state(i, ` ${STATES[i]}`); c.prepend(el('b', '', String(n[i]))); return c; }));
     if (!n.some(Boolean)) counts.append(el('span', 'muted', within(d.covered, cursor) ? 'No panes' : 'No observation'));
