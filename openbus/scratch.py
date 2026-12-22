@@ -291,8 +291,7 @@ def save(store: Path, data: list | dict) -> None:
 
 def bind(root: Path, name: str, pane: str, birth: str, states: list[dict]) -> None:
     """Send what the scratch viewer says of folder `name` to this open pane, the one with
-    this birth (not another under a recycled id), whoever made it: the user moved it, or the
-    side-by-side run that started that pane knows it made it (side_by_side.observe). Kept in
+    this birth (not another under a recycled id), whoever made it: the user moved it. Kept in
     tmux-rc's state, not meta.json, which the page's agents rewrite."""
     if not (folder_name(name) and read(root, root / name)):
         raise ValueError("a page is one folder of scratch")
@@ -502,17 +501,19 @@ def named(root: Path, name: str) -> dict | None:
 
 
 def maker(root: Path, name: str, states: list[dict],
-          pane_of=lambda _entry: None) -> dict | None:
+          pane_of=lambda _entry: None, owner=lambda _item: None) -> dict | None:
     """The open pane (its state) where the scratch viewer's composer sends for folder `name`:
     the one it was moved to, else the pane its writer session runs in now, found by session
     id (resolve). A pane id alone is never a target: tmux deals ids out again after a
     restart, and a Codex daemon hands its own to every session it serves. No writer found
-    in a pane, no target: the viewer offers the pane chooser."""
+    in a pane, the `owner` of the page as it reads (a side-by-side run's record) if any, else
+    no target: the viewer offers the pane chooser."""
     if not (item := named(root, name)):
         return None
+    stamped = dict(item)  # resolve rewrites its pane
     # waits for the author's search: a message must not go to the wrong agent
     panes = resolve([item], states, [], pane_of, wait=True)
-    return panes.get(item["pane"]) if item["sure"] else None
+    return panes.get(item["pane"]) if item["sure"] else owner(stamped)
 
 
 def about(root: Path, name: str) -> str | None:

@@ -197,20 +197,25 @@ def test_a_card_shows_every_page_its_pane_made_and_no_other(client, repo, scratc
 
 
 def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, repo, scratch_dir,
-                                                                      monkeypatch):
+                                                                      tmp_path):
     # No transcript names its writer (an agent agent-history does not index), yet its run knows.
     run = started(client, repo, ("Codex", None), ("Claude", None))
-    e = run["entries"][1]
-    monkeypatch.setattr(scratch, "BINDINGS", scratch_dir.parent / "bindings.json")
-    page(scratch_dir / "rye", 2, pane=e["pane"])
-    page(scratch_dir / "oats", 2, pane=e["pane"])
-    scratch.bind(scratch_dir, "oats", "%5", "7", [{"pane_id": "%5", "birth": "7"}])  # moved
-    sbs.observe([])  # its pane closed: nothing to answer in
-    assert "rye" not in scratch.load(scratch.BINDINGS, {})
-    there = {"pane_id": e["pane"], "birth": e["birth"]}
-    sbs.observe([there])
-    assert scratch.maker(scratch_dir, "rye", [there])["pane_id"] == e["pane"]
-    assert scratch.load(scratch.BINDINGS, {})["oats"]["pane"] == "%5"  # the user's move stands
+    codex, claude = run["entries"]
+    page(scratch_dir / "rye", 2, pane=claude["pane"])
+    page(scratch_dir / "salt", 2, pane=codex["pane"])
+    page(scratch_dir / "oats", 2, pane="%77")  # another agent's, which the Codex one cites
+    link = "[See it](https://host.example/scratch/{}/)"
+    spoke(tmp_path, codex, f"{link.format('salt')} beside {link.format('oats')}")
+    sbs.observe([])
+    states = [{"pane_id": e["pane"], "birth": e["birth"]} for e in run["entries"]]
+    def to(name, states=states):
+        pane = scratch.maker(scratch_dir, name, states, owner=lambda p: sbs.owner(p, states))
+        return pane and pane["pane_id"]
+    assert (to("rye"), to("salt"), to("oats")) == (claude["pane"], codex["pane"], None)
+    assert to("rye", []) is None  # its pane closed: the chooser
+    (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
+    page(scratch_dir / "rye", 4, pane=claude["pane"])  # another folder under its name
+    assert to("rye") is None
 
 
 def test_a_codex_agents_pages_are_those_it_links_to(client, repo, scratch_dir, tmp_path):

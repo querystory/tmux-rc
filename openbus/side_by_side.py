@@ -838,6 +838,21 @@ def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[s
             and any(f"/scratch/{name}/" in told for name in (p["name"], quote(p["name"])))}
 
 
+def owner(page: dict, states: list[dict]) -> dict | None:
+    """The open pane (its state) of the one entry whose record says it made this folder of
+    scratch, the same folder (`made`, by inode), for the viewer to reply to when no transcript
+    names its writer. A Codex entry's record is the pages it linked to, so its claim stands
+    only for a page stamped with its own pane or a Codex daemon's, never one another agent's
+    pane wrote; a page two entries claim is neither's."""
+    claims = [e for r in runs() for e in everyone(r)
+              if (e.get("made") or {}).get(page["name"]) == page["inode"]]
+    if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid() or (
+            e["icon"] == "codex" and page["pane"] not in {e["pane"], *scratch.daemon_panes()}):
+        return None
+    at = (e["pane"], e.get("birth"))  # that pane, not another under its id since
+    return next((s for s in states if (s.get("pane_id"), s.get("birth")) == at), None)
+
+
 def observe(states: list[dict], names: dict[str, str | None] | None = None) -> None:
     """Note, for each entry, the model and cost its own status line gives, and the pane's
     headline and session name: they go with the pane, and the card still shows them after. The
@@ -853,8 +868,6 @@ def observe(states: list[dict], names: dict[str, str | None] | None = None) -> N
     pages = [p | {"by": ((p["server"] or "").rpartition(":")[0] or server, p["pane"])}
              for p in (scratch.makers(Path(top)) if top and opened else ())]
     taken = {(e["server"], e["pane"]) for e in opened if e["icon"] != "codex"}
-    claimed = scratch.load(scratch.BINDINGS, {})  # bound only where tmux-rc keeps bindings
-    inodes = {p["name"]: p["inode"] for p in pages} if scratch.BINDINGS else {}
     noted = []
     for run in listed:
         for n, e in enumerate(everyone(run)):
@@ -879,11 +892,6 @@ def observe(states: list[dict], names: dict[str, str | None] | None = None) -> N
                 new["made"] = made | old if e["icon"] == "codex" else old | made
             if not (s and s.get("activity") == "running"):
                 new["work"] = _work(e | {k: v for k, v in new.items() if v})
-            # The run knows which pane made each page: the viewer replies there, as if moved.
-            for name, inode in (new.get("made") or e.get("made") or {}).items() if s else ():
-                if inodes.get(name) == inode and name not in claimed:
-                    with contextlib.suppress(ValueError):  # gone meanwhile
-                        scratch.bind(Path(top), name, e["pane"], e["birth"], states)
             new = {k: v for k, v in new.items() if v and e.get(k) != v}
             if new:
                 noted.append((run["id"], n, e["worktree"], new))

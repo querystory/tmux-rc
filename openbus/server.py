@@ -3771,8 +3771,8 @@ if _scratch_dir:
             return {"title": page.get("title"), "icon": page.get("icon")}
         watcher = app.state.watcher
         states = list(watcher.states)
-        pane = scratch.maker(root, name, states,
-                             lambda entry: live.running_pane(entry, watcher)) or {}
+        pane = scratch.maker(root, name, states, lambda entry: live.running_pane(entry, watcher),
+                             lambda page: side_by_side.owner(page, states)) or {}
         live_page = scratch.named(root, name)
         page = live_page or scratch.named(scratch.archive(root), name) or {}
         sid = (live_page or {}).get("session_id")
