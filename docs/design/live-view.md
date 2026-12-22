@@ -131,7 +131,8 @@ row really is among the screen's last 40, as the count of rows under it (`input_
 card). It is one field of the existing call, not a call of its own: a scroll position is not
 worth a second read of the screen, and a separate call per open terminal was tried and
 dropped for that reason. Copying a row is a task a small model does well, where counting
-rows is not. Under a menu or question there is no such row, so the card has no count and
+rows is not. Under a menu, picker or key prompt there is no such row (a question answered by
+typing keeps its input), so the card has no count and
 the menu shows whole; a row the screen doesn't show counts as none too, the plain bottom.
 
 **It lags the screen by one read.** The count belongs to the screen the card was read from,

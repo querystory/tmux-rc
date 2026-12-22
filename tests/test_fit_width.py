@@ -256,7 +256,9 @@ def test_our_resize_is_not_activity(app, monkeypatch):
     state = app.tick()  # settled: the same content, reflowed
     assert (len(app.parses), len(app.w.snapshots[app.id])) == (1, 1)
     assert state["last_activity_at"] == before
-    assert "input_below" not in state
+    assert "input_below" not in state  # and the phone is told
+    deck = watcher.Watcher._deck_fp
+    assert deck([state]) != deck([{**state, "input_below": 2}])
     T._run(["resize-window", "-x", "60", "-t", app.id])  # not ours: the app's own change
     while len(app.screen().split("\n")[0]) != 60:
         pass

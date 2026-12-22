@@ -1793,6 +1793,7 @@ def classify(  # noqa: PLR0913
     # Where the user types: the open terminal rests on it (docs/design/live-view.md). A menu
     # or key prompt read off the screen is no place to type, whatever row the model quotes.
     row, question = result.pop("input_row", None), result.get("question")
+    result.pop("input_below", None)  # counted here, never taken from the model
     typing = not result.get("rewind") and not (
         isinstance(question, dict) and question.get("answer_style") in ("menu", "cursor", "key"))
     if typing and (below := _rows_below(row, visible)):

@@ -1303,6 +1303,7 @@ class Watcher:
                 Watcher._question_prompt(s), s.get("parsed_at"),
                 s.get("last_activity_at"),
                 tuple(s.get("offers") or ()),  # re-read on an unreparsed screen (_tick_pane)
+                s.get("input_below"),  # dropped on a reflow, which reads nothing
                 s["snooze"].get("until") if isinstance(s.get("snooze"), dict) else False,
             ))
             for s in states
