@@ -217,9 +217,11 @@ def test_push_uses_wall_clock_and_rechecks_live_snooze(tmp_path: Path):
     mgr.forget_turn("%4", "100")
     pane.pop("snooze")
     watcher.is_snoozed.side_effect = lambda _pid, _w: True
+    watcher.is_snoozed.reset_mock()
     mgr.evaluate()
     mono += push.SETTLE_SECONDS + 1
     mgr.evaluate()
+    assert watcher.is_snoozed.called  # forget_turn cleared the ask's cooldown as well
     assert sender.send.call_count == 1
     assert not store.told("%4:100", "t1")
 

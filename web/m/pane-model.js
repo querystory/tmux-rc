@@ -1,8 +1,10 @@
+import { AGENTS } from "./agents.js";
 import { parseHash } from "./url-state.js";
 // Pure pane predicates for the mobile UI: no DOM, no clock of their own (time is injected),
 // so tests/test_mobile_pane_model.py can run them under node against fixture panes.
 
-export const AGENT_TOOLS = new Set(["claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand"]); // history.py's AGENT_TOOLS
+export const AGENT_TOOLS = new Set(Object.keys(AGENTS));
+export const LOGOS = { ...Object.fromEntries(Object.entries(AGENTS).map(([name, a]) => [name, a.icon])), shell: "/bash.png" };
 // A scratch page's ask to send a line (app.js askSend), checked before the app shows its sheet.
 // The page is agent-written, so: one line of at most 500 characters with nothing hidden in it
 // (no control or format character: no Enter, escape or bidi override), to a pane in the feed
@@ -80,9 +82,8 @@ const has = (map, key) => Object.prototype.hasOwnProperty.call(map, key);
 // omp and OpenCode drive any vendor's model, so their own logo can't say whose is running.
 // The families match how the parsers emit pane.model ("GPT-6.1-Sol", "Claude Opus 5.5",
 // "Opus 4.8"); anything else gets no badge rather than a guess.
-const MULTI_VENDOR = ["omp", "opencode", "antigravity", "freehand"];
 const PROVIDERS = [[/\b(claude|opus|sonnet|haiku|fable)\b/i, "Anthropic", "/claude.png"], [/\b(gpt|o\d|codex)/i, "OpenAI", "/openai.svg"], [/\bgemini\b/i, "Google", "/gemini.svg"]];
-export const modelProvider = (pane) => (MULTI_VENDOR.includes(pane.tool) && PROVIDERS.find(([re]) => re.test(pane.model || ""))?.slice(1)) || null;
+export const modelProvider = (pane) => (AGENTS[pane.tool]?.multiVendor && PROVIDERS.find(([re]) => re.test(pane.model || ""))?.slice(1)) || null;
 // Set a pane's logo and animate it while it works; CSS keys the motion off .working and data-tool.
 // The provider badge is the logo's sibling, so the working motion and crop never touch it.
 export function markWorking(img, pane, logos) {
@@ -218,7 +219,7 @@ export function paneName(pane) {
 // then the host, the order a narrow tab keeps them in as it cuts from the right. Dialogs
 // (Settings, Chat) sit over a view and leave its title alone, but for the scratch viewer
 // (`viewing`): its page is the subject, by its title and its meta.json icon.
-const PAGE_TITLES = { heat: "Running by hour", usage: "Plan usage", restore: "Restore", stale: "Stale sessions", compare: "Side by side", scratch: "Scratch", graph: "Graph" };
+const PAGE_TITLES = { heat: "Running by hour", usage: "Plan usage", restore: "Restore", stale: "Stale sessions", compare: "Side by side", scratch: "Scratch", graph: "Graph", prs: "Pull requests" };
 export function tabTitle({ pane, page, dashboard, filter, viewing }, panes, count, host) {
   const open = pane && panes.find((p) => p.pane_id === pane);
   const subject = viewing?.title || (pane ? (open ? paneName(open) : "Loading pane") : PAGE_TITLES[page] || (dashboard ? "Dashboard" : String(filter) === "attention" ? "Needs you" : "Sessions"));
@@ -228,7 +229,7 @@ export function tabTitle({ pane, page, dashboard, filter, viewing }, panes, coun
 // app's own mark for the sessions home), and the state of the tab's own subject. A pane shows
 // its own, "done" while it finished with the tab hidden (`away`); the home a dot while anything
 // needs you; a view of the fleet none, the title's count covers it.
-const PAGE_GLYPHS = { heat: "activity", usage: "gauge", restore: "history", scratch: "files", graph: "network" };
+const PAGE_GLYPHS = { heat: "activity", usage: "gauge", restore: "history", scratch: "files", graph: "network", prs: "pullRequest" };
 export function tabIconKey({ pane, page, dashboard, viewing }, panes, asks, away) {
   const open = pane && panes.find((p) => p.pane_id === pane);
   if (viewing) return `${viewing.glyph}:`;
