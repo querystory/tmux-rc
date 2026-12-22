@@ -126,10 +126,14 @@ What counts as a new occurrence is the pane's *turn* (the last transcript entry,
 the screen for a pane with no transcript), so the same ask in a later conversation
 still buzzes. But a turn also moves while the card holds still: an agent writing to
 its log under an open question, or the user's own answer redrawing a shell. So the
-same fingerprint on the same pane stays quiet for ten minutes whatever the turn, and
+same ask on the same pane stays quiet for ten minutes whatever the turn, and
 a pane the app sent input to in the last thirty seconds stays quiet entirely: the
 user is on it. The cost is that a genuinely repeated identical ask inside ten minutes
-buzzes only once its cooldown ends, if it is still waiting then. Snoozing a pane
+buzzes only once its cooldown ends, if it is still waiting then. "The same ask" is the
+same fingerprint when the question offers choices, since an answer is minted against
+exactly those; a question without choices is only the text the phone shows, so a
+re-read that renders a long prompt anew (a link spelled out, a first line scrolled
+away) under the same restatement stays quiet. Snoozing a pane
 clears its cooldowns with its told turn, so a snooze that ends still reminds. Both
 are kept in memory, not in the push store, to keep the store a plain told-turn map:
 a restart forgets them, so an ask whose turn moved since its last push (during the

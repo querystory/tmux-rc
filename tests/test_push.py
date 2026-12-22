@@ -1379,7 +1379,7 @@ def test_a_turn_already_told_about_never_buzzes_again(tmp_path, monkeypatch):
 def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(tmp_path):
     """Each re-read may render a long question's prompt anew (a link spelled out, a first
     line scrolled away) while the restatement the push shows stays put: the same push.
-    One with buttons still goes again, since its buttons answer only the exact ask."""
+    One with choices still goes again, since an answer is minted against those exact rows."""
     clock, watcher = [100.0], Watcher()
     service, sender = manager(tmp_path, watcher, clock)
 
@@ -1402,6 +1402,10 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(tmp_path):
     settle(held(prompt="Proceed now?"), "t4")
     settle(held(prompt="Proceed, then?"), "t5")
     assert [len(p["actions"]) for p in sender.payloads[2:]] == [2, 2]
+    clock[0] += push.RATE_WINDOW_SECONDS  # a picker shows no buttons, yet its rows count
+    for rows in (["north", "south"], ["east", "west"]):
+        settle({"prompt": "Pick a wing", "answer_style": "cursor", "options": rows}, rows[0])
+    assert [p["body"] for p in sender.payloads[4:]] == ["Pick a wing", "Pick a wing"]
 
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):

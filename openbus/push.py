@@ -887,9 +887,10 @@ class PushManager:
             # A turn moves with every line the agent writes and every capture of a pane
             # with no transcript, the user's own answer among them; the ask on the card may
             # not. So the same ask is not news again for a while, whatever the turn. One
-            # with buttons is the exact ask they answer; one without is only what it says,
-            # and a re-read that rewords a prompt the body does not show says nothing new.
-            asked = (key, fp if offered else body)
+            # with choices is the exact ask they answer; one without is only what the phone
+            # shows, and a re-read that rewords a prompt the body does not show is no news.
+            body = _push_text(body, PUSH_BODY_MAX)
+            asked = (key, fp if question and renderable_options(question) else body)
             if asked in self._asked:
                 continue
             nonce = secrets.token_urlsafe(24) if offered else None
@@ -914,7 +915,7 @@ class PushManager:
                 "title": _push_text(
                     pane.get("title") or pane.get("label") or pane_id, 100
                 ),
-                "body": _push_text(body, PUSH_BODY_MAX),
+                "body": body,
                 "tag": f"block:{pane_id}",
                 "url": url,
                 "nonce": nonce,
