@@ -140,7 +140,8 @@ def _meta(folder: Path) -> dict | None:
         return None
     if not isinstance(meta, dict):
         return None
-    return {k: v.strip() for k, v in meta.items() if isinstance(v, str) and v.strip()}
+    return {k: v.strip().encode(errors="replace").decode()  # a lone surrogate: no JSON reply
+            for k, v in meta.items() if isinstance(v, str) and v.strip()}
 
 
 def _when(stamp: str | None) -> float | None:
@@ -225,7 +226,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "inode": folder.stat().st_ino,  # the folder until replaced, however rewritten
             "page": page, "pending": pending, "files": len(files),
             "listing": hash(frozenset(files)),  # its files and their mtimes: any one's change
-            "revising": bool(meta.get("updating")),  # its mark, pending a moment or not
+            "revising": meta.get("updating", ""),  # its mark, pending a moment or not
             "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet
@@ -233,13 +234,13 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
 
 
 def read(root: Path, folder: Path, files: list | None = None) -> dict | None:
-    """A folder's card, None for one hidden, a symlink, or gone (deleted or rebuilt mid-scan,
-    which leaves it out, not the whole gallery)."""
+    """A folder's card, None for one hidden, a symlink, gone (deleted or rebuilt mid-scan,
+    which leaves it out, not the whole gallery) or named in bytes no link can carry."""
     try:
         if not (folder.name.startswith(".") or folder.is_symlink()) and folder.is_dir():
             return _item(root, folder, _files(root, folder)[folder.name]
                          if files is None else files)
-    except OSError:
+    except (OSError, UnicodeError):
         pass
     return None
 
@@ -433,22 +434,48 @@ def items(root: Path) -> list[dict]:
     return listed
 
 
+def changes(root: Path) -> dict[str, float]:
+    """When each folder of scratch last changed (_newest), gone or unreadable ones left out.
+    One level only: cheap enough for every scan (push.reread)."""
+    out = {}
+    with suppress(OSError):  # no scratch: nothing changed
+        for d in os.scandir(root):
+            with suppress(OSError):  # gone mid-scan
+                if not d.name.startswith(".") and d.is_dir(follow_symlinks=False):
+                    out[d.name] = _newest(d.path) or 0.0
+    return out
+
+
+def _newest(folder: str | Path) -> float | None:
+    """The time of the newest entry at a folder's top (its page, meta.json, a folder of its
+    assets): its thumbnail aside (made after, no edit), nor anything hidden; None for none."""
+    times = []
+    for e in os.scandir(folder):
+        if not e.name.startswith(".") and e.name != "thumb.webp":
+            with suppress(OSError):  # gone meanwhile
+                times.append(e.stat(follow_symlinks=False).st_mtime)
+    return max(times, default=None)
+
+
 def opened(root: Path, visits: list[tuple[str, float]], n: int,
            states: list[dict] = ()) -> list[dict]:
-    """The first `n` folders of these visits, (name, when), still in scratch: the title and
-    link the gallery gives each, whether its page is still in progress (not stopped), and
-    when it was opened."""
-    found = list(islice(((item, at) for name, at in visits
+    """The first `n` folders of scratch by when each was last opened (`visits`, (name,
+    when)) or changed (changes): the title and link the gallery gives each, whether its page
+    is still in progress or being updated (not stopped), and that time."""
+    seen = dict(visits)
+    at = {name: max(when, seen.get(name, 0)) for name, when in changes(root).items()}
+    found = list(islice(((item, t) for name, t in sorted(at.items(), key=lambda a: -a[1])
                          if (item := read(root, root / name))), n))
     _progress([i for i, _ in found], states)
     return [_link(i, at) for i, at in found]
 
 
 def _link(i: dict, at: float) -> dict:
-    """A page as the app links it: its title and link, `at`, and whether it is still being
-    made (not stopped)."""
+    """A page as the app links it: its title and link, `at`, whether it is still being made,
+    and what its update mark says, a new page's too, while it is (not stopped)."""
+    live = i.get("state") != "stopped"  # unresolved: not stopped
     return {"title": i["title"], "href": i["href"], "at": at,
-            "pending": i["pending"] and i.get("state") != "stopped"}  # unresolved: not stopped
+            "pending": i["pending"] and live, "updating": i["revising"] if live else ""}
 
 
 def named(root: Path, name: str) -> dict | None:
@@ -609,6 +636,7 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
                 return False
             fresh = not os.path.lexists(meta)
             was = None if fresh else meta.stat(follow_symlinks=False)
+            newest = _newest(meta.parent) if fresh else None  # read before anything is staged
             current = {} if fresh else None if meta.is_symlink() else json.loads(
                 meta.read_text())
             if not isinstance(current, dict) or (data := change(current)) is None:
@@ -619,6 +647,8 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
                 tmp.write_text(text)
                 if was:
                     os.utime(tmp, ns=(was.st_atime_ns, was.st_mtime_ns))
+                elif newest is not None:  # one made here dates from its page: no edit for
+                    os.utime(tmp, (newest, newest))  # Recent scratch (changes)
             replace(meta, root, write, exclusive=fresh)
     except (OSError, ValueError):
         return False
