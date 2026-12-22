@@ -602,8 +602,8 @@ class PushManager:
         # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
         self._asked: dict[tuple[str, str | tuple], float] = {}
         # pane key -> the prompt, command and input generation its shown buttons answer,
-        # their fp, nonce and its expiry, and whether no other question was read since
-        self._held: dict[str, tuple[tuple, str, str, float, bool]] = {}
+        # their fp, nonce and its expiry, whether no other question was read since, and turn
+        self._held: dict[str, tuple] = {}
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -820,11 +820,12 @@ class PushManager:
             # a recycled pane id can never inherit this question.
             fp, question = contract(pane, pane.get("birth"))
             active.add((pane_id, fp))
-            # The question the shown buttons answer; any other reading ends its hold.
+            # The question the shown buttons answer; another one read under a moved turn
+            # ends its hold (an unmoved turn says the reading was a misread).
             same = (str((question or {}).get("prompt")), (question or {}).get("context"),
                     generation)
-            if (held := self._held.get(key)) and held[0] != same:
-                self._held[key] = (*held[:4], False)
+            if (held := self._held.get(key)) and held[0] != same and held[5] != pane.get("turn"):
+                self._held[key] = (*held[:4], False, held[5])
             previous = self._stable.get(pane_id)
             if previous is None or (previous[0], previous[2]) != (fp, pane.get("turn")):
                 self._stable[pane_id] = (fp, now, pane.get("turn"))
@@ -963,7 +964,7 @@ class PushManager:
                 self.store.tell(key, turn)
                 self._asked[asked] = now
                 if offered:
-                    self._held[key] = (same, fp, nonce, now + NONCE_SECONDS, True)
+                    self._held[key] = (same, fp, nonce, now + NONCE_SECONDS, True, turn)
                 else:  # the phone shows a push without buttons now
                     self._held.pop(key, None)
             if not quiet:
