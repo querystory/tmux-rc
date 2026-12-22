@@ -33,7 +33,7 @@ def use_daemon_google() -> None:
     daemon = {**dotenv_values(Path.home() / ".config/tmux-rc/openai.env"), **dotenv_values(env)}
     for k in _FILES:
         if (v := daemon.get(k)) and not v.strip().startswith("["):  # a path, not inline JSON
-            daemon[k] = str(env.parent / v)  # the daemon runs beside its .env
+            daemon[k] = str(env.parent / v)  # as config.metrics_log reads it
     named = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GEMINI_API_KEY")
     for k in (*_FILES, *(() if named else _GOOGLE)):
         if daemon.get(k) and not os.environ.get(k):

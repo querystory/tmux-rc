@@ -27,7 +27,7 @@ DAYS_PER_MONTH = 30
 def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, float, float]],
                                                    set[str]]:
     """(days the whole log is observed, {kind: (calls, cost, days observed)}, the kinds with
-    a call that spent tokens at $0, as an unpriced endpoint logs) over the last `days`.
+    a call that spent tokens with no price) over the last `days`.
     Unlabelled lines are observed from the log's first line, tagged kinds from its first
     tagged one (both read from every line, old ones too), so neither a young log nor one
     tagged only lately dilutes a rate."""
@@ -48,7 +48,8 @@ def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, f
         kind = r.get("kind") or "unlabelled"  # lines from before calls carried a kind
         per[kind][0] += 1
         per[kind][1] += r["cost"]
-        if not r["cost"] and (r.get("in") or r.get("out")):  # tokens spent, none charged
+        # Flagged when logged; a line from before the flag shows it only by costing nothing.
+        if r.get("unpriced") or (not r["cost"] and (r.get("in") or r.get("out"))):
             unpriced.add(kind)
 
     def observed(kind):
@@ -83,8 +84,8 @@ def main(argv=None) -> None:
     print(f"{'total':<14}{days:>6.1f}{'':>23}{total:>10.2f}")
     if unpriced:
         print(f"\nsome calls unpriced, so short of the total: {', '.join(sorted(unpriced))} (a "
-              "compatible endpoint logs $0 unless TMUXRC_IN_PER_M and TMUXRC_OUT_PER_M are set, "
-              "a Gemini model unless openbus/llm.py lists its price)")
+              "compatible endpoint's tokens log at $0 unless both TMUXRC_IN_PER_M and "
+              "TMUXRC_OUT_PER_M are set, a Gemini model unless openbus/llm.py lists its price)")
     if a.like:
         if a.like not in per:
             ap.error(f"no {a.like!r} calls in the window; kinds: {', '.join(sorted(per))}")

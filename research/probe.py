@@ -78,7 +78,7 @@ def _parse(parts, model: str = _MODEL) -> dict:
     # input (and cost) roughly 2x on every call.
     # `cached` is broken out because prompt_token_count INCLUDES it and it bills at 10% of
     # list — _tokens_cost already discounts it, so cost here is cache-aware like production's.
-    usage = in_tokens, cached, out_tokens, cost = _tokens_cost(resp, model)
+    usage = in_tokens, cached, out_tokens, cost, _ = _tokens_cost(resp, model)
     _record(usage, provider(), model, "eval")
     # The daemon's own salvage, not a private one: llm._parse_json tolerates the trailing
     # garbage flash-lite sometimes emits. Re-implementing "did it parse?" here would score

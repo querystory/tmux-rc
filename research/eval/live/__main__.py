@@ -56,18 +56,21 @@ class Backend(live_chat._Chat):  # the text sessions' own tool loop
         })
         r.raise_for_status()
         body = r.json()
+        u = body.get("usage") or {}
+        cached = (u.get("input_tokens_details") or {}).get("cached_tokens", 0)
+        usage = Split(u.get("input_tokens", 0) - cached, u.get("output_tokens", 0),
+                      0, 0, cached, 0)
         if body.get("status") != "completed":  # a cut-off reply is a failed turn, not acted on
-            raise RuntimeError(f"response {body.get('status')}")
+            e = RuntimeError(f"response {body.get('status')}")
+            e.usage = usage  # billed all the same (_Chat.events)
+            raise e
         out = [{k: v for k, v in o.items() if k not in {"id", "status"}} for o in body["output"]]
         self.history += out
         reply = "".join(c.get("text", "") for o in out if o["type"] == "message"
                         for c in o["content"])
         calls = [ToolCall(o["call_id"], o["name"], live_providers._args(o["arguments"]))
                  for o in out if o["type"] == "function_call"]
-        u = body.get("usage") or {}
-        cached = (u.get("input_tokens_details") or {}).get("cached_tokens", 0)
-        return reply, calls, Split(u.get("input_tokens", 0) - cached,
-                                   u.get("output_tokens", 0), 0, 0, cached, 0)
+        return reply, calls, usage
 
     def _results(self, answers) -> None:
         self.history += [{"type": "function_call_output", "call_id": c.id,
@@ -96,15 +99,23 @@ def _backend(model: str) -> str:
 
 
 def _rates(model: str) -> Split:
-    """Its price in the Live Mode table, else its list price; zeros, so plainly unpriced,
-    for a model with neither."""
+    """The rates its Live Mode table entry states, the others at its list price; zeros, so
+    plainly unpriced, where it has neither. Never the table's own default, another model's."""
     if model == gpt_live.BACKEND:
         text_in, cached, text_out = gpt_live.BACKEND_RATES
         return Split(text_in, text_out, 0, 0, cached, 0)
-    text_in, text_out = llm.list_price(model)
-    return next((m.rates for m in live_providers.models()
-                 if (m.model, m.backend) == (model, _backend(model))),
-                Split(text_in, text_out, 0, 0, text_in * 0.1, 0))
+    def entry(table):
+        return next((m for m in table if (m.model, m.backend) == (model, _backend(model))), None)
+    if chat := entry(live_providers._CHAT_DEFAULT):
+        listed = chat.rates
+    else:
+        text_in, text_out = llm.list_price(model)
+        listed = Split(text_in, text_out, 0, 0, text_in * 0.1, 0)
+    if not (own := entry(live_providers.models())):
+        return listed
+    # A stated input rate sets the cached one too, unless that is stated (live_providers).
+    stated = own.given | ({"text_cached"} if "text_in" in own.given else set())
+    return listed._replace(**{k: getattr(own.rates, k) for k in stated})
 
 
 async def _run(case: dict, model: LiveModel, connect) -> list[dict]:

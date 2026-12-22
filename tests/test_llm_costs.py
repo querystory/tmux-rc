@@ -1,13 +1,17 @@
 """Each metrics line names its feature, and scripts/llm_costs.py prices features from them."""
+import asyncio
 import json
+from contextlib import suppress
 from types import SimpleNamespace
 
 import pytest
 
 import research.eval as evals
-from openbus import gpt_live, llm
+from openbus import gpt_live, live_chat, llm
 from openbus.config import metrics_log
+from openbus.live_providers import LiveModel
 from research.eval.__main__ import _vertex_caller
+from research.eval.live.__main__ import Backend
 from research.eval.live.__main__ import _rates as live_rates
 from scripts import llm_costs
 
@@ -228,3 +232,71 @@ def test_an_eval_in_a_worktree_uses_the_daemons_project(monkeypatch, tmp_path, o
     log = f"{main}/state/log"
     assert evals.os.environ == {"GOOGLE_CLOUD_PROJECT": project, "TMUXRC_METRICS_LOG": log}
     assert metrics_log() == log  # read at each write, so the eval's calls go there too
+
+
+def test_a_token_sort_without_a_price_is_flagged_though_the_call_cost_something(lines, monkeypatch):
+    monkeypatch.setattr(llm, "_COMPAT_IN_PER_M", 2)  # and no output price
+    monkeypatch.setattr(llm.llm_compatible, "complete", lambda *_a, **_k: ('{"ok": 1}', (9, 0, 3)))
+    llm.classify_text("system", "the tomato bed", kind="parse")
+    assert lines[-1]["cost"] > 0
+    assert lines[-1]["unpriced"]
+    assert llm_costs.costs([json.dumps(lines[-1])], 14, lines[-1]["ts"])[2] == {"parse"}
+    monkeypatch.setattr(llm, "_COMPAT_OUT_PER_M", 3)
+    llm.classify_text("system", "the tomato bed", kind="parse")
+    assert "unpriced" not in lines[-1]
+
+
+@pytest.mark.parametrize("call", [
+    lambda: llm.classify_text("system", "the tomato bed"), lambda: llm.one_sentence("the bed"),
+    lambda: llm.ask("system", "the tomato bed", kind="compare")])
+def test_an_error_that_quotes_the_input_stays_out_of_the_log(lines, monkeypatch, call):
+    class RefusedError(Exception):
+        code = 400
+
+    def fail(*_a, **_k):
+        raise RefusedError("cannot read 'the tomato bed'")
+    monkeypatch.setattr(llm, "_complete", fail)
+    monkeypatch.setattr(llm, "last_error", {"msg": None})
+    with suppress(ValueError):  # ask tells its caller
+        call()
+    assert lines[-1]["error"] == "RefusedError 400"
+
+
+def test_a_relative_log_is_beside_the_env_file(monkeypatch, tmp_path):
+    monkeypatch.setattr("openbus.config.dotenv_path", lambda: tmp_path / "conf/.env")
+    monkeypatch.setenv("TMUXRC_METRICS_LOG", "state/log")
+    assert metrics_log() == str(tmp_path / "conf/state/log")
+
+
+def test_a_replay_never_takes_another_models_default_price(monkeypatch):
+    def table(**rates):
+        monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([
+            {"label": m, "model": m, "backend": "vertex-chat", "rates": rates}
+            for m in ("gemini-3.1-flash-lite", "gemini-unlisted")]))
+    table()
+    assert live_rates("gemini-3.1-flash-lite") == (0.25, 1.50, 0, 0, 0.025, 0)
+    assert live_rates("claude-sonnet-5-5")[:2] == (2, 10)  # though the table hides its entry
+    assert not any(live_rates("gemini-unlisted"))
+    table(text_in=1)
+    assert live_rates("gemini-3.1-flash-lite") == (1, 1.50, 0, 0, 1, 0)
+
+
+def test_a_cut_off_replay_reply_is_billed_and_not_acted_on(monkeypatch):
+    class Client:
+        async def post(self, *_a, **_k):
+            return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
+                "status": "incomplete", "output": [], "usage": {
+                    "input_tokens": 100, "output_tokens": 40,
+                    "input_tokens_details": {"cached_tokens": 30}}})
+
+    async def turn():
+        chat = Backend(LiveModel("x", "example-model", "openai"), "system", Client(), "low")
+        await chat.send_text("water the beds")
+        seen = []
+        async for ev in chat.events():
+            seen.append(ev)
+            if ev.kind == "turn_complete":
+                return seen
+    usage, reply, _ = asyncio.run(turn())
+    assert usage.usage == (70, 40, 0, 0, 30, 0)
+    assert reply.text == live_chat._FAILED

@@ -147,6 +147,7 @@ class Usage:
     # path, while a zero is the honest number. The seconds it does bill travel in
     # meter.details.
     audio_in = audio_out = cached = 0
+    unpriced = False  # it does not start without its rates
     split = live_providers.Split(*[0] * len(live_providers.Split._fields))
 
     def __init__(self, backend):

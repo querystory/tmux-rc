@@ -347,7 +347,8 @@ parsing. It gets its own accounting rather than being folded into the parser's:
   per-response usage into the same shape (each Realtime response re-bills the whole
   context as input — that is the real cost shape of the API, and summing is what makes
   it visible). Either way the last event carries the totals and the accumulator
-  overwrites rather than sums.
+  overwrites rather than sums, except across a reconnect: the new connection counts from
+  zero, so its totals add to those of the connections before it.
 - **OTel.** A `tmux-rc.live` record per voice turn plus a `final` cumulative row at
   session end (`emit_live_turn`), keyed by the same per-page `session` UUID as the
   live-view watch-time rounds — so a query joins voice spend to screen time. Privacy

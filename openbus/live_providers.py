@@ -89,6 +89,7 @@ class LiveModel:
     backend: str = "vertex"
     rates: Split = _RATES_25
     flags: dict = field(default_factory=dict)
+    given: frozenset = frozenset()  # the rates its entry states; the others are defaults
 
     @property
     def needs(self) -> tuple[str, ...]:
@@ -159,6 +160,7 @@ def _coerce(e: dict) -> LiveModel:
             for k, v in e.items()
             if k not in ("label", "model", "backend", "rates")
         },
+        given=frozenset(given) & rates.keys(),
     )
 
 

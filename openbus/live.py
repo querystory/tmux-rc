@@ -98,16 +98,21 @@ class _LiveUsage:
     be badly wrong because audio out is ~24× text in and cached input is ~30× cheaper
     again, and one global card would be wrong the moment a second model is on the menu.
     Providers report CONNECTION-cumulative totals (live_providers.Event.usage), so the
-    last event always carries the totals and cost() is always current."""
+    last event carries that connection's; `before` holds the earlier connections'."""
 
     def __init__(self, rates: live_providers.Split) -> None:
         self.rates = rates
-        self.split = live_providers.Split(*[0] * len(rates))
+        self.split = self.before = live_providers.Split(*[0] * len(rates))
+
+    def connecting(self) -> None:
+        """A new connection counts from zero: keep what the ones before it used."""
+        self.before = self.split
 
     def set(self, split: live_providers.Split) -> None:
         """Take the provider's latest CUMULATIVE Split — overwrite, don't sum: the last
         event of a connection carries its totals."""
-        self.split = live_providers.Split(*split)
+        self.split = live_providers.Split(
+            *(a + b for a, b in zip(self.before, split, strict=True)))
 
     @property
     def cached(self) -> int:
@@ -128,12 +133,19 @@ class _LiveUsage:
     def cost(self) -> float:
         return sum(n / 1e6 * rate for n, rate in zip(self.split, self.rates, strict=True))
 
+    @property
+    def unpriced(self) -> bool:
+        """Tokens of a sort with no price. Cached input goes by its full rate: free is a price."""
+        r = self.rates
+        full = (*r[:4], r.text_in, r.audio_in)
+        return any(n and not rate for n, rate in zip(self.split, full, strict=True))
+
 
 class _Meter:
     """Per-session metering: accumulates usage (via `usage`) and a rolling transcript of
     what was said and typed, emits an OTel record at each voice turn, and a final
     cumulative record + status-bar fold-in at session end. One per _run_session; survives
-    reconnects (usage_metadata is cumulative, so a fresh connection continues the count).
+    reconnects (each connection's totals add to those before it: _LiveUsage.connecting).
 
     `session` is a per-session UUID — the summable key shared with emit_live's watch-time
     rounds, so a query can join a voice session's cost to its screen-view time."""
@@ -220,6 +232,7 @@ class _Meter:
             cached=self.usage.cached,
             out_tokens=self.usage.out_tokens,
             cost=self.usage.cost(),
+            unpriced=self.usage.unpriced,
             provider=self.model.backend,
             model=" + ".join(filter(None, (  # GPT-Live's cost is both models'
                 self.model.model, self.details.get("backend_model")))),
@@ -1806,6 +1819,7 @@ async def _run_session(websocket: WebSocket, watcher, meter: _Meter) -> None:
             # (ambient [tmux update]s omit them), so reusing a stale one would leave a
             # reconnected session answering/acting on minutes-old screen state.
             prompt = await asyncio.to_thread(_system_prompt, watcher, text=meter.text)
+            meter.usage.connecting()
             async with live_providers.connect(model, prompt) as session:
                 logger.info(
                     "[live] session up (model=%s via %s, actor=%s)",
