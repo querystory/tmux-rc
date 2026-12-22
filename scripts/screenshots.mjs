@@ -172,7 +172,7 @@ async function stillFrame(page, selector = ".scratch-frame") {
 // is always scrolled to, and the form that replaces them opens at its top.
 async function composeRun(page) {
   await page.click("#new-window");
-  await page.locator("#launch-choices button").first().waitFor();
+  await loud(page.locator("#launch-choices button").first().waitFor(), "no agents to compare");
   await page.click("#launch-several");
   await page.locator("#launch-dialog .panel-body").evaluate((body) => { body.scrollTop = 0; });
   await page.fill("#compare-dir", "/work/shop-api");
