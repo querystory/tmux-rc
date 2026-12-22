@@ -299,12 +299,13 @@ def _when(stamp) -> float:
         return 0.0
 
 
-def first_in(dirs: dict[str, str]) -> dict[str, dict]:
+def first_in(dirs: dict[str, str], since: dict[str, float] | None = None) -> dict[str, dict]:
     """{dir: the first top-level session started there} for each dir of `dirs` (dir -> the
-    harness) that has one."""
+    harness) that has one, at or after its time in `since` if any."""
     found: dict[str, dict] = {}
     for e in sorted(_entries(), key=lambda e: _when(e.get("started"))):
-        if not e.get("parent_session") and e.get("harness") == dirs.get(e.get("cwd"), ""):
+        if (not e.get("parent_session") and e.get("harness") == dirs.get(e.get("cwd"), "")
+                and _when(e.get("started")) >= (since or {}).get(e.get("cwd"), 0)):
             found.setdefault(e["cwd"], e)
     return found
 
