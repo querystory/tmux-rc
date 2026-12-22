@@ -65,6 +65,8 @@ const SHOTS = [
   // The Fleet graph (docs/design/fleet-graph.md): the Worktree lens wide, the default on a phone, under its bar.
   ["wide-graph", WIDE, "light", "#view=graph", (page) => page.click('.fg-lenses [data-lens="worktree"]')],
   ["mobile-graph", PHONE, "dark", "#view=graph"],
+  ["wide-prs", WIDE, "light", "#view=prs", prsView],
+  ["mobile-prs", PHONE, "light", "#view=prs", prsView],
   ["mobile-sessions", PHONE, "dark", "#view=dashboard", reach(".atlas-multiples")],
   ["wide-activity", WIDE, "light", "#view=dashboard", reach(".atlas-pulse", true)],
   ["mobile-activity", PHONE, "dark", "#view=dashboard", reach(".atlas-pulse", true)],
@@ -531,12 +533,17 @@ function stubVoice(socket) {
 }
 
 mkdirSync(out, { recursive: true });
+// Whether this tree serves the view `file` draws (`text` in it): the base may predate it.
+const hasView = (page, file, text = "") => !IS_BASE || loud(page.request.get(new URL(file, page.url()).href).then(async (r) => {
+  if (!r.ok() && r.status() !== 404) throw new Error(`HTTP ${r.status()}`);
+  return r.ok() && (await r.text()).includes(text);
+}), "the base's view could not be read");
+async function prsView(page) {
+  if (!await hasView(page, "/m/prs.js")) return SKIP; // a new shot, not a changed one
+  await loud(page.waitForSelector(".prs-view .pr-entry"), "no pull requests");
+}
 async function readRun(page) {
-  const had = !IS_BASE || await loud(page.request.get(new URL("/m/side-by-side.js", page.url()).href).then(async (r) => {
-    if (!r.ok() && r.status() !== 404) throw new Error(`HTTP ${r.status()}`);
-    return r.ok() && (await r.text()).includes("Compare these");
-  }), "the base's view could not be read");
-  if (!had) return SKIP; // the base tree predates it: a new shot, not a changed one
+  if (!await hasView(page, "/m/side-by-side.js", "Compare these")) return SKIP; // a new shot, not a changed one
   await loud(page.waitForSelector(".cmp"), "no comparison"); // not its thumbnails: CI's demo has none
   await loud(readThese(page), "no quick read");
 }
