@@ -171,8 +171,9 @@ async function stillFrame(page, selector = ".scratch-frame") {
 // The agents arrive late and push its toggle down the sheet: clicked after them, the toggle
 // is always scrolled to, and the form that replaces them opens at its top.
 async function composeRun(page) {
-  await page.click("#new-window");
+  if (IS_BASE && !await page.locator("#launch-several").count()) return SKIP; // a base from before compare
   await loud((async () => { // a step that fails leaves a half-set-up run: fail, don't shoot it
+    await page.click("#new-window");
     await page.locator("#launch-choices button").first().waitFor();
     await page.click("#launch-several");
     await page.locator("#launch-dialog .panel-body").evaluate((body) => { body.scrollTop = 0; });
@@ -509,8 +510,9 @@ async function confirmExpunge(page) {
 // The usage view at another range, picked once it holds still: a click while it is still
 // laying out can find the chip lower down and scroll the view to reach it.
 function pickRange(label) {
+  const chip = (page, on = "") => page.locator(`.usage-view .fleet-seg button${on}`, { hasText: label }).first();
   return (page) => loud(settle(page, "pickRange") // else the default range is saved under this name
-    .then(() => page.locator(".usage-view .fleet-seg button", { hasText: label }).first().click()), `no settled usage view to pick ${label} in`);
+    .then(() => chip(page).click()).then(() => chip(page, '[aria-pressed="true"]').waitFor()), `the usage view did not settle on ${label}`);
 }
 
 async function voice(page) {
