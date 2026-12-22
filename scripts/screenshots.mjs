@@ -508,7 +508,7 @@ async function confirmExpunge(page) {
 // laying out can find the chip lower down and scroll the view to reach it.
 function pickRange(label) {
   return async (page) => {
-    await settle(page, "pickRange");
+    await loud(settle(page, "pickRange"), "the usage view did not settle"); // else the default range is saved under this name
     await page.locator(".usage-view .fleet-seg button", { hasText: label }).first().click();
   };
 }
