@@ -3477,8 +3477,9 @@ if _scratch_dir:
             page = scratch.named(scratch.archive(root), name) or {}
             return {"title": page.get("title"), "icon": page.get("icon")}
         watcher = app.state.watcher
-        pane = scratch.maker(root, name, list(watcher.states),
-                             lambda entry: live.running_pane(entry, watcher)) or {}
+        states = list(watcher.states)
+        pane = scratch.maker(root, name, states, lambda entry: live.running_pane(entry, watcher),
+                             lambda page: side_by_side.owner(page, states)) or {}
         page = scratch.named(root, name) or scratch.named(scratch.archive(root), name) or {}
         return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
                 "about": scratch.about(root, name), "title": page.get("title"),
