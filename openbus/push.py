@@ -1057,9 +1057,9 @@ class PushManager:
                 continue
             # Evidence, not wording: a turn already told about (before a restart, too) is
             # not news however its card reads now (re-read after a resize, by a new parser),
-            # and a new one can be.
+            # and a new one is, however alike.
             rate = self._rates[(pane_id, birth)]
-            if not quiet and (self.store.told(key, turn) or len(rate) >= RATE_MAX):
+            if not quiet and (self.store.told(turn) or len(rate) >= RATE_MAX):
                 continue
             nonce = secrets.token_urlsafe(24) if offered else None
             if nonce:
