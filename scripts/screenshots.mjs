@@ -394,7 +394,7 @@ function moveMenu(item, done) {
 
 // Compare agents with one agent on two accounts. A base from before the choice is shot as it is.
 async function accountRun(page) {
-  await composeRun(page);
+  if (await composeRun(page) === SKIP) return SKIP;
   for (const n of [0, 1]) await page.click(`#compare-picks [data-drop="0"]`);
   for (const n of [0, 1]) await page.click('#launch-choices button:has-text("Claude")');
   const accounts = page.locator("#compare-picks [data-account]");
@@ -410,7 +410,7 @@ function two(step) {
     if (!await page.locator('link[href$="/m/accounts.js"]').count()) return;
     // Attached, not visible: a phone's dashboard has its badged rows hidden.
     await loud(page.locator(".acct-badge").first().waitFor({ state: "attached" }), "no account badge");
-    await step?.(page);
+    return step?.(page);
   };
 }
 
