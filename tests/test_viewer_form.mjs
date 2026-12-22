@@ -108,6 +108,25 @@ test("text typed for a pane whose password prompt then appears is cleared, on sc
   }
 });
 
+test("text typed for a pane is still cleared at its password prompt after a move away and back", () => {
+  const pane = { ...agent }, h = harness([pane, other]);
+  h.useMaker(to("orchard-map", pane)); h.box().type("hunter-two");
+  h.useMaker(to("orchard-map", other)); h.useMaker(to("orchard-map", pane));
+  pane.secret = true; h.prune();
+  assert.equal(h.box().typed, "");
+});
+
+test("a message written before picking survives a send that fails as its pane asks for a password", async () => {
+  const pane = { ...agent }, h = harness([pane]);
+  h.useMaker(to("orchard-map")); h.box().type("thin the apples");
+  h.useMaker(to("orchard-map", pane));
+  h.server = { pane: "%4", birth: "100" };
+  const sent = h.submit(); await settle();
+  assert.equal(h.box().typed, "");
+  pane.secret = true; h.fail(new Error("offline")); await sent; h.prune();
+  assert.equal(h.box().typed, "thin the apples");
+});
+
 for (const [name, change] of [
   ["closes", (h) => { h.panes.length = 0; h.useMaker(to("orchard-map", agent)); }],
   ["is swapped for another", (h) => h.useMaker(to("orchard-map", other))],

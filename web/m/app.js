@@ -1110,22 +1110,22 @@ async function findMaker(href) {
 }
 // A Composer per page, not per pane: its text stays in its box whatever pane the page goes to
 // (none yet, one picked, moved or closed), a failed send comes back to that box, and no other
-// page's text can. `typedFor` is the pane it was last typed for, so pruneDrafts clears what may
-// be a password meant for that pane, but not a message written before the page went there.
+// page's text can. `typedFor` is the pane the user last typed it for, wherever the page went since,
+// so pruneDrafts clears what may be a password meant for that pane, but not a message written
+// before the page went there.
 function viewerDraft(folder) {
   if (viewerDrafts.has(folder)) return viewerDrafts.get(folder);
   const value = new Composer(() => {
-    // At a password prompt the box takes no typing: the edit is a failed send coming back.
-    if (viewerTo?.folder === folder && !viewerPane()?.secret) value.typedFor = makerKey(viewerTo);
+    if (viewerTo?.folder === folder) value.typedFor = makerKey(viewerTo);
     text($("viewer-status"), ""); paintViewerForm();
   }, (m) => text($("viewer-status"), m), { id: "viewer-reply" });
+  // A send emptying the box, or failing and refilling it (compose), is not the user typing.
+  value.replace = (segments) => { const { typedFor } = value; Composer.prototype.replace.call(value, segments); value.typedFor = typedFor; };
   viewerDrafts.set(folder, value);
   return value;
 }
 const makerKey = (to) => viewerKey({ pane_id: to.pane, birth: to.birth });
 function useMaker(to) {
-  const value = viewerDraft(to.folder);
-  if (value.typedFor !== makerKey(to)) value.typedFor = null;
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
 }
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
