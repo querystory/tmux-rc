@@ -608,8 +608,10 @@ def send_now(title: str, body: str, url: str, tag: str, store: PushStore | None 
         try:
             _post(subscription, payload, private, ttl=3600)
             sent += 1
-        except Exception:  # one dead device must not stop the rest; never log its endpoint
-            logger.warning("push delivery failed", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - one dead device must not stop the rest
+            # Never the exception's text: a relay's error can quote the endpoint, a credential.
+            logger.warning("push delivery failed: %s, status %s", type(exc).__name__,
+                           getattr(getattr(exc, "response", None), "status_code", None))
     return sent
 
 

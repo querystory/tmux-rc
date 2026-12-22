@@ -87,8 +87,9 @@ install-digest:
 install-pr-steward:
 	install -Dm644 -t $(UNITS) deploy/systemd/tmux-rc-pr-steward.timer
 	$(STAMP) deploy/systemd/tmux-rc-pr-steward.service > $(UNITS)/tmux-rc-pr-steward.service
-	printf '#!/bin/sh\ncd %s && exec uv run python -m scripts.pr_steward "$$@"\n' \
-		'$(CURDIR)' > $(HOME)/.local/bin/pr-steward && chmod +x $(HOME)/.local/bin/pr-steward
+	uv run python -c 'import shlex, sys; print("#!/bin/sh\ncd", shlex.quote(sys.argv[1]), \
+		"&& exec uv run python -m scripts.pr_steward \"$$@\"")' \
+		"$(CURDIR)" > $(HOME)/.local/bin/pr-steward && chmod +x $(HOME)/.local/bin/pr-steward
 	printf '#!/bin/sh\nexec pr-steward clean "$$@"\n' > $(HOME)/.local/bin/pr-clean
 	chmod +x $(HOME)/.local/bin/pr-clean
 	systemctl --user daemon-reload
