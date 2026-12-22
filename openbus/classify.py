@@ -1790,8 +1790,12 @@ def classify(  # noqa: PLR0913
     # Dropped after the filter above, so a guess copied into status_entries goes too.
     if not _quoted(result.get("model"), visible):
         result.pop("model", None)
-    # Where the user types: the open terminal rests on it (docs/design/live-view.md).
-    if below := _rows_below(result.pop("input_row", None), visible):
+    # Where the user types: the open terminal rests on it (docs/design/live-view.md). A menu
+    # or key prompt read off the screen is no place to type, whatever row the model quotes.
+    row, question = result.pop("input_row", None), result.get("question")
+    typing = not result.get("rewind") and not (
+        isinstance(question, dict) and question.get("answer_style") in ("menu", "cursor", "key"))
+    if typing and (below := _rows_below(row, visible)):
         result["input_below"] = below
     working_prs = _working_prs(
         result.get("working_prs"), repository, "\n".join([*(prior or []), text]), known)

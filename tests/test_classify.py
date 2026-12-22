@@ -2445,3 +2445,12 @@ def test_input_row_becomes_the_rows_under_it_where_it_is_on_screen():
         r = classify(_pane("claude"), screen, _llm({"tool": "claude", "activity": "idle",
                                                      "input_row": said}))
         assert (r.get("input_below"), "input_row" in r) == (want, False), said
+
+
+def test_a_menu_read_off_the_screen_has_no_input_row():
+    screen = "Run the tests?\n❯ 1. Yes\n  2. No\n  3. Tell Claude what to do\n  Esc to cancel\n"
+    r = classify(_pane("claude"), screen, _llm({
+        "tool": "claude", "activity": "waiting", "waiting_on": "user", "input_row": "❯ 1. Yes",
+        "question": {"prompt": "Run the tests?", "options": ["Yes", "No", "Tell Claude what to do"],
+                     "answer_style": "menu"}}))
+    assert r.get("question") and "input_below" not in r

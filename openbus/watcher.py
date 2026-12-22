@@ -1874,6 +1874,8 @@ class Watcher:
             elif _reflowed(text, last):
                 self._prev_fp[pane.id] = fp
                 moved = False
+                # The rows under the input were counted at the old width: none is known now.
+                (self._state.get(pane.id) or {}).pop("input_below", None)
             else:
                 self._prev_fp.pop(pane.id)  # changed under the redraw: read it
                 moved = True
@@ -2139,7 +2141,8 @@ class Watcher:
             # rejected, yet the URLs it read off the screen still stand, and a login
             # link printed in that turn would otherwise never reach the card. Offers are the
             # other: buttons that send, held to this screen alone (classify.screen_offers),
-            # never the last card's, which the user may have answered since.
+            # never the last card's, which the user may have answered since. So is the count
+            # of rows under the input: a menu may have taken its place.
             offers = state.get("offers")
             replacement_tool = state.get("identity_tool")
             previous_tool = previous.get("identity_tool", previous.get("tool"))
@@ -2149,6 +2152,7 @@ class Watcher:
             )
             state = {**previous, "links": state.get("links") or previous.get("links")}
             state.pop("offers", None)
+            state.pop("input_below", None)
             if offers:
                 state["offers"] = offers
             if known_replacement:

@@ -1392,11 +1392,11 @@ function render() {
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
   // They sit under the terminal: changing its height in the frame that also changes them
   // keeps the view where it was, at the tail if it followed it. So does a new count of the
-  // rows under the input, unless a selection holds the frame on screen back.
+  // rows under the input, unless a selection holds the frame on screen (it lands on its paint).
   holdView(() => {
     reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
     footerRows = pane?.input_below ?? 0;
-    if (latestFrame === paintedFrame) paintedRows = footerRows;
+    if (latestFrame === paintedFrame && getSelection()?.isCollapsed !== false) paintedRows = footerRows;
   });
   // A quota-blocked agy pane's reason, and a restart on gcloud ADC where a launcher sets it up.
   const next = quotaNext(pane && { ...pane, credits_off: accounts.creditsOff(pane.pane_id) }, usage);
