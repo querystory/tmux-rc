@@ -35,6 +35,10 @@ test("an older read answering last never replaces a newer one", async () => {
   asks[1].ok({ rev: "new" }); asks[0].ok({ rev: "old" }); // each answer, as of when it was read
   await new Promise(setImmediate);
   assert.deepEqual(shown, ["new"]);
+  recent.seen("next"); recent.seen("new"); // back to the version shown while "next" is out
+  asks[2].ok({ rev: "next" });
+  await new Promise(setImmediate);
+  assert.deepEqual(shown, ["new"]); // the read for "next" is stale: it never paints
 });
 
 test("a page being updated spins, its update in the tooltip; one at rest shows its glyph", () => {
