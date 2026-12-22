@@ -1486,24 +1486,32 @@ def test_another_command_between_two_alike_ends_the_button_hold(tmp_path):
 
 
 def test_other_rows_under_a_generic_prompt_end_the_button_hold(tmp_path):
-    """"Do 1 now?" means what its row and heading say: another row 1, or the same row under
-    another heading on a new screen, is another question, so it buzzes. A read that omits
-    the heading on the same screen is still the held ask: its buttons refresh quietly."""
+    """"Do 1 now?" means what its row and heading say. Another row 1 is another question,
+    and so is a new screen whose heading differs from the held one, read or not. On one
+    screen a heading omitted or quoted at another length is still the held ask."""
     clock, watcher = [100.0], Watcher()
     service, sender = manager(tmp_path, watcher, clock)
-    for row, subject, ask, turn in (
-            ("1. Paint the fence", None, "Do 1?", "t0"),
-            ("1. Mow the lawn", "Front", "Do 1?", "t1"), ("1. Mow the lawn", None, "1 now?", "t1"),
-            ("1. Mow the lawn", "Back", "1 now?", "t2")):
+    for row, subject, ask, turn, screen in (
+            ("Paint the fence", None, "Do 1?", "t0", "front"),
+            ("Mow the lawn", "Front", "Do 1?", "t1", "front"),
+            ("Mow the lawn", None, "1 now?", "t1", "front"),
+            ("Mow the lawn", "Front garden", "Do 1 now?", "t1", "front"),
+            ("Mow the lawn", "Back", "Do 1 now?", "t2", "back"),
+            (None, None, None, "t3", None),  # past the rate cap
+            ("Mow the lawn", None, "Do 1 now?", "t3", "side"),
+            ("Mow the lawn", "Side", "1 now?", "t3", "side")):
+        if row is None:
+            clock[0] += push.RATE_WINDOW_SECONDS
+            continue
         question = {"prompt": "Do 1 now?", "answer_style": "text", "ask": ask,
-                    "items": [row], "subject": subject, "options": ["Yes", "No"]}
-        screen = box(row + (subject or "Front"))
-        watcher.states = [{**waiting(question, screen), "turn": turn,
-                           "screen": Watcher().frame_fp(screen)}]
+                    "items": ["1. " + row], "subject": subject, "options": ["Yes", "No"]}
+        watcher.states = [{**waiting(question, box(row + screen)), "turn": turn,
+                           "screen": Watcher().frame_fp(box(row + screen))}]
         for _ in range(2):
             service.evaluate()
             clock[0] += push.SETTLE_SECONDS
-    assert [p["silent"] for p in sender.payloads] == [False, False, True, False]
+    assert [p["silent"] for p in sender.payloads] == [False, False, True, True, False,
+                                                      False, True]
 
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
