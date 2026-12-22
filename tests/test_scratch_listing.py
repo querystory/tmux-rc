@@ -25,6 +25,7 @@ def _fresh_cache(monkeypatch):
     monkeypatch.setattr(scratch, "_missed", {})
     monkeypatch.setattr(scratch, "_found", {})
     monkeypatch.setattr(scratch, "_first", {})
+    monkeypatch.setattr(scratch, "_making", set())
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
@@ -146,7 +147,8 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     greps = []
     monkeypatch.setattr(scratch, "written", lambda s: greps.append(s.session_id) or (
         set() if s.session_id == "s-stranger" else {"tide-chart", "wip", "stray", "wip2",
-                                                    "rep", "late", "old", "grav"}))
+                                                    "rep", "late", "old", "grav",
+                                                    "aged", "away", "half"}))
     states = [{"pane_id": f"%{n}", "tool": "codex" if n == 9 else "claude",
                "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10, 11, 12)]
     folder = _folder(tmp_path, "tide-chart", time.time(), {"pane": " %7 "})
@@ -217,6 +219,18 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     _folder(tmp_path, "orphan", time.time(), {"pane": "%13"})
     assert recorded(name="orphan") is None
     assert recorded({"pane": "%7"}, "orphan") is None
+    # A page created long ago and revised since tmux-rc last saw it: nothing says which
+    # pane it landed from; one from another tmux server is not this pane's either.
+    _folder(tmp_path, "aged", time.time() - 3600, {"pane": "%7", "created": "2026-01-01T00:00:00"})
+    (tmp_path / "aged" / "index.html").write_text("<title>again</title>")
+    assert recorded(name="aged") is None
+    _folder(tmp_path, "away", time.time(), {"pane": "%7", "server": "elsewhere:1:2"})
+    assert recorded(name="away") is None
+    # meta.json half-written as its page lands: read again, its pane then recorded.
+    _folder(tmp_path, "half", time.time(), '{"pane": "%')
+    assert scratch.record([scratch.named(tmp_path, "half")], states) == {"half"}
+    (tmp_path / "half" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    assert recorded(name="half") == "s-writer"
     # One transcript read per session for all its folders.
     greps.clear()
     for name in ("one", "two"):
@@ -247,7 +261,7 @@ def test_a_failed_transcript_read_is_tried_again(tmp_path, monkeypatch):
     monkeypatch.setattr(scratch.expunge, "transcripts", lambda _s: [tmp_path / "w.jsonl"])
     (tmp_path / "w.jsonl").write_text("idle")
     answers = [None, {("w.jsonl", "map")}]  # a grep timed out, then answered
-    monkeypatch.setattr(agent_history, "mentions", lambda *_: answers.pop(0))
+    monkeypatch.setattr(agent_history, "mentions", lambda *_, **_kw: answers.pop(0))
     root = tmp_path / "scratch"
     root.mkdir()
     _folder(root, "map", time.time(), {"pane": "%7"})
@@ -255,6 +269,38 @@ def test_a_failed_transcript_read_is_tried_again(tmp_path, monkeypatch):
     assert scratch.record([scratch.named(root, "map")], states) == {"map"}
     assert scratch.record([scratch.named(root, "map")], states) == set()
     assert scratch.named(root, "map")["session_id"] == "w"
+
+
+def test_an_unreadable_transcript_is_no_answer(tmp_path):
+    (tmp_path / "w.jsonl").write_text('{"cmd": "cat > $TMUXRC_SCRATCH_DIR/map/meta.json"}')
+    (tmp_path / "w.jsonl").chmod(0)
+    try:
+        if os.access(tmp_path / "w.jsonl", os.R_OK):
+            pytest.skip("root reads every file")
+        assert agent_history.mentions(scratch._MENTION, [str(tmp_path / "w.jsonl")],
+                                      strict=True) is None
+        assert agent_history.mentions(scratch._MENTION, [str(tmp_path / "w.jsonl")]) == set()
+    finally:
+        (tmp_path / "w.jsonl").chmod(0o600)
+
+
+def test_a_handed_off_codex_page_goes_to_its_worker_once_it_lands(tmp_path, monkeypatch):
+    # In progress, the search finds the orchestrator; the worker lands the page in the same
+    # folder, and the page's message box then asks again and reaches the worker.
+    writer = ["orch"]
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due: {
+        n: {"session_id": writer[0]} for n in due})
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        sid: {"session_id": sid, "harness": "codex", "running": {"thread": sid}} for sid in ids})
+    (tmp_path / "plan").mkdir()
+    (tmp_path / "plan" / "meta.json").write_text(json.dumps({"pane": "%6"}))
+    states = [{"pane_id": p, "tool": "codex", "session": "s"} for p in ("%6", "%44", "%45")]
+    where = {"orch": "%44", "worker": "%45"}
+    pane_of = lambda e: where[e["session_id"]]  # noqa: E731
+    assert scratch.maker(tmp_path, "plan", states, pane_of)["pane_id"] == "%44"
+    writer[0] = "worker"
+    (tmp_path / "plan" / "index.html").write_text("<title>plan</title>")
+    assert scratch.maker(tmp_path, "plan", states, pane_of)["pane_id"] == "%45"
 
 
 def test_a_search_leaves_a_new_page_to_its_pane_first(tmp_path, monkeypatch):

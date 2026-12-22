@@ -47,6 +47,7 @@ _RETRY = 600
 _FRESH = 86400  # a miss is retried while its folder is this young: after that, never found
 _LOCK = threading.Lock()
 _first: dict[tuple, tuple] = {}  # (name, inode) -> (pane named, when) as record saw it land
+_making: set[tuple] = set()  # (name, inode) record saw in progress
 SEARCHER = "scratch-writers"  # the author search's thread
 _QUEUE = threading.Lock()
 _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
@@ -487,12 +488,22 @@ def _key(i: dict) -> tuple:  # a page still to land is searched for again once i
 
 
 def _save(i: dict) -> None:
-    """Save the author a search found into meta.json, once the page has landed and is past
-    the recorder's window (record): its pane is the stronger word, and goes first. Never
-    into a folder rebuilt during the search."""
-    if not (i["updating"] or i["pending"]) and time.time() - i["updated"] >= _RETRY:
+    """Save the author a search found into meta.json, once the page has landed and the
+    recorder can no longer say (_recordable): its pane is the stronger word, and goes
+    first. Never into a folder rebuilt during the search."""
+    if not (i["updating"] or i["pending"] or _recordable(i)):
         annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
                  i["session_id"], i["inode"])
+
+
+def _recordable(i: dict) -> bool:
+    """Whether record may still name the writer of i, a landed page: within _RETRY of first
+    seeing it landed, which counts only for a page it saw in progress or created that
+    recently. Any other (one landed before tmux-rc saw it, one revised since) is the
+    search's: nothing says which pane it landed from."""
+    if (seen := _first.get((i["name"], i["inode"]))) is not None:
+        return time.time() - seen[1] < _RETRY
+    return (i["name"], i["inode"]) in _making or time.time() - i["created"] < _RETRY
 
 
 def _due(todo: list[dict]) -> list[dict]:
@@ -629,20 +640,24 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
     if states is None:  # the panes are read in moments, after a start
         return {i["name"] for i in items}
     for i in items:
+        key = (i["name"], i["inode"])
         if i["recorded"][0] or i["recorded"][1] or i["revising"]:
             continue
         if i["pending"]:
+            _making.add(key)
             later([i])
             continue
-        if (key := (i["name"], i["inode"])) not in _first:
-            if now - i["updated"] >= _RETRY:  # an older page, landed before it was seen
-                continue  # the search's
-            _first[key] = (i["pane"], now)
-        if _first[key][0] != i["pane"] or now - _first[key][1] >= _RETRY:
-            continue  # a reviser's pane, named since the page landed; or past its window
+        if not _recordable(i):
+            continue
+        if not i["read"]:  # meta.json half-written: its pane is still to come
+            later([i])
+            continue
+        if _first.setdefault(key, (i["pane"], now))[0] != i["pane"]:
+            continue  # a reviser's pane, named since the page landed
         if i["pane"] not in panes:
             later([i])
-        elif panes[i["pane"]].get("tool") != "codex" and i["pane"] not in daemon_panes():
+        elif (panes[i["pane"]].get("tool") != "codex" and i["pane"] not in daemon_panes()
+              and i["server"] in (None, server_of(panes[i["pane"]]))):  # not another's
             by_pane.setdefault(i["pane"], []).append(i)
     for pane, group in by_pane.items():
         try:
@@ -679,7 +694,7 @@ def written(session: "expunge.Session") -> set[str]:
 
 @functools.lru_cache(maxsize=256)
 def _written(files: tuple) -> set[str]:
-    if (hits := agent_history.mentions(_MENTION, [f for f, *_ in files])) is None:
+    if (hits := agent_history.mentions(_MENTION, [f for f, *_ in files], strict=True)) is None:
         raise OSError("grep failed")  # never cached: read again on the next try
     return {n for _, n in hits}
 

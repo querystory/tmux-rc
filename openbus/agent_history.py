@@ -331,16 +331,21 @@ def _root(e: dict, by_id: dict) -> dict:
     return e
 
 
-def mentions(pattern: str, files: list[str]) -> set[tuple[str, str]] | None:
+def mentions(pattern: str, files: list[str], *, strict: bool = False
+             ) -> set[tuple[str, str]] | None:
     """{(file, name)} for each match of `pattern` (an ERE) in `files`, and in the files
-    under any of them that is a dir, ending in "/<name>"; None for a grep that failed."""
+    under any of them that is a dir, ending in "/<name>"; None for a grep that failed, or,
+    if `strict`, one that could not read a file (its matches so far otherwise)."""
     if not files:
         return set()
     try:  # -Z: a NUL after the file name, which may itself hold a colon
-        out = subprocess.run(["grep", "-rsoaHZE", "--", pattern, *files], capture_output=True,
-                             timeout=60, check=False, env={**os.environ, "LC_ALL": "C"}).stdout
+        done = subprocess.run(["grep", "-rsoaHZE", "--", pattern, *files], capture_output=True,
+                              timeout=60, check=False, env={**os.environ, "LC_ALL": "C"})
     except (subprocess.SubprocessError, OSError):
         return None
+    if strict and done.returncode > 1:
+        return None
+    out = done.stdout
     hits = set()
     for line in out.splitlines():
         source, _, match = line.partition(b"\0")
