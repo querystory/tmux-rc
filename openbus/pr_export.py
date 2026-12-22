@@ -253,34 +253,52 @@ def impact(body: str) -> list[dict] | None:
 
 
 class _Opening(HTMLParser):
-    """The text of a page's first paragraph that has some, outside quotes and folds."""
+    """The text of a page's first paragraph that has some, outside quotes, folds, callouts and
+    footnote marks."""
+
+    FOLDS = ("blockquote", "details", "sup", "div")  # a div folds only as a callout
 
     def __init__(self):
         super().__init__()
-        self.said, self.hidden, self.inside, self.done = [], 0, False, False
+        self.said, self.folds, self.inside, self.done = [], [], False, False
 
-    def handle_starttag(self, tag, _attrs):
-        self.hidden += tag in ("blockquote", "details")
-        self.inside = self.inside or (tag == "p" and not self.hidden and not self.done)
+    def handle_starttag(self, tag, attrs):
+        if tag in self.FOLDS:
+            self.folds.append(tag != "div" or "admonition" in (dict(attrs).get("class") or ""))
+        self.said += [" "] if tag == "br" and self.inside else []
+        self.inside = self.inside or (tag == "p" and not any(self.folds) and not self.done)
 
     def handle_endtag(self, tag):
-        self.hidden -= tag in ("blockquote", "details")
+        if tag in self.FOLDS and self.folds:
+            self.folds.pop()
         if tag == "p" and self.inside:  # one with no text (a screenshot) is passed over
             self.inside, self.done = False, bool("".join(self.said).strip())
 
     def handle_data(self, data):
-        if self.inside:
+        if self.inside and not any(self.folds):
             self.said.append(data)
+
+
+def _start(body: str, size: int = 2000) -> str:
+    """Enough of a body for its opening: to the first line end past `size` that is outside a
+    comment and a fence, so a long generated table is not rendered whole."""
+    at = size
+    while (at := body.find("\n", at)) >= 0:
+        head = body[:at]
+        if head.count("<!--") <= head.count("-->") and head.count("```") % 2 == 0:
+            return head
+        at += 1
+    return body
 
 
 @lru_cache(maxsize=256)  # the export is read again on each change, mostly the same bodies
 def summary(body: str) -> str:
     """A description's opening paragraph, the one sentence of what the user will notice
-    (AGENTS.md has each open so): the body rendered as scratch renders Markdown, GitHub's way,
+    (AGENTS.md has each open so): its start rendered as scratch renders Markdown, GitHub's way,
     and its first paragraph with text, so headings, comments, code, quotes and folds are
     passed over."""
     opening = _Opening()
-    opening.feed(scratch_markdown.convert(body)[1])
+    opening.feed(scratch_markdown.convert(_start(body))[1])
     return " ".join("".join(opening.said).split())[:300]
 
 
