@@ -1071,6 +1071,21 @@ def test_a_pane_gone_at_the_claim_refuses_it_as_changed(tmp_path, monkeypatch):
         service.answer(sender.payloads[0]["nonce"], 0)
 
 
+def test_a_change_in_recent_scratch_wakes_every_open_app_once(tmp_path):
+    watcher, listed = Watcher(), [{"href": "old/", "updating": ""}]
+    service, _sender = manager(tmp_path, watcher, [100.0])
+    service.scratch, service.recent = tmp_path, lambda: listed
+    service.landed()  # the first scan: a version for the apps to compare with, no wake
+    first = service.recent_rev
+    service.landed()
+    assert service.recent_rev == first
+    assert not hasattr(watcher, "nudged")  # unchanged: no wake
+    listed[0]["updating"] = "adding costs"  # marked updating, or edited, or its agent stopped
+    service.landed()
+    assert service.recent_rev not in ("", first)
+    assert watcher.nudged == 1
+
+
 def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
     clock, watcher, root = [100.0], Watcher(), tmp_path / "scratch"
     (root / "wip").mkdir(parents=True)
@@ -1105,8 +1120,7 @@ def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
     assert [i["name"] for i in shot] == ["wip"]
     # Every open app is told the same, once, waking its long-poll (/api/state's news)
     assert [{k: v for k, v in n.items() if k != "at"} for n in service.news] == sender.payloads
-    assert watcher.nudged == 1 + service.changes  # and once a scan that saw scratch change
-    assert service.changes == 3  # its asset, its index, and the queue's retry (a forced re-read)
+    assert watcher.nudged == 1
     # The turn ends and the pane waits on the user: its plain Needs-you is the same news...
     watcher.states = [waiting()]
     for _ in range(2):

@@ -433,20 +433,20 @@ def items(root: Path) -> list[dict]:
     return listed
 
 
-def changes(root: Path) -> dict[str, tuple]:
-    """Each entry of scratch by the mtimes (ns) that show it changed: its folder's (a file
-    came, went or was replaced), its meta.json's (rewritten in place, say an update's mark
-    set or cleared) and its index's (a page edited in place). Stats only, for every scan."""
-    return {e.name: (e.stat(follow_symlinks=False).st_mtime_ns, *(
-        _mtime(Path(e.path, f)) for f in ("meta.json", "index.html", "index.md")))
-        for e in os.scandir(root)}
-
-
-def _mtime(path: Path) -> int | None:
-    try:
-        return path.stat(follow_symlinks=False).st_mtime_ns
-    except OSError:
-        return None
+def changes(root: Path) -> dict[str, float]:
+    """When each folder of scratch last changed: the newest entry at its top (its page,
+    meta.json, a folder of its assets), its thumbnail aside (made after, no edit), nor
+    anything hidden. One level only: cheap enough for every scan (push.landed)."""
+    out = {}
+    with suppress(OSError):  # no scratch: nothing changed
+        for d in os.scandir(root):
+            with suppress(OSError):  # gone mid-scan
+                if not d.name.startswith(".") and d.is_dir(follow_symlinks=False):
+                    out[d.name] = max((e.stat(follow_symlinks=False).st_mtime
+                                       for e in os.scandir(d.path)
+                                       if not e.name.startswith(".") and e.name != "thumb.webp"),
+                                      default=0.0)
+    return out
 
 
 def opened(root: Path, visits: list[tuple[str, float]], n: int,
@@ -455,8 +455,7 @@ def opened(root: Path, visits: list[tuple[str, float]], n: int,
     when)) or changed (changes): the title and link the gallery gives each, whether its page
     is still in progress or being updated (not stopped), and that time."""
     seen = dict(visits)
-    at = {name: max(max(filter(None, ns)) / 1e9, seen.get(name, 0))
-          for name, ns in changes(root).items()}
+    at = {name: max(when, seen.get(name, 0)) for name, when in changes(root).items()}
     found = list(islice(((item, t) for name, t in sorted(at.items(), key=lambda a: -a[1])
                          if (item := read(root, root / name))), n))
     _progress([i for i, _ in found], states)

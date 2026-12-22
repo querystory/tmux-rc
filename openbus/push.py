@@ -570,6 +570,13 @@ def option_keys(question: dict, index: int) -> str:
 PUSH_BODY_MAX = 400
 
 
+def _mtime(path: Path) -> int | None:
+    try:
+        return path.stat(follow_symlinks=False).st_mtime_ns
+    except OSError:
+        return None
+
+
 def _push_text(value, limit: int) -> str:
     """Bound encrypted payload size while keeping the full question in the deep link."""
     text = str(value or "").strip()
@@ -584,7 +591,7 @@ def _stamp(log: deque, entry: dict) -> None:
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
                  wall_clock=time.time, sender=None, scratch: Path | None = None,
-                 shoot=lambda _item: None, settled=lambda _item: None):
+                 shoot=lambda _item: None, settled=lambda _item: None, recent=list):
         self.watcher = watcher
         self.store = store or PushStore()
         self.sender = sender or PushSender(self.store)
@@ -612,7 +619,8 @@ class PushManager:
         # The last pages that landed, as their push said it, for every open app (/api/state):
         # its notice and its Recent.
         self.news: deque[dict] = deque(maxlen=10)
-        self.changes = 0  # counts the scans that found scratch changed, for /api/state
+        self.recent = recent  # what the app's Recent scratch lists now (server._recent_scratch)
+        self.recent_rev = ""  # its version at the last scan, in /api/state and /api/recent
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._loop())
@@ -694,10 +702,14 @@ class PushManager:
         now = self.clock()
         if not self.scratch:
             return
-        seen, self._mtimes = self._mtimes, scratch.changes(self.scratch)
-        if seen not in (None, self._mtimes):  # the open apps read their Recent scratch again
-            self.changes += 1
+        # Recent scratch changed (a page made, edited, marked updating, or its agent stopped):
+        # every open app reads it again. A new process's hash differs: a restart reads it too.
+        was, self.recent_rev = self.recent_rev, str(hash(json.dumps(self.recent(), sort_keys=True)))
+        if was and was != self.recent_rev:
             self.watcher.nudge()
+        seen, self._mtimes = self._mtimes, {  # a meta.json finished in place: the folder's alone
+            e.name: (e.stat(follow_symlinks=False).st_mtime_ns, _mtime(Path(e.path, "meta.json")))
+            for e in os.scandir(self.scratch)}
         # Removed: forgotten.
         self._waiting = {k: v for k, v in self._waiting.items() if k[0] in self._mtimes}
         self._done = {k for k in self._done if k[0] in self._mtimes}

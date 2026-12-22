@@ -57,8 +57,10 @@ def test_a_page_changed_since_it_was_opened_comes_first_and_says_what_its_update
     visits = [("seen", now - 300), ("edited", now - 3000), ("marked", now - 3000)]
     os.utime(tmp_path / "edited" / "index.html", (now - 2, now - 2))  # ...its page edited in place
     os.utime(tmp_path / "marked" / "meta.json", (now - 5, now - 5))  # ...and an update's mark set
+    (tmp_path / "seen" / "thumb.webp").write_text("")  # its thumbnail made just now: no edit
     assert [(s["href"], s["at"], s["updating"]) for s in scratch.opened(tmp_path, visits, 5)] == [
         ("edited/", now - 2, ""), ("marked/", now - 5, "adding costs"), ("seen/", now - 300, "")]
+    assert scratch.opened(tmp_path / "unmounted", visits, 5) == []  # no scratch: no 500
 
 
 def test_opening_a_pane_is_a_visit_and_recent_lists_only_live_ones(tmp_path, monkeypatch):
