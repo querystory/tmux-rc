@@ -696,7 +696,8 @@ def new_session(name: str, cwd: str, command: str | list[str] | None = None, win
                            "daemon's cgroup and dies on the next tmux-rc restart")
     # -E: on a server already running, the session takes its global environment as is,
     # rather than update-environment marking every variable env scrubbed (DISPLAY) removed.
-    argv = ["new-session", "-d", "-E", "-P", "-F", "#{pane_id}", "-s", _literal(name), "-c", cwd]
+    argv = ["new-session", "-d", "-E", "-P", "-F", "#{pane_id}", "-s", _literal(name),
+            "-c", _literal(cwd)]
     if window:
         argv += ["-n", _literal(window)]
     if size:

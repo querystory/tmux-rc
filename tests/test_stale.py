@@ -423,9 +423,10 @@ def test_resume_opens_a_new_window_when_the_pane_is_gone(pane, monkeypatch):
 def test_resume_after_a_reboot_starts_tmux(pane, monkeypatch, tmp_path):
     """No tmux server at all (the host rebooted): no panes is no error, and Resume starts
     a server with the agent's session in it, running its resume in its directory. A real
-    tmux on a private socket nobody runs; a title ending in ';' must not end the command."""
+    tmux on a private socket nobody runs; a title or directory ending in ';' must not end
+    the command."""
     stale.stop(IDLE, pane, SID)
-    work, out = tmp_path / "work", tmp_path / "ran"
+    work, out = tmp_path / "work;", tmp_path / "ran"  # tmux reads a trailing ';' as a separator
     work.mkdir()
     [record] = stale.stopped()
     monkeypatch.setattr(stale, "stopped", lambda: [{**record, "cwd": str(work),
@@ -437,7 +438,8 @@ def test_resume_after_a_reboot_starts_tmux(pane, monkeypatch, tmp_path):
     monkeypatch.delenv("INVOCATION_ID", raising=False)  # no systemd scope in tests
     monkeypatch.setattr(agent_history, "live", lambda home=None: {"sessions": {}, "unknown": []})
     monkeypatch.setattr(accounts, "command", lambda tool, home, args: [  # never a real claude
-        "sh", "-c", f'echo "$PWD $*" > {out}; exec sleep 30', "sh", *args])
+        "sh", "-c", 'out=$1; shift; echo "$PWD $*" > "$out"; exec sleep 30', "sh", str(out),
+        *args])
     assert tmux.list_panes() == []
     pane_id = stale.resume(SID)
     try:

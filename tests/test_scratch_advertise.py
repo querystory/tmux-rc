@@ -1,8 +1,10 @@
 """TMUXRC_SCRATCH_ADVERTISE exports the scratch dir and URL to tmux's global environment,
 and does nothing unless opted in. Runs against a private tmux server, never the user's."""
 
+import asyncio
 import shutil
 import subprocess
+import time
 import uuid
 
 import pytest
@@ -58,22 +60,42 @@ def test_advertise_scratch_only_when_opted_in(tmp_path, monkeypatch):
 def test_no_tmux_server_is_quiet_and_the_one_the_daemon_starts_has_it(tmp_path, monkeypatch,
                                                                      caplog):
     """After a reboot the daemon starts before any tmux server: nothing to tell, no
-    traceback. A server the daemon then starts has it from its first pane, which no later
+    traceback. A server the daemon then starts has it in its first pane, which no later
     set-environment could reach. A private socket nobody runs a server on."""
     if not shutil.which("tmux"):
         pytest.skip("tmux is not installed")
-    socket = f"tr-noserver-{uuid.uuid4().hex[:8]}"
-    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", socket)
+    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", f"tr-noserver-{uuid.uuid4().hex[:8]}")
     monkeypatch.delenv("TMUX", raising=False)
     monkeypatch.delenv("INVOCATION_ID", raising=False)  # no systemd scope in tests
     monkeypatch.setenv("TMUXRC_SCRATCH_ADVERTISE", "1")
+    monkeypatch.setenv("TMUXRC_SCRATCH_URL", "https://host.example/scratch")
+    monkeypatch.setenv("TMUXRC_HOST", "127.0.0.1")
+    monkeypatch.setenv("TMUXRC_PORT", "18999")
     monkeypatch.setattr(server, "_scratch_dir", str(tmp_path))
+    monkeypatch.setattr(tmux, "SERVER_EXTRA", {})  # startup fills it; put back after
+    monkeypatch.setattr(server, "History", lambda _path: None)
+    monkeypatch.setattr(server.Watcher, "start", lambda _self: None)  # no tick tells tmux
+    async def stop(_self):
+        pass
+    monkeypatch.setattr(server.Watcher, "stop", stop)
     assert not tmux.server_running()
     assert server._advertise_scratch() is False  # the watcher tells the next server
     assert "Could not advertise" not in caplog.text
-    monkeypatch.setattr(tmux, "SERVER_EXTRA", {"TMUXRC_SCRATCH_DIR": str(tmp_path)})
-    pane = tmux.new_session("work", str(tmp_path), "sleep 30")
+    out = tmp_path / "env"
+
+    async def start():
+        async with server.lifespan(server.app):
+            return tmux.new_session("work", str(tmp_path),
+                                    ["sh", "-c", 'env > "$0"; exec sleep 30', str(out)])
+
+    pane = asyncio.run(start())
     try:
-        assert f"TMUXRC_SCRATCH_DIR={tmp_path}\n" in tmux.run("show-environment", "-g") + "\n"
+        for _ in range(50):
+            if out.exists() and out.read_text():
+                break
+            time.sleep(0.1)
+        env = out.read_text().splitlines()
+        assert {f"TMUXRC_SCRATCH_DIR={tmp_path}", "TMUXRC_SCRATCH_URL=https://host.example/scratch",
+                "TMUXRC_SCRATCH_LOCAL_URL=http://127.0.0.1:18999/scratch"} <= set(env)
     finally:  # the exact pane it made; the last one takes the server along
         tmux.run("kill-pane", "-t", pane)
