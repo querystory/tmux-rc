@@ -258,6 +258,12 @@ class _Opening(HTMLParser):
 
     # A div folds as a callout or footnotes, a sup as a footnote mark (another is a power, ^).
     FOLDS = ("blockquote", "details", "table", "sup", "div")
+    # The tags whose start ends an open <p> (the HTML standard's list).
+    BLOCKS = frozenset((
+        "address", "article", "aside", "blockquote", "center", "dd", "details", "dialog", "dir",
+        "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3",
+        "h4", "h5", "h6", "header", "hgroup", "hr", "li", "listing", "main", "menu", "nav", "ol",
+        "p", "plaintext", "pre", "search", "section", "summary", "table", "ul", "xmp"))
 
     def __init__(self):
         super().__init__()
@@ -265,7 +271,8 @@ class _Opening(HTMLParser):
         self.powers = []  # where each open sup's text starts in `said`, None for a hidden one
 
     def handle_starttag(self, tag, attrs):
-        self.handle_endtag("p") if tag == "p" else None  # a <p> ends the one before
+        if tag in self.BLOCKS:
+            self.handle_endtag("p")
         if tag in self.FOLDS:
             got = {k: v or "" for k, v in attrs}
             kinds = set(got.get("class", "").split())
