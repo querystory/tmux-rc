@@ -9,6 +9,7 @@ from research.eval.harness import (
     Sample,
     evaluate,
     load_corpus,
+    majority,
     score_structured,
 )
 
@@ -171,6 +172,16 @@ def test_evaluate_pass_requires_both_struct_and_judge():
     assert evaluate(s, good, judge_pass).passed
     r = evaluate(s, good, judge_fail)
     assert not r.passed and r.struct_ok and not r.judge_ok  # judge alone can fail it
+
+
+def test_repeated_runs_score_by_majority():
+    s = _sample(tool="claude", activity="idle", headline="x")
+    good = lambda system, text: {"tool": "claude", "activity": "idle", "headline": "x"}  # noqa: E731
+    run = lambda verdict: evaluate(s, good, lambda system, text: {"verdict": verdict})  # noqa: E731
+    r = majority([run("FAIL"), run("PASS"), run("PASS")])
+    assert r.passed and r.judge_ok and r.name.endswith("(2/3)")
+    assert not majority([run("PASS"), run("FAIL")]).passed  # a tie is no majority
+    assert majority([run("PASS")]).name == s.name  # a single run reads as before
 
 
 def test_judge_no_verdict_is_a_fail_not_a_pass():

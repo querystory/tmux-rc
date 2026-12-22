@@ -152,6 +152,16 @@ and author captures so the load-bearing signal is unambiguous — the corpus is 
 regression gate, not a coin flip. If a sample flakes, tighten the capture rather than
 loosen the score.
 
+A single run still cannot tell a fix from luck: one full run of the corpus moves by a
+few samples on an unchanged tree, so an A/B read off one run each credits or blames a
+change for noise. `--repeat N` runs every sample N times and scores it by majority, and
+the table shows how many runs passed ("(2/3)"). Use it to compare a change with main:
+a sample that flips from 3/3 to 1/3 is a regression, one at 2/3 on both sides is a
+flake to tighten. Majority rather than "all runs pass" keeps a flaky sample from failing
+every comparison; the count beside it is what keeps the flake visible. Each run asks
+the reply-button call afresh (its cache is cleared per sample run), so repeats sample
+that call too.
+
 ## The corpus
 
 `samples/*.json` — one file per sample, bundling everything so a case is atomic:
