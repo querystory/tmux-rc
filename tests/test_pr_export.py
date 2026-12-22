@@ -165,8 +165,10 @@ def test_an_impact_that_is_not_whole_is_none(body):
     ("It globs `src/**/*.js` now.", "It globs src/**/*.js now."),
     ("`<!--` is text\nMore.", "<!-- is text"),
     ("## A ` tick\n\n<!--\n`x`\nhidden -->\nShown.", "Shown."),
+    ("## A ` tick\n  \n<!--\n`x`\nhidden -->\nShown.", "Shown."),
+    ("## A ` tick\n<!--\n`x`\nhidden -->\nShown.", "Shown."),
     ("It reads C:\\Users\\Public.", "It reads C:\\Users\\Public."),
-    ("A hard break\\\nMore.", "A hard break\\"), ("It sorts.\rMore.", "It sorts."),
+    ("A hard break\\\nMore.", "A hard break"), ("It sorts.\rMore.", "It sorts."),
     ("It runs `make\ntest` now.", "It runs make test now."),
     ("", "")])
 def test_a_summary_is_the_descriptions_opening_sentence(body, said):

@@ -260,6 +260,20 @@ def _ticks(text: str, at: int) -> int:
     return end - at
 
 
+def _block_end(text: str, at: int, lead: str) -> int:
+    """Where the block `at` is in ends, as a code span cannot cross it: a heading, quote, table
+    or HTML line (`lead`, its first character) at its own line's end, a paragraph before a blank
+    line or one of those."""
+    pos = text.find("\n", at)
+    if pos < 0 or (lead and lead in "#>|<"):
+        return len(text) if pos < 0 else pos
+    for line in text[pos + 1:].split("\n"):
+        if not line.strip() or line.lstrip()[0] in "#>|<":
+            return pos
+        pos += len(line) + 1
+    return len(text)
+
+
 def summary(body: str) -> str:
     """A description's opening line, the one sentence of what the user will notice (AGENTS.md
     has each open so), as GitHub shows it: its first line that is not a heading, quote, table
@@ -278,14 +292,14 @@ def summary(body: str) -> str:
             piece, step = "", (len(body) if end < 0 else end + 3) - at
         elif body.startswith("**", at):
             piece, step = "", 2
+        elif body.startswith("\\\n", at):  # a hard break: the line still ends
+            piece = ""
         elif body[at] == "\\" and body[at + 1:at + 2] in set(string.punctuation):  # only itself
             piece, step = body[at + 1:at + 2], 2
         elif ticks := _ticks(body, at):  # a code span closes on a run as long, its text as is
-            end = at + ticks
-            while (end := body.find("`", end)) >= 0 and (n := _ticks(body, end)) != ticks:
+            end, limit = at + ticks, _block_end(body, at, lead)
+            while (end := body.find("`", end, limit)) >= 0 and (n := _ticks(body, end)) != ticks:
                 end += n
-            if "\n\n" in body[at:max(end, at)]:  # it closes within its paragraph
-                end = -1
             piece = body[at:at + ticks] if end < 0 else body[at + ticks:end].replace("\n", " ")
             step = ticks if end < 0 else end + ticks - at
         lead = lead or (body[at] if piece.strip() else "")
