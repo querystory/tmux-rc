@@ -155,7 +155,9 @@ def test_an_impact_that_is_not_whole_is_none(body):
     ("## Why\r\n\n<!-- say\nwhy -->\n> Stacked on #3.\nBeds water **themselves**, `U.S.` ones too.",
      "Beds water themselves, U.S. ones too."),
     ("Seeds sort by name.\nMore", "Seeds sort by name."), ("## What\n\n| a |", ""),
-    ("<!-- never closed\nSay why", ""), ("", "")])
+    ("<!-- never closed\nSay why", ""),
+    ("<h2>Why</h2>\nIt accepts `<!--` now.", "It accepts <!-- now."),
+    ("<!-- one -->\nPlain.", "Plain."), ("", "")])
 def test_a_summary_is_the_descriptions_opening_sentence(body, said):
     assert pr_export.summary(body) == said
 
