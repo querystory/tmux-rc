@@ -115,7 +115,7 @@ from . import (  # noqa: E402
 )
 from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
-from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
+from .classify import _host_tool, picker_digest, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
@@ -1436,9 +1436,8 @@ def send(pane_id: str, body: SendBody, request: Request):
 
     def same_picker() -> None:
         # The whole guard on a cursor walk, under the send lock: the picker, from its
-        # dialog's top edge down (the command a generic "Proceed?" approves included), must
-        # hash exactly as in the frame the step was computed from. That frame's highlight
-        # was read off the screen (classify), so the step is right for that screen and
+        # screen (the command a generic "Proceed?" approves included), must hash exactly as
+        # in the frame the step was computed from, so the step is right for that screen and
         # for no other: a replaced or redrawn picker, a moved highlight, another pane under
         # a recycled id all change it. A screen that hashes the same takes the key as the
         # walk meant it, which is why nothing about the key, row or pane is checked apart.
@@ -1516,35 +1515,31 @@ def _is_reply(w, pane_id: str, body: SendBody) -> bool:
 
 
 def _picker_after(pane_id: str, body: SendBody) -> dict:
-    """The screen a walk's key made, read off a capture as soon as it redraws (or a second
-    on, for a key that moved nothing): the digest the next step is held to and the row
-    now highlighted. The walk plans its next step off this at once instead of waiting
-    seconds for the model's parse; null where the picker can no longer be found."""
-    read = None
+    """The digest of the screen a walk's key made, read off a capture as soon as it redraws
+    (or a second on, for a key that moved nothing): the next step is held to it, and an
+    unchanged one says the key moved nothing. Null where the picker can no longer be found."""
+    digest = None
     for _ in range(PICKER_SETTLE_POLLS):
         time.sleep(PICKER_SETTLE_S)
         try:
             screen = tmux.capture_pane(pane_id, mark_dim=True)
         except subprocess.CalledProcessError:  # the pane closed: nothing to read
-            return {"picker": None, "row": None}
-        read = picker_read(screen, body.prompt)
-        if not read or read.digest != body.picker:  # redrawn, or the picker is gone
+            return {"picker": None}
+        digest = picker_digest(screen, body.prompt)
+        if digest != body.picker:  # redrawn, or the picker is gone
             break
     # Answered and erased: the card leaves Needs you now, not a model parse later. Gone
     # from two frames apart, so a repaint caught blank in between does not count.
-    if not read and prompt_gone(screen, body.prompt):
+    if not digest and prompt_gone(screen, body.prompt):
         time.sleep(PICKER_SETTLE_S * 3)
         try:
             screen = tmux.capture_pane(pane_id, mark_dim=True)
         except subprocess.CalledProcessError:  # closed: its card is going anyway
-            return {"picker": None, "row": None}
-        read = picker_read(screen, body.prompt)  # repainted: the walk goes on from this
-        if not read and prompt_gone(screen, body.prompt):
+            return {"picker": None}
+        digest = picker_digest(screen, body.prompt)  # repainted: the walk goes on from this
+        if not digest and prompt_gone(screen, body.prompt):
             app.state.watcher.drop_question(pane_id, body.prompt)
-    result = {"picker": read and read.digest, "row": read and read.row}
-    if read and read.position:
-        result.update(layout=read.position.layout, line=read.position.line)
-    return result
+    return {"picker": digest}
 
 
 @app.post("/api/panes/{pane_id}/click")
@@ -1627,16 +1622,15 @@ def launchers():
     # installer, which Try another agent offers when the programs it needs are found.
     # Single-pane mode installs nothing.
     out = []
-    path = tmux.server_path()  # once: the same answer for every entry
-    ipath = _install_path(path)
-    missing = [name for name in AGENTS if agents.install(name) and _missing(name, ipath)]
-    more = [] if os.environ.get("TMUXRC_TARGET") else _more_agents(missing, ipath)
-    stock = not os.environ.get("TMUXRC_LAUNCHERS")
-    # With no server, a window runs on the login PATH alone, as create_session checks.
-    booted = path is not None or ipath is None
+    server = tmux.server_path()  # once: the same answer for every entry
+    path = _install_path(server)
+    missing = [n for n, a in AGENTS.items()
+               if agents.install(n) and _absent(a["commands"], path) == a["commands"]]
+    more = [] if os.environ.get("TMUXRC_TARGET") else _more_agents(missing, path)
     for e in _launchers():
-        why = _unavailable(e["command"], path if booted else ipath, daemon_path=booted)
-        if why and e.get("auto") and (not stock or e["icon"] in missing):
+        # With no server, a window runs on the login PATH alone, as create_session checks.
+        why = _unavailable(e["command"], path, daemon_path=server is not None or path is None)
+        if why and e.get("auto") and (os.environ.get("TMUXRC_LAUNCHERS") or e["icon"] in missing):
             continue
         item = {"label": e["label"], "icon": e["icon"], "provider": e.get("provider", "")}
         if why:
@@ -1647,10 +1641,10 @@ def launchers():
     return {"launchers": out, "more": more}
 
 
-def _missing(name: str, path: str | None) -> bool:
-    """Whether none of the agent's commands is on `path`, the PATH its pane would get; not
-    when that can't be told."""
-    return all(_unavailable(c, path, daemon_path=False) for c in AGENTS[name]["commands"])
+def _absent(programs: list | tuple, path: str | None) -> list:
+    """Those of `programs` not on `path`, the PATH a pane of ours would get; none when that
+    can't be told."""
+    return [p for p in programs if _unavailable(p, path, daemon_path=False)]
 
 
 def _more_agents(names: list[str], path: str | None) -> list[dict]:
@@ -1662,7 +1656,7 @@ def _more_agents(names: list[str], path: str | None) -> list[dict]:
              "source": source, "command": line, "login": bool(a.get("login"))}
             for name in names
             for a, (source, tools, line) in [(AGENTS[name], agents.install(name))]
-            if not (_busy(name, panes) or _needs(tools, path))]
+            if not (_busy(name, panes) or _absent(tools, path))]
 
 
 def _panes() -> list:
@@ -1691,12 +1685,6 @@ def _install_path(path: str | None) -> str | None:
         return None
 
 
-def _needs(tools: tuple[str, ...], path: str | None) -> str | None:
-    """Why an install can't run: a program it needs is not where the pane will look."""
-    missing = [t for t in tools if _unavailable(t, path, daemon_path=False)]
-    return f"Needs {' and '.join(missing)}, which tmux can't find on its PATH." if missing else None
-
-
 @app.post("/api/agents/{name}/install")
 def install_agent(name: str, request: Request):
     """Install a known agent in a tmux session of its own, so the user watches it, sees any
@@ -1709,12 +1697,12 @@ def install_agent(name: str, request: Request):
     if not (how := agents.install(name)):
         refuse(404, "unknown agent")
     path, panes = _install_path(tmux.server_path()), _panes()
-    if path is not None and not _missing(name, path):
+    if path is not None and _absent(AGENTS[name]["commands"], path) != AGENTS[name]["commands"]:
         refuse(409, f"{AGENTS[name]['label']} is already installed.")
     if why := _busy(name, panes):
         refuse(409, why)
-    if why := _needs(how[1], path):
-        refuse(400, why)
+    if lack := _absent(how[1], path):
+        refuse(400, f"Needs {' and '.join(lack)}, which tmux can't find on its PATH.")
     taken = {p.session for p in panes}
     session = next(s for n in itertools.count(1)
                    if (s := f"install-{name}" + (f"-{n}" if n > 1 else "")) not in taken)
@@ -1752,7 +1740,7 @@ def new_window(body: NewWindowBody, request: Request):
     if why:
         _audit(request, "new_window", "-", detail, outcome="rejected: command not found")
         raise HTTPException(400, why)
-    command = _on_account(entry, body.account, body.session)
+    command = _on_account(entry, body.account)
     if command is None:
         _audit(request, "new_window", "-", detail, outcome="rejected: unknown account")
         raise HTTPException(404, "unknown account")
@@ -1782,27 +1770,13 @@ def new_window(body: NewWindowBody, request: Request):
     return _opened(pane_id)
 
 
-ADC_ACCOUNT = ("This tmux session runs Antigravity on gcloud (AGY_ADC_AUTH), which bills the "
-               "project, not an account.")
-
-
-def _agy_adc(session: str | None) -> bool:
-    """Whether agy in a new window of `session` runs on gcloud ADC (tmux's environment)."""
-    return google_quota.adc("antigravity", {**tmux.show_env(),
-                                            **(tmux.show_env(session) if session else {})})
-
-
-def _on_account(entry: dict, account: str | None, session: str | None = None
-                ) -> str | list[str] | None:
+def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
     """The launcher's command, pinned to `account` (a listed profile's dir) if one is
     asked for; None when that is no account of the launcher's provider. agy, with no session
     default to fall back on, goes on its one signed-in account when it has one and that is
-    not ~/.gemini; but in a tmux session on gcloud ADC, which bills the project, on none."""
+    not ~/.gemini."""
     provider = entry.get("provider")
-    adc = provider == "antigravity" and _agy_adc(session)
-    if adc and account:
-        raise HTTPException(409, ADC_ACCOUNT)
-    if account is None and provider == "antigravity" and not adc:
+    if account is None and provider == "antigravity":
         lone = [p for p in accounts.profiles() if p["provider"] == provider and p["signed_in"]]
         account = lone[0]["dir"] if len(lone) == 1 and not lone[0]["default"] else None
     if account is None:
@@ -2655,8 +2629,6 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, 409, "the session is already on that account")
     if body.replace and body.resume_existing:
         _refuse(request, "move_session", detail, 400, "replace or resume, not both")
-    if to == "antigravity" and _agy_adc(pane.session):  # it would start on gcloud, not there
-        _refuse(request, "move_session", detail, 409, ADC_ACCOUNT)
     # Before copying anything, and on the PATH the window inherits: its session's own, if
     # it sets one, else the tmux server's.
     env = tmux.show_env(pane.session)
@@ -2686,13 +2658,11 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                 resumable=accounts.resumable(accounts.files(s, target)))
     except (LookupError, ValueError, TimeoutError) as e:
         _refuse(request, "move_session", detail, 409, str(e))
-    except accounts.Kept as e:  # says where the older copy is: to the user, not the audit
-        _audit(request, "move_session", pane_id, detail, outcome="error: stopped partway")
-        raise HTTPException(500, str(e)) from e
     except (OSError, subprocess.SubprocessError) as e:  # only the type: it may hold a path
         _audit(request, "move_session", pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise HTTPException(500, "the session could not be copied: nothing was kept") from e
-    argv = [*accounts.RESUME[to], moved.session_id]
+    argv = [*accounts.RESUME[to], moved.session_id,
+            *([agent_move.note(s, cwd, path)] if to != s.harness else [])]  # its first message
     try:  # the copy stays: the session can still be resumed there by hand
         new = tmux.new_window(pane.session, f"{agent} on {profile['name']}"[:40],
                               accounts.command(to, profile["dir"], argv), cwd=cwd)
@@ -2706,6 +2676,8 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                outcome="error: copied, agent did not start")
         raise HTTPException(500, "the session was copied, but its agent did not start")
     _audit(request, "move_session", new, f"from={pane.id} {detail}")
+    if watcher := getattr(app.state, "watcher", None):
+        watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
     return {**_opened(new), "copied": copied}
 
 
@@ -2844,7 +2816,8 @@ async def client_error(request: Request):
 @app.post("/api/panes/{pane_id}/image")
 async def send_image(pane_id: str, file: UploadFile, request: Request):
     """Attach an image to the pane: clipboard + Ctrl-V so the agent embeds it INLINE,
-    falling back to typing the staged file's path when no clipboard tool works.
+    falling back to typing the staged file's path when no clipboard tool works. A
+    Freehand pane always gets the path, as a paste (see _deliver_image_locked).
 
     The clipboard offer is ALWAYS normalized to PNG — paste handlers ask the clipboard
     for image/png, so an offer in the upload's own mime (a phone JPEG) reads as empty
@@ -3138,11 +3111,18 @@ def _deliver_image_locked(pane_id: str, data: bytes, path: str, identity: str) -
     Clipboard-first: normalize to PNG and Ctrl-V for the inline embed. But a LOCKED
     session means the pane's app cannot read the clipboard (GNOME blocks unfocused
     reads) and the Ctrl-V would silently paste nothing — exactly the remote/phone
-    case — so deliver by typed path instead; inline embeds are a desk luxury."""
+    case — so deliver by typed path instead; inline embeds are a desk luxury.
+
+    Freehand reads the clipboard only through the display its own environment names
+    (wl-paste when WAYLAND_DISPLAY is set, else xclip on DISPLAY), and an agent started
+    in a tmux server launched outside the desktop has neither, so its Ctrl-V finds no
+    image. It attaches an image file pasted as its path, so it gets the path, pasted."""
     tools: list[str] = []
+    pane = tmux.find_pane(pane_id)
+    by_path = pane is not None and _host_tool(pane) == "freehand"
     # Only a known image's bytes arrive here (compose keeps no others): anything else is
     # the agent's to open by path, and never goes through Pillow.
-    if data and not tmux.session_locked():
+    if data and not by_path and not tmux.session_locked():
         try:
             png = data if data[:8] == b"\x89PNG\r\n\x1a\n" else _to_png(data)
             tools = tmux.set_clipboard_image(png)
@@ -3160,7 +3140,7 @@ def _deliver_image_locked(pane_id: str, data: bytes, path: str, identity: str) -
     else:
         # Spaces both sides: the client may have just typed draft text into the
         # pane, and the path must not concatenate onto it (agents trim the space).
-        tmux.send_keys(pane_id, f" {path} ", enter=False, literal=True)
+        tmux.send_keys(pane_id, f" {path} ", enter=False, literal=True, paste=by_path)
     return f"clipboard:{'+'.join(tools)}" if tools else "path"
 
 

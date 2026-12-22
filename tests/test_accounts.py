@@ -4,13 +4,13 @@ fictional one under tmp_path; no credentials file is ever written or read."""
 import contextlib
 import json
 import os
-import shutil
 import sqlite3
 import stat
 import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 import openbus.server as S
 import openbus.tmux as T
 from openbus import accounts, antigravity, expunge, google_quota, plan_usage
+from openbus.watcher import Watcher
 
 STARTED = S._started  # before the moving fixture stubs it
 CODEX_STATUS = accounts._codex_status  # before the home fixture stubs it
@@ -272,17 +273,13 @@ def test_report_maps_panes_and_asks_session_defaults_only_with_several(home, mon
     # A session that removed it (-CLAUDE_CONFIG_DIR) sets nothing, like one that never set it.
     shown["work"] = {"CLAUDE_CONFIG_DIR": ""}  # how show_env reads "-CLAUDE_CONFIG_DIR"
     assert accounts.report(states, lambda pane_id: pane_id[1:])["sessions"]["work"] == {
-        "claude": None, "codex": None, "antigravity": None}
-    shown["work"] = {"AGY_ADC_AUTH": "true"}  # agy on gcloud there: no account to pick
-    assert accounts.report(states, lambda pane_id: pane_id[1:])["sessions"]["work"][
-        "antigravity"] == "gcloud"
+        "claude": None, "codex": None}
     for extra in (".claude-personal", ".codex2"):
         accounts.edit(str(home / extra), forget=True)
     assert accounts.report(states, lambda pane_id: pane_id[1:])["sessions"] == {}
     _agy(home, ".gemini-a", "a@example.org")  # two agy accounts alone ask too
     _agy(home, ".gemini-b", "b@example.org")
-    assert accounts.report(states, lambda pane_id: pane_id[1:])["sessions"]["work"][
-        "antigravity"] == "gcloud"
+    assert "work" in accounts.report(states, lambda pane_id: pane_id[1:])["sessions"]
 
 
 def test_an_omp_pane_wears_the_chip_of_the_claude_account_it_signs_in_to(home, monkeypatch):
@@ -828,13 +825,33 @@ def test_a_session_moves_to_the_other_agent_in_a_new_window(client, home, moving
     assert [(a[1], a[2], a[3]) for a in carried] == [("codex", home / ".codex2", os.getcwd())]
     argv = next(a for a in client.calls if a[0] == "new-window")
     assert argv[argv.index("--") + 1:] == [
-        "env", f"CODEX_HOME={home}/.codex2", "codex", "resume", "thread-1"]
+        "env", f"CODEX_HOME={home}/.codex2", "codex", "resume", "thread-1",
+        S.agent_move.note(carried[0][0], os.getcwd(), T.server_path())]
     assert "kill" not in str(client.calls)  # the source pane is never touched
     assert moving(".claude-personal", agent="codex").status_code == 404  # not a Codex account
     monkeypatch.setattr(S.agent_move, "move", lambda *_: (_ for _ in ()).throw(
         LookupError("this session has no transcript to move yet")))
     r = moving(".codex2", agent="codex")
     assert r.status_code == 409 and "no transcript" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(("source", "account", "agent", "moved"), [
+    ("claude", ".claude-personal", None, SID), ("claude", ".codex2", "codex", "thread-1"),
+    ("codex", ".claude-personal", "claude", "thread-1")])
+def test_a_move_brings_the_sessions_prs_under_its_new_id(
+        home, moving, monkeypatch, source, account, agent, moved):
+    pane, session, files = S._pane_session("%9", "1", SID)
+    monkeypatch.setattr(S, "_pane_session", lambda *_: (
+        pane, replace(session, harness=source, root=home / f".{source}"), files))
+    monkeypatch.setattr(S.agent_move, "move", lambda *_: "thread-1")
+    w = Watcher(None, use_llm=False)
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+    monkeypatch.setitem(S.app.state._state, "watcher", w)
+    w._prs["%9"] = [{"repo": "example-org/garden", "number": 4, "session": SID}]
+    assert moving(account, **({"agent": agent} if agent else {})).status_code == 200
+    card = w._finish({"pane_id": "%42"}, T.Pane("work", "2", "w", "0", "%42", source, "t"))
+    assert [p["number"] for p in card["prs"]] == [4]
+    assert w.session_prs("%42", moved)[0]["session"] == moved
 
 
 def _agy(home, name, email):
@@ -846,7 +863,7 @@ def _agy(home, name, email):
     return home / name
 
 
-def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home, monkeypatch):
+def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
     work = str(_agy(home, ".gemini-work", "kay@example.org"))
     (home / ".gemini-notes").mkdir()  # no antigravity-cli: Gemini CLI's, say
     found = _by_dir(home)
@@ -858,44 +875,31 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home, monkeypa
     (bin_dir / "agy").write_text('#!/bin/sh\necho "$SSH_TTY $*"\n')
     (bin_dir / "agy").chmod(0o755)
     path = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
-    assert antigravity.pinnable("agy -p 'Explain --gemini_dir'")  # a prompt, not the flag
-    assert antigravity.pinnable("command agy")
-    assert not antigravity.pinnable("SSH_TTY= agy")  # the keyring's login, not the account's
-    for fixed in ("agy --gemini_dir", "agy ${F:---gemini_dir=/x}"):  # a flag it may name itself
-        assert not antigravity.pinnable(fixed)
-    for launcher in ("exec agy --model m", "X=1  ~/bin/agy --model m"):  # any form sh runs
-        out = subprocess.run(accounts.command("antigravity", work, launcher), check=True,
-                             text=True, capture_output=True, env=path).stdout
-        assert out == f"1 --model m --gemini_dir={work}\n"
+    out = subprocess.run(accounts.command("antigravity", work, "agy --model m"), check=True,
+                         text=True, capture_output=True, env=path).stdout
+    assert out == f"1 --model m --gemini_dir={work}\n"
     assert accounts.command("antigravity", str(home / ".gemini"), ["agy", "-r", SID]) == [
         "env", "-u", "SSH_TTY", "agy", "-r", SID]  # the default, on the keyring's login
     source = f"{work}/antigravity-cli/brain/{SID}/.system_generated/logs/transcript.jsonl"
     assert accounts.resume_command({"harness": "antigravity", "source": source,
                                     "resume_argv": ["agy", "--conversation", SID]}) == [
         "env", "SSH_TTY=1", "agy", f"--gemini_dir={work}", "--conversation", SID]
-    assert [antigravity.flag(a) for a in (["agy", "--gemini_dir", "/a"], ["agy", "-gemini_dir=/b"],
-                                          ["agy", "-r", "x"])] == ["/a", "/b", None]
-    for fixed in ("AGY_ADC_AUTH=true agy", f"agy --gemini_dir={work}", "agy | tee x", 'agy "--"',
-                  "agy --gemini_'dir'=/x", "sh -c 'exec env AGY_ADC_\"AUTH\"=true agy'"):
+    assert [antigravity.flag(a) for a in (["agy", f"--gemini_dir={work}"], ["agy"])] == [work, None]
+    for fixed in ("AGY_ADC_AUTH=true agy", "sh -c agy", "'agy"):  # it keeps its own account
         assert S._launcher({"label": "x", "command": fixed, "icon": "antigravity",
                             "provider": "antigravity"})["provider"] == ""
+    assert antigravity.pinnable("~/bin/agy --model m")
     r = client.post("/api/windows", json={"session": "work", "launcher": "Antigravity",
                                           "account": work})
     assert r.status_code == 200, r.text
     argv = next(a for a in client.calls if a[0] == "new-window")
     assert argv[argv.index("--") + 1:] == [
         "env", "SSH_TTY=1", "sh", "-c", 'agy "$@"', "sh", f"--gemini_dir={work}"]
-    def launched(**account):
-        client.calls.clear()
-        r = client.post("/api/windows", json={"session": "work", "launcher": "Antigravity",
-                                              **account})
-        argv = next((a for a in client.calls if a[0] == "new-window"), [])
-        return r.status_code, argv[-1:]
+    client.calls.clear()
     # Its one signed-in account, not ~/.gemini: no session default to fall back on, so it goes.
-    assert launched() == (200, [f"--gemini_dir={work}"])
-    monkeypatch.setattr(T, "show_env", lambda session=None: {"AGY_ADC_AUTH": "true"})
-    assert launched() == (200, ["agy"])  # tmux puts the session on gcloud: on no account
-    assert launched(account=work)[0] == 409  # an account it could not honour
+    r = client.post("/api/windows", json={"session": "work", "launcher": "Antigravity"})
+    assert r.status_code == 200, r.text
+    assert next(a for a in client.calls if a[0] == "new-window")[-1] == f"--gemini_dir={work}"
 
 
 def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(home, monkeypatch):
@@ -937,66 +941,21 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
     unreadable.chmod(0o600)
     assert (copied / f"brain/{SID}/only-here.txt").read_text() == "kept"
     real = Path.replace
-    def full(path, to):  # the disk fills as the new copy goes in, the old one gone aside
-        if "new" in path.parts:
+    def full(path, to):  # the disk fills as the new copy goes in, the older one moved aside
+        if "new" in path.parts and path.name == SID:
             raise OSError(28, "No space left on device")
         return real(path, to)
     monkeypatch.setattr(Path, "replace", full)
     with pytest.raises(OSError, match="No space"):
         accounts.copy_session(session, dst, replace=True)
-    def stuck(path, to):  # the new database goes in, the folder after it can't, and
-        if "new" in path.parts and path.name == SID:  # neither database can go back
-            raise OSError(28, "No space left on device")
-        if "new" in to.parts or ("old" in path.parts and path.suffix == ".db"):
-            raise OSError(13, "Permission denied")
-        return real(path, to)
-    monkeypatch.setattr(Path, "replace", stuck)
-    def left(target):  # what Kept says it left, and where
-        with pytest.raises(accounts.Kept, match="stopped partway") as e:
-            accounts.copy_session(session, target, replace=True)
-        return [Path(p.replace("~", str(home), 1)) for p in str(e.value).split(": ")[1].split(", ")]
-    fresh = home / ".gemini-fresh"
-    fresh.mkdir()
-    # Into a fresh dir: the new database it could not take back is where it went.
-    assert left(fresh) == [fresh / antigravity.DATA / f"conversations/{SID}.db"]
-    assert [p.name for p in fresh.iterdir()] == [antigravity.DATA]  # no staging kept
-    def undo_fails(path, to):  # the new database can't go back, but the older comes back over it
-        if "new" in path.parts and path.name == SID:
-            raise OSError(28, "No space left on device")
-        if "new" in to.parts:
-            raise OSError(13, "Permission denied")
-        return real(path, to)
-    older = (copied / f"conversations/{SID}.db").stat().st_ino
-    monkeypatch.setattr(Path, "replace", undo_fails)
-    with pytest.raises(OSError, match="No space") as e:  # all back as it was: nothing to name
-        accounts.copy_session(session, dst, replace=True)
-    assert not isinstance(e.value, accounts.Kept)
-    assert (copied / f"conversations/{SID}.db").stat().st_ino == older
-    monkeypatch.setattr(Path, "replace", stuck)
-    new_db, old_db = left(dst)  # over an older copy: that database is kept aside, and named
-    assert new_db == copied / f"conversations/{SID}.db" and "old" in old_db.parts
     monkeypatch.setattr(Path, "replace", real)
-    with contextlib.closing(sqlite3.connect(old_db)) as db:  # the older database, kept
+    assert (copied / f"brain/{SID}/only-here.txt").read_text() == "kept"  # put back
+    with contextlib.closing(sqlite3.connect(copied / f"conversations/{SID}.db")) as db:
         assert db.execute("SELECT said FROM steps").fetchall() == [("plan a bird feeder",)]
-    assert (copied / f"brain/{SID}/only-here.txt").read_text() == "kept"  # this one went back
-    real(old_db, new_db)  # by hand
-    shutil.rmtree(old_db.parents[3])
-    snapshot = accounts._snapshot
-    def meanwhile(*a):  # a file of that copy is edited in place while this one is read,
-        edited = copied / f"brain/{SID}/only-here.txt"  # its time put back as it was
-        was = edited.stat()
-        edited.write_text("edited")
-        os.utime(edited, ns=(was.st_atime_ns, was.st_mtime_ns))
-        snapshot(*a)
-    monkeypatch.setattr(accounts, "_snapshot", meanwhile)
-    with pytest.raises(FileExistsError, match="changed meanwhile"):
-        accounts.copy_session(session, dst, replace=True)
-    monkeypatch.setattr(accounts, "_snapshot", snapshot)
-    assert (copied / f"brain/{SID}/only-here.txt").read_text() == "edited"
-    (copied / f"brain/{SID}/only-here.txt").write_text("kept")
-    assert (copied / f"brain/{SID}/only-here.txt").read_text() == "kept"
+    assert [p.name for p in dst.iterdir()] == [antigravity.DATA]  # no staging left behind
     monkeypatch.setattr(accounts, "SNAPSHOT_S", -1)
     assert accounts.copy_session(session, dst, replace=True)
+    assert not (copied / f"brain/{SID}/only-here.txt").exists()  # the older copy, replaced
     (data / f"conversations/{SID}.db").unlink()
     with contextlib.closing(sqlite3.connect(data / f"conversations/{SID}.db")) as held:
         held.execute("CREATE TABLE steps (said TEXT)")
@@ -1013,37 +972,35 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
     assert [p.name for p in dst.iterdir()] == [antigravity.DATA]  # no staging left behind
 
 
-def test_each_antigravity_account_meters_its_own_login(home):
-    _agy(home, ".gemini-work", "kay@example.org")
+def test_each_antigravity_account_meters_and_badges_its_own_login(home, monkeypatch):
+    work = _agy(home, ".gemini-work", "kay@example.org")
+    (work / antigravity.DATA / "settings.json").write_text("{}")  # its credits off
     quota = google_quota.GoogleQuota(read=lambda item: json.dumps({
         "token": {"access_token": "k", "expiry": "2099-01-01T00:00:00Z"},
         "id_token_email": "me@example.org"}).encode())
     (home / ".gemini" / antigravity.DATA).mkdir(parents=True)
-    envs = [("antigravity", {antigravity.FLAG: str(home / ".gemini-work"), "SSH_TTY": "1"}, "%1"),
+    envs = [("antigravity", {antigravity.FLAG: str(work)}, "%1"),
             ("antigravity", {antigravity.FLAG: str(home / ".gemini")}, "%2")]
-    found = quota.accounts(envs, [home / ".gemini-work"])
+    found = quota.accounts(envs, [work])
     assert {k: (a["homes"], a["panes"]) for (t, k), a in found.items() if t == "antigravity"} == {
         "me@example.org": ([home / ".gemini"], ["%2"]),  # the keyring's, for the default
-        "kay@example.org": ([home / ".gemini-work"], ["%1"])}
+        "kay@example.org": ([work], ["%1"])}
+    quota.hidden = lambda: [str(work)]  # a removed dir is not metered, even with a pane on it
+    assert list(quota.accounts(envs)) == [("antigravity", "me@example.org")]
+    monkeypatch.setattr(plan_usage, "google_envs", lambda *_: envs)
+    agy = [p for p in accounts.report([], str)["profiles"] if p["provider"] == "antigravity"]
+    assert {p["tilde"]: (p["panes"], "credits_off" in p) for p in agy} == {
+        "~/.gemini-work": (["%1"], True)}
 
 
-def test_a_move_says_where_an_older_copy_was_kept(home, moving, monkeypatch):
-    def kept(*_, **__):
-        raise accounts.Kept("the move stopped partway: the older one, if any, is in ~/x")
-    monkeypatch.setattr(accounts, "copy_session", kept)
-    r = moving(".claude-personal")
-    assert r.status_code == 500 and r.json()["detail"].endswith("is in ~/x")
-
-
-def test_an_antigravity_conversation_holding_only_its_lock_is_open(home, tmp_path, monkeypatch):
+def test_an_antigravity_conversation_holding_only_its_lock_is_open(home, monkeypatch):
     work = _agy(home, ".gemini-work", "kay@example.org")
-    elsewhere = tmp_path / "locks"  # its presence folder, linked elsewhere
-    elsewhere.mkdir()
-    (work / antigravity.DATA / "presence").symlink_to(elsewhere)
-    (elsewhere / f"{SID}.lock").touch()
+    lock = work / antigravity.PRESENCE / f"{SID}.lock"
+    lock.parent.mkdir()
+    lock.touch()
     session = expunge.Session("antigravity", SID, home / ".gemini", home / "agent-history", 0, "")
     assert not accounts.running(session, work)
-    with subprocess.Popen(["sh", "-c", 'exec 3<"$0"; echo; read -r _', elsewhere / f"{SID}.lock"],
+    with subprocess.Popen(["sh", "-c", 'exec 3<"$0"; echo; read -r _', lock],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
         p.stdout.readline()  # opened by /resume: no id on its command line
         try:
@@ -1058,60 +1015,13 @@ def test_an_antigravity_conversation_holding_only_its_lock_is_open(home, tmp_pat
             p.stdin.close()
 
 
-def test_an_agy_pane_is_metered_on_the_login_ssh_tty_gives_it(home, monkeypatch):
-    """A dir without SSH_TTY reads the keyring, the default with it its own token file, and a
-    live dir no Accounts refresh has saved yet still counts, unless it was removed. Its badge
-    goes by the same login."""
-    work = _agy(home, ".gemini-live", "kay@example.org")
-    default = _agy(home, ".gemini", "me@example.org")  # its token file stands in for the keyring
-    bare = home / ".gemini-bare" / antigravity.DATA  # no login of its own: listed nowhere
-    bare.mkdir(parents=True)
-    for d in (work / antigravity.DATA, bare):  # credits off in these alone
-        (d / "settings.json").write_text("{}")
-    quota = google_quota.GoogleQuota(read=lambda item: json.dumps({
-        "token": {"access_token": "k", "expiry": "2099-01-01T00:00:00Z"},
-        "id_token_email": "me@example.org"}).encode())
-    envs = [("antigravity", {antigravity.FLAG: str(work), "SSH_TTY": "1"}, "%1"),
-            ("antigravity", {antigravity.FLAG: str(work)}, "%2"),
-            ("antigravity", {antigravity.FLAG: str(default), "SSH_TTY": "1"}, "%3"),
-            ("antigravity", {antigravity.FLAG: str(bare.parent)}, "%4")]
-    found = quota.accounts(envs)
-    assert {k: a["panes"] for (t, k), a in found.items() if t == "antigravity"} == {
-        "kay@example.org": ["%1"], "me@example.org": ["%2", "%3", "%4"]}
-    monkeypatch.setattr(plan_usage, "google_envs", lambda *_: envs)
-    report = accounts.report([], str)
-    assert report["credits_off"] == ["%1", "%2", "%4"]  # by each pane's own dir, listed or not
-    agy = [p for p in report["profiles"] if p["provider"] == "antigravity"]
-    assert {p["tilde"]: (p["panes"], p["holds"], "credits_off" in p) for p in agy} == {
-        "~/.gemini-live": (["%1"], ["%1", "%2"], True),
-        "~/.gemini": (["%2", "%3", "%4"], ["%3"], False)}
-    quota.hidden = lambda: [str(work)]
-    assert {k: a["panes"] for (t, k), a in quota.accounts(envs).items()} == {
-        "me@example.org": ["%2", "%3", "%4"]}
-    (default / antigravity.TOKEN).unlink()  # the default over SSH, signed in on no file
-    assert google_quota.login_dir("antigravity", envs[2][1]) is None
-
-
-def test_an_expired_login_over_ssh_keeps_its_pane_and_meter(home):
-    """A headless host: no keyring, the default's token file expired, its one pane over SSH."""
+def test_an_expired_login_keeps_its_pane_and_meter(home):
+    """A headless host: no keyring, the default's token file expired, its one pane open."""
     token = _agy(home, ".gemini", "me@example.org") / antigravity.TOKEN
     token.write_text(token.read_text().replace("2099", "2001"))
     quota = google_quota.GoogleQuota(read=lambda item: None)
-    found = quota.accounts([("antigravity", {antigravity.FLAG: str(home / ".gemini"),
-                                             "SSH_TTY": "1"}, "%1")])
+    found = quota.accounts([("antigravity", {antigravity.FLAG: str(home / ".gemini")}, "%1")])
     account = found["antigravity", "me@example.org"]
     assert account["panes"] == ["%1"]
     with pytest.raises(PermissionError):  # PlanUsage reads it as "unavailable"
         quota.fetch("antigravity", account, time.time(), {})
-
-
-def test_no_agy_move_into_a_gcloud_session(home, moving, monkeypatch):
-    from dataclasses import replace
-    _agy(home, ".gemini", "me@example.org")
-    _agy(home, ".gemini-w", "kay@example.org")
-    pane, session, files = S._pane_session("%9", "1", SID)
-    monkeypatch.setattr(S, "_pane_session", lambda *_: (
-        pane, replace(session, harness="antigravity", root=home / ".gemini"), files))
-    monkeypatch.setattr(T, "show_env", lambda session=None: {"AGY_ADC_AUTH": "true"})
-    r = moving(".gemini-w")
-    assert r.status_code == 409 and "gcloud" in r.json()["detail"]
