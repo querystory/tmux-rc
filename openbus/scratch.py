@@ -815,19 +815,22 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         # Nor does an unsure pane while its writer is first searched for: it may be another's.
         unknown = i["name"] in searching and i["pane"] not in sure
         stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
-        # A writer alive in no pane found (a lookup that missed) leaves a sure pane named standing.
+        # A writer alive in no pane found (a lookup that missed) leaves a sure pane named
+        # standing, as a link only: no reply goes there, and progress reads as for no pane.
         missed = s.get("running") and not open_in.get(s["session_id"]) and i["pane"] in sure
         located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
         at = open_in[s["session_id"]] if located else stand
-        i["sure"] = bool(at) if located else i["pane"] in sure
+        i["sure"] = bool(at) if located else i["pane"] in sure and not missed
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
         if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
             named = at or (None if unknown or s.get("running") else i["pane"])
             i["pane"] = at
             _read(i, panes, at, named)
+        if missed:
+            _read(i, panes, None, None)
         if (pane := panes.get(i["pane"])) is not None:
-            if s:  # its session, found in a new pane: its page comes along as that pane does
+            if s and not missed:  # its session, found in a new pane: its page comes along
                 _read(i, panes, i["pane"], i["pane"])
             _author(i, pane.get("tool"), account.get(i["pane"]) or {})
             i["where"] = where(pane)
