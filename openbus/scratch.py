@@ -630,9 +630,9 @@ def record(item: dict, states: list[dict] | None) -> bool:
 
 
 def wrote(session: "expunge.Session", name: str) -> bool:
-    """Whether the session's transcript names folder `name` in scratch: a pane id alone
-    never makes the agent running there a page's writer."""
-    files = [str(p) for p in expunge.transcripts(session) if p.is_file()]
+    """Whether the session's transcript, or a subagent's of it, names folder `name` in
+    scratch: a pane id alone never makes the agent running there a page's writer."""
+    files = [str(p) for p in expunge.transcripts(session)]
     return any(n == name for _, n in agent_history.mentions(_MENTION, files))
 
 

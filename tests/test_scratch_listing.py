@@ -226,6 +226,10 @@ def test_a_session_wrote_a_folder_only_if_its_transcript_names_it(tmp_path):
         '{"cmd": "cat > $TMUXRC_SCRATCH_DIR/tide-chart/meta.json"}\n')
     assert scratch.wrote(session, "tide-chart")
     assert not scratch.wrote(session, "tide")
+    (tmp_path / "projects" / "p" / "w1" / "subagents").mkdir()  # a worker built this one
+    (tmp_path / "projects" / "p" / "w1" / "subagents" / "agent-a.jsonl").write_text(
+        '{"cmd": "cat > $TMUXRC_SCRATCH_DIR/tide/meta.json"}\n')
+    assert scratch.wrote(session, "tide")
 
 
 def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):

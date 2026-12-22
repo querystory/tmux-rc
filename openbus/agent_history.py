@@ -272,11 +272,12 @@ def _root(e: dict, by_id: dict) -> dict:
 
 
 def mentions(pattern: str, files: list[str]) -> set[tuple[str, str]]:
-    """{(file, name)} for each match of `pattern` (an ERE) in `files` ending in "/<name>"."""
+    """{(file, name)} for each match of `pattern` (an ERE) in `files`, and in the files
+    under any of them that is a dir, ending in "/<name>"."""
     if not files:
         return set()
     try:  # -Z: a NUL after the file name, which may itself hold a colon
-        out = subprocess.run(["grep", "-soaHZE", "--", pattern, *files], capture_output=True,
+        out = subprocess.run(["grep", "-rsoaHZE", "--", pattern, *files], capture_output=True,
                              timeout=60, check=False, env={**os.environ, "LC_ALL": "C"}).stdout
     except (subprocess.SubprocessError, OSError):
         return set()
