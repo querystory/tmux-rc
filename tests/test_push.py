@@ -1132,6 +1132,46 @@ def test_a_pane_gone_at_the_claim_refuses_it_as_changed(tmp_path, monkeypatch):
         service.answer(sender.payloads[0]["nonce"], 0)
 
 
+def test_a_change_in_recent_scratch_wakes_every_open_app_once(tmp_path):
+    watcher, listed = Watcher(), [{"href": "old/", "updating": ""}]
+    service, _sender = manager(tmp_path, watcher, [100.0])
+    service.scratch, service.recent = tmp_path, lambda: listed
+    service.reread()  # the first scan: a version for the apps to compare with, no wake
+    first = service.recent_rev
+    service.reread()
+    assert service.recent_rev == first
+    assert not hasattr(watcher, "nudged")  # unchanged: no wake
+    listed[0]["updating"] = "adding costs"  # marked updating, or edited, or its agent stopped
+    service.reread()
+    assert service.recent_rev not in ("", first)
+    assert watcher.nudged == 1
+
+
+def test_a_recent_read_held_up_delays_no_alert(tmp_path):
+    held, started, ran = threading.Event(), threading.Event(), []
+
+    def recent():  # held up on a folder's lock, say
+        started.set()
+        held.wait(10)
+        return []
+    service, _sender = manager(tmp_path, Watcher(), [100.0])
+    service.scratch, service.recent = tmp_path, recent
+    service.evaluate = lambda: ran.append("evaluate")
+    service.landed = lambda: ran.append("landed")
+
+    async def run():
+        service.start()
+        try:
+            await asyncio.sleep(2.5)
+            assert started.is_set()  # Recent is held...
+            assert ran.count("evaluate") >= 2  # ...and alerts and the Ready scan still ran
+            assert "landed" in ran
+        finally:
+            held.set()
+            await service.stop()
+    asyncio.run(run())
+
+
 def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
     clock, watcher, root = [100.0], Watcher(), tmp_path / "scratch"
     (root / "wip").mkdir(parents=True)

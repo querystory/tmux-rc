@@ -682,7 +682,8 @@ async def lifespan(app: FastAPI):
                                  scratch=_scratch_dir and Path(_scratch_dir),
                                  shoot=lambda item: _sidecars([item]),
                                  settled=lambda item: _republish(item),  # defined below
-                                 fleet=app.state.fleet)
+                                 fleet=app.state.fleet,
+                                 recent=_recent_scratch)
     app.state.push.start()
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota(hidden=accounts.hidden))
@@ -1253,6 +1254,7 @@ def _state() -> dict:
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
         "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
+        "scratch_rev": push.recent_rev if push else "",  # Recent scratch's: changed, read it again
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
@@ -3888,19 +3890,28 @@ def _visited(kind: str, key: str) -> None:
         history.visit(kind, key)
 
 
+RECENT = 5  # rows in the ☰ drawer's Recent, and its scratch
+
+
+def _recent_scratch(n: int = RECENT) -> list[dict]:
+    """The scratch pages last opened or changed, newest first (scratch.opened)."""
+    history = getattr(app.state, "history", None)
+    seen = history.visits("scratch") if history else []
+    return scratch.opened(Path(_scratch_dir), seen, n,
+                          app.state.watcher.states) if _scratch_dir else []
+
+
 @app.get("/api/recent")
-def recent(n: Annotated[int, Query(ge=1, le=50)] = 5) -> dict:
-    """The ☰ drawer's Recent: the panes and scratch pages last opened, newest first, those
-    still there. Read only as the drawer opens."""
+def recent(n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
+    """The ☰ drawer's Recent: the panes last opened and the scratch pages last opened or
+    changed, newest first, those still there. Read again as /api/state's scratch_rev moves."""
     history = getattr(app.state, "history", None)
     seen = history.visits if history else lambda _kind: []
     watcher, server = app.state.watcher, tmux.server_uid()
     alive = {pane_key(server, s["pane_id"], watcher.pane_birth(s["pane_id"])): s["pane_id"]
              for s in watcher.states}
-    pages = scratch.opened(Path(_scratch_dir), seen("scratch"), n,
-                           watcher.states) if _scratch_dir else []
     panes = [{"pane_id": alive[k], "at": at} for k, at in seen("pane") if k in alive]
-    return {"panes": panes[:n], "scratch": pages}
+    return {"panes": panes[:n], "scratch": _recent_scratch(n)}
 
 
 def _bind() -> tuple[str, int]:
