@@ -1419,7 +1419,7 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(tmp_path):
 
 
 def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
-        tmp_path, monkeypatch):
+        tmp_path, monkeypatch, _screen):
     """The model rewords a held question's ask and labels on almost every read while its
     prompt stays put: while the pane holds it unanswered, each change re-sends quietly
     buttons that answer the ask as it reads now, past the rate cap, cooldown and told turn.
@@ -1428,10 +1428,10 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     service, sender = manager(tmp_path, watcher, clock)
     monkeypatch.setattr(push.tmux, "send_keys", lambda *a, **k: k["guard"]())
 
-    def settle(ask, turn, prompt="Shall I water the ferns?", scans=2):
+    def settle(ask, turn, prompt="Shall I water the ferns?", scans=2, screen=box("ls")):
         question = {"prompt": prompt, "answer_style": "text", "ask": ask,
                     "options": ["Yes", f"No, not {ask}"]}
-        watcher.states = [{**waiting(question), "turn": turn}]
+        watcher.states = [{**waiting(question, screen), "turn": turn}]
         for _ in range(scans):
             service.evaluate()
             clock[0] += push.SETTLE_SECONDS
@@ -1443,12 +1443,14 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     settle("the ferns", "t1")  # and back
     settle("a fern", "t1", scans=1)  # a reading too brief to settle voids its buttons,
     settle("the ferns", "t1")  # so they go again once it settles back
-    settle("the ferns", "t1", prompt="Water the ferns?", scans=1)  # so for a brief prompt,
-    settle("some ferns", "t1")  # even back in new words: the turn never moved
+    settle("the ferns", "t2", screen=box("du"))  # output scrolls by: nothing new
+    settle("the ferns", "t2", prompt="Water the ferns?", scans=1, screen=box("du"))  # a brief
+    settle("some ferns", "t2", screen=box("du"))  # prompt on the same screen, then new words
+    _screen[0] = box("du")
     assert service.answer(sender.payloads[-1]["nonce"], 1) == ("%1", "No, not some ferns")
     service.evaluate()  # sees the answer
     clock[0] += push.RATE_WINDOW_SECONDS
-    settle("ferns again", "t2")  # asked again once answered
+    settle("ferns again", "t2b")  # asked again once answered
     watcher.states = [{**watcher.states[0], "activity": "working"}]
     service.evaluate()
     settle("ferns once more", "t3")  # and after a stretch of work
@@ -1460,7 +1462,7 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     settle("ferns at last", "t5")
     clock[0] += push.ASK_COOLDOWN_SECONDS
     settle("ferns at last", "t5")  # unchanged on its turn: nothing to refresh
-    settle("moss", "t6", prompt="Shall I water the moss?", scans=1)  # answered at the keys
+    settle("moss", "t6", prompt="Shall I water the moss?", scans=1, screen=box("cd"))  # answered
     settle("ferns anew", "t7")  # the same words, other choices: a new question
     assert [p["silent"] for p in sender.payloads] == [False] * 3 + [True] * 5 + [False] * 5
 

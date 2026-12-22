@@ -72,19 +72,21 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
   questionless user-waits (such as a rewind picker) use the headline.
 - The same answer contract must remain stable for **five seconds**. The notifier
   checks roughly once per second, so this is not a five-second delivery guarantee.
-- Each contract is queued once while it remains active. Its identity includes the
+- Each contract buzzes once while it remains active. Its identity includes the
   pane incarnation, wait state, question text, option list/order, and answer style.
   Changing those can create a new notification; clearing the wait allows a later
   occurrence of the same question to notify again.
 - The same question on a pane (for one without buttons: the same text, choices and command)
-  notifies at most once per **ten minutes**, however much
+  buzzes at most once per **ten minutes**, however much
   the agent writes under it, and a pane you just answered from the app stays quiet for
   **thirty seconds**. Snoozing the pane, or a daemon restart, ends that ten minutes
   early.
 - The cap is **three buzzing notifications per pane incarnation per rolling fifteen
-  minutes**. A question still held whose wording the reader changes is sent again
-  silently, to keep its buttons current; those quiet updates are not capped. Being at the keyboard, viewing that pane, or having another browser
-  tab open does **not** suppress notifications.
+  minutes**. Those limits are on buzzes: while a question stays held, its notification
+  is sent again silently whenever its buttons need updating (new wording) or restoring
+  (a misread voided them), and those quiet updates are not capped. Being at the
+  keyboard, viewing that pane, or having another browser tab open does **not**
+  suppress notifications.
 - Every subscribed device receives the push. The title uses the pane title, then
   label; the body uses the question, then headline. Notifications share a per-pane
   tag so subsequent ones can replace the prior entry.
