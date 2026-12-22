@@ -85,6 +85,8 @@ def main() -> int:
     ap.add_argument("--repeat", type=int, default=1,
                     help="run each sample N times and score it by majority (see README)")
     args = ap.parse_args()
+    if args.repeat < 1:
+        ap.error("--repeat must be at least 1")
 
     samples = load_corpus(args.sample)
 

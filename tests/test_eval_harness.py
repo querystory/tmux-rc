@@ -3,13 +3,18 @@ CORPUS integrity, with NO Vertex calls (stub llm_fns), so `make test` / CI prote
 harness itself without needing credentials or network. The live model runs are the
 harness's job; these tests keep its plumbing honest."""
 
+import sys
+
+import pytest
+
+from openbus import classify as classifier
 from openbus.agents import AGENTS
+from research.eval import __main__ as cli
 from research.eval.harness import (
     _JUDGE_SYSTEM,
     Sample,
     evaluate,
     load_corpus,
-    majority,
     score_structured,
 )
 
@@ -172,16 +177,6 @@ def test_evaluate_pass_requires_both_struct_and_judge():
     assert evaluate(s, good, judge_pass).passed
     r = evaluate(s, good, judge_fail)
     assert not r.passed and r.struct_ok and not r.judge_ok  # judge alone can fail it
-
-
-def test_repeated_runs_score_by_majority():
-    s = _sample(tool="claude", activity="idle", headline="x")
-    good = lambda system, text: {"tool": "claude", "activity": "idle", "headline": "x"}  # noqa: E731
-    run = lambda verdict: evaluate(s, good, lambda system, text: {"verdict": verdict})  # noqa: E731
-    r = majority([run("FAIL"), run("PASS"), run("PASS")])
-    assert r.passed and r.judge_ok and r.name.endswith("(2/3)")
-    assert not majority([run("PASS"), run("FAIL")]).passed  # a tie is no majority
-    assert majority([run("PASS")]).name == s.name  # a single run reads as before
 
 
 def test_judge_no_verdict_is_a_fail_not_a_pass():
@@ -405,6 +400,39 @@ def test_matching_language_headline_can_pass_sample_340():
     assert result.passed, (result.struct_diffs, result.judge_reason)
     assert "and in the same language as the expected headline" in seen[0]
     assert "not in the same language as the expected headline" in seen[0]
+
+
+@pytest.mark.parametrize(("verdicts", "shown", "code"), [
+    (["FAIL", "PASS", "PASS"], "(2/3)", 0), (["PASS", "FAIL", "FAIL"], "(1/3)", 1)])
+def test_repeat_scores_each_sample_by_majority_of_fresh_runs(
+        monkeypatch, capsys, verdicts, shown, code):
+    """--repeat 3 runs the sample three times, the reply-button call included (no run
+    reuses another's buttons), and the majority of the judge's verdicts decides."""
+    sample, replies = _sample_340(), []
+    asked = _parsed(sample.expected["headline"])
+
+    def model(system, text):
+        if system == classifier._REPLIES_SYSTEM:
+            replies.append(text)
+            return {"options": ["Yes, open it", "No, wait"]}
+        out = asked(system, text)
+        del out["question"]["options"]  # so its buttons come from the reply call
+        return out
+
+    judge = iter({"verdict": v, "reason": "r"} for v in verdicts)
+    callers = iter([model, lambda system, text: next(judge)])
+    monkeypatch.setattr(cli, "_vertex_caller", lambda _model: next(callers))
+    monkeypatch.setattr(cli, "load_corpus", lambda _only: [sample])
+    monkeypatch.setattr(sys, "argv", ["eval", "--repeat", "3"])
+    assert cli.main() == code
+    assert len(replies) == 3
+    assert f"{sample.name} {shown}" in capsys.readouterr().out
+
+
+def test_repeat_needs_a_positive_count(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["eval", "--repeat", "0"])
+    with pytest.raises(SystemExit):
+        cli.main()
 
 
 def test_a_sample_without_summary_language_keeps_the_judge_prompt():
