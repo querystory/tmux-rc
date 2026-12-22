@@ -71,6 +71,10 @@ def test_no_tmux_server_is_quiet_and_the_one_the_daemon_starts_has_it(tmp_path, 
     monkeypatch.setenv("TMUXRC_SCRATCH_URL", "https://host.example/scratch")
     monkeypatch.setenv("TMUXRC_HOST", "127.0.0.1")
     monkeypatch.setenv("TMUXRC_PORT", "18999")
+    for name in ("TMUXRC_MENTIONS_DIR", "TMUXRC_PEERS"):  # startup's live integrations: off
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TMUXRC_NO_LLM", "1")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))  # never the real stores
     monkeypatch.setattr(server, "_scratch_dir", str(tmp_path))
     monkeypatch.setattr(tmux, "SERVER_EXTRA", {})  # startup fills it; put back after
     monkeypatch.setattr(server, "History", lambda _path: None)
