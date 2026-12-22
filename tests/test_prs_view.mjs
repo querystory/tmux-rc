@@ -78,7 +78,7 @@ test("with a mouse, a Ready line's tick shows on hover and starts select mode; a
     assert.ok(await line(414).locator(".pr-tick").isHidden());
     await line(414).hover();
     await line(414).locator(".pr-tick").click();
-    assert.equal(await bar.locator("span").textContent(), "1 selected");
+    assert.deepEqual([await bar.locator("span").textContent(), await line(414).locator(".pr-tick").getAttribute("aria-pressed")], ["1 selected", "true"]);
     assert.ok(await line(412).locator(".pr-tick").isVisible()); // every Ready line's tick, hovered or not
     await line(412).locator(".pr-name").click();
     assert.equal(await bar.locator("[data-pick=merge]").textContent(), "Merge 2");
