@@ -281,8 +281,9 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   description already there is never replaced.
 - **Who made it.** A page belongs to the agent session that wrote it, and the card links
   to the pane that session runs in now: after a tmux restart the old pane ids name other
-  panes, and a restored session is in a new one. Once a page lands, tmux-rc records the
-  session running in the pane its `meta.json` names into `meta.json` as `"agent_session"`
+  panes, and a restored session is in a new one. In the ten minutes after a page lands,
+  tmux-rc records the session running in the pane its `meta.json` named as it landed into
+  `meta.json` as `"agent_session"`
   (with the `"agent_pane"` it was read from), marked generated, if that session's
   transcript names the folder and it had started by the time the page was created. Only
   Claude sessions are recorded this way. A recorded writer is final: a reviser in another
@@ -292,7 +293,7 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   asked which session was active when the folder appeared and mentioned its path; the
   answer is written the same way, so each folder is searched once. Mentioning is weaker
   evidence than the pane, since a session that only read the folder mentions it too, so
-  the search saves no author for a page still being made: its pane is recorded first. For a page being updated, the session asked for is the
+  the search saves no author until those ten minutes have passed: the pane goes first. For a page being updated, the session asked for is the
   reviser's, active when the `updating` mark was written. The pane named in `meta.json`
   stands only until the session is found, or when nobody can say where it runs (no
   agent-history), and never for Codex: its shared app server stamps every session's

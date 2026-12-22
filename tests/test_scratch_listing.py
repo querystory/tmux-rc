@@ -24,6 +24,7 @@ DAEMON_PANES = scratch.daemon_panes  # the real one: the fixture stubs it for ev
 def _fresh_cache(monkeypatch):
     monkeypatch.setattr(scratch, "_missed", {})
     monkeypatch.setattr(scratch, "_found", {})
+    monkeypatch.setattr(scratch, "_first", {})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
@@ -174,10 +175,11 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     (tmp_path / "wip").mkdir()
     (tmp_path / "wip" / "meta.json").write_text(json.dumps({"pane": "%7"}))
     assert recorded(name="wip") is None
-    assert recorded({"pane": "%9"}, "wip") is None
+    assert recorded({"pane": "%8"}, "wip") is None
     (tmp_path / "wip" / "index.html").write_text("<title>w</title>")
-    assert recorded(name="wip") is None  # Codex: left to the transcript search
-    assert recorded({"pane": "%8"}, "wip") == "s-worker"
+    assert recorded(name="wip") == "s-worker"
+    _folder(tmp_path, "cdx", time.time(), {"pane": "%9"})
+    assert recorded(name="cdx") is None  # Codex: left to the transcript search
     # A session that started well after the page was created is revising it: never its
     # writer, nor is one in a pane whose id another session runs under now.
     _folder(tmp_path, "late", time.time(), {"pane": "%10"})
@@ -191,8 +193,8 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
     assert scratch.record([item], states) == {"wip2"}
     assert scratch.named(tmp_path, "wip2")["session_id"] is None
-    (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%13"}))
-    assert scratch.record([scratch.named(tmp_path, "wip2")], states) == {"wip2"}
+    _folder(tmp_path, "wip3", time.time(), {"pane": "%13"})
+    assert scratch.record([scratch.named(tmp_path, "wip3")], states) == {"wip3"}
     # A producer regenerating a page from another pane (stamp, then finished), with or
     # without an index, keeps its writer.
     (tmp_path / "rep").mkdir()
@@ -210,6 +212,11 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     assert recorded(name="old") == "s-author"
     _folder(tmp_path, "grav", time.time(), {"pane": "%12"})
     assert recorded(name="grav") is None
+    # Its writer's pane closed before the page was seen landed: a reviser's pane named
+    # after it never takes the page, even with a session that had started in time.
+    _folder(tmp_path, "orphan", time.time(), {"pane": "%13"})
+    assert recorded(name="orphan") is None
+    assert recorded({"pane": "%7"}, "orphan") is None
     # One transcript read per session for all its folders.
     greps.clear()
     for name in ("one", "two"):
@@ -232,6 +239,35 @@ def test_a_session_wrote_a_folder_only_if_its_transcript_names_it(tmp_path):
     with (tmp_path / "projects" / "p" / "w1.jsonl").open("a") as f:
         f.write('{"cmd": "cat > ${TMUXRC_SCRATCH_DIR}/map/index.html"}\n')
     assert scratch.written(session) == {"tide-chart", "tide", "map"}
+
+
+def test_a_failed_transcript_read_is_tried_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(scratch.expunge, "identify", lambda *_: SimpleNamespace(
+        session_id="w", start="0", harness="claude"))
+    monkeypatch.setattr(scratch.expunge, "transcripts", lambda _s: [tmp_path / "w.jsonl"])
+    (tmp_path / "w.jsonl").write_text("idle")
+    answers = [None, {("w.jsonl", "map")}]  # a grep timed out, then answered
+    monkeypatch.setattr(agent_history, "mentions", lambda *_: answers.pop(0))
+    root = tmp_path / "scratch"
+    root.mkdir()
+    _folder(root, "map", time.time(), {"pane": "%7"})
+    states = [{"pane_id": "%7", "tool": "claude", "birth": "1"}]
+    assert scratch.record([scratch.named(root, "map")], states) == {"map"}
+    assert scratch.record([scratch.named(root, "map")], states) == set()
+    assert scratch.named(root, "map")["session_id"] == "w"
+
+
+def test_a_search_leaves_a_new_page_to_its_pane_first(tmp_path, monkeypatch):
+    # The viewer asks before the recorder has read the pane: the search's answer routes
+    # in memory but is saved only once the page is past the recorder's window.
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due: {
+        n: {"session_id": "reader"} for n in due})
+    _folder(tmp_path, "map", time.time(), {"pane": "%7"})
+    _resolved(tmp_path)
+    assert "agent_session" not in json.loads((tmp_path / "map" / "meta.json").read_text())
+    _folder(tmp_path, "old", time.time() - 3600, {"pane": "%7"})
+    _resolved(tmp_path)
+    assert json.loads((tmp_path / "old" / "meta.json").read_text())["agent_session"] == "reader"
 
 
 def test_stamp_ignores_a_malformed_generated(tmp_path):
@@ -258,8 +294,9 @@ def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
         page = scratch.page(tmp_path, states, [], STYLE)  # answered while the search runs
         assert asked.wait(10)
         assert "tides" in page and "s:first" not in page
-        _folder(tmp_path, "late", time.time())  # landed meanwhile: searched for after
-        _folder(tmp_path, "later", time.time())  # and this one, in the same next search
+        old = time.time() - 3600  # past the recorder's window: a search's answer is saved
+        _folder(tmp_path, "late", old)  # landed meanwhile: searched for after
+        _folder(tmp_path, "later", old)  # and this one, in the same next search
         scratch.page(tmp_path, states, [], STYLE)
         assert sum(t.name == scratch.SEARCHER for t in threading.enumerate()) == 1
         before = scratch.tag(scratch.items(tmp_path), states)
@@ -272,7 +309,7 @@ def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
 
 
 def test_folders_of_one_name_are_searched_for_apart(tmp_path, monkeypatch):
-    now, searches = time.time(), []
+    now, searches = time.time() - 3600, []  # past the recorder's window
     monkeypatch.setattr(agent_history, "writers", lambda _p, due: searches.append(due) or {
         n: {"session_id": "old" if at < now - 50 else "new"} for n, at in due.items()})
     archived, live = tmp_path / ".archive", tmp_path

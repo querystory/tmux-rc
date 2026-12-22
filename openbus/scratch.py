@@ -46,6 +46,7 @@ _MENTION = r"(scratch|SCRATCH_[A-Z_]+\}?)/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
 _RETRY = 600
 _FRESH = 86400  # a miss is retried while its folder is this young: after that, never found
 _LOCK = threading.Lock()
+_first: dict[tuple, tuple] = {}  # (name, inode) -> (pane named, when) as record saw it land
 SEARCHER = "scratch-writers"  # the author search's thread
 _QUEUE = threading.Lock()
 _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
@@ -481,8 +482,17 @@ def about(root: Path, name: str) -> str | None:
     return f"Re scratch {name}: "
 
 
-def _key(i: dict) -> tuple:
-    return i["name"], i["inode"], i["updating"] and i["since"]
+def _key(i: dict) -> tuple:  # a page still to land is searched for again once it has
+    return i["name"], i["inode"], i["updating"] and i["since"], i["pending"]
+
+
+def _save(i: dict) -> None:
+    """Save the author a search found into meta.json, once the page has landed and is past
+    the recorder's window (record): its pane is the stronger word, and goes first. Never
+    into a folder rebuilt during the search."""
+    if not (i["updating"] or i["pending"]) and time.time() - i["updated"] >= _RETRY:
+        annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
+                 i["session_id"], i["inode"])
 
 
 def _due(todo: list[dict]) -> list[dict]:
@@ -491,7 +501,9 @@ def _due(todo: list[dict]) -> list[dict]:
     of transcripts for seconds, every _RETRY."""
     now = time.time()
     for i in todo:
-        i["session_id"] = i["session_id"] or _found.get(_key(i))
+        if not i["session_id"] and (found := _found.get(_key(i))):
+            i["session_id"] = found
+            _save(i)  # one found while the recorder could still say
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
     return [i for i in todo if not i["session_id"] and (
         (key := _key(i)) not in _missed
@@ -550,11 +562,7 @@ def _search(todo: list[dict]) -> None:
         for i in due:
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
-                # not into a folder rebuilt during the search, nor one whose page is still to
-                # land: the pane meta.json names then is recorded (record), a stronger word
-                if not (i["updating"] or i["pending"]):
-                    annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
-                             i["session_id"], i["inode"])
+                _save(i)
             else:
                 _missed[_key(i)] = now
 
@@ -598,12 +606,13 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
 
 
 def record(items: list[dict], states: list[dict] | None) -> set[str]:
-    """Note in each item's meta.json the Claude session running in the pane it names, once
-    its page has landed: the folder's writer, recorded rather than guessed later from who
-    mentioned its path. Only a session that started by the time the page was created (a
+    """Note in each item's meta.json the Claude session running in the pane it named as its
+    page landed, within _RETRY of that: the folder's writer, recorded rather than guessed
+    later from who mentioned its path. A page that landed before it was seen is the
+    search's, as is one whose meta.json names another pane since (a reviser's). Only a session that started by the time the page was created (a
     worker given an orchestrator's pending folder starts within minutes of it) and whose
     transcript, or a subagent's of it, names the folder. Never over an author already
-    saved (a transcript search's, which never saves one for a page still to land), and a
+    saved (a transcript search's, which saves one only after this window: _save), and a
     recorded writer is final: a reviser in another pane never takes the page over, during
     its update or after. Only a Claude session: a Codex pane, or a Codex daemon's, names
     whoever started Codex, and the other harnesses' are left to the transcript search
@@ -614,14 +623,23 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
     now, retry, by_pane = time.time(), set(), {}
     panes = {s.get("pane_id"): s for s in states or []}
 
-    def later(group: list[dict]) -> None:
-        retry.update(i["name"] for i in group if now - i["updated"] < _RETRY)
+    def later(group: list[dict]) -> None:  # a landed page's window ends its retries
+        retry.update(i["name"] for i in group if not i["pending"] or now - i["updated"] < _RETRY)
     if states is None:  # the panes are read in moments, after a start
         return {i["name"] for i in items}
     for i in items:
         if i["recorded"][0] or i["recorded"][1] or i["revising"]:
             continue
-        if i["pending"] or i["pane"] not in panes:
+        if i["pending"]:
+            later([i])
+            continue
+        if (key := (i["name"], i["inode"])) not in _first:
+            if now - i["updated"] >= _RETRY:  # an older page, landed before it was seen
+                continue  # the search's
+            _first[key] = (i["pane"], now)
+        if _first[key][0] != i["pane"] or now - _first[key][1] >= _RETRY:
+            continue  # a reviser's pane, named since the page landed; or past its window
+        if i["pane"] not in panes:
             later([i])
         elif panes[i["pane"]].get("tool") != "codex" and i["pane"] not in daemon_panes():
             by_pane.setdefault(i["pane"], []).append(i)
@@ -629,14 +647,14 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
         try:
             found = expunge.identify(panes[pane]["birth"], "")
             started = tmux.started_at(found.start)
+            named = written(found) if found.harness == "claude" else None
         except (expunge.Empty, expunge.Refused, KeyError, OSError, ValueError):
-            later(group)  # no agent, or no transcript, there yet
+            later(group)  # no agent, or no transcript, there yet, or a grep that failed
             continue
-        if found.harness != "claude":
+        if named is None:
             continue
-        named = written(found)
         for i in group:
-            if started > i["created"] + _RETRY:  # a later session (as a search's slack): a reviser
+            if started > i["created"] + _RETRY:  # started later (a search's slack): a reviser
                 continue
             if i["name"] not in named or not annotate(
                     i["folder"] / "meta.json", i["folder"].parent, "agent_session",
@@ -660,7 +678,9 @@ def written(session: "expunge.Session") -> set[str]:
 
 @functools.lru_cache(maxsize=256)
 def _written(files: tuple) -> set[str]:
-    return {n for _, n in agent_history.mentions(_MENTION, [f for f, *_ in files])}
+    if (hits := agent_history.mentions(_MENTION, [f for f, *_ in files])) is None:
+        raise OSError("grep failed")  # never cached: read again on the next try
+    return {n for _, n in hits}
 
 
 @contextlib.contextmanager
