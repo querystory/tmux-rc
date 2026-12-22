@@ -116,7 +116,7 @@ and one chart answers it. So every quota of a window is one more series on that 
 chart, and an account's quotas share its colour, so one account reads as one family. They
 are told apart twice over, never by colour alone: the row says the quota ("Work · Fable"), and
 the line's pattern differs. An account's other quotas follow its row, grouped with it so a
-wrapping legend never parts them (beside it on a desktop, indented under it on a phone): each shows its line and quota only ("· Fable"), not the
+wrapping legend never parts them (beside it on a desktop, wrapping within the group when there is no room; indented under it on a phone): each shows its line and quota only ("· Fable"), not the
 account's chip again, since the row above already names the account. A provider with one account does not name it: its chip says the
 quota beside the provider's logo ("Gemini", "Claude & GPT"), or the provider for its plain one
 ("Codex"), as its row in the account menu does; an email repeated on every row said nothing and
