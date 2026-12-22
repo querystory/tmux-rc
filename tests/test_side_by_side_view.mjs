@@ -808,3 +808,21 @@ test("Compare these says why it can't, and when what it read has changed", { ski
     assert.equal(await page.locator('.cmp [data-act="review"]').count(), 0);
   } finally { await api.close(); }
 });
+
+test("New comparison opens New session's sheet comparing, from the only run and from the list", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    for (const size of [demo.PHONE, demo.WIDE]) {
+      const one = await api.open(size, "light", "#view=compare", undefined, withRun(only)), many = await api.open(size, "light", "#view=compare");
+      await one.waitForSelector(".sbs-grid"); // the only run opens straight in, with no way back to a list
+      assert.equal(await one.locator('[data-act="runs"]').count(), 0);
+      await many.click('[data-act="runs"]'); await many.waitForSelector(".sbs-run");
+      for (const page of [one, many]) {
+        await page.click("#sbs-new");
+        await page.waitForSelector("#launch-dialog.comparing[open]");
+        assert.equal(await page.textContent("#launch-title"), "Compare agents");
+        await page.close();
+      }
+    }
+  } finally { await api.close(); }
+});
