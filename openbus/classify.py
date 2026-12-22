@@ -181,7 +181,8 @@ def picker_digest(text: str, prompt: str) -> str | None:
     of it: from the dialog's top edge above the prompt down (as _framed reads it), or the
     whole screen where there is none. A moved highlight, a redrawn or replaced picker and
     the command a generic approval refers to all change it; a spinner or timer ticking
-    above the dialog, while the agent behind an open picker keeps working, does not."""
+    above a framed dialog whose prompt shows on one row, while the agent behind an open
+    picker keeps working, does not."""
     visible = _visible(text)
     found = prompt.strip() and _occurrences(prompt, visible, row=True)  # "" matches anywhere
     if not found:
