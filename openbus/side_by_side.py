@@ -853,7 +853,8 @@ def observe(states: list[dict], names: dict[str, str | None] | None = None) -> N
     pages = [p | {"by": ((p["server"] or "").rpartition(":")[0] or server, p["pane"])}
              for p in (scratch.makers(Path(top)) if top and opened else ())]
     taken = {(e["server"], e["pane"]) for e in opened if e["icon"] != "codex"}
-    inodes, claimed = {p["name"]: p["inode"] for p in pages}, scratch.load(scratch.BINDINGS, {})
+    claimed = scratch.load(scratch.BINDINGS, {})  # bound only where tmux-rc keeps bindings
+    inodes = {p["name"]: p["inode"] for p in pages} if scratch.BINDINGS else {}
     noted = []
     for run in listed:
         for n, e in enumerate(everyone(run)):
@@ -879,7 +880,7 @@ def observe(states: list[dict], names: dict[str, str | None] | None = None) -> N
             if not (s and s.get("activity") == "running"):
                 new["work"] = _work(e | {k: v for k, v in new.items() if v})
             # The run knows which pane made each page: the viewer replies there, as if moved.
-            for name, inode in (new.get("made") or e.get("made") or {}).items() if s and scratch.BINDINGS else ():
+            for name, inode in (new.get("made") or e.get("made") or {}).items() if s else ():
                 if inodes.get(name) == inode and name not in claimed:
                     with contextlib.suppress(ValueError):  # gone meanwhile
                         scratch.bind(Path(top), name, e["pane"], e["birth"], states)
