@@ -375,6 +375,10 @@ class Fanout:
         taken = [sender.send(payload) for sender in self.senders]  # every one, before any()
         return any(taken)
 
+    def delivered(self, endpoint: str) -> list[dict]:
+        """What a phone's relay took (/api/push/sent): of these senders, the first's to know."""
+        return self.senders[0].delivered(endpoint)
+
     def close(self) -> None:
         for sender in self.senders:
             sender.close()

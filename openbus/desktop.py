@@ -1,4 +1,4 @@
-"""Desktop notifications, through notify-send, on the machine the daemon runs on.
+"""Desktop notifications, over D-Bus, on the machine the daemon runs on.
 
 A sender with PushSender's shape (send/close), so PushManager hands it the very payloads
 it pushes to phones: a pane blocked on the user reaches the desktop under the same settle,
@@ -24,10 +24,12 @@ notification unclickable. GNOME sends the click only to the connection that post
 
 from __future__ import annotations
 
+import html
 import logging
 import os
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -72,13 +74,18 @@ def notify(title: str, body: str) -> str | None:
         signals = MatchRule(type="signal", interface=NOTIFICATIONS.interface,
                             path=NOTIFICATIONS.object_path)
         Proxy(message_bus, bus).AddMatch(signals)
+        (can,) = unwrap_msg(bus.send_and_get_reply(
+            new_method_call(NOTIFICATIONS, "GetCapabilities"), timeout=5))
+        if "body-markup" in can:  # the body is a pane's own words, never markup or a link
+            body = html.escape(body, quote=False)
         with bus.filter(signals) as queue:
             (ours,) = unwrap_msg(bus.send_and_get_reply(new_method_call(
                 NOTIFICATIONS, "Notify", "susssasa{sv}i",
-                ("tmux-rc", 0, str(ICON), title, body, ["default", "Show"], {}, -1))))
+                ("tmux-rc", 0, str(ICON), title, body, ["default", "Show"], {}, -1)), timeout=5))
             token = ""
+            deadline = time.monotonic() + WAIT_SECONDS  # another app's signals don't extend it
             while True:
-                signal = bus.recv_until_filtered(queue, timeout=WAIT_SECONDS)
+                signal = bus.recv_until_filtered(queue, timeout=deadline - time.monotonic())
                 if signal.body[0] != ours:
                     continue
                 member = signal.header.fields[HeaderFields.member]
@@ -102,15 +109,20 @@ def present(surface: str, token: str) -> None:
 
 def show_pane(pane_id: str, token: str = "") -> bool:
     """Bring `pane_id` forward in the Ghostty surface whose tmux client is on its window,
-    preferring one already showing that window. False when no Ghostty surface is."""
+    preferring one already showing that window. False when no Ghostty surface is. A client
+    inside a pane (a viewer) is passed over: its environment is the tmux server's, whose
+    GHOSTTY_SURFACE_ID is the terminal that started the server."""
     window = tmux.run("display-message", "-p", "-t", pane_id, "#{window_id}")
     clients = [row.split("\t") for row in tmux.run(
-        "list-clients", "-F", "#{client_pid}\t#{session_name}\t#{window_id}").splitlines()]
+        "list-clients", "-F", "#{client_pid}\t#{session_name}\t#{window_id}\t#{client_tty}"
+    ).splitlines()]
+    nested = {tty for tty, in tmux.rows("list-panes", "#{pane_tty}")}
     sessions = {row.split("\t")[0] for row in tmux.run(
         "list-windows", "-a", "-F", "#{session_name}\t#{window_id}").splitlines()
         if row.endswith(f"\t{window}")}
-    candidates = sorted((c for c in clients if c[1] in sessions), key=lambda c: c[2] != window)
-    for pid, session, _ in candidates:
+    candidates = sorted((c for c in clients if c[1] in sessions and c[3] not in nested),
+                        key=lambda c: c[2] != window)
+    for pid, session, *_ in candidates:
         if surface := _ghostty_surface(pid):
             tmux.run("select-window", "-t", f"={session}:{window}")
             tmux.run("select-pane", "-t", pane_id)
@@ -144,5 +156,6 @@ class DesktopSender:
                             pane_id)
         except TimeoutError:
             pass
-        except (OSError, ValueError, subprocess.SubprocessError, DBusErrorResponse):
+        except (OSError, ValueError, subprocess.SubprocessError, DBusErrorResponse,
+                RuntimeError):  # a bus address jeepney can't dial (macOS's launchd:)
             logger.warning("desktop notification for %s failed", pane_id, exc_info=True)
