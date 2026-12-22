@@ -16,7 +16,7 @@ do need the model that reads each pane: with `TMUXRC_NO_LLM=1` no pane is classi
 nothing reaches Blocked or the Idle list.
 
 <p align="center">
-  <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone, last 7 days: a 5-hour chart with the Claude plan at 15% and Antigravity's two pools, its Gemini line dotted at 100%, red triangles along the top where past windows hit the limit, and a Weekly chart with the Claude plan at 89%, its Fable quota dotted in the same colour at 52%, and Codex at 40% with a forecast in red, full Fri 3:36a, beside its reset time" width="280">
+  <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone, last 7 days: a 5-hour chart with the Claude plan at 15% and Antigravity's two pools, its Gemini line solid at 100% and its Claude & GPT pool dotted under it, red triangles along the top where past windows hit the limit, and a Weekly chart with the Claude plan at 89%, its Fable quota dotted in the same colour at 52%, and Codex at 40% with a forecast in red, full Fri 3:36a, beside its reset time" width="280">
   <img src="../docs/img/website-stale-phone.png" alt="Old sessions on the phone: Idle and Stopped tabs under a search box, a banner reading 3 look done, nothing left to do in them, with a Select them button, then a row per session with its folder, days idle, memory held, where it ended and a Done, Unclear or Loose end chip with the reason, such as Done: Records removed; PR merged" width="280">
 </p>
 
