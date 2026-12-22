@@ -1391,8 +1391,13 @@ function render() {
     ({ "plan mode": "Plan mode", "accept edits": "Accept edits", "bypass permissions": "Bypass permissions" })[pane?.mode],
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
   // They sit under the terminal: changing its height in the frame that also changes them
-  // keeps the view where it was, at the tail if it followed it.
-  holdView(() => reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value)));
+  // keeps the view where it was, at the tail if it followed it. So does a new count of the
+  // rows under the input, unless a selection holds the frame on screen back.
+  holdView(() => {
+    reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
+    footerRows = pane?.input_below ?? 0;
+    if (latestFrame === paintedFrame) paintedRows = footerRows;
+  });
   // A quota-blocked agy pane's reason, and a restart on gcloud ADC where a launcher sets it up.
   const next = quotaNext(pane && { ...pane, credits_off: accounts.creditsOff(pane.pane_id) }, usage);
   show("quota-next", !!(next?.why || next?.launcher)); show("quota-restart", !!next?.launcher);
@@ -1730,9 +1735,9 @@ $("tall-rows").onchange = (e) => {
   e.target.value = tallRows; store("tmuxrc-tall-rows", tallRows); refitNow();
 };
 
-function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = footerRows = paintedRows = 0; resetEarlier(); }
-// The tail is where the user types: the status rows the daemon finds under it (`footer`, with
-// each frame) are on the chips and card already, so they stay a scroll below.
+function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = paintedRows = 0; resetEarlier(); }
+// The tail is where the user types: the status rows the pane read finds under it (the card's
+// `input_below`) are on the chips and card already, so they stay a scroll below.
 //
 // Where the view is has to be asked before rows, count or height change, and is restored
 // after: the old position says nothing in the new frame. So it is judged at the height last
@@ -1806,13 +1811,13 @@ function paintCapture(force = false) {
   // (and, by replacing `earlier`, any chunk still on its way), even if a selection holds
   // this frame back. While one does, nothing loads (loadEarlier), so no rows are placed
   // against a frame that is not the one on screen.
-  const [top, screen] = latestGeometry;
+  // Where the view is, asked before those rows go: without them it may sit clamped at the end.
+  const [top, screen] = latestGeometry, follow = following();
   if (screen !== earlier.screen || top < earlier.seen) resetEarlier(top, screen);
   earlier.seen = top;
   const lines = frameLines();
   if (selectionHolds(lines)) { captureDirty = true; return; }
   captureDirty = false;
-  const scroll = $("terminal-scroll"), follow = following();
   // Empty, the held range follows the frame while you follow the tail and no request is
   // using it as its edge. Reading further up, it stays, so the rows output scrolls out from
   // under you come back as a gap, and this frame waits for them: loadEarlier lands them
@@ -1955,7 +1960,7 @@ async function streamTerminal(id, signal) {
     try {
       // An unknown screen (loadEarlier met another numbering) asks for the whole frame again,
       // since only a full answer says how rows are numbered now.
-      const query = new URLSearchParams({ frame: latestGeometry[1] ? frame : "", footer: footerRows });
+      const query = new URLSearchParams({ frame: latestGeometry[1] ? frame : "" });
       if (liveSession) query.set("session", liveSession);
       const data = await request(`${paneUrl(id, "live")}?${query}`, { signal }, LONG_POLL_TIMEOUT_MS);
       if (signal.aborted) return;
@@ -1965,10 +1970,7 @@ async function streamTerminal(id, signal) {
       // left. Queued, not left to fitDue: a reply already in flight would mark it done.
       // Before the frame: a full-screen app's is drawn squeezed (frameLines).
       if ("alt" in data && data.alt !== fitAlt) { if (fitMode(id) === "auto") refitNow(); fitAlt = data.alt; }
-      const moved = (data.footer ?? 0) !== footerRows;
-      footerRows = data.footer ?? 0;
-      if (typeof data.text !== "string") { if (moved && latestFrame === paintedFrame) holdView(() => { paintedRows = footerRows; }); }
-      else { latestCapture = data.text; latestFrame = frame; latestGeometry = [data.top, data.screen]; paintCapture(); }
+      if (typeof data.text === "string") { latestCapture = data.text; latestFrame = frame; latestGeometry = [data.top, data.screen]; paintCapture(); }
       fitDue();
       text($("terminal-status"), "Live terminal");
       await pause(100, signal);

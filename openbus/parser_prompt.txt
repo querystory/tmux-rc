@@ -149,6 +149,7 @@ Return ONLY compact JSON. Include a field only if you can determine it — do no
              "name; omit if none is shown. Claude Code prints it at the far right of "
              "the line just above its status bar (e.g. 'tmux-rc-dev'); Codex puts it "
              "first on its status bar, before the model (see TOOL above)",
+  "input_row": "the row the user types the agent's next message on, copied as shown (a draft's last row)",
   "working": {"verb": "...", "elapsed": "...", "tokens": "..."},
   "tables": [{"title": "optional caption", "headers": ["col", ...], "rows": [["cell", ...], ...]}],
   "question": {"prompt": "...", "options": ["..."], "answer_style": "text"|"menu"|"cursor"|"key",

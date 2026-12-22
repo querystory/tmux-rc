@@ -46,6 +46,7 @@ from .tmux import (
 )
 
 logger = logging.getLogger(__name__)
+INPUT_ROWS = 40  # an agent's status under its input never runs taller than this
 
 # Cheap fast-path only (NOT semantic parsing): a bare shell prompt at the tail lets the
 # watcher/fallback call an obviously-idle shell "idle" without an LLM call.
@@ -1312,6 +1313,16 @@ _TURN_LEFT_RE = {"codex": re.compile(r"^• ", re.MULTILINE),
                  "gemini": re.compile(r"^[ \t]*(?:✦|> \S)", re.MULTILINE)}
 
 
+def _rows_below(row, visible: str) -> int:
+    """How many rows the screen draws under `row`, the last of its bottom INPUT_ROWS that is
+    the model's row, spacing and a box's side bars aside; 0 where none is."""
+    def bare(text):
+        return " ".join(text.split()).strip("│ ")
+    rows, row = [bare(r) for r in visible.rstrip().splitlines()[-INPUT_ROWS:]][::-1], (
+        bare(row) if isinstance(row, str) else "")
+    return rows.index(row) if row and row in rows else 0
+
+
 def _ground_fresh(result: dict, text: str, visible: str) -> None:
     """Keep the model's "fresh" (an agent at its welcome screen, no conversation yet), or
     read it off a startup banner (_BANNER_RE), only where nothing on screen contradicts
@@ -1779,6 +1790,9 @@ def classify(  # noqa: PLR0913
     # Dropped after the filter above, so a guess copied into status_entries goes too.
     if not _quoted(result.get("model"), visible):
         result.pop("model", None)
+    # Where the user types: the open terminal rests on it (docs/design/live-view.md).
+    if below := _rows_below(result.pop("input_row", None), visible):
+        result["input_below"] = below
     working_prs = _working_prs(
         result.get("working_prs"), repository, "\n".join([*(prior or []), text]), known)
     if working_prs:

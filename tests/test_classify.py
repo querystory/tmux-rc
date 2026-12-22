@@ -2436,3 +2436,12 @@ def test_a_startup_banner_with_no_turn_under_it_is_fresh():
                 r = classify(_pane(tool), f"{VISIBLE_SCREEN}\n{shown}",
                              _llm({"tool": tool, "activity": "idle", **said}))
                 assert (r.get("fresh"), r.get("resumable")) == want, (tool, said, shown)
+
+
+def test_input_row_becomes_the_rows_under_it_where_it_is_on_screen():
+    """The open terminal rests on the row the model names, so it must be one near the end."""
+    screen = "● Done.\n\n────\n│ ❯ draft │\n────\n  ~/src on main\n  ⏵⏵ accept edits on\n"
+    for said, want in (("❯ draft", 3), ("│ ❯  draft │", 3), ("❯ other", None), ("", None)):
+        r = classify(_pane("claude"), screen, _llm({"tool": "claude", "activity": "idle",
+                                                     "input_row": said}))
+        assert (r.get("input_below"), "input_row" in r) == (want, False), said

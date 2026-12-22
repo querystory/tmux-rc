@@ -303,9 +303,6 @@ CAPTURES = {
         f"{grn('dev@ops')}$ sudo ./verify-snapshots.sh", "[sudo] password for dev: "]),
 }
 
-# Status rows each screen draws under its input, as openbus/footer.py would read them.
-FOOTER = {"e2e triage": 6, "preview deploy": 2}
-
 # Extra card fields for the panes the screenshots open, so every section has something.
 DETAIL = {
     # A sudo prompt: its tty stopped echoing, so the composer is a password field.
@@ -313,6 +310,7 @@ DETAIL = {
                       "status_line": "sudo is asking for a password."},
     "e2e triage": {
         "model": "Opus 5", "context_pct": 41, "cost": "$3.12", "mode": "accept edits",
+        "input_below": 7,
         "session_summary": "The checkout flake reproduces only when the payment iframe loads "
                         "after the coupon request. A traced 20x rerun is in progress; next is "
                         "waiting on the iframe instead of network idle, then a PR.",
@@ -378,7 +376,7 @@ DETAIL = {
                  "title": "Refund button on the order page"}]},
     # A finished turn in auto mode that hands the user a command: classify()'s offers, and
     # the question its _final_ask leaves (no reply options, since the command is the answer).
-    "preview deploy": {"offers": ["! make test", "ship it"],
+    "preview deploy": {"offers": ["! make test", "ship it"], "input_below": 3,
                        "headline": "Preview deployed; the checks are yours to run.",
                        # A link the question points at: its card leads with it (and Copy link).
                        "links": [{"href": f"https://{ORG}/shop-api/deployments/preview",

@@ -19,9 +19,7 @@ and all color was stripped server-side.
    pass-through for a phone-originated WebSocket or SSE today. True end-to-end streaming
    is a future tunnel-protocol change (bundled with the tunnel reliability work).
 2. **The watcher's cadence is for the LLM, not eyes.** Live freshness must not couple to
-   parse ticks, and a frame never waits for an LLM call: it is raw `capture-pane`. One small
-   call can follow from a frame, beside it: where the input is (see
-   [Resting at the input](#resting-at-the-input)).
+   parse ticks and must never add an LLM call. The live path is raw `capture-pane` only.
 3. **tmux is the only terminal emulator in the system.** We consume *composed frames*
    (`capture-pane -e` — finished screens with colors), never a raw pty byte stream, so
    nothing here has to interpret cursor movement. That's a frames-*source* decision; how
@@ -126,39 +124,21 @@ can take a third of the screen. So the open terminal rests with the input at its
 edge, and keeps those rows just below the fold, a scroll away. Scrolled down to them, the
 view stays there.
 
-**A model finds the input.** Agents redraw their interfaces at any time, so a pattern for
-the box or its wording would break without a word. Asked to count rows, a small model comes
-up short; asked to point at numbered ones, it does well. It says what the keyboard does
-here (type to the agent, pick from a menu, something else), and for typing, the prompt row,
-the line that closes the input and the first status row. So the pane's last 40 rows go to
-the configured classifier, as the whole screen already does for its card. tmux supplies the
-foreground process, the one thing the rows can't tell: an agent that exited leaves its last
-screen behind.
+**The pane read finds the input.** Agents redraw their interfaces at any time, so a pattern
+for the box or its wording would break without a word. The model that already reads every
+pane for its card copies the row the user types on, and the daemon keeps it only where that
+row really is among the screen's last 40, as the count of rows under it (`input_below` on the
+card). It is one field of the existing call, not a call of its own: a scroll position is not
+worth a second read of the screen, and a separate call per open terminal was tried and
+dropped for that reason. Copying a row is a task a small model does well, where counting
+rows is not. Under a menu or question there is no such row, so the card has no count and
+the menu shows whole; a row the screen doesn't show counts as none too, the plain bottom.
 
-**A miss should show too much, never too little.** Where the closing line and the status
-row disagree, the fewer rows go below the fold, and an answer that makes no sense counts as
-none. `research/footer_rows.py` keeps invented screens for every agent, laid out as the real
-ones were when last looked at. The commonest miss is a draft written as a numbered list,
-which can't be told from a menu.
-
-**Its own call, not a field of the pane read.** That was tried first. The extra field and
-rows changed how the pane read judged unrelated screens, such as a finished turn read as
-running. A scroll position is not worth a wrong card.
-
-**When it is read.** Only for a pane whose terminal is open, off the frames already being
-captured for it. Output farther up never causes a read, since only the footer's own rows,
-and the row right above them where the input ends, are compared: a changed input boundary
-(a picker opening over the same status rows) is read again. While some of those rows are
-still in place (a timer ticked), or the first has only moved down (a list shrank), the count
-stands, and a read confirms it at a gap that doubles from 5 to 60 seconds while the answer
-repeats. Otherwise, as when a menu took their place or the agent exited to a shell below
-them, it is read as soon as 5 seconds have passed since the last read, and meanwhile the
-frames go out with no footer, so a menu shows whole. A pane with no
-footer is compared on all the rows the model sees, at the same doubling gap.
-
-**Nothing waits for it.** A frame goes out with the last good count, or with none, which is
-the plain bottom: so is a failed read once the old footer is gone. The cost is one move of
-the view shortly after a pane is first opened, when the first read lands.
+**It lags the screen by one read.** The count belongs to the screen the card was read from,
+and the open terminal paints newer frames. Status rows rarely change in number, so this is
+usually invisible; when a menu replaces the input, its last rows can sit below the fold
+until the next read lands, a few seconds later while someone watches the pane. That is the
+cost of riding the existing read instead of a call per frame.
 
 ## Scrolling past the top: into the app's own history
 
