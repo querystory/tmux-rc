@@ -1010,7 +1010,8 @@ def _reply_options(prompt: str, replies_fn, offers: list[str]) -> tuple[list[str
             if len(got) in (0, 2) and (got or not reply["options"]):
                 # No buttons, no say, or a reply that is not among the offers: all stay.
                 kept = reply.get("offers") if got else None
-                said = {str(k).casefold() for k in kept} if isinstance(kept, list) else set()
+                said = {k.casefold() if isinstance(k, str) else None  # None: never sent
+                        for k in kept} if isinstance(kept, list) else set()
                 sent = {o.casefold() for o in offers}
                 if len(_replies) > 256:
                     _replies.clear()
@@ -1517,8 +1518,8 @@ def classify(  # noqa: PLR0913
         if options:
             question["options"] = generated = options
             question.pop("free_text", None)  # neither button opens the agent's own text field
-            repeated = {sent for o, sent in zip(offers, result.get("offers", ()), strict=True)
-                        if o not in kept}
+            pairs = list(zip(offers, result.get("offers", ()), strict=True))
+            repeated = {t for o, t in pairs if o not in kept} - {t for o, t in pairs if o in kept}
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
         # panel, so nothing is asked. Only a turn the model saw still running stays running

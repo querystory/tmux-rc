@@ -2011,7 +2011,8 @@ def test_the_reply_call_keeps_the_offers_its_buttons_do_not_already_say(replies)
                            ({"options": buttons}, ["push", "no"]),  # no say: all stay
                            ({"options": [], "offers": []}, ["push", "no"]),  # no buttons
                            ({"options": buttons, "offers": ["Push"]}, ["push"]),  # its case
-                           ({"options": buttons, "offers": ["push it"]}, ["push", "no"])):
+                           ({"options": buttons, "offers": ["push it"]}, ["push", "no"]),
+                           ({"options": buttons, "offers": [7]}, ["push", "no"])):
         classify_mod._replies.clear()
         out = classify(_pane("claude"), _auto_screen(screen), model(["push", "no"]),
                        replies_fn=make(answer))
@@ -2025,6 +2026,13 @@ def test_the_reply_call_keeps_the_offers_its_buttons_do_not_already_say(replies)
                    reply='Say "push" to push it.\n\n```\npush --tags origin\n```\n')
     assert calls[-1] == f'{ask}\n\nOffers: ["push", "no"]'
     assert out["offers"] == ["push --tags origin"]
+    # Two offers that expand to one block are one button: the kept one keeps it.
+    classify_mod._replies.clear()
+    out = classify(_pane("claude"), _auto_screen(f"{screen} Or no notifications."),
+                   model(["push", "no", "no notifications"]),
+                   replies_fn=make({"options": buttons, "offers": ["no notifications"]}),
+                   reply="Pick:\n\n```\nno notifications please\n```\n")
+    assert set(out["offers"]) == {"no notifications please"}
     # The offers are part of what was asked: other offers ask again.
     classify(_pane("claude"), _auto_screen(screen), model(["push"]),
              replies_fn=make({"options": buttons}))
