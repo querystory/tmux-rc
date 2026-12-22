@@ -1,6 +1,6 @@
-// Move to another agent (docs/design/cross-harness-handoff.md): an AI-written brief the person
-// edits, for any agent that takes an opening prompt, or the full transcript between Claude Code
-// and Codex. The server's options name the targets, so the sheet never offers one it refuses.
+// Move to another agent (docs/design/cross-harness-handoff.md): an AI-written brief, or the
+// conversation pasted as it is, that the person edits, for any agent that takes an opening
+// prompt, or the full transcript between Claude Code and Codex. The server's options name the targets, so the sheet never offers one it refuses.
 import { esc } from "./pane-model.js";
 
 export const BRIEF_LIMIT = 10_000;
@@ -9,12 +9,14 @@ export const byteLabel = (n) => (n < 1e6 ? `${Math.max(1, Math.ceil(n / 1e3))} k
 export const briefBytes = (s) => { const t = s.trim(); return new TextEncoder().encode(t.startsWith("-") ? `Handoff:\n\n${t}` : t).length; };
 
 // The consent line: what is read, who writes the brief, and who gets it, before anything is sent.
-export function consent(o, t, account) {
+export function consent(o, t, account, paste) {
   const what = o.evidence_kind === "transcript"
     ? `the first request, your later messages and the newest turns of this ${byteLabel(o.size)} transcript (at most about 160,000 characters)`
     : "this pane's screen and up to 2,000 rows of scrollback (at most 32,000 characters)";
-  const told = o.evidence_kind === "transcript" ? ` The brief says where the full transcript is, and ${t.label} may read it, so more of it can go to ${t.vendor}.` : "";
-  return `Sends ${what} from ${o.source_label} to ${o.daemon_vendor}, which writes a brief you can edit. Then starts ${t.label}${account ? ` on ${account.name}` : ""}, which sends it to ${t.vendor}.${told} No tokens are spent on the source account.`;
+  const told = o.evidence_kind === "transcript" ? ` It is told where the full transcript is and may read it, so more of it can go to ${t.vendor}.` : "";
+  const then = `Then starts ${t.label}${account ? ` on ${account.name}` : ""}, which sends it to ${t.vendor}.${told} No tokens are spent on the source account.`;
+  return paste ? `Pastes the end of this conversation from ${o.source_label} into a message you can edit: ${o.evidence_kind === "transcript" ? "your messages and the replies, tool output as short notes" : "the screen's text"}, word for word, newest first until ${byteLabel(BRIEF_LIMIT)} is full. No AI reads it. ${then}`
+    : `Sends ${what} from ${o.source_label} to ${o.daemon_vendor}, which writes a brief you can edit. ${then}`;
 }
 
 // Each target with its accounts and, when it can't be picked, why.
@@ -22,8 +24,7 @@ export function targetChoices(o, signedInTo) {
   return o.targets.map((t) => {
     const accounts = t.profiled ? signedInTo(t.key) : [], native = o.native_targets.includes(t.key);
     const reason = !t.available ? `${t.binary} is not on PATH`
-      : t.profiled && !accounts.length ? `No signed-in ${t.label} account`
-      : !o.daemon_vendor && !native ? "AI Handoff needs the daemon's model, which is off" : "";
+      : t.profiled && !accounts.length ? `No signed-in ${t.label} account` : "";
     return { ...t, accounts, native, reason };
   });
 }
@@ -81,7 +82,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
   }
 
   function pick(t) {
-    Object.assign(S, { target: t, account: t.accounts[0] || null, mode: S.options.daemon_vendor ? "handoff" : "native", error: "" });
+    Object.assign(S, { target: t, account: t.accounts[0] || null, mode: S.options.daemon_vendor ? "handoff" : "paste", error: "" });
     if (t.accounts.length < 2) return configure();
     title(`Move to ${t.label}`);
     choices(`Which ${t.label} account should it move to?`, [
@@ -92,14 +93,14 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
   const back = () => (S.target.accounts.length > 1 ? pick(S.target) : targets());
 
   function configure() {
-    const t = S.target, o = S.options, acct = S.account, native = S.mode === "native";
+    const t = S.target, o = S.options, acct = S.account, native = S.mode === "native", paste = S.mode === "paste";
     title(`Move to ${t.label}`);
     const seg = (mode, label, ok) => `<button type="button" data-mode="${mode}" aria-pressed="${S.mode === mode}"${ok ? "" : " disabled"}>${label}</button>`;
-    panel((t.native ? `<div class="acct-seg">${seg("handoff", "AI Handoff", o.daemon_vendor)}${seg("native", "Full transcript", true)}</div>` : "")
+    panel(`<div class="acct-seg">${seg("handoff", "AI Handoff", o.daemon_vendor)}${seg("paste", "Paste", true)}${t.native ? seg("native", "Full transcript", true) : ""}</div>`
       + `<p class="acct-note">${esc(native
         ? `Sends this conversation, tool output included (a ${byteLabel(o.size)} transcript), to ${t.vendor} and resumes it in ${t.label}${acct ? ` on ${acct.name}` : ""}, in a new window in ${S.pane.session}. Messages carry over word for word; tool calls and output as notes cut to 4,000 characters; reasoning stays behind.${t.key === "claude" ? " A long conversation keeps its first request and the newest turns that fit, and a very long turn only its start." : " What Claude Code already compacted goes as its summary, not word for word."} The git branch and the names of uncommitted files go too. ${t.label} is told where the full transcript is and may search it right away, so uncut output and any saved reasoning it reads there also go to ${t.vendor}. It is asked to check where things stand, which takes one turn, then wait for you. This window keeps running until you exit it.`
-        : consent(o, t, acct))}</p>${errorLine()}`
-      + `<div class="acct-btns"><button type="button" class="ghost" data-back>Back</button><button type="button" class="primary" data-go>${native ? `Send to ${esc(t.vendor)} and start` : "Write the brief"}</button></div>`,
+        : consent(o, t, acct, paste))}</p>${errorLine()}`
+      + `<div class="acct-btns"><button type="button" class="ghost" data-back>Back</button><button type="button" class="primary" data-go>${native ? `Send to ${esc(t.vendor)} and start` : paste ? "Show the message" : "Write the brief"}</button></div>`,
     { mode: (b) => { S.mode = b.dataset.mode; S.error = ""; configure(); }, back, go: native ? moveNative : writeBrief });
   }
 
@@ -107,16 +108,16 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
   const bound = () => ({ birth: S.pane.birth, agent: S.target.key, dir: S.account?.dir || "", agent_token: S.options.agent_token, session_id: S.options.session_id, source_account: S.options.source_account });
 
   const writeBrief = () => run(
-    () => post(paneUrl(S.pane.pane_id, "handoff/preview"), { ...bound(), expected_evidence: S.options.evidence_kind, daemon_vendor: S.options.daemon_vendor }, NO_TIMEOUT),
+    () => post(paneUrl(S.pane.pane_id, "handoff/preview"), { ...bound(), expected_evidence: S.options.evidence_kind, daemon_vendor: S.options.daemon_vendor || "", paste: S.mode === "paste" }, NO_TIMEOUT),
     (r) => { S.brief = r.brief; S.meta = r.used_screen ? "From the screen" : `From the transcript · ${r.source_turns} turns`; review(); },
     (error) => { S.error = why(error, "Connection lost while writing the brief."); configure(); });
 
   function review() {
-    const t = S.target;
-    title(`Review the brief for ${t.label}`);
-    panel(`<p class="acct-note">${esc(S.meta)}</p><label class="hf-label" for="hf-brief">The brief <small id="hf-size"></small></label>`
+    const t = S.target, paste = S.mode === "paste", noun = paste ? "message" : "brief";
+    title(`Review the ${noun} for ${t.label}`);
+    panel(`<p class="acct-note">${esc(S.meta)}</p><label class="hf-label" for="hf-brief">The ${noun} <small id="hf-size"></small></label>`
       + `<textarea id="hf-brief" class="hf-brief" rows="12" spellcheck="false"></textarea>${errorLine()}`
-      + `<div class="acct-btns"><button type="button" class="ghost" data-back>Back</button><button type="button" data-again>Write again</button><button type="button" class="primary" data-go>Start in ${esc(t.label)}</button></div>`,
+      + `<div class="acct-btns"><button type="button" class="ghost" data-back>Back</button>${paste ? "" : "<button type=\"button\" data-again>Write again</button>"}<button type="button" class="primary" data-go>Start in ${esc(t.label)}</button></div>`,
     { back: configure, again: writeBrief, go: start });
     const area = box.querySelector("#hf-brief"), go = box.querySelector("[data-go]");
     const count = () => {
