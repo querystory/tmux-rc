@@ -239,8 +239,12 @@ class PushStore:
         with self._lock:
             turns = self._load()["turns"]
             if pane in turns:
-                turns.pop(pane, None)
-                self._save()
+                turn = turns.pop(pane)
+                try:
+                    self._save()
+                except BaseException:  # still on disk: keep it, so the next snooze retries
+                    turns[pane] = turn
+                    raise
 
     def keep(self, panes: set[str]) -> None:
         """Forget the turns of panes gone (not in `panes`): what bounds the store."""

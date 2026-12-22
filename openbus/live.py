@@ -967,6 +967,8 @@ async def _dispatch(
     if fc.name == "send_image_to_pane":
         return await _send_image(websocket, args, watcher, rec, expected_pid, meter)
     if fc.name == "snooze_pane":
+        if meter is not None and meter.superseded:  # no card, but the user moved on all the same
+            return {"status": "declined", "reason": _DECLINED["superseded"]}
         return await asyncio.to_thread(
             _snooze, getattr(websocket.app.state, "push", None), args, watcher, rec)
     if fc.name == "open_pane":
