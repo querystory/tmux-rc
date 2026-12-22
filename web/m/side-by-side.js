@@ -209,7 +209,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     drawn = key;
     if (!run) {
       const done = runs.filter((r) => r.pick != null);
-      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!runs.length ? `<p class="muted">${panes && !loading ? "No comparisons yet. Start one from New session." : "Reading the comparisons..."}</p>`
+      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2><button type="button" id="sbs-new" class="icon-button fab" data-act="new" aria-label="New comparison" title="New comparison">${licon("plus")}</button></div>${!runs.length ? `<p class="muted">${panes && !loading ? "No comparisons yet. Start one from New session." : "Reading the comparisons..."}</p>`
         : `${open.length ? `<h3>${todo}</h3>${open.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
       return;
     }
@@ -282,6 +282,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.continue) carryOn(+b.continue);
     if (b.commit) act("commit", { entry: +b.commit });
     if (b.request) { const e = current().entries[b.request]; if (askable(e)) go(paneOf(e).pane_id, e.ask); else render(); } // a draft: sending is the user's
+    if (b.act === "new") { launch(e.target.closest("button")); compare(true); } // New session's sheet, comparing
     if (b.act === "refresh") load().then(read);
     if (b.act === "read" && !b.why) quickRead(at);
     if (b.act === "review" && !b.why) choose(current());
