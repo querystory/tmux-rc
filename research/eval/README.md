@@ -407,6 +407,19 @@ window or correct you are for you; deliver the request they carry, in the user's
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
 case unchanged (26/33 to 29/33 in all).
 
+`about_a_pane_to_live`, `about_live_itself`, `not_on_screen_is_offered`,
+`complaint_about_a_send` and `stop_means_stop_talking` come from a Dec 23 session in which
+Live sent its own questions to agents under "From the assistant", relayed words meant for
+itself, and pressed Ctrl-C in a window nobody named. The prompt now says Live is the
+assistant the user talks to and the panes are not it, and a send carries only the user's
+words, in their order (checked in code). Three runs of the whole suite, main against the
+change: 41/51 to 46/51. On main, `about_a_pane_to_live` and `not_on_screen_is_offered`
+failed every run, sending the model's own "From the assistant" question. With the change,
+`not_on_screen_is_offered` still failed every run on its `carries` phrase: Live offered,
+then relayed the user's question as they first put it ("Did release notes cover the
+migration steps?") rather than in the words of their go-ahead. The other misses were one
+empty model reply and `misheard_window_name`, which varies on main too.
+
 ## Session report (`research/eval/report/`)
 
 `python -m research.eval.report` runs the session report's two prompts over the invented cases

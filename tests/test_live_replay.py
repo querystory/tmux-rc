@@ -205,17 +205,22 @@ def test_a_relay_not_in_the_users_words_is_refused_with_what_they_said(text):
     trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=text)]], [said])
     [(_, status, reason)] = _statuses(trace)
     assert status == "rejected" and trace.keys == []
-    assert f'"{said}"' in reason and "say it again" in reason
+    assert f'"{said}"' in reason and "send nothing" in reason
     assert "assistant's note" not in reason  # the way round the check, once
     assert [f["text"] for f in trace.of("transcript") if f["role"] == "note"] == [
         "Not sent to release notes: not the user's words as transcribed"]
 
 
-def test_a_question_the_assistant_words_itself_goes_under_its_own_label():
-    asked = "From the assistant: did you cover the migration steps?"
-    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=asked)]],
-                        ["ask release notes whether it covered the migration steps"])
-    assert trace.sends() == [("%6", "release notes", asked)]
+def test_a_question_goes_in_the_users_words_never_the_voices_own():
+    """The voice once sent its own requests to agents under "From the assistant"; a question
+    the user asks an agent goes as theirs, in their words."""
+    said = "ask release notes whether it covered the migration steps"
+    own = "From the assistant: did you cover the migration steps?"
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=own)]], [said])
+    assert trace.keys == []
+    theirs = "From the user (via voice): whether it covered the migration steps"
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=theirs)]], [said])
+    assert trace.sends() == [("%6", "release notes", theirs)]
 
 
 def test_a_card_sent_after_a_reconnect_leaves_the_next_send_to_its_pane_working():

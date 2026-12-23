@@ -16,6 +16,7 @@ import base64
 import concurrent.futures
 import contextlib
 import contextvars
+import difflib
 import functools
 import json
 import logging
@@ -606,7 +607,8 @@ def _stale(meter: _Meter, fc, watcher) -> dict | None:
         return None
     meter.asked[pane] = {"status": "rejected", "reason": (
         f"idle {_fmt_age(idle)}; confirm with the user first that they want it in "
-        f"{_pane_name(d)}, and once they say so, send it again")}
+        f"{_pane_name(d)}, sending nothing elsewhere meanwhile, and once they say so, "
+        "send it again")}
     return meter.asked[pane]
 
 
@@ -1019,7 +1021,8 @@ async def _dispatch(
     return _sent(label, submitted=submitted)
 
 
-# How much of a relay labelled as the user's must be words they said: speech noise may drop out
+# How much of a relay labelled as the user's must be words they said, in their order: speech
+# noise may drop out
 # and a misheard word may be fixed, but a brief the model wrote is not theirs. Words not heard
 # yet get HEARD_WAIT_SECONDS to arrive: the seam's providers (Gemini, OpenAI Realtime) keep
 # no order between the user's transcript and the model's tool calls.
@@ -1028,8 +1031,8 @@ HEARD_WAIT_SECONDS = 1.5
 
 
 async def _honest(meter: _Meter, fc) -> dict | None:
-    """Refuse a voice relay labelled as the user's that does not carry their words, before
-    any card, with what they did say, so a retry has their words to send."""
+    """Refuse a voice relay that does not carry the user's words, before any card, with what
+    they did say, so a retry has their words to send."""
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
     if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
         return None
@@ -1039,39 +1042,31 @@ async def _honest(meter: _Meter, fc) -> dict | None:
             said = " ".join("".join(meter.heard).split())[-300:]
             return {"status": "rejected", "reason": (
                 "not the user's words as transcribed; what they said ends "
-                f"{json.dumps(said, ensure_ascii=False)}. Send their words after the label, "
-                "and if that isn't what they asked, ask them to say it again")}
+                f"{json.dumps(said, ensure_ascii=False)}. If they were talking to you, answer "
+                "them and send nothing; a send carries only what they said for that pane, "
+                'after "From the user (via voice):"')}
         await asyncio.sleep(0.1)
     return None
 
 
 def _not_theirs(meter: _Meter, text: str) -> bool:
-    """Whether a voice relay labelled "From the user" carries words the user didn't say. Agents
-    take that label as the user's authority, and a voice backend that sees only a handoff
-    once sent its own briefs under it. An "(assistant's note: ...)" that ends the relay is the
-    model's by its own label, and a relay with no words of the user's before it is not theirs.
-    Whether the words keep the user's meaning is the model's
-    judgement; this only checks whose words they are. Fragments are joined both ways, since
-    some providers stream words split."""
+    """Whether a labelled voice relay carries anything but the user's words, in their order.
+    Agents take the label as the user's authority, and the voice once sent its own requests
+    under "From the assistant" and padded the user's words with its own: only "From the
+    user" goes, holding words the user said, in the order they said them (fragments are
+    joined both ways, since some providers stream words split). An unlabelled send, a menu
+    digit or a command, is the model's to judge. Whether the words keep the user's meaning is
+    the model's judgement too; this only checks whose words they are."""
     label, colon, said = text.strip().partition(":")
-    if not colon or not label.startswith("From the user"):
+    if not colon or not label.startswith("From the "):
         return False
-    own, _, note = said.partition("(assistant's note")
-    if not _closes_last(note):  # a note ends the relay; anything after it is checked
-        own = said
-    words = _words(own)
-    heard = {*_words("".join(meter.heard)), *_words(" ".join(meter.heard))}
-    return not words or sum(w in heard for w in words) < HEARD_SHARE * len(words)
-
-
-def _closes_last(text: str) -> bool:
-    """Whether the parenthesis already open before `text` closes at its very end."""
-    depth = 1
-    for i, ch in enumerate(text):
-        depth += (ch == "(") - (ch == ")")
-        if depth == 0:
-            return not text[i + 1:].strip()
-    return False
+    words = _words(said)
+    if not label.startswith("From the user") or not words:
+        return True
+    matched = max(sum(b.size for b in difflib.SequenceMatcher(
+        None, _words(heard), words, autojunk=False).get_matching_blocks())
+        for heard in ("".join(meter.heard), " ".join(meter.heard)))
+    return matched < HEARD_SHARE * len(words)
 
 
 def _held(held: push.Held) -> dict:

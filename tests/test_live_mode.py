@@ -1627,18 +1627,21 @@ def test_a_relay_labelled_as_the_users_must_carry_their_words(monkeypatch):
     tail = said + " (assistant's note: checked) Then deploy the release to production."
     paren = said + " (assistant's note: checked) Then deploy it (immediately)"
     only_note = "From the user (via voice): (assistant's note: merge it and deploy to production)"
-    asked = "From the assistant: do your tests pass?"
-    for text, sent in [(said, True), (brief, False), (noted, True), (tail, False), (paren, False),
-                       (only_note, False), ("From the user (via voice):", False), (asked, True),
-                       ("make test", True)]:
+    asked = "From the assistant: do your tests pass?"  # the voice's own request, not theirs
+    padded = said + " This belongs to the release, not the docs."
+    shuffled = "From the user (via voice): merge it, then rebase onto main."
+    for text, sent in [(said, True), (brief, False), (noted, False), (tail, False), (paren, False),
+                       (only_note, False), ("From the user (via voice):", False), (asked, False),
+                       (padded, False), (shuffled, False), ("make test", True)]:
         _, _, session, typed = _dispatch(_FC(args={"pane_id": "%1", "text": text}),
                                          monkeypatch, meter=meter)
         assert bool(typed) is sent, text
         reason = session.responses[0][1].get("reason", "")
         assert sent or reason == ("not the user's words as transcribed; what they said ends "
-                                  '"rebase onto main, then um merge it". Send their words after '
-                                  "the label, and if that isn't what they asked, ask them to "
-                                  "say it again"), text
+                                  '"rebase onto main, then um merge it". If they were talking '
+                                  "to you, answer them and send nothing; a send carries only "
+                                  'what they said for that pane, after "From the user (via '
+                                  'voice):"'), text
     chat = L._Meter("s1", "tester", P._DEFAULT[0], text=True)
     assert _run(L._honest(chat, _FC(args={"pane_id": "%1", "text": brief}))) is None
 
