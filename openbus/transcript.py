@@ -370,7 +370,8 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False,
     `reader` is the Old sessions reader's form: only the person and the agent, each tool
     call folded to one line of its name and first argument, read back past the usual tail
     (up to _READ_MAX, uncached) until `n` turns are found or the file begins. `dated` adds
-    each turn's time, its last entry's timestamp as written (None where it has none)."""
+    when each turn began and ended, its first and last entries' timestamps as written (None
+    where they have none): one speaker's run can span hours."""
     stamp, tail = _stamp(path), _TAIL
     while True:
         out = _turns(_entries(path, stamp) if tail == _TAIL
@@ -378,7 +379,7 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False,
         if not reader or len(out) >= n or tail >= min(stamp[1], _READ_MAX):
             return [(who, text[-chars:] if len(text) <= chars or not reader  # the reader says so
                      else _clip(text, chars) if who == "assistant" else "..." + text[-chars:],
-                     *([at] if dated else [])) for who, text, at in out[-n:]]
+                     *([first, last] if dated else [])) for who, text, first, last in out[-n:]]
         tail *= 8
 
 
@@ -442,9 +443,9 @@ def _turns(entries: tuple[dict, ...], reader: bool) -> list[list]:
         at = e.get("timestamp")  # Claude's and Codex's records both carry one
         if out and out[-1][0] == who:
             out[-1][1] += "\n\n" + text
-            out[-1][2] = at or out[-1][2]
+            out[-1][3] = at or out[-1][3]
         else:
-            out.append([who, text, at])
+            out.append([who, text, at, at])
     return out
 
 

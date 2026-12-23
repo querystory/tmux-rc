@@ -1828,18 +1828,29 @@ def test_a_cancelled_draft_still_queued_drops_its_staged_file(tmp_path, monkeypa
     assert not sent
 
 
-def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(monkeypatch, tmp_path):
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(
+        monkeypatch, tmp_path, agent):
     """Asked what a window did, Live had only its one-line summary. read_pane gives its screen
-    and its agent's recent turns with their times, read by the transcript reader from a real
-    file, each turn capped and the newest kept within the bound; a pane without one, or
-    whose transcript cannot be read, gives its screen alone."""
+    and its agent's last turns, each with when it began and ended, read by the transcript
+    reader from a real Claude or Codex file, each turn capped and the newest kept within the
+    bound; a pane without one, or whose transcript cannot be read, gives its screen alone."""
+    monkeypatch.setattr(L.time, "time", lambda: 1767326400.0)  # 2026-01-02T04:00:00Z
     log = tmp_path / "t.jsonl"
-    def entry(i):
+    def entry(i):  # turn i, spoken at 03:i0 and, for an agent, once more at 03:i5
         who = "user" if i % 2 == 0 else "assistant"
         text = "w" * 2000 + f" end of turn {i}"
-        return json.dumps({"type": who, "timestamp": f"2026-01-02T03:{i:02d}:00Z",
-                           "origin": {"kind": "human"}, "message": {"role": who, "content":
-                           text if who == "user" else [{"type": "text", "text": text}]}})
+        def record(minute, said):
+            if agent == "codex":
+                kind = "user_message" if who == "user" else "agent_message"
+                return {"timestamp": f"2026-01-02T03:{minute:02d}:00Z", "type": "event_msg",
+                        "payload": {"type": kind, "message": said}}
+            return {"type": who, "timestamp": f"2026-01-02T03:{minute:02d}:00Z",
+                    "origin": {"kind": "human"}, "message": {"role": who, "content":
+                    said if who == "user" else [{"type": "text", "text": said}]}}
+        said = [record(i * 4, text)] + ([record(i * 4 + 2, f"and again {i}")] if who ==
+                                        "assistant" else [])
+        return "\n".join(map(json.dumps, said))
     log.write_text("\n".join(map(entry, range(12))) + "\n")
     panes = [SimpleNamespace(id="%1"), SimpleNamespace(id="%2")]
     monkeypatch.setattr(L.tmux, "list_panes", lambda: panes)
@@ -1848,13 +1859,16 @@ def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(mon
     _run(L._handle_tool_call(_WS(), session, _FC("read_pane", {"pane_id": "%1"}), _Watcher(),
                              L._Meter("s", "a", P._DEFAULT[0])))
     got = session.responses[0][1]
-    texts = [t["text"] for t in got["conversation"]]
+    said = got["conversation"]
     assert got["status"] == "ok" and got["screen"] == "one\ntwo\nthree"
-    kept = len(texts)  # the newest, in order, within the bound
-    assert [t[-2:].strip() for t in texts] == [str(i) for i in range(12 - kept, 12)]
-    assert all(len(t) <= L.PANE_TURN_CHARS for t in texts) and kept < 12
-    assert len(got["screen"]) + sum(map(len, texts)) <= L.SCRATCH_TEXT_CHARS
-    assert all(t["when"].endswith(" ago") for t in got["conversation"])
+    # The newest that fit, in order: turn 11 (the agent's, spanning 03:44 to 03:46), then 10...
+    numbers = [t["text"].rsplit(" ", 1)[-1] for t in said]
+    assert numbers == [str(i) for i in range(12 - len(said), 12)]
+    assert 1 < len(said) < 12
+    assert said[-1]["began"].endswith(", 16m ago") and said[-1]["ended"].endswith(", 14m ago")
+    assert said[-2]["began"] == said[-2]["ended"] and said[-2]["began"].endswith(", 20m ago")
+    assert all(len(t["text"]) <= L.PANE_TURN_CHARS for t in said)
+    assert len(got["screen"]) + sum(len(t["text"]) for t in said) <= L.SCRATCH_TEXT_CHARS
     assert L._read_pane({"pane_id": "%2"}, _Watcher(), {})["conversation"] == []
     monkeypatch.setattr(L.transcript, "turns", lambda *_a, **_k: (_ for _ in ()).throw(TypeError))
     assert L._read_pane({"pane_id": "%1"}, _Watcher(), {})["conversation"] == []  # damaged

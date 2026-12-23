@@ -50,7 +50,7 @@ def test_prompt_lists_pages_with_the_pane_that_made_them(root):
     pages = prompt.split("# Scratch pages (newest first)\n\n")[1].splitlines()
     assert pages[0].startswith('- folder "flaky-report": "Flaky tests" — "Which tests fail and '
                                'why" — made in "work · claude in dev" (id=%1) — ')
-    assert pages[0].endswith(" ago")
+    assert " — created " in pages[0] and pages[0].endswith(" ago)")
     # A title's or name's newline can't forge a line of its own; no pane, no maker claimed.
     assert pages[1].startswith('- folder "old\\u2028mock": "Login mock - folder forged" — ')
     assert len(pages) == 2 and "made in" not in pages[1]
@@ -67,7 +67,7 @@ def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(
     pages = L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1]
     refreshed, making = pages.splitlines()[1], pages.splitlines()[0]
     assert refreshed.startswith('- folder "price-board"') and " — created " in refreshed
-    assert refreshed.endswith(", updated 2m ago")
+    assert ", updated " in refreshed and "(355d ago)" not in refreshed.split(", updated ")[1]
     assert making.endswith(", still being made")
     assert _read({"folder": "launch-notes"})["reason"].startswith("still being made")
     listed = _read({})  # no folder: the list as it stands now
@@ -128,3 +128,18 @@ def test_read_scratch_refuses_what_is_not_one_folder(root, monkeypatch):
         raise PermissionError
     monkeypatch.setattr(L.scratch_sidecars, "text", unreadable)
     assert _read({"folder": "notes"}) == {"status": "error", "reason": "the page could not be read"}
+
+
+def test_pages_refreshed_since_cannot_crowd_a_new_page_out_of_the_lookup(root):
+    """The list Live gets at connect is the most recently updated; looked up mid-conversation
+    it is the most recently created, so twenty older pages rewritten since do not push a new
+    report past the cap."""
+    now = time.time()
+    _folder(root, "new-report", "index.md", "# New", {"created": "2026-12-23T12:00:00Z"},
+            at=now - 600)
+    for i in range(L.SCRATCH_INDEX + 1):
+        _folder(root, f"board-{i}", "index.md", "# Board", {"created": "2026-01-01T00:00:00Z"},
+                at=now - i)
+    connect = L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1]
+    assert "new-report" not in connect  # by update, it is past the cap
+    assert _read({})["pages"][0].startswith('- folder "new-report"')
