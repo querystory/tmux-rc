@@ -8,7 +8,11 @@ import { FILTERS, esc, isRunning, markWorking, newestFirst, paneHeadline, paneNa
 
 export const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"], antigravity: ["Antigravity", "Google"] };
 // What crosses to the other vendor, for both sheets' consent step.
-export const carries = (to) => `Messages carry over word for word; tool calls and their output as notes, each cut to 4,000 characters; reasoning stays behind.${to === "claude" ? " A long conversation keeps its first request and the newest turns that fit, and a very long turn only its start." : ""}`;
+// Worded as handoff.js's Full transcript note: the new agent may read the original transcript.
+export const carries = (to) => {
+  const [name, vendor] = AGENT[to];
+  return `Messages carry over word for word; tool calls and their output as notes, each cut to 4,000 characters; reasoning stays behind.${to === "claude" ? " A long conversation keeps its first request and the newest turns that fit, and a very long turn only its start." : " What Claude Code already compacted goes as its summary, not word for word."} The git branch and the names of uncommitted files go too. ${name} is told where the full transcript is and may search it right away, so uncut output and any saved reasoning it reads there also go to ${vendor}.`;
+};
 // No status means no answer at all: the server may have done it, so never just "could not".
 export const failure = (what, maybe, error) => error.status === undefined ? `Connection lost; ${maybe}` : `${what}: ${error.detail || error.message}`;
 export const MAYBE_MOVED = "the move may have completed. Look for its new window before trying again.";
@@ -106,7 +110,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
   function consent() {
     const ok = list.filter((r) => !r.why), one = ok.length === 1, name = AGENT[to.provider][0];
     sheet(`Send ${count(ok.length)} to ${vendor()}?`, `<p>Sends ${one ? "this conversation" : `these ${ok.length} conversations`}, tool output included, from ${AGENT[from.provider][1]} to ${vendor()}, and resumes ${one ? "it" : "each"} in ${name}${to.name === name ? "" : ` on ${esc(to.name)}`} in a new window.</p>
-      ${list.map((r) => r.why ? refused(r) : `<div class="mv-s">${logo(r)}${words(r, where(r, isRunning(r.pane) && "working, copied mid-turn"))}<time>${bytes(r.size)}</time></div>`).join("")}`,
+      ${list.map((r) => r.why ? refused(r) : `<div class="mv-s">${logo(r)}${words(r, where(r, isRunning(r.pane) && "working, copied mid-turn"))}<time>${r.size == null ? "" : bytes(r.size)}</time></div>`).join("")}`,
       footer("send", `Send to ${vendor()} and start`, `${carries(to.provider)} ${KEEP}`), pick);
   }
   const result = (r, i) => r.now === "refused" ? refused(r)
