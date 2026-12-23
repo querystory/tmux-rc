@@ -544,10 +544,9 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     try:
         gated = known and (_other_pane(meter, request, call)
                            or _stale(meter, request, call, watcher))
-        if gated:
-            _pending(meter, request, call, refused=True)
         if known and (refused := gated or await _honest(meter, call)):
             result = refused
+            _pending(meter, request, call, refused=True)
         elif known:
             ok, pid = (await _approved(websocket, session, call, watcher, meter, rec)
                        if meter.text and fc.name in _CONSENT else (True, None))
@@ -615,10 +614,10 @@ def _said(meter: _Meter, fc) -> tuple | None:
 
 
 def _pending(meter: _Meter, request, call, *, refused: bool = False) -> None:
-    """The texts a request had refused at a pane by the gates here, which its keys wait
-    behind (_other_pane): a refusal adds one, its delivery takes it away. A relay refused
-    for its wording (_honest) is left out: the model is told to reword it, so no delivery
-    could tell its correction from another text."""
+    """The texts a request had refused at a pane, which its separate keys wait behind
+    (_other_pane): a refusal adds one, its delivery takes it away. A relay refused for its
+    wording (_honest) stays: its correction types and submits in one call, and no delivery
+    could be told apart as that correction rather than another draft."""
     text = _arg(call, "text")
     if isinstance(text, str):
         pending = meter.retried.setdefault((request, _pane_arg(call)), set())

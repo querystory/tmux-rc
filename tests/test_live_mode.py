@@ -1700,8 +1700,9 @@ def test_a_yes_to_a_replacement_frees_only_it(monkeypatch):
 
 def test_a_confirmed_key_goes_but_not_behind_its_refused_text(monkeypatch):
     """A key refused at a long-idle window goes once confirmed after the user's yes, even
-    after an unmarked retry in the same request; a key behind a text refused in its own
-    request waits, however marked, until that text goes."""
+    after an unmarked retry in the same request; a key behind texts refused in its own
+    request waits, however marked, until each of them goes, a confirmed retry that beat its
+    caption included. A text first refused in the answer's request needs its own yes."""
     class Idle(_Watcher):
         def digest(self):
             return [{**d, "idle_seconds": 7200} if d["pane_id"] == "%2" else d
@@ -1710,36 +1711,67 @@ def test_a_confirmed_key_goes_but_not_behind_its_refused_text(monkeypatch):
     ws, session, typed = _WS(), _Session(), []
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    meter = None
 
-    def asked(first, said="yes, that one"):  # a fresh call: its first send refused, the
-        meter = L._Meter("s", "a", P._DEFAULT[0])  # model's turn over, then the user's yes
-        send = lambda name="type_in_pane", **args: (  # noqa: E731
-            _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}), Idle(),
-                                     meter)), session.responses[-1][1]["status"])[1]
-        assert send(**first) == "rejected"
+    def send(name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}), Idle(),
+                                 meter))
+        return session.responses[-1][1]["status"]
+
+    def turn(said=None):  # the model's turn over, then the user's words, if any yet
         meter.answered = True
-        return send, lambda: _run(L._transcript(ws, meter, "user", said))
+        if said:
+            _run(L._transcript(ws, meter, "user", said))
 
-    send, yes = asked({"name": "press_key", "key": "Escape"})
-    yes()
+    enter = {"name": "press_key", "key": "Enter", "confirmed": True}
+    meter = L._Meter("s", "a", P._DEFAULT[0])
+    assert send("press_key", key="Escape") == "rejected"
+    turn("yes, that one")
     assert send("press_key", key="Escape") == "rejected"
     assert send("press_key", key="Escape", confirmed=True) == "sent"
-    send, yes = asked({"text": "date"})
-    yes()
+    meter = L._Meter("s", "a", P._DEFAULT[0])
+    assert send(text="date") == "rejected"
+    turn("yes, that one")
+    assert send(text="date", press_enter=False) == send(text="ls") == "rejected"
+    assert send(text="ls", confirmed=True) == "rejected"  # new here: it needs its own yes
+    assert send(text="pwd", confirmed=True, press_enter=False) == "sent"  # the window's yes
+    assert send(**enter) == "rejected"  # behind date and ls
+    turn()  # ls's answer, its confirmed call ahead of its caption; date's was heard
+    assert send(text="ls", press_enter=False, confirmed=True) == "rejected"  # not heard yet
+    assert send(**enter) == "rejected"  # behind ls
+    turn("yes, ls too")
     assert send(text="date", press_enter=False) == "rejected"
-    assert send(text="ls", confirmed=True, press_enter=False) == "sent"  # the window's yes
-    assert send("press_key", key="Enter", confirmed=True) == "rejected"  # date's, still
+    assert send(text="ls", press_enter=False, confirmed=True) == "sent"
+    assert send(**enter) == "rejected"  # behind date, still
     assert send(text="date", press_enter=False, confirmed=True) == "sent"
-    assert send("press_key", key="Enter", confirmed=True) == "sent"
-    send, yes = asked({"text": "date"})  # an answer whose caption is still due
-    assert send(text="date", press_enter=False, confirmed=True) == "rejected"  # not heard yet
-    assert send("press_key", key="Enter", confirmed=True) == "rejected"
-    yes()
-    assert send(text="date", press_enter=False, confirmed=True) == "sent"
-    assert send("press_key", key="Enter", confirmed=True) == "sent"
+    assert send(**enter) == "sent"
     for task in list(L._tasks):
         task.cancel()
-    assert typed == ["Escape", "ls", "date", "Enter", "date", "Enter"]
+    assert typed == ["Escape", "pwd", "ls", "date", "Enter"]
+
+
+def test_an_enter_behind_a_misquoted_relay_waits(monkeypatch):
+    """A relay refused for not carrying the user's words holds its request's separate keys
+    back, a draft typed meanwhile notwithstanding; its correction types and submits."""
+    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0)
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1:3]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    _run(L._transcript(ws, meter, "user", "tell the shell to water the ferns"))
+
+    def send(name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}),
+                                 _Watcher(), meter))
+        return session.responses[-1][1]["status"]
+
+    relay = "From the user (via voice): {}"
+    assert send(text=relay.format("prune the roses"), press_enter=False) == "rejected"
+    assert send(text="pwd", press_enter=False) == "sent"
+    assert send("press_key", key="Enter") == "rejected"
+    assert send(text=relay.format("water the ferns")) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == [("pwd", False), (relay.format("water the ferns"), True)]
 
 
 def test_a_spoken_yes_goes_in_a_later_gpt_live_delegation(monkeypatch):
