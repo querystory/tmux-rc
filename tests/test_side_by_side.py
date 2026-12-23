@@ -348,6 +348,28 @@ def test_a_codex_session_is_looked_for_in_every_account(client, repo, monkeypatc
     assert homes == ["/its-own", "/its-session's", "/home-a", "/home-b"]
 
 
+def test_a_continue_is_looked_for_at_once_and_an_older_look_writes_nothing_on_it(
+        client, repo, monkeypatch):
+    looked = []
+    monkeypatch.setattr(sbs.agent_history, "first_in", lambda due, _since: looked.append(due) or {})
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    sbs.observe([])
+    sbs.observe([])  # the same launch waits for its retry
+    assert len(looked) == 1
+    # Continue launches anew in a pane that got the old one's pid: looked for at once.
+    relaunch = {"pane": "%9", "started": time.time() + 1, "fresh": time.time()}
+    sbs.change(run["id"], lambda r: r["entries"][0].update(relaunch))
+    sbs.observe([])
+    assert len(looked) == 2
+    # A look at the old launch that ends after Continue writes nothing over the new one.
+    def slow(_entries):
+        sbs.change(run["id"], lambda r: r["entries"][0].update(pane="%10", started=time.time() + 2))
+        return {e["worktree"]: {"session": "old"} for e in run["entries"]}
+    monkeypatch.setattr(sbs, "_sessions", slow)
+    sbs.observe([])
+    assert not sbs.get(run["id"])["entries"][0].get("session")
+
+
 @pytest.fixture
 def logins(client, repo, tmp_path, monkeypatch):
     """Two accounts of each agent in a home of its own, and agents that say which they run on.
