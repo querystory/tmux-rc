@@ -58,7 +58,8 @@ where a send leaves the daemon:
   not by its request: the user's next utterance can start a new request, and a "why?"
   once let the same text through seconds after its refusal. Keys to a window wait while a
   text refused there is held (exactly as typed), so an Enter cannot submit what is already
-  at its prompt. It goes there only on the user's yes,
+  at its prompt; a key the model marks confirmed in a later request goes, unless its own
+  request had a text refused there that has not been delivered since. It goes there only on the user's yes,
   as below;
 - a send to a window idle for more than about an hour, not on the user's screen and not
   reached earlier in this session, is refused once with its idle age and a reason that
