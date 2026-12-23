@@ -218,3 +218,24 @@ def test_significant_trailing_spaces_preserve_freshness(monkeypatch):
     assert T.click("%1", from_bottom=0, col=1, expected_pid="1234",
                    expected_text="item ")
     assert report(sent[0]) == "\x1b[<0;1;2M\x1b[<0;1;2m"
+
+
+@pytest.mark.parametrize("body", [{"frame": "a" * 32}, {"text": "x" * 5000}])
+def test_endpoint_refuses_an_older_apps_tap_and_an_overlong_row(monkeypatch, body):
+    """A frame-only tap on a blank screen, and a row longer than any screen's, answer
+    sent:false (no 422, which would drop keys queued behind it) and send nothing."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from fastapi.testclient import TestClient
+
+    from openbus.server import app
+
+    sent = fake_tmux(monkeypatch, "\n\n")
+    monkeypatch.setattr(T, "find_pane", lambda _id: SimpleNamespace(id="%1", pid="1234"))
+    watcher = SimpleNamespace(request_reparse=Mock(), invalidate_input_actions=Mock())
+    monkeypatch.setitem(app.state._state, "watcher", watcher)
+    response = TestClient(app).post("/api/panes/%1/click",
+                                    json={"from_bottom": 0, "col": 1, **body})
+    assert response.json() == {"sent": False}
+    assert sent == []
