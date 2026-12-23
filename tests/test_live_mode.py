@@ -1610,9 +1610,8 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     the refused text too, however fresh the window looks by then, or open on their screen),
     and the next send the model marks as confirmed goes hands-free. Their speaking alone
     opens nothing: a protest once counted as a yes, and a late caption of the refused request
-    is none for its own calls. A confirmed answer ahead of its caption is told to come again,
-    and a window the user opened since takes a new request, never the refused one's keys or
-    text."""
+    is none for its own calls. A confirmed answer ahead of its caption is told to come
+    again."""
     class Idle(_Watcher):
         def __init__(self, idle, active=False):
             super().__init__()
@@ -1641,10 +1640,9 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter, 1))
     _run(L._transcript(ws, meter, "user", "why?"))
     assert L._stale(meter, 2, shell, Idle(7200))  # a protest: not marked as a yes
-    assert L._stale(meter, 1, enter, Idle(5, active=True))  # request 1's queued Enter: held
     pwd = _FC(args={"pane_id": "%2", "text": "pwd"})
-    assert not L._stale(meter, 2, pwd, Idle(7200, active=True))  # opened since: a new ask goes
-    _run(L._handle_tool_call(ws, session, shell, Idle(7200, active=True), meter))  # not the old
+    assert L._stale(meter, 2, pwd, Idle(7200, active=True))  # opened since: still their yes
+    _run(L._handle_tool_call(ws, session, shell, Idle(7200, active=True), meter))
     _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))
     _run(L._handle_tool_call(ws, session, enter, Idle(7200), meter))  # reached: goes as is
     refused, held, opened, early, late, old, sent, entered = (p for _, p in session.responses)
@@ -1669,6 +1667,7 @@ def test_a_spoken_yes_goes_in_a_later_gpt_live_delegation(monkeypatch):
         meter, request))
     _run(L._handle_tool_call(ws, session, _FC(args={"pane_id": "%1", "text": "boil"}),
                              _Watcher(), meter, "d1"))
+    _run(L._transcript(ws, meter, "user", "tell the painter too"))  # captioned before
     send("d1")
     for part in ("yes, ", "the painter"):
         _run(L._transcript(ws, meter, "user", part))

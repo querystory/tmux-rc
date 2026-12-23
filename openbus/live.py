@@ -168,9 +168,8 @@ class _Meter:
         self.reached: dict = {}
         self.used: set[str] = set()  # panes an action reached this session (_stale)
         # Sends refused until the user's yes (_awaiting), -> (the request refused in, spoken
-        # then, the refusal): long-idle
-        # panes, and refused texts by (words, pane) (_other_pane), kept apart so that the
-        # latter's cap never frees the former.
+        # then, the refusal): long-idle panes (_stale), and refused texts by (words, pane)
+        # (_other_pane), kept apart so that the latter's cap never frees the former.
         self.asked: dict = {}
         self.held: dict = {}
         self.spoken = 0  # the user's transcript fragments: GPT-Live marks no utterance's end
@@ -613,25 +612,21 @@ def _stale(meter: _Meter, request, fc, watcher) -> dict | None:
     idle for days, and the prompt's "confirm a long-idle pane" went unheeded. The refusal
     sends the model to ask the user, and every call there stays refused until their yes
     (_awaiting), so the rest of the request (an Enter after the refused text) cannot act
-    without them, however fresh the window looks by then. The windows the user is working
-    in pass untouched, and so does a held one they have opened since, for a new request."""
+    without them, however fresh the window looks by then, or open on their screen. The
+    windows the user is working in pass untouched."""
     pane = _pane_arg(fc)
     d = next((d for d in watcher.digest() if d["pane_id"] == pane), None)
     if meter.text or fc.name not in _CONSENT or not d or pane in meter.used:
         return None
-    if pane in meter.asked:  # held, whatever the window printed since
-        if d.get("tmux_active") and _heard_since(meter, meter.asked[pane], request):
-            return None
+    if pane in meter.asked:  # held, whatever the window printed or showed since
         return _awaiting(meter, meter.asked, request, pane, fc)
     idle = d.get("idle_seconds")
     if (d.get("activity") != "idle" or d.get("tmux_active")
             or not isinstance(idle, (int, float)) or idle <= STALE_SECONDS):
         return None
-    refusal = {"status": "rejected", "reason": (
+    return _ask(meter, meter.asked, request, pane, {"status": "rejected", "reason": (
         f"idle {_fmt_age(idle)}; confirm with the user first that they want it in "
-        f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")}
-    _ask(meter, meter.held, request, _said(fc), refusal)  # held even if they open the window
-    return _ask(meter, meter.asked, request, pane, refusal)
+        f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")})
 
 
 def _ask(meter: _Meter, holds: dict, request, key, refusal: dict) -> dict:
@@ -644,21 +639,17 @@ def _ask(meter: _Meter, holds: dict, request, key, refusal: dict) -> dict:
     return refusal
 
 
-def _heard_since(meter: _Meter, hold: tuple, request) -> bool:
-    """Whether the user has spoken since a hold, for a call of a later request: a late caption
-    is no answer for the refused request's own calls."""
-    return hold[0] != request and hold[1] < meter.spoken
-
-
 def _awaiting(meter: _Meter, holds: dict, request, key, fc) -> dict | None:
-    """The refusal a held send still gets: until the user has answered (_heard_since) and the
-    model marks the call confirmed. Whether their words were a yes is the model's judgement;
-    counting any word as one once let a protest, or a cleared throat, through. A confirmed
-    call ahead of the user's words (a caption can land after it) is told to come again."""
+    """The refusal a held send still gets: until a call of a later request that the model marks
+    confirmed, once the user has spoken since (any fragment: GPT-Live marks no utterance's
+    end, and a late caption is no answer for the refused request's own calls). Whether their
+    words were a yes is the model's judgement; counting any word as one once let a protest,
+    or a cleared throat, through. A confirmed call ahead of the user's words (a caption can
+    land after it) is told to come again."""
     hold = holds.get(key)
     if hold is None or _arg(fc, "confirmed") is not True or hold[0] == request:
         return hold and hold[2]
-    return None if _heard_since(meter, hold, request) else {"status": "rejected", "reason": (
+    return None if hold[1] < meter.spoken else {"status": "rejected", "reason": (
         "their yes is not heard yet: send it again with confirmed true once they have said it")}
 
 

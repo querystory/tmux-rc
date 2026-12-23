@@ -65,9 +65,8 @@ where a send leaves the daemon:
   nothing (a protest or a cleared throat once did): a send after their words that the
   model marks `confirmed` goes, so whether the words were a yes is the model's judgement,
   never a rule on wording. A confirmed send that beats the user's caption is told to come
-  again rather than to ask again. A window the user opens themselves and then speaks about
-  takes a new request; the refused request's queued keys, and the refused text, stay held.
-  The evidence of words is any transcript fragment since the refusal, because GPT-Live marks
+  again rather than to ask again. Opening the window frees nothing either: a new
+  instruction there after the question is the model's to mark confirmed too. The evidence of words is any transcript fragment since the refusal, because GPT-Live marks
   no end to an utterance: the yes itself is the model's `confirmed`.
   An agent parked on a question is waiting, not idle, and passes;
 - the bare-"yes" rule moves into the shared prompt, so voice and text say the same thing;
