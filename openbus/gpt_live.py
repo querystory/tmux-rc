@@ -50,10 +50,10 @@ IDLE_SECONDS = 60
 # conversation audio seconds late is stale, and a queue drained at real time would keep
 # the whole call that far behind.
 BURST_SECONDS = 3.0
-# The user's caption pieces closer than this (on GPT-Live's clock) are one utterance; the
-# phone's last sound within HEARD_SECONDS makes a new one a sign the user is talking.
-UTTERANCE_GAP_MS = 700
-HEARD_SECONDS = 2.0
+# The voice's captions closer than this (on GPT-Live's clock) are one reply; the phone's
+# last sound within HEARD_SECONDS makes a caption of the user's a sign they are talking.
+REPLY_GAP_MS = 700
+HEARD_SECONDS = 1.0
 
 VOICE_PROMPT = """You are the voice of the user's tmux terminal session.
 Speak naturally and concisely, usually one or two sentences. Refer to windows by
@@ -234,6 +234,7 @@ class Session:
         self.context_lock = asyncio.Lock()
         self.allowance, self.paced_at = BURST_SECONDS, time.monotonic()
         self.heard_at = -math.inf  # when the phone last sent sound, not digital silence
+        self.reply_start = self.dropped_for = -math.inf  # the voice's reply, on GPT-Live's clock
 
     def pace(self, pcm16k: bytes) -> str | None:
         """Spend this frame's duration from the bucket; "late" (drop it) if it is empty."""
@@ -255,8 +256,8 @@ class Session:
         # Realtime adapter there is nothing to resample — only an odd-length frame to
         # drop, which would otherwise cut a sample in half.
         if not self.closing and pcm16k and len(pcm16k) % 2 == 0:
-            if any(memoryview(pcm16k).cast("h")):  # a muted phone sends zeros
-                self.heard_at = time.monotonic()
+            # A muted phone sends exact zeros, where even a pause carries room noise.
+            self.heard_at = time.monotonic() if any(memoryview(pcm16k).cast("h")) else -math.inf
             await self.send(
                 {
                     "type": "session.input_audio.append",
@@ -393,23 +394,27 @@ class Session:
             ):
                 role = "user" if kind == "session.input_transcript.delta" else "model"
                 start = event.get("start_ms", 0)
-                new_utterance = (role not in self.caption_end
-                                 or start - self.caption_end[role] > UTTERANCE_GAP_MS)
-                # Display grouping only: never use transcript timing to trigger tools.
+                # Display grouping, and the start of the voice's reply: transcript timing
+                # never triggers tools.
                 new = start - self.caption_end.get(role, start) > 1500
+                if role == "model" and start - self.caption_end.get(role, -math.inf) > REPLY_GAP_MS:
+                    self.reply_start = start
                 self.caption_end[role] = event.get("end_ms", start)
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
-                # The user starting to speak: the phone drops the voice it has queued but
+                # The user talking over the voice: the phone drops what it has queued but
                 # not yet played. GPT-Live stops its own speech when talked over but sends
                 # no event for it, and its docs leave the queue to the client, which kept
-                # playing a backlog of seconds after the user said stop. Once per utterance,
-                # so its later captions spare the reply that follows, and only while the
-                # phone sends sound: GPT-Live has captioned a pane hint as the user's words
-                # over a muted mic. A backchannel costs only the unplayed queue.
-                if (role == "user" and new_utterance and event["delta"].strip()
+                # playing a backlog of seconds after the user said stop. Once per reply, for
+                # words said after the reply began (a late caption of what came before it
+                # spares it), and only while the phone sends sound: GPT-Live has captioned a
+                # pane hint as the user's words over a muted mic. A backchannel costs only
+                # the unplayed queue.
+                if (role == "user" and event["delta"].strip() and start > self.reply_start
+                        and self.dropped_for != self.reply_start
                         and time.monotonic() - self.heard_at < HEARD_SECONDS):
+                    self.dropped_for = self.reply_start
                     await self.browser.send_json({"type": "interrupted"})
             elif kind == "session.delegation.created":
                 # The handoff: when, and its ids. GPT-Live never sends the task text it

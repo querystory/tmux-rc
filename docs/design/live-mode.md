@@ -45,7 +45,12 @@ in both directions; audio messages carry their playback rate, and the server req
 40 ms microphone batches. Muting the mobile mic disables the capture track but keeps
 silent audio flowing, so the Live clock and backend speech continue. There is no VAD
 commit, response trigger for audio, or invented spoken-turn completion. Transcript
-timestamps provide display-only gap grouping; overlapping fragments never run tools.
+timestamps group captions for display, and never run tools. They also decide one thing
+about playback: GPT-Live sends no event when the user talks over its voice, and its docs
+leave the queued audio to the client, so the first caption of the user's words said after
+the voice's reply began, while the phone sends sound (a muted phone sends exact zeros),
+tells the phone to drop what it has queued, once per reply. What the voice says after
+that still plays as it arrives.
 
 Each fleet update replaces the backend's instructions (`session.update`): its prompt is
 rebuilt with the panes as they stand now. Appended to its conversation instead, every
