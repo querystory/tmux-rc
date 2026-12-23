@@ -1830,15 +1830,17 @@ def test_a_cancelled_draft_still_queued_drops_its_staged_file(tmp_path, monkeypa
 
 def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(monkeypatch, tmp_path):
     """Asked what a window did, Live had only its one-line summary. read_pane gives its screen
-    and its agent's recent turns, read by the transcript reader from a real file, each turn
-    capped and the newest kept within the bound; a pane without one gives its screen alone."""
+    and its agent's recent turns with their times, read by the transcript reader from a real
+    file, each turn capped and the newest kept within the bound; a pane without one, or
+    whose transcript cannot be read, gives its screen alone."""
     log = tmp_path / "t.jsonl"
-    entry = lambda who, text: json.dumps(  # noqa: E731
-        {"type": who, "timestamp": "2026-01-02T03:04:05Z", "origin": {"kind": "human"},
-         "message": {"role": who, "content": text if who == "user" else
-                     [{"type": "text", "text": text}]}})
-    log.write_text("\n".join(entry("user" if i % 2 == 0 else "assistant",
-                                   f"turn {i} " + "w" * 2000) for i in range(12)) + "\n")
+    def entry(i):
+        who = "user" if i % 2 == 0 else "assistant"
+        text = "w" * 2000 + f" end of turn {i}"
+        return json.dumps({"type": who, "timestamp": f"2026-01-02T03:{i:02d}:00Z",
+                           "origin": {"kind": "human"}, "message": {"role": who, "content":
+                           text if who == "user" else [{"type": "text", "text": text}]}})
+    log.write_text("\n".join(map(entry, range(12))) + "\n")
     panes = [SimpleNamespace(id="%1"), SimpleNamespace(id="%2")]
     monkeypatch.setattr(L.tmux, "list_panes", lambda: panes)
     monkeypatch.setattr(L.transcript, "_path", lambda p, _screen: log if p.id == "%1" else None)
@@ -1848,10 +1850,12 @@ def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(mon
     got = session.responses[0][1]
     texts = [t["text"] for t in got["conversation"]]
     assert got["status"] == "ok" and got["screen"] == "one\ntwo\nthree"
-    assert all(len(t) <= L.PANE_TURN_CHARS for t in texts) and texts[-1].endswith("w")
+    kept = len(texts)  # the newest, in order, within the bound
+    assert [t[-2:].strip() for t in texts] == [str(i) for i in range(12 - kept, 12)]
+    assert all(len(t) <= L.PANE_TURN_CHARS for t in texts) and kept < 12
     assert len(got["screen"]) + sum(map(len, texts)) <= L.SCRATCH_TEXT_CHARS
-    assert len(texts) < 12 and got["last_spoke"].endswith("ago")  # the newest kept, a time given
+    assert all(t["when"].endswith(" ago") for t in got["conversation"])
     assert L._read_pane({"pane_id": "%2"}, _Watcher(), {})["conversation"] == []
-    monkeypatch.setattr(L.transcript, "turns", lambda *_a: (_ for _ in ()).throw(TypeError))
+    monkeypatch.setattr(L.transcript, "turns", lambda *_a, **_k: (_ for _ in ()).throw(TypeError))
     assert L._read_pane({"pane_id": "%1"}, _Watcher(), {})["conversation"] == []  # damaged
     assert L._read_pane({"pane_id": "%9"}, _Watcher(), {})["status"] == "rejected"

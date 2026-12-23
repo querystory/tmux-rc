@@ -361,22 +361,24 @@ def _typed(e: dict) -> bool:
         or e.get("promptSource") == "sdk"
 
 
-def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[tuple[str, str]]:
+def turns(path: Path, n: int, chars: int = 2000, reader: bool = False,
+          dated: bool = False) -> list[tuple]:
     """A Claude or Codex conversation's last `n` turns, oldest first, each as (who, text): "user"
     for a prompt a person typed, "message" for other text sent in (a peer's message, a
     task notification), "assistant" for the agent's words. Tool calls and results carry
     no text and drop out; one speaker's run of entries is one turn, its last `chars` kept.
     `reader` is the Old sessions reader's form: only the person and the agent, each tool
     call folded to one line of its name and first argument, read back past the usual tail
-    (up to _READ_MAX, uncached) until `n` turns are found or the file begins."""
+    (up to _READ_MAX, uncached) until `n` turns are found or the file begins. `dated` adds
+    each turn's time, its last entry's timestamp as written (None where it has none)."""
     stamp, tail = _stamp(path), _TAIL
     while True:
         out = _turns(_entries(path, stamp) if tail == _TAIL
                      else _entries.__wrapped__(path, stamp, tail), reader)
         if not reader or len(out) >= n or tail >= min(stamp[1], _READ_MAX):
             return [(who, text[-chars:] if len(text) <= chars or not reader  # the reader says so
-                     else _clip(text, chars) if who == "assistant" else "..." + text[-chars:])
-                    for who, text in out[-n:]]
+                     else _clip(text, chars) if who == "assistant" else "..." + text[-chars:],
+                     *([at] if dated else [])) for who, text, at in out[-n:]]
         tail *= 8
 
 
@@ -426,7 +428,7 @@ def _unclosed(text: str) -> str:
     return fence + "\n" * bool(fence) or span
 
 
-def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
+def _turns(entries: tuple[dict, ...], reader: bool) -> list[list]:
     out: list[list[str]] = []
     for e in entries:
         who, content = _spoken(e)
@@ -437,10 +439,12 @@ def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
             text = "\n\n".join(filter(None, (_text([x]) or _tool_line(x) for x in content)))
         if not text or (reader and who == "message"):
             continue
+        at = e.get("timestamp")  # Claude's and Codex's records both carry one
         if out and out[-1][0] == who:
             out[-1][1] += "\n\n" + text
+            out[-1][2] = at or out[-1][2]
         else:
-            out.append([who, text])
+            out.append([who, text, at])
     return out
 
 

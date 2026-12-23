@@ -62,7 +62,8 @@ def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(
     now = time.time()
     _folder(root, "price-board", "index.md", "# Prices", {"created": "2026-01-02T03:04:05Z"},
             at=now - 120)
-    _folder(root, "launch-notes", "index.md", "", {"updating": "writing it"}, at=now - 60)
+    (root / "launch-notes").mkdir()  # its meta.json only: the page not written yet
+    (root / "launch-notes" / "meta.json").write_text(json.dumps({"title": "Launch notes"}))
     pages = L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1]
     refreshed, making = pages.splitlines()[1], pages.splitlines()[0]
     assert refreshed.startswith('- folder "price-board"') and " — created " in refreshed
@@ -71,6 +72,10 @@ def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(
     assert _read({"folder": "launch-notes"})["reason"].startswith("still being made")
     listed = _read({})  # no folder: the list as it stands now
     assert listed["status"] == "ok" and listed["pages"][0].startswith('- folder "launch-notes"')
+    session = _Session()  # not even an object: refused, never read as "no folder"
+    _run(L._handle_tool_call(_WS(), session, _FC("read_scratch", []), _W(), _METER))
+    assert session.responses[0][1]["status"] == "rejected"
+    assert _read({"folder": None})["status"] == "rejected"
 
 
 def test_without_scratch_there_is_no_list_and_no_tool(monkeypatch, tmp_path):
