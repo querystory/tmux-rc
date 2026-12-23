@@ -892,6 +892,15 @@ def test_a_panes_pages_answer_at_once(tmp_path, monkeypatch):
     states.pop()
     assert ask() == (["next/"], True)
     assert [m["href"] for m in _made_by(tmp_path, "%9", states)] == ["next/", "mine/"]
+    # A search queued just after the match is read keeps the answer pending.
+    class Queuing(dict):
+        def get(self, *a):
+            scratch._queued[("late",)] = {}
+            return super().get(*a)
+    monkeypatch.setattr(scratch, "_queued", {})
+    monkeypatch.setattr(scratch, "_made", Queuing(scratch._made))
+    assert ask() == (["next/", "mine/"], True)
+    scratch._queued.clear()
     # A new pane given the old one's id is not shown its pages.
     states[0]["birth"] = "8"
     assert ask() == ([], True)
