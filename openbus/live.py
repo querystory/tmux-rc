@@ -482,7 +482,8 @@ def _scratch_index(watcher, *, fresh: bool = False) -> str:
         about = f" — {q(i['description'])}" if i["description"] else ""
         when = (f"created {_iso(i['created'])} ({_fmt_age(time.time() - i['created'])} ago)"
                 + (f", updated {_iso(i['updated'])}"
-                   if _iso(i["updated"]) > _iso(i["created"]) else "")  # a later write only
+                   if i["updated"] > i["created"] and _iso(i["updated"]) != _iso(i["created"])
+                   else "")  # a later write only
                 + (", still being made" if (i.get("pending") or i.get("updating"))
                    and i.get("state") != "stopped" else ""))
         return f"- folder {json.dumps(i['name'])}: {q(i['title'])}{about}{by} — {when}"
@@ -1259,8 +1260,7 @@ def _stamp(at) -> str:
     """A transcript's timestamp as written, if it reads as a date; else "unknown" (a damaged
     record may hold anything, an infinity among them)."""
     try:  # a time of day and an offset, or it can't be set against a cutoff
-        if isinstance(at, str) and len(at) <= 40 and "T" in at and \
-                datetime.fromisoformat(at).tzinfo is not None:
+        if isinstance(at, str) and len(at) <= 40 and datetime.fromisoformat(at).tzinfo:
             return at
     except ValueError:
         pass
