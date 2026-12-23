@@ -227,7 +227,8 @@ class Context {
     return {duration: length / rate, getChannelData: () => new Float32Array(length)};
   }
   createBufferSource() {
-    const source = {connect() {}, start(at) { this.at = at; }, stop() { this.stopped = true; }};
+    const source = {connect() {}, stop() { this.stopped = true; },
+      start(at) { this.startedAt = at; }};  // not .at: the code under test must set that
     (this.sources ||= []).push(source); return source;
   }
 }
@@ -990,9 +991,9 @@ for (let i = 0; i < 40; i++) say('audio', tenth);  // four seconds queued after 
 ctx.currentTime = 0.4;
 say('user_speaking');
 const kept = ctx.sources.filter((s) => !s.stopped);
-assert.deepEqual(kept.map((s) => Math.round(s.at * 10)), [0, 1, 2, 3, 4, 5, 6, 7]);
+assert.deepEqual(kept.map((s) => Math.round(s.startedAt * 10)), [0, 1, 2, 3, 4, 5, 6, 7]);
 say('audio', tenth);  // the next words follow what plays, not the dropped four seconds
-assert.ok(Math.abs(ctx.sources.at(-1).at - 0.8) < 1e-9);
+assert.ok(Math.abs(ctx.sources.at(-1).startedAt - 0.8) < 1e-9);
 // Audio keeping pace (no backlog) loses nothing, and a muted phone drops nothing.
 const playing = () => ctx.sources.filter((s) => !s.stopped).length;
 ctx.currentTime = 0.75; let before = playing();

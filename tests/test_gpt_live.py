@@ -426,11 +426,13 @@ def test_each_of_the_users_words_tells_the_phone_they_are_speaking():
     """GPT-Live sends no event when it is talked over, so the user's captions are the sign: the
     phone drops only the backlog it holds past what is playing (test_mobile_live_audio)."""
     said = {"type": "session.input_transcript.delta", "delta": "stop", "start_ms": 0}
-    s = session([said, {"type": "session.output_audio.delta", "delta": "AAA="},
+    voice = {"type": "session.output_transcript.delta", "delta": "okay", "start_ms": 0}
+    s = session([said, {"type": "session.output_audio.delta", "delta": "AAA="}, voice,
                  {**said, "delta": " "}, {**said, "delta": "now"}])
     asyncio.run(drain(s))
-    assert [m["type"] for m in s.browser.messages] == [
-        "transcript", "user_speaking", "audio", "transcript", "transcript", "user_speaking"]
+    assert [m["type"] for m in s.browser.messages] == [  # the voice's own words cue nothing
+        "transcript", "user_speaking", "audio", "transcript", "transcript", "transcript",
+        "user_speaking"]
 
 
 @pytest.mark.parametrize("disconnected", [False, True])
