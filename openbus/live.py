@@ -169,6 +169,7 @@ class _Meter:
         self.used: set[str] = set()  # panes an action reached this session (_stale)
         self.asked: dict[str, dict] = {}  # long-idle panes refused until the user speaks (_stale)
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
+        self.heard_count = 0  # fragments ever heard: moves on every one, unlike a full deque
         self.started = time.monotonic()
         self._lines: list[str] = []
         # Extra OTel fields a provider adapter wants folded into each record (GPT-Live
@@ -1042,8 +1043,8 @@ async def _honest(meter: _Meter, fc) -> dict | None:
         foreign = _foreign(text)
         # Off the event loop (a long relay against a long transcript takes a while), and
         # only again once more of the user's words have come in.
-        if not foreign and seen != (heard := (len(meter.heard), meter.heard and meter.heard[-1])):
-            seen, theirs = heard, not await asyncio.to_thread(_not_theirs, meter, text)
+        if not foreign and seen != meter.heard_count:
+            seen, theirs = meter.heard_count, not await asyncio.to_thread(_not_theirs, meter, text)
         if not foreign and theirs:
             return None
         if foreign or time.monotonic() >= deadline:
@@ -1070,7 +1071,7 @@ def _foreign(text: str) -> bool:
     (spelled any way). An unlabelled send, a literal command, is never read for either."""
     return bool(labelled := _labelled(text)) and (
         not labelled[0].startswith("from the user")
-        or "(assistant's note" in labelled[1].casefold().replace("\u2019", "'"))
+        or "(assistant's note" in text.casefold().replace("\u2019", "'"))  # label or words
 
 
 def _not_theirs(meter: _Meter, text: str) -> bool:
@@ -1586,6 +1587,7 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     meter.rec.event("transcript", role=role, text=text, **extra)
     if role == "user":
         meter.heard.append(text)
+        meter.heard_count += 1
         meter.asking()
         meter.used.update(meter.asked)  # their say on a long-idle window held for it (_stale)
         meter.asked.clear()

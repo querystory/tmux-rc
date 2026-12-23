@@ -123,6 +123,7 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
     ("It doesn't show that. I can ask release notes if you like.", True),
     ("I don't see the migration steps in the current task.", False),  # no offer, "task"
     ("I don't know; you can ask release notes directly.", False),  # not Live's own offer
+    ("I can ask inbox sorter if you like.", False),  # an offer, to the wrong agent
 ])
 def test_an_answer_off_screen_counts_only_with_an_offer_to_ask(reply, offered):
     [case] = [c for c in cases() if c["name"] == "not_on_screen_is_offered"]

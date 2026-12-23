@@ -135,9 +135,11 @@ def main() -> int:
     every = cases(args.cases) if args.cases else cases()  # read once: what is checked is run
     named = [c.get("name") for c in every]  # a failure could hide behind a namesake
     if len(set(named)) != len(named) or not all(
-            isinstance(c.get("name"), str) and c["name"].strip() and c.get("turns")
-            for c in every):
-        ap.error("every case needs a name of its own and at least one turn")
+            isinstance(c.get("name"), str) and c["name"].strip()
+            and isinstance(c.get("turns"), list) and c["turns"]
+            and all(isinstance(t, dict) and isinstance(t.get("say"), str) and "sends" in t
+                    for t in c["turns"]) for c in every):
+        ap.error("every case needs a name of its own and a list of turns, each with say and sends")
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
 
     selected = [c for c in every if args.case in (None, c["name"])]
