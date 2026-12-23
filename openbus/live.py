@@ -172,7 +172,6 @@ class _Meter:
         # (_other_pane), kept apart so that the latter's cap never frees the former.
         self.asked: dict = {}
         self.held: dict = {}
-        self.blocked: dict = {}  # (request, pane) held off for that request alone (_held_back)
         self.spoken = 0  # the user's transcript fragments: GPT-Live marks no utterance's end
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
         self.started = time.monotonic()
@@ -542,7 +541,8 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     result = {"status": "error", "reason": "aborted"} if known else {
         "status": "rejected", "reason": "unknown tool"}
     try:
-        if known and (refused := _held_back(meter, request, call, watcher)
+        if known and (refused := _other_pane(meter, request, call)
+                                or _stale(meter, request, call, watcher)
                                 or await _honest(meter, call)):
             result = refused
         elif known:
@@ -553,9 +553,8 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
             if result["status"] == "sent":  # input went in: the window is in the conversation
                 meter.used.add(rec["pane_id"])
                 meter.reached.setdefault(request, rec["pane_id"])
-                meter.held.pop(_said(call), None)
+                meter.held.pop((_arg(call, "text"), rec["pane_id"]), None)  # a key frees none
                 meter.asked.pop(rec["pane_id"], None)
-                meter.blocked.pop((request, rec["pane_id"]), None)  # a later refusal holds again
                 if len(meter.reached) > REQUESTS_KEPT:
                     del meter.reached[next(iter(meter.reached))]
     finally:
@@ -585,36 +584,27 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
     the whole fleet; the user, not the model, says when one request should reach two windows.
     A resume only opens a window, idle: it goes, and typing into it is what this holds.
     A refused text stays held from that pane by its words, not its request: the user's next
-    words ("why?") start a new request, and the same text once went out with them."""
+    words ("why?") start a new request, and the same text once went out with them. Keys
+    there wait with it: an Enter could submit whatever is at the prompt."""
     if meter.text or fc.name not in _CONSENT - {"resume_session"}:
         return None
     held = meter.reached.get(request)
     if held in (None, _pane_arg(fc)):
-        return _awaiting(meter, meter.held, request, _said(fc), fc)
-    return _ask(meter, meter.held, request, _said(fc), {"status": "rejected", "reason": (
+        return _awaiting(meter, meter.held, request, _said(meter, fc), fc)
+    return _ask(meter, meter.held, request, _said(meter, fc), {"status": "rejected", "reason": (
         f"one window per request; this one already reached id={held}, so send nothing more for "
         "it: tell the user it goes to one window per request and ask them to say the next one "
         "as its own request; if they then ask for this in that window, send it with confirmed "
         "true")})
 
 
-def _said(fc) -> tuple | None:
-    """A text send's words (spacing aside) and pane, which a refusal holds."""
-    text = _arg(fc, "text")
-    return (" ".join(text.split()), _pane_arg(fc)) if isinstance(text, str) else None
-
-
-def _held_back(meter: _Meter, request, fc, watcher) -> dict | None:
-    """_other_pane's or _stale's refusal, which keeps the rest of its request's keys off that
-    pane: an Enter queued behind a refused text must not submit what is already at the
-    prompt. A send of its own goes through the gates again: told to, the model confirms it."""
-    key = (request, _pane_arg(fc))
-    hold = meter.blocked.get(key) if fc.name == "press_key" else None
-    refusal = (hold and hold[2]) or _other_pane(meter, request, fc) or _stale(
-        meter, request, fc, watcher)
-    if refusal and refusal is not _NOT_HEARD:
-        _ask(meter, meter.blocked, request, key, refusal)
-    return refusal
+def _said(meter: _Meter, fc) -> tuple | None:
+    """What a refusal holds a send by: a text's exact words and pane; for a key, a text held
+    for that pane, as a key acts on whatever is at its prompt."""
+    text, pane = _arg(fc, "text"), _pane_arg(fc)
+    if fc.name == "press_key":
+        return next((k for k in meter.held if k[1] == pane), None)
+    return (text, pane) if isinstance(text, str) else None
 
 
 STALE_SECONDS = 3600
@@ -642,7 +632,7 @@ def _stale(meter: _Meter, request, fc, watcher) -> dict | None:
             f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")})
     refusal = _awaiting(meter, meter.asked, request, pane, fc)
     if refusal and refusal is not _NOT_HEARD:  # and each refused text, past another's yes
-        _ask(meter, meter.held, request, _said(fc), refusal)
+        _ask(meter, meter.held, request, _said(meter, fc), refusal)
     return refusal
 
 
@@ -669,7 +659,7 @@ def _awaiting(meter: _Meter, holds: dict, request, key, fc) -> dict | None:
     return None if hold[1] < meter.spoken else _NOT_HEARD
 
 
-_NOT_HEARD = {"status": "rejected", "reason": (  # a retry, never a hold (_held_back, _stale)
+_NOT_HEARD = {"status": "rejected", "reason": (  # a retry, never a hold (_stale)
     "their yes is not heard yet: send it again with confirmed true once they have said it")}
 
 
