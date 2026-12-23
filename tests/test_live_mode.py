@@ -1566,6 +1566,31 @@ def test_voice_reaches_one_pane_per_request(monkeypatch):
     assert L._other_pane(text, 1, _FC(args={"pane_id": "%2", "text": "x"})) is None
 
 
+def test_voice_sends_only_to_the_window_it_named(monkeypatch):
+    """GPT-Live's voice speaks before its backend picks the window: a send to a window other
+    than the one the voice just named is refused, so the user is asked; words that name no
+    window, or the named one, go."""
+    meter, typed, ws, session = L._Meter("s1", "tester", P._DEFAULT[0]), [], _WS(), _Session()
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    _run(L._transcript(ws, meter, "user", "tell it to stop"))
+    for word in ("I'll tell", " the work", " window to stop."):
+        _run(L._transcript(ws, meter, "model", word))
+    for pane in ("%2", "%1"):
+        _run(L._handle_tool_call(ws, session, _FC(args={"pane_id": pane, "text": "stop"}),
+                                 _Watcher(), meter, request=pane))
+    refused, sent = (p for _, p in session.responses)
+    assert refused["status"] == "rejected" and "work" in refused["reason"]
+    assert sent["status"] == "sent" and [t[0] for t in typed] == ["%1"]
+    _run(L._transcript(ws, meter, "user", "and list the files"))
+    _run(L._transcript(ws, meter, "model", "Sure, doing that now."))  # names no window
+    _run(L._handle_tool_call(ws, session, _FC(args={"pane_id": "%2", "text": "ls"}),
+                             _Watcher(), meter, request="ls"))
+    assert session.responses[-1][1]["status"] == "sent"
+    for task in list(L._tasks):  # the post-type refreshes
+        task.cancel()
+
+
 def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     """Voice types at once into the window on screen or one idle a minute, but a send to a
     window idle for hours that the session has not reached is refused, with no card, so the

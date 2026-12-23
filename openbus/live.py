@@ -17,6 +17,7 @@ import concurrent.futures
 import contextlib
 import contextvars
 import functools
+import itertools
 import json
 import logging
 import os
@@ -203,6 +204,11 @@ class _Meter:
         if len(self._lines) > 200:
             self._lines = self._lines[-200:]
 
+    def said(self) -> str:
+        """The voice's words since the user last spoke: what it has told them it is doing."""
+        tail = itertools.takewhile(lambda ln: not ln.startswith("user: "), reversed(self._lines))
+        return "".join(ln[7:] for ln in reversed(list(tail)) if ln.startswith("model: "))
+
     def _transcript(self) -> str:
         return "\n".join(self._lines)
 
@@ -300,14 +306,15 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold())
 
 
-def _match_panes(digest: list[dict], name: str) -> tuple[list[dict], bool]:
+def _match_panes(digest: list[dict], name: str, *, loose: bool = False) -> tuple[list[dict], bool]:
     """The live panes a spoken window name may mean, best first, and whether the first
     clearly wins. A pane scores the query words that its title, window label, tool, session
     or cwd's basename (its repo, usually) holds as whole words; two adjacent words also match run
     together, so "acme linux" finds "acmelinux". A "window N" in the name keeps only panes with
     that number and counts as a word they all hold. It wins alone on top with most of the
     words: a stray extra word ("team inbox merge") still finds "team inbox", one shared
-    word decides nothing."""
+    word decides nothing; `loose` drops the "most of the words", for a sentence that names a
+    window among other words."""
     number = re.search(r"\bwindow\s+(\d+)", name, re.IGNORECASE)
     if number:
         digest = [d for d in digest if str(d.get("window_index")) == number[1]]
@@ -327,7 +334,7 @@ def _match_panes(digest: list[dict], name: str) -> tuple[list[dict], bool]:
         return len(hit) + bool(number)
 
     ranked = [t for t in sorted(((score(d), d) for d in digest), key=lambda t: -t[0]) if t[0]]
-    clear = bool(ranked) and 2 * ranked[0][0] > len(query) + bool(number) and (
+    clear = bool(ranked) and (loose or 2 * ranked[0][0] > len(query) + bool(number)) and (
         len(ranked) == 1 or ranked[1][0] < ranked[0][0])
     return [d for _, d in ranked[:5]], clear
 
@@ -537,6 +544,7 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
         "status": "rejected", "reason": "unknown tool"}
     try:
         if known and (refused := _other_pane(meter, request, call)
+                                or _unspoken(meter, call, watcher)
                                 or _stale(meter, call, watcher) or await _honest(meter, call)):
             result = refused
         elif known:
@@ -582,6 +590,24 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         f"one window per request; this one already reached id={held}, so send nothing more for "
         "it: tell the user it goes to one window per request and ask them to say the next one "
         "as its own request")}
+
+
+def _unspoken(meter: _Meter, fc, watcher) -> dict | None:
+    """Refuse a voice action on a window other than the one the voice has just told the user
+    it is acting on. GPT-Live's voice speaks before its backend picks the window, and once
+    said "the main session" while the backend sent to another. Only a window the words name
+    above every other counts; words naming none, or several alike, decide nothing."""
+    pane = _pane_arg(fc)
+    if meter.text or fc.name not in _CONSENT or not pane:
+        return None
+    digest = watcher.digest()
+    found, clear = _match_panes(digest, meter.said(), loose=True)
+    if not clear or found[0]["pane_id"] == pane:
+        return None
+    named = _pane_name(found[0], digest)
+    return {"status": "rejected", "reason": (
+        f"the voice told the user this was for {named}; nothing was sent: ask the user "
+        "which window they mean")}
 
 
 STALE_SECONDS = 3600
