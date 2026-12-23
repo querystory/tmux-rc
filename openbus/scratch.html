@@ -133,12 +133,13 @@ const root = document.documentElement, archived = root.classList.contains("archi
 // changed, a thumbnail landed) and reloads to show it, unless a filter is being typed or
 // cards are being selected. An image, which loads only on a change: the sandbox allows no fetch.
 // One ask at a time, given up on after a minute: stacked on a slow daemon, they kept it slow.
-let asking = null, asked = 0;
-const check = () => { if (document.visibilityState !== "visible" || asking && Date.now() - asked < 60000) return;
+// None once it reloads: on a daemon slower than 5s, each reload cancelled the last, unseen.
+let asking = null, asked = 0, reloading = false;
+const check = () => { if (reloading || document.visibilityState !== "visible" || asking && Date.now() - asked < 60000) return;
   const img = asking = new Image(); asked = Date.now();
   const answered = () => asking === img && !(asking = null);
   img.onerror = answered;
-  img.onload = () => { answered(); box.value || document.activeElement === box || root.classList.contains("selecting") || location.reload(); }; // however late, it changed
+  img.onload = () => { answered(); box.value || document.activeElement === box || root.classList.contains("selecting") || (reloading = true, location.reload()); }; // however late, it changed
   img.src = `./?${archived ? "archived&" : ""}seen=LISTING_TAG&t=${Date.now()}`; };
 setInterval(check, 5000);
 document.addEventListener("visibilitychange", check);

@@ -153,6 +153,7 @@ def test_pane_name_adds_the_window_only_to_tell_twins_apart():
     digest = [*twins, other]
     assert L._pane_name(twins[0], digest) == "tests · claude in qs · window 3"
     assert L._pane_name(other, digest) == "docs · claude in qs"
+    assert L._pane_name(twins[0], twins[:1]) == "tests · claude in qs"  # the next digest's own
 
 
 def test_pane_block_idle_age_suffix():

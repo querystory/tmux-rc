@@ -307,7 +307,7 @@ class Session:
             self.last_context[snapshot] = text
         # Changed digests keep every pane represented without feeding full screens
         # into the voice model's small context window or repeating unchanged panes.
-        hints = self._hints()
+        hints = await asyncio.to_thread(self._hints)  # every pane's block: off the loop
         for pane, hint in hints.items():
             if self.pane_hints.get(pane) != hint:
                 await self._hint(hint.encode()[:480].decode("utf-8", errors="ignore"))
