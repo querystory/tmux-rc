@@ -979,10 +979,11 @@ def made_by(root: Path, pane: str, *who) -> dict:
     folder takes seconds on a busy daemon, longer than the app waits, so it runs in the
     background and the last match answers. It is redone once older than MADE_FRESH, or made
     before the panes or what it read (_inputs) last changed; till then, and while an author
-    search runs, the answer is `pending`, for the app to ask again soon."""
-    searching = bool(_queued)  # before _inputs: a search that ends between is seen there
+    search runs, the answer is `pending`, for the app to ask again soon; `stale`, the pages
+    may be wrong."""
+    last = _made.get(root)  # then the queue, then _inputs: a search between is seen in one
+    searching = bool(_queued)
     births = {s["pane_id"]: s.get("birth") for s in who[0]}
-    last = _made.get(root)
     ours = bool(last) and last["births"].get(pane) == births.get(pane)  # not a new pane's
     stale = not ours or (time.monotonic() - last["at"] > MADE_FRESH or last["births"] != births
                          or last["inputs"] != _inputs(root))
@@ -992,7 +993,7 @@ def made_by(root: Path, pane: str, *who) -> dict:
         except RuntimeError:  # no thread to be had: pending, for the next ask to try again
             _MATCHING.release()
     pages = [thumbed(i) for i in last["listed"] if i["pane"] == pane] if ours else []
-    return {"pages": pages, "pending": stale or searching}
+    return {"pages": pages, "pending": stale or searching, "stale": stale}
 
 
 def _match(root: Path, who: tuple) -> None:
