@@ -1522,9 +1522,11 @@ def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):
     said = screen.replace("Welcome", "Say No to skip it.\n\nWelcome", 1)
     def offered(_system, text):
         return {**asked(_system, text), "offers": ["No"]}
-    result = classify(_pane("node"), said, offered,
-                      replies_fn=lambda *_: {"options": ["Yes, log in", "No, skip"]})
-    assert "question" not in result and result["offers"] == ["No"]
+    for buttons in ({"options": ["Yes, log in", "No, skip"]},  # ... the model's say aside
+                    {"options": ["Yes, log in", "No, skip"], "offers": []}):
+        classify_mod._replies.clear()
+        result = classify(_pane("node"), said, offered, replies_fn=lambda *_, b=buttons: b)
+        assert "question" not in result and result["offers"] == ["No"]
     # Read as text all the same: no answer_style, or a menu of the numbered steps.
     for style in ({}, {"answer_style": "menu", "options": ["Open this page", "Type in"]}):
         styled = {"question": {"prompt": "Enter code ABCD-12345", **style}}
@@ -1922,6 +1924,51 @@ def test_generated_reply_buttons_clear_the_models_free_text(replies):
     out = classify(_pane("claude"), _auto_screen(ask), _llm(model),
                    replies_fn=make({"options": buttons}))
     assert out["question"]["options"] == buttons and "free_text" not in out["question"]
+
+
+def test_the_reply_call_keeps_the_offers_its_buttons_do_not_already_say(replies):
+    """The reply call sees the parse's offers and returns those that still add something
+    beside its buttons: the model drops "no" beside "No, wait" and keeps "push"."""
+    make, calls = replies
+    ask = "Should I publish it now?"
+    screen = f'Say "push" to push it. You said "no" before the tasting.\n\n  {ask}'
+    model = lambda offers: lambda system, text: {  # noqa: E731  fresh: classify edits it
+        "question": {"prompt": ask, "answer_style": "text"}, "offers": offers}
+    buttons = ["Yes, publish it", "No, wait"]
+    for answer, offers in (({"options": buttons, "offers": ["push"]}, ["push"]),
+                           ({"options": buttons}, ["push", "no"]),  # no say: all stay
+                           ({"options": [], "offers": []}, ["push", "no"]),  # no buttons
+                           ({"options": buttons, "offers": ["Push"]}, ["push"]),  # its case
+                           ({"options": buttons, "offers": ["push it"]}, ["push", "no"])):
+        classify_mod._replies.clear()
+        out = classify(_pane("claude"), _auto_screen(screen), model(["push", "no"]),
+                       replies_fn=make(answer))
+        assert out.get("offers") == offers and out["question"].get("options") == (
+            answer["options"] or None)
+    assert calls[-1] == f'{ask}\n\nOffers: ["push", "no"]'
+    # A number is not the offer it reads as: every offer stays.
+    classify_mod._replies.clear()
+    out = classify(_pane("claude"), _auto_screen(f"{screen} Or say 7."), model(["push", "7"]),
+                   replies_fn=make({"options": buttons, "offers": [7]}))
+    assert out["offers"] == ["push", "7"]
+    # The call sees an offer as the screen shows it, not the transcript's longer block.
+    classify_mod._replies.clear()
+    out = classify(_pane("claude"), _auto_screen(screen), model(["push", "no"]),
+                   replies_fn=make({"options": buttons, "offers": ["push"]}),
+                   reply='Say "push" to push it.\n\n```\npush --tags origin\n```\n')
+    assert calls[-1] == f'{ask}\n\nOffers: ["push", "no"]'
+    assert out["offers"] == ["push --tags origin"]
+    # Two offers that expand to one block are one button: the kept one keeps it.
+    classify_mod._replies.clear()
+    out = classify(_pane("claude"), _auto_screen(f"{screen} Or no notifications."),
+                   model(["no", "no notifications"]),
+                   replies_fn=make({"options": buttons, "offers": ["no notifications"]}),
+                   reply="Pick:\n\n```\nno notifications please\n```\n")
+    assert out["offers"] == ["no notifications please"]
+    # The offers are part of what was asked: other offers ask again.
+    classify(_pane("claude"), _auto_screen(screen), model(["push"]),
+             replies_fn=make({"options": buttons}))
+    assert calls[-1] == f'{ask}\n\nOffers: ["push"]'
 
 
 def test_only_an_accept_and_a_decline_are_usable(replies):

@@ -214,6 +214,10 @@ From then on the two diverge under one session id, each in its own dir, which is
 same thing as resuming one session twice and confuses nothing that looks a session up
 by its dir.
 
+The new pane starts with the pull requests the session worked on, under the id it has
+there. They are learned from screens, and the resumed one may never show an old PR again.
+One that was never tied to a session goes along untied, as it may be an earlier one's.
+
 What is copied is decided by testing what `--resume` needs, not by copying the whole
 session's footprint. The transcript alone is enough: a second, logged-in account given
 only the `.jsonl` answered from the conversation's context, with nothing tying the session
@@ -267,13 +271,14 @@ the menu was drawn for, and it is audited with the session id and the target dir
 
 ## Moving a session to another agent
 
-Pane "…" → **Move to another agent…** carries a Claude Code conversation to Codex, or a
-Codex one to Claude Code, on one of the other agent's signed-in accounts. It is the same
-sheet, endpoint and guarantees as an account move (one request bound to the incarnation and
-session, one move at a time, the PATH check, a new window in the same session and cwd, the
-audit, **Exit the old pane**, never a kill); only what lands on the target differs. An
-earlier plan sent a short handoff file instead; the conversation itself replaced it once
-Codex's importer turned out to be scriptable with a session's path.
+Pane "…" → **Move to another agent…** offers two methods. **AI Handoff**, the default, starts
+any agent on a short brief the person edits first; it has its own endpoints and
+[design](cross-harness-handoff.md). **Full transcript**, described here, carries a Claude Code
+conversation to Codex, or a Codex one to Claude Code, on one of the other agent's signed-in
+accounts. It uses the account move's endpoint and guarantees (one request bound to the
+incarnation and session, one move at a time, the PATH check, a new window in the same session
+and cwd, the audit, never a kill); only what lands on the target differs. After either method
+the old pane is closed by hand.
 
 The target gets the conversation itself: no summary is written for the move. What Claude
 Code had already compacted arrives as Claude's own summary of it (below). Otherwise the
@@ -313,9 +318,10 @@ the history reads the same either way:
   project folder Claude Code keeps for the cwd, and resumes it with `claude --resume`. The
   person's messages come from Codex's events, since its user-role items also carry the
   context Codex injects. A long thread keeps its first message and the newest turns that
-  fit about 100k tokens, with a note where turns were left out, so the first Claude turn
-  stays affordable. Claude's transcript format is undocumented, which is the risk of this
-  direction; a writer this small is cheap to follow when it changes.
+  fit about 100k tokens, with a note where turns were left out, and a turn over a quarter of
+  that keeps only its start, so the first Claude turn stays affordable. Claude's transcript
+  format is undocumented, which is the risk of this direction; a writer this small is cheap
+  to follow when it changes.
 
 The new session then gets one first message, a **handoff note** (`agent_move.note`),
 because the history alone does not tell the new agent that it moved, that the files may
@@ -351,8 +357,7 @@ the quota that running out of is a main reason to move.
 Crossing vendors is a consent decision, unlike an account move. The last step of the sheet
 says the conversation, tool output included, goes from one vendor to the other, and gives
 the transcript's size; nothing is sent before that tap. If the import fails the move is
-refused and nothing is opened. Starting fresh with only a note for that case, and agents other than
-these two, are left for later.
+refused, nothing is opened, and the sheet offers AI Handoff instead.
 
 ## Safety
 

@@ -95,6 +95,7 @@ from . import (  # noqa: E402
     expunge,
     fit,
     google_quota,
+    handoff,
     mentions,
     plan_usage,
     pr_export,
@@ -283,11 +284,32 @@ class StaleBody(BaseModel):
     session_id: str
 
 
+class HandoffBody(BaseModel):  # bound to the pane incarnation, agent, session and account shown
+    birth: str
+    agent: Literal[handoff.TARGETS]  # the agent to carry it to
+    dir: str = ""  # its profile's config dir, for one that has accounts
+    agent_token: str
+    session_id: str = ""  # none when the source is the pane's screen
+    source_account: str = ""
+
+
+class HandoffPreviewBody(HandoffBody):
+    expected_evidence: Literal["transcript", "screen"]
+    daemon_vendor: str = ""  # who the sheet said the daemon's model sends to; none to paste
+    paste: bool = False  # the conversation itself, word for word, instead of a brief: no model
+
+
+class HandoffLaunchBody(HandoffBody):
+    brief: str = Field(max_length=20_000)
+
+
 class MoveBody(ExpungeBody):  # bound to the pane incarnation and session, likewise
     dir: str  # the target profile's config dir
     replace: bool = False  # the account has an older copy of the session: copy over it
     resume_existing: bool = False  # ...or resume that copy as it is
     agent: Literal["claude", "codex"] | None = None  # the agent to carry it to; None: its own
+    agent_token: str = ""  # the handoff sheet's agent process and account, when it sent them
+    source_account: str = ""
 
 
 class NewWindowBody(BaseModel):
@@ -609,7 +631,8 @@ async def lifespan(app: FastAPI):
     _advertise_scratch()
     app.state.push = PushManager(app.state.watcher, scratch=_scratch_dir and Path(_scratch_dir),
                                  shoot=lambda item: _sidecars([item]),
-                                 settled=lambda item: _republish(item))  # defined below
+                                 settled=lambda item: _republish(item),  # defined below
+                                 recent=_recent_scratch)
     app.state.push.start()
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota(hidden=accounts.hidden))
@@ -1095,6 +1118,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
         "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
+        "scratch_rev": push.recent_rev if push else "",  # Recent scratch's: changed, read it again
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
@@ -2508,9 +2532,7 @@ def expunge_preview(pane_id: str, birth: str):
             return {"nothing": True}
         raise
     return {"harness": s.harness, "session_id": s.session_id,
-            "files": [p.name for p in own], "shared": [p.name for p in shared],
-            # the transcript's size, for Move to another agent to say what it would send
-            "size": sum(p.stat().st_size for p in own if p.suffix == ".jsonl" and p.is_file())}
+            "files": [p.name for p in own], "shared": [p.name for p in shared]}
 
 
 @app.get("/api/panes/{pane_id}/report")
@@ -2613,6 +2635,8 @@ def move_session(pane_id: str, body: MoveBody, request: Request):
 def _move(pane_id: str, body: MoveBody, request: Request):
     detail = f"dir={body.dir[:120]!r} agent={body.agent}"
     try:
+        if body.agent_token:  # from the handoff sheet: the agent it showed, still in front
+            _handoff_source(pane_id, body.birth, body)
         pane, s, _ = _pane_session(pane_id, body.birth, body.session_id)
         cwd = os.readlink(f"/proc/{s.pid}/cwd")
     except HTTPException as e:
@@ -2631,8 +2655,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, 400, "replace or resume, not both")
     # Before copying anything, and on the PATH the window inherits: its session's own, if
     # it sets one, else the tmux server's.
-    env = tmux.show_env(pane.session)
-    path = env["PATH"] if "PATH" in env else tmux.server_path()
+    path = _session_path(pane.session)
     if path is not None and not shutil.which(agent, path=path):
         _refuse(request, "move_session", detail, 400,
                 f"{agent} is not on the tmux session's PATH, so no window could start it")
@@ -2676,7 +2699,184 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                outcome="error: copied, agent did not start")
         raise HTTPException(500, "the session was copied, but its agent did not start")
     _audit(request, "move_session", new, f"from={pane.id} {detail}")
+    if watcher := getattr(app.state, "watcher", None):
+        watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
     return {**_opened(new), "copied": copied}
+
+
+def _handoff_started(pane_id: str, to: str) -> str:
+    """Whether the launched agent "started" (one process stayed up for half a second),
+    "exited", or is "pending": still booting in a live pane after MOVE_START_S."""
+    seen, since = None, 0.0
+    deadline = time.monotonic() + MOVE_START_S
+    while time.monotonic() < deadline:
+        pane = tmux.find_pane(pane_id)
+        if pane is None or tmux.pane_dead(pane_id):
+            return "exited"
+        live, now = handoff.live_agent(pane), time.monotonic()
+        token = live.token if live and live.tool == to else None
+        if token != seen:
+            seen, since = token, now
+        elif token and now - since >= 0.5:
+            return "started"
+        time.sleep(0.05)
+    return "pending"
+
+
+def _handoff_source(pane_id: str, birth: str, expected: HandoffBody | None = None):
+    """The pane (at its agent's own cwd), its live agent, the Claude or Codex session it is
+    running (None: read the screen) and that session's account, resolved through any link;
+    refused if they are not the ones `expected` names, or in single-pane mode."""
+    _single_pane(partial(_require, None), "a handoff's new window")
+    pane = tmux.find_pane(pane_id)
+    if pane is None:
+        raise HTTPException(404, "pane not found")
+    live = handoff.live_agent(pane) if pane.pid == birth else None
+    if live is None:
+        raise HTTPException(409, "this pane changed, or no agent is in front in it")
+    session = None
+    if live.tool in ("claude", "codex"):
+        # Refused: which conversation it is can't be told, so the screen is all that is known.
+        with suppress(expunge.Refused, OSError, subprocess.CalledProcessError):
+            found = expunge.identify(pane.pid, tmux.capture_pane(pane.id), None, pane.title)
+            if (found.harness, found.pid, found.start) == (live.tool, live.pid, live.start):
+                session = replace(found, root=found.root.resolve())
+    account = str(session.root) if session else ""
+    if expected and (live.token, session.session_id if session else "", account) != (
+            expected.agent_token, expected.session_id, expected.source_account):
+        raise HTTPException(409, "the agent, conversation or account in this pane changed "
+                                 "since the menu opened: open Move again")
+    with suppress(OSError):
+        pane = replace(pane, cwd=os.readlink(f"/proc/{live.pid}/cwd"))
+    return pane, live, session, account
+
+
+def _pane_title(pane) -> str:
+    """The pane's card title, from this incarnation's snapshot only: tmux reuses ids."""
+    return next((s.get("title") for s in app.state.watcher.states
+                 if (s.get("pane_id"), s.get("birth")) == (pane.id, pane.pid)), None) or pane.title
+
+
+def _handoff_extract(pane, live, session) -> handoff.Source:
+    watcher = app.state.watcher
+    # Only PRs known to be this conversation's: an untagged one may be the pane's last one's.
+    prs = [f"{p['repo']}#{p['number']}" for p in watcher.session_prs(pane.id, session.session_id)
+           if p.get("session") and p.get("repo") and p.get("number")] if session else []
+    return handoff.extract_source(pane, live.tool, _pane_title(pane), session, prs)
+
+
+def _handoff_profile(body: HandoffBody) -> dict | None:
+    """The signed-in account a target with accounts starts on; None for one without."""
+    if body.agent not in accounts.PROVIDERS:
+        return None
+    profile = accounts.find(body.dir, body.agent)
+    if not (profile and profile["signed_in"]):
+        raise HTTPException(404, "not a signed-in account")
+    return profile
+
+
+def _require(ok: object, status: int, why: str) -> None:
+    if not ok:
+        raise HTTPException(status, why)
+
+
+def _session_path(session: str) -> str | None:
+    """The PATH a window in `session` inherits: the session's own, if it sets one, else the
+    tmux server's; None if unknown."""
+    env = tmux.show_env(session)
+    return env["PATH"] if "PATH" in env else tmux.server_path()
+
+
+def _on_path(agent: str, path: str | None) -> bool:
+    return path is None or shutil.which(AGENTS[agent]["commands"][0], path=path) is not None
+
+
+@app.get("/api/panes/{pane_id}/handoff/options")
+def handoff_options(pane_id: str, birth: str):
+    """The agents this pane's work can move to, and what would be read from it."""
+    pane, live, session, account = _handoff_source(pane_id, birth)
+    try:  # its type only: it may hold a path
+        size = sum(p.stat().st_size for p in handoff.transcript_paths(session))
+        kind = handoff.evidence_kind(session)
+    except (OSError, ValueError) as e:
+        raise HTTPException(409, f"the transcript can't be read ({type(e).__name__})") from e
+    vendor, path = None, _session_path(pane.session)
+    with suppress(ValueError, RuntimeError):  # a misconfigured endpoint: Full transcript stays
+        vendor = handoff.daemon_vendor()
+    return {
+        "source_label": handoff.label(live.tool),
+        "agent_token": live.token,
+        "session_id": session.session_id if session else "",
+        "source_account": account,
+        "evidence_kind": kind,
+        "size": size,
+        "native_targets": [{"claude": "codex", "codex": "claude"}[live.tool]]
+        if kind == "transcript" else [],
+        "daemon_vendor": vendor,
+        "targets": [{
+            "key": key, "label": handoff.label(key), "vendor": handoff.vendor(key),
+            "binary": AGENTS[key]["commands"][0], "available": _on_path(key, path),
+            "profiled": key in accounts.PROVIDERS,
+        } for key in handoff.TARGETS if key != live.tool],
+    }
+
+
+@app.post("/api/panes/{pane_id}/handoff/preview")
+def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
+    """Write the brief, or paste the conversation, for the person to review; nothing is
+    launched."""
+    detail = f"agent={body.agent}{' paste' if body.paste else ''}"
+    try:
+        _handoff_profile(body)
+        pane, live, session, _ = _handoff_source(pane_id, body.birth, body)
+        source = _handoff_extract(pane, live, session)
+        _handoff_source(pane_id, body.birth, body)  # still the one read, before it is sent
+        _require(source.evidence_kind == body.expected_evidence, 409,
+                 "what would be sent changed since it was shown: open Move again")
+        _require(body.paste or body.daemon_vendor == handoff.daemon_vendor(), 409,
+                 "who would read it changed since it was shown: open Move again")
+        preview = handoff.build_preview(source, body.paste)
+    except HTTPException as e:
+        _refuse(request, "handoff_preview", detail, e.status_code, e.detail)
+    except RuntimeError as e:  # the model's failure, which carries no transcript text
+        _audit(request, "handoff_preview", pane_id, detail, outcome="error: model")
+        raise HTTPException(502, f"the brief could not be written: {e}") from e
+    except (OSError, ValueError, subprocess.SubprocessError) as e:  # its type: it may hold a path
+        _audit(request, "handoff_preview", pane_id, detail, outcome=f"error: {type(e).__name__}")
+        raise HTTPException(409, f"the source can't be read ({type(e).__name__})") from e
+    _audit(request, "handoff_preview", pane.id, detail)
+    return preview
+
+
+@app.post("/api/panes/{pane_id}/handoff")
+def handoff_launch(pane_id: str, body: HandoffLaunchBody, request: Request):
+    """Start the target agent on the reviewed brief, in a new window of the same session and
+    cwd. The source pane is left as it is."""
+    detail, name = f"agent={body.agent}", handoff.label(body.agent)
+    try:
+        profile = _handoff_profile(body)
+        argv = handoff.launch_argv(body.agent, body.brief, profile and profile["dir"])
+        with _MOVES:
+            pane, *_ = _handoff_source(pane_id, body.birth, body)
+            _require(_on_path(body.agent, _session_path(pane.session)), 400,
+                     f"{AGENTS[body.agent]['commands'][0]} is not on the tmux session's PATH, "
+                     "so no window could start it")
+            _require(os.path.isdir(pane.cwd), 409, "the agent's working directory no longer exists")
+            title = handoff.window_title(_pane_title(pane), body.agent)
+            new = tmux.new_window(pane.session, title, argv, cwd=pane.cwd)
+            status = _handoff_started(new, body.agent)
+    except HTTPException as e:
+        _refuse(request, "handoff", detail, e.status_code, e.detail)
+    except ValueError as e:
+        _refuse(request, "handoff", detail, 400, str(e))
+    except (subprocess.CalledProcessError, OSError) as e:
+        _audit(request, "handoff", pane_id, detail, outcome="error: no window")
+        raise HTTPException(500, "the handoff window could not be opened") from e
+    if status == "exited":
+        _audit(request, "handoff", new, f"from={pane.id} {detail}", outcome="error: agent exited")
+        raise HTTPException(500, f"{name} exited immediately and did not start")
+    _audit(request, "handoff", new, f"from={pane.id} {detail} status={status}")
+    return {**_opened(new), "started": status == "started"}
 
 
 @app.post("/api/panes/{pane_id}/exit")
@@ -3215,6 +3415,8 @@ if _scratch_dir:
     @app.get("/api/panes/{pane_id}/scratch")
     def pane_scratch(pane_id: str) -> list[dict]:
         """The scratch pages this pane's session made, for its overview's Links."""
+        if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
+            raise HTTPException(503, "the daemon is starting; try again")
         states, profiles, _style, pane_of = _who()
         return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
 
@@ -3351,19 +3553,28 @@ def _visited(kind: str, key: str) -> None:
         history.visit(kind, key)
 
 
+RECENT = 5  # rows in the ☰ drawer's Recent, and its scratch
+
+
+def _recent_scratch(n: int = RECENT) -> list[dict]:
+    """The scratch pages last opened or changed, newest first (scratch.opened)."""
+    history = getattr(app.state, "history", None)
+    seen = history.visits("scratch") if history else []
+    return scratch.opened(Path(_scratch_dir), seen, n,
+                          app.state.watcher.states) if _scratch_dir else []
+
+
 @app.get("/api/recent")
-def recent(n: Annotated[int, Query(ge=1, le=50)] = 5) -> dict:
-    """The ☰ drawer's Recent: the panes and scratch pages last opened, newest first, those
-    still there. Read only as the drawer opens."""
+def recent(n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
+    """The ☰ drawer's Recent: the panes last opened and the scratch pages last opened or
+    changed, newest first, those still there. Read again as /api/state's scratch_rev moves."""
     history = getattr(app.state, "history", None)
     seen = history.visits if history else lambda _kind: []
     watcher, server = app.state.watcher, tmux.server_uid()
     alive = {pane_key(server, s["pane_id"], watcher.pane_birth(s["pane_id"])): s["pane_id"]
              for s in watcher.states}
-    pages = scratch.opened(Path(_scratch_dir), seen("scratch"), n,
-                           watcher.states) if _scratch_dir else []
     panes = [{"pane_id": alive[k], "at": at} for k, at in seen("pane") if k in alive]
-    return {"panes": panes[:n], "scratch": pages}
+    return {"panes": panes[:n], "scratch": _recent_scratch(n)}
 
 
 def _bind() -> tuple[str, int]:
