@@ -1650,8 +1650,9 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     _run(L._handle_tool_call(ws, session, date, Idle(7200), meter))  # ls's yes is not date's
     refused, held, opened, other, early, late, old, sent, entered, unasked = (
         p for _, p in session.responses)
-    assert held == opened == other == late == old == unasked == entered == refused
-    assert early != refused
+    assert other == late == old == unasked == refused and early != refused
+    assert held == opened and held["reason"].startswith("a text this request")
+    assert entered == refused  # date's hold, after ls went
     assert refused["reason"].startswith("idle 2h; confirm with the user first")
     assert "confirmed true" in refused["reason"]
     assert early["reason"].startswith("their yes is not heard yet")
@@ -1695,6 +1696,43 @@ def test_a_yes_to_a_replacement_frees_only_it(monkeypatch):
         task.cancel()
     assert [t[1] for t in typed if t[1] not in ("Enter", "C-m")] == [
         "pwd", "cat readme.md", "cat 'a b'", "cat 'a  b'"]
+
+
+def test_a_confirmed_key_goes_but_not_behind_its_refused_text(monkeypatch):
+    """A key refused at a long-idle window goes once confirmed after the user's yes, even
+    after an unmarked retry in the same request; a key behind a text refused in its own
+    request waits, however marked, until that text goes."""
+    class Idle(_Watcher):
+        def digest(self):
+            return [{**d, "idle_seconds": 7200} if d["pane_id"] == "%2" else d
+                    for d in super().digest()]
+
+    ws, session, typed = _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def asked(first):  # a fresh call: its first send refused, then the user's yes
+        meter = L._Meter("s", "a", P._DEFAULT[0])
+        send = lambda name="type_in_pane", **args: (  # noqa: E731
+            _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}), Idle(),
+                                     meter)), session.responses[-1][1]["status"])[1]
+        assert send(**first) == "rejected"
+        meter.answered = True
+        _run(L._transcript(ws, meter, "user", "yes, that one"))
+        return send
+
+    send = asked({"name": "press_key", "key": "Escape"})
+    assert send("press_key", key="Escape") == "rejected"
+    assert send("press_key", key="Escape", confirmed=True) == "sent"
+    send = asked({"text": "date"})
+    assert send(text="pwd", confirmed=True, press_enter=False) == "sent"
+    assert send(text="date", press_enter=False) == "rejected"
+    assert send("press_key", key="Enter", confirmed=True) == "rejected"
+    assert send(text="date", press_enter=False, confirmed=True) == "sent"
+    assert send("press_key", key="Enter", confirmed=True) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == ["Escape", "pwd", "date", "Enter"]
 
 
 def test_a_spoken_yes_goes_in_a_later_gpt_live_delegation(monkeypatch):
