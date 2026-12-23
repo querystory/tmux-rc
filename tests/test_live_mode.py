@@ -1572,7 +1572,8 @@ def test_a_refused_send_stays_refused_past_the_users_protest(monkeypatch):
     however they are respaced or cased, and an aside in a later request that reaches it
     frees them no more; new words to that window, and the held words to the first one, still
     go, and so do they to that window once the user asks for it there and the model marks the
-    send confirmed. Delivered, they are free again."""
+    send confirmed, even after a queued duplicate from the refused request. Delivered, they
+    are free again."""
     meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[:2]))
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
@@ -1588,7 +1589,12 @@ def test_a_refused_send_stays_refused_past_the_users_protest(monkeypatch):
     turn("why?", ("%2", " paint  the FENCE"))
     turn("now ask the painter", ("%2", "which colour?"), ("%2", "paint the fence"))
     turn("fine, the kettle then", ("%1", "paint the fence"))
-    turn("no, tell the painter that", ("%2", "paint the fence", True))
+    meter.answered = True
+    _run(L._transcript(ws, meter, "user", "no, tell the painter that"))
+    late = _FC(args={"pane_id": "%2", "text": "paint the fence"})  # the first request's, queued
+    _run(L._handle_tool_call(ws, session, late, _Watcher(), meter, 1))
+    sure = _FC(args={"pane_id": "%2", "text": "paint the fence", "confirmed": True})
+    _run(L._handle_tool_call(ws, session, sure, _Watcher(), meter))  # the answer's own call
     turn("again", ("%2", "paint the fence"))
     for task in list(L._tasks):
         task.cancel()
@@ -1603,9 +1609,9 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     model asks the user aloud: every call there is refused until their yes (an Enter after
     the refused text too, however fresh the window looks by then, or open on their screen),
     and the next send the model marks as confirmed goes hands-free. Their speaking alone
-    opens nothing: a protest once counted as a yes. A confirmed call ahead of their words (a
-    caption can land late) is told to come again, and one the user opened and spoke about
-    since is theirs again."""
+    opens nothing: a protest once counted as a yes, and a late caption of the refused request
+    is none. A confirmed answer ahead of its caption is told to come again, and a window the
+    user opened since is theirs again for a new request, never for the refused one's keys."""
     class Idle(_Watcher):
         def __init__(self, idle, active=False):
             super().__init__()
@@ -1617,25 +1623,29 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
 
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     shell = _FC(args={"pane_id": " %2 ", "text": "ls"})  # as sent, spaces and all
-    assert not L._stale(meter, shell, Idle(60))
-    assert not L._stale(meter, _FC(args={"pane_id": "%1", "text": "x"}), Idle(7200))  # ACTIVE
+    assert not L._stale(meter, 1, shell, Idle(60))
+    assert not L._stale(meter, 1, _FC(args={"pane_id": "%1", "text": "x"}), Idle(7200))
     text = L._Meter("s1", "tester", P._DEFAULT[0], text=True)  # typed: every send has a card
-    assert not L._stale(text, shell, Idle(7200))
+    assert not L._stale(text, 1, shell, Idle(7200))
     typed, ws, session = [], _WS(), _Session()
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
     enter = _FC("press_key", {"pane_id": "%2", "key": "Enter"})
     sure = _FC(args={**shell.args, "confirmed": True})
-    for fc, watcher in ((shell, Idle(7200)), (enter, Idle(5)), (enter, Idle(5, active=True)),
-                        (sure, Idle(7200))):  # the last ahead of any word of theirs
-        _run(L._handle_tool_call(ws, session, fc, watcher, meter))
+    for fc, watcher in ((shell, Idle(7200)), (enter, Idle(5)), (enter, Idle(5, active=True))):
+        _run(L._handle_tool_call(ws, session, fc, watcher, meter))  # request 1
+    _run(L._transcript(ws, meter, "user", "check the shell"))  # its own caption, landing late
+    _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))  # still request 1
+    meter.answered = True  # the model asked; its answer's call lands before its caption
+    _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))  # request 2
     _run(L._transcript(ws, meter, "user", "why?"))
-    assert L._stale(meter, shell, Idle(7200))  # a protest: not marked as a yes
-    assert not L._stale(meter, shell, Idle(7200, active=True))  # opened since, and spoken
+    assert L._stale(meter, 2, shell, Idle(7200))  # a protest: not marked as a yes
+    assert L._stale(meter, 1, enter, Idle(5, active=True))  # request 1's queued Enter: held
+    assert not L._stale(meter, 2, shell, Idle(7200, active=True))  # opened since, anew
     _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))
     _run(L._handle_tool_call(ws, session, enter, Idle(7200), meter))  # reached: goes as is
-    refused, held, opened, early, sent, entered = (p for _, p in session.responses)
-    assert held == opened == refused and early != refused
+    refused, held, opened, late, early, sent, entered = (p for _, p in session.responses)
+    assert held == opened == late == refused and early != refused
     assert refused["reason"].startswith("idle 2h; confirm with the user first")
     assert "confirmed true" in refused["reason"]
     assert early["reason"].startswith("their yes is not heard yet")
