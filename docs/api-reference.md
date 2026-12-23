@@ -36,7 +36,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET /api/prs/diff` | The changed lines of one file of one, out of local git |
 | `GET /api/prs/shot` | One of CI's screenshots of one, out of local git: before, after or the difference |
 | `POST /api/prs/resume` | Resume the closed session one came from, in a new window |
-| `GET /api/recent` | Panes and scratch pages last opened |
+| `GET /api/recent` | Panes last opened, and scratch pages last opened or changed; `/api/state`'s `scratch_rev` moves when the default five scratch rows do |
 | `GET /api/version` | Web-asset hash plus feature flags the client gates on (`live_enabled`, `docs`, `scratch`) |
 
 ### Act on a pane

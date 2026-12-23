@@ -598,7 +598,7 @@ def _stamp(log: deque, entry: dict) -> None:
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
                  wall_clock=time.time, sender=None, scratch: Path | None = None,
-                 shoot=lambda _item: None, settled=lambda _item: None):
+                 shoot=lambda _item: None, settled=lambda _item: None, recent=list):
         self.watcher = watcher
         self.store = store or PushStore()
         self.sender = sender or PushSender(self.store)
@@ -616,7 +616,7 @@ class PushManager:
         self._lock = threading.Lock()
         self.snooze_lock = threading.Lock()  # orders push enqueue/tell against snooze+forget
         self._stopping = threading.Event()
-        self._task: asyncio.Task | None = None
+        self._tasks: list[asyncio.Task] = []
         self.scratch = scratch  # the scratch dir whose pending pages notify as they land
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
         self.settled = settled  # told of every folder seen whole after a change, news or not
@@ -629,16 +629,21 @@ class PushManager:
         # The last pages that landed, as their push said it, for every open app (/api/state):
         # its notice and its Recent.
         self.news: deque[dict] = deque(maxlen=10)
+        self.recent = recent  # what the app's Recent scratch lists now (server._recent_scratch)
+        self.recent_rev = ""  # its version at the last scan, in /api/state
 
     def start(self) -> None:
-        self._task = asyncio.create_task(self._loop())
+        # Needs-you each second; scratch, which stats every folder, every ten. Recent scratch
+        # in a loop of its own: a read held up (a folder's lock) delays no alert.
+        self._tasks = [asyncio.create_task(self._loop((self.evaluate, 1), (self.landed, 10))),
+                       asyncio.create_task(self._loop((self.reread, 10)))]
 
     async def stop(self) -> None:
         self._stopping.set()
-        if self._task:
-            self._task.cancel()
+        for task in self._tasks:
+            task.cancel()
             try:
-                await self._task
+                await task
             except asyncio.CancelledError:
                 pass
         self.sender.close()
@@ -684,18 +689,28 @@ class PushManager:
             )
         return issued["pane_id"], keys
 
-    async def _loop(self) -> None:
+    async def _loop(self, *steps: tuple) -> None:
+        """Each (step, every n seconds) in turn, those after one not due skipped too."""
         for tick in itertools.count():
             await asyncio.sleep(1)
-            # Needs-you each second; scratch, which stats every folder, every ten.
-            for step in (self.evaluate, self.landed):
-                if step == self.landed and tick % 10:
+            for step, every in steps:
+                if tick % every:
                     break
                 try:
                     # Keep notification evaluation off the server event loop.
                     await asyncio.to_thread(step)
                 except Exception:
                     logger.warning("push %s failed", step.__name__, exc_info=True)
+
+    def reread(self) -> None:
+        """Every ten seconds, in a loop of its own (start): when Recent scratch changed (a
+        page made, edited, marked updating, or its agent stopped), every open app reads it
+        again. A new process's hash differs: a restart reads it too."""
+        if not self.scratch:
+            return
+        was, self.recent_rev = self.recent_rev, str(hash(json.dumps(self.recent(), sort_keys=True)))
+        if was and was != self.recent_rev:
+            self.watcher.nudge()
 
     def landed(self) -> None:
         """Each tick, read again the scratch folders whose entries, or meta.json, changed
