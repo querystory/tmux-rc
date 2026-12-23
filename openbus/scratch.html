@@ -135,11 +135,12 @@ const root = document.documentElement, archived = root.classList.contains("archi
 // One ask at a time, given up on after a minute: stacked on a slow daemon, they kept it slow.
 // None once it reloads: on a daemon slower than 5s, each reload cancelled the last, unseen.
 let asking = null, asked = 0, reloading = false;
+const reload = () => reloading || (reloading = true, location.reload()); // the app's too
 const check = () => { if (reloading || document.visibilityState !== "visible" || asking && Date.now() - asked < 60000) return;
   const img = asking = new Image(); asked = Date.now();
   const answered = () => asking === img && !(asking = null);
   img.onerror = answered;
-  img.onload = () => { answered(); reloading || box.value || document.activeElement === box || root.classList.contains("selecting") || (reloading = true, location.reload()); }; // however late, it changed
+  img.onload = () => { answered(); box.value || document.activeElement === box || root.classList.contains("selecting") || reload(); }; // however late, it changed
   img.src = `./?${archived ? "archived&" : ""}seen=LISTING_TAG&t=${Date.now()}`; };
 setInterval(check, 5000);
 document.addEventListener("visibilitychange", check);
@@ -202,7 +203,7 @@ const show = (view) => { document.getElementById("cards").classList.toggle("list
 let saved; try { saved = localStorage.getItem("tmuxrc-scratch-view"); } catch { /* sandboxed */ }
 show(saved || location.hash.slice(1) || "grid"); // big thumbnails first; List is the compact choice
 addEventListener("message", (e) => { if (e.source !== parent) return; // the app: its view and theme, or a change made
-  if (e.data?.reload) { reloading = true; location.reload(); }
+  if (e.data?.reload) reload();
   if (e.data?.idle) { busy = false; count(); } // nothing done (Delete not confirmed, or it failed): the bar again
   if (["grid", "list"].includes(e.data?.view)) show(e.data.view);
   if (typeof e.data?.light === "boolean") document.documentElement.classList.toggle("light", e.data.light); });

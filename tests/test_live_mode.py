@@ -160,10 +160,13 @@ def test_a_fleet_prompt_names_each_pane_once(monkeypatch):
     # Named afresh for every pane's heading, a fleet of 200 held the event loop for seconds.
     named, base = [], L._base
     monkeypatch.setattr(L, "_base", lambda p: named.append(p) or base(p))
-    digest = [{"pane_id": f"%{i}", "title": "tests", "activity": "waiting", "needs_you": True}
-              for i in range(50)]
-    L._pane_context(SimpleNamespace(digest=lambda: digest), screens="none")
-    assert len(named) <= 4 * len(digest)  # the index once, then each heading and Needs-you line
+    fleets = [[{"pane_id": f"%{i}", "title": "tests", "activity": "waiting", "needs_you": True}
+               for i in range(50)] for _ in range(2)]  # a call's prompt and hints, at once
+    for i in range(50):
+        for digest in fleets:
+            L._pane_name(digest[i], digest)
+    L._pane_context(SimpleNamespace(digest=lambda: fleets[0]), screens="none")
+    assert len(named) <= 2 * 50 + 2 * 50 + 3 * 50  # each indexed once; each name; the prompt
 
 
 def test_pane_block_idle_age_suffix():
