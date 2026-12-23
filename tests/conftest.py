@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from openbus import google_quota, live, push, tmux, transcript, watcher
+from openbus import google_quota, push, tmux, transcript, watcher
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -15,12 +15,6 @@ def _no_github(tmp_path_factory):
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
         yield
-
-
-@pytest.fixture(autouse=True)
-def _no_cached_codex_homes():
-    """A Codex pane's home is kept for a tick (live._codex_home): each test's panes are its own."""
-    live._codex_home.cache_clear()
 
 
 @pytest.fixture(autouse=True)

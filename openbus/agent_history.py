@@ -14,7 +14,6 @@ import logging
 import os
 import shutil
 import subprocess
-import time
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
@@ -221,6 +220,10 @@ def live(claude_home: str | None = None) -> dict | None:
     return result
 
 
+_ENTRIES = "*/**/*.md"  # every entry under the index, subagents' under their parent's
+_WALKED: dict[Path, dict[str, list[Path]]] = {}  # the index's entries by session id (_paths)
+
+
 def _entries(root: Path | None = None, only: set[str] | None = None):
     """Every index entry's front matter, read straight from the index (its documented
     contract, see agent-history/README.md) rather than via the binary: no `resolve` call
@@ -228,12 +231,8 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
     `only` these sessions', by file name, opens no other: each of thousands of opens waits
     on the GIL in a busy daemon."""
     root = root or Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
-    if only is None:
-        paths = (root / "index").glob("*/**/*.md")
-    else:  # by a walk at most a minute old: the gallery asks on every load
-        found = _paths(root, int(time.monotonic() // 60))
-        paths = (p for sid in only for p in found.get(sid, ()))
-    for path in paths:
+    index = root / "index"
+    for path in index.glob(_ENTRIES) if only is None else _paths(index, only):
         meta = {}
         try:
             with path.open() as f:
@@ -248,14 +247,17 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
         yield {**meta, "entry": str(path)}
 
 
-@functools.lru_cache(maxsize=1)
-def _paths(root: Path, _minute: int) -> dict[str, list[Path]]:
-    """Each session's index entries, by its id (a copied session's subagents share theirs):
-    one new, moved or gone shows within a minute (_minute)."""
-    out: dict[str, list[Path]] = {}
-    for path in (root / "index").glob("*/**/*.md"):
-        out.setdefault(path.stem, []).append(path)
-    return out
+def _paths(index: Path, only: set[str]) -> list[Path]:
+    """The index entries of the sessions `only` names, by the last walk's map while it still
+    holds every one of them where it was: the gallery asks for the same few on every load,
+    and a walk opens thousands of folders. A copied session's subagents share their ids."""
+    known = _WALKED.get(index, {})
+    if not (only <= known.keys() and all(os.path.isfile(p) for s in only for p in known[s])):
+        _WALKED.clear()
+        _WALKED[index] = known = {}
+        for path in index.glob(_ENTRIES):
+            known.setdefault(path.stem, []).append(path)
+    return [p for s in only for p in known.get(s, ())]
 
 
 def family(session_id: str, root: Path) -> list[dict]:

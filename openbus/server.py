@@ -3399,9 +3399,10 @@ if _scratch_dir:
         """What scratch needs to say who made a folder: the panes, their accounts, the app's
         stylesheet and the pane a running agent session is in."""
         watcher = app.state.watcher
-        states = list(watcher.states)
+        states, homes = list(watcher.states), {}  # each Codex pane's home, read once per look
         return (states, accounts.report(states, watcher.pane_birth)["profiles"],
-                WEB_DIR / "m" / "style.css", lambda entry: live.running_pane(entry, watcher))
+                WEB_DIR / "m" / "style.css",
+                lambda entry: live.running_pane(entry, watcher, homes=homes))
 
     def _republish(item: dict) -> None:
         scratch_publish.ready(Path(_scratch_dir), item["name"], WEB_DIR, app.state.push.sender.send)

@@ -1272,36 +1272,37 @@ _resume_lock = asyncio.Lock()
 _resumed: dict[str, tuple[str, str, dict, str | None]] = {}
 
 
-def running_pane(entry: dict, watcher, account: str | None = None) -> str | None:
+def running_pane(entry: dict, watcher, account: str | None = None,
+                 homes: dict | None = None) -> str | None:
     """The pane a running agent-history session is in, in THIS tmux server, or None.
     Blocking (it may ask tmux): the scratch gallery shares it. A Codex thread is in the pane
     showing it even when no process holds it (another CODEX_HOME's app-server has exited).
-    With `account`, the copy in that config dir is meant, whichever the index names."""
+    With `account`, the copy in that config dir is meant, whichever the index names.
+    `homes`, one dict shared by the calls of one look at many sessions (the gallery's), reads
+    each Codex pane's home once for all of them, not once per Codex session."""
     running = entry.get("running") or {}
     pane = (at := running.get("tmux_pane")) and tmux.running_pane(running, watcher.pane_birth(at))
     if entry.get("harness") == "codex":
         home = account or (entry.get("source") or "").rpartition("/sessions/")[0]
         home = Path(plan_usage.canonical(home)).resolve() if home else None
         # agent-history pairs a client with a held thread by id alone: it may run the copy.
-        if not (pane and _codex_in(str(running["pid"]), home)):
-            pane = _codex_pane(watcher, entry, home)
+        if not (pane and _codex_in(str(running["pid"]), home, homes)):
+            pane = _codex_pane(watcher, entry, home, homes)
     return pane or None
 
 
-def _codex_in(pid: str | None, home: Path | None) -> bool:
-    """Whether the Codex at or under this process runs on `home`, through any link; None is any."""
-    return home is None or (bool(pid) and _codex_home(pid, tuple(tmux.processes(pid))) == home)
+def _codex_in(pid: str | None, home: Path | None, homes: dict | None = None) -> bool:
+    """Whether the Codex at or under this process runs on `home`, through any link; None is any.
+    `homes`: the homes read so far in this look, by pid (running_pane)."""
+    if home is None or not pid:
+        return home is None
+    homes = {} if homes is None else homes
+    if pid not in homes:
+        homes[pid] = plan_usage.home("codex", plan_usage.pane_env(pid, "codex")).resolve()
+    return homes[pid] == home
 
 
-@functools.lru_cache(maxsize=512)
-def _codex_home(pid: str, _tree: tuple) -> Path:
-    """The Codex home under this process, read again once the processes under it change
-    (_tree): a Codex started again there is a new process. The scratch gallery asks it of
-    every Codex pane for every running Codex session."""
-    return plan_usage.home("codex", plan_usage.pane_env(pid, "codex")).resolve()
-
-
-def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
+def _codex_pane(watcher, entry: dict, home: Path | None, homes: dict | None) -> str | None:
     """The one watched Codex pane showing this thread: its id on the status bar, else its
     name (expunge.codex_thread). Codex's app-server daemon, not the terminal client, holds
     a thread's rollout, so the process that proves it's running names no pane. Only status
@@ -1311,7 +1312,8 @@ def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
     codex = {d["pane_id"]: d.get("title") or "" for d in watcher.digest()
              if d.get("tool") == "codex"}
     sid = entry["session_id"]
-    codex = {p: title for p, title in codex.items() if _codex_in(watcher.pane_birth(p), home)}
+    codex = {p: title for p, title in codex.items()
+             if _codex_in(watcher.pane_birth(p), home, homes)}
     panes = {p for p in codex if sid in codex_status_segments(_screen(watcher, p))}
     if not panes and home:
         shown, names = codex_status_line(home), codex_names(home)

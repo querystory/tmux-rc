@@ -594,21 +594,22 @@ def test_a_codex_pane_counts_through_a_linked_account_folder(tmp_path, monkeypat
     assert L.running_pane(entry, w, f"{tmp_path}/other") is None
 
 
-def test_a_codex_panes_home_is_read_again_only_once_its_processes_change(monkeypatch):
-    # The gallery asks every Codex pane's home for each running Codex session: one read of
-    # the agent's environment serves them all, until a Codex started again under the pane
-    # (a new process, perhaps on another account) is read afresh.
-    reads, trees = [], {"7": ("7", "70"), "8": ("8", "80")}
-    monkeypatch.setattr(L.plan_usage, "pane_env", lambda pid, _tool: reads.append(pid)
-                        or {"CODEX_HOME": f"/x/{trees[pid][-1]}"})
-    monkeypatch.setattr(L.tmux, "processes", lambda pid: iter(trees[pid]))
-    assert L._codex_in("7", Path("/x/70"))
-    assert L._codex_in("7", Path("/x/70"))
-    assert not L._codex_in("8", Path("/x/70"))
+def test_one_look_reads_each_codex_panes_home_once(monkeypatch):
+    # The gallery asks every Codex pane's home for each running Codex session: within one
+    # look a pane's environment is read once, and the next look reads it afresh (a Codex
+    # started again there may be on another account).
+    reads, env = [], {"7": "/x/a", "8": "/x/b"}
+    monkeypatch.setattr(L.plan_usage, "pane_env",
+                        lambda pid, _tool: reads.append(pid) or {"CODEX_HOME": env[pid]})
+    look = {}
+    assert L._codex_in("7", Path("/x/a"), look)
+    assert L._codex_in("7", Path("/x/a"), look)
+    assert not L._codex_in("8", Path("/x/a"), look)
     assert reads == ["7", "8"]
-    trees["7"] = ("7", "71")
-    assert not L._codex_in("7", Path("/x/70"))
-    assert reads == ["7", "8", "7"]
+    env["7"] = "/x/b"
+    assert L._codex_in("7", Path("/x/b"))  # no look: read again
+    assert L._codex_in("7", Path("/x/b"), {})
+    assert reads == ["7", "8", "7", "7"]
 
 
 def test_a_codex_session_is_asked_after_in_the_account_it_is_in(monkeypatch):
