@@ -3699,6 +3699,8 @@ if _scratch_dir:
             raise HTTPException(503, "the daemon is starting; try again")
         made = scratch.made_by(Path(_scratch_dir), pane_id, list(app.state.watcher.states), [],
                                _pane_of)
+        if not pending and made["pending"]:  # what an app from before asks again soon
+            raise HTTPException(503, "still matching; try again")
         return made if pending else made["pages"]
 
     @app.get("/scratch/", include_in_schema=False)

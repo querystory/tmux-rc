@@ -1757,7 +1757,7 @@ function paneAsk(path, shape) {
   };
 }
 // The scratch pages a pane's session made: they stay in Links as long as they exist.
-const scratchPages = paneAsk("scratch?pending=1", (answer) => answer.pages.map(pageLink));
+const scratchPages = paneAsk("scratch?pending=1", (answer) => (answer.pages ?? answer).map(pageLink)); // a bare list from a daemon before
 const pageLinks = (pane) => (!onPeer(pane) && scratchPages(pane)) || [];
 const prChanges = paneAsk("prs", (answer) => answer.prs); // the lines its pull requests change, by link
 
