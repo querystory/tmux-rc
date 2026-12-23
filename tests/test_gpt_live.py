@@ -414,9 +414,13 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
         ]
     )
     asyncio.run(drain(s))
-    assert [m.get("role") for m in s.browser.messages[:3]] == ["user", "model", "user"]
-    assert s.browser.messages[2]["new_segment"]
-    assert s.browser.messages[3]["sample_rate"] == 16000
+    # Each of the user's words tells the phone to drop the voice it has queued.
+    said = [m for m in s.browser.messages if m["type"] != "interrupted"]
+    assert [m["type"] for m in s.browser.messages] == [
+        "transcript", "interrupted", "transcript", "transcript", "interrupted", "audio"]
+    assert [m.get("role") for m in said[:3]] == ["user", "model", "user"]
+    assert said[2]["new_segment"]
+    assert said[3]["sample_rate"] == 16000
     assert s.work.empty() and not s.ws.sent
     assert list(s.meter.heard) == ["hello", "again"]  # what a relay's label is checked against
 

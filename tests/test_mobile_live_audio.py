@@ -222,6 +222,14 @@ class Context {
   }
   createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
   createGain() { return {gain: {}, connect() {}, disconnect() {}}; }
+  // Playback: each source records when it was scheduled and whether it was stopped.
+  createBuffer(_channels, length, rate) {
+    return {duration: length / rate, getChannelData: () => new Float32Array(length)};
+  }
+  createBufferSource() {
+    const source = {connect() {}, start(at) { this.at = at; }, stop() { this.stopped = true; }};
+    (this.sources ||= []).push(source); return source;
+  }
 }
 class Socket {
   static OPEN = 1; static CLOSED = 3;
@@ -269,7 +277,7 @@ const sandbox = {document, window, navigator, caches, Response, AudioContext: Co
     }
     pause() {this.paused = true; this.onpause?.();}
   },
-  URLSearchParams, location: {protocol: 'https:', host: 'test'},
+  URLSearchParams, atob, location: {protocol: 'https:', host: 'test'},
   localStorage: {getItem() {}, setItem() {}},
   setTimeout: (fn, ms) => {timers.add(Object.assign(fn, {ms})); return fn;},
   clearTimeout: (fn) => timers.delete(fn)};
@@ -963,3 +971,25 @@ def test_a_waiting_card_keeps_the_chat_reconnecting():
   assert.match(status(), /disconnected/);
 })().catch(error => {console.error(error); process.exitCode = 1;});
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_talking_over_the_voice_drops_what_is_queued_and_plays_on_from_now():
+    """The phone queued seconds of voice behind what it was playing and, told nothing when the
+    user talked over it, played them all out. Told so, it stops every queued source, and the
+    next words play from now rather than after the dropped queue."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening'})});
+const ctx = contexts[0], second = Buffer.alloc(32000).toString('base64');  // 1 s at 16 kHz
+ctx.currentTime = 0;
+for (let i = 0; i < 4; i++)
+  sockets[0].onmessage({data: JSON.stringify({type: 'audio', data: second, sample_rate: 16000})});
+assert.deepEqual(ctx.sources.map((s) => s.at), [0, 1, 2, 3]);  // four seconds queued
+ctx.currentTime = 0.4;  // the user starts talking 0.4 s in
+sockets[0].onmessage({data: JSON.stringify({type: 'interrupted'})});
+assert.ok(ctx.sources.every((s) => s.stopped));
+sockets[0].onmessage({data: JSON.stringify({type: 'audio', data: second, sample_rate: 16000})});
+assert.equal(ctx.sources.at(-1).at, 0.4);  // not at 4 s, behind the dropped queue
+assert.ok(!ctx.sources.at(-1).stopped);
+""")
