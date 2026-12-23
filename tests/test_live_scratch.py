@@ -69,6 +69,8 @@ def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(
     assert refreshed.endswith(", updated 2m ago")
     assert making.endswith(", still being made")
     assert _read({"folder": "launch-notes"})["reason"].startswith("still being made")
+    listed = _read({})  # no folder: the list as it stands now
+    assert listed["status"] == "ok" and listed["pages"][0].startswith('- folder "launch-notes"')
 
 
 def test_without_scratch_there_is_no_list_and_no_tool(monkeypatch, tmp_path):

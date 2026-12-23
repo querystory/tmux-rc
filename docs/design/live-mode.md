@@ -207,7 +207,10 @@ Deliberately **absent**: pane switching (the model doesn't need focus to act —
 the obvious v0.2; `POST /api/windows` already opens configured launchers),
 kill/destroy (destructive, needs the risk tiers in
 [the control plane](agentic-control-plane.md)), and any read tool for pane state (state
-is pushed, not pulled). Scratch pages are the one thing pulled; see below.
+is pushed as summaries). What is pulled on demand: a scratch page (below), and one pane
+read whole with read_pane, its screen's end and, for a Claude or Codex agent, its last
+turns from its transcript, bounded, for saying what a window did rather than guessing
+from its summary.
 
 ## Scratch pages: an index pushed, a page pulled
 
