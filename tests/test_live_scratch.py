@@ -67,7 +67,8 @@ def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(
     pages = L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1]
     refreshed, making = pages.splitlines()[1], pages.splitlines()[0]
     assert refreshed.startswith('- folder "price-board"') and " — created " in refreshed
-    assert ", updated " in refreshed and "(355d ago)" not in refreshed.split(", updated ")[1]
+    assert " — created 2026-01-02T03:04:05+00:00 (" in refreshed  # its stamp, not a file's
+    assert refreshed.endswith(", updated " + L._iso(now - 120))
     assert making.endswith(", still being made")
     assert _read({"folder": "launch-notes"})["reason"].startswith("still being made")
     listed = _read({})  # no folder: the list as it stands now

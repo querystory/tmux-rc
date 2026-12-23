@@ -1861,12 +1861,12 @@ def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(
     got = session.responses[0][1]
     said = got["conversation"]
     assert got["status"] == "ok" and got["screen"] == "one\ntwo\nthree"
-    # The newest that fit, in order: turn 11 (the agent's, spanning 03:44 to 03:46), then 10...
-    numbers = [t["text"].rsplit(" ", 1)[-1] for t in said]
-    assert numbers == [str(i) for i in range(12 - len(said), 12)]
-    assert 1 < len(said) < 12
-    assert said[-1]["began"].endswith(", 16m ago") and said[-1]["ended"].endswith(", 14m ago")
-    assert said[-2]["began"] == said[-2]["ended"] and said[-2]["began"].endswith(", 20m ago")
+    assert got["now"] == "2026-01-02T04:00:00+00:00"
+    # Each message apart, with its own time: the newest that fit (8 of them: four capped turns
+    # and their short follow-ups), in order.
+    assert [(t["text"].rsplit(" ", 1)[-1], t["at"][11:16]) for t in said] == [
+        ("7", "03:28"), ("7", "03:30"), ("8", "03:32"), ("9", "03:36"), ("9", "03:38"),
+        ("10", "03:40"), ("11", "03:44"), ("11", "03:46")]
     assert all(len(t["text"]) <= L.PANE_TURN_CHARS for t in said)
     assert len(got["screen"]) + sum(len(t["text"]) for t in said) <= L.SCRATCH_TEXT_CHARS
     assert L._read_pane({"pane_id": "%2"}, _Watcher(), {})["conversation"] == []
