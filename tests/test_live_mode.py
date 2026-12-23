@@ -1611,7 +1611,7 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     and the next send the model marks as confirmed goes hands-free. Their speaking alone
     opens nothing: a protest once counted as a yes, and a late caption of the refused request
     is none for its own calls. A confirmed answer ahead of its caption is told to come
-    again."""
+    again, and a yes to one refused text is none to another."""
     class Idle(_Watcher):
         def __init__(self, idle, active=False):
             super().__init__()
@@ -1632,7 +1632,9 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
     enter = _FC("press_key", {"pane_id": "%2", "key": "Enter"})
     sure = _FC(args={**shell.args, "confirmed": True})
-    for fc, watcher in ((shell, Idle(7200)), (enter, Idle(5)), (enter, Idle(5, active=True))):
+    date = _FC(args={"pane_id": "%2", "text": "date"})
+    for fc, watcher in ((shell, Idle(7200)), (enter, Idle(5)), (enter, Idle(5, active=True)),
+                        (date, Idle(7200))):
         _run(L._handle_tool_call(ws, session, fc, watcher, meter))  # request 1
     meter.answered = True  # the model asked; its answer's call lands before its caption
     _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))  # request 2
@@ -1645,8 +1647,10 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     _run(L._handle_tool_call(ws, session, shell, Idle(7200, active=True), meter))
     _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))
     _run(L._handle_tool_call(ws, session, enter, Idle(7200), meter))  # reached: goes as is
-    refused, held, opened, early, late, old, sent, entered = (p for _, p in session.responses)
-    assert held == opened == late == old == refused and early != refused
+    _run(L._handle_tool_call(ws, session, date, Idle(7200), meter))  # ls's yes is not date's
+    refused, held, opened, other, early, late, old, sent, entered, unasked = (
+        p for _, p in session.responses)
+    assert held == opened == other == late == old == unasked == refused and early != refused
     assert refused["reason"].startswith("idle 2h; confirm with the user first")
     assert "confirmed true" in refused["reason"]
     assert early["reason"].startswith("their yes is not heard yet")

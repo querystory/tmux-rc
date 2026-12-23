@@ -618,15 +618,17 @@ def _stale(meter: _Meter, request, fc, watcher) -> dict | None:
     d = next((d for d in watcher.digest() if d["pane_id"] == pane), None)
     if meter.text or fc.name not in _CONSENT or not d or pane in meter.used:
         return None
-    if pane in meter.asked:  # held, whatever the window printed or showed since
-        return _awaiting(meter, meter.asked, request, pane, fc)
     idle = d.get("idle_seconds")
-    if (d.get("activity") != "idle" or d.get("tmux_active")
-            or not isinstance(idle, (int, float)) or idle <= STALE_SECONDS):
-        return None
-    return _ask(meter, meter.asked, request, pane, {"status": "rejected", "reason": (
-        f"idle {_fmt_age(idle)}; confirm with the user first that they want it in "
-        f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")})
+    if pane not in meter.asked:  # once held, whatever the window printed or showed since
+        if (d.get("activity") != "idle" or d.get("tmux_active")
+                or not isinstance(idle, (int, float)) or idle <= STALE_SECONDS):
+            return None
+        _ask(meter, meter.asked, request, pane, {"status": "rejected", "reason": (
+            f"idle {_fmt_age(idle)}; confirm with the user first that they want it in "
+            f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")})
+    if refusal := _awaiting(meter, meter.asked, request, pane, fc):  # and each refused text,
+        _ask(meter, meter.held, request, _said(fc), meter.asked[pane][2])  # past another's yes
+    return refusal
 
 
 def _ask(meter: _Meter, holds: dict, request, key, refusal: dict) -> dict:
