@@ -17,8 +17,10 @@ test("one check at a time, given up on after a minute, whose late answer still r
   assert.equal(asks.length, 2); // given up on
   asks[1].onerror(); check();
   assert.equal(asks.length, 3); // answered, nothing changed: the next may ask
-  asks[0].onload();
-  assert.equal(reloads, 1); // however late
-  asks[2].onerror(); now += 60000; check();
-  assert.equal(asks.length, 3); // reloading: no ask, whose answer would cancel that reload
+  now += 60000; check();
+  assert.equal(asks.length, 4); // that one given up on too
+  asks[0].onload(); asks[3].onload();
+  assert.equal(reloads, 1); // however late, and only once: a second would cancel the first
+  now += 60000; check();
+  assert.equal(asks.length, 4); // reloading: no ask, whose answer would cancel that reload
 });

@@ -277,19 +277,22 @@ def _pane_name(d: dict, digest: list[dict] = ()) -> str:
     rows do; the card's Open button shows which, and the audit has the pane address. Newlines
     collapse so a stray title can't split the heading. Every pane of `digest` is named once
     per digest, not once per pane asked: a prompt names each pane, and that, squared on a
-    fleet of 200, held the event loop for seconds."""
-    seen, names = _named[0]
-    if seen is not digest:
+    fleet of 200, held the event loop for seconds. A few digests are kept, as a call's
+    prompt and its hints are built from two at once."""
+    names = next((n for seen, n in _named[0] if seen is digest), None)
+    if names is None:
         names = {}
         for p in digest:
             names.setdefault(_base(p), set()).add(p["pane_id"])
-        _named[0] = (digest, names)  # one swap: a thread naming meanwhile sees either whole
+        _named[0] = ((digest, names), *_named[0][:7])  # one swap: safe for a thread reading
     name, win = _base(d), d.get("window_index")
-    twin = bool(names.get(name, set()) - {d.get("pane_id")})
+    group = names.get(name, ())
+    twin = bool(group) and (len(group) > 1 or d.get("pane_id") not in group)
     return f"{name} · window {win}" if twin and win not in (None, "") else name
 
 
-_named: list[tuple] = [((), {})]  # the digest _pane_name last named, and its pane ids by name
+_named: list[tuple] = [()]  # the digests _pane_name last named, newest first, each with
+# its pane ids by name
 
 
 def _base(p: dict) -> str:

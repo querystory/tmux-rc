@@ -156,6 +156,16 @@ def test_pane_name_adds_the_window_only_to_tell_twins_apart():
     assert L._pane_name(twins[0], twins[:1]) == "tests · claude in qs"  # the next digest's own
 
 
+def test_a_fleet_prompt_names_each_pane_once(monkeypatch):
+    # Named afresh for every pane's heading, a fleet of 200 held the event loop for seconds.
+    named, base = [], L._base
+    monkeypatch.setattr(L, "_base", lambda p: named.append(p) or base(p))
+    digest = [{"pane_id": f"%{i}", "title": "tests", "activity": "waiting", "needs_you": True}
+              for i in range(50)]
+    L._pane_context(SimpleNamespace(digest=lambda: digest), screens="none")
+    assert len(named) <= 4 * len(digest)  # the index once, then each heading and Needs-you line
+
+
 def test_pane_block_idle_age_suffix():
     # Idle panes carry their AGE ("idle for 2d") — the prompt's targeting ladder says a
     # long-idle pane is rarely where a new instruction is destined, so the model needs
