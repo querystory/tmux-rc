@@ -1518,11 +1518,12 @@ function paneAsk(path, shape) {
     const id = pane?.pane_id, key = paneKey(id), had = kept.get(key); // a reused id is another pane
     if (id && overviewVisible() && !document.hidden && !(overviewFolded && effectiveLayout() === "side") && !(had?.at > Date.now() - 60000)) {
       kept.set(key, { at: Date.now(), value: had?.value });
-      request(paneUrl(id, path)).then((answer) => {
-        kept.set(key, { at: Date.now() - (answer.pending ? 58000 : 0), value: shape(answer) });
-        const repaint = () => { if (paneKey(active) === key) renderRichContent(panes.find((p) => p.pane_id === active)); };
-        repaint(); if (answer.pending) setTimeout(repaint, 2100);
-      }, () => kept.set(key, { at: Date.now() - 55000, value: had?.value })); // asked again in 5s
+      const repaint = () => { if (paneKey(active) === key) renderRichContent(panes.find((p) => p.pane_id === active)); };
+      const settle = (value, soon) => { // soon: asked again in 2s
+        kept.set(key, { at: Date.now() - (soon ? 58000 : 0), value }); repaint(); if (soon) setTimeout(repaint, 2100);
+      };
+      // A 503 is a daemon not ready to answer yet (starting): no answer, so asked again soon too.
+      request(paneUrl(id, path)).then((answer) => settle(shape(answer), answer.pending), (error) => error.status === 503 && settle(had?.value, true));
     }
     return had?.value;
   };
