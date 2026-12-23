@@ -363,6 +363,19 @@ def test_screen_inferred_omp_drops_a_rejected_questions_tables():
     assert not result.get("question") and not result.get("tables")
 
 
+def test_omp_retry_that_clears_subagents_drops_the_first_reads_roster():
+    first = {"tool": "omp", "activity": "waiting", "waiting_on": "user",
+             "question": {"prompt": "Which color do you prefer?", "answer_style": "text"},
+             "subagents": [{"label": "scout", "state": "running"}]}
+    retry = {"tool": "omp", "activity": "idle", "subagents": [],
+             "question": {"prompt": "Which shade?", "answer_style": "text"}}
+    reads = iter([first, retry])
+    result = classify(_pane("omp", "π > Colors"),
+                      f"\x1e[visible screen]\x1f\n{_RECEIPT} π > ◒ GPT-5.5\n",
+                      lambda system, text: next(reads))
+    assert not result.get("subagents") and not result.get("agents")
+
+
 @pytest.mark.parametrize(
     ("checked", "unchecked"), [("☑", "☐"), ("[x]", "[ ]"), ("\uf14a", "\uf096")],
 )
