@@ -173,13 +173,14 @@ server.app.state.watcher.states = [{"pane_id": "%1"}]
 (rev.parent / "mine").mkdir()
 (rev.parent / "mine" / "index.html").write_text("mine")
 (rev.parent / "mine" / "meta.json").write_text('{"title": "Mine", "pane": "%1"}')
-cold = c.get("/api/panes/%251/scratch?pending=1").json()  # matched in the background
+cold = ask()  # matched in the background: an app from before asks again soon
 with server.scratch._MATCHING:
     pass
 made = c.get("/api/panes/%251/scratch?pending=1").json()
 links = [p["href"] for p in c.get("/api/panes/%251/scratch").json()]  # an app from before
-print(starting, ask(), int(cold == {"pages": [], "pending": True} and links == ["mine/"]
-                           and made == {"pages": made["pages"], "pending": False}),
+print(starting, ask(), int(cold == 503 and links == ["mine/"]
+                           and [p["href"] for p in made["pages"]] == links
+                           and not made["pending"]),
       c.get("/api/panes/%259/scratch").status_code)
 """
 

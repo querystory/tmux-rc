@@ -866,13 +866,21 @@ def test_a_panes_pages_answer_at_once(tmp_path, monkeypatch):
     assert time.monotonic() - start < 2
     found.set()
     assert _made_by(tmp_path, "%9", states) == _made_by(tmp_path, "%9", states)
-    # Changed scratch answers from the last match at once while it is matched again.
+    # An expired match, or a changed scratch, answers at once while it is matched again.
     held, real = threading.Event(), scratch.resolve
     monkeypatch.setattr(scratch, "resolve", lambda *a, **k: (held.wait(5), real(*a, **k))[1])
-    _folder(tmp_path, "next", time.time(), {"pane": "%9"})
-    assert ask() == (["mine/"], True)
-    held.set()
-    assert [m["href"] for m in _made_by(tmp_path, "%9", states)] == ["next/", "mine/"]
+
+    def redone(change, pages: list[str]) -> None:
+        change()
+        start = time.monotonic()
+        assert ask() == (["mine/"], True)
+        assert time.monotonic() - start < 1  # not held for the match
+        monkeypatch.setattr(scratch, "MADE_FRESH", 10)
+        held.set()
+        assert [m["href"] for m in _made_by(tmp_path, "%9", states)] == pages
+        held.clear()
+    redone(lambda: monkeypatch.setattr(scratch, "MADE_FRESH", -1), ["mine/"])
+    redone(lambda: _folder(tmp_path, "next", time.time(), {"pane": "%9"}), ["next/", "mine/"])
     # A new pane given the old one's id is not shown its pages.
     states[0]["birth"] = "8"
     assert ask() == ([], True)
