@@ -49,6 +49,9 @@ _LOCK = threading.Lock()
 SEARCHER = "scratch-writers"  # the author search's thread
 _QUEUE = threading.Lock()
 _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
+MADE_FRESH = 10  # seconds made_by answers from one match of every folder
+_MATCHING = threading.Lock()  # one such match at a time
+_made: dict[Path, tuple] = {}  # the last, by scratch dir: when, its folders, a search out
 _ACT = threading.Lock()  # one Archive, Restore or Delete batch at a time
 _BIND = threading.Lock()  # one bind() read-merge-replace at a time
 _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors, descriptions)
@@ -961,13 +964,32 @@ def makers(root: Path) -> list[dict]:
     return found
 
 
-def made_by(root: Path, pane: str, *who) -> list[dict]:
+def made_by(root: Path, pane: str, *who) -> dict:
     """The pages this pane's session made, newest first, linked from its overview for as
     long as they exist: matched as the gallery's cards are (resolve, `who` as for it), so
-    one made before a restore still finds the session in its new pane."""
-    listed = items(root)
-    resolve(listed, *who, wait=True)  # the app keeps this list a minute: whole, or not yet
-    return [thumbed(i) for i in listed if i["pane"] == pane]
+    one made before a restore still finds the session in its new pane. Matching every
+    folder takes seconds on a busy daemon, longer than the app waits, so the last match
+    answers and one older than MADE_FRESH is redone in the background; `pending` asks the
+    app to ask again soon, then and while a new folder's author is first searched for."""
+    if root not in _made:  # the first ask since the daemon started: no match to answer yet
+        _MATCHING.acquire()
+        _match(root, who)
+    at, listed, searching = _made[root]
+    stale = time.monotonic() - at > MADE_FRESH
+    if stale and _MATCHING.acquire(blocking=False):
+        threading.Thread(target=_match, args=(root, who), daemon=True, name="scratch-made-by").start()
+    return {"pages": [thumbed(i) for i in listed if i["pane"] == pane], "pending": stale or searching}
+
+
+def _match(root: Path, who: tuple) -> None:
+    """made_by's match of every folder, made holding _MATCHING, which it lets go."""
+    try:
+        listed = items(root)
+        searching = bool(_writers(listed, wait=False))  # in the background, as the gallery's
+        resolve(listed, *who)
+        _made[root] = (time.monotonic(), listed, searching)
+    finally:
+        _MATCHING.release()
 
 
 def thumbed(i: dict) -> dict:

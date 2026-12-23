@@ -174,7 +174,7 @@ server.app.state.watcher.states = [{"pane_id": "%1"}]
 (rev.parent / "mine").mkdir()
 (rev.parent / "mine" / "index.html").write_text("mine")
 (rev.parent / "mine" / "meta.json").write_text('{"title": "Mine", "pane": "%1"}')
-links = [p["href"] for p in c.get("/api/panes/%251/scratch").json()]
+links = [p["href"] for p in c.get("/api/panes/%251/scratch").json()["pages"]]
 print(starting, ask(), int(links == ["mine/"]), c.get("/api/panes/%259/scratch").status_code)
 """
 
