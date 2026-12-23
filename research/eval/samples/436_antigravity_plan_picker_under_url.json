@@ -1,7 +1,7 @@
 {
-  "description": "Invented Antigravity CLI plan picker after sign-in: numbered rows each with a description line under it, a > highlight, and a long wrapped upgrade URL between the list and its \"↑/↓ Navigate · enter Select\" footer. agy drops a digit here (it neither moves nor commits), so a menu answer does nothing; it must be a cursor list walked with Down/Up and committed with Enter.",
+  "description": "Invented Antigravity CLI plan picker right after sign-in, dim markers as the daemon captures them: numbered rows, each with a dim description line, under a > highlight, then a dim upgrade line and a long wrapped URL between the list and its \"↑/↓ Navigate · enter Select\" footer. agy drops a digit here (it neither moves nor commits), so a menu answer does nothing and the phone says the tap didn't take; it must be a cursor list walked with Down/Up and committed with Enter.",
   "current_command": "agy",
-  "capture": "\n     ▄▀▀▄\n    ▀▀▀▀▀▀\n   ▀▀▀▀▀▀▀▀\n  ▄▀▀    ▀▀▄\n ▄▀▀      ▀▀▄\n\n Signed in as river.otter@example.com\n\n Select plan\n\n Your plans\n Team and organisation plans for this account appear here.\n\n > 1. Studio Team Basic\n      Higher usage limits, managed by your organisation\n   2. Other plan options\n      Use an organisation plan or a cloud project. Team plans are listed\n      automatically.\n   3. Sign out\n\n Upgrade for higher limits and uninterrupted access.\n https://accounts.example.com/chooser?continue=https%3A%2F%2Fbilling.example.com%2Fupgrade%3F\n source%3Dcli%26plan%3Dteam%26campaign%3Dout_of_credits%26ref%3Dterminal_prompt%26session%3Da\n bc123def456\n\n   ↑/↓ Navigate · enter Select\n\n\n",
+  "capture": "\n     ▄▀▀▄\n    ▀▀▀▀▀▀\n   ▀▀▀▀▀▀▀▀\n  ▄▀▀    ▀▀▄\n ▄▀▀      ▀▀▄\n\n ⟪dim⟫Signed in as river.otter@example.com⟪/dim⟫\n\n Select plan\n\n Your plans\n ⟪dim⟫Team and organisation plans for this account appear here.⟪/dim⟫\n\n > 1. Studio Team Basic\n      ⟪dim⟫Higher usage limits, managed by your organisation\n⟪/dim⟫   2. Other plan options\n      ⟪dim⟫Use an organisation plan or a cloud project. Team plans are listed\n      automatically.\n⟪/dim⟫   3. Sign out\n\n ⟪dim⟫Upgrade for higher limits and uninterrupted access.\n ⟪/dim⟫https://accounts.example.com/chooser?continue=https%3A%2F%2Fbilling.example.com%2Fupgrade%3F\n source%3Dcli%26plan%3Dteam%26campaign%3Dout_of_credits%26ref%3Dterminal_prompt%26session%3Da\n bc123def456\n\n   ↑/↓⟪dim⟫ Navigate · ⟪/dim⟫enter⟪dim⟫ Select⟪/dim⟫\n",
   "expected": {
     "tool": "antigravity",
     "activity": "waiting",
@@ -19,5 +19,8 @@
       "picker": true
     },
     "headline": "Choosing a plan for Antigravity CLI after signing in"
-  }
+  },
+  "prior": [
+    "\n     ▄▀▀▄\n    ▀▀▀▀▀▀\n   ▀▀▀▀▀▀▀▀\n  ▄▀▀    ▀▀▄\n ▄▀▀      ▀▀▄\n\n ⣻  Signing in...\n\n  shift+up/down⟪dim⟫ Navigate⟪/dim⟫\n"
+  ]
 }
