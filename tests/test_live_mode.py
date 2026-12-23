@@ -1843,9 +1843,10 @@ def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(
         def record(minute, said):
             if agent == "codex":
                 kind = "user_message" if who == "user" else "agent_message"
-                return {"timestamp": f"2026-01-02T03:{minute:02d}:00Z", "type": "event_msg",
+                return {"timestamp": f"2026-01-02T03:{minute:02d}:{minute:02d}.5Z",
+                        "type": "event_msg",
                         "payload": {"type": kind, "message": said}}
-            return {"type": who, "timestamp": f"2026-01-02T03:{minute:02d}:00Z",
+            return {"type": who, "timestamp": f"2026-01-02T03:{minute:02d}:{minute:02d}.5Z",
                     "origin": {"kind": "human"}, "message": {"role": who, "content":
                     said if who == "user" else [{"type": "text", "text": said}]}}
         said = [record(i * 4, text)] + ([record(i * 4 + 2, f"and again {i}")] if who ==
@@ -1861,12 +1862,12 @@ def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(
     got = session.responses[0][1]
     said = got["conversation"]
     assert got["status"] == "ok" and got["screen"] == "one\ntwo\nthree"
-    assert got["now"] == "2026-01-02T04:00:00+00:00"
+    assert got["now"] == "2026-01-02T04:00:00.000+00:00"
     # Each message apart, with its own time: the newest that fit (8 of them: four capped turns
     # and their short follow-ups), in order.
-    assert [(t["text"].rsplit(" ", 1)[-1], t["at"][11:16]) for t in said] == [
-        ("7", "03:28"), ("7", "03:30"), ("8", "03:32"), ("9", "03:36"), ("9", "03:38"),
-        ("10", "03:40"), ("11", "03:44"), ("11", "03:46")]
+    assert [(t["text"].rsplit(" ", 1)[-1], t["at"]) for t in said] == [
+        (str(turn), f"2026-01-02T03:{m:02d}:{m:02d}.5Z")
+        for turn, m in [(7, 28), (7, 30), (8, 32), (9, 36), (9, 38), (10, 40), (11, 44), (11, 46)]]
     assert all(len(t["text"]) <= L.PANE_TURN_CHARS for t in said)
     assert len(got["screen"]) + sum(len(t["text"]) for t in said) <= L.SCRATCH_TEXT_CHARS
     assert L._read_pane({"pane_id": "%2"}, _Watcher(), {})["conversation"] == []

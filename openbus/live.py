@@ -480,9 +480,9 @@ def _scratch_index(watcher, *, fresh: bool = False) -> str:
         by = (f" — made in {q(_pane_name(pane, digest))} (id={i['pane']})" if pane
               else f" — made by {q(i['where'])}" if i.get("where") else "")
         about = f" — {q(i['description'])}" if i["description"] else ""
-        made, changed = time.time() - i["created"], time.time() - i["updated"]
-        when = (f"created {_iso(i['created'])} ({_fmt_age(made)} ago)"
-                + (f", updated {_iso(i['updated'])}" if made - changed > 60 else "")
+        when = (f"created {_iso(i['created'])} ({_fmt_age(time.time() - i['created'])} ago)"
+                + (f", updated {_iso(i['updated'])}"
+                   if _iso(i["updated"]) != _iso(i["created"]) else "")
                 + (", still being made" if (i.get("pending") or i.get("updating"))
                    and i.get("state") != "stopped" else ""))
         return f"- folder {json.dumps(i['name'])}: {q(i['title'])}{about}{by} — {when}"
@@ -1236,7 +1236,7 @@ def _read_pane(args: dict, watcher, rec: dict) -> dict:
                     transcript.turns(path, PANE_TURNS, PANE_TURN_CHARS, dated=True)):
                 if (room := room - len(text)) < 0:
                     break
-                said.insert(0, {"who": who, "text": text, "at": at or "unknown"})
+                said.insert(0, {"who": who, "text": text, "at": _stamp(at)})
     except Exception:
         logger.debug("[live] read_pane: no transcript for %s", pane_id, exc_info=True)
     # Each message's own time, against now, is the evidence for placing it in a span the user
@@ -1247,8 +1247,23 @@ def _read_pane(args: dict, watcher, rec: dict) -> dict:
 
 
 def _iso(t: float) -> str:
-    """A time as ISO 8601 to the second, in UTC as transcripts write theirs."""
-    return datetime.fromtimestamp(t, UTC).isoformat(timespec="seconds")
+    """A time as ISO 8601 to the millisecond, in UTC as transcripts write theirs; "unknown"
+    for one past what a date can hold (a page may stamp itself year 9999)."""
+    try:
+        return datetime.fromtimestamp(t, UTC).isoformat(timespec="milliseconds")
+    except (OverflowError, OSError, ValueError):
+        return "unknown"
+
+
+def _stamp(at) -> str:
+    """A transcript's timestamp as written, if it reads as a date; else "unknown" (a damaged
+    record may hold anything, an infinity among them)."""
+    try:
+        if isinstance(at, str) and len(at) <= 40 and datetime.fromisoformat(at):
+            return at
+    except ValueError:
+        pass
+    return "unknown"
 
 
 def _read_scratch(args: dict, watcher, rec: dict) -> dict:

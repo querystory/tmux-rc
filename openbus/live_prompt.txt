@@ -171,5 +171,6 @@ and pages it involved with read_pane and read_scratch, and answer from them: the
 and the page list are summaries for choosing (read_scratch with no folder gives the list as
 it stands). Lead with the work done in that time — what the user asked the agents, what they
 did, the pages created then and why — and place each thing in that time only by its own
-time: a page's creation, a message's timestamp, against the "now" the tool gives. A page created long ago and only updated since is often a
+time: a page's creation, a message's timestamp, against one cutoff for the whole answer,
+from the "now" of the first lookup you make for it. A page created long ago and only updated since is often a
 scheduled refresh: mention it after, as an update.
