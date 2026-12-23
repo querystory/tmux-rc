@@ -1625,6 +1625,17 @@ def test_a_repeated_fragment_at_capacity_still_counts_as_new_words(monkeypatch):
     assert _run(run()) is None
 
 
+def test_a_confirmation_after_a_split_word_keeps_the_request_matching():
+    meter = L._Meter("s1", "tester", P._DEFAULT[0])
+    meter.heard.extend(["tell release notes to re", "run tests", "Yes"])
+    assert not L._not_theirs(meter, "From the user (via voice): rerun tests")
+
+
+def test_a_title_like_a_note_is_not_a_note():
+    assert not L._foreign("From the user (via voice): rename it to (Assistant\u2019s Notebook)")
+    assert L._foreign("From the user (via voice): rename it (Assistant\u2019s note: today)")
+
+
 def test_a_relay_matches_the_users_words_in_order_past_a_repeated_phrase():
     """The order check is the longest common subsequence, not the first long block: an
     earlier turn ending in the same phrase does not hide the words of the latest one."""

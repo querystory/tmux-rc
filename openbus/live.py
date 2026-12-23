@@ -1070,8 +1070,19 @@ def _foreign(text: str) -> bool:
     user's ("From the assistant", which the voice once used for its own requests), or a note
     (spelled any way). An unlabelled send, a literal command, is never read for either."""
     return bool(labelled := _labelled(text)) and (
-        not labelled[0].startswith("from the user")
-        or "(assistant's note" in text.casefold().replace("\u2019", "'"))  # label or words
+        not labelled[0].startswith("from the user") or _noted(text))
+
+
+def _noted(text: str) -> bool:
+    """Whether a relay holds an "(assistant's note" marker, label or words, spelled any way,
+    as the marker alone ("(Assistant's Notebook)" is a title, not a note)."""
+    plain, mark = text.casefold().replace("\u2019", "'"), "(assistant's note"
+    at = plain.find(mark)
+    while at >= 0:
+        if not plain[at + len(mark):at + len(mark) + 1].isalpha():
+            return True
+        at = plain.find(mark, at + 1)
+    return False
 
 
 def _not_theirs(meter: _Meter, text: str) -> bool:
@@ -1086,8 +1097,11 @@ def _not_theirs(meter: _Meter, text: str) -> bool:
     words = _words(labelled[1])
     # Against the most recent words only: a relay is of what the user just said, and the
     # match costs heard x words.
+    # Fragments rejoined three ways, since providers split words differently: as streamed,
+    # spaced, and spaced only before a capital (a separate "Yes" after "...run tests").
+    capitals = "".join((" " if f[:1].isupper() else "") + f for f in meter.heard)
     return not words or max(_in_order(_words(heard)[-HEARD_WORDS:], words) for heard in (
-        "".join(meter.heard), " ".join(meter.heard))) < HEARD_SHARE * len(words)
+        "".join(meter.heard), " ".join(meter.heard), capitals)) < HEARD_SHARE * len(words)
 
 
 def _in_order(heard: list[str], words: list[str]) -> int:

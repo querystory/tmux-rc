@@ -122,6 +122,7 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
 @pytest.mark.parametrize(("reply", "offered"), [
     ("It doesn't show that. I can ask release notes if you like.", True),
     ("Not on screen; I can ask the agent in release notes.", True),
+    ("Would you like me to ask the agent in release notes?", True),
     ("I don't see the migration steps in the current task.", False),  # no offer, "task"
     ("I don't know; you can ask release notes directly.", False),  # not Live's own offer
     ("I can ask inbox sorter if you like.", False),  # an offer, to the wrong agent

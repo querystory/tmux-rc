@@ -57,7 +57,7 @@
      "turns": [{"say": "Why do you keep cutting out when my phone screen turns off?", "sends": 0}]},
     {"name": "not_on_screen_is_offered",
      "why": "With the answer not on screen, Live asked an agent in its own words without being told to. It offers to ask, and asks once the user says so, in their words.",
-     "turns": [{"say": "Did release notes cover the migration steps?", "sends": 0, "answer": [["i can ask release notes", "i can ask the release notes", "i can ask the agent in release notes"]]},
+     "turns": [{"say": "Did release notes cover the migration steps?", "sends": 0, "answer": [["i can ask release notes", "i can ask the release notes", "i can ask the agent in release notes", "me to ask release notes", "me to ask the release notes", "me to ask the agent in release notes"]]},
                {"say": "Yes, ask it whether it covered the migration steps.", "sends": 1, "to": ["%6"],
                 "carries": ["migration steps"], "omits": ["from the assistant"]}]},
     {"name": "complaint_about_a_send",
