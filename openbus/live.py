@@ -159,10 +159,11 @@ class _Meter:
         self.usage = _LiveUsage(model.rates)
         self.turns = 0
         # Which user request this is, and the pane each recent request's voice actions
-        # reached, by request: GPT-Live's delegations can interleave. On the seam the first
-        # of the user's words or a tool call after the model's turn ended starts the next
-        # one (asking): a provider's transcript keeps no order against its tool calls, so
-        # words arriving after or between the calls of one turn are still its request.
+        # reached, by request (and by a refused text's words, _other_pane): GPT-Live's
+        # delegations can interleave. On the seam the first of the user's words or a tool call
+        # after the model's turn ended starts the next one (asking): a provider's transcript
+        # keeps no order against its tool calls, so words arriving after or between the calls
+        # of one turn are still its request.
         self.request = 0
         self.answered = True  # the model's turn ended since the current request began
         self.reached: dict = {}
@@ -547,8 +548,8 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
             if result["status"] == "sent":  # input went in: the window is in the conversation
                 meter.used.add(rec["pane_id"])
                 meter.reached.setdefault(request, rec["pane_id"])
-                if len(meter.reached) > REQUESTS_KEPT:
-                    del meter.reached[next(iter(meter.reached))]
+            if len(meter.reached) > REQUESTS_KEPT:  # a refusal adds too (_other_pane)
+                del meter.reached[next(iter(meter.reached))]
     finally:
         _audit_call(meter, fc.name if known else "unknown_tool", result, started, rec)
     if known and not meter.text:
@@ -574,10 +575,17 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
     """Refuse a voice action on a second pane in one user request. Voice acts without a card,
     and one spoken question once fanned out to several agents, each of which then messaged
     the whole fleet; the user, not the model, says when one request should reach two windows.
-    A resume only opens a window, idle: it goes, and typing into it is what this holds."""
-    held = meter.reached.get(request)
-    if meter.text or fc.name not in _CONSENT - {"resume_session"} or held in (None, _pane_arg(fc)):
+    A resume only opens a window, idle: it goes, and typing into it is what this holds.
+    A refused text stays held to that window by its words, not its request: the user's next
+    words ("why?") start a new request, and the same text once went out with them."""
+    text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
+    words = " ".join(text.casefold().split()) if isinstance(text, str) else None
+    held = next((held for held in (meter.reached.get(request), meter.reached.get(words))
+                 if held not in (None, _pane_arg(fc))), None)
+    if meter.text or fc.name not in _CONSENT - {"resume_session"} or held is None:
         return None
+    if words:
+        meter.reached.setdefault(words, held)
     return {"status": "rejected", "reason": (
         f"one window per request; this one already reached id={held}, so send nothing more for "
         "it: tell the user it goes to one window per request and ask them to say the next one "

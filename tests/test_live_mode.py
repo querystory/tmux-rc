@@ -1566,6 +1566,41 @@ def test_voice_reaches_one_pane_per_request(monkeypatch):
     assert L._other_pane(text, 1, _FC(args={"pane_id": "%2", "text": "x"})) is None
 
 
+def test_a_refused_send_stays_refused_past_the_users_protest(monkeypatch):
+    """A refused send once went to the second window seconds later: the user's "why?" started
+    a new request, which reset the limit. The refused words stay held to the first window,
+    however they are respaced or cased; new words to that window, and the held words to the
+    first one, still go."""
+    meter = L._Meter("s", "a", P._DEFAULT[0])
+    to = lambda pane, text: P.ToolCall("c", "type_in_pane",  # noqa: E731
+                                       {"pane_id": pane, "text": text})
+
+    class Session(_Session):
+        async def events(self):
+            yield P.Event("transcript", role="user", text="tell the kettle to boil")
+            yield P.Event("tool_call", call=to("%1", "boil the water"))
+            yield P.Event("tool_call", call=to("%2", "Paint the fence"))
+            yield P.Event("turn_complete")
+            yield P.Event("transcript", role="user", text="why?")
+            yield P.Event("tool_call", call=to("%2", " paint  the FENCE"))
+            yield P.Event("turn_complete")
+            yield P.Event("transcript", role="user", text="now ask the painter")
+            yield P.Event("tool_call", call=to("%2", "which colour?"))
+            yield P.Event("tool_call", call=to("%2", "paint the fence"))  # this request's own
+            yield P.Event("turn_complete")
+            yield P.Event("transcript", role="user", text="fine, the kettle then")
+            yield P.Event("tool_call", call=to("%1", "paint the fence"))
+
+    typed, session = [], Session()
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    _run(L._receiver(_WS(), session, _Watcher(), meter))
+    for task in list(L._tasks):
+        task.cancel()
+    assert [(t[0], t[1]) for t in typed if t[1] not in ("Enter", "C-m")] == [
+        ("%1", "boil the water"), ("%2", "which colour?"), ("%1", "paint the fence")]
+
+
 def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     """Voice types at once into the window on screen or one idle a minute, but a send to a
     window idle for hours that the session has not reached is refused, with no card, so the
