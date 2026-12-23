@@ -884,6 +884,14 @@ def test_a_panes_pages_answer_at_once(tmp_path, monkeypatch):
         held.clear()
     redone(lambda: monkeypatch.setattr(scratch, "MADE_FRESH", -1), ["mine/"])
     redone(lambda: _folder(tmp_path, "next", time.time(), {"pane": "%9"}), ["next/", "mine/"])
+    # A page moved to another pane comes back once that pane closes, its files unchanged.
+    monkeypatch.setattr(scratch, "BINDINGS", tmp_path.with_name(f"{tmp_path.name}-moves.json"))
+    scratch.save(scratch.BINDINGS, {"mine": {"pane": "%8", "birth": "3"}})
+    states.append({"pane_id": "%8", "session": "s", "window_name": "v", "birth": "3"})
+    assert [m["href"] for m in _made_by(tmp_path, "%9", states)] == ["next/"]
+    states.pop()
+    assert ask() == (["next/"], True)
+    assert [m["href"] for m in _made_by(tmp_path, "%9", states)] == ["next/", "mine/"]
     # A new pane given the old one's id is not shown its pages.
     states[0]["birth"] = "8"
     assert ask() == ([], True)
