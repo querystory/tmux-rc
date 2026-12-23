@@ -174,13 +174,20 @@ def prompt_gone(text: str, prompt: str) -> bool:
 
 def picker_digest(text: str, prompt: str) -> str | None:
     """The screen /send holds a cursor walk's keys to, or None where `prompt` is no whole row
-    of it. The whole screen counts, so a moved highlight, a redrawn or replaced picker and
-    the command a generic approval refers to all change it."""
+    of it: from the dialog's top edge above the prompt down (as _framed reads it), or the
+    whole screen where there is none. A moved highlight, a redrawn or replaced picker and
+    the command a generic approval refers to all change it; a spinner or timer ticking
+    above a framed dialog whose prompt shows on one row, while the agent behind an open
+    picker keeps working, does not."""
     visible = _visible(text)
     found = prompt.strip() and _occurrences(prompt, visible, row=True)  # "" matches anywhere
     if not found:
         return None
-    return hashlib.sha256(visible.encode()).hexdigest()
+    # A prompt on two rows (a footer repeating it, an earlier turn's copy) leaves which is
+    # the live dialog's heading unknown: the whole screen counts then.
+    edges = _DIALOG_TOP_RE.finditer(visible, 0, found[0].start()) if len(found) == 1 else ()
+    *_, top = [0, *(m.start() for m in edges)]
+    return hashlib.sha256(visible[top:].encode()).hexdigest()
 
 
 # The last prompt row, when empty (its greyed suggestion already stripped): an agent idle

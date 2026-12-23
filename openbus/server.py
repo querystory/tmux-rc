@@ -295,7 +295,8 @@ class HandoffBody(BaseModel):  # bound to the pane incarnation, agent, session a
 
 class HandoffPreviewBody(HandoffBody):
     expected_evidence: Literal["transcript", "screen"]
-    daemon_vendor: str  # who the sheet said the daemon's model sends to
+    daemon_vendor: str = ""  # who the sheet said the daemon's model sends to; none to paste
+    paste: bool = False  # the conversation itself, word for word, instead of a brief: no model
 
 
 class HandoffLaunchBody(HandoffBody):
@@ -2822,8 +2823,9 @@ def handoff_options(pane_id: str, birth: str):
 
 @app.post("/api/panes/{pane_id}/handoff/preview")
 def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
-    """Write the brief for the person to review; nothing is launched."""
-    detail = f"agent={body.agent}"
+    """Write the brief, or paste the conversation, for the person to review; nothing is
+    launched."""
+    detail = f"agent={body.agent}{' paste' if body.paste else ''}"
     try:
         _handoff_profile(body)
         pane, live, session, _ = _handoff_source(pane_id, body.birth, body)
@@ -2831,9 +2833,9 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
         _handoff_source(pane_id, body.birth, body)  # still the one read, before it is sent
         _require(source.evidence_kind == body.expected_evidence, 409,
                  "what would be sent changed since it was shown: open Move again")
-        _require(body.daemon_vendor == handoff.daemon_vendor(), 409,
+        _require(body.paste or body.daemon_vendor == handoff.daemon_vendor(), 409,
                  "who would read it changed since it was shown: open Move again")
-        preview = handoff.build_preview(source)
+        preview = handoff.build_preview(source, body.paste)
     except HTTPException as e:
         _refuse(request, "handoff_preview", detail, e.status_code, e.detail)
     except RuntimeError as e:  # the model's failure, which carries no transcript text
@@ -3413,6 +3415,8 @@ if _scratch_dir:
     @app.get("/api/panes/{pane_id}/scratch")
     def pane_scratch(pane_id: str) -> list[dict]:
         """The scratch pages this pane's session made, for its overview's Links."""
+        if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
+            raise HTTPException(503, "the daemon is starting; try again")
         states, profiles, _style, pane_of = _who()
         return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
 
