@@ -272,6 +272,23 @@ def test_the_daemons_price_comes_only_with_its_model(monkeypatch, tmp_path):
     got = _daemon_env(monkeypatch, tmp_path / "b", env, shell={"TMUXRC_GEMINI_MODEL": "other"})
     assert got["TMUXRC_GEMINI_MODEL"] == "other"
     assert "TMUXRC_IN_PER_M" not in got
+    got = _daemon_env(monkeypatch, tmp_path / "c", env + "TMUXRC_LLM_API=openai\n")
+    assert got["TMUXRC_GEMINI_MODEL"] == "example-daemon"  # its price is its endpoint's
+    assert "TMUXRC_IN_PER_M" not in got
+
+
+def test_without_git_no_root_env_is_the_daemons(monkeypatch, tmp_path):
+    def no_git(*_a, **_k):
+        raise FileNotFoundError
+    read = []
+    monkeypatch.setattr(evals.subprocess, "run", no_git)
+    monkeypatch.setattr(evals, "_HERE", tmp_path / "research/eval")
+    monkeypatch.setattr(evals, "dotenv_path", lambda: tmp_path / "config/.env")
+    monkeypatch.setattr(evals.Path, "exists", lambda self: str(self) == "/.env")
+    monkeypatch.setattr(evals, "load_dotenv", read.append)
+    monkeypatch.setattr(evals.os, "environ", {})
+    evals.use_daemon_google.__wrapped__()
+    assert read[0] == tmp_path / "config/.env"
 
 
 def test_a_token_sort_without_a_price_is_flagged_though_the_call_cost_something(lines, monkeypatch):

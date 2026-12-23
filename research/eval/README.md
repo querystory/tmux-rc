@@ -328,8 +328,10 @@ Google project or key from its `.env` unless the environment names one. Don't ex
 project: evals would bill to it, where nobody looks for them.
 
 Every call is in the daemon's metrics log as `eval`, with the model it used, and every
-Live Mode replay as `eval-live`, so `make llm-costs` shows what evals cost. A script of your own gets both by calling
-`research.eval.use_daemon_google()` and then `llm.classify_text`.
+Live Mode replay as `eval-live`, so `make llm-costs` shows what evals cost; that includes
+`python -m research.eval.report`, whose calls would otherwise count as the daemon's `report`.
+A script of your own gets both by calling `research.eval.use_daemon_google()` before it
+imports `openbus.llm` (which reads the daemon's model and price once), then `llm.classify_text`.
 
 ## Live Mode replay (`research/eval/live/`)
 

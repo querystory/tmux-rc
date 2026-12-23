@@ -10,6 +10,7 @@ from unittest import mock
 from dotenv import load_dotenv
 
 from openbus.config import dotenv_path
+from openbus.llm_compatible import _ENV as _ENDPOINT
 
 _HERE = Path(__file__).resolve().parent
 _GOOGLE = ("GOOGLE_CLOUD_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS", "VERTEX_AI_REGION_GEMINI",
@@ -31,7 +32,8 @@ def use_daemon_google() -> None:
                                 check=False).stdout.strip()
     except FileNotFoundError:  # no git: the other places still serve
         common = ""
-    places = [_HERE.parents[1] / ".env", Path(common or "/").parent / ".env"]
+    # No git, no main checkout: never `/.env`, which could be any project's.
+    places = [_HERE.parents[1] / ".env", *([Path(common).parent / ".env"] if common else [])]
     env = next(filter(Path.exists, places), dotenv_path())
     # Read as the daemon does, in its order, so one file's ${VAR} can name the other's or the
     # shell's; only the settings below stay. An empty shell variable counts as unset.
@@ -46,8 +48,11 @@ def use_daemon_google() -> None:
         if v := os.environ.get(k):
             os.environ[k] = str(env.parent / v)
     named = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GEMINI_API_KEY")
-    # The daemon's price is its own model's, not one the shell names.
+    # The daemon's price is its own model's, not one the shell names, nor its compatible
+    # endpoint's: an eval calls Gemini directly, at Gemini's price.
     parser = () if os.environ.get("TMUXRC_GEMINI_MODEL") else _PARSER
+    if any(daemon.get(k, "").strip() for k in _ENDPOINT[:3]):
+        parser = parser[:1]
     for k in (*_FILES, *parser, *(() if named else _GOOGLE)):
         if daemon.get(k) and not os.environ.get(k):
             os.environ[k] = daemon[k]

@@ -148,7 +148,8 @@ def main() -> int:
     if args.runs < 1:
         ap.error("--runs must be at least 1")
     use_daemon_google()  # before the keys: a Gemini key there must not outrank its project
-    load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
+    if _backend(args.model) != "vertex-chat":  # Gemini's account is settled above
+        load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
 
     selected = [c for c in cases() if args.case in (None, c["name"])]
     if not selected:
