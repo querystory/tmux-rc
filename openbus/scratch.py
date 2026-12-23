@@ -871,13 +871,10 @@ def makers(root: Path) -> list[dict]:
     return found
 
 
-def made_by(root: Path, pane: str, *who) -> list[dict] | None:
+def made_by(root: Path, pane: str, *who) -> list[dict]:
     """The pages this pane's session made, newest first, linked from its overview for as
     long as they exist: matched as the gallery's cards are (resolve, `who` as for it), so
-    one made before a restore still finds the session in its new pane. None while the
-    panes (`who`'s first) don't show it yet, as a starting daemon's: not "none made"."""
-    if not any(s.get("pane_id") == pane for s in who[0]):
-        return None
+    one made before a restore still finds the session in its new pane."""
     listed = items(root)
     resolve(listed, *who, wait=True)  # the app keeps this list a minute: whole, or not yet
     return [thumbed(i) for i in listed if i["pane"] == pane]
