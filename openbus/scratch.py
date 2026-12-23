@@ -920,12 +920,15 @@ def _match(root: Path, who: tuple) -> None:
 
 
 def _inputs(root: Path) -> tuple:
-    """What a match reads that can change under it: the folders, the moves (bind) and the
-    authors found."""
-    moved = None
-    with suppress(OSError):  # no move made yet
-        moved = BINDINGS and BINDINGS.stat().st_mtime
-    return changes(root), moved, _searches[0]
+    """What a match reads that can change under it, cheaply, as every ask reads it: which
+    folders there are, the moves (bind) and the authors found. A folder's own edits wait
+    for MADE_FRESH: reading every folder (changes) took seconds on a busy daemon, one
+    syscall after another each waiting its turn behind the threads that hold the GIL."""
+    stamps = []
+    for path in filter(None, (root, BINDINGS)):
+        with suppress(OSError):  # no move made yet
+            stamps.append(path.stat().st_mtime_ns)
+    return *stamps, _searches[0]
 
 
 def thumbed(i: dict) -> dict:
