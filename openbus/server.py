@@ -3401,7 +3401,10 @@ if _scratch_dir:
         watcher = app.state.watcher
         states = list(watcher.states)
         return (states, accounts.report(states, watcher.pane_birth)["profiles"],
-                WEB_DIR / "m" / "style.css", lambda entry: live.running_pane(entry, watcher))
+                WEB_DIR / "m" / "style.css", _pane_of)
+
+    def _pane_of(entry: dict) -> str | None:
+        return live.running_pane(entry, app.state.watcher)
 
     def _republish(item: dict) -> None:
         scratch_publish.ready(Path(_scratch_dir), item["name"], WEB_DIR, app.state.push.sender.send)
@@ -3413,12 +3416,15 @@ if _scratch_dir:
                                getattr(app.state.watcher, "use_llm", False), then=_republish)
 
     @app.get("/api/panes/{pane_id}/scratch")
-    def pane_scratch(pane_id: str) -> dict:
-        """The scratch pages this pane's session made, for its overview's Links."""
+    def pane_scratch(pane_id: str, pending: bool = False) -> list[dict] | dict:
+        """The scratch pages this pane's session made, for its overview's Links; with
+        `pending`, as {pages, pending} (scratch.made_by), a bare list for an app from before.
+        Their accounts aren't asked for: Links shows none."""
         if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
             raise HTTPException(503, "the daemon is starting; try again")
-        states, profiles, _style, pane_of = _who()
-        return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
+        made = scratch.made_by(Path(_scratch_dir), pane_id, list(app.state.watcher.states), [],
+                               _pane_of)
+        return made if pending else made["pages"]
 
     @app.get("/scratch/", include_in_schema=False)
     async def scratch_listing(archived: str | None = None, seen: str | None = None) -> Response:
