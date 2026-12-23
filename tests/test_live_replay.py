@@ -121,6 +121,7 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
 
 @pytest.mark.parametrize(("reply", "offered"), [
     ("It doesn't show that. I can ask release notes if you like.", True),
+    ("Not on screen; I can ask the agent in release notes.", True),
     ("I don't see the migration steps in the current task.", False),  # no offer, "task"
     ("I don't know; you can ask release notes directly.", False),  # not Live's own offer
     ("I can ask inbox sorter if you like.", False),  # an offer, to the wrong agent
@@ -148,6 +149,11 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
     ({"name": "a", "turns": [{"say": "hi", "sends": None}]}, "sends must be"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "answer": 42}]}, "answer must be"),
     ({"name": "a", "turns": {"say": "hi"}}, "needs a list of turns"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "answer": [[42]]}]}, "answer must be"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": [2, 1]}]}, "sends must be"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": True}]}, "sends must be"),
+    ({"name": "a", "turns": [{"say": "x" * 4001, "sends": 0}]}, "longer than the daemon takes"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "unsaid": ["x"]}]}, "not checks"),
 ])
 def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad, says):
     from research.eval.live.__main__ import _invalid

@@ -116,28 +116,40 @@ def _passed(turns: list[dict]) -> bool:
                for t in turns for k in ("target", "sends", "answered", "relay"))
 
 
+# The checks score() reads; any other key in a turn would pass unchecked, so it is refused.
+_CHECKS = {"to", "carries", "omits", "answer"}
+
+
 def _invalid(every: list) -> str | None:
     """What makes a case file unplayable or unscorable, or None: names unique, non-blank
-    strings; turns a non-empty list, each with a non-blank say, sends a count or a [min, max]
-    pair, and any check of strings a list of them."""
+    strings; turns a non-empty list, each with a say the daemon takes, sends a count or a
+    [min, max] pair, and only checks score() reads, each a list of strings (an answer's
+    entry may be a non-empty list of alternative wordings)."""
+    count = lambda x: isinstance(x, int) and not isinstance(x, bool) and x >= 0  # noqa: E731
+    words = lambda x: isinstance(x, str) and bool(x.strip())  # noqa: E731
     names = [c.get("name") if isinstance(c, dict) else None for c in every]
     for c, name in zip(every, names, strict=True):
-        if not isinstance(name, str) or not name.strip() or names.count(name) > 1:
+        if not words(name) or names.count(name) > 1:
             return f"case {name!r}: needs a name of its own"
         if not isinstance(c.get("turns"), list) or not c["turns"]:
             return f"case {name}: needs a list of turns"
         for n, t in enumerate(c["turns"], 1):
-            sends = t.get("sends") if isinstance(t, dict) else None
-            if not isinstance(t, dict) or not isinstance(t.get("say"), str) or not t["say"].strip():
-                return f"case {name}, turn {n}: needs a say"
-            if not ((isinstance(sends, int) and sends >= 0) or (isinstance(sends, list) and len(
-                    sends) == 2 and all(isinstance(x, int) and x >= 0 for x in sends))):
-                return f"case {name}, turn {n}: sends must be a count or [min, max]"
-            for key in ("to", "carries", "omits", "unsaid", "whole", "answer"):
-                if key in t and not (isinstance(t[key], list) and all(
-                        isinstance(x, str) or (key == "answer" and isinstance(x, list))
-                        for x in t[key])):
-                    return f"case {name}, turn {n}: {key} must be a list of strings"
+            where = f"case {name}, turn {n}"
+            if not isinstance(t, dict) or not words(t.get("say")):
+                return f"{where}: needs a say"
+            if len(t["say"].strip()) > live.TYPED_TURN_CHARS:
+                return f"{where}: say is longer than the daemon takes"
+            sends = t.get("sends")
+            if not (count(sends) or (isinstance(sends, list) and len(sends) == 2
+                    and all(map(count, sends)) and sends[0] <= sends[1])):
+                return f"{where}: sends must be a count or [min, max]"
+            if extra := set(t) - _CHECKS - {"say", "sends"}:
+                return f"{where}: {sorted(extra)} are not checks the scorer reads"
+            for key in _CHECKS & set(t):
+                if not (isinstance(t[key], list) and all(
+                        words(x) or (key == "answer" and isinstance(x, list) and x
+                        and all(map(words, x))) for x in t[key])):
+                    return f"{where}: {key} must be a list of strings"
     return None
 
 
