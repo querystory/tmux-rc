@@ -167,13 +167,13 @@ class _Meter:
         self.answered = True  # the model's turn ended since the current request began
         self.reached: dict = {}
         self.used: set[str] = set()  # panes an action reached this session (_stale)
-        # Sends refused until the user's yes (_awaiting), -> (the request refused in, the one
-        # being made then, the refusal): long-idle
+        # Sends refused until the user's yes (_awaiting), -> (the request refused in, spoken
+        # then, the refusal): long-idle
         # panes, and refused texts by (words, pane) (_other_pane), kept apart so that the
         # latter's cap never frees the former.
         self.asked: dict = {}
         self.held: dict = {}
-        self.voiced = 0  # the request the user's latest words belong to (asking)
+        self.spoken = 0  # the user's transcript fragments: GPT-Live marks no utterance's end
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
         self.started = time.monotonic()
         self._lines: list[str] = []
@@ -627,26 +627,27 @@ def _stale(meter: _Meter, request, fc, watcher) -> dict | None:
     if (d.get("activity") != "idle" or d.get("tmux_active")
             or not isinstance(idle, (int, float)) or idle <= STALE_SECONDS):
         return None
-    return _ask(meter, meter.asked, request, pane, {"status": "rejected", "reason": (
+    refusal = {"status": "rejected", "reason": (
         f"idle {_fmt_age(idle)}; confirm with the user first that they want it in "
-        f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")})
+        f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")}
+    _ask(meter, meter.held, request, _said(fc), refusal)  # held even if they open the window
+    return _ask(meter, meter.asked, request, pane, refusal)
 
 
 def _ask(meter: _Meter, holds: dict, request, key, refusal: dict) -> dict:
     """Hold a refused send (any but a keyless one) for the user's yes, and refuse it. A
     repeat keeps where it was first refused, so a queued duplicate cannot outdate an answer."""
     if key and key not in holds:
-        holds[key] = request, meter.request, refusal
+        holds[key] = request, meter.spoken, refusal
         if len(holds) > REQUESTS_KEPT:
             del holds[next(iter(holds))]
     return refusal
 
 
 def _heard_since(meter: _Meter, hold: tuple, request) -> bool:
-    """Whether the user has spoken in a request after a hold's, and the call is not the held
-    request's own: a late caption of the refused request, or the model asking again on its
-    own, is no answer."""
-    return hold[0] != request and hold[1] < meter.voiced
+    """Whether the user has spoken since a hold, for a call of a later request: a late caption
+    is no answer for the refused request's own calls."""
+    return hold[0] != request and hold[1] < meter.spoken
 
 
 def _awaiting(meter: _Meter, holds: dict, request, key, fc) -> dict | None:
@@ -1618,7 +1619,8 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     meter.rec.event("transcript", role=role, text=text, **extra)
     if role == "user":
         meter.heard.append(text)
-        meter.voiced = meter.asking()
+        meter.asking()
+        meter.spoken += 1
     await websocket.send_json({"type": "transcript", "role": role, "text": text, **extra})
 
 
