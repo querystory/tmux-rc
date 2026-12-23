@@ -260,7 +260,7 @@ class SnoozeBody(BaseModel):
 
 
 class ClickBody(BaseModel):
-    text: str = Field(max_length=4096)  # the tapped row up to the tapped cell (see tmux.click)
+    text: str = Field("", max_length=4096)  # the tapped row (see tmux.click); "" from an older app
     from_bottom: int = Field(ge=0)  # lines above the live frame's last line (see tmux.click)
     col: int = Field(ge=1)  # 1-based
 

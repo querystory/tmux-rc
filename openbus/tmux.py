@@ -1064,7 +1064,7 @@ def capture_live(pane_id: str) -> tuple[str, int, str]:
 
 
 def frame_id(text: str, top: int, screen: str) -> str:
-    """The live frame's identity: what the client holds, and what a click must still match.
+    """The live frame's identity: what the client holds, so it can tell a new frame.
     The geometry is in it because a reflow can renumber history rows while the joined text
     stays the same, and the client must hear of that to drop the rows it holds."""
     return hashlib.md5(f"{top} {screen}\n{text}".encode()).hexdigest()
@@ -1513,10 +1513,12 @@ def click(pane_id: str, from_bottom: int, col: int, *,
     Reject wrapped screens: the joined frame loses their physical row boundaries, so
     guessing could click another action.
 
-    Freshness is the tapped row's plain text up to the tapped cell (`expected_text`), not
-    the whole frame: a working agent's spinner and timers repaint the screen several
-    times a second, so the frame a phone painted is always gone by the time its tap
-    arrives. What must not change is what lies under the finger.
+    Freshness is the tapped row's plain text (`expected_text`), digits aside, not the
+    whole frame: a working agent's spinner and timers repaint the screen several times a
+    second, so the frame a phone painted is always gone by the time its tap arrives, and
+    a row's own timer ticks too. What must not change is the row under the finger. A line
+    wrapped in from history reads longer on the phone than its screen row, so it is
+    refused, as is a tap on history above a blank screen.
 
     tmux can't synthesize a mouse event (`send-keys -M` only replays the one that
     triggered a binding), so we write the report bytes the app would have received:
@@ -1541,12 +1543,17 @@ def click(pane_id: str, from_bottom: int, col: int, *,
         row = len(rows) - from_bottom
         if sgr != "1" or col > int(width) or joined.rstrip("\n") != physical or row < 1:
             return False
-        if _ANSI.sub("", rows[row - 1])[:col].rstrip() != expected_text.rstrip():
+        if _same_row(_ANSI.sub("", rows[row - 1])) != _same_row(expected_text):
             return False
         # tmux cannot atomically compare output and inject input.
         check_pane(pane_id, expected_pid)
         _report(pane_id, f"\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m")
         return True
+
+
+def _same_row(text: str) -> str:
+    """A row as click compares it: a ticking timer or counter in it is not a change."""
+    return text.rstrip().translate(str.maketrans("0123456789", "0" * 10))
 
 
 def _report(pane_id: str, seq: str) -> None:

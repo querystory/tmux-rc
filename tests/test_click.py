@@ -58,7 +58,7 @@ def test_tap_on_history_sends_nothing(monkeypatch):
 def test_wrapped_screen_is_not_safe_to_click(monkeypatch):
     sent = fake_tmux(monkeypatch, "long joined line\nlast", physical="long\njoined line\nlast")
     assert not T.click("%1", expected_pid="1234",
-                       expected_text="l",
+                       expected_text="last",
                        from_bottom=0, col=1)
     assert sent == []
 
@@ -177,22 +177,28 @@ def test_click_endpoint_audits_and_maps_preflight_failures(monkeypatch, code, st
 
 
 def test_changed_row_under_the_tap_never_receives_click(monkeypatch):
-    sent = fake_tmux(monkeypatch, "menu\nDelete all")
-    assert not T.click("%1", from_bottom=0, col=4, expected_pid="1234", expected_text="Keep")
+    sent = fake_tmux(monkeypatch, "menu\nDelete project")  # the same letters under the tap
+    assert not T.click("%1", from_bottom=0, col=1, expected_pid="1234",
+                       expected_text="Delete draft")
     assert sent == []
 
 
 def test_repaint_elsewhere_does_not_stop_the_click(monkeypatch):
     # A working agent's spinner and timer repaint other rows between the paint and the tap.
-    sent = fake_tmux(monkeypatch, "\x1b[33m* Working (12s)\x1b[0m\n+--- x +\n| note |")
-    assert T.click("%1", from_bottom=1, col=6, expected_pid="1234", expected_text="+--- x")
+    # The tapped row's own timer ticks too.
+    sent = fake_tmux(monkeypatch, "\x1b[33m* Working (12s)\x1b[0m\n+--- x + 1m 18s\n| note |")
+    assert T.click("%1", from_bottom=1, col=6, expected_pid="1234",
+                   expected_text="+--- x + 1m 17s")
     assert report(sent[0]) == "\x1b[<0;6;2M\x1b[<0;6;2m"
 
 
-def test_row_wrapped_in_from_history_is_still_clickable(monkeypatch):
-    sent = fake_tmux(monkeypatch, "line\nmenu\nitem\n")  # "line" ends a wrap begun above
-    assert T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text="i")
-    assert report(sent[0]) == "\x1b[<0;1;3M\x1b[<0;1;3m"
+def test_line_wrapped_in_from_history_is_refused(monkeypatch):
+    # The phone joins the history piece to the screen's first row; tmux shows only the row.
+    sent = fake_tmux(monkeypatch, "> rest\nmenu\n")
+    assert not T.click("%1", from_bottom=1, col=1, expected_pid="1234",
+                       expected_text="> history > rest")
+    assert T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text="menu")
+    assert report(sent[0]) == "\x1b[<0;1;2M\x1b[<0;1;2m"
 
 
 def test_empty_live_frame_can_click_first_visible_row(monkeypatch):
@@ -205,12 +211,12 @@ def test_empty_live_frame_can_click_first_visible_row(monkeypatch):
 def test_blank_screen_with_only_scrollback_does_not_click_history(monkeypatch):
     sent = fake_tmux(monkeypatch, "\n\n")
     assert not T.click("%1", from_bottom=0, col=1, expected_pid="1234",
-                       expected_text="o")
+                       expected_text="    indented old output")
     assert sent == []
 
 
 def test_significant_trailing_spaces_preserve_freshness(monkeypatch):
     sent = fake_tmux(monkeypatch, "menu  \nitem \n")
     assert T.click("%1", from_bottom=0, col=1, expected_pid="1234",
-                   expected_text="i")
+                   expected_text="item ")
     assert report(sent[0]) == "\x1b[<0;1;2M\x1b[<0;1;2m"
