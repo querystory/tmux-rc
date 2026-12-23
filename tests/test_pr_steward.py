@@ -364,8 +364,38 @@ def test_a_queued_fix_rechecks_the_pr_before_its_agent_starts(tmp_path, monkeypa
     monkeypatch.setattr(S, "whoami", lambda: "me")
     monkeypatch.setattr(S, "required_ci", lambda f: f["ci"])
     monkeypatch.setattr(S, "sh", lambda *a, **k: pytest.fail("went on to clone"))
+    monkeypatch.setattr(S, "owners_of", lambda cfg: ({}, {}))
     monkeypatch.setattr(S, "one", lambda *a: node(mergeable="CONFLICTING") | change)
     assert S.fix("example-org/kiln", 7, CFG) == 1
+
+
+@pytest.mark.parametrize("live", [None, {"https://github.com/example-org/kiln/pull/7": {
+    "name": "glazing", "pane": "%3", "busy": True}}])
+def test_a_fix_leaves_a_pr_its_pane_works_on_now_or_may(tmp_path, monkeypatch, live):
+    monkeypatch.setattr(S, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(S, "whoami", lambda: "me")
+    monkeypatch.setattr(S, "required_ci", lambda f: f["ci"])
+    monkeypatch.setattr(S, "sh", lambda *a, **k: pytest.fail("went on to clone"))
+    monkeypatch.setattr(S, "owners_of", lambda cfg: (live, {}))
+    monkeypatch.setattr(S, "one", lambda *a: node(mergeable="CONFLICTING"))
+    assert S.fix("example-org/kiln", 7, CFG) == 1
+
+
+def test_the_agents_question_stands_until_the_author_has_a_word_after_it():
+    asked = {"result": {"status": "needs_user", "head": HEAD, "summary": "s", "question": "which?",
+                        "at": S.ts("2030-05-10T12:00:00Z")}}
+    assert state(node(), memo=asked)[1] == "the fix agent needs you: which?"
+    answered = node(comments=[{"author": user("me"), "createdAt": "2030-05-10T13:00:00Z",
+                               "body": "this one"}])
+    assert "fix agent" not in state(answered, memo=asked)[1]
+
+
+def test_checks_unreadable_spend_no_fix_attempt(monkeypatch):
+    monkeypatch.setattr(S, "required_checks", lambda *a: frozenset())
+    monkeypatch.setattr(S.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "HTTP 502"))
+    f = S.facts(node(rollup="PENDING"), "me")
+    assert S.required_ci(f) == "pending"
 
 
 def test_the_dormant_cache_survives_damage_and_follows_the_config(tmp_path, monkeypatch):

@@ -265,6 +265,7 @@ def facts(n: dict, me: str) -> dict:
         "changes": n["reviewDecision"] == "CHANGES_REQUESTED" or "CHANGES_REQUESTED" in verdicts,
         "unanswered": [{"who": who, "text": text.strip()[:240]} for _, who, text in unanswered],
         "asked": [{"who": who, "text": text.strip()[:240]} for _, who, text in asked],
+        "spoke": max(mine),  # the author's last word: a commit, comment or review
         "heard": max([s[0] for s in said] + [ts(r["submittedAt"]) for r in reviews
                                              if human(r["author"], me)], default=0.0),
         "labels": [x["name"] for x in n["labels"]["nodes"]],
@@ -311,7 +312,10 @@ def _classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tupl
         verb = "commented" if f["unanswered"] else "requested changes"
         return "needs-user", f"@{u['who']} {verb}: {u['text']}", ""
     result = memo.get("result") or {}
-    if result.get("status") == "needs_user" and result.get("head") == f["head"]:
+    # The agent's question stands for its head, until the author has a word on the PR after
+    # it (an answer, a review): then the PR is judged afresh, with no dummy commit needed.
+    if result.get("status") == "needs_user" and result.get("head") == f["head"] \
+            and f.get("spoke", 0) <= result.get("at", 0):
         ask = result.get("question") or result["summary"]
         return "needs-user", f"the fix agent needs you: {ask}", ""
     issues = problems(f)
@@ -560,7 +564,7 @@ def required_ci(f: dict) -> str:
     need = required_checks(f["repo"], f["base"])
     if f["ci"] == "pass" and not need:
         return "pass"
-    for flags in (["--required"], []):
+    for flags in (["--required"], []):  # no JSON: no checks of that kind, or gh failed
         p = subprocess.run(["gh", "pr", "checks", str(f["number"]), "-R", f["repo"], *flags,
                             "--json", "bucket,name"], capture_output=True, text=True, timeout=60,
                            check=False)
@@ -572,7 +576,9 @@ def required_ci(f: dict) -> str:
             return "fail" if buckets & {"fail", "cancel"} else \
                 "pending" if "pending" in buckets else \
                 "missing" if need - {c["name"] for c in checks} else "pass"
-    return "missing" if need else "fail"
+    # Neither read answered: no evidence of a failing check beyond the rollup's own (a pending
+    # one holds the PR, never spends a fix attempt on a network or auth error).
+    return "missing" if need else f["ci"]
 
 
 def read(n: dict, me: str) -> dict:
@@ -623,7 +629,8 @@ def owners_of(cfg: dict) -> tuple[dict | None, dict]:
             busy_ = working(p)
             if busy_ or url not in live:  # a busy pane wins: an idle one must not hide it
                 live[url] = {"name": p.get("name") or p.get("title") or p["pane_id"],
-                             "pane": p["pane_id"], "tool": p.get("tool"), "busy": busy_}
+                             "pane": p["pane_id"], "birth": p.get("birth"),
+                             "tool": p.get("tool"), "busy": busy_}
     index = Path(cfg.get("history_index") or Path.home() / "agent-history/index").expanduser()
     for md in index.glob("*/*.md"):
         with md.open() as fh:
@@ -781,6 +788,14 @@ def fix(repo: str, number: int, cfg: dict) -> int:
             log(f"{key}: a fix agent is already running")
             return 1
         f = read(one(repo, number), whoami())
+        # Who owns it now, not when the timer looked (and `fix` by hand never looked): a
+        # pane at work on it would race a second writer, and unknown panes hold the fix.
+        live, _ = owners_of(cfg)
+        if live is None:
+            log(f"{key}: held, tmux-rc can't say which panes are working on it")
+            return 1
+        owner = live.get(f["url"].lower()) or {}
+        f["session"] = owner.get("name") if owner.get("busy") else None
         # It may have closed, gone to draft or been fixed since the timer queued this. A
         # fork's PR is refused here too: its branch name here would be another's.
         state, why, action = classify(f, cfg, {}, time.time(), running=False)
@@ -946,7 +961,9 @@ document.addEventListener("click", (e) => {
   if (a && inViewer) { e.preventDefault(); window.parent.postMessage({pane: a.dataset.pane}, "*"); }
   const b = e.target.closest("button[data-pane]"); if (!b) return;
   if (inViewer) {
-    window.parent.postMessage({intent: "send", pane: b.dataset.pane, text: b.dataset.text}, "*");
+    // The birth too: a pane tmux recycled under this id since the board was drawn is another agent.
+    window.parent.postMessage({intent: "send", pane: b.dataset.pane,
+                               birth: b.dataset.birth || undefined, text: b.dataset.text}, "*");
     b.textContent = "Asked " + b.dataset.who;
   }
   else location.href = "/m/#" + new URLSearchParams({pane: b.dataset.pane, draft: b.dataset.text});
@@ -985,6 +1002,7 @@ def card(f: dict, row: dict, live: dict, past: dict, cfg: dict) -> str:
                     f"gh pr merge {f['number']} -R {f['repo']} --squash --match-head-commit "
                     f"{f['head']} and tell me the result.")
             acts.insert(0, f'<button class="btn merge" data-pane="{e(pane["pane"])}" '
+                           f'data-birth="{e(str(pane.get("birth") or ""))}" '
                            f'data-who="{e(pane["name"])}" data-text="{e(text)}">'
                            f'Merge (ask {e(pane["name"])})</button>')
         else:

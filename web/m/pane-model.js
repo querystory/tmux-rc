@@ -8,9 +8,10 @@ export const LOGOS = { ...Object.fromEntries(Object.entries(AGENTS).map(([name, 
 // A scratch page's ask to send a line (app.js askSend), checked before the app shows its sheet.
 // The page is agent-written, so: one line of at most 500 characters with nothing hidden in it
 // (no control or format character: no Enter, escape or bidi override), to a pane in the feed
-// that runs an agent. A plain shell would run the text as a command. Null for anything else.
-export function sendIntent({ intent, pane, text } = {}, panes = []) {
-  const target = panes.find((p) => p.pane_id === pane);
+// that runs an agent. A plain shell would run the text as a command. A page that names the
+// pane's birth means that pane alone: tmux recycles ids. Null for anything else.
+export function sendIntent({ intent, pane, text, birth } = {}, panes = []) {
+  const target = panes.find((p) => p.pane_id === pane && (birth == null || p.birth === birth));
   const ok = intent === "send" && typeof text === "string" && text.trim() && [...text].length <= 500 && !/[\p{Cc}\p{Cf}]/u.test(text);
   return ok && AGENT_TOOLS.has(target?.tool) ? { pane: target, text: text.trim() } : null;
 }
