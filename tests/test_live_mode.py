@@ -1569,7 +1569,7 @@ def test_voice_reaches_one_pane_per_request(monkeypatch):
 def test_a_refused_send_stays_refused_past_the_users_protest(monkeypatch):
     """A refused send once went to the second window seconds later: the user's "why?" started
     a new request, which reset the limit. The refused words stay held from that window,
-    however they are respaced or cased, and an aside in a later request that reaches it
+    however they are respaced, and an aside in a later request that reaches it
     frees them no more; new words to that window, and the held words to the first one, still
     go, and so do they to that window once the user asks for it there and the model marks the
     send confirmed, even after a queued duplicate from the refused request. Delivered, they
@@ -1586,21 +1586,21 @@ def test_a_refused_send_stays_refused_past_the_users_protest(monkeypatch):
             _run(L._handle_tool_call(ws, session, _FC(args=args), _Watcher(), meter))
 
     turn("tell the kettle to boil", ("%1", "boil the water"), ("%2", "Paint the fence"))
-    turn("why?", ("%2", " paint  the FENCE"))
-    turn("now ask the painter", ("%2", "which colour?"), ("%2", "paint the fence"))
-    turn("fine, the kettle then", ("%1", "paint the fence"))
+    turn("why?", ("%2", " Paint  the fence"))
+    turn("now ask the painter", ("%2", "which colour?"), ("%2", "Paint the fence"))
+    turn("fine, the kettle then", ("%1", "Paint the fence"))
     meter.answered = True
     _run(L._transcript(ws, meter, "user", "no, tell the painter that"))
-    late = _FC(args={"pane_id": "%2", "text": "paint the fence"})  # the first request's, queued
+    late = _FC(args={"pane_id": "%2", "text": "Paint the fence"})  # the first request's, queued
     _run(L._handle_tool_call(ws, session, late, _Watcher(), meter, 1))
-    sure = _FC(args={"pane_id": "%2", "text": "paint the fence", "confirmed": True})
+    sure = _FC(args={"pane_id": "%2", "text": "Paint the fence", "confirmed": True})
     _run(L._handle_tool_call(ws, session, sure, _Watcher(), meter))  # the answer's own call
-    turn("again", ("%2", "paint the fence"))
+    turn("again", ("%2", "Paint the fence"))
     for task in list(L._tasks):
         task.cancel()
     assert [t for t in typed if t[1] not in ("Enter", "C-m")] == [
-        ("%1", "boil the water"), ("%2", "which colour?"), ("%1", "paint the fence"),
-        ("%2", "paint the fence"), ("%2", "paint the fence")]
+        ("%1", "boil the water"), ("%2", "which colour?"), ("%1", "Paint the fence"),
+        ("%2", "Paint the fence"), ("%2", "Paint the fence")]
 
 
 def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
@@ -1657,6 +1657,39 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     assert sent["status"] == entered["status"] == "sent"
     assert typed[0] == ("%2", "ls", True, True)
     assert not any(m["type"] == "propose" for m in ws.sent)
+
+
+def test_a_yes_to_a_replacement_frees_only_it(monkeypatch):
+    """At a long-idle window the user turns down what was refused and asks for something else:
+    the replacement goes once confirmed (its call may beat its caption), each refused text
+    stays held on its own, exactly as typed, and an Enter queued behind a refused retry
+    stays put, so it cannot submit what is already at the prompt."""
+    class Idle(_Watcher):
+        def digest(self):
+            return [{**d, "idle_seconds": 7200} if d["pane_id"] == "%2" else d
+                    for d in super().digest()]
+
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[:2]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}), Idle(),
+                                 meter))
+        return session.responses[-1][1]["status"]
+
+    assert send(text="cat README.md") == send(text="cat readme.md") == "rejected"
+    meter.answered = True  # the model asked; the user's answer is the next request
+    assert send(text="pwd", confirmed=True) == "rejected"  # ahead of its caption
+    _run(L._transcript(ws, meter, "user", "no, just pwd"))
+    assert send(text="pwd", confirmed=True) == "sent"
+    assert send(text="cat README.md", press_enter=False) == "rejected"
+    assert send("press_key", key="Enter") == "rejected"
+    assert send(text="cat readme.md", confirmed=True) == "sent"
+    assert send(text="cat README.md") == "rejected"
+    for task in list(L._tasks):
+        task.cancel()
+    assert [t[1] for t in typed if t[1] not in ("Enter", "C-m")] == ["pwd", "cat readme.md"]
 
 
 def test_a_spoken_yes_goes_in_a_later_gpt_live_delegation(monkeypatch):

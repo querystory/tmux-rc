@@ -55,8 +55,9 @@ where a send leaves the daemon:
   ended or was talked over, not at every transcript fragment. A response that called a
   tool does not end the turn: its result starts a continuation of the same request, which
   keeps that request's one pane. A refused text stays held from that window by its words,
-  not by its request: any words from the user start a new request, and a "why?" once let
-  the same text through seconds after its refusal. It goes there only on the user's yes,
+  not by its request: the user's next utterance can start a new request, and a "why?"
+  once let the same text through seconds after its refusal. Any refusal also keeps the
+  rest of its request off that window, so an Enter queued behind refused text stays put. It goes there only on the user's yes,
   as below;
 - a send to a window idle for more than about an hour, not on the user's screen and not
   reached earlier in this session, is refused once with its idle age and a reason that

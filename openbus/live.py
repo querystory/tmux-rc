@@ -172,6 +172,7 @@ class _Meter:
         # (_other_pane), kept apart so that the latter's cap never frees the former.
         self.asked: dict = {}
         self.held: dict = {}
+        self.blocked: dict = {}  # (request, pane) held off for that request alone (_held_back)
         self.spoken = 0  # the user's transcript fragments: GPT-Live marks no utterance's end
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
         self.started = time.monotonic()
@@ -541,8 +542,7 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     result = {"status": "error", "reason": "aborted"} if known else {
         "status": "rejected", "reason": "unknown tool"}
     try:
-        if known and (refused := _other_pane(meter, request, call)
-                                or _stale(meter, request, call, watcher)
+        if known and (refused := _held_back(meter, request, call, watcher)
                                 or await _honest(meter, call)):
             result = refused
         elif known:
@@ -555,6 +555,7 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
                 meter.reached.setdefault(request, rec["pane_id"])
                 meter.held.pop(_said(call), None)
                 meter.asked.pop(rec["pane_id"], None)
+                meter.blocked.pop((request, rec["pane_id"]), None)  # a later refusal holds again
                 if len(meter.reached) > REQUESTS_KEPT:
                     del meter.reached[next(iter(meter.reached))]
     finally:
@@ -598,9 +599,22 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
 
 
 def _said(fc) -> tuple | None:
-    """A text send's words (case and spacing aside) and pane, which a refusal holds."""
+    """A text send's words (spacing aside) and pane, which a refusal holds."""
     text = _arg(fc, "text")
-    return (" ".join(text.casefold().split()), _pane_arg(fc)) if isinstance(text, str) else None
+    return (" ".join(text.split()), _pane_arg(fc)) if isinstance(text, str) else None
+
+
+def _held_back(meter: _Meter, request, fc, watcher) -> dict | None:
+    """_other_pane's or _stale's refusal, which keeps the rest of its request's keys off that
+    pane: an Enter queued behind a refused text must not submit what is already at the
+    prompt. A send of its own goes through the gates again: told to, the model confirms it."""
+    key = (request, _pane_arg(fc))
+    hold = meter.blocked.get(key) if fc.name == "press_key" else None
+    refusal = (hold and hold[2]) or _other_pane(meter, request, fc) or _stale(
+        meter, request, fc, watcher)
+    if refusal and refusal is not _NOT_HEARD:
+        _ask(meter, meter.blocked, request, key, refusal)
+    return refusal
 
 
 STALE_SECONDS = 3600
@@ -626,8 +640,9 @@ def _stale(meter: _Meter, request, fc, watcher) -> dict | None:
         _ask(meter, meter.asked, request, pane, {"status": "rejected", "reason": (
             f"idle {_fmt_age(idle)}; confirm with the user first that they want it in "
             f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")})
-    if refusal := _awaiting(meter, meter.asked, request, pane, fc):  # and each refused text,
-        _ask(meter, meter.held, request, _said(fc), meter.asked[pane][2])  # past another's yes
+    refusal = _awaiting(meter, meter.asked, request, pane, fc)
+    if refusal and refusal is not _NOT_HEARD:  # and each refused text, past another's yes
+        _ask(meter, meter.held, request, _said(fc), refusal)
     return refusal
 
 
@@ -651,8 +666,11 @@ def _awaiting(meter: _Meter, holds: dict, request, key, fc) -> dict | None:
     hold = holds.get(key)
     if hold is None or _arg(fc, "confirmed") is not True or hold[0] == request:
         return hold and hold[2]
-    return None if hold[1] < meter.spoken else {"status": "rejected", "reason": (
-        "their yes is not heard yet: send it again with confirmed true once they have said it")}
+    return None if hold[1] < meter.spoken else _NOT_HEARD
+
+
+_NOT_HEARD = {"status": "rejected", "reason": (  # a retry, never a hold (_held_back, _stale)
+    "their yes is not heard yet: send it again with confirmed true once they have said it")}
 
 
 # The running action's _focusing hook, which _delivered calls as its delivery shows.
