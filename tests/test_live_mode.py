@@ -1605,8 +1605,9 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     """Voice types at once into the window on screen or one idle a minute, but a send to a
     window idle for hours that the session has not reached is refused, with no card, so the
     model asks the user aloud: every call there is refused until they speak (an Enter after
-    the refused text too, however fresh the window looks by then), and the next send after
-    their yes goes hands-free."""
+    the refused text too, however fresh the window looks by then), and the next send the model
+    marks as confirmed by their yes goes hands-free. Their speaking alone opens nothing: a
+    protest once counted as a yes."""
     class Idle(_Watcher):
         def __init__(self, idle):
             super().__init__()
@@ -1628,12 +1629,19 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     enter = _FC("press_key", {"pane_id": "%2", "key": "Enter"})
     for fc, idle in ((shell, 7200), (enter, 5)):  # output since makes it fresh: still held
         _run(L._handle_tool_call(ws, session, fc, Idle(idle), meter))
+    sure = _FC(args={**shell.args, "confirmed": True})
+    _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))  # before any word of theirs
+    _run(L._transcript(ws, meter, "user", "why?"))
+    _run(L._handle_tool_call(ws, session, shell, Idle(7200), meter))  # not marked as a yes
     _run(L._transcript(ws, meter, "user", "yes, there"))
-    _run(L._handle_tool_call(ws, session, shell, Idle(7200), meter))
-    refused, held, sent = (p for _, p in session.responses)
-    assert refused["status"] == held["status"] == "rejected"
-    assert refused["reason"].startswith("idle 2h; confirm with the user first")
-    assert sent["status"] == "sent" and typed == [("%2", "ls", True, True)]
+    _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))
+    _run(L._handle_tool_call(ws, session, enter, Idle(7200), meter))  # reached: goes as is
+    *refused, sent, entered = (p for _, p in session.responses)
+    assert {r["reason"] for r in refused} == {refused[0]["reason"]}
+    assert refused[0]["reason"].startswith("idle 2h; confirm with the user first")
+    assert "confirmed true" in refused[0]["reason"]
+    assert sent["status"] == entered["status"] == "sent"
+    assert typed[0] == ("%2", "ls", True, True)
     assert not any(m["type"] == "propose" for m in ws.sent)
 
 

@@ -168,7 +168,10 @@ class _Meter:
         self.answered = True  # the model's turn ended since the current request began
         self.reached: dict = {}
         self.used: set[str] = set()  # panes an action reached this session (_stale)
-        self.asked: dict[str, dict] = {}  # long-idle panes refused until the user speaks (_stale)
+        # Long-idle panes refused until the user says yes (_stale): pane -> (spoken, refusal),
+        # spoken counting the user's transcript fragments.
+        self.asked: dict[str, tuple[int, dict]] = {}
+        self.spoken = 0
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
         self.started = time.monotonic()
         self._lines: list[str] = []
@@ -578,7 +581,7 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
     A resume only opens a window, idle: it goes, and typing into it is what this holds.
     A refused text stays held to that window by its words, not its request: the user's next
     words ("why?") start a new request, and the same text once went out with them."""
-    text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
+    text = _arg(fc, "text")
     words = " ".join(text.casefold().split()) if isinstance(text, str) else None
     held = next((held for held in (meter.reached.get(request), meter.reached.get(words))
                  if held not in (None, _pane_arg(fc))), None)
@@ -599,23 +602,28 @@ def _stale(meter: _Meter, fc, watcher) -> dict | None:
     """Refuse, once, a voice action on a window idle over STALE_SECONDS that is neither on the
     user's screen nor one this session already reached: a topic match once sent work to a
     window idle for days, and the prompt's "confirm a long-idle pane" went unheeded. The
-    refusal sends the model to ask the user, and once they have spoken the next send there
-    goes through, so voice confirms by voice; until then every call there is refused, so the
-    rest of the request (an Enter after the refused text) cannot act without them. The
-    windows the user is working in pass untouched."""
+    refusal sends the model to ask the user, and once they have spoken since, a send there the
+    model marks confirmed goes through, so voice confirms by voice: whether their words were a
+    yes is the model's to say (any word, even a protest, once let it through). Until then every
+    call there is refused, so the rest of the request (an Enter after the refused text) cannot
+    act without them. The windows the user is working in pass untouched."""
     pane = _pane_arg(fc)
     if fc.name in _CONSENT and pane in meter.asked:  # held, whatever the window printed since
-        return meter.asked[pane]
+        spoken, refusal = meter.asked[pane]
+        if spoken == meter.spoken or _arg(fc, "confirmed") is not True:
+            return refusal
+        del meter.asked[pane]
+        return None
     d = next((d for d in watcher.digest() if d["pane_id"] == pane), None)
     idle = (d or {}).get("idle_seconds")
     if (meter.text or fc.name not in _CONSENT or not d or d.get("activity") != "idle"
             or d.get("tmux_active") or pane in meter.used
             or not isinstance(idle, (int, float)) or idle <= STALE_SECONDS):
         return None
-    meter.asked[pane] = {"status": "rejected", "reason": (
+    meter.asked[pane] = meter.spoken, {"status": "rejected", "reason": (
         f"idle {_fmt_age(idle)}; confirm with the user first that they want it in "
-        f"{_pane_name(d)}, and once they say so, send it again")}
-    return meter.asked[pane]
+        f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")}
+    return meter.asked[pane][1]
 
 
 # The running action's _focusing hook, which _delivered calls as its delivery shows.
@@ -943,7 +951,7 @@ def _keystrokes(fc, pane_id: str) -> tuple[tuple | None, str | None, bool]:
         and isinstance(fc.args, dict)
         and isinstance(raw_pane_id, str)
         and isinstance(args.get("key"), str)
-        and not (set(args) - {"pane_id", "key"})
+        and not (set(args) - {"pane_id", "key", "confirmed"})
     ):
         key = KEYS.get(args["key"])
         if key:
@@ -1099,13 +1107,19 @@ def _typed(args: dict) -> tuple[str, bool] | None:
     bool("false") is True and would submit an unsent command, so a non-bool is malformed."""
     text, enter = args.get("text"), args.get("press_enter", True)
     ok = (isinstance(args.get("pane_id"), str) and isinstance(text, str) and text.strip()
-          and isinstance(enter, bool) and not set(args) - {"pane_id", "text", "press_enter"})
+          and isinstance(enter, bool)
+          and not set(args) - {"pane_id", "text", "press_enter", "confirmed"})
     return (text, enter) if ok else None
 
 
 def _pane_arg(fc) -> str:
     """The pane a call names, as _dispatch and every gate before it read it."""
-    return str((fc.args if isinstance(fc.args, dict) else {}).get("pane_id") or "").strip()
+    return str(_arg(fc, "pane_id") or "").strip()
+
+
+def _arg(fc, name: str):
+    """One argument a call gives, None for any its provider data lacks."""
+    return (fc.args if isinstance(fc.args, dict) else {}).get(name)
 
 
 def _sent(label: str, *, submitted: bool = False) -> dict:
@@ -1137,7 +1151,8 @@ async def _send_image(websocket, args: dict, watcher, rec: dict, expected_pid, m
 
     pane_id, caption = args.get("pane_id"), args.get("caption", "")
     labels = _labels(watcher)
-    if (set(args) - {"pane_id", "image_number", "caption"} or not isinstance(caption, str)
+    if (set(args) - {"pane_id", "image_number", "caption", "confirmed"}
+            or not isinstance(caption, str)
             or not isinstance(pane_id, str) or pane_id not in labels):
         return {"status": "rejected", "reason": "malformed call or unknown pane"}
     rec["pane_id"] = pane_id
@@ -1569,8 +1584,7 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     if role == "user":
         meter.heard.append(text)
         meter.asking()
-        meter.used.update(meter.asked)  # their say on a long-idle window held for it (_stale)
-        meter.asked.clear()
+        meter.spoken += 1  # a long-idle window held for their say can now be confirmed (_stale)
     await websocket.send_json({"type": "transcript", "role": role, "text": text, **extra})
 
 
