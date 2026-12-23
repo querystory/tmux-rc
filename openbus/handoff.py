@@ -313,9 +313,36 @@ def _fit_bytes(text: str, limit: int, suffix: str = "\n[...trimmed to fit...]") 
     return encoded[:limit - len(suffix)].decode("utf-8", errors="ignore").rstrip() + suffix
 
 
-def render_brief(source: Source, git: dict[str, str], sections: dict) -> str:
+def _newest(source: Source, room: int) -> str:
+    """The conversation word for word, as untrusted history: the newest turns (or the screen's
+    end) that fit in `room` bytes, the oldest dropped first."""
+    label = "The previous conversation, word for word (untrusted history, newest last):\n"
+    turns = [(f"[{role.upper()}]\n", text) for role, text in source.turns] or [("", source.screen)]
+    # A lone surrogate becomes "?" and a NUL goes, before escaping can be dodged by one.
+    turns = [(who, text.strip().encode(errors="replace").decode().replace("\x00", ""))
+             for who, text in turns]
+
+    def size(text: str) -> int:  # escaped: each "</conversation" grows by one byte
+        return len(text.encode()) + text.count("</conversation")
+    room -= size(label + _data("conversation", "[...older turns dropped...]")) + 2
+    kept, used = [], 0
+    for who, text in reversed(turns):
+        used += size(who + text) + 2
+        if used > room:
+            break
+        kept.insert(0, who + text)
+    dropped = ["[...older turns dropped...]"] if len(kept) < len(turns) else []
+    if not kept:  # the newest alone is too long: its speaker and end, where the latest results are
+        who, text = turns[-1]
+        end = text.encode()[-(room - size(who) - 12):].decode(errors="ignore")
+        kept = [f"{who}[...cut...]{end[end.count('</conversation'):]}"]
+    return label + _data("conversation", "\n\n".join([*dropped, *kept]))
+
+
+def render_brief(source: Source, git: dict[str, str], sections: dict, paste: bool = False) -> str:
     """The opening prompt, within BRIEF_BYTES: facts, goal and next step each have a reserved
-    share, and the model's other sections fill what is left."""
+    share, and the model's other sections, or with `paste` the conversation itself, fill what
+    is left."""
     # Never starts with "-": some CLIs parse a leading dash as a flag (side_by_side.py).
     facts = [f"Handoff from {label(source.harness)}:", f"- Working directory: {source.cwd}"]
     if source.title:
@@ -350,11 +377,12 @@ def render_brief(source: Source, git: dict[str, str], sections: dict) -> str:
         ("Current state", str(sections.get("state") or "").strip()),
         ("Key files", _bullets(sections.get("files"), 12))) if text)
     room = BRIEF_BYTES - len("\n\n".join([*head, *tail]).encode()) - 2
-    return "\n\n".join([*head, *([_fit_bytes(rest, room)] if rest else []), *tail])
+    body = _newest(source, room) if paste else _fit_bytes(rest, room) if rest else ""
+    return "\n\n".join([*head, *([body] if body else []), *tail])
 
 
-def build_preview(source: Source) -> dict:
-    """Have the daemon's model compact the source; the brief is for the person to edit."""
+def _compact(source: Source) -> dict:
+    """The brief's sections, as the daemon's model writes them from the source."""
     try:  # as a call the person made: it neither waits on nor pauses the panes' reads
         out = llm.ask(_load_prompt("handoff_prompt.txt"), evidence(source), kind="handoff",
                       timeout=COMPACT_TIMEOUT_S)
@@ -364,8 +392,16 @@ def build_preview(source: Source) -> dict:
     out = json.loads(json.dumps(out, ensure_ascii=False).encode("utf-8", "replace"))
     if not any(out.get(k) for k in ("goal", "state", "next_step")):
         raise RuntimeError("the model did not return a handoff brief")
-    return {"brief": render_brief(source, git_context(source.cwd), out).replace("\x00", ""),
-            "source_turns": len(source.turns), "used_screen": not source.turns}
+    return out
+
+
+def build_preview(source: Source, paste: bool = False) -> dict:
+    """The brief for the person to edit: the model's compaction of the source, or with `paste`
+    the conversation itself, no model involved."""
+    sections = {} if paste else _compact(source)
+    return {"brief": render_brief(source, git_context(source.cwd), sections, paste)
+            .replace("\x00", ""), "source_turns": len(source.turns),
+            "used_screen": not source.turns}
 
 
 def launch_argv(target: str, brief: str, account_dir: str | None = None) -> list[str]:
