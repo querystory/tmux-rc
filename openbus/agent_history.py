@@ -227,9 +227,15 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
     `only` these sessions', by file name, opens no other: each of thousands of opens waits
     on the GIL in a busy daemon."""
     root = root or Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
-    for path in (root / "index").glob("*/**/*.md"):
-        if only is not None and path.stem not in only:
-            continue
+    if only is None:
+        paths = (root / "index").glob("*/**/*.md")
+    else:  # by the last walk's map while it holds them all: the gallery asks on every load
+        found = _paths(root)
+        if not all(found.get(sid) and all(map(Path.exists, found[sid])) for sid in only):
+            _paths.cache_clear()
+            found = _paths(root)
+        paths = (p for sid in only for p in found.get(sid, ()))
+    for path in paths:
         meta = {}
         try:
             with path.open() as f:
@@ -242,6 +248,15 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
         except (OSError, ValueError, UnicodeDecodeError):
             continue
         yield {**meta, "entry": str(path)}
+
+
+@functools.lru_cache(maxsize=1)
+def _paths(root: Path) -> dict[str, list[Path]]:
+    """Each session's index entries, by its id (a copied session's subagents share theirs)."""
+    out: dict[str, list[Path]] = {}
+    for path in (root / "index").glob("*/**/*.md"):
+        out.setdefault(path.stem, []).append(path)
+    return out
 
 
 def family(session_id: str, root: Path) -> list[dict]:

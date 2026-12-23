@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -591,6 +592,22 @@ def test_a_codex_pane_counts_through_a_linked_account_folder(tmp_path, monkeypat
     entry = {"session_id": sid, "harness": "codex", "running": {"pid": 5}}
     assert L.running_pane(entry, w, f"{tmp_path}/link") == "%1"
     assert L.running_pane(entry, w, f"{tmp_path}/other") is None
+
+
+def test_a_codex_panes_home_is_read_once_a_tick(monkeypatch):
+    # The gallery asks every Codex pane's home for each running Codex session: one /proc
+    # walk a pane serves them all until the next tick, when the pane may run another Codex.
+    reads, clock = [], [100.0]
+    monkeypatch.setattr(L.plan_usage, "pane_env",
+                        lambda pid, _tool: reads.append(pid) or {"CODEX_HOME": f"/x/{pid}"})
+    monkeypatch.setattr(L.time, "monotonic", lambda: clock[0])
+    assert L._codex_in("7", Path("/x/7"))
+    assert L._codex_in("7", Path("/x/7"))
+    assert not L._codex_in("8", Path("/x/7"))
+    assert reads == ["7", "8"]
+    clock[0] += 10
+    assert L._codex_in("7", Path("/x/7"))
+    assert reads == ["7", "8", "7"]
 
 
 def test_a_codex_session_is_asked_after_in_the_account_it_is_in(monkeypatch):
