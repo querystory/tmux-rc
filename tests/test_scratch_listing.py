@@ -999,7 +999,8 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
 
     def pages() -> list[dict]:  # matched anew each time, as once MADE_FRESH has passed
         scratch._made.clear()
-        return scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])["pages"]
+        made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+        return made["pages"]
     made = pages()
     assert [(m["href"], m["pending"]) for m in made] == [("status/", False), ("older/", False)]
     assert made[0]["at"] > made[1]["at"]  # newest first, each with when, for its Links row
@@ -1029,7 +1030,9 @@ def test_a_panes_pages_answer_at_once(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)
     _folder(tmp_path, "mine", time.time(), {"pane": "%9"})
     states = [{"pane_id": "%9", "session": "s", "window_name": "w"}]
-    ask = lambda: scratch.made_by(tmp_path, "%9", states, [], lambda _e: None)
+
+    def ask() -> dict:
+        return scratch.made_by(tmp_path, "%9", states, [], lambda _e: None)
     start = time.monotonic()
     made = ask()
     found.set()
