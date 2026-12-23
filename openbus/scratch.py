@@ -887,8 +887,9 @@ def made_by(root: Path, pane: str, *who) -> dict:
     at, listed, searching = _made[root]
     stale = time.monotonic() - at > MADE_FRESH
     if stale and _MATCHING.acquire(blocking=False):
-        threading.Thread(target=_match, args=(root, who), daemon=True, name="scratch-made-by").start()
-    return {"pages": [thumbed(i) for i in listed if i["pane"] == pane], "pending": stale or searching}
+        threading.Thread(target=_match, args=(root, who), daemon=True, name="scratch-made").start()
+    pages = [thumbed(i) for i in listed if i["pane"] == pane]
+    return {"pages": pages, "pending": stale or searching}
 
 
 def _match(root: Path, who: tuple) -> None:
