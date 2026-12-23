@@ -254,10 +254,10 @@ def impact(body: str) -> list[dict] | None:
 
 class _Opening(HTMLParser):
     """The text of a page's first paragraph that has some, outside quotes, folds, tables,
-    callouts and footnote marks."""
+    code blocks, callouts and footnote marks."""
 
     # A div folds as a callout or footnotes, a sup as a footnote mark (another is a power, ^).
-    FOLDS = ("blockquote", "details", "table", "sup", "div")
+    FOLDS = ("blockquote", "details", "table", "pre", "sup", "div")
     # The tags whose start ends an open <p> (the HTML standard's list).
     BLOCKS = frozenset((
         "address", "article", "aside", "blockquote", "center", "dd", "details", "dialog", "dir",

@@ -168,6 +168,7 @@ def test_an_impact_that_is_not_whole_is_none(body):
     ("It waits 2<sup>n<br>+ 1</sup>, 2<sup>2<sup>k</sup></sup>.", "It waits 2^(n + 1), 2^(2^k)."),
     ("It waits 2<sup>n<sup>k</sup>[^c] + 1</sup>.\n\n[^c]: Capped.", "It waits 2^(n^k + 1)."),
     ("<table><tr><td><p>Old.</p></td></tr></table>\n\nTax shows.", "Tax shows."),
+    ("<pre><p>Old build output.</p></pre><p>Tax shows.</p>", "Tax shows."),
     ("<p>One.\n<p>Two.", "One."),
     ("<p>Tax shows.<h2>Why</h2><p>More.</p>", "Tax shows."),
     ("<p>Tax shows.<ul><li>More.</li></ul>", "Tax shows."),
