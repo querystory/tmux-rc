@@ -172,7 +172,7 @@ class _Meter:
         # (_other_pane), kept apart so that the latter's cap never frees the former.
         self.asked: dict = {}
         self.held: dict = {}
-        self.retried: dict = {}  # (request, pane) -> {text refused: by _honest} (_pending)
+        self.retried: dict = {}  # (request, pane) -> the texts refused there (_pending)
         self.spoken = 0  # the user's transcript fragments: GPT-Live marks no utterance's end
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
         self.started = time.monotonic()
@@ -544,9 +544,10 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     try:
         gated = known and (_other_pane(meter, request, call)
                            or _stale(meter, request, call, watcher))
+        if gated:
+            _pending(meter, request, call, refused=True)
         if known and (refused := gated or await _honest(meter, call)):
             result = refused
-            _pending(meter, request, call, relay=not gated)
         elif known:
             ok, pid = (await _approved(websocket, session, call, watcher, meter, rec)
                        if meter.text and fc.name in _CONSENT else (True, None))
@@ -613,21 +614,17 @@ def _said(meter: _Meter, fc) -> tuple | None:
     return (text, pane) if isinstance(text, str) else None
 
 
-def _pending(meter: _Meter, request, call, *, relay: bool | None = None) -> None:
-    """The texts a request had refused at a pane, which its keys wait behind (_other_pane):
-    a refusal adds one, and a delivery takes away that text and any relay refused for its
-    wording (_honest), which the delivered one corrects."""
+def _pending(meter: _Meter, request, call, *, refused: bool = False) -> None:
+    """The texts a request had refused at a pane by the gates here, which its keys wait
+    behind (_other_pane): a refusal adds one, its delivery takes it away. A relay refused
+    for its wording (_honest) is left out: the model is told to reword it, so no delivery
+    could tell its correction from another text."""
     text = _arg(call, "text")
-    if not isinstance(text, str):
-        return
-    pending = meter.retried.setdefault((request, _pane_arg(call)), {})
-    if relay is None:
-        for t in [t for t, by_wording in pending.items() if by_wording or t == text]:
-            del pending[t]
-    else:
-        pending[text] = relay
-    if len(meter.retried) > REQUESTS_KEPT:
-        del meter.retried[next(iter(meter.retried))]
+    if isinstance(text, str):
+        pending = meter.retried.setdefault((request, _pane_arg(call)), set())
+        (pending.add if refused else pending.discard)(text)
+        if len(meter.retried) > REQUESTS_KEPT:
+            del meter.retried[next(iter(meter.retried))]
 
 
 STALE_SECONDS = 3600
@@ -654,17 +651,16 @@ def _stale(meter: _Meter, request, fc, watcher) -> dict | None:
             f"idle {_fmt_age(idle)}; confirm with the user first that they want it in "
             f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")})
     refusal = _awaiting(meter, meter.asked, request, pane, fc)
-    if refusal and refusal is not _NOT_HEARD:  # each refused text is held too, past another's
-        # yes, as of the window's own refusal, so the same yes covers it
-        _ask(meter, meter.held, request, _said(meter, fc), refusal, meter.asked[pane])
+    if refusal and refusal is not _NOT_HEARD:  # and each refused text, past another's yes
+        _ask(meter, meter.held, request, _said(meter, fc), refusal)
     return refusal
 
 
-def _ask(meter: _Meter, holds: dict, request, key, refusal: dict, since=None) -> dict:
+def _ask(meter: _Meter, holds: dict, request, key, refusal: dict) -> dict:
     """Hold a refused send (any but a keyless one) for the user's yes, and refuse it. A
     repeat keeps where it was first refused, so a queued duplicate cannot outdate an answer."""
     if key and key not in holds:
-        holds[key] = since or (request, meter.spoken, refusal)
+        holds[key] = request, meter.spoken, refusal
         if len(holds) > REQUESTS_KEPT:
             del holds[next(iter(holds))]
     return refusal
