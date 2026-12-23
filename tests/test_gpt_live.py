@@ -414,7 +414,7 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
         ]
     )
     asyncio.run(drain(s))
-    said = s.browser.messages  # no sound came from the phone, so nothing was interrupted
+    said = [m for m in s.browser.messages if m["type"] != "user_speaking"]
     assert [m.get("role") for m in said[:3]] == ["user", "model", "user"]
     assert said[2]["new_segment"]
     assert said[3]["sample_rate"] == 16000
@@ -422,27 +422,15 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
     assert list(s.meter.heard) == ["hello", "again"]  # what a relay's label is checked against
 
 
-@pytest.mark.parametrize("mic", ["sound", "muted", "muted after sound"])
-def test_talking_over_a_reply_drops_what_the_phone_has_queued_once(mic):
-    """GPT-Live sends no event when it is talked over, and the phone played out its queue. The
-    user's words said after the voice's reply began, while the phone sends sound, drop that
-    queue once; a late caption of words said before the next reply spares it, and over a
-    muted mic (GPT-Live has captioned a pane hint as the user's words) nothing is dropped."""
-    def said(role, text, start):
-        return {"type": f"session.{'input' if role == 'user' else 'output'}_transcript.delta",
-                "delta": text, "start_ms": start, "end_ms": start + 200}
-    audio = {"type": "session.output_audio.delta", "delta": "AAA="}
-    s = session([said("model", "here is", 0), audio, said("user", "stop", 1000),
-                 said("model", "okay", 2000), audio, said("user", "please", 1300),
-                 said("user", "wait", 2600)])
-    frames = {"sound": [b"\x00\x10"], "muted": [b"\x00\x00"],
-              "muted after sound": [b"\x00\x10", b"\x00\x00"]}[mic]
-    for frame in frames:
-        asyncio.run(s.send_audio(frame * 320))
+def test_each_of_the_users_words_tells_the_phone_they_are_speaking():
+    """GPT-Live sends no event when it is talked over, so the user's captions are the sign: the
+    phone drops only the backlog it holds past what is playing (test_mobile_live_audio)."""
+    said = {"type": "session.input_transcript.delta", "delta": "stop", "start_ms": 0}
+    s = session([said, {"type": "session.output_audio.delta", "delta": "AAA="},
+                 {**said, "delta": " "}, {**said, "delta": "now"}])
     asyncio.run(drain(s))
-    dropped = [i for i, m in enumerate(s.browser.messages) if m["type"] == "interrupted"]
-    after = [s.browser.messages[i - 1].get("text") for i in dropped]
-    assert after == (["stop", "wait"] if mic == "sound" else [])
+    assert [m["type"] for m in s.browser.messages] == [
+        "transcript", "user_speaking", "audio", "transcript", "transcript", "user_speaking"]
 
 
 @pytest.mark.parametrize("disconnected", [False, True])

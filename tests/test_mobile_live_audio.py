@@ -974,22 +974,32 @@ def test_a_waiting_card_keeps_the_chat_reconnecting():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-def test_talking_over_the_voice_drops_what_is_queued_and_plays_on_from_now():
+def test_the_user_speaking_drops_the_backlog_and_nothing_that_keeps_pace():
     """The phone queued seconds of voice behind what it was playing and, told nothing when the
-    user talked over it, played them all out. Told so, it stops every queued source, and the
-    next words play from now rather than after the dropped queue."""
+    user talked over it, played them all out. Told the user is speaking, it drops what is
+    queued past a moment from now, keeps what is playing, and plays on from there; with no
+    backlog, or while muted, it drops nothing."""
     _run_live(r"""
 await document.getElementById('voice-start').onclick();
 sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening'})});
-const ctx = contexts[0], second = Buffer.alloc(32000).toString('base64');  // 1 s at 16 kHz
+const ctx = contexts[0], tenth = Buffer.alloc(3200).toString('base64');  // 100 ms at 16 kHz
+const say = (type, data) => sockets[0].onmessage({data: JSON.stringify(
+  data ? {type, data, sample_rate: 16000} : {type})});
 ctx.currentTime = 0;
-for (let i = 0; i < 4; i++)
-  sockets[0].onmessage({data: JSON.stringify({type: 'audio', data: second, sample_rate: 16000})});
-assert.deepEqual(ctx.sources.map((s) => s.at), [0, 1, 2, 3]);  // four seconds queued
-ctx.currentTime = 0.4;  // the user starts talking 0.4 s in
-sockets[0].onmessage({data: JSON.stringify({type: 'interrupted'})});
-assert.ok(ctx.sources.every((s) => s.stopped));
-sockets[0].onmessage({data: JSON.stringify({type: 'audio', data: second, sample_rate: 16000})});
-assert.equal(ctx.sources.at(-1).at, 0.4);  // not at 4 s, behind the dropped queue
-assert.ok(!ctx.sources.at(-1).stopped);
+for (let i = 0; i < 40; i++) say('audio', tenth);  // four seconds queued after a stall
+ctx.currentTime = 0.4;
+say('user_speaking');
+const kept = ctx.sources.filter((s) => !s.stopped);
+assert.deepEqual(kept.map((s) => Math.round(s.at * 10)), [0, 1, 2, 3, 4, 5, 6, 7]);
+say('audio', tenth);  // the next words follow what plays, not the dropped four seconds
+assert.ok(Math.abs(ctx.sources.at(-1).at - 0.8) < 1e-9);
+// Audio keeping pace (no backlog) loses nothing, and a muted phone drops nothing.
+const playing = () => ctx.sources.filter((s) => !s.stopped).length;
+ctx.currentTime = 0.75; let before = playing();
+say('user_speaking');
+assert.equal(playing(), before);
+for (let i = 0; i < 20; i++) say('audio', tenth);  // a backlog again
+await document.getElementById('voice-mute').onclick();
+before = playing(); say('user_speaking');
+assert.equal(playing(), before);
 """)
