@@ -50,11 +50,6 @@ IDLE_SECONDS = 60
 # conversation audio seconds late is stale, and a queue drained at real time would keep
 # the whole call that far behind.
 BURST_SECONDS = 3.0
-# A mic frame louder than this RMS (of full scale) is sound, not a quiet room: speech in this
-# machine's recordings ran 0.045 to 0.07 at the 90th percentile, silence near 0.003. A caption
-# of the user's words counts as them speaking only after such a frame within VOICED_SECONDS.
-VOICED_RMS = 0.01 * 32768
-VOICED_SECONDS = 1.5
 
 VOICE_PROMPT = """You are the voice of the user's tmux terminal session.
 Speak naturally and concisely, usually one or two sentences. Refer to windows by
@@ -234,7 +229,6 @@ class Session:
         self.last_context = {}
         self.context_lock = asyncio.Lock()
         self.allowance, self.paced_at = BURST_SECONDS, time.monotonic()
-        self.voiced_at = -math.inf  # when the phone last sent sound above the room's quiet
 
     def pace(self, pcm16k: bytes) -> str | None:
         """Spend this frame's duration from the bucket; "late" (drop it) if it is empty."""
@@ -256,9 +250,6 @@ class Session:
         # Realtime adapter there is nothing to resample — only an odd-length frame to
         # drop, which would otherwise cut a sample in half.
         if not self.closing and pcm16k and len(pcm16k) % 2 == 0:
-            samples = memoryview(pcm16k).cast("h")
-            if sum(s * s for s in samples) > VOICED_RMS**2 * len(samples):
-                self.voiced_at = time.monotonic()
             await self.send(
                 {
                     "type": "session.input_audio.append",
@@ -406,10 +397,7 @@ class Session:
                 # event for it, and its docs leave the queue to the client, which played out
                 # seconds of backlog after the user said stop. With no backlog nothing is
                 # dropped, so a caption that is not the user talking over it costs nothing.
-                # And only when the phone sent sound just before: GPT-Live has captioned a
-                # pane hint as the user's words while nobody spoke.
-                if (role == "user" and event["delta"].strip()
-                        and time.monotonic() - self.voiced_at < VOICED_SECONDS):
+                if role == "user" and event["delta"].strip():
                     await self.browser.send_json({"type": "user_speaking"})
             elif kind == "session.delegation.created":
                 # The handoff: when, and its ids. GPT-Live never sends the task text it

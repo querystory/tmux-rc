@@ -12,7 +12,6 @@ import { downsampler } from "/m/resample.js";
 const CAPTURE_RATE = 16000; // Wire rate the server expects for mic PCM.
 const PLAYBACK_RATE = 24000; // Rate of the PCM the server streams back.
 const CATCH_UP_S = 0.3; // Voice queued this far past now is backlog the user's speech drops.
-const CATCH_UP_WINDOW_S = 1.5; // For this long after, a late burst past that margin drops too.
 const MIN_FRAME_SAMPLES = 4096; // Batch mic samples so each WebSocket frame is worth its JSON overhead.
 const MAX_SOCKET_BACKLOG = 65536; // Drop mic audio once this much is unsent, instead of piling up latency.
 const CHAR_CHUNK = 0x8000; // fromCharCode argument-count bound.
@@ -369,7 +368,6 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // that keeps pace, plays on; while muted, nothing the user says reaches the model.
   function catchUp(current) {
     if (current.muted || !current.play) return;
-    current.catchingUp = current.play.currentTime + CATCH_UP_WINDOW_S; // late bursts too
     const keep = current.play.currentTime + CATCH_UP_S;
     current.queued.forEach((source) => {
       if (source.at > keep) { try { source.stop(); } catch {} current.queued.delete(source); }
@@ -469,13 +467,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const buffer = current.play.createBuffer(1, pcm.length, sampleRate);
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 0x8000;
-    current.playAt = Math.max(current.playAt, current.play.currentTime);
-    // Just after the user spoke, a late burst of the reply they talked over is backlog too.
-    if (current.play.currentTime < current.catchingUp &&
-        current.playAt - current.play.currentTime > CATCH_UP_S) return;
     const source = current.play.createBufferSource(); source.buffer = buffer;
     source.connect(current.destination); current.queued.add(source);
     source.onended = () => current.queued.delete(source);
+    current.playAt = Math.max(current.playAt, current.play.currentTime);
     source.at = current.playAt; source.start(current.playAt); current.playAt += buffer.duration;
   }
   async function capture(current) {
