@@ -3690,11 +3690,10 @@ if _scratch_dir:
     @app.get("/api/panes/{pane_id}/scratch")
     def pane_scratch(pane_id: str) -> list[dict]:
         """The scratch pages this pane's session made, for its overview's Links."""
+        if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
+            raise HTTPException(503, "the daemon is starting; try again")
         states, profiles, _style, pane_of = _who()
-        pages = scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
-        if pages is None:
-            raise HTTPException(503, "the daemon doesn't show this pane yet; try again")
-        return pages
+        return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
 
     @app.get("/scratch/", include_in_schema=False)
     async def scratch_listing(archived: str | None = None, seen: str | None = None) -> Response:
