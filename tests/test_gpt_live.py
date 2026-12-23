@@ -414,15 +414,32 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
         ]
     )
     asyncio.run(drain(s))
-    # Each of the user's words tells the phone to drop the voice it has queued.
-    said = [m for m in s.browser.messages if m["type"] != "interrupted"]
-    assert [m["type"] for m in s.browser.messages] == [
-        "transcript", "interrupted", "transcript", "transcript", "interrupted", "audio"]
+    said = s.browser.messages  # no sound came from the phone, so nothing was interrupted
     assert [m.get("role") for m in said[:3]] == ["user", "model", "user"]
     assert said[2]["new_segment"]
     assert said[3]["sample_rate"] == 16000
     assert s.work.empty() and not s.ws.sent
     assert list(s.meter.heard) == ["hello", "again"]  # what a relay's label is checked against
+
+
+@pytest.mark.parametrize("sound", [True, False])
+def test_the_user_starting_to_talk_drops_what_the_phone_has_queued_once(sound):
+    """GPT-Live sends no event when it is talked over, and the phone played out its queue. The
+    first caption of what the user says, while the phone sends sound, tells it to drop that
+    queue; the utterance's later captions spare the reply after it, and over a muted mic (GPT-
+    Live has captioned a pane hint as the user's words) nothing is dropped."""
+    def caption(text, start):
+        return {"type": "session.input_transcript.delta", "delta": text,
+                "start_ms": start, "end_ms": start + 200}
+
+    s = session([caption("stop", 1000), {"type": "session.output_audio.delta", "delta": "AAA="},
+                 caption("please", 1300), caption("now then", 3000)])
+    asyncio.run(s.send_audio((b"\x00\x10" if sound else b"\x00\x00") * 320))
+    asyncio.run(drain(s))
+    kinds = [m["type"] for m in s.browser.messages]
+    assert kinds == (["transcript", "interrupted", "audio", "transcript", "transcript",
+                      "interrupted"] if sound else ["transcript", "audio", "transcript",
+                                                    "transcript"])
 
 
 @pytest.mark.parametrize("disconnected", [False, True])
