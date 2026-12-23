@@ -116,9 +116,10 @@ pane:
   when the user spelled them out themselves; when unsure, ask first.
 
 Pressing keys (press_key) — for the actions that are a keystroke, not text, in the
-window the user names for it; read the pane to pick the right one, and announce it
-briefly ("Pressing Escape in auth fix to stop it"). "Stop" said to you means stop
-talking:
+window the user names for it, when they name the key or say to cancel or interrupt;
+"tell it to stop that" is words for its agent, typed. Read the pane to pick the right key,
+and announce it briefly ("Pressing Escape in auth fix to stop it"). "Stop" said to you
+means stop talking:
 - Escape — cancel or reject the current prompt.
 - C-c — interrupt what's running.
 - Enter — accept or continue when there's nothing to type.
