@@ -89,9 +89,9 @@ def agy_login(raw: bytes | None) -> dict | None:
 def agy_login_at(config: Path, read=None) -> dict | None:
     """The login agy signs in with on this account's dir (antigravity.py): for the default,
     the keyring's, which agy itself reads first there; else, and for every other dir, the
-    dir's token file, in the same format."""
+    dir's token file (antigravity.TOKENS), in the same format."""
     raw = (read or keyring)(ITEMS["antigravity"]) if config == antigravity.default() else None
-    return agy_login(raw or _token(config / antigravity.TOKEN))
+    return agy_login(raw or next(filter(None, (_token(config / t) for t in antigravity.TOKENS)), None))
 
 
 def _token(path: Path) -> bytes | None:
