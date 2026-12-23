@@ -3413,7 +3413,7 @@ if _scratch_dir:
                                getattr(app.state.watcher, "use_llm", False), then=_republish)
 
     @app.get("/api/panes/{pane_id}/scratch")
-    def pane_scratch(pane_id: str) -> list[dict]:
+    def pane_scratch(pane_id: str) -> dict:
         """The scratch pages this pane's session made, for its overview's Links."""
         if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
             raise HTTPException(503, "the daemon is starting; try again")

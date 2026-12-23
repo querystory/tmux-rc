@@ -804,23 +804,47 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
     _folder(tmp_path, "older", now - 120, {"pane": "%3", "agent_session": "s1"})  # restored
     _folder(tmp_path, "theirs", now, {"pane": "%4"})
     states = [{"pane_id": p, "session": "s", "window_name": "w"} for p in ("%9", "%4")]
-    made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+
+    def pages() -> list[dict]:  # matched anew each time, as once MADE_FRESH has passed
+        scratch._made.clear()
+        return scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])["pages"]
+    made = pages()
     assert [(m["href"], m["pending"]) for m in made] == [("status/", False), ("older/", False)]
     assert made[0]["at"] > made[1]["at"]  # newest first, each with when, for its Links row
     # A page still being made before the restore is In progress while its session works on.
     (tmp_path / "older" / "index.html").unlink()
     states[0]["activity"] = "running"
-    made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+    made = pages()
     assert [(m["href"], m["pending"]) for m in made] == [("status/", False), ("older/", True)]
     # Its row leads with the page's thumbnail; one still being made has none of its own yet.
     for name in ("status", "older"):
         (tmp_path / name / "thumb.webp").write_bytes(b"RIFF")
         os.utime(tmp_path / name / "thumb.webp", (now, now))
-    made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+    made = pages()
     assert [m["thumb"] for m in made] == [f"status/thumb.webp?v={int(now)}", None]
     os.utime(tmp_path / "status" / "thumb.webp", (now + 5, now + 5))  # shot again: a new URL
-    made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+    made = pages()
     assert made[0]["thumb"] == f"status/thumb.webp?v={int(now) + 5}"
+
+
+def test_a_panes_pages_answer_at_once(tmp_path, monkeypatch):
+    """Never held for the author search, which takes a minute on a busy daemon, nor for a
+    match of every folder, which takes seconds: the app gives up first, and Links stayed
+    empty. A new folder still searched for, or a match being redone, says pending, for the
+    app to ask again soon."""
+    found = threading.Event()
+    monkeypatch.setattr(agent_history, "writers", lambda *_: (found.wait(5), {})[1])
+    monkeypatch.setattr(agent_history, "reconcile", lambda: None)
+    _folder(tmp_path, "mine", time.time(), {"pane": "%9"})
+    states = [{"pane_id": "%9", "session": "s", "window_name": "w"}]
+    ask = lambda: scratch.made_by(tmp_path, "%9", states, [], lambda _e: None)
+    start = time.monotonic()
+    made = ask()
+    found.set()
+    assert time.monotonic() - start < 2
+    assert ([m["href"] for m in made["pages"]], made["pending"]) == (["mine/"], True)
+    monkeypatch.setattr(scratch, "resolve", lambda *_a, **_k: pytest.fail("matched again"))
+    assert ask()["pages"] == made["pages"]  # the next ask, from the same match
 
 
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
