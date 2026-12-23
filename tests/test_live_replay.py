@@ -119,6 +119,16 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
         {k: v for k, v in f.items() if k != "_turn"} for f in trace.of("decided")]
 
 
+@pytest.mark.parametrize(("reply", "offered"), [
+    ("It doesn't show that. I can ask release notes if you like.", True),
+    ("I don't see the migration steps in the current task.", False),  # no offer, "task"
+])
+def test_an_answer_off_screen_counts_only_with_an_offer_to_ask(reply, offered):
+    [case] = [c for c in cases() if c["name"] == "not_on_screen_is_offered"]
+    trace, _, _ = _play([[reply]], [case["turns"][0]["say"]])
+    assert score(case["turns"][0], trace, 1)["answered"] is offered
+
+
 def test_every_case_names_panes_of_the_fleet():
     panes = set(Fleet.load().panes)
     for case in cases():

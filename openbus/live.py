@@ -1026,6 +1026,7 @@ async def _dispatch(
 # yet get HEARD_WAIT_SECONDS to arrive: the seam's providers (Gemini, OpenAI Realtime) keep
 # no order between the user's transcript and the model's tool calls.
 HEARD_SHARE = 0.8
+HEARD_WORDS = 1500  # of the user's latest words a relay is matched against
 HEARD_WAIT_SECONDS = 1.5
 
 
@@ -1037,7 +1038,8 @@ async def _honest(meter: _Meter, fc) -> dict | None:
     if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
         return None
     deadline = time.monotonic() + HEARD_WAIT_SECONDS
-    while (foreign := _foreign(text)) or _not_theirs(meter, text):
+    # The match runs off the event loop: a long relay against a long transcript takes a while.
+    while (foreign := _foreign(text)) or await asyncio.to_thread(_not_theirs, meter, text):
         if foreign or time.monotonic() >= deadline:
             said = " ".join("".join(meter.heard).split())[-300:]
             return {"status": "rejected", "reason": (
@@ -1050,11 +1052,13 @@ async def _honest(meter: _Meter, fc) -> dict | None:
 
 
 def _foreign(text: str) -> bool:
-    """Whether a voice relay carries words of the model's own: a label other than the user's
-    ("From the assistant", which the voice once used for its own requests), or a note."""
-    label, colon, _ = text.strip().partition(":")
-    return bool(colon and label.startswith("From the ") and not label.startswith(
-        "From the user")) or "(assistant's note" in text
+    """Whether a labelled voice relay carries words of the model's own: a label other than the
+    user's ("From the assistant", which the voice once used for its own requests), or a note
+    (spelled any way). An unlabelled send, a literal command, is never read for either."""
+    plain = text.strip().casefold().replace("\u2019", "'")
+    label, colon, _ = plain.partition(":")
+    return bool(colon and label.startswith("from the ")) and (
+        not label.startswith("from the user") or "(assistant's note" in plain)
 
 
 def _not_theirs(meter: _Meter, text: str) -> bool:
@@ -1068,7 +1072,9 @@ def _not_theirs(meter: _Meter, text: str) -> bool:
     if not colon or not label.startswith("From the user"):
         return False
     words = _words(said)
-    return not words or max(_in_order(_words(heard), words) for heard in (
+    # Against the most recent words only: a relay is of what the user just said, and the
+    # match costs heard x words.
+    return not words or max(_in_order(_words(heard)[-HEARD_WORDS:], words) for heard in (
         "".join(meter.heard), " ".join(meter.heard))) < HEARD_SHARE * len(words)
 
 

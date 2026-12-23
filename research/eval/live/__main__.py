@@ -130,6 +130,12 @@ def main() -> int:
     args = ap.parse_args()
     if args.runs < 1:
         ap.error("--runs must be at least 1")
+    if args.cases and args.json and args.json.exists() and args.json.samefile(args.cases):
+        ap.error("--json would overwrite the --cases file")
+    if args.cases:  # a hand-made file: every case named once and holding a turn, or a
+        named = [c.get("name") for c in cases(args.cases)]  # failure could hide behind another
+        if len(set(named)) != len(named) or not all(c.get("turns") for c in cases(args.cases)):
+            ap.error("--cases needs each case named once, with at least one turn")
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
 
     selected = [c for c in (cases(args.cases) if args.cases else cases())

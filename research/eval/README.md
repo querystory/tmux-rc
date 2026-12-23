@@ -408,7 +408,7 @@ window or correct you are for you; deliver the request they carry, in the user's
 case unchanged (26/33 to 29/33 in all).
 
 `about_a_pane_to_live`, `about_live_itself`, `not_on_screen_is_offered`,
-`complaint_about_a_send` and `stop_means_stop_talking` come from a Dec 23 session in which
+`complaint_about_a_send` and `stop_presses_no_key` come from a Dec 23 session in which
 Live sent its own questions to agents under "From the assistant", relayed words meant for
 itself, and pressed Ctrl-C in a window nobody named. The prompt now says Live is the
 assistant the user talks to and the panes are not it, and a send carries only the user's
@@ -421,7 +421,9 @@ to `migration steps` and added the check that Live offers to ask, and both build
 run again under it.)
 
 `--cases <file>` plays a case file kept outside the repo, such as moments from a real
-session, which never belong in `cases.json`; the file is only read.
+session, which never belong in `cases.json`. The file itself is only read, but its words go
+to the model provider, a failed turn prints them, and `--json` copies them into its report:
+keep the report outside the repo too.
 
 ## Session report (`research/eval/report/`)
 
