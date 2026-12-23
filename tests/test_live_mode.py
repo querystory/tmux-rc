@@ -1632,6 +1632,19 @@ def test_a_confirmation_after_a_split_word_keeps_the_request_matching():
     assert not L._not_theirs(meter, "From the user (via voice): rerun tests")
 
 
+def test_a_gemini_utterance_boundary_reaches_the_matcher():
+    """Gemini marks where a user's transcription finished; the receiver carries that boundary,
+    so a separate "yes" after a split word leaves the request matching."""
+    class Gemini:
+        async def events(self):
+            for text, new in [("tell release notes to re", True), ("run tests", False),
+                              ("yes", True)]:
+                yield P.Event("transcript", role="user", text=text, new_segment=new)
+    meter = L._Meter("s", "a", P._DEFAULT[0])
+    _run(L._receiver(_WS(), Gemini(), _Watcher(), meter))
+    assert not L._not_theirs(meter, "From the user (via voice): rerun tests")
+
+
 def test_a_title_like_a_note_is_not_a_note():
     assert not L._foreign("From the user (via voice): rename it to (Assistant\u2019s Notebook)")
     assert L._foreign("From the user (via voice): rename it (Assistant\u2019s note: today)")

@@ -1049,7 +1049,9 @@ async def _honest(meter: _Meter, fc) -> dict | None:
                 _not_theirs, meter, text, list(meter.heard))
         if not foreign and theirs:
             return None
-        if foreign or time.monotonic() >= deadline:
+        # Past the deadline, words that came in during the last match get one look.
+        if foreign or (time.monotonic() >= deadline and seen == meter.heard_count) or (
+                time.monotonic() >= deadline + HEARD_WAIT_SECONDS):
             said = " ".join("".join(meter.heard).split())[-300:]
             return {"status": "rejected", "reason": (
                 "not the user's words as transcribed; what they said ends "
@@ -1761,7 +1763,8 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
                 await websocket.send_json(
                     {"type": "audio", "data": base64.b64encode(ev.data).decode()})
             elif ev.kind == "transcript":
-                await _transcript(websocket, meter, ev.role, ev.text)
+                await _transcript(websocket, meter, ev.role, ev.text,
+                                  **({"new_segment": True} if ev.new_segment else {}))
             elif ev.kind == "turn_complete":  # sent once its calls are answered
                 meter.answered = True
                 await then(_turn_complete(websocket, meter))

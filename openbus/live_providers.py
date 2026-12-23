@@ -402,6 +402,7 @@ class Event:
     text: str | None = None
     call: ToolCall | None = None
     usage: Split | None = None
+    new_segment: bool = False  # a user transcript beginning a new utterance, where known
 
 
 # Named for how it reads at the call site (`live_providers.Unreachable`), where the
@@ -530,6 +531,7 @@ class _GeminiSession:
         )
 
     async def events(self) -> AsyncIterator[Event]:
+        fresh = True  # the next user transcript begins an utterance (after a finished one)
         while True:  # receive() ends at each turn boundary; the session outlives it
             async for r in self._s.receive():
                 if r.usage_metadata:
@@ -542,9 +544,9 @@ class _GeminiSession:
                 sc = r.server_content
                 if sc:
                     if sc.input_transcription and sc.input_transcription.text:
-                        yield Event(
-                            "transcript", role="user", text=sc.input_transcription.text
-                        )
+                        yield Event("transcript", role="user",
+                                    text=sc.input_transcription.text, new_segment=fresh)
+                        fresh = bool(getattr(sc.input_transcription, "finished", False))
                     if sc.output_transcription and sc.output_transcription.text:
                         yield Event(
                             "transcript",
@@ -800,7 +802,8 @@ class _OpenAISession:
             elif t == "response.output_audio_transcript.delta":
                 yield Event("transcript", role="model", text=ev["delta"])
             elif t == "conversation.item.input_audio_transcription.completed":
-                yield Event("transcript", role="user", text=ev.get("transcript") or "")
+                yield Event("transcript", role="user", text=ev.get("transcript") or "",
+                            new_segment=True)  # one completed utterance each
             elif t == "response.function_call_arguments.done":
                 yield Event(
                     "tool_call",
