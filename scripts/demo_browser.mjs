@@ -176,7 +176,7 @@ export async function startDemo(tree = process.cwd(), env = {}, browse = launch)
   process.on("exit", stop);
   const close = async () => {
     // A route still awaiting r.fetch() as the browser closes rejects into the test: drop them first.
-    for (const page of browser?.contexts().flatMap((c) => c.pages()) ?? []) await page.unrouteAll({ behavior: "ignoreErrors" });
+    for (const page of browser?.contexts().flatMap((c) => c.pages()) ?? []) await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {}); // gone already
     await browser?.close();
     stop();
   };
