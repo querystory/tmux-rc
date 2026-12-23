@@ -116,31 +116,6 @@ viewer of a known SGR subset; adopt xterm.js the moment we need true interactivi
 raw stream, or find ourselves chasing emulator-grade fidelity bugs.** Until one of those,
 the 170 lines are cheaper than the dependency.
 
-## Resting at the input
-
-An agent draws its own status under the line you type on: the mode, a status line, its
-background agents. The app already shows all of that in its chips and card, and on a phone it
-can take a third of the screen. So the open terminal rests with the input at its bottom
-edge, and keeps those rows just below the fold, a scroll away. Scrolled down to them, the
-view stays there.
-
-**The pane read finds the input.** Agents redraw their interfaces at any time, so a pattern
-for the box or its wording would break without a word. The model that already reads every
-pane for its card copies the row the user types on, and the daemon keeps it only where that
-row really is among the screen's last 40, as the count of rows under it (`input_below` on the
-card). It is one field of the existing call, not a call of its own: a scroll position is not
-worth a second read of the screen, and a separate call per open terminal was tried and
-dropped for that reason. Copying a row is a task a small model does well, where counting
-rows is not. Under a menu, picker or key prompt there is no such row (a question answered by
-typing keeps its input), so the card has no count and
-the menu shows whole; a row the screen doesn't show counts as none too, the plain bottom.
-
-**It lags the screen by one read.** The count belongs to the screen the card was read from,
-and the open terminal paints newer frames. Status rows rarely change in number, so this is
-usually invisible; when a menu replaces the input, its last rows can sit below the fold
-until the next read lands, a few seconds later while someone watches the pane. That is the
-cost of riding the existing read instead of a call per frame.
-
 ## Scrolling past the top: into the app's own history
 
 The live frame is the screen plus up to 200 lines of tmux scrollback. That is all of an

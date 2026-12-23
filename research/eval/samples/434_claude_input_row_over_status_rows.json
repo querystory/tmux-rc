@@ -1,11 +1,0 @@
-{
-  "description": "Claude Code idle with a one-line unsent draft in its input box and three status rows under it. input_below counts the four rows under the draft row (closing rule and status rows). One status row holds a Unicode line separator, which is not a terminal row.",
-  "current_command": "claude",
-  "capture": "● Added the lunar-phase column to the tide table; the 14 fixtures all pass.\n\n✻ Worked for 52s\n\n──────────────────────────────────────────────────────────────────────────────\n❯ looks good, thanks\n──────────────────────────────────────────────────────────────────────────────\n  ~/src/tide-charts on feat/lunar-phase | Opus 5\n  session: +88/-9 lines 22% ctx · $1.40\n  ⏵⏵ accept edits on (shift+tab to cycle)",
-  "expected": {
-    "tool": "claude",
-    "activity": "idle",
-    "input_below": 4,
-    "headline": "Added a lunar-phase column to the tide table; fixtures pass"
-  }
-}

@@ -323,9 +323,6 @@ CAPTURES = {
         f"{cyn('~/src/shop-web')} on {mag('fix/checkout-flake')} | {blu('Opus 5')}",
         f"{dim('session:')} {grn('+64')}/{red('-12')} lines · {yel('41% ctx')} · {yel('$3.12')}",
         f"{dim('-- INSERT --')} {mag('⏵⏵ accept edits on')} {dim('(shift+tab to cycle)')}",
-        f"{grn('●')} main",
-        f"  {yel('◯')} Diff passing and failing traces {dim('· 2m · ↓ 9.1k tokens')}",
-        f"  {grn('✓')} Search for other networkidle waits {dim('· 1m · ↓ 4.0k tokens')}",
     ]),
     "preview deploy": "\n".join([
         f"{b('●')} Preview is up at https://{ORG}/shop-api/deployments/preview",
@@ -347,7 +344,6 @@ DETAIL = {
                       "status_line": "sudo is asking for a password."},
     "e2e triage": {
         "model": "Opus 5", "context_pct": 41, "cost": "$3.12", "mode": "accept edits",
-        "input_below": 7,
         "session_summary": "The checkout flake reproduces only when the payment iframe loads "
                         "after the coupon request. A traced 20x rerun is in progress; next is "
                         "waiting on the iframe instead of network idle, then a PR.",
@@ -413,7 +409,7 @@ DETAIL = {
                  "title": "Refund button on the order page", "state": "OPEN"}]},
     # A finished turn in auto mode that hands the user a command: classify()'s offers, and
     # the question its _final_ask leaves (no reply options, since the command is the answer).
-    "preview deploy": {"offers": ["! make test", "ship it"], "input_below": 3,
+    "preview deploy": {"offers": ["! make test", "ship it"],
                        "headline": "Preview deployed; the checks are yours to run.",
                        # A link the question names: its card leads with it (and Copy link).
                        "question": {"prompt": "Open it, then check it before I merge:",

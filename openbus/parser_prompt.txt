@@ -157,7 +157,6 @@ Return ONLY compact JSON. Include a field only if you can determine it — do no
                 chip). E.g. a usage-limit readout of limit: 36%/30% 5h/7d becomes the
                 single entry 36%/30% 5h/7d — keep it ONE entry, don't split or
                 restructure it. Never repeat model/context/cost/mode. At most 4.>],
-  "input_row": "the INPUT BOX's ❯ or › line, copied as shown (a draft's last row)",
   "session": "the agent's session name/title if it shows one — use it as the pane's "
              "name; omit if none is shown. Claude Code prints it at the far right of "
              "the line just above its status bar (e.g. 'tmux-rc-dev'); Codex puts it "

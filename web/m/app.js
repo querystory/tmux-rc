@@ -1623,15 +1623,7 @@ function render() {
     ...(Array.isArray(pane?.status_entries) ? pane.status_entries.slice(0, 4) : []),
     ({ "plan mode": "Plan mode", "accept edits": "Accept edits", "bypass permissions": "Bypass permissions" })[pane?.mode],
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
-  // They sit under the terminal: changing its height in the frame that also changes them
-  // keeps the view where it was, at the tail if it followed it. So does a new count of the
-  // rows under the input, once no text is selected (selectionchange brings it then).
-  holdView(() => {
-    reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
-    footerRows = pane?.input_below ?? 0;
-    if (latestFrame !== paintedFrame || footerRows === paintedRows) return;
-    if (!selecting()) paintedRows = footerRows;
-  });
+  reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
   // A quota-blocked agy pane's reason, and a restart on gcloud ADC where a launcher sets it up.
   const next = quotaNext(pane && { ...pane, credits_off: accounts.creditsOff(pane.pane_id) }, usage);
   show("quota-next", !!(next?.why || next?.launcher)); show("quota-restart", !!next?.launcher);
@@ -1972,40 +1964,11 @@ $("tall-rows").onchange = (e) => {
   e.target.value = tallRows; store("tmuxrc-tall-rows", tallRows); refitNow();
 };
 
-function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = paintedRows = 0; resetEarlier(); }
-// The tail is where the user types: the status rows the pane read finds under it (the card's
-// `input_below`) are on the chips and card already, so they stay a scroll below.
-//
-// Where the view is has to be asked before rows, count or height change, and is restored
-// after: the old position says nothing in the new frame. So it is judged at the height last
-// settled at (termHeight), which a resize (the session chips landing after the frame)
-// leaves behind until the observer sees it. A box that grew (the keyboard closing) may have
-// had its position clamped by then, so the last one scrolled to (termTop) stands in.
-//
-// The count comes late, and goes while a menu is up: the view is placed by the count of the
-// frame on screen (paintedRows), measured on the old frame and put back on the new one, so
-// rows that arrive keep their place below the input, and a count whose frame a selection
-// holds back moves nothing yet.
-let termHeight = 0, termTop = 0, footerRows = 0, paintedRows = 0, rowsPast = 0;
-function tailTop(rows, height) {
-  const s = $("terminal-scroll"), row = rows > 0 && captureLines[shown.kept.findIndex((i) => i >= shown.count - rows)];
-  return Math.max(0, (row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight) - height);
-}
-// "input", or reading the rows below it: "end" at the last one, "rows" on the way there,
-// `rowsPast` px past the input, which a frame or a resize then keeps.
-// "" further up, where the user is reading and the view is left alone.
-function following(top = $("terminal-scroll").scrollTop) {
-  const s = $("terminal-scroll"), height = termHeight || s.clientHeight, input = tailTop(paintedRows, height);
-  if (top < input - FOLLOW_SLACK_PX) return "";
-  if (top <= input + 1) return "input";
-  rowsPast = top - input;
-  return top + height >= s.scrollHeight - 1 ? "end" : "rows";
-}
-function toTail(at = "input") {
-  const s = $("terminal-scroll");
-  s.scrollTop = at === "end" ? s.scrollHeight : tailTop(paintedRows, s.clientHeight) + (at === "rows" ? rowsPast : 0);
-  termHeight = s.clientHeight;
-}
+function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = 0; resetEarlier(); }
+// At the tail, judged at the box's height before a shrink the ResizeObserver below has not
+// seen yet: a frame painted in between still follows, and the observer then keeps it there.
+let termHeight = 0;
+const following = () => { const s = $("terminal-scroll"); return s.scrollTop + Math.max(s.clientHeight, termHeight) >= s.scrollHeight - FOLLOW_SLACK_PX; };
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
 // <pre>'s `white-space: pre` the layout and copied text are exactly what one innerHTML of
 // the whole frame gave — no extra CSS, and no block children to lose the newlines. The
@@ -2045,21 +2008,20 @@ function frameLines() {
 // back). On screen is rendered, not just selected: a full-screen chat hides the pane behind it.
 const showsLatest = (id) => active === id && detailId === id && terminalVisible() && $("detail").getClientRects().length > 0 && paintedFrame === latestFrame && !captureDirty;
 const noteChord = () => { if (showsLatest(active)) seenChord = [active, liveQuestion]; }; // "" too: a newer frame unparsed
-const selecting = () => getSelection()?.isCollapsed === false;
-const selectionHolds = (lines) => selecting() && selectionDirty(getSelection(), lines);
+const selectionHolds = (lines) => { const s = getSelection(); return !!s && !s.isCollapsed && selectionDirty(s, lines); };
 function paintCapture(force = false) {
   // A reflow (new width) or a switch of screen renumbers every row, and trimmed or cleared
   // history moves the frame's first row back: the rows held here no longer line up, so drop them
   // (and, by replacing `earlier`, any chunk still on its way), even if a selection holds
   // this frame back. While one does, nothing loads (loadEarlier), so no rows are placed
   // against a frame that is not the one on screen.
-  // Where the view is, asked before those rows go: without them it may sit clamped at the end.
-  const [top, screen] = latestGeometry, follow = following();
+  const [top, screen] = latestGeometry;
   if (screen !== earlier.screen || top < earlier.seen) resetEarlier(top, screen);
   earlier.seen = top;
   const lines = frameLines();
   if (selectionHolds(lines)) { captureDirty = true; return; }
   captureDirty = false;
+  const scroll = $("terminal-scroll"), follow = following();
   // Empty, the held range follows the frame while you follow the tail and no request is
   // using it as its edge. Reading further up, it stays, so the rows output scrolls out from
   // under you come back as a gap, and this frame waits for them: loadEarlier lands them
@@ -2068,8 +2030,7 @@ function paintCapture(force = false) {
   if (!follow && !force && earlier.end < top && !backingOff()) { loadEarlier(); return; }
   paintLines(lines);
   paintedFrame = latestFrame; shownTop = top; shown = lines; noteChord();
-  if (!selecting()) paintedRows = footerRows; // a new count waits for the selection to end
-  if (follow) toTail(follow);
+  if (follow) scroll.scrollTop = scroll.scrollHeight;
   loadEarlier();
 }
 function resetEarlier(top = 0, screen = "") {
@@ -2092,7 +2053,7 @@ function holdView(change, ifAbove = false) {
   const y = mark.getBoundingClientRect().top;
   const hold = !ifAbove || !$("earlier").firstChild || y < box.getBoundingClientRect().top; // nothing above: the frame it is
   change();
-  if (tail) toTail(tail);
+  if (tail) box.scrollTop = box.scrollHeight;
   else if (hold) box.scrollTop += mark.getBoundingClientRect().top - y;
 }
 const backingOff = () => performance.now() - (earlier.failed ?? -Infinity) < 3000; // after a failed request
@@ -2129,7 +2090,7 @@ async function loadEarlier() {
     const tail = following();
     for (const [node, markup] of redraws) draw(node, markup);
     pre.append(...held); Object.assign(h, { end: heldEnd, tail: heldTail, wraps: heldWraps }); if (whole(heldTail)) h.head = heldTail;
-    if (tail) toTail(tail);
+    if (tail) box.scrollTop = box.scrollHeight;
     if (paintedFrame !== latestFrame) paintCapture(force); // the frame that waited
   };
   try {
@@ -3023,7 +2984,7 @@ for (const d of document.querySelectorAll("dialog:not(#drawer)")) { // the drawe
 WIDE.addEventListener?.("change", () => [$("settings"), $("launch-dialog"), $("drawer")].forEach((d) => d.close()));
 function zoom(delta) { fontSize = Math.max(9, Math.min(22, fontSize + delta)); $("terminal-scroll").style.setProperty("--term-font", `${fontSize}px`); text($("font-size"), fontSize); $("zoom-out").disabled = fontSize === 9; $("zoom-in").disabled = fontSize === 22; refit(); }
 $("zoom-in").onclick = () => zoom(1); $("zoom-out").onclick = () => zoom(-1);
-$("tail").onclick = () => { toTail(); wheelHome(active); };
+$("tail").onclick = () => { $("terminal-scroll").scrollTop = $("terminal-scroll").scrollHeight; wheelHome(active); };
 // Overscroll past the top of the live view scrolls the pane's own app (overscroll.js). Only
 // tools whose fullscreen mode takes the wheel: Codex, omp and shells write their history
 // into tmux, which the view already shows, and the daemon refuses anything else that has
@@ -3086,8 +3047,10 @@ function overscrollPane(dy) {
   wheelSpring = setTimeout(() => { if (!wheel.net) wheel.pull = 0; paintWheelCue(); }, IDLE_MS);
 }
 // Pinch-zoom arrives as a ctrl+wheel. deltaMode counts in px, ~16px lines (Firefox) or pages.
-$("terminal-scroll").addEventListener("scroll", (e) => { termTop = e.currentTarget.scrollTop; loadEarlier(); }, { passive: true });
-new ResizeObserver(() => { const { clientHeight, scrollTop } = $("terminal-scroll"), at = clientHeight !== termHeight && following(clientHeight > termHeight ? Math.max(scrollTop, termTop) : scrollTop); if (at) toTail(at); termHeight = clientHeight; }).observe($("terminal-scroll"));
+$("terminal-scroll").addEventListener("scroll", loadEarlier, { passive: true });
+// A box that shrinks (the chips wrapping to a second row, the keyboard opening) keeps its
+// scrollTop, so the tail would slide out of view and stop being followed: one at it stays.
+new ResizeObserver(([{ target: s }]) => { if (s.clientHeight < termHeight && following()) s.scrollTop = s.scrollHeight; termHeight = s.clientHeight; }).observe($("terminal-scroll"));
 $("terminal-scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey) overscrollPane(e.deltaY * [1, 16, e.currentTarget.clientHeight][e.deltaMode]); }, { passive: true });
 $("terminal-scroll").addEventListener("touchstart", (e) => { touchY = e.touches.length === 1 ? e.touches[0].clientY : null; }, { passive: true });
 // A second finger drops the baseline, so the move after a pinch starts a new one.
@@ -3927,7 +3890,7 @@ function scratchNews(news = []) {
   if (fresh.length) openRecent();
 }
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
-document.addEventListener("selectionchange", () => { if (terminalVisible() && (captureDirty || (footerRows !== paintedRows && !selecting()))) paintCapture(); });
+document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done"
 window.addEventListener("online", () => { startState(); restartDetail(); });
 window.addEventListener("pageshow", () => { startState(); restartDetail(); fitViewport(); });

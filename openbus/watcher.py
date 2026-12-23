@@ -28,7 +28,6 @@ from .classify import (
     _host_tool,
     bootstrap,
     classify,
-    place_input,
     prompt_gone,
     question_rows,
     screen_offers,
@@ -80,7 +79,7 @@ DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 219
+CARD_VERSION = 220
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -1376,7 +1375,6 @@ class Watcher:
                 Watcher._question_prompt(s), s.get("parsed_at"),
                 s.get("last_activity_at"),
                 tuple(s.get("offers") or ()),  # re-read on an unreparsed screen (_tick_pane)
-                s.get("input_below"),  # counted again on a reflow, which reads nothing
                 s["snooze"].get("until") if isinstance(s.get("snooze"), dict) else False,
             ))
             for s in states
@@ -2028,8 +2026,6 @@ class Watcher:
                 ):
                     self._prev_fp[pane.id] = fp
                     moved = False
-                    # The rows under the input were counted at the old width: count them again.
-                    place_input(self._state.get(pane.id) or {}, text, pane.id)
                 else:
                     self._prev_fp.pop(pane.id)  # changed under the redraw: read it
                     moved = True
@@ -2324,8 +2320,7 @@ class Watcher:
             # rejected, yet the URLs it read off the screen still stand, and a login
             # link printed in that turn would otherwise never reach the card. Offers are the
             # other: buttons that send, held to this screen alone (classify.screen_offers),
-            # never the last card's, which the user may have answered since. So is the count
-            # of rows under the input: a menu may have taken its place.
+            # never the last card's, which the user may have answered since.
             offers = state.get("offers")
             replacement_tool = state.get("identity_tool")
             previous_tool = previous.get("identity_tool", previous.get("tool"))
@@ -2335,8 +2330,6 @@ class Watcher:
             )
             state = {**previous, "links": state.get("links") or previous.get("links")}
             state.pop("offers", None)
-            state.pop("input_below", None)
-            state.pop("input_row", None)
             if offers:
                 state["offers"] = offers
             if known_replacement:
