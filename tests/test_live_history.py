@@ -12,7 +12,6 @@ import shutil
 import stat
 import subprocess
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -595,21 +594,27 @@ def test_a_codex_pane_counts_through_a_linked_account_folder(tmp_path, monkeypat
 
 
 def test_one_look_reads_each_codex_panes_home_once(monkeypatch):
-    # The gallery asks every Codex pane's home for each running Codex session: within one
-    # look a pane's environment is read once, and the next look reads it afresh (a Codex
-    # started again there may be on another account).
-    reads, env = [], {"7": "/x/a", "8": "/x/b"}
+    # The gallery looks for every running Codex session's pane, each asking every Codex pane
+    # its home: within one look (one `homes`) a pane's environment is read once, and the next
+    # look reads it afresh, as a Codex started again there may be on another account.
+    reads, env = [], {"pid-4": "/x/a", "pid-5": "/x/b"}
     monkeypatch.setattr(L.plan_usage, "pane_env",
                         lambda pid, _tool: reads.append(pid) or {"CODEX_HOME": env[pid]})
-    look = {}
-    assert L._codex_in("7", Path("/x/a"), look)
-    assert L._codex_in("7", Path("/x/a"), look)
-    assert not L._codex_in("8", Path("/x/a"), look)
-    assert reads == ["7", "8"]
-    env["7"] = "/x/b"
-    assert L._codex_in("7", Path("/x/b"))  # no look: read again
-    assert L._codex_in("7", Path("/x/b"), {})
-    assert reads == ["7", "8", "7", "7"]
+    w = SimpleNamespace(pane_birth=lambda p: f"pid-{p[1:]}", snapshots={
+        p: [{"id": "s", "ts": 1.0, "text": f"output\n\n› \n\n  {sid} · gpt-6 medium · /repo"}]
+        for p, sid in (("%4", "t1"), ("%5", "t2"))},
+        digest=lambda: [{"pane_id": p, "tool": "codex"} for p in ("%4", "%5")])
+
+    def look(**homes):
+        return [L.running_pane({"session_id": sid, "harness": "codex", "running": {},
+                                "source": "/x/a/sessions/2026/01/02/rollout-x.jsonl"}, w, **homes)
+                for sid in ("t1", "t2")]
+    assert look(homes={}) == ["%4", None]  # t2's pane is on another account
+    assert sorted(reads) == ["pid-4", "pid-5"]
+    env["pid-5"] = "/x/a"  # Codex started again in %5, on account a
+    assert look(homes={}) == ["%4", "%5"]
+    assert look() == ["%4", "%5"]  # no look shared: each session reads every pane
+    assert len(reads) == 2 + 2 + 4
 
 
 def test_a_codex_session_is_asked_after_in_the_account_it_is_in(monkeypatch):

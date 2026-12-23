@@ -137,6 +137,27 @@ print(json.dumps(server.side_by_side_source(server.SourceBody(cwd="/work/shop-ap
     assert set(json.loads(asked.stdout.splitlines()[-1])["accounts"]) == {"claude", "codex"}
 
 
+def test_the_demos_gallery_loads_once_its_writers_are_found(tmp_path):
+    """Through the real route, twice: the second load matches the writers the first one's
+    background search found to their panes, through the demo's running_pane."""
+    loaded = subprocess.run([sys.executable, "-c", """
+import threading
+from fastapi.testclient import TestClient
+from scripts import demo_server
+demo_server.install()
+from openbus import scratch, server
+with TestClient(server.app, raise_server_exceptions=False) as c:
+    first = c.get("/scratch/").status_code
+    for t in threading.enumerate():
+        if t.name == scratch.SEARCHER:
+            t.join(30)
+    print(first, c.get("/scratch/").status_code)
+"""], check=True, timeout=60, capture_output=True, text=True,
+                            env={**os.environ, "TMPDIR": str(tmp_path),
+                                 "TMUXRC_ALLOWED_HOSTS": "testserver"})
+    assert loaded.stdout.split()[-2:] == ["200", "200"]
+
+
 def test_the_showcase_read_quotes_its_pages(tmp_path):
     """Every quote in it is on its agent's page, as the real quick read would require."""
     texts = []

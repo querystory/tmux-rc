@@ -253,10 +253,11 @@ def _paths(index: Path, only: set[str]) -> list[Path]:
     and a walk opens thousands of folders. A copied session's subagents share their ids."""
     known = _WALKED.get(index, {})
     if not (only <= known.keys() and all(os.path.isfile(p) for s in only for p in known[s])):
-        _WALKED.clear()
-        _WALKED[index] = known = {}
+        known = {}  # whole before it is shared: another load may be reading the last one
         for path in index.glob(_ENTRIES):
             known.setdefault(path.stem, []).append(path)
+        _WALKED.clear()
+        _WALKED[index] = known
     return [p for s in only for p in known.get(s, ())]
 
 
