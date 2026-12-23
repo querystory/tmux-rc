@@ -992,11 +992,19 @@ ctx.currentTime = 0.4;
 say('user_speaking');
 const kept = ctx.sources.filter((s) => !s.stopped);
 assert.deepEqual(kept.map((s) => Math.round(s.startedAt * 10)), [0, 1, 2, 3, 4, 5, 6, 7]);
-say('audio', tenth);  // the next words follow what plays, not the dropped four seconds
+ctx.currentTime = 0.75;  // audio at pace: the next words follow what plays
+say('audio', tenth);
 assert.ok(Math.abs(ctx.sources.at(-1).startedAt - 0.8) < 1e-9);
+// A late burst of the reply talked over, just after the cue, is dropped past the margin.
+let count = ctx.sources.length;
+for (let i = 0; i < 20; i++) say('audio', tenth);
+assert.ok(ctx.sources.length - count <= 3, String(ctx.sources.length - count));
+ctx.currentTime = 2.5; count = ctx.sources.length;  // the window over: a reply plays whole
+for (let i = 0; i < 20; i++) say('audio', tenth);
+assert.equal(ctx.sources.length - count, 20);
 // Audio keeping pace (no backlog) loses nothing, and a muted phone drops nothing.
 const playing = () => ctx.sources.filter((s) => !s.stopped).length;
-ctx.currentTime = 0.75; let before = playing();
+ctx.currentTime = 4.6; let before = playing();
 say('user_speaking');
 assert.equal(playing(), before);
 for (let i = 0; i < 20; i++) say('audio', tenth);  // a backlog again

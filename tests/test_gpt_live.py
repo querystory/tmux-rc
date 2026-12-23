@@ -422,6 +422,17 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
     assert list(s.meter.heard) == ["hello", "again"]  # what a relay's label is checked against
 
 
+@pytest.mark.parametrize("frame", [b"\x00\x00", b"\x20\x00"])  # muted, or a quiet room
+def test_a_caption_with_no_sound_from_the_phone_cues_nothing(frame):
+    """GPT-Live has captioned a pane hint as the user's words while nobody spoke: with no sound
+    from the phone just before, such a caption leaves the queued reply alone."""
+    s = session([{"type": "session.input_transcript.delta", "delta": "auth fix is idle",
+                  "start_ms": 0}])
+    asyncio.run(s.send_audio(frame * 320))
+    asyncio.run(drain(s))
+    assert [m["type"] for m in s.browser.messages] == ["transcript"]
+
+
 def test_each_of_the_users_words_tells_the_phone_they_are_speaking():
     """GPT-Live sends no event when it is talked over, so the user's captions are the sign: the
     phone drops only the backlog it holds past what is playing (test_mobile_live_audio)."""
@@ -429,6 +440,7 @@ def test_each_of_the_users_words_tells_the_phone_they_are_speaking():
     voice = {"type": "session.output_transcript.delta", "delta": "okay", "start_ms": 0}
     s = session([said, {"type": "session.output_audio.delta", "delta": "AAA="}, voice,
                  {**said, "delta": " "}, {**said, "delta": "now"}])
+    asyncio.run(s.send_audio(b"\x00\x10" * 320))  # the phone heard the user
     asyncio.run(drain(s))
     assert [m["type"] for m in s.browser.messages] == [  # the voice's own words cue nothing
         "transcript", "user_speaking", "audio", "transcript", "transcript", "transcript",
