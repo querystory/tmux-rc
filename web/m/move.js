@@ -1,5 +1,5 @@
 // Moving sessions (docs/design/agent-accounts.md): what the pane menu's one-session sheet
-// (app.js moveSheet) and the several-at-once sheet here both use, then that sheet. It opens
+// (app.js, Move to another account) and the several-at-once sheet here both use, then that sheet. It opens
 // from a full account's usage card: tick its sessions, choose where they go, watch each row.
 // Nothing is ticked for you, nothing moves before the last tap, and an old pane is exited
 // only by its own button.
@@ -175,7 +175,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     const now = Date.now(); // one clock, so each pane is in exactly one section
     rows = mine(from).sort(newestFirst).map((pane) => ({ pane, state: order.find((s) => FILTERS[s](pane, now)), on: false }))
       .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state)); // the sheet's order, so the moves' too
-    targets = [from.provider, OTHER_AGENT[from.provider]].filter(Boolean).flatMap((t) => accounts.moveTargets(rows[0].pane, t));
+    targets = [...accounts.moveTargets(rows[0].pane), ...OTHER_AGENT[from.provider] ? accounts.signedInTo(OTHER_AGENT[from.provider]) : []];
     pick();
   }
   return { offered, open, busy: () => !!held() };
