@@ -1570,7 +1570,8 @@ def test_a_refused_send_stays_refused_past_the_users_protest(monkeypatch):
     """A refused send once went to the second window seconds later: the user's "why?" started
     a new request, which reset the limit. The refused words stay held to the first window,
     however they are respaced or cased; new words to that window, and the held words to the
-    first one, still go."""
+    first one, still go, and so do they to that window once the user asks for it there and
+    the model marks the send confirmed."""
     meter = L._Meter("s", "a", P._DEFAULT[0])
     to = lambda pane, text: P.ToolCall("c", "type_in_pane",  # noqa: E731
                                        {"pane_id": pane, "text": text})
@@ -1590,6 +1591,10 @@ def test_a_refused_send_stays_refused_past_the_users_protest(monkeypatch):
             yield P.Event("turn_complete")
             yield P.Event("transcript", role="user", text="fine, the kettle then")
             yield P.Event("tool_call", call=to("%1", "paint the fence"))
+            yield P.Event("turn_complete")
+            yield P.Event("transcript", role="user", text="no, tell the painter that")
+            yield P.Event("tool_call", call=P.ToolCall("c", "type_in_pane", {
+                "pane_id": "%2", "text": "paint the fence", "confirmed": True}))
 
     typed, session = [], Session()
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
@@ -1598,7 +1603,8 @@ def test_a_refused_send_stays_refused_past_the_users_protest(monkeypatch):
     for task in list(L._tasks):
         task.cancel()
     assert [(t[0], t[1]) for t in typed if t[1] not in ("Enter", "C-m")] == [
-        ("%1", "boil the water"), ("%2", "which colour?"), ("%1", "paint the fence")]
+        ("%1", "boil the water"), ("%2", "which colour?"), ("%1", "paint the fence"),
+        ("%2", "paint the fence")]
 
 
 def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
@@ -1607,37 +1613,38 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     model asks the user aloud: every call there is refused until they speak (an Enter after
     the refused text too, however fresh the window looks by then), and the next send the model
     marks as confirmed by their yes goes hands-free. Their speaking alone opens nothing: a
-    protest once counted as a yes."""
+    protest once counted as a yes. One the user opens themselves meanwhile is theirs again."""
     class Idle(_Watcher):
-        def __init__(self, idle):
+        def __init__(self, idle, active=False):
             super().__init__()
-            self.idle = idle
+            self.idle, self.active = idle, active
 
         def digest(self):
-            return [{**d, "idle_seconds": self.idle} if d["pane_id"] == "%2" else d
-                    for d in super().digest()]
+            return [{**d, "idle_seconds": self.idle, "tmux_active": self.active}
+                    if d["pane_id"] == "%2" else d for d in super().digest()]
 
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     shell = _FC(args={"pane_id": " %2 ", "text": "ls"})  # as sent, spaces and all
-    assert not L._stale(meter, shell, Idle(60))
-    assert not L._stale(meter, _FC(args={"pane_id": "%1", "text": "x"}), Idle(7200))  # ACTIVE
+    assert not L._stale(meter, 1, shell, Idle(60))
+    assert not L._stale(meter, 1, _FC(args={"pane_id": "%1", "text": "x"}), Idle(7200))  # ACTIVE
     text = L._Meter("s1", "tester", P._DEFAULT[0], text=True)  # typed: every send has a card
-    assert not L._stale(text, shell, Idle(7200))
+    assert not L._stale(text, 1, shell, Idle(7200))
     typed, ws, session = [], _WS(), _Session()
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
     enter = _FC("press_key", {"pane_id": "%2", "key": "Enter"})
     for fc, idle in ((shell, 7200), (enter, 5)):  # output since makes it fresh: still held
         _run(L._handle_tool_call(ws, session, fc, Idle(idle), meter))
+    assert not L._stale(meter, 1, shell, Idle(7200, active=True))  # on their screen now
     sure = _FC(args={**shell.args, "confirmed": True})
     _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))  # before any word of theirs
-    _run(L._transcript(ws, meter, "user", "why?"))
-    _run(L._handle_tool_call(ws, session, shell, Idle(7200), meter))  # not marked as a yes
-    _run(L._transcript(ws, meter, "user", "yes, there"))
-    _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))
+    for said, fc in (("why?", shell), ("yes, there", sure)):  # each after the model's turn
+        meter.answered = True
+        _run(L._transcript(ws, meter, "user", said))
+        _run(L._handle_tool_call(ws, session, fc, Idle(7200), meter))  # a protest: unmarked
     _run(L._handle_tool_call(ws, session, enter, Idle(7200), meter))  # reached: goes as is
     *refused, sent, entered = (p for _, p in session.responses)
-    assert {r["reason"] for r in refused} == {refused[0]["reason"]}
+    assert all(r == refused[0] for r in refused)
     assert refused[0]["reason"].startswith("idle 2h; confirm with the user first")
     assert "confirmed true" in refused[0]["reason"]
     assert sent["status"] == entered["status"] == "sent"

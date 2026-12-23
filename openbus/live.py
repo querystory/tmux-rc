@@ -159,19 +159,17 @@ class _Meter:
         self.usage = _LiveUsage(model.rates)
         self.turns = 0
         # Which user request this is, and the pane each recent request's voice actions
-        # reached, by request (and by a refused text's words, _other_pane): GPT-Live's
-        # delegations can interleave. On the seam the first of the user's words or a tool call
-        # after the model's turn ended starts the next one (asking): a provider's transcript
-        # keeps no order against its tool calls, so words arriving after or between the calls
-        # of one turn are still its request.
+        # reached, by request: GPT-Live's delegations can interleave. On the seam the first
+        # of the user's words or a tool call after the model's turn ended starts the next
+        # one (asking): a provider's transcript keeps no order against its tool calls, so
+        # words arriving after or between the calls of one turn are still its request.
         self.request = 0
         self.answered = True  # the model's turn ended since the current request began
         self.reached: dict = {}
         self.used: set[str] = set()  # panes an action reached this session (_stale)
-        # Long-idle panes refused until the user says yes (_stale): pane -> (spoken, refusal),
-        # spoken counting the user's transcript fragments.
-        self.asked: dict[str, tuple[int, dict]] = {}
-        self.spoken = 0
+        # Sends refused until the user says yes (_awaiting): a long-idle pane, or a refused text
+        # with its pane -> (the request refused, the refusal).
+        self.asked: dict = {}
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
         self.started = time.monotonic()
         self._lines: list[str] = []
@@ -541,7 +539,8 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
         "status": "rejected", "reason": "unknown tool"}
     try:
         if known and (refused := _other_pane(meter, request, call)
-                                or _stale(meter, call, watcher) or await _honest(meter, call)):
+                                or _stale(meter, request, call, watcher)
+                                or await _honest(meter, call)):
             result = refused
         elif known:
             ok, pid = (await _approved(websocket, session, call, watcher, meter, rec)
@@ -551,8 +550,8 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
             if result["status"] == "sent":  # input went in: the window is in the conversation
                 meter.used.add(rec["pane_id"])
                 meter.reached.setdefault(request, rec["pane_id"])
-            if len(meter.reached) > REQUESTS_KEPT:  # a refusal adds too (_other_pane)
-                del meter.reached[next(iter(meter.reached))]
+                if len(meter.reached) > REQUESTS_KEPT:
+                    del meter.reached[next(iter(meter.reached))]
     finally:
         _audit_call(meter, fc.name if known else "unknown_tool", result, started, rec)
     if known and not meter.text:
@@ -579,51 +578,61 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
     and one spoken question once fanned out to several agents, each of which then messaged
     the whole fleet; the user, not the model, says when one request should reach two windows.
     A resume only opens a window, idle: it goes, and typing into it is what this holds.
-    A refused text stays held to that window by its words, not its request: the user's next
+    A refused text stays held from that pane by its words, not its request: the user's next
     words ("why?") start a new request, and the same text once went out with them."""
-    text = _arg(fc, "text")
-    words = " ".join(text.casefold().split()) if isinstance(text, str) else None
-    held = next((held for held in (meter.reached.get(request), meter.reached.get(words))
-                 if held not in (None, _pane_arg(fc))), None)
-    if meter.text or fc.name not in _CONSENT - {"resume_session"} or held is None:
+    if meter.text or fc.name not in _CONSENT - {"resume_session"}:
         return None
-    if words:
-        meter.reached.setdefault(words, held)
-    return {"status": "rejected", "reason": (
+    pane, text, held = _pane_arg(fc), _arg(fc, "text"), meter.reached.get(request)
+    said = (" ".join(text.casefold().split()), pane) if isinstance(text, str) else None
+    if held in (None, pane):
+        return _awaiting(meter, request, said, fc)
+    return _ask(meter, request, said, {"status": "rejected", "reason": (
         f"one window per request; this one already reached id={held}, so send nothing more for "
         "it: tell the user it goes to one window per request and ask them to say the next one "
-        "as its own request")}
+        "as its own request; if they then ask for this in that window, send it with confirmed "
+        "true")})
 
 
 STALE_SECONDS = 3600
 
 
-def _stale(meter: _Meter, fc, watcher) -> dict | None:
-    """Refuse, once, a voice action on a window idle over STALE_SECONDS that is neither on the
-    user's screen nor one this session already reached: a topic match once sent work to a
-    window idle for days, and the prompt's "confirm a long-idle pane" went unheeded. The
-    refusal sends the model to ask the user, and once they have spoken since, a send there the
-    model marks confirmed goes through, so voice confirms by voice: whether their words were a
-    yes is the model's to say (any word, even a protest, once let it through). Until then every
-    call there is refused, so the rest of the request (an Enter after the refused text) cannot
-    act without them. The windows the user is working in pass untouched."""
+def _stale(meter: _Meter, request, fc, watcher) -> dict | None:
+    """Refuse a voice action on a window idle over STALE_SECONDS that is neither on the user's
+    screen nor one this session already reached: a topic match once sent work to a window
+    idle for days, and the prompt's "confirm a long-idle pane" went unheeded. The refusal
+    sends the model to ask the user, and every call there stays refused until their yes
+    (_awaiting), so the rest of the request (an Enter after the refused text) cannot act without
+    them, however fresh the window looks by then. The windows the user is working in, or
+    has opened since, pass untouched."""
     pane = _pane_arg(fc)
-    if fc.name in _CONSENT and pane in meter.asked:  # held, whatever the window printed since
-        spoken, refusal = meter.asked[pane]
-        if spoken == meter.spoken or _arg(fc, "confirmed") is not True:
-            return refusal
-        del meter.asked[pane]
-        return None
     d = next((d for d in watcher.digest() if d["pane_id"] == pane), None)
-    idle = (d or {}).get("idle_seconds")
-    if (meter.text or fc.name not in _CONSENT or not d or d.get("activity") != "idle"
-            or d.get("tmux_active") or pane in meter.used
-            or not isinstance(idle, (int, float)) or idle <= STALE_SECONDS):
+    if meter.text or fc.name not in _CONSENT or not d or d.get("tmux_active") or pane in meter.used:
         return None
-    meter.asked[pane] = meter.spoken, {"status": "rejected", "reason": (
+    if pane in meter.asked:  # held, whatever the window printed since
+        return _awaiting(meter, request, pane, fc)
+    idle = d.get("idle_seconds")
+    if d.get("activity") != "idle" or not isinstance(idle, (int, float)) or idle <= STALE_SECONDS:
+        return None
+    return _ask(meter, request, pane, {"status": "rejected", "reason": (
         f"idle {_fmt_age(idle)}; confirm with the user first that they want it in "
-        f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")}
-    return meter.asked[pane][1]
+        f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")})
+
+
+def _ask(meter: _Meter, request, key, refusal: dict) -> dict:
+    """Hold a refused send (any but a keyless one) for the user's yes, and refuse it."""
+    if key:
+        meter.asked[key] = request, refusal
+        if len(meter.asked) > REQUESTS_KEPT:
+            del meter.asked[next(iter(meter.asked))]
+    return refusal
+
+
+def _awaiting(meter: _Meter, request, key, fc) -> dict | None:
+    """The refusal a held send still gets: until a later request (the user's answer) whose
+    call the model marks confirmed. Whether their words were a yes is the model's judgement;
+    counting any word as one once let a protest, or a cleared throat, through."""
+    asked, refusal = meter.asked.get(key, (request, None))
+    return None if asked != request and _arg(fc, "confirmed") is True else refusal
 
 
 # The running action's _focusing hook, which _delivered calls as its delivery shows.
@@ -1584,7 +1593,6 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     if role == "user":
         meter.heard.append(text)
         meter.asking()
-        meter.spoken += 1  # a long-idle window held for their say can now be confirmed (_stale)
     await websocket.send_json({"type": "transcript", "role": role, "text": text, **extra})
 
 
