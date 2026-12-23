@@ -160,14 +160,16 @@ with TestClient(server.app, raise_server_exceptions=False) as c:
             t.join(30)
     for _ in range(2):
         looks.append([])
-        codes.append(c.get("/scratch/").status_code)
+        page = c.get("/scratch/")
+        codes.append(page.status_code if 'data-name="ab-sweep-interim" data-pane="%14"' in page.text
+                     else "unlinked")
 print(*codes, *(len(a) for a in looks[1:]), *(len({id(h) for h in a}) for a in looks[1:]),
       looks[1][0] is not looks[2][0])
 """], check=True, timeout=60, capture_output=True, text=True,
                             env={**os.environ, "TMPDIR": str(tmp_path),
                                  "TMUXRC_ALLOWED_HOSTS": "testserver"})
     *codes, calls1, calls2, dicts1, dicts2, fresh = loaded.stdout.split()[-8:]
-    assert codes == ["200", "200", "200"]
+    assert codes == ["200", "200", "200"]  # the later two with the writer's card on its pane
     assert int(calls1) > 1 and int(calls2) > 1  # several writers found, each looked up
     assert (dicts1, dicts2, fresh) == ("1", "1", "True")
 
