@@ -67,7 +67,7 @@ def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(
     pages = L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1]
     refreshed, making = pages.splitlines()[1], pages.splitlines()[0]
     assert refreshed.startswith('- folder "price-board"') and " — created " in refreshed
-    assert " — created 2026-01-02T03:04:05.000+00:00 (" in refreshed  # its stamp, not a file's
+    assert " — created 2026-01-02T03:04:05.000000+00:00 (" in refreshed  # its stamp, not a file's
     assert refreshed.endswith(", updated " + L._iso(now - 120))
     assert making.endswith(", still being made")
     assert _read({"folder": "launch-notes"})["reason"].startswith("still being made")
@@ -149,3 +149,16 @@ def test_pages_refreshed_since_cannot_crowd_a_new_page_out_of_the_lookup(root):
 def test_a_page_dated_past_what_a_date_holds_reads_as_unknown(root):
     _folder(root, "far", "index.md", "# Far", {"created": "9999-12-31T23:59:59.999999Z"})
     assert "created unknown" in L._system_prompt(_W())
+
+
+def test_an_edit_seconds_after_publishing_shows_and_an_earlier_file_time_does_not(root):
+    _folder(root, "fixed", "index.md", "# Fixed", {"created": "2026-01-02T03:04:05Z"},
+            at=1767323075.0)  # 30 s after its creation stamp
+    _folder(root, "stamped", "index.md", "# Stamped", {"created": "2026-01-02T03:04:05Z"},
+            at=1767323044.0)  # written a second before it stamped its creation
+    lines = L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1].splitlines()
+    fixed = next(line for line in lines if '"fixed"' in line)
+    stamped = next(line for line in lines if '"stamped"' in line)
+    assert " — created 2026-01-02T03:04:05.000000+00:00 (" in fixed
+    assert fixed.endswith(", updated 2026-01-02T03:04:35.000000+00:00")
+    assert ", updated" not in stamped

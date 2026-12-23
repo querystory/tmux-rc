@@ -482,7 +482,7 @@ def _scratch_index(watcher, *, fresh: bool = False) -> str:
         about = f" — {q(i['description'])}" if i["description"] else ""
         when = (f"created {_iso(i['created'])} ({_fmt_age(time.time() - i['created'])} ago)"
                 + (f", updated {_iso(i['updated'])}"
-                   if _iso(i["updated"]) != _iso(i["created"]) else "")
+                   if _iso(i["updated"]) > _iso(i["created"]) else "")  # a later write only
                 + (", still being made" if (i.get("pending") or i.get("updating"))
                    and i.get("state") != "stopped" else ""))
         return f"- folder {json.dumps(i['name'])}: {q(i['title'])}{about}{by} — {when}"
@@ -1247,10 +1247,10 @@ def _read_pane(args: dict, watcher, rec: dict) -> dict:
 
 
 def _iso(t: float) -> str:
-    """A time as ISO 8601 to the millisecond, in UTC as transcripts write theirs; "unknown"
+    """A time as ISO 8601 to the microsecond, in UTC as transcripts write theirs; "unknown"
     for one past what a date can hold (a page may stamp itself year 9999)."""
     try:
-        return datetime.fromtimestamp(t, UTC).isoformat(timespec="milliseconds")
+        return datetime.fromtimestamp(t, UTC).isoformat(timespec="microseconds")
     except (OverflowError, OSError, ValueError):
         return "unknown"
 
@@ -1258,8 +1258,9 @@ def _iso(t: float) -> str:
 def _stamp(at) -> str:
     """A transcript's timestamp as written, if it reads as a date; else "unknown" (a damaged
     record may hold anything, an infinity among them)."""
-    try:
-        if isinstance(at, str) and len(at) <= 40 and datetime.fromisoformat(at):
+    try:  # a time of day and an offset, or it can't be set against a cutoff
+        if isinstance(at, str) and len(at) <= 40 and "T" in at and \
+                datetime.fromisoformat(at).tzinfo is not None:
             return at
     except ValueError:
         pass
