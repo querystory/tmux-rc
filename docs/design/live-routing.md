@@ -62,9 +62,11 @@ where a send leaves the daemon:
   reached earlier in this session, is refused once with its idle age and a reason that
   sends the model to ask the user. Every call to that window stays refused until the user's
   yes, so an Enter queued behind the refused text cannot act alone. Speaking alone opens
-  nothing (a protest or a cleared throat once did): a send in a later request that the
+  nothing (a protest or a cleared throat once did): a send after their words that the
   model marks `confirmed` goes, so whether the words were a yes is the model's judgement,
-  never a rule on wording. A window the user opens themselves meanwhile is theirs again.
+  never a rule on wording. A confirmed send that beats the user's caption is told to come
+  again rather than to ask again. A window the user opens themselves and then speaks about
+  is theirs again; the refused request's queued keys are not.
   An agent parked on a question is waiting, not idle, and passes;
 - the bare-"yes" rule moves into the shared prompt, so voice and text say the same thing;
 - a fleet question is answered from the pane list when the list holds the evidence, and
