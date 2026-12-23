@@ -679,8 +679,8 @@ def _awaiting(meter: _Meter, holds: dict, request, key, fc) -> dict | None:
 
 
 _KEY_HELD = {"status": "rejected", "reason": (
-    "a text this request sent here was refused, so its keys wait: send that text, confirmed "
-    "once the user said yes, instead")}
+    "a text this request sent here was refused, so its keys wait: send the text the user "
+    "wants there with its Enter in one call, as that refusal said")}
 _NOT_HEARD = {"status": "rejected", "reason": (  # a retry, never a hold (_stale)
     "their yes is not heard yet: send it again with confirmed true once they have said it")}
 

@@ -1740,7 +1740,7 @@ def test_a_confirmed_key_goes_but_not_behind_its_refused_text(monkeypatch):
     assert send(text="ls", press_enter=False, confirmed=True) == "rejected"  # not heard yet
     assert send(**enter) == "rejected"  # behind ls
     turn("yes, ls too")
-    assert send(text="date", press_enter=False) == "rejected"
+    assert send(text="date", press_enter=False) == send(text="ls") == "rejected"
     assert send(text="ls", press_enter=False, confirmed=True) == "sent"
     assert send(**enter) == "rejected"  # behind date, still
     assert send(text="date", press_enter=False, confirmed=True) == "sent"
