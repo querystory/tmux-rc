@@ -888,12 +888,13 @@ def made_by(root: Path, pane: str, *who) -> dict:
     one made before a restore still finds the session in its new pane. Matching every
     folder takes seconds on a busy daemon, longer than the app waits, so it runs in the
     background and the last match answers. It is redone once older than MADE_FRESH, or made
-    before this pane or what it read (_inputs) last changed; till then, and while an author
+    before the panes or what it read (_inputs) last changed; till then, and while an author
     search runs, the answer is `pending`, for the app to ask again soon."""
-    birth = next((s.get("birth") for s in who[0] if s["pane_id"] == pane), None)
+    searching = bool(_queued)  # before _inputs: a search that ends between is seen there
+    births = {s["pane_id"]: s.get("birth") for s in who[0]}
     last = _made.get(root)
-    ours = bool(last) and last["births"].get(pane) == birth  # not a pane since put in its id
-    stale = not ours or (time.monotonic() - last["at"] > MADE_FRESH
+    ours = bool(last) and last["births"].get(pane) == births.get(pane)  # not a new pane's
+    stale = not ours or (time.monotonic() - last["at"] > MADE_FRESH or last["births"] != births
                          or last["inputs"] != _inputs(root))
     if stale and _MATCHING.acquire(blocking=False):
         try:
@@ -901,7 +902,7 @@ def made_by(root: Path, pane: str, *who) -> dict:
         except RuntimeError:  # no thread to be had: pending, for the next ask to try again
             _MATCHING.release()
     pages = [thumbed(i) for i in last["listed"] if i["pane"] == pane] if ours else []
-    return {"pages": pages, "pending": bool(stale or _queued)}
+    return {"pages": pages, "pending": stale or searching}
 
 
 def _match(root: Path, who: tuple) -> None:

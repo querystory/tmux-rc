@@ -876,8 +876,11 @@ def test_a_panes_pages_answer_at_once(tmp_path, monkeypatch):
         assert ask() == (["mine/"], True)
         assert time.monotonic() - start < 1  # not held for the match
         monkeypatch.setattr(scratch, "MADE_FRESH", 10)
+        was = scratch._made[tmp_path]
         held.set()
+        _matched()
         assert [m["href"] for m in _made_by(tmp_path, "%9", states)] == pages
+        assert scratch._made[tmp_path]["at"] > was["at"]  # matched again
         held.clear()
     redone(lambda: monkeypatch.setattr(scratch, "MADE_FRESH", -1), ["mine/"])
     redone(lambda: _folder(tmp_path, "next", time.time(), {"pane": "%9"}), ["next/", "mine/"])
