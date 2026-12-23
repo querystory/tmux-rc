@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import subprocess
+import time
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
@@ -229,11 +230,8 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
     root = root or Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
     if only is None:
         paths = (root / "index").glob("*/**/*.md")
-    else:  # by the last walk's map while it holds them all: the gallery asks on every load
-        found = _paths(root)
-        if not all(found.get(sid) and all(map(Path.exists, found[sid])) for sid in only):
-            _paths.cache_clear()
-            found = _paths(root)
+    else:  # by a walk at most a minute old: the gallery asks on every load
+        found = _paths(root, int(time.monotonic() // 60))
         paths = (p for sid in only for p in found.get(sid, ()))
     for path in paths:
         meta = {}
@@ -251,8 +249,9 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
 
 
 @functools.lru_cache(maxsize=1)
-def _paths(root: Path) -> dict[str, list[Path]]:
-    """Each session's index entries, by its id (a copied session's subagents share theirs)."""
+def _paths(root: Path, _minute: int) -> dict[str, list[Path]]:
+    """Each session's index entries, by its id (a copied session's subagents share theirs):
+    one new, moved or gone shows within a minute (_minute)."""
     out: dict[str, list[Path]] = {}
     for path in (root / "index").glob("*/**/*.md"):
         out.setdefault(path.stem, []).append(path)

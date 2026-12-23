@@ -594,19 +594,20 @@ def test_a_codex_pane_counts_through_a_linked_account_folder(tmp_path, monkeypat
     assert L.running_pane(entry, w, f"{tmp_path}/other") is None
 
 
-def test_a_codex_panes_home_is_read_once_a_tick(monkeypatch):
-    # The gallery asks every Codex pane's home for each running Codex session: one /proc
-    # walk a pane serves them all until the next tick, when the pane may run another Codex.
-    reads, clock = [], [100.0]
-    monkeypatch.setattr(L.plan_usage, "pane_env",
-                        lambda pid, _tool: reads.append(pid) or {"CODEX_HOME": f"/x/{pid}"})
-    monkeypatch.setattr(L.time, "monotonic", lambda: clock[0])
-    assert L._codex_in("7", Path("/x/7"))
-    assert L._codex_in("7", Path("/x/7"))
-    assert not L._codex_in("8", Path("/x/7"))
+def test_a_codex_panes_home_is_read_again_only_once_its_processes_change(monkeypatch):
+    # The gallery asks every Codex pane's home for each running Codex session: one read of
+    # the agent's environment serves them all, until a Codex started again under the pane
+    # (a new process, perhaps on another account) is read afresh.
+    reads, trees = [], {"7": ("7", "70"), "8": ("8", "80")}
+    monkeypatch.setattr(L.plan_usage, "pane_env", lambda pid, _tool: reads.append(pid)
+                        or {"CODEX_HOME": f"/x/{trees[pid][-1]}"})
+    monkeypatch.setattr(L.tmux, "processes", lambda pid: iter(trees[pid]))
+    assert L._codex_in("7", Path("/x/70"))
+    assert L._codex_in("7", Path("/x/70"))
+    assert not L._codex_in("8", Path("/x/70"))
     assert reads == ["7", "8"]
-    clock[0] += 10
-    assert L._codex_in("7", Path("/x/7"))
+    trees["7"] = ("7", "71")
+    assert not L._codex_in("7", Path("/x/70"))
     assert reads == ["7", "8", "7"]
 
 

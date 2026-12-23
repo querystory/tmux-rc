@@ -1290,13 +1290,14 @@ def running_pane(entry: dict, watcher, account: str | None = None) -> str | None
 
 def _codex_in(pid: str | None, home: Path | None) -> bool:
     """Whether the Codex at or under this process runs on `home`, through any link; None is any."""
-    return home is None or (bool(pid) and _codex_home(pid, int(time.monotonic() // 10)) == home)
+    return home is None or (bool(pid) and _codex_home(pid, tuple(tmux.processes(pid))) == home)
 
 
 @functools.lru_cache(maxsize=512)
-def _codex_home(pid: str, _tick: int) -> Path:
-    """The Codex home under this process, read again every 10s (_tick): the scratch gallery
-    asks it of every Codex pane for every running Codex session, a /proc walk each."""
+def _codex_home(pid: str, _tree: tuple) -> Path:
+    """The Codex home under this process, read again once the processes under it change
+    (_tree): a Codex started again there is a new process. The scratch gallery asks it of
+    every Codex pane for every running Codex session."""
     return plan_usage.home("codex", plan_usage.pane_env(pid, "codex")).resolve()
 
 
