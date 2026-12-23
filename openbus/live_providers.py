@@ -268,6 +268,16 @@ TOOLS = [
         },
     },
     {
+        "name": "read_pane",
+        "description": (
+            "Read one pane in full: its screen and, for an agent, its recent conversation (the "
+            "prompts it was sent and what it answered). Use it before saying what a window did "
+            "or what happened in it; the pane list is a summary for choosing one. Reads only."
+        ),
+        "parameters": {"type": "object", "properties": {"pane_id": _PANE_ID},
+                       "required": ["pane_id"]},
+    },
+    {
         "name": "open_pane",
         "description": (
             "Give the user a button that takes their screen to one window. Call it whenever "

@@ -1825,3 +1825,22 @@ def test_a_cancelled_draft_still_queued_drops_its_staged_file(tmp_path, monkeypa
     asyncio.run(main())
     assert not staged.exists()
     assert not sent
+
+
+def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(monkeypatch):
+    """Asked what a window did, Live had only its one-line summary. read_pane gives its screen
+    and its agent's recent turns, the newest kept when they overflow the bound."""
+    turns = [("user", "draft the launch notes"), ("assistant", "x" * 7970),
+             ("assistant", "Published the notes page.")]
+    monkeypatch.setattr(L.tmux, "find_pane", lambda pid: SimpleNamespace(id=pid))
+    monkeypatch.setattr(L.transcript, "_path", lambda pane, screen: "t.jsonl")
+    monkeypatch.setattr(L.transcript, "turns", lambda path, n, chars: turns[-n:])
+    got = L._read_pane({"pane_id": "%1"}, _Watcher(), {})
+    assert got["status"] == "ok" and got["screen"] == "one\ntwo\nthree"
+    assert [t["text"] for t in got["conversation"]] == ["Published the notes page."]  # bounded
+    turns[1] = ("assistant", "Wrote the draft.")  # all of it fits
+    got = L._read_pane({"pane_id": "%1"}, _Watcher(), {})
+    assert [t["who"] for t in got["conversation"]] == ["user", "assistant", "assistant"]
+    monkeypatch.setattr(L.transcript, "_path", lambda pane, screen: None)  # a plain shell
+    assert L._read_pane({"pane_id": "%2"}, _Watcher(), {})["conversation"] == []
+    assert L._read_pane({"pane_id": "%9"}, _Watcher(), {})["status"] == "rejected"

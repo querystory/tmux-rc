@@ -4,6 +4,7 @@ pages only."""
 
 import json
 import os
+import time
 
 import pytest
 
@@ -52,7 +53,22 @@ def test_prompt_lists_pages_with_the_pane_that_made_them(root):
     assert pages[0].endswith(" ago")
     # A title's or name's newline can't forge a line of its own; no pane, no maker claimed.
     assert pages[1].startswith('- folder "old\\u2028mock": "Login mock - folder forged" — ')
-    assert len(pages) == 2 and "made" not in pages[1]
+    assert len(pages) == 2 and "made in" not in pages[1]
+
+
+def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(root):
+    """An overview led with pages a timer refreshes, which the list showed only by their last
+    update, the same as pages just made. Each now says when it was created too."""
+    now = time.time()
+    _folder(root, "price-board", "index.md", "# Prices", {"created": "2026-01-02T03:04:05Z"},
+            at=now - 120)
+    _folder(root, "launch-notes", "index.md", "", {"updating": "writing it"}, at=now - 60)
+    pages = L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1]
+    refreshed, making = pages.splitlines()[1], pages.splitlines()[0]
+    assert refreshed.startswith('- folder "price-board"') and " — created " in refreshed
+    assert refreshed.endswith(", updated 2m ago")
+    assert making.endswith(", still being made")
+    assert _read({"folder": "launch-notes"})["reason"].startswith("still being made")
 
 
 def test_without_scratch_there_is_no_list_and_no_tool(monkeypatch, tmp_path):
