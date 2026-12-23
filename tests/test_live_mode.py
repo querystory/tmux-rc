@@ -1627,7 +1627,8 @@ def test_a_repeated_fragment_at_capacity_still_counts_as_new_words(monkeypatch):
 
 def test_a_confirmation_after_a_split_word_keeps_the_request_matching():
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
-    meter.heard.extend(["tell release notes to re", "run tests", "Yes"])
+    for part, new in [("tell release notes to re", True), ("run tests", False), ("yes", True)]:
+        _run(L._transcript(_WS(), meter, "user", part, new_segment=new))
     assert not L._not_theirs(meter, "From the user (via voice): rerun tests")
 
 

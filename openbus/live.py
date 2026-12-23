@@ -1044,7 +1044,9 @@ async def _honest(meter: _Meter, fc) -> dict | None:
         # Off the event loop (a long relay against a long transcript takes a while), and
         # only again once more of the user's words have come in.
         if not foreign and seen != meter.heard_count:
-            seen, theirs = meter.heard_count, not await asyncio.to_thread(_not_theirs, meter, text)
+            # A snapshot taken here: fragments keep arriving while the worker matches.
+            seen, theirs = meter.heard_count, not await asyncio.to_thread(
+                _not_theirs, meter, text, list(meter.heard))
         if not foreign and theirs:
             return None
         if foreign or time.monotonic() >= deadline:
@@ -1085,7 +1087,7 @@ def _noted(text: str) -> bool:
     return False
 
 
-def _not_theirs(meter: _Meter, text: str) -> bool:
+def _not_theirs(meter: _Meter, text: str, heard: list[str] | None = None) -> bool:
     """Whether a relay labelled "From the user" holds anything but words the user said, in the
     order they said them. Agents take the label as the user's authority, and the voice once
     padded the user's words with its own: their words must be most of an ordered match
@@ -1097,11 +1099,9 @@ def _not_theirs(meter: _Meter, text: str) -> bool:
     words = _words(labelled[1])
     # Against the most recent words only: a relay is of what the user just said, and the
     # match costs heard x words.
-    # Fragments rejoined three ways, since providers split words differently: as streamed,
-    # spaced, and spaced only before a capital (a separate "Yes" after "...run tests").
-    capitals = "".join((" " if f[:1].isupper() else "") + f for f in meter.heard)
-    return not words or max(_in_order(_words(heard)[-HEARD_WORDS:], words) for heard in (
-        "".join(meter.heard), " ".join(meter.heard), capitals)) < HEARD_SHARE * len(words)
+    heard = list(meter.heard) if heard is None else heard  # `heard`: a snapshot of them
+    return not words or max(_in_order(_words(joined)[-HEARD_WORDS:], words) for joined in (
+        "".join(heard), " ".join(heard))) < HEARD_SHARE * len(words)
 
 
 def _in_order(heard: list[str], words: list[str]) -> int:
@@ -1600,7 +1600,9 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     meter.note(f"{role}: {text}")
     meter.rec.event("transcript", role=role, text=text, **extra)
     if role == "user":
-        meter.heard.append(text)
+        # A new utterance (where the provider says so) starts with a space, so a word split
+        # across fragments rejoins while "...run tests" and a following "yes" stay apart.
+        meter.heard.append((" " if extra.get("new_segment") else "") + text)
         meter.heard_count += 1
         meter.asking()
         meter.used.update(meter.asked)  # their say on a long-idle window held for it (_stale)
