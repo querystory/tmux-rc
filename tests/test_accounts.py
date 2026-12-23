@@ -864,8 +864,10 @@ def _agy(home, name, email, token=antigravity.TOKEN):
 
 
 def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
-    work = str(_agy(home, ".gemini-work", "kay@example.org", antigravity.TOKENS[0]))  # 1.6.3's
-    _agy(home, ".gemini-work", "old@example.org")  # an older build's, left behind: not read
+    old = _agy(home, ".gemini-work", "old@example.org") / antigravity.TOKEN
+    os.utime(old, (0, 0))  # an older build's, left behind: agy 1.6.3 signs in to another file
+    work = str(_agy(home, ".gemini-work", "kay@example.org",
+                    "antigravity-cli/antigravity-oauth-token-unified"))
     (home / ".gemini-notes").mkdir()  # no antigravity-cli: Gemini CLI's, say
     found = _by_dir(home)
     assert (found["~/.gemini-work"]["provider"], found["~/.gemini-work"]["name"]) == (

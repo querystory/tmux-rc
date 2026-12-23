@@ -25,7 +25,7 @@ from pathlib import Path
 MORE = ".gemini-*"  # other accounts' dirs in HOME
 DATA = "antigravity-cli"  # agy's own folder in each
 TOKEN = f"{DATA}/antigravity-oauth-token"  # its login there, unless in the keyring
-TOKENS = (f"{TOKEN}-unified", TOKEN)  # agy 1.6.3 signs in to the first; older builds, the second
+TOKENS = (f"{TOKEN}-unified", TOKEN)  # 1.6.3 signs in to the first, older builds the second
 PRESENCE = f"{DATA}/presence"  # where agy holds <id>.lock for the conversation it shows
 FLAG = "--gemini_dir"
 REMOTE = "SSH_TTY=1"

@@ -91,7 +91,8 @@ def agy_login_at(config: Path, read=None) -> dict | None:
     the keyring's, which agy itself reads first there; else, and for every other dir, the
     dir's token file (antigravity.TOKENS), in the same format."""
     raw = (read or keyring)(ITEMS["antigravity"]) if config == antigravity.default() else None
-    return agy_login(raw or next(filter(None, (_token(config / t) for t in antigravity.TOKENS)), None))
+    files = [f for t in antigravity.TOKENS if (f := config / t).is_file()]  # the newer is agy's
+    return agy_login(raw or (files and _token(max(files, key=lambda f: f.stat().st_mtime))))
 
 
 def _token(path: Path) -> bytes | None:
