@@ -1037,9 +1037,15 @@ async def _honest(meter: _Meter, fc) -> dict | None:
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
     if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
         return None
-    deadline = time.monotonic() + HEARD_WAIT_SECONDS
-    # The match runs off the event loop: a long relay against a long transcript takes a while.
-    while (foreign := _foreign(text)) or await asyncio.to_thread(_not_theirs, meter, text):
+    deadline, seen, theirs = time.monotonic() + HEARD_WAIT_SECONDS, None, True
+    while True:
+        foreign = _foreign(text)
+        # Off the event loop (a long relay against a long transcript takes a while), and
+        # only again once more of the user's words have come in.
+        if not foreign and seen != (heard := (len(meter.heard), meter.heard and meter.heard[-1])):
+            seen, theirs = heard, not await asyncio.to_thread(_not_theirs, meter, text)
+        if not foreign and theirs:
+            return None
         if foreign or time.monotonic() >= deadline:
             said = " ".join("".join(meter.heard).split())[-300:]
             return {"status": "rejected", "reason": (
@@ -1048,17 +1054,23 @@ async def _honest(meter: _Meter, fc) -> dict | None:
                 "them and send nothing; a send carries only what they said for that pane, "
                 'after "From the user (via voice):"')}
         await asyncio.sleep(0.1)
-    return None
+
+
+def _labelled(text: str) -> tuple[str, str] | None:
+    """A relay's label and words, the label casefolded with typographic apostrophes folded,
+    or None for an unlabelled send (a literal command, a menu digit)."""
+    label, colon, said = text.strip().partition(":")
+    label = label.casefold().replace("\u2019", "'")
+    return (label, said) if colon and label.startswith("from the ") else None
 
 
 def _foreign(text: str) -> bool:
     """Whether a labelled voice relay carries words of the model's own: a label other than the
     user's ("From the assistant", which the voice once used for its own requests), or a note
     (spelled any way). An unlabelled send, a literal command, is never read for either."""
-    plain = text.strip().casefold().replace("\u2019", "'")
-    label, colon, _ = plain.partition(":")
-    return bool(colon and label.startswith("from the ")) and (
-        not label.startswith("from the user") or "(assistant's note" in plain)
+    return bool(labelled := _labelled(text)) and (
+        not labelled[0].startswith("from the user")
+        or "(assistant's note" in labelled[1].casefold().replace("\u2019", "'"))
 
 
 def _not_theirs(meter: _Meter, text: str) -> bool:
@@ -1068,10 +1080,9 @@ def _not_theirs(meter: _Meter, text: str) -> bool:
     (the longest common subsequence) against what they said, fragments joined both ways,
     since some providers stream words split. Unlabelled text, a menu digit or a command, is
     the model's to judge; so is whether the words keep the user's meaning."""
-    label, colon, said = text.strip().partition(":")
-    if not colon or not label.startswith("From the user"):
+    if not (labelled := _labelled(text)) or not labelled[0].startswith("from the user"):
         return False
-    words = _words(said)
+    words = _words(labelled[1])
     # Against the most recent words only: a relay is of what the user just said, and the
     # match costs heard x words.
     return not words or max(_in_order(_words(heard)[-HEARD_WORDS:], words) for heard in (

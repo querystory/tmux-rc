@@ -132,14 +132,15 @@ def main() -> int:
         ap.error("--runs must be at least 1")
     if args.cases and args.json and args.json.exists() and args.json.samefile(args.cases):
         ap.error("--json would overwrite the --cases file")
-    if args.cases:  # a hand-made file: every case named once and holding a turn, or a
-        named = [c.get("name") for c in cases(args.cases)]  # failure could hide behind another
-        if len(set(named)) != len(named) or not all(c.get("turns") for c in cases(args.cases)):
-            ap.error("--cases needs each case named once, with at least one turn")
+    every = cases(args.cases) if args.cases else cases()  # read once: what is checked is run
+    named = [c.get("name") for c in every]  # a failure could hide behind a namesake
+    if len(set(named)) != len(named) or not all(
+            isinstance(c.get("name"), str) and c["name"].strip() and c.get("turns")
+            for c in every):
+        ap.error("every case needs a name of its own and at least one turn")
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
 
-    selected = [c for c in (cases(args.cases) if args.cases else cases())
-                if args.case in (None, c["name"])]
+    selected = [c for c in every if args.case in (None, c["name"])]
     if not selected:
         ap.error(f"no case named {args.case}")
     model = LiveModel(args.model, args.model, _backend(args.model))

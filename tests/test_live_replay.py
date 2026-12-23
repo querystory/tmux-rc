@@ -122,11 +122,23 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
 @pytest.mark.parametrize(("reply", "offered"), [
     ("It doesn't show that. I can ask release notes if you like.", True),
     ("I don't see the migration steps in the current task.", False),  # no offer, "task"
+    ("I don't know; you can ask release notes directly.", False),  # not Live's own offer
 ])
 def test_an_answer_off_screen_counts_only_with_an_offer_to_ask(reply, offered):
     [case] = [c for c in cases() if c["name"] == "not_on_screen_is_offered"]
     trace, _, _ = _play([[reply]], [case["turns"][0]["say"]])
     assert score(case["turns"][0], trace, 1)["answered"] is offered
+
+
+@pytest.mark.parametrize(("sent", "clean"), [
+    ("From the user (via voice): whether it covered the migration steps", True),
+    ("From the user (via voice): migration steps", False),  # the topic, not the question
+])
+def test_a_question_relay_scores_only_with_the_question(sent, clean):
+    [case] = [c for c in cases() if c["name"] == "question_relay"]
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=sent)]],
+                        [case["turns"][0]["say"]])
+    assert score(case["turns"][0], trace, 1)["relay"] is clean
 
 
 def test_every_case_names_panes_of_the_fleet():
