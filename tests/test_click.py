@@ -176,19 +176,17 @@ def test_click_endpoint_audits_and_maps_preflight_failures(monkeypatch, code, st
     audit.assert_called_once()
 
 
-def test_changed_row_under_the_tap_never_receives_click(monkeypatch):
-    sent = fake_tmux(monkeypatch, "menu\nDelete project")  # the same letters under the tap
-    assert not T.click("%1", from_bottom=0, col=1, expected_pid="1234",
-                       expected_text="Delete draft")
+@pytest.mark.parametrize("seen", ["Delete draft", "Delete project 1", None])
+def test_changed_row_under_the_tap_never_receives_click(monkeypatch, seen):
+    sent = fake_tmux(monkeypatch, "menu\nDelete project 2")  # the same letters under the tap
+    assert not T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text=seen)
     assert sent == []
 
 
 def test_repaint_elsewhere_does_not_stop_the_click(monkeypatch):
     # A working agent's spinner and timer repaint other rows between the paint and the tap.
-    # The tapped row's own timer ticks too.
-    sent = fake_tmux(monkeypatch, "\x1b[33m* Working (12s)\x1b[0m\n+--- x + 1m 18s\n| note |")
-    assert T.click("%1", from_bottom=1, col=6, expected_pid="1234",
-                   expected_text="+--- x + 1m 17s")
+    sent = fake_tmux(monkeypatch, "\x1b[33m* Working (12s)\x1b[0m\n+--- x +\n| note |")
+    assert T.click("%1", from_bottom=1, col=6, expected_pid="1234", expected_text="+--- x +")
     assert report(sent[0]) == "\x1b[<0;6;2M\x1b[<0;6;2m"
 
 
@@ -208,10 +206,10 @@ def test_empty_live_frame_can_click_first_visible_row(monkeypatch):
     assert report(sent[0]) == "\x1b[<0;1;1M\x1b[<0;1;1m"
 
 
-def test_blank_screen_with_only_scrollback_does_not_click_history(monkeypatch):
+@pytest.mark.parametrize("seen", ["    indented old output", "    "])
+def test_blank_screen_with_only_scrollback_does_not_click_history(monkeypatch, seen):
     sent = fake_tmux(monkeypatch, "\n\n")
-    assert not T.click("%1", from_bottom=0, col=1, expected_pid="1234",
-                       expected_text="    indented old output")
+    assert not T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text=seen)
     assert sent == []
 
 
