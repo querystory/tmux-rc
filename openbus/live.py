@@ -1279,7 +1279,7 @@ def running_pane(entry: dict, watcher, account: str | None = None,
     showing it even when no process holds it (another CODEX_HOME's app-server has exited).
     With `account`, the copy in that config dir is meant, whichever the index names.
     `homes`, one dict shared by the calls of one look at many sessions (the gallery's), reads
-    each Codex pane's home once for all of them, not once per Codex session."""
+    the Codex home under each process once for all of them, not once per Codex session."""
     running = entry.get("running") or {}
     pane = (at := running.get("tmux_pane")) and tmux.running_pane(running, watcher.pane_birth(at))
     if entry.get("harness") == "codex":

@@ -137,25 +137,39 @@ print(json.dumps(server.side_by_side_source(server.SourceBody(cwd="/work/shop-ap
     assert set(json.loads(asked.stdout.splitlines()[-1])["accounts"]) == {"claude", "codex"}
 
 
-def test_the_demos_gallery_loads_once_its_writers_are_found(tmp_path):
-    """Through the real route, twice: the second load matches the writers the first one's
-    background search found to their panes, through the demo's running_pane."""
+def test_the_demos_gallery_finds_its_writers_panes_sharing_one_look(tmp_path):
+    """Through the real route: once the first load's background search has found the writers,
+    each later load matches them to their panes through the demo's running_pane, its lookups
+    sharing one dict of Codex homes and the next load a new one."""
     loaded = subprocess.run([sys.executable, "-c", """
 import threading
 from fastapi.testclient import TestClient
 from scripts import demo_server
 demo_server.install()
-from openbus import scratch, server
+from openbus import live, scratch, server
+looks, stub = [], live.running_pane
+def spy(entry, watcher, **kw):
+    looks[-1].append(kw["homes"])
+    return stub(entry, watcher, **kw)
+live.running_pane = spy
 with TestClient(server.app, raise_server_exceptions=False) as c:
-    first = c.get("/scratch/").status_code
+    looks.append([])
+    codes = [c.get("/scratch/").status_code]
     for t in threading.enumerate():
         if t.name == scratch.SEARCHER:
             t.join(30)
-    print(first, c.get("/scratch/").status_code)
+    for _ in range(2):
+        looks.append([])
+        codes.append(c.get("/scratch/").status_code)
+print(*codes, *(len(a) for a in looks[1:]), *(len({id(h) for h in a}) for a in looks[1:]),
+      looks[1][0] is not looks[2][0])
 """], check=True, timeout=60, capture_output=True, text=True,
                             env={**os.environ, "TMPDIR": str(tmp_path),
                                  "TMUXRC_ALLOWED_HOSTS": "testserver"})
-    assert loaded.stdout.split()[-2:] == ["200", "200"]
+    *codes, calls1, calls2, dicts1, dicts2, fresh = loaded.stdout.split()[-8:]
+    assert codes == ["200", "200", "200"]
+    assert int(calls1) > 1 and int(calls2) > 1  # several writers found, each looked up
+    assert (dicts1, dicts2, fresh) == ("1", "1", "True")
 
 
 def test_the_showcase_read_quotes_its_pages(tmp_path):
