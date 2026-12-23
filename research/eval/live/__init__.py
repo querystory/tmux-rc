@@ -336,8 +336,9 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     return {
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
-        "answered": all(a.casefold() in reply for a in turn["answer"]) if "answer" in turn
-        else None,
+        # Each answer string must be in the reply; a list of them is one of several wordings.
+        "answered": all(any(w.casefold() in reply for w in ([a] if isinstance(a, str) else a))
+                        for a in turn["answer"]) if "answer" in turn else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
                      for t in texts) if {"carries", "omits"} & turn.keys() else None,

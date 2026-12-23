@@ -1614,13 +1614,13 @@ def test_a_repeated_fragment_at_capacity_still_counts_as_new_words(monkeypatch):
     neither its length nor its last entry, yet the relay must be matched again."""
     monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 5)
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
-    meter.heard.extend(["yes"] * 400)
+    meter.heard.extend(["um"] * 399 + ["yes"])  # full, ending in one "yes"
     meter.heard_count = 400
     async def run():
         task = asyncio.create_task(L._honest(meter, _FC(args={
-            "pane_id": "%1", "text": "From the user (via voice): no no"})))
-        await asyncio.sleep(0.2)
-        meter.heard.append("no no"); meter.heard_count += 1  # noqa: E702
+            "pane_id": "%1", "text": "From the user (via voice): yes yes"})))
+        await asyncio.sleep(0.3)  # its first match fails: one "yes" heard
+        await L._transcript(_WS(), meter, "user", "yes")  # same length, same last fragment
         return await task
     assert _run(run()) is None
 

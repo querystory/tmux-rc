@@ -412,7 +412,8 @@ case unchanged (26/33 to 29/33 in all).
 Live sent its own questions to agents under "From the assistant", relayed words meant for
 itself, and pressed Ctrl-C in a window nobody named. The prompt now says Live is the
 assistant the user talks to and the panes are not it, and a send carries only the user's
-words, in their order (checked in code). Three runs of the whole suite as it stood at
+words (in code, at least 80% of a user-labelled relay must be what they said, in order, and
+nothing under another label or in a note goes; the prompt asks for the words whole). Three runs of the whole suite as it stood at
 b5f19a967 (18 cases), main against the change: 43/54 to 50/54. On main, `question_relay`,
 `about_a_pane_to_live` and `not_on_screen_is_offered` failed nearly every run, sending the
 model's own "From the assistant" question or a rewording. The change's misses were

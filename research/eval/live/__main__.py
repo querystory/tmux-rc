@@ -116,6 +116,31 @@ def _passed(turns: list[dict]) -> bool:
                for t in turns for k in ("target", "sends", "answered", "relay"))
 
 
+def _invalid(every: list) -> str | None:
+    """What makes a case file unplayable or unscorable, or None: names unique, non-blank
+    strings; turns a non-empty list, each with a non-blank say, sends a count or a [min, max]
+    pair, and any check of strings a list of them."""
+    names = [c.get("name") if isinstance(c, dict) else None for c in every]
+    for c, name in zip(every, names, strict=True):
+        if not isinstance(name, str) or not name.strip() or names.count(name) > 1:
+            return f"case {name!r}: needs a name of its own"
+        if not isinstance(c.get("turns"), list) or not c["turns"]:
+            return f"case {name}: needs a list of turns"
+        for n, t in enumerate(c["turns"], 1):
+            sends = t.get("sends") if isinstance(t, dict) else None
+            if not isinstance(t, dict) or not isinstance(t.get("say"), str) or not t["say"].strip():
+                return f"case {name}, turn {n}: needs a say"
+            if not ((isinstance(sends, int) and sends >= 0) or (isinstance(sends, list) and len(
+                    sends) == 2 and all(isinstance(x, int) and x >= 0 for x in sends))):
+                return f"case {name}, turn {n}: sends must be a count or [min, max]"
+            for key in ("to", "carries", "omits", "unsaid", "whole", "answer"):
+                if key in t and not (isinstance(t[key], list) and all(
+                        isinstance(x, str) or (key == "answer" and isinstance(x, list))
+                        for x in t[key])):
+                    return f"case {name}, turn {n}: {key} must be a list of strings"
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="python -m research.eval.live")
     ap.add_argument("--model", default=gpt_live.BACKEND,
@@ -133,13 +158,8 @@ def main() -> int:
     if args.cases and args.json and args.json.exists() and args.json.samefile(args.cases):
         ap.error("--json would overwrite the --cases file")
     every = cases(args.cases) if args.cases else cases()  # read once: what is checked is run
-    named = [c.get("name") for c in every]  # a failure could hide behind a namesake
-    if len(set(named)) != len(named) or not all(
-            isinstance(c.get("name"), str) and c["name"].strip()
-            and isinstance(c.get("turns"), list) and c["turns"]
-            and all(isinstance(t, dict) and isinstance(t.get("say"), str) and "sends" in t
-                    for t in c["turns"]) for c in every):
-        ap.error("every case needs a name of its own and a list of turns, each with say and sends")
+    if problem := _invalid(every):  # before any model session: a bad case would cost a run
+        ap.error(problem)
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
 
     selected = [c for c in every if args.case in (None, c["name"])]

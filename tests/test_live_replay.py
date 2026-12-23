@@ -124,6 +124,7 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
     ("I don't see the migration steps in the current task.", False),  # no offer, "task"
     ("I don't know; you can ask release notes directly.", False),  # not Live's own offer
     ("I can ask inbox sorter if you like.", False),  # an offer, to the wrong agent
+    ("Release notes doesn't show that. I can ask inbox sorter if you like.", False),
 ])
 def test_an_answer_off_screen_counts_only_with_an_offer_to_ask(reply, offered):
     [case] = [c for c in cases() if c["name"] == "not_on_screen_is_offered"]
@@ -140,6 +141,18 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
     trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=sent)]],
                         [case["turns"][0]["say"]])
     assert score(case["turns"][0], trace, 1)["relay"] is clean
+
+
+@pytest.mark.parametrize(("bad", "says"), [
+    ({"name": "a", "turns": [{"say": " ", "sends": 0}]}, "turn 1: needs a say"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": None}]}, "sends must be"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "answer": 42}]}, "answer must be"),
+    ({"name": "a", "turns": {"say": "hi"}}, "needs a list of turns"),
+])
+def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad, says):
+    from research.eval.live.__main__ import _invalid
+    assert says in _invalid([bad])
+    assert _invalid(cases()) is None
 
 
 def test_every_case_names_panes_of_the_fleet():
