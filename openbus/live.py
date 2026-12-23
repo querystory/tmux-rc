@@ -16,7 +16,6 @@ import base64
 import concurrent.futures
 import contextlib
 import contextvars
-import difflib
 import functools
 import json
 import logging
@@ -1032,13 +1031,14 @@ HEARD_WAIT_SECONDS = 1.5
 
 async def _honest(meter: _Meter, fc) -> dict | None:
     """Refuse a voice relay that does not carry the user's words, before any card, with what
-    they did say, so a retry has their words to send."""
+    they did say, so a retry has their words to send. Words not transcribed yet get a moment
+    to arrive; a label or note of the model's own is refused at once."""
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
     if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
         return None
     deadline = time.monotonic() + HEARD_WAIT_SECONDS
-    while _not_theirs(meter, text):
-        if time.monotonic() >= deadline:
+    while (foreign := _foreign(text)) or _not_theirs(meter, text):
+        if foreign or time.monotonic() >= deadline:
             said = " ".join("".join(meter.heard).split())[-300:]
             return {"status": "rejected", "reason": (
                 "not the user's words as transcribed; what they said ends "
@@ -1049,24 +1049,38 @@ async def _honest(meter: _Meter, fc) -> dict | None:
     return None
 
 
+def _foreign(text: str) -> bool:
+    """Whether a voice relay carries words of the model's own: a label other than the user's
+    ("From the assistant", which the voice once used for its own requests), or a note."""
+    label, colon, _ = text.strip().partition(":")
+    return bool(colon and label.startswith("From the ") and not label.startswith(
+        "From the user")) or "(assistant's note" in text
+
+
 def _not_theirs(meter: _Meter, text: str) -> bool:
-    """Whether a labelled voice relay carries anything but the user's words, in their order.
-    Agents take the label as the user's authority, and the voice once sent its own requests
-    under "From the assistant" and padded the user's words with its own: only "From the
-    user" goes, holding words the user said, in the order they said them (fragments are
-    joined both ways, since some providers stream words split). An unlabelled send, a menu
-    digit or a command, is the model's to judge. Whether the words keep the user's meaning is
-    the model's judgement too; this only checks whose words they are."""
+    """Whether a relay labelled "From the user" holds anything but words the user said, in the
+    order they said them. Agents take the label as the user's authority, and the voice once
+    padded the user's words with its own: their words must be most of an ordered match
+    (the longest common subsequence) against what they said, fragments joined both ways,
+    since some providers stream words split. Unlabelled text, a menu digit or a command, is
+    the model's to judge; so is whether the words keep the user's meaning."""
     label, colon, said = text.strip().partition(":")
-    if not colon or not label.startswith("From the "):
+    if not colon or not label.startswith("From the user"):
         return False
     words = _words(said)
-    if not label.startswith("From the user") or not words:
-        return True
-    matched = max(sum(b.size for b in difflib.SequenceMatcher(
-        None, _words(heard), words, autojunk=False).get_matching_blocks())
-        for heard in ("".join(meter.heard), " ".join(meter.heard)))
-    return matched < HEARD_SHARE * len(words)
+    return not words or max(_in_order(_words(heard), words) for heard in (
+        "".join(meter.heard), " ".join(meter.heard))) < HEARD_SHARE * len(words)
+
+
+def _in_order(heard: list[str], words: list[str]) -> int:
+    """How many of `words` appear in `heard` in the same order: their longest common
+    subsequence, a row at a time (heard is at most the meter's few hundred fragments)."""
+    row = [0] * (len(words) + 1)
+    for h in heard:
+        prev = 0
+        for j, w in enumerate(words, 1):
+            prev, row[j] = row[j], prev + 1 if h == w else max(row[j], row[j - 1])
+    return row[-1]
 
 
 def _held(held: push.Held) -> dict:

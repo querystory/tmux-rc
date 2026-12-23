@@ -124,13 +124,16 @@ def main() -> int:
     ap.add_argument("--runs", type=int, default=1)
     ap.add_argument("--case", help="run only this case")
     ap.add_argument("--prompt", type=Path, help="candidate live_prompt.txt (A/B)")
+    ap.add_argument("--cases", type=Path, help="a case file kept outside the repo (real "
+                    "sessions' moments, which never belong in cases.json); read only")
     ap.add_argument("--json", type=Path, help="write every turn's outcome here")
     args = ap.parse_args()
     if args.runs < 1:
         ap.error("--runs must be at least 1")
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
 
-    selected = [c for c in cases() if args.case in (None, c["name"])]
+    selected = [c for c in (cases(args.cases) if args.cases else cases())
+                if args.case in (None, c["name"])]
     if not selected:
         ap.error(f"no case named {args.case}")
     model = LiveModel(args.model, args.model, _backend(args.model))

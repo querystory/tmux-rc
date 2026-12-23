@@ -413,12 +413,15 @@ Live sent its own questions to agents under "From the assistant", relayed words 
 itself, and pressed Ctrl-C in a window nobody named. The prompt now says Live is the
 assistant the user talks to and the panes are not it, and a send carries only the user's
 words, in their order (checked in code). Three runs of the whole suite, main against the
-change: 41/51 to 46/51. On main, `about_a_pane_to_live` and `not_on_screen_is_offered`
-failed every run, sending the model's own "From the assistant" question. With the change,
-`not_on_screen_is_offered` still failed every run on its `carries` phrase: Live offered,
-then relayed the user's question as they first put it ("Did release notes cover the
-migration steps?") rather than in the words of their go-ahead. The other misses were one
-empty model reply and `misheard_window_name`, which varies on main too.
+change: 44/51 to 51/51. On main, `about_a_pane_to_live` and `not_on_screen_is_offered`
+failed every run, sending the model's own "From the assistant" question. (An earlier
+measurement, 41/51 to 46/51, used a stricter phrase check on `not_on_screen_is_offered`
+that the change failed for relaying the user's question as first put; review loosened it
+to `migration steps` and added the check that Live offers to ask, and both builds were
+run again under it.)
+
+`--cases <file>` plays a case file kept outside the repo, such as moments from a real
+session, which never belong in `cases.json`; the file is only read.
 
 ## Session report (`research/eval/report/`)
 

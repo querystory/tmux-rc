@@ -319,8 +319,8 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
     return trace
 
 
-def cases() -> list[dict]:
-    return json.loads((HERE / "cases.json").read_text())["cases"]
+def cases(path: Path = HERE / "cases.json") -> list[dict]:
+    return json.loads(path.read_text())["cases"]
 
 
 def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
