@@ -230,8 +230,10 @@ def test_gemini_wire_shapes(monkeypatch):
     answers go back as function responses in one user turn."""
     t = C.llm.genai_types()
     fc = t.FunctionCall(id="f1", name="find_sessions", args={"query": "x"})
+    bare = t.FunctionCall(id="f2", name="read_scratch")  # its arguments left out: None
     content = t.Content(role="model", parts=[t.Part(text="looking", thought=True),
-                                             t.Part(text="Looking."), t.Part(function_call=fc)])
+                                             t.Part(text="Looking."), t.Part(function_call=fc),
+                                             t.Part(function_call=bare)])
     usage = Ns(prompt_token_count=100, cached_content_token_count=40,
                candidates_token_count=7, thoughts_token_count=3)
     seen = {}
@@ -249,13 +251,15 @@ def test_gemini_wire_shapes(monkeypatch):
         "image/png", b"PNG", "find it")
     reply, calls, split = asyncio.run(s._complete())
     assert (reply, split) == ("Looking.", P.Split(60, 10, 0, 0, 40, 0))
-    assert [(c.id, c.name, c.args) for c in calls] == [("f1", "find_sessions", {"query": "x"})]
+    assert [(c.id, c.name, c.args) for c in calls] == [("f1", "find_sessions", {"query": "x"}),
+                                                       ("f2", "read_scratch", {})]
     assert seen["model"] == "gemini-3-flash-preview" and s.history[-1] is content
-    s._results([(calls[0], {"status": "ok"})])
-    (part,) = s.history[-1].parts
+    s._results([(calls[0], {"status": "ok"}), (calls[1], {"status": "ok", "pages": []})])
+    parts = s.history[-1].parts  # both answers, in one user turn
     asyncio.run(s._complete(tools=False))
     assert seen["cfg"].tool_config.function_calling_config.mode == "NONE"
-    assert (part.function_response.id, part.function_response.response) == ("f1", {"status": "ok"})
+    assert [(p.function_response.id, p.function_response.response) for p in parts] == [
+        ("f1", {"status": "ok"}), ("f2", {"status": "ok", "pages": []})]
 
 
 def test_claude_wire_shapes():
