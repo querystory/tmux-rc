@@ -2,18 +2,17 @@
 to merge them or say why not; and the holds the user answers with instead.
 
 A finished PR used to sit Ready for days because nothing told anyone: it merged only when the
-user happened to open the PR view. So once a PR has waited TMUXRC_MERGE_NUDGE_HOURS (12) in the
-view's Ready list, one push and one Needs-you item name the whole batch. It tells again only
+user happened to open the PR view. So once a PR in the view's Ready list has gone
+TMUXRC_MERGE_NUDGE_HOURS (12) since it was opened, last committed to or last reviewed, whichever
+came last (the view's `since`: nothing dates a thread resolved), one push and one Needs-you item
+name the whole batch. It tells again only
 when the batch gains a PR, or a PR's head moves: the set told is kept on disk, so a restart is
 silent for the same set (restarts re-notifying old asks was a standing complaint).
 
 A hold is the user's "not yet" on one PR, kept while its head stays put: "held" with a reason
 (its session was sent the reason to fix, and to turn into a rule), or "later" until a time. A
 held PR leaves the batch; a later one rejoins it when its time comes, which re-tells, since the
-batch grew. The holds are also the record of every no, newest last, so the view can show it.
-
-How long a PR has waited counts from its last commit or review (the PR view's `since`), not from
-the moment it turned Ready: the export dates those, and nothing dates a thread resolved."""
+batch grew. The holds are also the record of every no, newest last, so the view can show it."""
 from __future__ import annotations
 
 import logging
@@ -53,7 +52,7 @@ class Nudge:
     def __init__(self, store: Path, send, wake, clock=time.time):
         self.store, self.send, self.wake, self.clock = store, send, wake, clock
         self.shown: dict | None = None  # what /api/state carries: the batch, while there is one
-        self._lock = threading.Lock()  # each change to the store reads and writes it whole
+        self._lock = threading.RLock()  # each change to the store reads and writes it whole
 
     def _change(self, change) -> None:
         with self._lock:
@@ -67,7 +66,7 @@ class Nudge:
         # Out of what was told, too: back, however soon, it is news again.
         self._change(lambda data: {**data, "holds": [*data.get("holds", []), held][-KEEP:],
                                    "told": [t for t in data.get("told", [])
-                                            if t.partition("@")[0] != pr]})
+                                            if t != f"{pr}@{head}"]})
         return held
 
     def annotate(self, report: dict) -> dict:
@@ -81,10 +80,14 @@ class Nudge:
         return report
 
     def check(self, report: dict) -> None:
-        """Tell the user of the Ready batch, if it grew since last told (annotate()d `report`)."""
+        """Tell the user of the Ready batch in `report` (GET /api/prs), if it grew since told."""
         # A half-read list would shrink the batch, then regrow it; one that failed may be old.
         if not report["complete"] or report["failed"]:
             return
+        with self._lock:  # the holds read, the push and what was told, as one: a hold waits
+            self._check(self.annotate(report))
+
+    def _check(self, report: dict) -> None:
         now, data = self.clock(), load(self.store, {})
         due = [p for p in report["prs"] if p["group"] == p["state"] == "ready" and not p["held"]
                and now - p["since"] >= HOURS * 3600]

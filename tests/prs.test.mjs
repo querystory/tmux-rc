@@ -94,7 +94,8 @@ test("a Later reads the simple times people type, and anything else as the next 
   assert.deepEqual(hm(at("tomorrow")), [25, 9, 0]);
   assert.deepEqual(hm(at("Saturday")), [26, 9, 0]); // the 24th is a Thursday
   assert.equal(later("in 3h", now), now / 1000 + 3 * 3600);
-  for (const vague of ["in 1.5h", "after release 2", "25:00"]) assert.deepEqual(hm(at(vague)), [24, 22, 0], vague);
+  assert.equal(later("in 2 days", now), now / 1000 + 2 * 86400);
+  for (const vague of ["in 1.5h", "after release 2", "25:00", "in 3 months", "10:30:45", "0pm"]) assert.deepEqual(hm(at(vague)), [24, 22, 0], vague);
   assert.deepEqual(hm(at("22:15")), [24, 22, 15]);
 });
 

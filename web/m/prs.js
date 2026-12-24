@@ -42,11 +42,11 @@ export function bySession(prs, to) {
 // "tomorrow", a weekday, a time ("10pm", "after 22:30"), or, for anything else, the next 10pm.
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 export function later(said, now = new Date()) {
-  const s = said.toLowerCase().trim(), wait = s.match(/^in (\d+) ?(m|h|d)[a-z]*$/), at = new Date(now);
-  if (wait) return now / 1000 + wait[1] * { m: 60, h: 3600, d: 86400 }[wait[2]];
+  const s = said.toLowerCase().trim(), wait = s.match(/^in (\d+) ?(m|mins?|minutes?|h|hrs?|hours?|d|days?)$/), at = new Date(now);
+  if (wait) return now / 1000 + wait[1] * { m: 60, h: 3600, d: 86400 }[wait[2][0]];
   // A clock time is one with am/pm or minutes, a real one: a bare number may be anything.
-  const day = DAYS.indexOf(s.match(/\b(sun|mon|tue|wed|thu|fri|sat)/)?.[1]), m = s.match(/(?:^|\s)(\d{1,2})(?::(\d\d))?\s*(am|pm)\b/) || s.match(/(?:^|\s)(\d{1,2}):(\d\d)\b/);
-  const t = m && +m[1] < (m[3] ? 13 : 24) && +(m[2] || 0) < 60 ? m : null;
+  const day = DAYS.indexOf(s.match(/\b(sun|mon|tue|wed|thu|fri|sat)(?:[a-z]*day)?\b/)?.[1]), m = s.match(/(?:^|\s)(\d{1,2})(?::(\d\d))?\s*(am|pm)\b/) || s.match(/(?:^|\s)(\d{1,2}):(\d\d)(?![:\d])/);
+  const t = m && (m[3] ? +m[1] >= 1 && +m[1] <= 12 : +m[1] < 24) && +(m[2] || 0) < 60 ? m : null;
   let h = t ? +t[1] : day >= 0 || s.includes("tomorrow") ? 9 : 22;
   if (t?.[3] === "pm" && h < 12) h += 12; else if (t?.[3] === "am" && h === 12) h = 0;
   at.setHours(h, +(t?.[2] || 0), 0, 0);
@@ -78,7 +78,8 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   picker(sort)();
   let data = null, timer, asking = false, again = false, failed = false, folded = null; // what was open before a search
   let picking = false, held = false, hold; const picked = new Set(); // select mode: the urls picked to merge
-  const holding = new Map(); // url -> the open hold form's kind, "held" (Not yet) or "later", and the head it holds
+  const holding = new Map(); // url -> the open hold form: its kind, "held" (Not yet) or "later", the head it holds and what is typed
+  const sending = new Set(); // the urls whose hold is on its way
 
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
   // Merge pins the commit the page judged, so a push since fails the merge instead of landing unread.
@@ -102,12 +103,18 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     const live = !p.listed && pane(p.pane), go = form.querySelector("[type=submit]");
     if (!until && !reason) return notice("Say why not, so its session can fix it.", 4000);
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
-    if (go.disabled) return;
-    go.disabled = true;
+    if (sending.has(p.url)) return;
+    sending.add(p.url); go.disabled = true;
     try { await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until }); }
     catch (error) { go.disabled = false; return notice(`Couldn't hold it: ${error.detail || error.message}`); }
+    finally { sending.delete(p.url); }
     holding.delete(p.url);
     if (live && reason) await deliver(live, task(p, reason, until)); else { notice(until ? `Held until ${when(until)}.` : "Held. No session of its own is open to fix it.", 6000); refresh(); }
+  }
+  // What was typed in a hold form, put back after a redraw replaced it.
+  function typed(node, p) {
+    const form = node.querySelector(".pr-hold"), draft = holding.get(p.url);
+    for (const field of form ? ["when", "reason"] : []) if (form[field] && !form[field].value) form[field].value = draft[field] || "";
   }
   // The session's disc: a link to it, or the closed one's mark.
   const disc = (live) => live ? `<span class="pane-icon"><img alt="${esc(live.tool)}"></span>` : licon("history", 12);
@@ -117,7 +124,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     const live = pane(p.pane), tag = live ? "a" : "span", at = live ? ` data-pane="${esc(p.pane)}" aria-label="Open ${esc(paneName(live))}"` : "";
     return { pill: p.state === "ready" ? `<${tag} class="pr-disc"${at}>${disc(live)}${licon("check", 13)}</${tag}><button type="button" class="pr-disc pr-tick" title="Select" aria-label="Select #${p.number}">${licon("check", 13)}</button>` : "",
       acts: `<div class="pr-acts">${button(p)}${holds(p)}${live ? `<a class="pr-go"${at}>${disc(live)}${p.listed ? "Listed in " : ""}${esc(paneName(live))}</a>` : p.session_id ? `<button type="button" data-act="resume">Resume ${p.listed ? "the session that listed it" : "its session"}</button>` : ""}</div>`,
-      after: (node) => { press(node); for (const a of node.querySelectorAll("a[data-pane]")) { paneLink(a, p.pane); logo(a.querySelector("img"), live); } } };
+      after: (node) => { press(node); typed(node, p); for (const a of node.querySelectorAll("a[data-pane]")) { paneLink(a, p.pane); logo(a.querySelector("img"), live); } } };
   }
   const to = (p) => mergeTo(p.repo) || pane(p.pane);
   const picks = () => data?.prs.filter((p) => p.state === "ready" && picked.has(p.url)) || [];
@@ -233,6 +240,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     try { opened((await post("/api/prs/resume", { session_id: p.session_id }, 30000)).pane_id); }
     catch (error) { button.disabled = false; notice(`Couldn't resume that session: ${error.detail || error.message}`); }
   });
+  card.addEventListener("input", (e) => { const form = e.target.closest(".pr-hold"); if (form) Object.assign(holding.get(form.closest("article")._pr.url) || {}, { [e.target.name]: e.target.value }); });
   card.addEventListener("submit", (e) => { e.preventDefault(); holdPr(e.target.closest("article")._pr, e.target); });
   // `merge` is the button on a ready one wherever else it is shown, and `ask` what a tap on it does.
   return { card, render, refresh, ask, merge: (p) => p.state === "ready" ? button(p) : "" };
