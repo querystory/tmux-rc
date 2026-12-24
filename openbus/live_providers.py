@@ -798,7 +798,8 @@ class _OpenAISession:
         if self._active:
             self._pending = True
         else:
-            self._active, self._asks = True, self._asks + 1
+            # This reply answers whatever waited for one too.
+            self._active, self._pending, self._asks = True, False, self._asks + 1
             self._asked = f"tmuxrc-ask-{self._asks}"
             await self._send({"type": "response.create", "event_id": self._asked})
 
