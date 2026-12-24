@@ -66,9 +66,11 @@ def eligible(args: list[str]) -> bool:
             continue
         if name in ("show-options", "show-environment") and "-g" in cmd:
             continue
-        if name == "display-message" and (cmd[-1] in _SERVER_WIDE or ("#" not in cmd[-1]
-                                          and not cmd[-1].startswith("-"))):
-            continue  # the same from any client: the server's, or no format at all
+        rest = cmd[-1]
+        for token in _SERVER_WIDE:
+            rest = rest.replace(token, "")
+        if name == "display-message" and "#" not in rest and not cmd[-1].startswith("-"):
+            continue  # the same from any client: only the server's formats, or none
         return False
     return True
 

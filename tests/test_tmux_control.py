@@ -99,7 +99,8 @@ def test_reads_answer_as_a_fork_does(server, monkeypatch):
                      ["display-message", "-p", "-t", pane, "x", ";", "has-session", "-t",
                       "nope", ";", "display-message", "-p", "never"],
                      ["has-session", "-t", "nope"],
-                     ["display-message", "-p", "#{pid}"]):
+                     ["display-message", "-p", "#{pid}"],
+                     ["display-message", "-p", "#{pid}\t#{socket_path}"]):
             forked, control = both(monkeypatch, args)
             assert forked == control, args
         assert client.own() == (client.name, "a")  # those went over the client
