@@ -1120,9 +1120,9 @@ function useMaker(to) {
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
 }
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
-// Picking one moves the page there, for every device, until that pane closes. Send waits for
-// the move (the chip names the pane it goes to till then), and only the latest pick lands, and
-// only on the visit it was made from.
+// Picking one moves the page there, for every device, until that pane closes. The chip names
+// the pick at once; Send waits for the move, and only the latest pick lands, and only on the
+// visit it was made from (a failed one puts the chip back).
 let moving = null, moveSave = Promise.resolve(); // saved in the order picked, as pins are
 const paintMove = headerPicker($("viewer-move"));
 $("viewer-move-picker").ontoggle = (e) => e.target.querySelector(":checked")?.scrollIntoView({ block: "nearest" });
@@ -1131,6 +1131,7 @@ $("viewer-move").onchange = async () => {
   const p = panes.find((q) => viewerKey(q) === $("viewer-move").value), { folder } = viewerTo || {};
   if (!p || !folder) return;
   const out = $("viewer-out").href, move = moving = moveSave = moveSave.catch(() => {}).then(() => request(`/api/scratch/${encodeURIComponent(folder)}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }));
+  move.key = viewerKey(p); // the chip's while it saves
   paintViewerForm();
   let failed; const to = await move.catch((e) => { failed = e; });
   // A later pick, another visit, or the page navigated (a page in progress reloading is the same visit: viewerFrame).
@@ -1151,14 +1152,16 @@ const viewerShot = () => $("viewer-shot").getAttribute("aria-pressed") === "true
 const viewerKey = (p) => `${p.pane_id}@${p.birth}`; // a pane recycled under its id is another agent, with no draft
 const viewerPane = () => panes.find((p) => p.pane_id === viewerTo?.pane && p.birth === viewerTo.birth);
 // Why Send can't go now ("" when it can): the greyed look and what a tap on it says.
+const NO_PANE = "Choose a pane in the To chip first.";
 const viewerWhy = (p) => moving ? "Checking where this page goes…" : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : !viewerDrafts.get(viewerKey(p)).segments().length ? "Nothing to send yet." : "";
 function paintViewerForm() {
   const p = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
   if (form.hidden) return;
-  html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
-  $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
-  $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
+  const chip = moving?.key || (p ? viewerKey(p) : "");
+  html($("viewer-move"), (chip ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
+  $("viewer-move").value = chip; paintMove();
+  $("viewer-to").hidden = !p; block($("viewer-send"), p ? "" : NO_PANE, sending);
   const frame = $("scratch-viewer").querySelector("iframe"), quote = p && !p.secret && frame?.quote;
   $("viewer-quote").hidden = !quote; text($("viewer-quote"), `Quote ${quote}`);
   if (!p) return form.querySelector("#viewer-reply")?.remove(); // no pane found, or it has closed: the chip picks one
@@ -1167,7 +1170,7 @@ function paintViewerForm() {
   editor.dataset.placeholder = "Message…"; editor.setAttribute("aria-label", `Message ${paneWhere(p)}`); // the chip above names it
   $("viewer-to").href = "#" + formatHash({ pane: p.pane_id }); // the pane it goes to, a tap away
   editor.contentEditable = String(!p.secret); // a password goes in the pane's own field, never here
-  $("viewer-send").setAttribute("aria-disabled", String(!!viewerWhy(p)));
+  block($("viewer-send"), viewerWhy(p), sending);
   // Last, so the size is the frame's beside the finished box (read now, it lays out).
   if (frame?.clientHeight && !document.documentElement.classList.contains("editing")) viewerSize = `${frame.clientWidth}x${frame.clientHeight}`;
 }
@@ -1182,7 +1185,7 @@ $("viewer-quote").onclick = () => {
 $("viewer-to").onclick = inApp(() => navigate(viewerTo.pane)); // leaving Scratch closes the viewer (route)
 $("viewer-form").onsubmit = async (event) => {
   event.preventDefault();
-  const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
+  const p = viewerPane(), why = p ? viewerWhy(p) : NO_PANE;
   if (why) return text($("viewer-status"), why);
   // Where the page goes now: another device may have moved it since this visit asked.
   const href = $("viewer-out").href, to = viewerTo, check = moving = request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch(() => null);
@@ -2107,7 +2110,7 @@ function updateComposer() {
   // The editor is never locked: a newly opened pane takes typing before its state lands.
   // Only delivery waits: Send, and Enter (the submit checks Send), do nothing until the pane
   // exists, keeping the text; a password prompt arriving with it empties the draft instead.
-  block($("send"), sendWhy());
+  block($("send"), sendWhy(), sending);
   block($("attach"), sendBlock({ sending }));
   const why = sendBlock({ sending, available, online: online() });
   $("keys").querySelectorAll("button").forEach((button) => block(button, why));

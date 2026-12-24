@@ -212,10 +212,15 @@ export function sendBlock({ sending, available = true, online = true, secret = f
   return empty ? (secret ? "Type the password first." : "Nothing to send yet.") : "";
 }
 // Grey `button` for `why` ("" clears it). Not `disabled`, which swallows the tap that should
-// explain it: app.js answers a tap on a greyed button with its reason.
-export function block(button, why) {
+// explain it: app.js answers a tap on a greyed button with its reason. A Send given `busy`
+// spins instead while its message is in flight (style.css), and says "Sending" to a screen reader.
+export function block(button, why, busy) {
   button.setAttribute("aria-disabled", String(!!why));
   button.dataset.why = why;
+  if (busy === undefined) return;
+  button.dataset.label ??= button.getAttribute("aria-label");
+  button.setAttribute("aria-busy", String(busy));
+  button.setAttribute("aria-label", busy ? "Sending" : button.dataset.label);
 }
 // The draft as a compose form. The tunnel in front of the daemon carries about 7 MB a
 // request, so each file goes ahead in slices through `post(id, slice)`, and the form

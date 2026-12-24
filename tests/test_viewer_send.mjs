@@ -1,0 +1,63 @@
+// The scratch viewer's Send: a spinner while a message is in flight, a greyed Send with no pane
+// that says why when tapped, and a To chip that names the pick at once, before its save lands.
+// Needs the Makefile's Playwright; skipped without it.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
+
+test("viewer Send: spinner, no-pane reason, instant To chip", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let maker = {}, moved, sent;
+    const page = await api.open(demo.WIDE, "light", "", undefined, async (page) => {
+      await page.route("**/scratch/t/a.html", (route) => route.fulfill({ contentType: "text/html", body: "A page" }));
+      await page.route("**/api/scratch/t/pane", async (route) => {
+        if (route.request().method() !== "PUT") return route.fulfill({ json: maker });
+        await new Promise((r) => { moved = r; }); // the save is slow
+        route.fulfill({ json: maker = { ...maker, ...JSON.parse(route.request().postData()) } });
+      });
+      await page.route("**/api/panes/*/compose", async (route) => { await new Promise((r) => { sent = r; }); route.fulfill({ json: { ok: true } }); });
+    });
+    const panes = (await page.evaluate(() => fetch("/api/state").then((r) => r.json()))).panes.filter((p) => p.tool === "claude");
+    const look = () => page.evaluate(() => { const b = document.getElementById("viewer-send");
+      return { chip: document.querySelector("#viewer-move-picker summary").textContent, disabled: b.getAttribute("aria-disabled"), busy: b.getAttribute("aria-busy"),
+        label: b.getAttribute("aria-label"), spin: getComputedStyle(b, "::before").content !== "none", status: document.getElementById("viewer-status").textContent }; });
+
+    // No pane: the chip asks for one, and a tap on the greyed Send says so.
+    maker = { about: "Re scratch t:", folder: "t" };
+    await page.evaluate(() => { location.hash = "#view=scratch&open=/scratch/t/a.html"; });
+    await page.waitForFunction(() => !document.getElementById("viewer-form").hidden);
+    assert.equal((await look()).chip, "Choose a pane");
+    assert.equal((await look()).disabled, "true");
+    await page.click("#viewer-send", { force: true }); // a greyed Send still takes the tap
+    assert.match((await look()).status, /Choose a pane in the To chip/);
+    assert.equal((await look()).spin, false); // grey, not busy
+    assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById("viewer-send")).opacity), "0.45");
+
+    // The pick shows in the chip at once, while its save is still in flight.
+    const [p] = panes;
+    const chip = await page.evaluate((key) => { const s = document.getElementById("viewer-move"); s.value = key; s.dispatchEvent(new Event("change"));
+      return document.querySelector("#viewer-move-picker summary").textContent; }, `${p.pane_id}@${p.birth}`);
+    assert.notEqual(chip, "Choose a pane");
+    assert.match(chip, new RegExp(p.session));
+    while (!moved) await page.waitForTimeout(50); // the save reaches the server
+    moved();
+    await page.waitForFunction(() => !document.getElementById("viewer-to").hidden);
+
+    // Sending: the button spins and says so, then goes back to its arrow.
+    await page.click("#viewer-reply"); await page.keyboard.type("hello");
+    await page.click("#viewer-send", { force: true }); // a greyed Send still takes the tap
+    await page.waitForFunction(() => document.getElementById("viewer-send").getAttribute("aria-busy") === "true");
+    const busy = await look();
+    assert.equal(busy.spin, true); assert.equal(busy.label, "Sending");
+    assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById("viewer-send")).opacity), "1"); // spinning, not greyed
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#viewer-send svg")).display), "none");
+    await page.screenshot({ path: process.env.VIEWER_SHOT || "/dev/null", clip: await page.locator("#viewer-form").boundingBox() }).catch(() => {});
+    while (!sent) await page.waitForTimeout(50);
+    sent();
+    await page.waitForFunction(() => document.getElementById("viewer-send").getAttribute("aria-busy") === "false");
+    const done = await look();
+    assert.equal(done.spin, false); assert.equal(done.label, "Send message");
+  } finally { await api.close(); }
+});
