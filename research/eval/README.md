@@ -409,20 +409,19 @@ window or correct you are for you; deliver the request they carry, in the user's
 case unchanged (26/33 to 29/33 in all). `venting_in_a_correction` extends that rule to
 frustration at the assistant, which rode along with a correction (Dec 15 session).
 
-Two wordings were tried, and the second ships. The first said "frustration at you is neither
-an ask nor a task": `venting_in_a_correction` 8/15 to 14/15 against the production prompt
-(the miss reworded the correction), and `strong_words_for_the_agent`, the same words meant
-for the agent, 28/30 to 29/30. Folding both drop rules into one sentence broke it, so each
-direction has an example instead. The shipped wording says both sides as what to do ("words
-the user aims at an agent, strong ones included, go to that agent whole"). Against the first
-wording, eight runs: `venting_in_a_correction` 7/8 to 5/8 (two misses kept the "what the
-hell", one reworded the correction); `venting_alone`, `strong_words_for_the_agent` and
-`swearing_at_the_agent_in_a_relay` 8/8 on both; the full suite, three runs of all 16 cases,
-45/48 to 46/48. The shipped prompt was not run against production directly; by these runs its
-gain is smaller than the first wording's 8/15 to 14/15, a trade made for positive wording.
-A kept "what the hell" is the miss to prefer: it errs toward the user's words reaching the
-agent. A word list in code was not considered: whom a word is meant for is the model's to
-read.
+The first wording ships: "frustration at you is neither an ask nor a task: hear it", with the
+relay rule's examples for both directions. Against the production prompt it took
+`venting_in_a_correction` from 8/15 to 14/15 (the miss reworded the correction), and
+`strong_words_for_the_agent`, the same words meant for the agent, from 28/30 to 29/30.
+Folding both drop rules into one sentence broke it, so each direction has an example
+instead. Two later wordings lost to it, measured beside the relay rules of the live prompt.
+"Words the user aims at an agent go to that agent whole" forwarded venting aimed at the
+assistant: `venting_in_a_correction` 8/8 to 5/8, and a replayed moment of insults aimed at
+the assistant 8/8 to 2/8. Telling the assistant to answer the venting in a few words fixed
+that but shortened the answer to the question asked beside it: a moment that pairs a
+complaint with "what needs me" fell from 11/11 to 8/11. A kept "what the hell" is the miss to
+prefer: it errs toward the user's words reaching the agent. A word list in code was not
+considered: whom a word is meant for is the model's to read.
 
 ## Session report (`research/eval/report/`)
 
