@@ -48,8 +48,10 @@ commit, response trigger for audio, or invented spoken-turn completion. Transcri
 timestamps group captions for display, and never run tools. GPT-Live sends no event when
 the user talks over its voice, and its docs leave the queued audio to the client, so each
 caption of the user's words tells the phone the user is speaking, and the phone drops the
-voice queued more than 0.3 s past what it is playing: the backlog a stall leaves, which it
-otherwise played out after the user said stop. With no backlog nothing is dropped, so a
+voice queued to start more than 0.3 s past what it is playing: the backlog a stall leaves,
+which it otherwise played out after the user said stop. The cut is by a chunk's start, so a
+chunk that starts inside the 0.3 s plays whole, and the voice can run on by up to 0.3 s plus
+that chunk's length; cutting mid-chunk would buy a few tenths of a second for more code. With no backlog nothing is dropped, so a
 caption that is not the user talking over it (a late one, or a pane hint GPT-Live has
 captioned as the user's words) costs nothing; while the phone is muted it is ignored.
 
