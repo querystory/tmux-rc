@@ -16,6 +16,7 @@ const CATCH_UP_S = 0.3; // Voice queued this far past now is backlog the user's 
 const DUCK_GAIN = 0.2; // Live's voice while the user may be starting to talk (-14 dB).
 const ECHO_TAIL_S = 0.15; // How long Live's voice can still be coming back into the mic.
 const SILENT_PEAK = 100; // Of 32768: a chunk of a voice's own silence, between its sentences.
+const HOLD_MAX_S = 2; // The most held while waiting on the mic: a network burst, not a backlog.
 const DISCARD_MAX_S = 1.5; // After the user stops, the longest a stopped reply is still dropped.
 const MIN_FRAME_SAMPLES = 4096; // Batch mic samples so each WebSocket frame is worth its JSON overhead.
 const MAX_SOCKET_BACKLOG = 65536; // Drop mic audio once this much is unsent, instead of piling up latency.
@@ -383,13 +384,13 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const voiced = heard.some((s) => s.voiced && now < s.end);  // Live talking this moment
     const act = current.bargeIn(level, played, seconds, voiced);
     // Voice that came while the user still talks is the cut reply going on, not an answer.
-    if (current.opening?.length && current.bargeIn.talking()) { current.opening = []; current.paused = 0; }
+    if (current.opening?.length && current.bargeIn.talking()) { current.opening = []; current.openingS = 0; current.paused = 0; }
     if (act === "duck") volume(current, DUCK_GAIN);
     else if (act === "release") volume(current, 1);
     else if (act === "stop") {
       volume(current, 1);
       if (voiced) {
-        silence(current); current.discard = Infinity; current.paused = 0; current.opening = [];
+        silence(current); current.discard = Infinity; current.paused = 0; current.opening = []; current.openingS = 0;
       }
     } else if (act === "ended") reopen(current);
   }
@@ -397,7 +398,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // at once when it already has.
   function reopen(current) {
     if (current.discard !== Infinity) return;
-    const opening = current.opening.splice(0);
+    const opening = current.opening.splice(0); current.openingS = 0;
     current.discard = opening.length || current.paused ? 0 : current.play.currentTime + DISCARD_MAX_S;
     for (const [data, rate] of opening) { try { playAudio(current, data, rate); } catch {} }
   }
@@ -415,7 +416,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // Muted, or on a new connection, nobody is talking over Live: nothing stays ducked or
   // dropped, and what the detector learned of the room stays.
   function unheard(current, fresh = false) {
-    if (current.bargeIn.talking()) current.opening = [];  // heard over the user: the old reply
+    // Voice held while the user was audible is the old reply: neither it nor its pause opens.
+    if (current.bargeIn.talking() && current.opening.length) {
+      current.opening = []; current.openingS = 0; current.paused = 0;
+    }
     current.bargeIn.quiet();
     volume(current, 1);
     if (fresh) { current.discard = 0; current.opening = []; } else reopen(current);
@@ -537,8 +541,14 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         // pause may be that answer, so it is held, pauses and all, until the mic says the user
         // has stopped (within QUIET_S), and then plays whole; heard over their speech, it is
         // the old reply going on, and dropped (talkedOver).
-        if (current.opening.length || (!silent && current.paused)) current.opening.push([data, sampleRate]);
-        else if (silent) current.paused += pcm.length / sampleRate;
+        if (current.opening.length || (!silent && current.paused)) {
+          current.opening.push([data, sampleRate]);
+          // More than a burst's worth with no word from the mic (its capture stalled): not an
+          // answer to wait for.
+          if ((current.openingS = (current.openingS || 0) + pcm.length / sampleRate) > HOLD_MAX_S) {
+            current.opening = []; current.openingS = 0; current.paused = 0;
+          }
+        } else if (silent) current.paused += pcm.length / sampleRate;
         return;
       } else if (current.play.currentTime < current.discard && !silent) return;
       current.discard = 0;

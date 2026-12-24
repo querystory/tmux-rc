@@ -219,7 +219,7 @@ class Context {
   async close() { this.state = 'closed'; }
   createMediaStreamDestination() {
     this.destinationTrack = {stopped: false, stop() {this.stopped = true;}};
-    return {stream: {getTracks: () => [this.destinationTrack]}, disconnect() {}};
+    return (this.output = {stream: {getTracks: () => [this.destinationTrack]}, disconnect() {}});
   }
   createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
   createGain() {
@@ -228,6 +228,7 @@ class Context {
   }
   // Playback: each source records when it was scheduled and whether it was stopped.
   createBuffer(_channels, length, rate) {
+    if (length === 1601) throw Error('a chunk the platform rejects');  // a test's bad chunk
     return {duration: length / rate, getChannelData: () => new Float32Array(length)};
   }
   createBufferSource() {
@@ -1033,7 +1034,8 @@ const mic = (level, ms) => { for (let i = 0; i < ms * 16 / 128; i++) tap.port.on
   {data: new Float32Array(128).fill(level)}); };
 ctx.currentTime = 0;
 for (let i = 0; i < 30; i++) say(3000);  // three seconds of Live queued
-assert.ok(ctx.sources.every((s) => s.to === duck) && duck.to, 'playback goes through the duck');
+assert.ok(ctx.sources.every((s) => s.to === duck) && duck.to === ctx.output,
+          'playback goes through the duck to the output');
 mic(0.001, 500);  // half a second of a quiet room
 assert.equal(duck.gain.value, 1);
 mic(0.05, 24);  // the user starts to talk: ducked at once, nothing stopped
@@ -1221,15 +1223,22 @@ mic(0.001, 400);
 ctx.currentTime = 46; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 mic(0.2, 300); say(0); mic(0.001, 100);
 count = ctx.sources.length;
-for (let i = 0; i < 7; i++) { say(3000); if (i === 3) say(0, 0); }
+for (let i = 0; i < 7; i++) { say(3000); if (i === 3) { say(0, 0); say(3000, 1601); } }
 mic(0.001, 300);
-assert.equal(ctx.sources.length, count + 7, 'the burst plays whole');
+assert.equal(ctx.sources.length, count + 7, 'the burst plays whole, past a bad chunk');
 mic(0.001, 400);
+// Held with the mic stalled (capture suspended): five seconds is a backlog, dropped.
+ctx.currentTime = 48; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+mic(0.2, 300); say(0); count = ctx.sources.length;
+for (let i = 0; i < 50; i++) say(3000);
+mic(0.001, 400);
+assert.equal(ctx.sources.length, count, 'a stalled hold is not played');
 // The old reply resuming just before a mute is not played by the mute.
 ctx.currentTime = 50; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 mic(0.2, 300); say(0); count = ctx.sources.length; say(3000);
 await document.getElementById('voice-mute').onclick();
 assert.equal(ctx.sources.length, count, 'the mute plays nothing of it');
+say(3000); assert.equal(ctx.sources.length, count, 'nor its next words');
 await document.getElementById('voice-mute').onclick();
 mic(0.001, 400);
 // A short pause in the cut reply, then the user stops: the answer after it plays.
