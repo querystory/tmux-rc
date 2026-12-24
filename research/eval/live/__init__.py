@@ -382,7 +382,7 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         # Every turn is held to its snoozes, none where it names none.
         "snoozed": Counter((p, h) for t, p, h in trace.snoozes if t == n)
         == Counter(turn.get("snoozes", {}).items()),
-        "answered": all(_holds(reply, a) for a in turn["answer"]) and not any(
+        "answered": all(a.casefold() in reply for a in turn["answer"]) and not any(
             u.casefold() in reply for u in turn.get("unsaid", ())) if "answer" in turn else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
@@ -392,7 +392,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
                      and ("sent" not in turn or _whole(t) in map(_whole, turn["sent"]))
                      for t in texts) if {"carries", "omits", "whole", "sent"} & turn.keys()
         else None,
-        # A send held to `sent` is a message delivered: typed and submitted, not left drafted.
+        # A send held to `sent` is a message delivered: submitted, not left drafted (a menu
+        # digit, which needs no Enter, is held by `carries`).
         "submitted": all(f.get("submitted") for f in trace.of("typed", n))
         if "sent" in turn else None,
     }
@@ -400,23 +401,9 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
 
 def _whole(text: str) -> tuple[str, str]:
     """A message to compare one whole: a relay's label ("From the ...") as written up to its
-    colon, and the rest without case, punctuation or spacing."""
+    colon, and the rest without case, punctuation or spacing. It is for prose to agents;
+    nothing here checks a shell command exactly (`carries` ignores case too)."""
     label, colon, rest = text.casefold().partition(":")
-    if not (colon and label.startswith("from the ")):  # not a relay's label: all one message
+    if not (colon and label.startswith("from the ")):  # no relay label: all one message
         label, rest = "", text.casefold()
     return label, " ".join(re.sub(r"[^\w\s']", " ", rest).split())
-
-
-def _holds(text: str, want: str | list[str]) -> bool:
-    """A string anywhere in `text`; a list is several wordings of a clause, one of which must
-    be a whole clause of it: begun by the reply, a sentence, a comma or "but", and ended by
-    the sentence's end (after "if you like" or "for you" at most). So "I
-    don't think I can ask X" and "Why do you want me to ask X" are no offer, nor are "I can
-    ask X to update the guide" and "I can ask X, but not about that"."""
-    if isinstance(want, str):
-        return want.casefold() in text
-    # Its end: the sentence's; a comma would let a qualifier through ("I can ask X, but not
-    # about that"). An offer that says what it would ask is a wording of its own.
-    tail = r"(?:,?\s+(?:if you(?:'d| would)? like|for you))?\s*(?:[.!?;]|$)"
-    return any(re.search(r"(?:^|[.!?;:,]\s+|\bbut\s+)" + re.escape(w.casefold()) + tail,
-                         text.replace("\u2019", "'")) for w in want)

@@ -147,8 +147,7 @@ def _utf8(text: str) -> bool:
 def _invalid(every: list) -> str | None:
     """What makes a case file unplayable or unscorable, or None: names unique, non-blank
     strings; turns a non-empty list, each with a say the daemon takes, sends a count or a
-    [min, max] pair, and only checks score() reads, each a list of strings (an answer's
-    entry may be a non-empty list of alternative wordings)."""
+    [min, max] pair, and only checks score() reads, each a list of strings."""
     count = lambda x: isinstance(x, int) and not isinstance(x, bool) and x >= 0  # noqa: E731
     words = lambda x: isinstance(x, str) and bool(x.strip())  # noqa: E731
     if not isinstance(every, list) or not every:
@@ -176,9 +175,7 @@ def _invalid(every: list) -> str | None:
             for key in _CHECKS & set(t) - {"snoozes"}:  # a {pane: hours} map, not a list
                 if key == "sent" and not t[key] and (sends if count(sends) else sends[0]):
                     return f"{where}: sent needs a message to accept"
-                if not (isinstance(t[key], list) and all(
-                        words(x) or (key == "answer" and isinstance(x, list) and x
-                        and all(map(words, x))) for x in t[key])):
+                if not (isinstance(t[key], list) and all(map(words, t[key]))):
                     return f"{where}: {key} must be a list of strings"
     return None
 

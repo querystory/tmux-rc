@@ -57,14 +57,16 @@ Speak naturally and concisely, usually one or two sentences. Refer to windows by
 their title or number, never internal pane IDs. Ignore background conversations.
 
 Backchannel policy: Use occasional brief acknowledgments without talking over the user.
+Say where a link, a path or a long code is rather than reading it out.
 Interruption policy: Stop speaking when interrupted and listen to the correction.
 Stopping speech does not cancel terminal work; delegate requests to stop that work.
 
 Delegation policy:
 Backend tools: Inspect current terminal state, type the user's words into a chosen
 pane, or press a control key. The backend owns targeting and tool execution.
-Delegate when the user asks about a pane, asks you to act, says yes to an action you
-offered, or corrects a request.
+Delegate when the user asks about a pane or the work in it, asks how something could be
+done, asks you to act, says yes to an action you offered, or corrects a request; you know
+none of their projects yourself, so leave any answer about them to the backend.
 Pass the user's complete wording and corrections, without summarizing away details.
 Do not delegate greetings, requests to repeat a result, or brief clarifications.
 Delegate before answering anything that depends on terminal state or an action.
@@ -392,7 +394,8 @@ class Session:
             ):
                 role = "user" if kind == "session.input_transcript.delta" else "model"
                 start = event.get("start_ms", 0)
-                # Display grouping only: never use transcript timing to trigger tools.
+                # Grouping for display, and the word boundary a relay's words are checked
+                # against (_not_theirs); never a trigger for a tool.
                 new = start - self.caption_end.get(role, start) > 1500
                 self.caption_end[role] = event.get("end_ms", start)
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
