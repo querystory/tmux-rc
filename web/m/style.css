@@ -1981,6 +1981,6 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
 .nudge span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-hold { flex-basis: 100%; }
 .pr-hold fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
-.pr-hold > div { display: flex; gap: 8px; }
+.pr-hold fieldset > div { display: flex; gap: 8px; }
 .pr-held { flex-basis: 100%; margin: 0; color: var(--amber); }
 .pr-hold :is(input, textarea) { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); }
