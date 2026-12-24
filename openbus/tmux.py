@@ -121,7 +121,15 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
         # Hold the fd across the group read: tcgetpgrp needs it. Closing it and then
         # opening /proc made a missing /proc raise here, before the cursor row was
         # checked, and the send path treated that raise as a password prompt.
-        return _foreground_pgrp(fd, shell_pid) != int(shell_pid)
+        pgrp = _foreground_pgrp(fd, shell_pid)
+        # Re-read flags after the group lookup (which may fork `ps`): echo returning
+        # ends a prompt, while ICANON turning on means readline entered `read -s`.
+        lflag = termios.tcgetattr(fd)[3]
+        if lflag & termios.ECHO:
+            return False
+        if lflag & termios.ICANON:
+            return True
+        return pgrp != int(shell_pid)
     finally:
         os.close(fd)
 
@@ -133,16 +141,17 @@ def _tty_state(tty: str, shell_pid: str) -> tuple[bool, bool, int | None] | None
         fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
         try:
             lflag = termios.tcgetattr(fd)[3]
-            echo_off = not (lflag & termios.ECHO)
-            icanon = bool(lflag & termios.ICANON)
-            if not echo_off:
-                return echo_off, icanon, None
+            if lflag & termios.ECHO:
+                return False, bool(lflag & termios.ICANON), None
             try:
                 int(shell_pid)  # validate so callers compare int(pane.pid) safely
                 pgrp = _fast_pgrp(fd, shell_pid)
             except ValueError:
                 pgrp = None
-            return echo_off, icanon, pgrp
+            # Re-read flags after the foreground lookup so an echo/icanon change during
+            # /proc reading is reflected instead of trusting pre-lookup flags.
+            lflag = termios.tcgetattr(fd)[3]
+            return not (lflag & termios.ECHO), bool(lflag & termios.ICANON), pgrp
         finally:
             os.close(fd)
     except _UNREADABLE:
@@ -1004,8 +1013,9 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
     snapshots skip it. The live view keeps colors instead: see capture_live. When
     `pane` is given and its `secret` cache is empty, a quiet-reader password-prompt
     check rides the same tmux command queue so stable reads whose batched result can
-    be reused spawn no extra tmux subprocess (a mid-capture tty or foreground-reader
-    transition leaves `secret` uncached for a fresh cursor-row check)."""
+    be reused spawn no extra tmux subprocess (a fresh cursor-row check runs only when
+    post-capture checks cannot already rule out a prompt — restored echo caches False
+    immediately — and the batched row cannot be reused)."""
     capture = ["capture-pane", "-p", "-J", "-e", "-t", pane_id]
     nonce = os.urandom(16).hex()  # tmux <3.5 vis-escapes C0 in display-message.
     args = [*capture, "-S", f"-{lines}"]

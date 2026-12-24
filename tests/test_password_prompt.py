@@ -560,6 +560,72 @@ def test_macos_non_shell_echo_off_leaves_secret_uncached_for_fresh_check(
         assert len(calls) == 2
 
 
+def test_quiet_reader_rechecks_icanon_after_ps_lookup(monkeypatch):
+    """If idle readline (ECHO off, ICANON off) enters `read -s` (ICANON on) while `ps` is
+    running, _quiet_reader re-reads termios after `ps` and detects the password prompt."""
+    master, slave = os.openpty()
+    try:
+        attr = termios.tcgetattr(slave)
+        attr[3] &= ~(termios.ECHO | termios.ICANON)
+        termios.tcsetattr(slave, termios.TCSANOW, attr)
+
+        def fake_ps(args, **kwargs):
+            changed = termios.tcgetattr(slave)
+            changed[3] |= termios.ICANON
+            termios.tcsetattr(slave, termios.TCSANOW, changed)
+            return f"  {SHELL}\n"
+
+        _install(monkeypatch, tcget=MISS, proc=MISS, ps=MISS)
+        monkeypatch.setattr(subprocess, "check_output", fake_ps)
+        tty = os.ttyname(slave)
+        assert tmux._quiet_reader(tty, SHELL) is True
+        # Reset ICANON off so Pane.secret exercises the same ps-triggered transition too.
+        termios.tcsetattr(slave, termios.TCSANOW, attr)
+        pane = tmux.Pane("work", "0", "sh", "0", "%9", "bash", "t", pid=SHELL, tty=tty)
+        monkeypatch.setattr(tmux, "_run", lambda args: PASSWORD)
+        assert pane.secret is True
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+def test_tty_state_rechecks_echo_after_proc_lookup(monkeypatch):
+    """If a password prompt restores ECHO during post-capture /proc lookup without a pgrp
+    change, _tty_state re-reads termios so capture_pane caches False instead of stale True."""
+    master, slave = os.openpty()
+    try:
+        attr = termios.tcgetattr(slave)
+        attr[3] &= ~termios.ECHO
+        attr[3] |= termios.ICANON
+        termios.tcsetattr(slave, termios.TCSANOW, attr)
+        reads = [0]
+
+        def fake_proc_stat(pid):
+            reads[0] += 1
+            if reads[0] == 2:  # post-capture _tty_state lookup
+                restored = termios.tcgetattr(slave)
+                restored[3] |= termios.ECHO
+                termios.tcsetattr(slave, termios.TCSANOW, restored)
+            return _stat(99999).rpartition(")")[2].split()
+
+        _install(monkeypatch, tcget=MISS, proc=MISS, ps=AssertionError("ps"))
+        monkeypatch.setattr(tmux, "proc_stat", fake_proc_stat)
+        pane = tmux.Pane("work", "0", "pw", "0", "%9", "sudo", "t",
+                         pid=SHELL, tty=os.ttyname(slave))
+        calls = []
+        monkeypatch.setattr(
+            tmux, "_run",
+            lambda args: calls.append(list(args)) or _marked_capture(args, PASSWORD, PASSWORD),
+        )
+        tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
+        assert "secret" in pane.__dict__ and pane.__dict__["secret"] is False
+        assert pane.secret is False
+        assert len(calls) == 1
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
 def test_macos_idle_shell_avoids_repeated_ps_calls_during_capture(monkeypatch):
     """On macOS (no /proc, tcgetpgrp ENOTTY), an idle readline shell has echo and line
     editing off. capture_pane never spawns `ps`, so Pane.secret runs only its single `ps`
