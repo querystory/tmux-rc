@@ -378,11 +378,17 @@ async function readErrorDetail(response) {
     return null;
   }
 }
+// A header can be fine on a file that is cut off or corrupt, which would attach as a broken
+// image. The server has already decoded what /api/fetch-image returns; the browser checks the rest.
+async function checkDecodes(file) {
+  if (globalThis.createImageBitmap) (await createImageBitmap(file)).close(); // absent in Node
+}
 export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin = globalThis.location?.origin || "", maxBytes = MAX_FILE_BYTES, timeout = FETCH_TIMEOUT_MS } = {}) {
   if (/^data:/i.test(src)) {
     const decoded = decodeDataImage(src, maxBytes);
     if (decoded?.tooLarge) { const err = new Error("image too large"); err.status = 413; throw err; }
     if (!decoded) throw new Error("invalid data image");
+    if (decoded.file) await checkDecodes(decoded.file);
     return decoded;
   }
   let sameOrigin = false;
@@ -429,7 +435,9 @@ export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin 
       if (!validRasterHeader(bytes, mime)) throw new Error("unsupported image type");
       if (tinyRasterBytes(bytes, mime)) return { skip: true };
     }
-    return { file: new File([blob], imageName(src, mime), { type: mime }) };
+    const file = new File([blob], imageName(src, mime), { type: mime });
+    if (sameOrigin) await checkDecodes(file);
+    return { file };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
@@ -731,31 +739,6 @@ export class Composer {
       }
       const surviving = this.files.size - this.selectedFileCount();
       if (surviving >= this.max || candidates >= MAX_PASTE_CANDIDATES) { capped = true; continue; }
-      if (/^data:/i.test(part.src)) {
-        // When no earlier remote image is queued, decode inline now; otherwise defer decoding
-        // into pump()'s bounded window so excess embedded images are never decoded up front.
-        if (!queue.length) {
-          const decoded = decodeDataImage(part.src);
-          if (decoded?.skip) continue;
-          if (decoded?.tooLarge) { tooLarge++; continue; }
-          if (decoded?.file) {
-            if (this.files.size - this.selectedFileCount() >= this.max) { capped = true; continue; }
-            if (this.validFile(decoded.file)) { this.insert(this.chip(decoded.file)); attachedAny = true; }
-          } else {
-            if (part.alt) { this.insert(document.createTextNode(part.alt)); attachedAny = true; }
-            failed++;
-          }
-          continue;
-        }
-        const job = this.loadingChip(part.src, part.alt);
-        job.isData = true;
-        job.batch = batch;
-        this.insert(job.placeholder);
-        placeAnchorBefore(job.placeholder);
-        queue.push(job);
-        candidates++;
-        continue;
-      }
       const job = this.loadingChip(part.src, part.alt);
       job.batch = batch;
       this.insert(job.placeholder);
@@ -873,17 +856,10 @@ export class Composer {
         const windowSize = Math.min(PASTE_CONCURRENCY, slots);
         if (inFlight >= windowSize || next - commitAt >= windowSize) break;
         next++;
-        if (job.isData) {
-          const decoded = decodeDataImage(job.src);
-          if (decoded?.tooLarge) job.error = Object.assign(new Error("image too large"), { status: 413 });
-          else if (decoded) job.result = decoded;
-          else job.error = new Error("invalid data image");
-          job.settled = true;
-          commitInOrder();
-          continue;
-        }
         inFlight++;
-        withFetchSlot(job.ctl.signal, () => owner.fetchImage(job.src, { signal: job.ctl.signal })).then(
+        const load = () => owner.fetchImage(job.src, { signal: job.ctl.signal });
+        // An embedded image downloads nothing, so it does not wait behind other pastes' downloads.
+        (/^data:/i.test(job.src) ? load() : withFetchSlot(job.ctl.signal, load)).then(
           (res) => { job.result = res; },
           (err) => { if (job.ctl.signal.aborted) job.aborted = true; else job.error = err; },
         ).finally(() => {

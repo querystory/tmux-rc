@@ -325,6 +325,46 @@ test("fetchPastedImage bounds success and error streams and times out hung fetch
   );
 });
 
+test("images the browser cannot decode fall back to alt text, except those the server decoded", async () => {
+  const CUT_JPEG = "data:image/jpeg;base64,/9j/4A=="; // a valid signature and nothing after it
+  const prev = globalThis.createImageBitmap;
+  const checked = [];
+  globalThis.createImageBitmap = async (file) => {
+    checked.push(file.type);
+    if (file.size < REAL_PNG_BYTES.length) throw new Error("cannot decode");
+    return { close() {} };
+  };
+  try {
+    await assert.rejects(fetchPastedImage(CUT_JPEG), /cannot decode/);
+    assert.ok((await fetchPastedImage(REAL_PNG_DATA)).file);
+    const origin = "http://127.0.0.1:18030";
+    const fetchImpl = async () => new Response(REAL_PNG_BYTES.subarray(0, 40), {
+      headers: { "content-type": "image/png", "x-image-width": "8", "x-image-height": "8" },
+    });
+    await assert.rejects(fetchPastedImage(`${origin}/scratch/demo/cut.png`, { origin, fetchImpl }), /cannot decode/);
+    await assert.rejects(fetchPastedImage(`blob:${origin}/some-id`, { origin, fetchImpl }), /cannot decode/);
+    checked.length = 0;
+    assert.ok((await fetchPastedImage("https://cdn.example.org/pic.png", { origin, fetchImpl })).file);
+    assert.deepEqual(checked, []);
+
+    await withDom(async () => {
+      const errors = [];
+      const c = new Composer(() => {}, (m) => errors.push(m));
+      c.paste({
+        getData: (t) => (t === "text/html" ? `<p>Before</p><img src="${CUT_JPEG}" alt="Tide chart"><img src="${REAL_PNG_DATA}">` : ""),
+        files: [],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      assert.equal(c.loading, false);
+      assert.deepEqual(
+        c.segments().map((s) => (s.file ? { file: s.file.name } : { text: s.text })),
+        [{ text: "Before\n\nTide chart" }, { file: "pasted.png" }],
+      );
+      assert.match(errors.join(), /Could not load 1 pasted image/);
+    });
+  } finally { globalThis.createImageBitmap = prev; }
+});
+
 test("Composer in pure Node CI preserves paste order, paste-order slots, selection replace, append transfer, and tooManyFiles", async () => {
   await withDom(async ({ selection }) => {
     const mkFile = (name) => new File([REAL_PNG_BYTES], name, { type: "image/png" });
@@ -803,6 +843,18 @@ test("pasting text + images in Chromium decodes real images and survives sidebar
     assert.match(state.notice, /Could not load 1 pasted image/);
     assert.equal(state.sendDisabled, "false");
     assert.ok(!fetchedUrls.some((u) => u.includes("open.png")));
+
+    // 1b. The browser's own decoder rejects embedded images with a good header and no usable body.
+    const cutPng = Buffer.from(REAL_PNG_BYTES.subarray(0, 40)).toString("base64");
+    await page.evaluate(() => { const reply = document.getElementById("reply"); reply.replaceChildren(); reply.oninput(); });
+    await dispatchPaste("#reply", {
+      html: `<img src="data:image/jpeg;base64,/9j/4A==" alt="Cut one"><img src="data:image/png;base64,${cutPng}" alt="Cut two"><img src="${REAL_PNG_DATA}">`,
+    });
+    await page.waitForFunction(() => !document.querySelector("#reply .attach-chip.loading"));
+    assert.deepEqual(await page.evaluate(() => ({
+      text: document.getElementById("reply").textContent.replace(/\u200B/g, ""),
+      chips: document.querySelectorAll("#reply img.attach-chip").length,
+    })), { text: "Cut oneCut two", chips: 1 });
 
     // 2. Open a pane directly from an actual sidebar Reply (tests real renderList handoff with no crash).
     const replyBtn = page.locator(".sb-card .sb-replies button", { hasText: "Reply" }).first();
