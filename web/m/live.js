@@ -568,7 +568,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       if (heard && current.cutFor > DISCARD_CAP_S) {  // the window too
         const opening = current.opening.splice(0);
         current.discard = 0; current.openingS = 0;
-        for (const [d, r] of opening) { try { playAudio(current, d, r); } catch {} }  // in order
+        for (const [d, r] of opening) { try { playAudio(current, { data: d, sample_rate: r }); } catch {} }
       }
       if (current.discard === Infinity) {  // the user still talking
         // GPT-Live stops its reply for the user and answers once they finish: voice after a
