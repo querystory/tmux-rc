@@ -905,8 +905,9 @@ class Watcher:
             return entry is not None and (entry[0] is None or entry[0] > now)
 
     def snooze_pane(self, pane_id: str, until: float | None, *,
-                    birth: str = "", ask_id: str = "") -> tuple[str, dict | None]:
-        """Suppress a Needs-you pane until `until` (epoch seconds) or the prompt changes."""
+                    birth: str = "", ask_id: str = "") -> tuple[str, str | None]:
+        """Suppress a Needs-you pane until `until` (epoch seconds) or the prompt changes.
+        With "ok", the birth it snoozed: tmux may give the id to a new pane while this saves."""
         with self._publish_lock:
             shown = next((s for s in self.states if s.get("pane_id") == pane_id), None)
             if shown is None:
@@ -931,7 +932,7 @@ class Watcher:
             shown["snooze"] = {"until": until}
             self._bump_state_if_changed(self.states)
         self._write_snoozes()
-        return "ok", {"until": until}
+        return "ok", pane_birth
 
     def wake_pane(self, pane_id: str, *, birth: str = "", only: tuple | None = None) -> str:
         """Clear any snooze on `pane_id` now, or `only` that one (held_snooze). "unsaved" is

@@ -259,7 +259,7 @@ def _snooze(fleet: Fleet, trace: Trace):
     """server.snooze over the fleet, by the watcher's rule: a pane that needs the user is
     snoozed (recorded with the turn and its hours, None for until the question changes),
     any other refused. The pane then shows as snoozed, as the watcher would show it."""
-    def snooze(_watcher, _push, pane, until, *_a) -> str:
+    def snooze(_watcher, _push, pane, until, *_a, **_kw) -> str:
         if pane not in fleet.panes:
             return "not_found"
         if not Watcher._is_needs_you(fleet.panes[pane]):

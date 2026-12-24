@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -71,9 +72,7 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     until = time.time() + 3600
     ask_id = w.states[0]["ask_id"]
 
-    status, snooze = w.snooze_pane("%4", until, birth="100", ask_id=ask_id)
-    assert status == "ok"
-    assert snooze == {"until": until}
+    assert w.snooze_pane("%4", until, birth="100", ask_id=ask_id) == ("ok", "100")
     assert w.states[0]["snooze"] == {"until": until}
     assert w.state_version() > v0
     rows = hist.load_snoozes()
@@ -645,6 +644,62 @@ def test_live_shows_a_snooze_only_until_it_ends():
     pane = {"pane_id": "%4", "title": "deploy", "activity": "waiting", "ask_id": "a" * 32}
     for until, shown in [(None, True), (time.time() + 60, True), (time.time() - 1, False)]:
         head = live._pane_block({**pane, "snooze": {"until": until}}, None).splitlines()[0]
-        assert ("snoozed by the user" in head) is shown, until
+        assert ("snoozed by the user until " in head) is shown, until
+        assert ("until its question changes" in head) is (until is None)
     idle = live._pane_block({**pane, "activity": "idle", "snooze": {"until": None}}, None)
     assert "snoozed" not in idle  # a snooze left on a pane that no longer asks is not shown
+
+
+def test_a_snooze_still_waiting_when_live_ends_never_lands(tmp_path: Path):
+    w, _ = _watcher(tmp_path)
+    push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
+    ws = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(watcher=w, push=push_mgr)))
+    [d] = w.digest()
+    fc = SimpleNamespace(id="c", name="snooze_pane",
+                         args={"pane_id": "%4", "ask_id": live._ask_token(d)})
+    waiting = threading.Event()
+
+    class Lock:  # push.snooze_lock, saying when the worker has come to wait for it
+        real = push_mgr.snooze_lock
+
+        def __enter__(self):
+            waiting.set()
+            self.real.acquire()
+
+        def __exit__(self, *_):
+            self.real.release()
+
+    async def end_live() -> None:
+        with push_mgr.snooze_lock:
+            push_mgr.snooze_lock = Lock()
+            call = asyncio.create_task(live._dispatch(ws, None, fc, w, {}))
+            assert await asyncio.to_thread(waiting.wait, 5)
+            call.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await call
+
+    asyncio.run(end_live())  # returns once its worker threads have finished
+    assert not w.is_snoozed("%4")
+
+
+def test_a_snooze_forgets_the_push_of_the_process_it_snoozed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    """The id goes to a new pane while the snooze is being saved."""
+    w, _ = _watcher(tmp_path)
+    push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
+    push_mgr.store.tell("%4:100", "t1")
+    push_mgr.store.tell("%4:555", "t9")
+    monkeypatch.setattr(w, "_write_snoozes", lambda: w._birth.update({"%4": "555"}))
+    assert server.snooze(w, push_mgr, "%4", None) == "ok"
+    assert set(json.loads((tmp_path / "push.json").read_text())["turns"]) == {"%4:555"}
+
+
+def test_a_snooze_of_a_card_kept_after_a_failed_read_ends_at_the_next_read(tmp_path: Path):
+    """So it need not be refused, which would leave no snooze at all while the parser is down."""
+    w, _ = _watcher(tmp_path)
+    w._parse_valid["%4"] = False
+    assert w.snooze_pane("%4", None)[0] == "ok"
+    w._parse_valid["%4"] = True
+    w._publish_states([_waiting_state(prompt="Delete the backups?")], record_history=False)
+    assert not w.is_snoozed("%4")

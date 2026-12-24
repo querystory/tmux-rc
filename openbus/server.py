@@ -1410,9 +1410,9 @@ def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: 
 
 
 async def _attempt(attempt: Callable, *args, **kwargs):
-    """attempt(*args, **kwargs) (_input_attempt, _draft_attempt) in a worker thread, stopped
-    if the await is cancelled (Live Chat ending) before its keys start; once they have, they
-    finish. Shielded, so a worker still queued behind a busy executor runs anyway, sees `stop`
+    """attempt(*args, **kwargs) (_input_attempt, _draft_attempt, live._snooze) in a worker
+    thread, stopped if the await is cancelled (Live Chat ending) before it acts; once it has, it
+    finishes. Shielded, so a worker still queued behind a busy executor runs anyway, sees `stop`
     and drops what it staged; its late outcome is consumed."""
     stop = threading.Event()
     work = asyncio.ensure_future(asyncio.to_thread(partial(attempt, *args, stop=stop, **kwargs)))
@@ -2429,22 +2429,25 @@ SNOOZE_REFUSED = {
 
 
 def snooze(watcher, push, pane_id: str, until: float | None, birth: str = "",
-           ask_id: str = "") -> str:
+           ask_id: str = "", stop: threading.Event | None = None) -> str:
     """Snooze a Needs-you pane until `until` (epoch seconds), or until its prompt changes or
     the user wakes it: "ok", "unreset" (snoozed, but its sent push could not be cleared, so
     it may not notify again when the snooze ends), or a SNOOZE_REFUSED status. The phone's
     sheet and Live share it,
     each passing the serving app's watcher and push manager: Live, imported from a daemon run
-    as `python -m openbus.server`, would otherwise reach a second, empty copy of this app."""
+    as `python -m openbus.server`, would otherwise reach a second, empty copy of this app.
+    A `stop` (_attempt) set while this waited for the lock snoozes nothing."""
     now = time.time()
     if until is not None and (not math.isfinite(until) or until <= now
                               or until > now + MAX_SNOOZE_SECONDS):
         return "invalid_until"
     with push.snooze_lock if push is not None else nullcontext():
-        status, _ = watcher.snooze_pane(pane_id, until, birth=birth, ask_id=ask_id)
+        if stop is not None and stop.is_set():
+            raise asyncio.CancelledError
+        status, snoozed_birth = watcher.snooze_pane(pane_id, until, birth=birth, ask_id=ask_id)
         if status == "ok" and push is not None:
             try:
-                push.forget_turn(pane_id, watcher.pane_birth(pane_id))
+                push.forget_turn(pane_id, snoozed_birth)
             except (OSError, ValueError, RecursionError):  # the push store; the snooze stands
                 logger.warning("snooze %s: the sent push was not cleared", pane_id, exc_info=True)
                 return "unreset"

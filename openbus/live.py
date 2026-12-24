@@ -377,8 +377,9 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
     snooze = d.get("snooze") or {}
     if snooze and d.get("activity") == "waiting" and (
             (until := snooze.get("until")) is None or until > time.time()):
-        head += " — snoozed by the user" + (
-            f" until {time.strftime('%a %b %d %H:%M %Z', time.localtime(until))}" if until else "")
+        head += " — snoozed by the user until " + (
+            time.strftime("%a %b %d %H:%M %Z", time.localtime(until)) if until
+            else "its question changes")
     if d.get("tmux_active"):
         head += " — ACTIVE (the pane the user is looking at; 'here'/'this' means this one)"
     parts = [f"## {head}"]
@@ -987,7 +988,9 @@ async def _dispatch(
     if fc.name == "snooze_pane":
         if meter is not None and meter.superseded:  # no card, but the user moved on all the same
             return {"status": "declined", "reason": _DECLINED["superseded"]}
-        return await asyncio.to_thread(
+        from .server import _attempt  # noqa: PLC0415 - server imports this module
+
+        return await _attempt(
             _snooze, getattr(websocket.app.state, "push", None), args, watcher, rec)
     if fc.name == "open_pane":
         return await _open_pane(websocket, args, watcher, rec)
@@ -1241,7 +1244,7 @@ def _ask_token(d: dict) -> str:
     return hashlib.sha256(f"{d['ask_id']}:{d.get('birth')}".encode()).hexdigest()[:8]
 
 
-def _snooze(push, args: dict, watcher, rec: dict) -> dict:
+def _snooze(push, args: dict, watcher, rec: dict, *, stop=None) -> dict:
     """snooze_pane: the phone's own snooze, for one pane by id. Blocking (the snooze lock).
     The result names the pane and the question it put off, so the voice can say which."""
     from .server import MAX_SNOOZE_SECONDS, SNOOZE_REFUSED, snooze  # noqa: PLC0415 - server imports this module
@@ -1266,7 +1269,7 @@ def _snooze(push, args: dict, watcher, rec: dict) -> dict:
         return {"status": "rejected", "reason": "the question changed; read its new one to the "
                 "user before snoozing it"}
     status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,
-                    d.get("birth") or "", d["ask_id"])
+                    d.get("birth") or "", d["ask_id"], stop=stop)
     warn = {"note": "its notification could not be reset, so it may not notify again when "
                     "the snooze ends: tell the user"} if status == "unreset" else {}
     if status not in {"ok", "unreset"}:
