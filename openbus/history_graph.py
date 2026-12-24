@@ -49,19 +49,23 @@ def _checkout(folder: Path) -> tuple[str, str, set[str]] | None:
     common = _git("-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
         return None
-    name, shared = _shared(common.strip())
+    name, shared, written = _shared(common.strip())
     own = _git("-C", str(folder), "config", "--get-all", "remote.origin.url") or ""
+    if own != written:  # this worktree has its own origin: as insteadOf rewrites it too
+        own += "\n" + (_git("-C", str(folder), "remote", "get-url", "--all", "origin") or "")
     return common.strip(), name, shared | _aliases(own)
 
 
 @functools.cache  # per repository: its worktrees share these
-def _shared(common: str) -> tuple[str, set[str]]:
+def _shared(common: str) -> tuple[str, set[str], str]:
+    """(name, aliases, origin's URLs as written) of a repository."""
     first = _remote((_git("--git-dir", common, "remote", "get-url", "origin") or "").strip())
     listing = _git("--git-dir", common, "worktree", "list", "--porcelain") or ""
     main = listing.partition("\n")[0].removeprefix("worktree ") or common
-    urls = [_git("--git-dir", common, *ask) or "" for ask in (
-        ("remote", "get-url", "--all", "origin"), ("config", "--get-all", "remote.origin.url"))]
-    return first[2] if first else Path(main).name.removesuffix(".git"), _aliases(*urls)
+    rewritten, written = (_git("--git-dir", common, *ask) or "" for ask in (
+        ("remote", "get-url", "--all", "origin"), ("config", "--get-all", "remote.origin.url")))
+    name = first[2] if first else Path(main).name.removesuffix(".git")
+    return name, _aliases(rewritten, written), written
 
 
 def _aliases(*outputs: str) -> set[str]:

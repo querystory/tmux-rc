@@ -247,8 +247,10 @@ def test_a_removed_worktree_finds_a_checkout_only_its_fork_worktree_uses(tmp_pat
     main = checkout(tmp_path / "e" / "lib", "https://gitlab.example/team/pull/lib.git")
     fork = tmp_path / "e" / "lib-fork"  # a nested group named pull, and a fork's own origin
     git("-C", main, "worktree", "add", "-q", "--orphan", "-b", "z", fork)
-    git("-C", fork, "config", "--worktree", "remote.origin.url",
-        "https://gitlab.example/me/lib.git")
+    git("-C", fork, "config", "--worktree", "remote.origin.url", "company:me/lib.git")
+    git("-C", main, "config", "url.https://gitlab.example/.insteadOf", "company:")
+    git("-C", main, "config", "--worktree", "--add", "remote.origin.url",
+        "https://gitlab.example/team/pull/other.git")  # a second URL: the PR names the first
     git("-C", main, "config", "url.https://mirror.example/.insteadOf", "https://gitlab.example/")
     assert git("-C", main, "remote", "get-url", "origin").startswith("https://mirror.example/")
     assert git("-C", fork, "remote", "get-url", "origin") != git("-C", main, "remote",
@@ -256,6 +258,16 @@ def test_a_removed_worktree_finds_a_checkout_only_its_fork_worktree_uses(tmp_pat
     entry(tmp_path, "claude", "fork", cwd=str(fork), typed=1, branches=["z"])
     entry(tmp_path, "claude", "gone", cwd="/srv/removed/wt-4", typed=1, branches=["z"],
           prs=["https://gitlab.example/team/pull/lib/pull/2"])
+    entry(tmp_path, "claude", "gone2", cwd="/srv/removed/wt-5", typed=1, branches=["z"],
+          prs=["https://gitlab.example/me/lib/pull/7"])  # the fork's, as rewritten
     nodes = history_graph.sessions(7)
-    assert [n["repo"] for n in nodes] == ["lib", "lib"]
-    assert set(history_graph._edges(nodes)) == {("claude:/fork", "claude:/gone")}
+    assert [n["repo"] for n in nodes] == ["lib", "lib", "lib"]
+    assert set(history_graph._edges(nodes)) == {
+        ("claude:/fork", "claude:/gone"), ("claude:/fork", "claude:/gone2"),
+        ("claude:/gone", "claude:/gone2")}
+
+
+def test_only_a_pr_link_loses_its_pull_number():
+    assert history_graph._remote("https://gitlab.example/services/pull/123.git")[2] == "123"
+    assert history_graph._remote("https://gitlab.example/services/pull/123/pull/4",
+                                 pr=True)[1:] == ("services/pull", "123")
