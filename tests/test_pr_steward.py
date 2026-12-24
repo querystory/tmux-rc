@@ -1,8 +1,16 @@
 """pr_steward's facts, states and push lines, from invented search nodes; no gh, no git."""
+import base64
+import json
+import subprocess
+
+import pytest
+
 from scripts import pr_steward as S
 from scripts.pr_loop import COPILOT
 
 HEAD = "b" * 40
+RELAY = "https://fcm.googleapis.com/fcm/send/device-1"
+AUTH = base64.urlsafe_b64encode(b"a" * 16).rstrip(b"=").decode()
 NOW = S.ts("2030-05-10T12:00:00Z")
 CFG = {**S.DEFAULTS, "request_humans": True, "reviewers": {"example-org/kiln": "potter"},
        "manual_apply": ["example-org/infra"]}
@@ -26,8 +34,11 @@ def node(*, repo="example-org/kiln", rollup="SUCCESS", mergeable="MERGEABLE", de
             "labels": {"nodes": [{"name": x} for x in labels]},
             "reviewRequests": {"nodes": [{"requestedReviewer": r} for r in requests]},
             "reviews": {"nodes": reviews},
-            "reviewThreads": {"totalCount": len(threads), "nodes": [
-                {"isResolved": False, "comments": {"nodes": [{"author": a}]}} for a in threads]},
+            "reviewThreads": {"totalCount": len(threads), "pageInfo": {"hasNextPage": False},
+                              "nodes": [
+                {"isResolved": False, "comments": {"nodes": [
+                    {"author": a, "authorAssociation": "MEMBER",
+                     "pullRequestReview": {"submittedAt": committed}}]}} for a in threads]},
             "comments": {"nodes": list(comments)},
             "commits": {"nodes": [{"commit": {"committedDate": committed,
                                               "statusCheckRollup": {"state": rollup}}}]}}
@@ -53,11 +64,10 @@ def test_manual_apply_repo_waits_for_the_apply_before_offering_merge():
     s, why, _ = state(n)
     assert s == "needs-user" and not S.mergeable(s, why) and "apply it" in why
     assert S.mergeable(*state(n, memo={"applied": HEAD})[:2])
-    assert S.mergeable(*state(node(repo="example-org/infra", labels=["applied"],
-                                   reviews=[review("potter", "APPROVED")]))[:2])
     labeled = node(repo="example-org/infra", labels=["applied"],
                    reviews=[review("potter", "APPROVED")])
-    assert not S.mergeable(*state(labeled, memo={"labeled": "0" * 40})[:2])  # applied before a push
+    assert S.mergeable(*state(labeled, memo={"labeled": HEAD})[:2])
+    assert not S.mergeable(*state(labeled, memo={"labeled": ""})[:2])  # maybe before a push
     assert not S.mergeable("needs-user", "@potter commented: not ready to merge")
 
 
@@ -157,6 +167,41 @@ def test_send_now_from_outside_the_daemon_never_writes_its_store(tmp_path):
     assert not store.path.exists()
 
 
+def subscribed(tmp_path):
+    """A store as the daemon leaves it, with one device and one damaged entry it would drop."""
+    from openbus.push import PushStore
+    path = tmp_path / "push.json"
+    PushStore(path).keys()
+    data = json.loads(path.read_text())
+    key = base64.urlsafe_b64encode(b"\x04" + b"k" * 64).rstrip(b"=").decode()
+    data["subscriptions"] = [{"endpoint": RELAY, "keys": {"p256dh": key, "auth": AUTH}}, {"bad": 1}]
+    path.write_text(json.dumps(data))
+    return path
+
+
+def test_send_now_delivers_from_the_daemons_store_and_leaves_it_as_it_was(tmp_path, monkeypatch):
+    from openbus import push
+    path = subscribed(tmp_path)
+    before, sent = path.read_bytes(), []
+    monkeypatch.setattr(push, "webpush", lambda **kw: sent.append(kw["subscription_info"]))
+    assert push.send_now("Ready", "One PR", "/m", "t", push.ReadOnlyStore(path)) == 1
+    assert [s["endpoint"] for s in sent] == [RELAY]
+    assert path.read_bytes() == before
+
+
+def test_a_failed_delivery_never_logs_the_endpoint(tmp_path, monkeypatch, caplog):
+    from openbus import push
+    def refuse(**kw):
+        raise ConnectionError(f"timed out: {RELAY}")
+    monkeypatch.setattr(push, "webpush", refuse)
+    store = push.ReadOnlyStore(subscribed(tmp_path))
+    assert push.send_now("Ready", "One PR", "/m", "t", store) == 0
+    assert "ConnectionError" in caplog.text and "device-1" not in caplog.text
+    monkeypatch.setattr(S, "ReadOnlyStore", lambda: store)
+    monkeypatch.setattr(S, "STATE_DIR", tmp_path)
+    assert S.push("PRs", "One", "pr-steward") is None  # a device exists and none took it
+
+
 def test_an_agent_past_its_time_takes_its_whole_process_group_with_it(tmp_path):
     marker = tmp_path / "late"
     script = f"(trap '' TERM; sleep 2; touch {marker}) & sleep 30"  # deaf to TERM
@@ -168,7 +213,6 @@ def test_an_agent_past_its_time_takes_its_whole_process_group_with_it(tmp_path):
 
 
 def test_the_agents_gh_refuses_merges_and_passes_the_rest(tmp_path, monkeypatch):
-    import subprocess
     monkeypatch.setattr(S, "STATE_DIR", tmp_path)
     monkeypatch.setattr(S.shutil, "which", lambda *a, **k: "/bin/echo")
     gh = S.guard() / "gh"
@@ -178,6 +222,7 @@ def test_the_agents_gh_refuses_merges_and_passes_the_rest(tmp_path, monkeypatch)
     assert run("api", "repos/o/r/pulls/7/merge", "-X", "PUT").returncode == 2
     assert run("api", "graphql", "-f", "query=mutation{mergePullRequest}").returncode == 2
     assert run("auth", "token").returncode == 2
+    assert run("api", "repos/o/r/pulls/7/requested_reviewers", "-X", "POST").returncode == 2
     assert run("pr", "checks", "7").stdout.strip() == "pr checks 7"
 
 
@@ -240,3 +285,183 @@ def test_by_default_the_steward_never_requests_a_person():
     s, why, action = state(node(), cfg=cfg)
     assert (s, action) == ("needs-user", "") and "@potter" in why
     assert S.DEFAULTS["request_humans"] is False
+
+
+def test_the_applied_label_counts_only_for_a_head_seen_before_it():
+    f = S.facts(node(repo="example-org/infra", labels=["applied"]), "me")
+    memo = {"seen": HEAD}
+    assert not S.vouch(f, memo, CFG) and memo["labeled"] == HEAD
+    assert S.vouch({**f, "head": "c" * 40}, memo, CFG)  # a push after the label
+    for memo in ({}, {"seen": "a" * 40}):  # labeled, then pushed, between two runs
+        assert S.vouch(f, memo, CFG) and S.vouch(f, memo, CFG)
+
+
+def test_applied_takes_the_deployed_commit_and_githubs_spelling(tmp_path, monkeypatch):
+    monkeypatch.setattr(S, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(S, "one", lambda *a: node(repo="Example-Org/Infra"))
+    assert S.applied("example-org/infra", 7, "a" * 12) == 1
+    assert S.applied("example-org/infra", 7, "b") == 1
+    assert S.applied("example-org/infra", 7, HEAD[:8]) == 0
+    assert S.load_state()["memo"] == {"Example-Org/Infra#7": {"applied": HEAD}}
+
+
+def test_copilot_is_asked_again_only_after_findings_and_at_most_twice():
+    old = {"author": user(COPILOT, bot=True), "state": "COMMENTED", "body": "",
+           "submittedAt": "2030-05-10T09:00:00Z", "commit": {"oid": "a" * 40}}
+    s, why, action = state(node(copilot=False, reviews=[old]))
+    assert (s, action) == ("needs-user", "") and "found nothing" in why
+    found = node(copilot=False, reviews=[old], threads=[user(COPILOT, bot=True)],
+                 committed=old["submittedAt"])
+    found["reviewThreads"]["nodes"][0]["isResolved"] = True
+    assert state(found)[2] == "copilot"
+    assert state(found, memo={"copilot_rerequests": 2})[0::2] == ("needs-user", "")
+
+
+def test_a_thread_from_outside_the_repo_is_never_handed_to_an_agent():
+    n = node(threads=[user("passerby")])
+    assert state(n)[2] == "fix"
+    n["reviewThreads"]["nodes"][0]["comments"]["nodes"][0]["authorAssociation"] = "NONE"
+    s, why, action = state(n)
+    assert (s, action) == ("needs-user", "") and "@passerby" in why
+
+
+def test_a_dismissed_review_leaves_nobody_to_wait_on():
+    n = node(reviews=[review("potter", "DISMISSED")])
+    assert state(n)[2] == "review:potter"
+    assert state(n, memo={"asked": "potter"})[0::2] == ("needs-user", "")
+
+
+@pytest.mark.parametrize(("need", "names", "want"), [
+    ((), None, "pass"), (("test",), ["test"], "pass"), (("test", "e2e"), ["test"], "missing"),
+    (("test",), None, "missing")])
+def test_a_required_check_that_never_started_is_no_pass(monkeypatch, need, names, want):
+    monkeypatch.setattr(S, "required_checks", lambda *a: frozenset(need))
+    out = json.dumps([{"name": x, "bucket": "pass"} for x in names]) if names else ""
+    monkeypatch.setattr(S.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 0, out, ""))
+    f = S.facts(node(), "me")
+    f["ci"] = S.required_ci(f)
+    assert f["ci"] == want
+    assert (S.classify(f, CFG, {}, NOW, running=False)[1] == S.NOT_STARTED) == (want == "missing")
+
+
+def test_threads_are_read_to_the_last_page(monkeypatch):
+    n = node(threads=[user("me")] * 60)
+    page = n["reviewThreads"]
+    page |= {"totalCount": 61, "pageInfo": {"hasNextPage": True, "endCursor": "c"}}
+    for t in page["nodes"]:
+        t["isResolved"] = True
+    last = {"totalCount": 61, "pageInfo": {"hasNextPage": False}, "nodes": page["nodes"][:1]}
+    monkeypatch.setattr(S, "gql", lambda *a, **k: {
+        "repository": {"pullRequest": {"reviewThreads": last}}})
+    assert S.facts(S.backfill(n, "me"), "me")["threads"] == 0
+
+
+@pytest.mark.parametrize("change", [{"isDraft": True}, {"state": "CLOSED"},
+                                    {"mergeable": "MERGEABLE"}])
+def test_a_queued_fix_rechecks_the_pr_before_its_agent_starts(tmp_path, monkeypatch, change):
+    monkeypatch.setattr(S, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(S, "whoami", lambda: "me")
+    monkeypatch.setattr(S, "required_ci", lambda f: f["ci"])
+    monkeypatch.setattr(S, "sh", lambda *a, **k: pytest.fail("went on to clone"))
+    monkeypatch.setattr(S, "owners_of", lambda cfg: ({}, {}))
+    monkeypatch.setattr(S, "one", lambda *a: node(mergeable="CONFLICTING") | change)
+    assert S.fix("example-org/kiln", 7, CFG) == 1
+
+
+@pytest.mark.parametrize("live", [None, {"https://github.com/example-org/kiln/pull/7": {
+    "name": "glazing", "pane": "%3", "busy": True}}])
+def test_a_fix_leaves_a_pr_its_pane_works_on_now_or_may(tmp_path, monkeypatch, live):
+    monkeypatch.setattr(S, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(S, "whoami", lambda: "me")
+    monkeypatch.setattr(S, "required_ci", lambda f: f["ci"])
+    monkeypatch.setattr(S, "sh", lambda *a, **k: pytest.fail("went on to clone"))
+    monkeypatch.setattr(S, "owners_of", lambda cfg: (live, {}))
+    monkeypatch.setattr(S, "one", lambda *a: node(mergeable="CONFLICTING"))
+    assert S.fix("example-org/kiln", 7, CFG) == 1
+
+
+def test_the_agents_question_stands_until_the_author_has_a_word_after_it():
+    asked = {"result": {"status": "needs_user", "head": HEAD, "summary": "s", "question": "which?",
+                        "at": S.ts("2030-05-10T12:00:00Z")}}
+    assert state(node(), memo=asked)[1] == "the fix agent needs you: which?"
+    answered = node(comments=[{"author": user("me"), "createdAt": "2030-05-10T13:00:00Z",
+                               "body": "this one"}])
+    assert "fix agent" not in state(answered, memo=asked)[1]
+
+
+def test_checks_unreadable_spend_no_fix_attempt(monkeypatch):
+    monkeypatch.setattr(S, "required_checks", lambda *a: frozenset())
+    monkeypatch.setattr(S.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "HTTP 502"))
+    f = S.facts(node(rollup="PENDING"), "me")
+    assert S.required_ci(f) == "pending"
+
+
+def test_the_dormant_cache_survives_damage_and_follows_the_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(S, "STATE_DIR", tmp_path)
+    asked = []
+    monkeypatch.setattr(S, "search", lambda me, owners, when: asked.append((owners, when)) or [])
+    def dormant(owners):
+        asked.clear()
+        S.listed("me", {**CFG, "owners": owners}, NOW)
+        return len(asked) == 2
+    (tmp_path / "dormant.json").write_text('{"at": 1')
+    assert dormant(["a"]) and not dormant(["a"]) and dormant(["b"])
+
+
+def test_the_board_never_takes_over_a_page_or_a_published_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path / "scratch"))
+    monkeypatch.setattr(S, "STATE_DIR", tmp_path)
+    folder = tmp_path / "scratch" / "board"
+    folder.mkdir(parents=True)
+    (folder / "index.html").write_text("mine")
+    cfg = {**CFG, "folder": "board"}
+    S.publish("new", "s", cfg, dry=False, rows_={})
+    assert (folder / "index.html").read_text() == "mine"
+    (folder / "index.html").unlink()
+    S.publish("new", "s", cfg, dry=False, rows_={})
+    meta = folder / "meta.json"
+    assert (folder / "index.html").read_text() == "new"
+    assert "created" not in json.loads(meta.read_text())  # the daemon sends no Ready of its own
+    meta.write_text(json.dumps({"publish": "https://pages.example.org/board/"}))
+    S.publish("newer", "s", cfg, dry=False, rows_={})
+    assert (folder / "index.html").read_text() == "new"
+
+
+def test_a_worktree_with_work_of_its_own_is_kept(tmp_path):
+    def git(*args, cwd):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", *args],
+                       cwd=cwd, check=True, capture_output=True)
+    src, clone = tmp_path / "src", tmp_path / "clone"
+    src.mkdir()
+    git("init", "-b", "main", cwd=src)
+    git("commit", "--allow-empty", "-m", "one", cwd=src)
+    git("clone", str(src), str(clone), cwd=tmp_path)
+    for name in ("same", "edited", "ahead"):
+        git("worktree", "add", "--detach", str(tmp_path / name), "origin/main", cwd=clone)
+    (tmp_path / "edited" / "note").write_text("x")
+    git("commit", "--allow-empty", "-m", "two", cwd=tmp_path / "ahead")
+    assert [S.tidy(tmp_path / n) for n in ("same", "edited", "ahead")] == [True, False, False]
+    assert (tmp_path / "ahead").exists() and not (tmp_path / "same").exists()
+
+
+def test_a_push_no_device_took_is_offered_again_next_run_and_not_forever(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(S, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(S, "whoami", lambda: "me")
+    monkeypatch.setattr(S, "listed", lambda *a: [node(reviews=[review("potter", "APPROVED")])])
+    monkeypatch.setattr(S, "read", S.facts)
+    monkeypatch.setattr(S, "owners_of", lambda cfg: ({}, {}))
+    monkeypatch.setattr(S, "publish", lambda *a: None)
+    monkeypatch.setattr(S.time, "time", lambda: NOW)
+    monkeypatch.setattr(S, "push", lambda title, body, folder: sent.append(body))  # None: missed
+    for _ in range(S.PUSH_TRIES + 2):
+        S.run(CFG, dry=False)
+    assert len(sent) == S.PUSH_TRIES
+    (tmp_path / "state.json").unlink()
+    sent.clear()
+    monkeypatch.setattr(S, "push", lambda title, body, folder: sent.append(body) or 1)
+    S.run(CFG, dry=False)
+    S.run(CFG, dry=False)
+    assert len(sent) == 1
