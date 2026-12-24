@@ -268,6 +268,8 @@ def test_a_removed_worktree_finds_a_checkout_only_its_fork_worktree_uses(tmp_pat
 
 
 def test_only_a_pr_link_loses_its_pull_number():
-    assert history_graph._remote("https://gitlab.example/services/pull/123.git")[2] == "123"
+    for clone in ("https://gitlab.example/services/pull/123.git",
+                  "https://gitlab.example/services/pull/123"):
+        assert history_graph._remote(clone)[2] == "123"
     assert history_graph._remote("https://gitlab.example/services/pull/123/pull/4",
                                  pr=True)[1:] == ("services/pull", "123")
