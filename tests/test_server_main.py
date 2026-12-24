@@ -26,23 +26,17 @@ ctypes.CDLL(None).malloc_stats()
 
 
 @pytest.mark.skipif(platform.libc_ver()[0] != "glibc", reason="glibc only")
-@pytest.mark.parametrize(("env", "most"), [({}, 2), ({"MALLOC_ARENA_MAX": "1"}, 1),
-                                           ({"MALLOC_ARENA_MAX": ""}, 2)])
-def test_sixteen_threads_share_the_capped_arenas(env, most):
-    """Measured in a fresh process (malloc_stats lists each arena), so the suite's own
-    allocator is left alone. MALLOC_ARENA_MAX as .env leaves it: too late for glibc."""
-    base = {k: v for k, v in os.environ.items() if k not in ("MALLOC_ARENA_MAX", "GLIBC_TUNABLES")}
-    run = subprocess.run([sys.executable, "-c", _PROBE], env={**base, **env}, timeout=60,
-                         capture_output=True, text=True, check=True)
-    assert 1 <= run.stderr.count("Arena ") <= most
-
-
-@pytest.mark.parametrize("tunables", ["glibc.malloc.arena_max=1",
-                                      "glibc.malloc.tcache_count=0:glibc.malloc.arena_max=4"])
-def test_a_tunable_glibc_applied_at_start_stands(monkeypatch, tunables):
-    monkeypatch.setenv("GLIBC_TUNABLES", tunables)
-    monkeypatch.setattr(server.ctypes, "CDLL", lambda _name: pytest.fail("set anyway"))
-    assert not server._cap_arenas()
+@pytest.mark.parametrize(("cap", "most"), [(True, 2), (False, 16)])
+def test_sixteen_threads_share_two_arenas(tmp_path, cap, most):
+    """In a fresh process (malloc_stats lists each arena), so the suite's allocator is left
+    alone, with no .env or allocator settings of the developer's. Uncapped, the same threads
+    take more than two: the probe tells the cap from no cap."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("MALLOC_", "GLIBC_"))}
+    probe = _PROBE if cap else _PROBE.replace("server._cap_arenas()", "")
+    run = subprocess.run([sys.executable, "-c", probe], env={**env, "HOME": str(tmp_path)},
+                         cwd=tmp_path, timeout=60, capture_output=True, text=True, check=True)
+    arenas = run.stderr.count("Arena ")
+    assert 1 <= arenas <= most and (cap or arenas > 2)
 
 
 def test_the_cap_comes_before_the_watcher(monkeypatch, tmp_path):

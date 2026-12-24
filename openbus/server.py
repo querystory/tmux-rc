@@ -618,18 +618,12 @@ def _audit(
 
 
 def _cap_arenas() -> bool:
-    """Two malloc arenas, or MALLOC_ARENA_MAX's count (.env's too, which glibc read too
-    late), unless a glibc tunable set it at start. glibc gives threads their own arenas, up
-    to 8 per core, and each keeps what its threads freed: with the daemon's dozens of worker
-    threads its memory crept up for hours. On a 236-pane fleet over 15 minutes: 297 -> 308MB
-    by default, 221 -> 226MB with two."""
-    tunables = os.environ.get("GLIBC_TUNABLES", "").split(":")
-    if any(t.startswith("glibc.malloc.arena_max=") for t in tunables):
-        return False
-    count = os.environ.get("MALLOC_ARENA_MAX", "").strip()
-    count = int(count) if count.isdigit() else 2
+    """Two malloc arenas, always: a fixed setting of the daemon, not a knob. glibc gives
+    threads their own arenas, up to 8 per core, and each keeps what its threads freed: with
+    the daemon's dozens of worker threads its memory crept up for hours. On a 236-pane fleet
+    over 15 minutes: 297 -> 308MB by default, 221 -> 226MB with two."""
     with suppress(AttributeError):  # not glibc (macOS, musl): nothing to cap
-        return count > 0 and ctypes.CDLL(None).mallopt(-8, count) == 1  # M_ARENA_MAX
+        return ctypes.CDLL(None).mallopt(-8, 2) == 1  # M_ARENA_MAX
     return False
 
 
