@@ -287,6 +287,10 @@ def test_a_call_announced_after_another_was_answered_still_holds_the_follow_up()
     assert asks() == []  # the response ended with the page lookup unanswered
     _run(s.send_tool_result(second.call, {"status": "ok"}))
     assert asks() == ["response.create"]
+    ws.script += [json.dumps({"type": "response.created"}),
+                  json.dumps({"type": "response.done", "response": {}})]
+    _run(_drain(s))
+    assert asks() == ["response.create"]  # the recap ends; nothing new asks for another
 
 
 def test_unparseable_tool_arguments_pass_through_for_rejection():
