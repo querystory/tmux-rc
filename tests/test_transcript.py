@@ -348,14 +348,16 @@ def test_session_scan_shares_one_directory_scan_across_panes_and_threads(homes, 
     moved.parent.mkdir()
     path.rename(moved)
     assert transcript._claude_file(panes[0]) == moved
-    real_exists = Path.exists
+    real_exists, denied = Path.exists, [False]
     with pytest.MonkeyPatch.context() as mp:
         def deny_once(p):
-            if p == moved:
+            if p == moved and not denied[0]:
+                denied[0] = True
                 raise PermissionError("denied")
             return real_exists(p)
         mp.setattr(Path, "exists", deny_once)
         assert transcript._claude_file(panes[0]) == moved
+        assert denied[0]
 
     # Empty or non-numeric pids skip _home entirely.
     monkeypatch.setattr(transcript, "_home", lambda *_: (_ for _ in ()).throw(AssertionError()))
@@ -385,6 +387,12 @@ def test_reused_pid_registration_and_failed_scan_recovery(homes, monkeypatch):
         assert transcript.claude_session(_pane("70")) is None
         assert transcript.claude_session(_pane("70"))["pid"] == str(pid)
 
+    # A damaged registration file with invalid UTF-8 is skipped without breaking valid ones.
+    bad = homes / "claude/sessions/damaged.json"
+    bad.write_bytes(b"\xff\xfe\x00not-utf8")
+    assert transcript.claude_session(_pane("70"))["pid"] == str(pid)
+    bad.unlink()
+
     assert transcript.claude_session(_pane("80")) is None
     above[:] = [80]
     assert transcript.claude_session(_pane("70")) is None
@@ -395,12 +403,7 @@ def test_reused_pid_registration_and_failed_scan_recovery(homes, monkeypatch):
     # If the first thread's scan fails while a second thread is blocked waiting on it,
     # the waiter wakes and retries cleanly without deadlocking or poisoning the scope.
     entered, waiter_blocked, release = threading.Event(), threading.Event(), threading.Event()
-    calls, real_scan, real_event = [0], transcript._scan_sessions, threading.Event
-
-    class _TrackWait(real_event):
-        def wait(self, timeout=None):
-            waiter_blocked.set()
-            return super().wait(timeout)
+    calls, real_scan = [0], transcript._scan_sessions
 
     def flaky_scan(claude):
         calls[0] += 1
@@ -411,10 +414,18 @@ def test_reused_pid_registration_and_failed_scan_recovery(homes, monkeypatch):
         return real_scan(claude)
 
     monkeypatch.setattr(transcript, "_scan_sessions", flaky_scan)
-    monkeypatch.setattr(transcript.threading, "Event", _TrackWait)
     with transcript.session_scan(), ThreadPoolExecutor(max_workers=2) as pool:
+        scope = transcript._scan_scope.get()
         f1 = pool.submit(contextvars.copy_context().run, transcript.claude_session, _pane("80"))
         assert entered.wait(timeout=5)
+        inflight = scope._inflight[homes / "claude"]
+        real_wait = inflight.wait
+
+        def track_wait(timeout=None):
+            waiter_blocked.set()
+            return real_wait(5 if timeout is None else timeout)
+
+        monkeypatch.setattr(inflight, "wait", track_wait)
         f2 = pool.submit(contextvars.copy_context().run, transcript.claude_session, _pane("80"))
         assert waiter_blocked.wait(timeout=5)
         release.set()

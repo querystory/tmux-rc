@@ -87,9 +87,8 @@ def _registration_cached(path: str, _stat: tuple) -> tuple[dict, int, frozenset[
     """Claude registers each running process in sessions/<pid>.json: one registration, its
     pid and the processes above it. All as the file stands, since the next Claude to get
     that pid, under another pane, writes it anew."""
-    raw = Path(path).read_text(encoding="utf-8")  # OSError escapes so transient reads retry
-    try:
-        data = json.loads(raw)
+    try:  # OSError escapes so transient read failures retry; malformed bytes/JSON cache None
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
         pid, sid = int(data["pid"]), str(data["sessionId"])
         return (data, pid, frozenset(tmux.ancestors(pid))) if _UUID_RE.fullmatch(sid) else None
     except (ValueError, KeyError, TypeError):
