@@ -962,21 +962,66 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False) -
     stripped. `mark_dim` (LLM-bound captures) labels the history/viewport boundary and
     re-encodes faint/gray runs as ⟪dim⟫ markers before stripping colors; phone-facing
     snapshots skip it. The live view keeps colors instead: see capture_live."""
-    capture = ["capture-pane", "-p", "-J", "-e", "-t", pane_id]
     nonce = os.urandom(16).hex()  # tmux <3.5 vis-escapes C0 in display-message.
-    args = [*capture, "-S", f"-{lines}"]
-    if mark_dim:
-        # Split in tmux's physical row coordinates BEFORE -J joins wrapped rows.
-        # One command queue captures both regions; no second-process resize race.
-        # -E -1 with no history clamps to row zero, so that capture is dropped below.
-        # (Not if-shell: its parsed command string leaks in tmux <3.8, like run-shell -C.)
-        args = ["display-message", "-p", "-t", pane_id, "#{history_size}",
-                ";", *capture, "-S", f"-{lines}", "-E", "-1",
-                ";", "display-message", "-p", nonce,
-                ";", *capture, "-S", "0",
-                ";", "display-message", "-p", "-t", pane_id,
-                "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"]
-    out = _run(args)
+    return _captured(_run(_capture_args(pane_id, lines, mark_dim, nonce)), nonce, mark_dim)
+
+
+# tmux refuses a command line over 16 KB once packed ("command too long"), about 8 bytes an
+# argument on top of its text: a batch stays under it.
+COMMAND_BYTES = 14_000
+
+
+def capture_panes(pane_ids: Sequence[str], lines: int = LIVE_ROWS, mark_dim: bool = False,
+                  mapper: Callable = map) -> dict[str, str]:
+    """capture_pane for many panes, in as few tmux processes as fit the command-line limit
+    (a fork per pane was most of a big fleet's tmux load), run through `mapper` (a pool's
+    map runs them at once). A pane that closed mid-batch stops that process's queue: the
+    panes before it are answered, the rest are left out for the caller to read alone."""
+    batches: list[list[tuple[str, str, list[str]]]] = [[]]
+    size = 0
+    for pane_id in pane_ids:
+        nonce = os.urandom(16).hex()
+        args = _capture_args(pane_id, lines, mark_dim, nonce)
+        cost = sum(len(a) + 9 for a in args) + 80  # and its separator
+        if batches[-1] and size + cost > COMMAND_BYTES:
+            batches.append([])
+            size = 0
+        batches[-1].append((pane_id, nonce, args))
+        size += cost
+
+    def run(batch: list[tuple[str, str, list[str]]]) -> dict[str, str]:
+        sep = os.urandom(16).hex()
+        try:
+            out = _run([a for _, _, args in batch
+                        for a in (*args, ";", "display-message", "-p", sep, ";")][:-1])
+        except subprocess.CalledProcessError as e:
+            out = e.output or ""
+        done = {}
+        for (pane_id, nonce, _), part in zip(batch, out.split(sep + "\n")[:-1], strict=False):
+            with suppress(ValueError, IndexError):  # a malformed answer: read alone
+                done[pane_id] = _captured(part, nonce, mark_dim)
+        return done
+    return {k: v for part in mapper(run, [b for b in batches if b]) for k, v in part.items()}
+
+
+def _capture_args(pane_id: str, lines: int, mark_dim: bool, nonce: str) -> list[str]:
+    capture = ["capture-pane", "-p", "-J", "-e", "-t", pane_id]
+    if not mark_dim:
+        return [*capture, "-S", f"-{lines}"]
+    # Split in tmux's physical row coordinates BEFORE -J joins wrapped rows.
+    # One command queue captures both regions; no second-process resize race.
+    # -E -1 with no history clamps to row zero, so that capture is dropped below.
+    # (Not if-shell: its parsed command string leaks in tmux <3.8, like run-shell -C.)
+    return ["display-message", "-p", "-t", pane_id, "#{history_size}",
+            ";", *capture, "-S", f"-{lines}", "-E", "-1",
+            ";", "display-message", "-p", nonce,
+            ";", *capture, "-S", "0",
+            ";", "display-message", "-p", "-t", pane_id,
+            "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"]
+
+
+def _captured(out: str, nonce: str, mark_dim: bool) -> str:
+    """capture_pane's text from what tmux printed for _capture_args."""
     if mark_dim:
         size, _, out = out.partition("\n")
         out = out if size != "0" else out[out.find(nonce):]

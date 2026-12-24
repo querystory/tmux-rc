@@ -821,3 +821,21 @@ def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):
         "activity": "idle", "tool": "claude", "events": [], "links": [dict(link)]})
     [shown] = w._tick_pane(_Pane(current_command="node"))["links"]
     assert shown["seen"] > 1
+
+
+def test_a_tick_reads_the_batched_screen_unless_input_landed_since(monkeypatch):
+    w, _ = _harness(monkeypatch, ["$ read alone"])
+    seen = []
+    monkeypatch.setattr(W.tmux, "capture_pane",
+                        lambda pid, mark_dim=False: seen.append(pid) or "$ read alone")
+    pane = _Pane()
+    w._forced_this_tick = set()
+    gen = w.pane_input_generation(pane.id)
+    w._prefetched = {pane.id: ("$ batched", 1.0, 1.0, 1.0, gen)}
+    w._tick_pane(pane)
+    assert seen == [] and pane.id not in w._prefetched  # the batch's screen, taken
+    w._prefetched = {pane.id: ("$ batched", 1.0, 1.0, 1.0, gen - 1)}  # input since the batch
+    w._tick_pane(pane)
+    w._prefetched = {pane.id: ("$ batched", 1.0, 1.0, 1.0, gen)}
+    w._tick_pane(pane, since=2.0)  # an input-driven read looks afresh
+    assert seen == [pane.id, pane.id]
