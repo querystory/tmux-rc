@@ -168,6 +168,10 @@ test("decodeDataImage decodes base64 and non-UTF-8 percent-encoded bytes and rej
   assert.ok(binary?.file);
   assert.equal(binary.file.size, REAL_PNG_BYTES.length);
 
+  // Base64 may itself be percent-escaped (+, / and =).
+  const escaped = decodeDataImage(`data:image/png;base64,${encodeURIComponent(REAL_PNG_B64)}`);
+  assert.equal(escaped?.file?.size, REAL_PNG_BYTES.length);
+
   // Oversize preflight rejects base64 BEFORE calling atob() and percent-encoded before allocating.
   const origAtob = globalThis.atob;
   let atobCalls = 0;
@@ -223,6 +227,18 @@ test("fetchPastedImage bounds success and error streams and times out hung fetch
     }),
   });
   assert.deepEqual(tracker, { skip: true });
+
+  // A missing or generic type is inferred from the bytes; bytes that are no image still fail.
+  const untyped = (type, bytes) => fetchPastedImage("blob:http://127.0.0.1:18030/some-id", {
+    origin: "http://127.0.0.1:18030",
+    fetchImpl: async () => new Response(new Blob([bytes]), { headers: type ? { "content-type": type } : {} }),
+  });
+  for (const type of ["", "application/octet-stream"]) {
+    const { file } = await untyped(type, REAL_PNG_BYTES);
+    assert.deepEqual([file.name, file.type, file.size], ["pasted.png", "image/png", REAL_PNG_BYTES.length]);
+    await assert.rejects(untyped(type, "not an image"), /unsupported image type/);
+  }
+  await assert.rejects(untyped("text/html", REAL_PNG_BYTES), /unsupported image type/);
 
   // 1x1 same-origin image with NO dimension headers is still skipped via byte inspection.
   const localTracker = await fetchPastedImage("http://127.0.0.1:18030/scratch/demo/pixel.webp", {
@@ -641,6 +657,48 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
     const tooMany = tooManyFiles(full.segments(), full.max);
     assert.match(tooMany, /Too many attachments \(3; max 2\)\. Remove 1 to send\./);
     assert.equal(sendBlock({ sending: false, empty: false, tooMany }), tooMany);
+  });
+});
+
+test("repeated pastes share one download limit, across composers and draft moves", async () => {
+  await withDom(async () => {
+    const tick = () => new Promise((r) => setTimeout(r, 15));
+    const running = new Map();
+    let peak = 0;
+    const fetchImage = (src, { signal }) => new Promise((resolve, reject) => {
+      const end = (settle) => () => { running.delete(src); settle(); };
+      const name = src.split("/").pop();
+      running.set(src, end(() => resolve({ file: new File([REAL_PNG_BYTES], name, { type: "image/png" }) })));
+      signal.addEventListener("abort", end(() => reject(signal.reason)), { once: true });
+      peak = Math.max(peak, running.size);
+    });
+    const paste = (composer, ...names) => composer.paste({
+      getData: (t) => (t === "text/html" ? names.map((n) => `<img src="https://cdn.example.org/${n}.png">`).join("") : ""),
+      files: [],
+    });
+    const names = (composer) => composer.segments().filter((s) => s.file).map((s) => s.file.name);
+    const side = new Composer(() => {}, () => {}, { fetchImage });
+    const main = new Composer(() => {}, () => {}, { fetchImage });
+    paste(side, "a1", "a2", "a3", "a4");
+    paste(side, "b1", "b2");
+    paste(main, "c1", "c2");
+    assert.equal(running.size, 4);
+
+    // Removing a chip that is still waiting for a slot frees its place without starting it.
+    const [waiting] = [...side.pending].find(([, job]) => job.src.endsWith("b1.png"));
+    side.drop(waiting);
+    main.append(side);
+    await tick();
+    assert.equal(running.size, 4);
+    const seen = new Set();
+    while (running.size) {
+      for (const [src, finish] of [...running]) { seen.add(src.split("/").pop()); finish(); }
+      await tick();
+    }
+    assert.equal(peak, 4);
+    assert.ok(!seen.has("b1.png"));
+    assert.equal(main.loading, false);
+    assert.deepEqual(names(main), ["c1.png", "c2.png", "a1.png", "a2.png", "a3.png", "a4.png", "b2.png"]);
   });
 });
 

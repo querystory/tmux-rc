@@ -11,6 +11,7 @@ const MAX_PASTE_CANDIDATES = 24;
 const MAX_FILE_BYTES = 50 * 2 ** 20;
 const PASTE_CONCURRENCY = 4;
 const FETCH_TIMEOUT_MS = 15000;
+const GENERIC_MIMES = new Set(["", "application/octet-stream", "binary/octet-stream"]); // as fetch_image.py
 const RAW_SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "TITLE"]);
 const SKIP_TAGS = new Set([...RAW_SKIP_TAGS, "HEAD", "META", "LINK"]);
 const VOID_TAGS = new Set(["AREA", "BASE", "BR", "COL", "EMBED", "HR", "IMG", "INPUT", "LINK", "META", "PARAM", "SOURCE", "TRACK", "WBR"]);
@@ -307,10 +308,11 @@ export function decodeDataImage(src, maxBytes = MAX_FILE_BYTES) {
   const rawMime = meta[0] === "image/jpg" ? "image/jpeg" : meta[0];
   if (!MIME_EXT[rawMime]) return null;
   const base64 = meta.slice(1).includes("base64");
-  const payload = src.slice(comma + 1);
+  let payload = src.slice(comma + 1);
   let bytes;
   try {
     if (base64) {
+      payload = payload.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
       if (base64DecodedLength(payload) > maxBytes) return { tooLarge: true };
       const bin = atob(payload.replace(/\s+/g, ""));
       if (bin.length > maxBytes) return { tooLarge: true };
@@ -414,15 +416,16 @@ export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin 
       return { skip: true };
     }
     const headerMime = (response.headers?.get?.("content-type") || "").split(";")[0].trim().toLowerCase();
-    if (headerMime && !MIME_EXT[headerMime]) {
+    const generic = GENERIC_MIMES.has(headerMime);
+    if (!generic && !MIME_EXT[headerMime]) {
       await response.body?.cancel?.().catch(() => {});
       throw new Error("unsupported image type");
     }
     const blob = await readBoundedBlob(response, headerMime, maxBytes);
-    const mime = (headerMime || blob.type || "").split(";")[0].trim().toLowerCase();
-    if (!MIME_EXT[mime]) throw new Error("unsupported image type");
-    if (!w || !h) {
+    let mime = headerMime;
+    if (generic || !w || !h) {
       const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (generic) mime = Object.keys(MIME_EXT).find((type) => validRasterHeader(bytes, type));
       if (!validRasterHeader(bytes, mime)) throw new Error("unsupported image type");
       if (tinyRasterBytes(bytes, mime)) return { skip: true };
     }
@@ -430,6 +433,24 @@ export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin 
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
+  }
+}
+// Every paste in every composer shares these slots: a per-paste bound would let repeated
+// pastes stack up downloads, and a per-composer one would reset when a draft moves.
+let activeFetches = 0;
+const fetchWaiters = [];
+async function withFetchSlot(signal, run) {
+  if (activeFetches < PASTE_CONCURRENCY) activeFetches++;
+  else await new Promise((resolve, reject) => {
+    const onAbort = () => { fetchWaiters.splice(fetchWaiters.indexOf(grant), 1); reject(signal.reason); };
+    const grant = () => { signal.removeEventListener("abort", onAbort); resolve(); };
+    fetchWaiters.push(grant);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try { return await run(); }
+  finally {
+    const grant = fetchWaiters.shift(); // hands the slot straight over
+    if (grant) grant(); else activeFetches--;
   }
 }
 function clipboardImages(data) {
@@ -862,7 +883,7 @@ export class Composer {
           continue;
         }
         inFlight++;
-        owner.fetchImage(job.src, { signal: job.ctl.signal }).then(
+        withFetchSlot(job.ctl.signal, () => owner.fetchImage(job.src, { signal: job.ctl.signal })).then(
           (res) => { job.result = res; },
           (err) => { if (job.ctl.signal.aborted) job.aborted = true; else job.error = err; },
         ).finally(() => {
