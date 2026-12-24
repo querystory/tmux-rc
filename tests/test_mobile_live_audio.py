@@ -1333,10 +1333,28 @@ for (let i = 0; i < 5; i++) say(3000); ctx.currentTime = ctx.sources.at(-5).star
 const noise = (n) => { for (let i = 0; i < n; i++) frames(i % 10 < 5 ? 0.3 : 0.12, 1); };
 noise(12);  // stopped by a sound that swings like speech
 let count = ctx.sources.length;
-wall += 2000; noise(40); say(3000);  // the mic hears it all along
+noise(80); say(3000);  // two seconds, the mic hearing it all along
 assert.equal(ctx.sources.length, count, 'dropped while it may still be the user');
-wall += 2500; noise(40); say(3000);
+noise(95); say(3000);
 assert.equal(ctx.sources.length, count + 1, 'played again 4 s on');
+frames(0.001, 20);  // the noise stops
+// An answer straddling the cutoff keeps its first words; a window opened by the noise
+// subsiding still ends at the cutoff.
+for (const end of ['straddle', 'window']) {
+  ctx.currentTime += 20; for (let i = 0; i < 5; i++) say(3000);
+  ctx.currentTime = ctx.sources.at(-5).startedAt + 0.01;
+  noise(12); count = ctx.sources.length;  // stopped
+  if (end === 'straddle') {
+    noise(160); say(0); frames(0.001, 4); say(3000);  // near 4 s, held: quiet not yet confirmed
+    frames(0.001, 6); say(3000);  // past 4 s
+    assert.equal(ctx.sources.length, count + 2, 'both chunks of the answer play');
+  } else {
+    noise(150); frames(0.001, 15);  // the noise subsides at 3.6 s: a 1.5 s window opens
+    frames(0.001, 2); say(3000);  // at 4.05 s
+    assert.equal(ctx.sources.length, count + 1, 'the cutoff ends the window too');
+  }
+  frames(0.001, 20);
+}
 """)
 
 

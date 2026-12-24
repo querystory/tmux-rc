@@ -389,6 +389,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       current.opening = []; current.openingS = 0; current.paused = 0;
     }
     current.heardAt = Date.now(); current.holdOff = false;
+    if (current.discard) current.cutFor += seconds;  // time since the stop, heard by the mic
     const act = current.bargeIn(level, played, seconds, voiced);
     // Voice that came while the user still talks is the cut reply going on, not an answer.
     if (current.opening?.length && current.bargeIn.talking()) { current.opening = []; current.openingS = 0; current.paused = 0; }
@@ -398,7 +399,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       volume(current, 1);
       if (voiced) {
         silence(current); current.discard = Infinity; current.paused = 0; current.opening = []; current.openingS = 0;
-        current.stoppedAt = Date.now();
+        current.cutFor = 0;
       }
     } else if (act === "ended") reopen(current);
   }
@@ -548,11 +549,13 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const silent = pcm.every((s) => Math.abs(s) < SILENT_PEAK);
     if (current.discard) {
       // GPT-Live does not talk over a speaking user, and its own stop comes within about two
-      // seconds of theirs: whatever it sends past DISCARD_CAP_S after the stop is new, played
-      // even if the mic still hears something (a noise it cannot tell from speech).
-      const now = Date.now(), live = now - current.heardAt <= HOLD_MAX_S * 1000;  // mic heard
-      if (current.discard === Infinity && live && now - current.stoppedAt > DISCARD_CAP_S * 1000) {
-        current.discard = 0; current.opening = []; current.openingS = 0;
+      // seconds of theirs: whatever it sends once the mic has listened DISCARD_CAP_S past the
+      // stop is new, played even if the mic still hears something (a noise it cannot tell from
+      // speech). Time the mic was stalled does not count: the stall rules cover that.
+      if (current.cutFor > DISCARD_CAP_S) {  // the window too
+        const opening = current.opening.splice(0);
+        current.discard = 0; current.openingS = 0;
+        for (const [d, r] of opening) { try { playAudio(current, d, r); } catch {} }  // in order
       }
       if (current.discard === Infinity) {  // the user still talking
         // GPT-Live stops its reply for the user and answers once they finish: voice after a

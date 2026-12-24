@@ -65,8 +65,8 @@ more stops everything playing. The reply that was cut keeps streaming in, becaus
 never stops sending and marks no end of a response, so it is dropped for as long as the user
 talks. Voice after a pause in it may be the answer: that is held, and plays whole once the mic
 hears the user stop. With no pause, playing resumes 1.5 s after the user finishes or mutes. And because GPT-Live does not
-talk over a speaking user, whatever it sends 4 s after the stop plays even if the mic still
-hears sound, so a noise mistaken for talking cannot silence Live for longer.
+talk over a speaking user, whatever it sends once the mic has listened 4 s past the stop plays
+even if the mic still hears sound, so a noise mistaken for talking cannot silence Live for longer.
 What is held is capped at 2 s of audio and dropped past it, and nothing held or paused
 survives a stall of the mic longer than 2 s; after a shorter one, what was held within the
 cap plays once the mic hears the user stop. A cough only ducks Live for a moment,
