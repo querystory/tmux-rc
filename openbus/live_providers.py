@@ -805,7 +805,7 @@ class _OpenAISession:
     async def _release(self) -> None:
         """No response is running any more: send the one that was waiting, if any."""
         self._active = False
-        if self._pending:
+        if self._pending and not self._owed:  # a call still unanswered asks when it is
             self._pending = False
             await self._respond()
 
