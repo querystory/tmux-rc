@@ -63,13 +63,14 @@ def test_project_picks_vertex_else_api_key(monkeypatch):
         llm._build_client.cache_clear()
 
 
-@pytest.mark.parametrize(("no_llm", "compatible", "want"), [
-    ("0", False, ["import", "freeze", "start"]),
-    ("1", False, ["freeze", "start"]),  # no model
-    ("0", True, ["freeze", "start"]),  # an OpenAI/Anthropic-compatible one: no Google library
+@pytest.mark.parametrize(("no_llm", "compatible", "broken", "want"), [
+    ("0", False, False, ["import", "freeze", "start"]),
+    ("0", False, True, ["import", "freeze", "start"]),  # the first parse says so, as before
+    ("1", False, False, ["freeze", "start"]),  # no model
+    ("0", True, False, ["freeze", "start"]),  # OpenAI/Anthropic-compatible: no Google library
 ])
 def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, tmp_path, no_llm,
-                                                           compatible, want):
+                                                           compatible, broken, want):
     """The library parsing imports is kept for good: imported at startup and frozen with the
     rest before the watcher starts, so no full collection walks it again."""
     seen = []
@@ -79,8 +80,15 @@ def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, tmp_path
 
     monkeypatch.setenv("TMUXRC_NO_LLM", no_llm)
     monkeypatch.setenv("TMUXRC_HISTORY_DB", str(tmp_path / "history.sqlite3"))
+    monkeypatch.delenv("TMUXRC_MENTIONS_DIR", raising=False)  # never the developer's notes
     monkeypatch.setattr(server.llm_compatible, "classifier_configured", lambda: compatible)
-    monkeypatch.setattr(server.llm, "genai_types", lambda: seen.append("import"))
+
+    def genai_types():
+        seen.append("import")
+        if broken:
+            raise ImportError("half-upgraded")
+
+    monkeypatch.setattr(server.llm, "genai_types", genai_types)
     monkeypatch.setattr(server.gc, "freeze", lambda: seen.append("freeze"))
     monkeypatch.setattr(server.Watcher, "start", lambda _self: seen.append("start"))
     monkeypatch.setattr(server.Watcher, "stop", nothing)
