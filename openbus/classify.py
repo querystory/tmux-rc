@@ -1337,6 +1337,18 @@ def _without_gh_hint(text: str) -> str:
     return "\n".join(kept)
 
 
+def _alone(text: str, number: int) -> bool:
+    """Whether `number` is written by itself in `text`, not inside a hash, an id or a longer
+    number."""
+    n = str(number)
+    at = text.find(n)
+    while at >= 0:
+        if not any(c.isalnum() or c == "_" for c in (text[at - 1:at], text[at + len(n):][:1])):
+            return True
+        at = text.find(n, at + 1)
+    return False
+
+
 def _working_prs(value, repository: str | None, text: str,
                  known: tuple[str, ...] = ()) -> list[dict]:
     """Validate the model's semantic PR associations before they become sticky state.
@@ -1345,7 +1357,8 @@ def _working_prs(value, repository: str | None, text: str,
     (`known`, which the model is shown and picks from by what the screen says the work is
     in), or that exact repo and number written together on screen. Left to itself the
     model names a repo after the cwd folder ("qs") or pairs a bare #N with every repo the
-    screen mentions."""
+    screen mentions. Its number must also stand alone somewhere in `text`: the model read
+    "pushed main (124760e)" as PR 124760."""
     if not isinstance(value, list):
         return []
     out = []
@@ -1371,7 +1384,7 @@ def _working_prs(value, repository: str | None, text: str,
         ):
             continue
         key = (repo.lower(), number)
-        if key in seen or (key[0] not in local and key not in cited):
+        if key in seen or (key not in cited and (key[0] not in local or not _alone(text, number))):
             continue
         seen.add(key)
         out.append({"repo": repo, "number": number})
