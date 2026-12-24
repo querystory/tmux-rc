@@ -2,7 +2,7 @@ import { AGENTS } from "/m/agents.js";
 import { headerPicker, dismissable } from "/m/header-picker.js";
 import { renderAtlas, renderFleet, refreshAtlasHistory, renderHeatView, detailCard, pageHead } from '/m/atlas.js';
 import { renderPanesView } from '/m/field.js';
-import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal.js";
+import { renderCaptureLines, linkifyText, besideHeld, keptRows, plainRow } from "/terminal.js";
 import { setupLiveMode } from "/m/live.js";
 import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block, quoteOf, tooBig, tooManyFiles, uploads } from "/m/composer.js";
 import { answerBody, pickCursorRow, chordTap, STALE, UNTAKEN } from "/cursor-pick.js";
@@ -1305,18 +1305,20 @@ function useMaker(to) {
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
 }
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
-// Picking one moves the page there, for every device, until that pane closes. Send waits for
-// the move (the chip names the pane it goes to till then), and only the latest pick lands, and
-// only on the visit it was made from. Resume, offered when that pane has closed and its
-// conversation is known, reopens it and answers the same way, with the pane it is in now.
+// Picking one moves the page there, for every device, until that pane closes. The chip names
+// the pick at once; Send waits for the move, and only the latest pick lands, and only on the
+// visit it was made from (a failed one puts the chip back). Resume, offered when that pane has
+// closed and its conversation is known, reopens it and answers the same way, with the pane it is in now.
 let moving = null, moveSave = Promise.resolve(); // saved in the order picked, as pins are
 const paintMove = headerPicker($("viewer-move"));
 $("viewer-move-picker").ontoggle = (e) => e.target.querySelector(":checked")?.scrollIntoView({ block: "nearest" });
 const paneWhere = (p) => { const name = paneName(p); return name.startsWith(`${p.session}:`) ? name : `${p.session}:${name}`; };
 // Only binding PUTs queue on moveSave: a lookup or Resume never holds up a pick behind it.
-async function moveTo(ask, failure, queued) {
+// `key`: the picked pane's, which the chip shows while it saves.
+async function moveTo(ask, failure, queued, key) {
   const out = $("viewer-out").href, folder = encodeURIComponent(viewerTo.folder), send = () => ask(folder);
   const move = moving = queued ? (moveSave = moveSave.catch(() => {}).then(send)) : send();
+  move.key = key;
   paintViewerForm();
   let failed; const to = await move.catch((e) => { failed = e; });
   // A later pick, another visit, or the page navigated (a page in progress reloading is the same visit: viewerFrame).
@@ -1326,7 +1328,7 @@ async function moveTo(ask, failure, queued) {
 }
 $("viewer-move").onchange = () => {
   const p = panes.find((q) => viewerKey(q) === $("viewer-move").value);
-  if (p && viewerTo?.folder) moveTo((folder) => request(`/api/scratch/${folder}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }), "Could not move the page", true);
+  if (p && viewerTo?.folder) moveTo((folder) => request(`/api/scratch/${folder}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }), "Could not move the page", true, viewerKey(p));
 };
 $("viewer-resume").onclick = () => {
   text($("viewer-status"), "Resuming its conversation…");
@@ -1373,7 +1375,9 @@ const viewerValue = (p) => {
 };
 const viewerPane = () => panes.find((p) => p.pane_id === viewerTo?.pane && p.birth === viewerTo.birth);
 // Why Send can't go now ("" when it can): the greyed look and what a tap on it says.
+const NO_PANE = "Choose a pane in the To chip first.";
 const viewerWhy = (p) => {
+  if (!p) return viewerTo.about ? NO_PANE : TAKES_NONE;
   if (moving) return "Checking where this page goes…";
   if (sending) return "Still sending the last message…";
   if (p.secret) return "This pane is asking for a password: open it to answer.";
@@ -1386,9 +1390,10 @@ function paintViewerForm() {
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
   if (form.hidden) return;
   for (const id of ["viewer-about", "viewer-shot", "viewer-send"]) $(id).hidden = !viewerTo.about; // a page that takes no messages
-  html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
-  $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
-  $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
+  const chip = moving?.key || (p ? viewerKey(p) : "");
+  html($("viewer-move"), (chip ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
+  $("viewer-move").value = chip; paintMove();
+  $("viewer-to").hidden = !p;
   $("viewer-resume").hidden = !!p || !viewerTo.session;
   if (p) viewerTo.lost = null; // seen: its closing is asked about
   else if (viewerTo.pane && !moving && viewerTo.lost !== viewerTo.pane) { viewerTo.lost = viewerTo.pane; moveTo((folder) => makerOf(folder), "Could not check where this page goes"); } // it closed (a transcript search can take a minute: findMaker): who has the page now, or Resume
@@ -1399,7 +1404,8 @@ function paintViewerForm() {
   editor.dataset.placeholder = "Message…"; editor.setAttribute("aria-label", p ? `Message ${paneWhere(p)}` : "Message"); // the chip above names it
   editor.contentEditable = String(!p?.secret); // a password goes in the pane's own field, never here
   // No pane found, or it has closed: the chip picks one, and Send says so.
-  if (p) { $("viewer-to").href = "#" + formatHash({ pane: p.pane_id }); $("viewer-send").setAttribute("aria-disabled", String(!!viewerWhy(p))); } // the pane it goes to, a tap away
+  if (p) $("viewer-to").href = "#" + formatHash({ pane: p.pane_id }); // the pane it goes to, a tap away
+  block($("viewer-send"), viewerWhy(p), sending);
   // Last, so the size is the frame's beside the finished box (read now, it lays out).
   if (frame?.clientHeight && !document.documentElement.classList.contains("editing")) viewerSize = `${frame.clientWidth}x${frame.clientHeight}`;
 }
@@ -1414,7 +1420,7 @@ $("viewer-quote").onclick = () => {
 $("viewer-to").onclick = inApp(() => navigate(viewerTo.pane)); // its URL names no page, which closes the viewer (route)
 $("viewer-form").onsubmit = async (event) => {
   event.preventDefault();
-  const p = viewerPane(), why = p ? viewerWhy(p) : viewerTo.about ? "Choose the pane to send to." : TAKES_NONE;
+  const p = viewerPane(), why = viewerWhy(p);
   if (why) return text($("viewer-status"), why);
   // Where the page goes now: another device may have moved it since this visit asked.
   const href = $("viewer-out").href, to = viewerTo, check = moving = makerOf(encodeURIComponent(to.folder), "", REQUEST_TIMEOUT_MS).catch(() => null);
@@ -2034,7 +2040,7 @@ function paintLines(lines) {
 // screen (capture_live), so no row of it ever lands in #earlier, which shows rows as they are.
 function frameLines() {
   const all = renderCaptureLines(latestCapture, { color: true }), kept = fitAlt ? keptRows(all) : [...all.keys()];
-  return Object.assign(lineMarkup(kept.map((i) => all[i])), { kept, count: all.length });
+  return Object.assign(lineMarkup(kept.map((i) => all[i])), { kept, count: all.length, raw: latestCapture.split("\n") });
 }
 // Pane `id`'s terminal is on screen showing /live's latest frame (a selection can hold one
 // back). On screen is rendered, not just selected: a full-screen chat hides the pane behind it.
@@ -2377,7 +2383,7 @@ function updateComposer() {
   // The editor is never locked: a newly opened pane takes typing before its state lands.
   // Only delivery waits: Send, and Enter (the submit checks Send), do nothing until the pane
   // exists, keeping the text; a password prompt arriving with it empties the draft instead.
-  block($("send"), sendWhy());
+  block($("send"), sendWhy(), sending);
   block($("attach"), sendBlock({ sending }));
   const why = sendBlock({ sending, available, online: online() });
   $("keys").querySelectorAll("button").forEach((button) => block(button, why));
@@ -3179,8 +3185,8 @@ $("capture").onclick = (event) => {
   const row = Math.floor((event.clientY - top) / ((box.bottom - parseFloat(style.paddingBottom) - top) / captureLines.length));
   const col = Math.floor((event.clientX - box.left - parseFloat(style.paddingLeft)) / cell) + 1;
   if (row < 0 || row >= captureLines.length || col < 1) return;
-  // `text`, the row under the finger, is what this daemon checks (tmux.click); `frame` is for an older one.
-  const body = { from_bottom: shown.count - 1 - shown.kept[row], col, text: captureLines[row].textContent.replace(/\n$/, ""), frame: paintedFrame }, id = active;
+  // `text`, the row under the finger as the frame sent it, is what this daemon checks (tmux.click); `frame` is for an older one.
+  const body = { from_bottom: shown.count - 1 - shown.kept[row], col, text: plainRow(shown.raw[shown.kept[row]]), frame: paintedFrame }, id = active;
   // A tap that lands on nothing answers sent:false, not an error; a failure is a gone or
   // replaced pane, and it drops any keys queued behind it, so it has to say so.
   paneInput.run(id, () => post(paneUrl(id, "click"), body)).catch(() => notice("The click could not be delivered. Check the terminal before typing on."));

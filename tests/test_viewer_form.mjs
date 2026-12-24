@@ -6,15 +6,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
-import { tooManyFiles } from "../web/m/composer.js";
+import { block, tooManyFiles } from "../web/m/composer.js";
 
 const app = readFileSync(new URL("../web/m/app.js", import.meta.url), "utf8");
 const from = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
-const block = from("const viewerDraft = ", "// The To chip") + from("const viewerKey = ", '$("viewer-to").onclick');
+const code = from("const viewerDraft = ", "// The To chip") + from("const viewerKey = ", '$("viewer-to").onclick');
 
 class Element {
   constructor(id) { this.id = id; this.attrs = {}; this.dataset = {}; this.kids = []; this.hidden = false; this.open = true; }
   setAttribute(k, v) { this.attrs[k] = v; }
+  getAttribute(k) { return this.attrs[k] ?? null; }
   contains(el) { return this.kids.includes(el); }
   querySelector(sel) { return sel === "iframe" ? null : this.kids.find((k) => `#${k.id}` === sel) || null; }
   before(el) { form.kids.push(el); }
@@ -28,10 +29,10 @@ class Composer {
 function harness(panes) {
   const els = {}; form = new Element("viewer-form");
   const $ = (id) => id === "viewer-form" ? form : els[id] ||= new Element(id);
-  const sandbox = { $, panes, Composer, tooManyFiles, document: { documentElement: { classList: { contains: () => false } } },
+  const sandbox = { $, panes, Composer, block, tooManyFiles, document: { documentElement: { classList: { contains: () => false } } },
     html() {}, text() {}, esc: (s) => s, paintMove() {}, moveTo() {}, formatHash: () => "", paneWhere: (p) => p.title, AGENT_TOOLS: new Set(["claude"]), onPeer: () => false,
     viewerDrafts: new Map(), viewerTo: null, viewerShown: new Map(), viewerSent: null, moving: null, sending: false };
-  vm.runInNewContext(`${block}; this.useMaker = useMaker; this.reply = () => $("viewer-form").querySelector("#viewer-reply"); this.drafts = viewerDrafts; this.pending = (value) => { viewerSent = value; };`, sandbox);
+  vm.runInNewContext(`${code}; this.useMaker = useMaker; this.reply = () => $("viewer-form").querySelector("#viewer-reply"); this.drafts = viewerDrafts; this.pending = (value) => { viewerSent = value; };`, sandbox);
   return { ...sandbox, send: $("viewer-send") };
 }
 const agent = { pane_id: "%4", birth: "100", tool: "claude", session: "notes", title: "notes:draft" };
