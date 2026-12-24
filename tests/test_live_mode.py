@@ -1832,9 +1832,10 @@ def test_a_cancelled_draft_still_queued_drops_its_staged_file(tmp_path, monkeypa
 def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(
         monkeypatch, tmp_path, agent):
     """Asked what a window did, Live had only its one-line summary. read_pane gives its screen
-    and its agent's last turns, each with when it began and ended, read by the transcript
-    reader from a real Claude or Codex file, each turn capped and the newest kept within the
-    bound; a pane without one, or whose transcript cannot be read, gives its screen alone."""
+    and its agent's last messages, each apart with its own timestamp (or "unknown" where it
+    has none), read by the transcript reader from a Claude or Codex file, each capped and the
+    newest kept within the bound; a pane without one gives its screen alone. The pane is the
+    asked id exactly, never a window named like it."""
     monkeypatch.setattr(L.time, "time", lambda: 1767326400.0)  # 2026-01-02T04:00:00Z
     log = tmp_path / "t.jsonl"
     def entry(i):  # turn i, spoken at 03:i0 and, for an agent, once more at 03:i5
@@ -1858,8 +1859,10 @@ def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(
     other = tmp_path / "o.jsonl"  # a window named like the asked one's id, listed first
     other.write_text(json.dumps({"type": "user", "origin": {"kind": "human"},
                                  "message": {"role": "user", "content": "not this one"}}) + "\n")
-    panes = [SimpleNamespace(id="%3", title="%1"), SimpleNamespace(id="%1"),
-             SimpleNamespace(id="%2")]
+    def pane(pid, name):
+        return L.tmux.Pane(session="w", window_index="1", window_name=name, pane_index="0",
+                           id=pid, current_command="claude", title="")
+    panes = [pane("%3", "%1"), pane("%1", "api"), pane("%2", "docs")]
     monkeypatch.setattr(L.tmux, "list_panes", lambda: panes)
     monkeypatch.setattr(L.transcript, "_path",
                         lambda p, _screen: {"%1": log, "%3": other}.get(p.id))
