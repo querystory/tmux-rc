@@ -201,29 +201,43 @@ def test_blank_runs_reach_the_model_as_one_blank_row(monkeypatch):
     assert classify.claude_mode(classify._visible(text)) == "auto mode"
 
 
-def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
-    # A command streaming output into a tall window, its header long gone above the
-    # viewport: the viewport goes whole, history fills what is left of LLM_ROWS, and a dim
-    # run the cut lands in is reopened.
+def _model_reads(monkeypatch, out: int) -> tuple[str, list[str]]:
+    """A tall window's capture of a command streaming `out` rows under an older turn's dim
+    tool output, and what classify sends the model for it (with itself as prior)."""
     dim = [f"\x1b[2mtool row {i}" for i in range(400)]
-    rows = ["● Bash(pytest -q)", *dim[:-1], dim[-1] + "\x1b[0m",
-            *[f"out {i}" for i in range(140)], "", "❯ "]
+    rows = [*dim[:-1], dim[-1] + "\x1b[0m", "❯ run the tests", "● Bash(pytest -q)",
+            *[f"out {i}" for i in range(out)], "", "❯ "]
     monkeypatch.setattr(tmux, "_run", _prints("\n".join(rows) + "\n-1 80\n"))
     text = tmux.capture_pane("%1", mark_dim=True)
     sent = []
     pane = tmux.Pane("work", "0", "bash", "0", "%1", "claude", "t", "/home/x")
     classify.classify(pane, text, lambda system, user: sent.append(user) or {"activity": "idle"},
                       prior=[text])
+    return text, sent
+
+
+def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
+    # The turn begun on the viewport: the viewport goes whole, history fills what is left
+    # of LLM_ROWS, and a dim run the cut lands in is reopened.
+    text, sent = _model_reads(monkeypatch, 140)
     view, (_, screen) = tmux.llm_view(text), text.split(tmux.VISIBLE_SCREEN)
     assert view.count(tmux.VISIBLE_SCREEN) == 1 and view.endswith(screen)
     inked = sum(map(bool, map(str.strip, view.split("\n"))))
     assert inked == tmux.LLM_ROWS + 1  # and the boundary's own row
-    assert view.startswith(tmux.DIM_OPEN + "tool row 341\n")
-    assert sent[0].count("tool row 341\n") == 2 and "tool row 340" not in sent[0]  # prior too
+    assert view.startswith(tmux.DIM_OPEN + "tool row 343\n")
+    assert sent[0].count("tool row 343\n") == 2 and "tool row 342" not in sent[0]  # prior too
     panel = f"{tmux.SIDE_PANEL}\nfiles\n{tmux.VISIBLE_SCREEN}"  # goes whole, like the screen
     assert panel in tmux.llm_view(text.replace(tmux.VISIBLE_SCREEN, panel))
     plain = tmux.strip_dim(text)[-2000:]  # no boundary: all of it is the screen
     assert tmux.llm_view(plain) == plain
+
+
+def test_model_reads_the_current_turn_whole(monkeypatch):
+    # The turn's prompt scrolled into history: all of it goes, from the row the user typed,
+    # and none of the older turn above it.
+    _, sent = _model_reads(monkeypatch, 300)
+    assert sent[0].count("❯ run the tests\n● Bash(pytest -q)\nout 0\n") == 2
+    assert "tool row" not in sent[0]
 
 
 def test_real_tall_pane_moves_its_top_rows_into_history(tmp_path, monkeypatch):

@@ -940,25 +940,26 @@ def _mark_dim(text: str) -> str:
 # rows count for nothing: Claude Code pins its input box to the window's bottom, and the
 # empty rows it leaves above must not push the reply just written into history.
 VIEWPORT_ROWS = 150
-# The parser reads the visible screen whole, and as many history rows above it as fit in
-# LLM_ROWS inked rows. History is context for the headline, not the live screen, and a
-# tall window's viewport already has 150 rows: sending all 500 of the window's rows, plus
-# 200 of tmux history, in each of a read's three frames (with the prior ones) made a tall
-# pane's read cost several times a short one's. A 52-row window keeps 148 of its 200
-# history rows. Rows are counted as captured, a wrapped line as one: the cut is for cost,
-# and agent TUIs hard-wrap their output.
+# The parser reads the visible screen and the current turn whole (classify._model_view),
+# and as many older history rows above them as fit in LLM_ROWS inked rows. Older turns are
+# context for the headline, not the live screen, and a tall window's viewport already has
+# 150 rows: sending all 500 of the window's rows, plus 200 of tmux history, in each of a
+# read's three frames (with the prior ones) made a tall pane's read cost several times a
+# short one's. The current turn goes whole, since the ask it ends on may open it. A
+# 52-row window keeps 148 of its 200 history rows. Rows are counted as captured, a wrapped
+# line as one: the cut is for cost, and agent TUIs hard-wrap their output.
 LLM_ROWS = 200
 
 
-def llm_view(text: str) -> str:
+def llm_view(text: str, keep: int = 0) -> str:
     """A marked capture as the model reads it: the history above the VISIBLE_SCREEN
-    boundary cut to the inked rows left of LLM_ROWS once the screen's are counted. A side
-    panel above the screen goes whole, uncounted, as does a capture without a boundary,
-    which is all screen."""
+    boundary cut to the inked rows left of LLM_ROWS once the screen's are counted, or to
+    its last `keep`, whichever is more. A side panel above the screen goes whole, uncounted,
+    as does a capture without a boundary, which is all screen."""
     head, mark, screen = text.rpartition(VISIBLE_SCREEN)
     head, panel, side = head.rpartition(SIDE_PANEL)
     head, side = (head, side) if panel else (side, "")
-    room = LLM_ROWS - sum(map(bool, map(str.strip, screen.split("\n"))))
+    room = max(keep, LLM_ROWS - sum(map(bool, map(str.strip, screen.split("\n")))))
     rows = head.split("\n")
     inked = [i for i, row in enumerate(rows) if row.strip()]
     if len(inked) <= max(room, 0):

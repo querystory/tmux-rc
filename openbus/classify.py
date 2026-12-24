@@ -1035,12 +1035,24 @@ def _obvious_idle(text: str) -> bool:
     return False
 
 
+def _model_view(text: str) -> str:
+    """The capture as the model reads it (tmux.llm_view), keeping the current turn whole:
+    every history row from the last one the user typed down, or all of history when the
+    turn began above it. A turn the user began on the screen keeps none."""
+    if _USER_ROW_RE.search(_visible(text)):
+        return llm_view(text)
+    plain = _visible(text.rpartition(VISIBLE_SCREEN)[0])
+    *_, start = [None, *_USER_ROW_RE.finditer(plain)]
+    turn = plain[start.start() if start else 0:].split("\n")
+    return llm_view(text, sum(map(bool, map(str.strip, turn))))
+
+
 def _with_prior(text: str, prior: list[str]) -> str:
     """Prepend recent prior captures (oldest→newest) as labeled context, so the model
     sees the trajectory. This keeps classification STABLE when content trickles in one
     line at a time (no re-deciding from scratch each frame → no flicker) and gives it
     material to describe what JUST happened. Each frame costs its tokens again, which is
-    why classify bounds them with tmux.llm_view. The LAST block is the current screen — the
+    why classify bounds them (_model_view). The LAST block is the current screen — the
     one to report state for."""
     if not prior:
         return text
@@ -1381,7 +1393,7 @@ def classify(  # noqa: PLR0913
     heuristic dict."""
     visible = _visible(text)
     process_tool = _host_tool(pane)
-    payload = _with_prior(llm_view(text), [*map(llm_view, prior or [])])
+    payload = _with_prior(_model_view(text), [*map(_model_view, prior or [])])
     payload = _with_recent_events(payload, recent_events or [])
     # Ground truth the model can't hallucinate past: tmux's foreground process for the
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
