@@ -1,18 +1,13 @@
 """transcript.last_reply: the agent's latest message in its current turn, read from a
 Claude or Codex session file located from the pane."""
 
-<<<<<<< HEAD
 import concurrent.futures
+import contextvars
 import json
 import os
 import subprocess
 import sys
-=======
-import contextvars
-import json
-import os
 import threading
->>>>>>> origin/perf-transcript-tick
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
