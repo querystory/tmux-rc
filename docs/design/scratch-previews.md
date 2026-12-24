@@ -44,7 +44,8 @@ as if it were. What
 cannot take a partial answer still waits: the viewer's message box (a message sent to the
 wrong agent costs more) and Live (told once a connection). A pane's Links does not: the app
 gives up on it before a busy machine's search ends, so a page found later joins at its next
-ask, and it reads only the folders whose meta.json may make them the pane's.
+ask. It reads only the folders that may be the pane's: moved to it, or by their meta.json
+naming it or a session in it, being updated, or with no author saved (or no meta.json).
 The page stays under the scratch sandbox like every other `/scratch/` response: one policy
 for the whole prefix is easier to trust than an exception for one path. That costs it the
 app's saved theme (no `localStorage` in an opaque origin), so it follows the system's, and
