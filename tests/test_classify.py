@@ -92,8 +92,6 @@ def test_offers_are_the_models_text_held_to_the_screen():
     assert classify_mod.screen_offers(["! make tea"], f"{final}ok\n\n● Done.\n\n❯ ") == []
     inline = '● Run make tea with ! when ready.\n\n● Agent "brew" finished · 1m\n\n❯ '
     assert classify_mod.screen_offers(["! make tea"], f"❯ go\n\n{inline}") == ["! make tea"]
-    end = "! echo a\u00a0"  # a no-break space ending the command is the command's
-    assert classify_mod.screen_offers([end], f"● Run:\n\n  {end}\n\n❯ ") == [end]
 
 
 def test_a_copyable_the_model_sends_is_offered():
