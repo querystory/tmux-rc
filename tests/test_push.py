@@ -1546,7 +1546,7 @@ def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(
             service.evaluate()
             clock[0] += push.SETTLE_SECONDS
     assert [p["body"] for p in sender.payloads] == [prompt]
-    _screen[0] = box("pwd")
+    _screen[0] = box("ls")  # the screen its buttons were read off
     assert service.answer(sender.payloads[0]["nonce"], 0) == ("%1", "Yes")
 
 
