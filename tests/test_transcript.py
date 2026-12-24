@@ -228,6 +228,7 @@ def test_codex_rollout_index_scans_only_today_on_new_session(tmp_path, monkeypat
     tid_b = "22222222-3333-4444-8555-666666666666"
     tid_c = "33333333-4444-4555-8666-777777777777"
     missing = "44444444-5555-4666-8777-888888888888"
+    monkeypatch.setattr(transcript.time, "strftime", lambda fmt: "2026/10/10")
     hist1 = home / "sessions/2020/01/05"
     hist2 = home / "sessions/2020/01/06"
     old_a = hist1 / f"rollout-2020-01-05T09-00-00-{tid_a}.jsonl"
@@ -246,7 +247,7 @@ def test_codex_rollout_index_scans_only_today_on_new_session(tmp_path, monkeypat
     monkeypatch.setattr(os, "scandir", spy_scandir)
 
     # A new session in today's folder scans only today, never historical date folders.
-    today = home / "sessions" / time.strftime("%Y/%m/%d")
+    today = home / "sessions/2026/10/10"
     today_b = today / f"rollout-2026-10-10T10-00-00-{tid_b}.jsonl"
     _write(today_b, [])
     assert transcript._codex_rollout(home, tid_a) == old_a
@@ -300,7 +301,8 @@ def test_codex_rollout_index_resume_midnight_and_deletion(tmp_path, monkeypatch)
     st = day6.stat()
     os.utime(day6, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
     clock[0] = "2020/01/07"
-    day7_file = home / f"sessions/2020/01/07/rollout-2020-01-07T00-00-02-{tid_next}.jsonl"
+    day7 = home / "sessions/2020/01/07"
+    day7_file = day7 / f"rollout-2020-01-07T00-00-02-{tid_next}.jsonl"
     _write(day7_file, [])
     assert transcript._codex_rollout(home, tid_late) == late
     assert transcript._codex_rollout(home, tid_next) == day7_file
@@ -311,14 +313,71 @@ def test_codex_rollout_index_resume_midnight_and_deletion(tmp_path, monkeypatch)
     old_a.unlink()
     assert transcript._codex_rollout(home, tid_a) is None
 
-    # cache_clear resets the index cleanly.
+    # cache_clear drops the index so a newer historical segment added off-today is loaded.
+    day6_newer = day6 / f"rollout-2020-01-06T23-59-59-{tid_late}_2.jsonl"
+    _write(day6_newer, [])
+    st = day6.stat()
+    os.utime(day6, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    assert transcript._codex_rollout(home, tid_late) == late
     transcript._codex_rollout.cache_clear()
-    assert transcript._codex_rollout(home, tid_next) == day7_file
+    assert transcript._codex_rollout(home, tid_late) == day6_newer
 
 
-def test_codex_rollout_index_concurrent_lookups(tmp_path):
+def test_codex_rollout_index_imports_errors_and_broken_links(tmp_path, monkeypatch):
     home = tmp_path / "codex"
-    today = home / "sessions" / time.strftime("%Y/%m/%d")
+    tid_known = "12121212-3434-4565-8787-909090909090"
+    tid_imported = "23232323-4545-4676-8898-a1a1a1a1a1a1"
+    tid_retry = "34343434-5656-4787-89a9-b2b2b2b2b2b2"
+    now = [100.0]
+    monkeypatch.setattr(transcript.time, "strftime", lambda fmt: "2026/10/10")
+    monkeypatch.setattr(transcript.time, "monotonic", lambda: now[0])
+
+    hist1 = home / "sessions/2020/01/05"
+    hist2 = home / "sessions/2020/01/06"
+    old_known = hist1 / f"rollout-2020-01-05T09-00-00-{tid_known}.jsonl"
+    _write(old_known, [])
+    hist2.mkdir(parents=True)
+
+    # Broken symlink with a newer name must never shadow a valid rollout.
+    broken = hist2 / f"rollout-2020-01-06T09-00-00-{tid_known}_9.jsonl"
+    broken.symlink_to(tmp_path / "does-not-exist.jsonl")
+    assert transcript._codex_rollout(home, tid_known) == old_known
+    assert transcript._codex_rollout(home, tid_imported) is None
+
+    # After the periodic refresh window, imports into historical dirs update both known
+    # threads and previously-missing threads.
+    newer_known = hist2 / f"rollout-2020-01-06T10-00-00-{tid_known}_2.jsonl"
+    imported = hist2 / f"rollout-2020-01-06T11-00-00-{tid_imported}.jsonl"
+    _write(newer_known, [])
+    _write(imported, [])
+    st = hist2.stat()
+    os.utime(hist2, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    now[0] += transcript._HISTORY_REFRESH_S
+    assert transcript._codex_rollout(home, tid_known) == newer_known
+    assert transcript._codex_rollout(home, tid_imported) == imported
+
+    # A transient OSError scanning a folder must not freeze its stamp or negative-cache misses.
+    hist3 = home / "sessions/2020/01/07"
+    retry_file = hist3 / f"rollout-2020-01-07T09-00-00-{tid_retry}.jsonl"
+    _write(retry_file, [])
+    real_scandir = os.scandir
+    fail = [True]
+
+    def flaky_scandir(path):
+        if fail[0] and Path(path) == hist3:
+            raise PermissionError("transient")
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", flaky_scandir)
+    assert transcript._codex_rollout(home, tid_retry) is None
+    fail[0] = False
+    assert transcript._codex_rollout(home, tid_retry) == retry_file
+
+
+def test_codex_rollout_index_concurrent_lookups(tmp_path, monkeypatch):
+    home = tmp_path / "codex"
+    monkeypatch.setattr(transcript.time, "strftime", lambda fmt: "2026/10/10")
+    today = home / "sessions/2026/10/10"
     stable = {}
     for i in range(6):
         tid = f"0000000{i}-1111-4222-8333-444444444444"
