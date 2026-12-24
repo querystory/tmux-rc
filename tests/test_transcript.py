@@ -328,6 +328,7 @@ def test_codex_rollout_index_imports_errors_and_broken_links(tmp_path, monkeypat
     tid_known = "12121212-3434-4565-8787-909090909090"
     tid_imported = "23232323-4545-4676-8898-a1a1a1a1a1a1"
     tid_retry = "34343434-5656-4787-89a9-b2b2b2b2b2b2"
+    tid_sibling = "45454545-6767-4898-8aba-c3c3c3c3c3c3"
     now = [100.0]
     monkeypatch.setattr(transcript.time, "strftime", lambda fmt: "2026/10/10")
     monkeypatch.setattr(transcript.time, "monotonic", lambda: now[0])
@@ -338,9 +339,11 @@ def test_codex_rollout_index_imports_errors_and_broken_links(tmp_path, monkeypat
     _write(old_known, [])
     hist2.mkdir(parents=True)
 
-    # Broken symlink with a newer name must never shadow a valid rollout.
-    broken = hist2 / f"rollout-2020-01-06T09-00-00-{tid_known}_9.jsonl"
-    broken.symlink_to(tmp_path / "does-not-exist.jsonl")
+    # Broken symlink with a newer name must never shadow a valid rollout, and is picked up
+    # once its target appears on the next periodic refresh (even if hist2's mtime is unchanged).
+    target = tmp_path / "returned-target.jsonl"
+    broken = hist2 / f"rollout-2020-01-06T12-00-00-{tid_known}_9.jsonl"
+    broken.symlink_to(target)
     assert transcript._codex_rollout(home, tid_known) == old_known
     assert transcript._codex_rollout(home, tid_imported) is None
 
@@ -356,22 +359,87 @@ def test_codex_rollout_index_imports_errors_and_broken_links(tmp_path, monkeypat
     assert transcript._codex_rollout(home, tid_known) == newer_known
     assert transcript._codex_rollout(home, tid_imported) == imported
 
-    # A transient OSError scanning a folder must not freeze its stamp or negative-cache misses.
+    # When the broken symlink's target returns, periodic refresh discovers it without a dir mtime
+    # bump because hist2 was not marked clean while the dangling symlink existed.
+    _write(target, [])
+    now[0] += transcript._HISTORY_REFRESH_S
+    assert transcript._codex_rollout(home, tid_known) == broken
+
+    # One unreadable entry must not hide other valid rollouts in the same day directory.
+    hist4 = home / "sessions/2020/01/08"
+    good_sibling = hist4 / f"rollout-2020-01-08T10-00-00-{tid_sibling}.jsonl"
+    _write(good_sibling, [])
+    bad_name = f"rollout-2020-01-08T09-00-00-{tid_known}_bad.jsonl"
+    _write(hist4 / bad_name, [])
+    real_scandir = os.scandir
+
+    class _BadEntry:
+        name = bad_name
+        path = str(hist4 / bad_name)
+
+        def is_file(self, *, follow_symlinks=True):
+            raise PermissionError("unreadable link")
+
+    class _WrappedScan:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            entries = list(self._inner.__enter__())
+            return [_BadEntry() if e.name == bad_name else e for e in entries]
+
+        def __exit__(self, *args):
+            return self._inner.__exit__(*args)
+
+    # A transient OSError scanning a folder is retried on the periodic schedule, not every tick.
     hist3 = home / "sessions/2020/01/07"
     retry_file = hist3 / f"rollout-2020-01-07T09-00-00-{tid_retry}.jsonl"
     _write(retry_file, [])
-    real_scandir = os.scandir
     fail = [True]
+    hist3_attempts = [0]
 
     def flaky_scandir(path):
-        if fail[0] and Path(path) == hist3:
-            raise PermissionError("transient")
+        p = Path(path)
+        if p == hist4:
+            return _WrappedScan(real_scandir(path))
+        if p == hist3:
+            hist3_attempts[0] += 1
+            if fail[0]:
+                raise PermissionError("transient")
         return real_scandir(path)
 
     monkeypatch.setattr(os, "scandir", flaky_scandir)
+    assert transcript._codex_rollout(home, tid_sibling) == good_sibling
     assert transcript._codex_rollout(home, tid_retry) is None
+    before_repeat = hist3_attempts[0]
+    assert transcript._codex_rollout(home, tid_retry) is None
+    assert hist3_attempts[0] == before_repeat  # gated until the refresh interval elapses
     fail[0] = False
+    now[0] += transcript._HISTORY_REFRESH_S
     assert transcript._codex_rollout(home, tid_retry) == retry_file
+
+    # An OSError from path.exists() degrades cleanly to None instead of raising.
+    real_exists = Path.exists
+
+    def denied_exists(self):
+        if self == retry_file:
+            raise PermissionError("denied")
+        return real_exists(self)
+
+    monkeypatch.setattr(Path, "exists", denied_exists)
+    assert transcript._codex_rollout(home, tid_retry) is None
+
+    # Eviction removes only the least-recently-used home, keeping active homes cached.
+    transcript._codex_rollout.cache_clear()
+    homes = [tmp_path / f"acct-{i}" for i in range(65)]
+    for h in homes[:64]:
+        transcript._codex_rollout(h, tid_known)
+    transcript._codex_rollout(homes[0], tid_known)  # refresh acct-0 so acct-1 is LRU
+    transcript._codex_rollout(homes[64], tid_known)
+    assert homes[0] in transcript._rollouts
+    assert homes[1] not in transcript._rollouts
+    assert homes[64] in transcript._rollouts
+    assert len(transcript._rollouts) == 64
 
 
 def test_codex_rollout_index_concurrent_lookups(tmp_path, monkeypatch):

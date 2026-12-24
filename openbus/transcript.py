@@ -16,6 +16,7 @@ import re
 import sys
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -114,43 +115,49 @@ def _rollout_thread(name: str) -> str | None:
 _HISTORY_REFRESH_S = 60.0  # re-stat historical day folders at most once a minute for imports
 
 
-def _subdirs(path: str | Path) -> tuple[list[os.DirEntry], bool]:
+def _subdirs(path: str | Path) -> list[os.DirEntry]:
+    dirs: list[os.DirEntry] = []
     try:
         with os.scandir(path) as entries:
-            return [e for e in entries if e.is_dir()], True
-    except FileNotFoundError:
-        return [], True
+            for e in entries:
+                try:
+                    if e.is_dir():
+                        dirs.append(e)
+                except OSError:
+                    continue
     except OSError:
-        return [], False
+        return []
+    return dirs
 
 
-def _day_dirs(sessions: Path) -> tuple[list[tuple[Path, tuple[int, int]]], bool]:
-    days: list[tuple[Path, tuple[int, int]]] = []
-    years, ok = _subdirs(sessions)
-    for y in years:
-        months, m_ok = _subdirs(y.path)
-        ok = ok and m_ok
-        for m in months:
-            ds, d_ok = _subdirs(m.path)
-            ok = ok and d_ok
-            days.extend((Path(d.path), st) for d in ds if (st := _stamp(d)) != (0, 0))
-    return days, ok
+def _day_dirs(sessions: Path) -> list[tuple[Path, tuple[int, int]]]:
+    return [(Path(d.path), st)
+            for y in _subdirs(sessions) for m in _subdirs(y.path) for d in _subdirs(m.path)
+            if (st := _stamp(d)) != (0, 0)]
 
 
 def _scan_day(day: Path, by_thread: dict[str, Path]) -> bool:
+    ok = True
     try:
         with os.scandir(day) as entries:
             for e in entries:
-                if (tid := _rollout_thread(e.name)) and e.is_file(follow_symlinks=True):
-                    path = Path(e.path)
-                    prev = by_thread.get(tid)
-                    if prev is None or path > prev:
-                        by_thread[tid] = path
+                if not (tid := _rollout_thread(e.name)):
+                    continue
+                try:
+                    if e.is_file(follow_symlinks=True):
+                        path = Path(e.path)
+                        prev = by_thread.get(tid)
+                        if prev is None or path > prev:
+                            by_thread[tid] = path
+                    elif e.is_symlink():
+                        ok = False
+                except OSError:
+                    ok = False
     except FileNotFoundError:
         return True
     except OSError:
         return False
-    return True
+    return ok
 
 
 class _RolloutIndex:
@@ -168,26 +175,25 @@ class _RolloutIndex:
         self.history_checked = 0.0
         self.initialized = False
 
-    def _rebuild(self, today_rel: str) -> bool:
+    def _rebuild(self, today_rel: str) -> None:
         by_thread: dict[str, Path] = {}
         dir_stamps: dict[Path, tuple[int, int]] = {}
-        days, ok = _day_dirs(self.sessions)
-        for day, stamp in days:
+        today_dir = self.sessions / today_rel
+        today_stamp = (0, 0)
+        for day, stamp in _day_dirs(self.sessions):
+            if day == today_dir:
+                today_stamp = stamp
             if _scan_day(day, by_thread):
                 dir_stamps[day] = stamp
-            else:
-                ok = False
         self.by_thread = by_thread
         self.dir_stamps = dir_stamps
         self.missing.clear()
         self.today_rel = today_rel
-        self.today_stamp = dir_stamps.get(self.sessions / today_rel, (0, 0))
+        self.today_stamp = today_stamp
         self.history_checked = time.monotonic()
         self.initialized = True
-        return ok
 
-    def _refresh_today(self, today_rel: str) -> bool:
-        ok = True
+    def _refresh_today(self, today_rel: str) -> None:
         if today_rel != self.today_rel:
             if self.today_rel:
                 prev_dir = self.sessions / self.today_rel
@@ -196,70 +202,72 @@ class _RolloutIndex:
                     if prev_stamp == (0, 0) or _scan_day(prev_dir, self.by_thread):
                         self.dir_stamps[prev_dir] = prev_stamp
                     else:
-                        ok = False
+                        self.dir_stamps.pop(prev_dir, None)
             self.today_rel = today_rel
             self.today_stamp = self.dir_stamps.get(self.sessions / today_rel, (0, 0))
         today_dir = self.sessions / today_rel
         stamp = _stamp(today_dir)
         if stamp != self.today_stamp:
+            self.today_stamp = stamp
             if stamp == (0, 0) or _scan_day(today_dir, self.by_thread):
-                self.today_stamp = stamp
                 self.dir_stamps[today_dir] = stamp
             else:
-                ok = False
-        return ok
+                self.dir_stamps.pop(today_dir, None)
 
-    def _refresh_changed(self, today_dir: Path, *, force_today: bool = False) -> bool:
-        days, ok = _day_dirs(self.sessions)
-        for day, stamp in days:
+    def _refresh_changed(self, today_dir: Path, *, force_today: bool = False) -> None:
+        for day, stamp in _day_dirs(self.sessions):
             if (force_today and day == today_dir) or stamp != self.dir_stamps.get(day):
+                if day == today_dir:
+                    self.today_stamp = stamp
                 if _scan_day(day, self.by_thread):
                     self.dir_stamps[day] = stamp
-                    if day == today_dir:
-                        self.today_stamp = stamp
                 else:
-                    ok = False
+                    self.dir_stamps.pop(day, None)
         self.history_checked = time.monotonic()
-        return ok
 
     def get(self, thread: str) -> Path | None:
         today_rel = time.strftime("%Y/%m/%d")
         today_dir = self.sessions / today_rel
         with self.lock:
             if not self.initialized:
-                ok = self._rebuild(today_rel)
+                self._rebuild(today_rel)
                 checked_all = True
             else:
-                ok = self._refresh_today(today_rel)
+                self._refresh_today(today_rel)
                 checked_all = False
                 if time.monotonic() - self.history_checked >= _HISTORY_REFRESH_S:
                     want_today = thread not in self.by_thread and thread not in self.missing
-                    ok = self._refresh_changed(today_dir, force_today=want_today) and ok
+                    self._refresh_changed(today_dir, force_today=want_today)
                     checked_all = True
             path = self.by_thread.get(thread)
             if path is None and thread not in self.missing and not checked_all:
-                ok = self._refresh_changed(today_dir, force_today=True) and ok
+                self._refresh_changed(today_dir, force_today=True)
                 path = self.by_thread.get(thread)
             if path is not None:
                 self.missing.discard(thread)
-            elif ok:
+            else:
                 if len(self.missing) >= 1024:
                     self.missing.clear()
                 self.missing.add(thread)
-        if path is not None and not path.exists():
-            with self.lock:
-                if self.by_thread.get(thread) == path:
-                    ok = self._rebuild(time.strftime("%Y/%m/%d"))
-                    path = self.by_thread.get(thread)
-                    if path is None and ok:
-                        self.missing.add(thread)
-                else:
-                    path = self.by_thread.get(thread)
+        if path is not None:
+            try:
+                exists = path.exists()
+            except OSError:
+                return None
+            if not exists:
+                with self.lock:
+                    if self.by_thread.get(thread) == path:
+                        self._rebuild(time.strftime("%Y/%m/%d"))
+                        path = self.by_thread.get(thread)
+                        if path is None:
+                            self.missing.add(thread)
+                    else:
+                        path = self.by_thread.get(thread)
         return path
 
 
 _rollouts_lock = threading.Lock()
-_rollouts: dict[Path, _RolloutIndex] = {}
+_rollouts: OrderedDict[Path, _RolloutIndex] = OrderedDict()
 
 
 def _codex_rollout(home: Path, thread: str) -> Path | None:
@@ -269,8 +277,10 @@ def _codex_rollout(home: Path, thread: str) -> Path | None:
         index = _rollouts.get(home)
         if index is None:
             if len(_rollouts) >= 64:
-                _rollouts.clear()
+                _rollouts.popitem(last=False)
             index = _rollouts[home] = _RolloutIndex(home)
+        else:
+            _rollouts.move_to_end(home)
     return index.get(thread)
 
 
