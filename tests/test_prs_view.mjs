@@ -239,3 +239,41 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     assert.equal(asked.filter((url) => url.includes("413")).length, 1); // a minute's answer, however often it is opened
   } finally { await demo.close(); }
 });
+
+test("Not yet and Later open a form on a Ready line, and Later holds it until the time typed", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const held = [];
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.route("**/api/prs/hold", async (route) => {
+      held.push(route.request().postDataJSON()); await route.fulfill({ json: {} });
+    }));
+    const line = page.locator(".prs-view article", { hasText: "#413" });
+    await line.locator("[data-pr-open]").click();
+    await line.getByRole("button", { name: "Not yet" }).click();
+    assert.ok(await line.locator("textarea").evaluate((t) => t === document.activeElement));
+    await line.getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await line.locator(".pr-hold").count(), 0);
+    await line.getByRole("button", { name: "Later" }).click();
+    await line.locator("input[name=when]").fill("tonight");
+    await line.locator(".pr-hold [type=submit]").click();
+    await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Held until"));
+    assert.equal(held.length, 1);
+    assert.deepEqual([held[0].number, held[0].head, held[0].reason], [413, (413).toString(16).padStart(40, "0"), ""]);
+    assert.equal(new Date(held[0].until * 1000).getUTCHours(), 22); // tonight, in the browser's UTC
+  } finally { await demo.close(); }
+});
+
+test("the folded sidebar shows the merge nudge as an icon that fits, with its words as the label", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.WIDE, "light", "#pane=%259"), nudge = page.locator("#nudge");
+    await nudge.locator("b").waitFor();
+    assert.equal(await nudge.locator("svg").isVisible(), false);
+    await page.click("#collapse");
+    await nudge.locator("svg").waitFor();
+    assert.equal(await nudge.locator("b").isVisible(), false);
+    assert.match(await nudge.getAttribute("aria-label"), /ready: merge or say why not: #\d+/);
+    const { x, width } = await nudge.boundingBox();
+    assert.ok(x >= 0 && x + width <= 60, `${x} + ${width}`);
+  } finally { await demo.close(); }
+});

@@ -7,7 +7,8 @@ github_prs.csv ends its last row with a newline (csv's own), and one that doesn'
 half written.
 
 TMUXRC_PR_EXPORT says where they are: a folder, or gs://bucket/prefix. It is read while someone
-looks at the page, and for the titles the watcher puts on panes, and only once it has changed."""
+looks at the page, for the titles the watcher puts on panes and every five minutes for the merge
+nudge (merge_nudge.py), and only once it has changed."""
 from __future__ import annotations
 
 import csv

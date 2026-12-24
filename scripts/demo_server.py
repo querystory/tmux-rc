@@ -210,6 +210,11 @@ async def lifespan(app):
             diff=lambda *asked: demo.pull_diff(asked[-1]))
         if restore and hasattr(demo, "seed_restore"):
             demo.seed_restore(app.state.history)
+        if hasattr(server, "merge_nudge"):  # its batch, with one PR held out of it
+            app.state.nudge = server.merge_nudge.Nudge(
+                Path(tmp) / "merge-nudge.json", lambda _m: True, lambda: None, lambda: demo.NOW)
+            app.state.nudge.hold(*demo.PULL_HELD, None)
+            app.state.nudge.check(server.get_prs())
         yield
 
 

@@ -1,0 +1,161 @@
+"""The merge nudge (openbus/merge_nudge.py): one ask for the Ready batch, told again only when
+it grows, never on a restart; a hold takes a PR out until its head moves or its time comes."""
+import threading
+
+import pytest
+
+from openbus import merge_nudge
+from openbus.merge_nudge import Nudge
+
+H = 3600
+
+
+@pytest.fixture(autouse=True)
+def _twelve_hours(monkeypatch):
+    monkeypatch.setattr(merge_nudge, "HOURS", 12)
+
+
+def _pr(n, since=0, group="ready", head="a", state="ready"):
+    return {"repo": "Example-Org/shop", "number": n, "title": f"Change {n}", "group": group,
+            "since": since, "head": head, "state": state}
+
+
+def _nudge(tmp_path, now):
+    sent = []
+    return Nudge(tmp_path / "n.json", lambda m: sent.append(m) or True, lambda: None,
+                 lambda: now[0]), sent
+
+
+def _look(nudge, *prs, complete=True):
+    nudge.check(nudge.annotate({"prs": [dict(p) for p in prs], "complete": complete,
+                                "failed": ""}))
+
+
+def test_tells_once_per_batch_and_not_after_a_restart(tmp_path):
+    now = [20 * H]
+    nudge, sent = _nudge(tmp_path, now)
+    _look(nudge, _pr(1), _pr(2, since=19 * H), _pr(3, group="more"), complete=False)
+    assert sent == []  # half read: nothing
+    _look(nudge, _pr(1), _pr(2, since=19 * H), _pr(3, group="more"), _pr(4, state="merging"))
+    assert [m["title"] for m in sent] == ["1 PR is ready: merge or say why not"]
+    assert sent[0]["url"] == "/m#view=prs" and nudge.shown["titles"] == ["#1 Change 1"]
+    _look(nudge, _pr(1), _pr(2, since=19 * H))
+    again, sent2 = _nudge(tmp_path, now)  # a restart
+    _look(again, _pr(1), _pr(2, since=19 * H))
+    assert len(sent) == 1 and sent2 == [] and again.shown == nudge.shown
+    now[0] = 40 * H  # the batch grew
+    _look(again, _pr(1), _pr(2, since=19 * H))
+    assert [m["title"] for m in sent2] == ["2 PRs are ready: merge or say why not"]
+    _look(again, _pr(1))  # one merged: smaller, no news
+    assert len(sent2) == 1
+
+
+def test_a_hold_stands_while_its_head_does_and_a_later_until_its_time(tmp_path):
+    now = [20 * H]
+    nudge, sent = _nudge(tmp_path, now)
+    nudge.hold("example-org/shop", 1, "a", "Split it first", None)
+    nudge.hold("example-org/shop", 2, "a", "", 25 * H)
+    _look(nudge, _pr(1), _pr(2))
+    assert sent == [] and nudge.shown is None
+    _look(nudge, _pr(1), _pr(2))
+    assert nudge.shown is None
+    report = nudge.annotate({"prs": [_pr(1)], "complete": True})
+    assert report["prs"][0]["held"]["reason"] == "Split it first"
+    _look(nudge, _pr(1, head="b"), _pr(2))  # pushed since: the hold is gone
+    assert sent[-1]["body"] == "#1 Change 1"
+    now[0] = 26 * H  # the Later's time came: it rejoins, and that is news
+    _look(nudge, _pr(1, head="b"), _pr(2))
+    assert sent[-1]["body"] == "#1 Change 1\n#2 Change 2"
+    nudge.hold("example-org/shop", 2, "a", "", 26 * H + 60)  # a short Later, between two looks
+    now[0] = 27 * H
+    _look(nudge, _pr(1, head="b"), _pr(2))
+    assert len(sent) == 3  # back: news again
+    nudge.hold("example-org/shop", 1, "b", "no", None)  # Not yet, then Later: the Later stands
+    nudge.hold("example-org/shop", 1, "b", "", 28 * H)
+    now[0] = 29 * H
+    assert nudge.annotate({"prs": [_pr(1, head="b")]})["prs"][0]["held"] is None
+
+
+def test_a_hold_made_during_a_check_waits_for_it_and_counts(tmp_path):
+    now, sent, tried, blocked = [20 * H], [], threading.Event(), []
+
+    class Spy:  # the store lock, saying when the phone's hold reaches it
+        def __init__(self, lock):
+            self.lock = lock
+
+        def __enter__(self):
+            if threading.current_thread() is not threading.main_thread():
+                tried.set()
+            return self.lock.__enter__()
+
+        def __exit__(self, *exc):
+            return self.lock.__exit__(*exc)
+
+    nudge = Nudge(tmp_path / "n.json", lambda m: sent.append(m) or True, lambda: None,
+                  lambda: now[0])
+    read = nudge.annotate
+
+    def annotate(report):  # the check has read the holds: a hold now must wait for its end
+        report = read(report)
+        if not blocked:
+            t = threading.Thread(target=nudge.hold, args=("example-org/shop", 1, "a", "", 21 * H))
+            t.start()
+            assert tried.wait(5)
+            t.join(0.2)
+            blocked.append(t)
+            assert t.is_alive()  # at the lock, waiting
+        return report
+
+    nudge._lock, nudge.annotate = Spy(nudge._lock), annotate
+    nudge.check({"prs": [_pr(1)], "complete": True, "failed": ""})
+    blocked[0].join()
+    assert len(sent) == 1
+    now[0] = 22 * H  # the Later is over: news again
+    nudge.check({"prs": [_pr(1)], "complete": True, "failed": ""})
+    assert len(sent) == 2
+
+
+def test_a_hold_drops_its_pr_from_the_needs_you_item_at_once(tmp_path):
+    now = [20 * H]
+    nudge, sent = _nudge(tmp_path, now)
+    _look(nudge, _pr(1), _pr(2), _pr(3, since=19 * H))
+    now[0] = 40 * H  # 3 is due now, but only a check may say so, and push it
+    nudge.hold("example-org/shop", 1, "a", "Split it first", None)
+    assert nudge.shown["titles"] == ["#2 Change 2"] and len(sent) == 1
+
+
+def test_a_later_already_over_changes_nothing(tmp_path):
+    now = [20 * H]
+    nudge, sent = _nudge(tmp_path, now)
+    _look(nudge, _pr(1))
+    saved = (tmp_path / "n.json").read_text()
+    with pytest.raises(ValueError, match="passed"):
+        nudge.hold("example-org/shop", 1, "a", "", 20 * H)
+    assert nudge.shown["titles"] == ["#1 Change 1"]
+    assert (tmp_path / "n.json").read_text() == saved
+    _look(nudge, _pr(1))
+    assert len(sent) == 1
+
+
+def test_a_later_on_a_new_pr_is_due_at_the_time_chosen(tmp_path):
+    now = [20 * H]
+    nudge, sent = _nudge(tmp_path, now)
+    nudge.hold("example-org/shop", 1, "a", "", 23 * H)
+    _look(nudge, _pr(1, since=19 * H))
+    assert sent == []
+    now[0] = 23 * H  # four hours old, not twelve
+    _look(nudge, _pr(1, since=19 * H), _pr(2, since=19 * H))
+    assert [m["body"] for m in sent] == ["#1 Change 1"]
+
+
+def test_the_record_drops_only_superseded_holds(tmp_path, monkeypatch):
+    monkeypatch.setattr(merge_nudge, "KEEP", 2)
+    nudge, _ = _nudge(tmp_path, [20 * H])
+    for n in (1, 2, 3, 4):
+        nudge.hold("example-org/shop", n, "a", f"no {n}", None)
+    for i in range(5):
+        nudge.hold("example-org/shop", 2, "a", f"again {i}", None)
+    prs = nudge.annotate({"prs": [_pr(n) for n in (1, 2, 3, 4)]})["prs"]
+    assert [p["held"]["reason"] for p in prs] == ["no 1", "again 4", "no 3", "no 4"]
+    holds = merge_nudge.load(nudge.store, {})["holds"]
+    assert [h["reason"] for h in holds] == ["no 1", "no 3", "no 4", "again 2", "again 3", "again 4"]
