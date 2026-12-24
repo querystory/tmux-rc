@@ -5,6 +5,7 @@ concurrent first calls overlap the way a startup burst of parses does."""
 
 import threading
 import time
+import types
 
 import pytest
 from google import genai
@@ -63,3 +64,15 @@ def test_project_picks_vertex_else_api_key(monkeypatch):
             llm._build_client()
     finally:
         llm._build_client.cache_clear()
+
+
+def test_the_client_is_built_before_the_timed_request(monkeypatch):
+    """Building it freezes the heap: before the request's own state exists to be frozen with
+    it, and off the request's deadline."""
+    order = []
+    reply = types.SimpleNamespace(models=types.SimpleNamespace(generate_content=lambda **_: "ok"))
+    monkeypatch.setattr(llm, "_client", lambda: order.append("built") or reply)
+    timed = llm._with_deadline
+    monkeypatch.setattr(llm, "_with_deadline", lambda *a: order.append("timed") or timed(*a))
+    assert llm._generate(model="m") == "ok"
+    assert order == ["built", "timed"]
