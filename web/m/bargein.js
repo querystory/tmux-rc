@@ -28,7 +28,9 @@ export function bargeIn() {
     idle = armed ? 0 : idle + seconds;
     if (state === "ducked" && idle >= QUIET_S) { state = "idle"; speech = 0; return "release"; }
     if (loud) {
-      if (!armed && state === "idle") floor += 0.001 * (level - floor); // a lasting noise, slowly
+      // A noise that lasts (a fan) becomes the room, over some seconds: speech is never loud
+      // for that long without pauses, and its softer syllables do not count toward it.
+      floor += 0.001 * (level - floor);
       gap = 0;
       if (!armed && state === "idle") return undefined;
       speech += seconds;

@@ -79,3 +79,14 @@ test("seconds of talking, loud and soft syllables, never read as the user having
   }
   assert.deepEqual(acts, ["duck", "stop"]);  // and no "ended" while they talk
 });
+
+test("a steady noise that starts during an interruption becomes the room within seconds", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push([act, i]); }
+  for (let i = 0; i < 500; i++) {  // a fan comes on and stays: ten seconds of it
+    const act = heard(0.02, 0, FRAME_S, false); if (act) acts.push([act, 20 + i]);
+  }
+  assert.deepEqual(acts.map(([act]) => act), ["duck", "stop", "ended"]);
+  assert.ok(acts[2][1] * FRAME_S < 8, `ended at ${acts[2][1] * FRAME_S} s`);
+});
