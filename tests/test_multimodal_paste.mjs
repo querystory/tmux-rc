@@ -127,7 +127,7 @@ test("extractHtmlParts preserves text/image order, decodes full HTML5 entities, 
     <div style="display:none"><img src="https://cdn.example.org/hidden.png"><p>secret</p></div>
     <table><tr><td>
       <p>Chart below:</p>
-      <a href="https://example.org"><img src=https://cdn.example.org/rain.png?size=large&v=2 alt="Rain chart" width="400"></a>
+      <a href="https://example.org"><img src=https://cdn.example.org/rain.png?size=large&v=2/></a>
       <img src="https://cdn.example.org/open.gif" width="1" height="1" alt="tracker">
       <img src="https://cdn.example.org/spacer.gif" style="height: 1px !important">
       <img src="data:image/svg+xml,<svg/>" alt="*">
@@ -138,7 +138,7 @@ test("extractHtmlParts preserves text/image order, decodes full HTML5 entities, 
   const parts = extractHtmlParts(html, { origin: "http://127.0.0.1:18030" });
   assert.deepEqual(parts, [
     { text: "Ji\u0159\u00ED at Caf\u00E9 & \u00C9clair: pi\u00F1ata \u20AC5 (\u20AC5) Copyright \u00A92026; \u2014 10\u00B0C (\u00FCber).\n\nChart below:\n\n" },
-    { src: "https://cdn.example.org/rain.png?size=large&v=2", alt: "Rain chart" },
+    { src: "https://cdn.example.org/rain.png?size=large&v=2/", alt: "" },
     { text: " *\n\nLook at " },
     { src: REAL_PNG_DATA, alt: "dot" },
     { text: " inline & after." },
@@ -428,6 +428,9 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
     cancelRestore.drop(chips[1]); // cancel second loading chip
     failOne();
     await waitTick();
+    assert.equal(cancelRestore.loading, false);
+    assert.deepEqual(cancelRestore.segments(), [{ text: "Original note" }]);
+
     // 2f. Fail #1 in sidebar before append(), open pane (append()), fail #2 in main -> restores text in main.
     let failA, failB;
     const side2 = new Composer(() => {}, () => {}, {
@@ -474,6 +477,7 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
       fetchImage: () => Promise.reject(new Error("415")),
     });
     blockRestore.editor.append(document.createTextNode("First"));
+    blockRestore.editor.append(document.createElement("br"));
     const line2 = document.createElement("div");
     line2.append(document.createTextNode("Second"));
     const fakeLoading = document.createElement("span");
@@ -482,15 +486,15 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
     line2.append(fakeLoading);
     blockRestore.editor.append(line2);
     const r5 = document.createRange();
-    r5.startContainer = blockRestore.editor; r5.startOffset = 1;
-    r5.endContainer = blockRestore.editor; r5.endOffset = 2;
+    r5.startContainer = blockRestore.editor; r5.startOffset = 2;
+    r5.endContainer = blockRestore.editor; r5.endOffset = 3;
     selection.addRange(r5);
     blockRestore.paste({
       getData: (t) => (t === "text/html" ? '<img src="https://cdn.example.org/fail.png">' : ""),
       files: [],
     });
     await waitTick();
-    assert.deepEqual(blockRestore.segments(), [{ text: "First\nSecond" }]);
+    assert.deepEqual(blockRestore.segments(), [{ text: "First\n\nSecond" }]);
 
     // 3. Selecting all existing attachments at `max` and pasting replaces them cleanly;
     //    rejected paste (e.g. HEIC in Live Chat) leaves selected text intact.

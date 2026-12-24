@@ -149,8 +149,9 @@ export function extractHtmlParts(html, { origin = globalThis.location?.origin ||
       }
       continue;
     }
-    const selfClose = inner.endsWith("/") || VOID_TAGS.has(tag);
-    const attrStr = inner.slice(nameMatch[0].length, inner.endsWith("/") ? -1 : undefined);
+    const trailingSlash = /(?:^|[\s"'])\/$/.test(inner);
+    const selfClose = trailingSlash || VOID_TAGS.has(tag);
+    const attrStr = inner.slice(nameMatch[0].length, trailingSlash ? -1 : undefined);
     if (RAW_SKIP_TAGS.has(tag) && !selfClose) {
       const closeRe = new RegExp(`</${tag}\\s*>`, "i");
       const tail = html.slice(pos).search(closeRe);
@@ -175,7 +176,8 @@ export function extractHtmlParts(html, { origin = globalThis.location?.origin ||
       if (PARA_TAGS.has(tag) && started) pending = Math.max(pending, 2);
       else if (LINE_TAGS.has(tag) && started) pending = Math.max(pending, 1);
       if (tag === "TD" || tag === "TH") {
-        const row = stack.findLast((f) => f.tag === "TR");
+        let row = null;
+        for (let i = stack.length - 1; i >= 0; i--) if (stack[i].tag === "TR") { row = stack[i]; break; }
         if (row) {
           if (row.cellCount > 0 && started && !pending) text += "\t";
           row.cellCount++;
@@ -660,7 +662,7 @@ export class Composer {
         // Only remove tentative whitespace nodes that the user hasn't typed into since pasting.
         for (const n of tentativeNodes) if (owner.editor.contains(n) && !n.nodeValue.trim()) n.remove();
         const prev = anchor.previousSibling;
-        const needBreak = saved.leadingBreak && prev && !(prev.nodeType === Node.TEXT_NODE && prev.nodeValue.endsWith("\n")) && prev.nodeName !== "BR" && anchor.parentNode === owner.editor;
+        const needBreak = saved.leadingBreak && prev && anchor.parentNode === owner.editor;
         const restored = [
           ...(needBreak ? [document.createTextNode("\n")] : []),
           ...owner.adopt(saved.segments).flatMap((s) => s.chip ? [s.chip, spacer()] : [document.createTextNode(s.text)]),
