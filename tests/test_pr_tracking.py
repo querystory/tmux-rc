@@ -601,12 +601,23 @@ def test_resolve_cwd_coalesces_concurrent_cold_lookups(monkeypatch):
 
 
 def test_overlapping_listings_keep_most_recently_observed_repository(monkeypatch):
-    """A phone read and a scheduled tick overlapping at tmux.list_panes() serialize under
-    _list_panes_lock so an earlier listing cannot receive a higher obs_seq and overwrite
-    the directory observed last."""
+    """A phone read that starts first but acquires _list_panes_lock second (observing
+    /repo/new after a scheduled tick already observed /repo/old) must win over the slower
+    scheduled tick — proving _next_repo_seq() is assigned atomically inside the lock."""
     repos = {"/repo/old": "example-org/old", "/repo/new": "example-org/new"}
+    t1_before_lock = threading.Event()
+    t2_listed_old = threading.Event()
+    t2_in_git = threading.Event()
+    release_t2_git = threading.Event()
+
+    def lookup(cwd):
+        if cwd == "/repo/old":
+            t2_in_git.set()
+            assert release_t2_git.wait(5)
+        return repos.get(cwd)
+
     monkeypatch.setattr(W.time, "sleep", lambda _s: None)
-    monkeypatch.setattr(W, "github_repository", repos.get)
+    monkeypatch.setattr(W, "github_repository", lookup)
     monkeypatch.setattr(W, "backing_off", lambda: False)
     monkeypatch.setattr(W.tmux, "server_running", lambda: True)
     monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
@@ -634,31 +645,12 @@ def test_overlapping_listings_keep_most_recently_observed_repository(monkeypatch
         },
     )
 
-    reparse_in_list = threading.Event()
-    tick_arrived = threading.Event()
-    release_reparse_list = threading.Event()
-    overlap_detected = threading.Event()
-    current_cwd = ["/repo/old"]
-    active_listings = [0]
-
-    def make_pane(cwd: str):
-        p = _Pane()
-        p.id, p.pid, p.cwd = "%1", "100", cwd
-        return p
+    listings = iter(["/repo/old", "/repo/new"])
 
     def list_panes():
-        if not reparse_in_list.is_set():
-            active_listings[0] += 1
-            reparse_in_list.set()
-            try:
-                assert release_reparse_list.wait(5)
-                return [make_pane(current_cwd[0])]
-            finally:
-                active_listings[0] -= 1
-        if active_listings[0] > 0:
-            overlap_detected.set()
-            return [make_pane("/repo/old")]
-        return [make_pane(current_cwd[0])]
+        p = _Pane()
+        p.id, p.pid, p.cwd = "%1", "100", next(listings)
+        return [p]
 
     monkeypatch.setattr(W.tmux, "list_panes", list_panes)
 
@@ -668,14 +660,24 @@ def test_overlapping_listings_keep_most_recently_observed_repository(monkeypatch
     monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
     monkeypatch.setattr(w._pr_titles, "enrich", list)
 
-    real_list_with_seq = w._list_panes_with_seq
+    real_lock = threading.Lock()
+    enter_count = [0]
 
-    def tracked_list_with_seq():
-        if reparse_in_list.is_set():
-            tick_arrived.set()
-        return real_list_with_seq()
+    class _PausingLock:
+        def __enter__(self):
+            enter_count[0] += 1
+            if enter_count[0] == 1:
+                t1_before_lock.set()
+                assert t2_listed_old.wait(5)
+            real_lock.acquire()
+            return self
 
-    monkeypatch.setattr(w, "_list_panes_with_seq", tracked_list_with_seq)
+        def __exit__(self, *exc):
+            real_lock.release()
+            if not t2_listed_old.is_set():
+                t2_listed_old.set()
+
+    w._list_panes_lock = _PausingLock()
 
     reparse_err = []
     tick_err = []
@@ -697,23 +699,25 @@ def test_overlapping_listings_keep_most_recently_observed_repository(monkeypatch
     t_tick = None
     t_reparse.start()
     try:
-        assert reparse_in_list.wait(5)
+        # t_reparse pauses right before acquiring _list_panes_lock; t_tick acquires it
+        # first, observes /repo/old, releases the lock (waking t_reparse), and blocks in git.
+        assert t1_before_lock.wait(5)
         t_tick = threading.Thread(target=run_tick)
         t_tick.start()
-        assert tick_arrived.wait(5)
-        # Without _list_panes_lock, t_tick would enter list_panes() here with /repo/old
-        # and a higher obs_seq than t_reparse.
-        assert not overlap_detected.wait(0.05)
-        current_cwd[0] = "/repo/new"
+        assert t2_in_git.wait(5)
+        # t_reparse observes /repo/new second and finishes before t_tick leaves git.
+        t_reparse.join(5)
+        assert not t_reparse.is_alive()
+        assert w._repositories["%1"] == ("/repo/new", "example-org/new")
     finally:
-        release_reparse_list.set()
+        t2_listed_old.set()
+        release_t2_git.set()
 
     t_reparse.join(5)
     assert t_tick is not None
     t_tick.join(5)
     assert not t_reparse.is_alive() and not t_tick.is_alive()
     assert not reparse_err and not tick_err
-    assert not overlap_detected.is_set()
     assert w._repositories["%1"] == ("/repo/new", "example-org/new")
     assert w._known_repositories() == ("example-org/new",)
 
