@@ -1,6 +1,7 @@
 """`tmux-rc history-graph` draws an invented week from a fake agent-history index: every
 session a circle, headless runs folded per branch, and --censor hiding names and titles."""
 
+import itertools
 import json
 import random
 import xml.etree.ElementTree as ET
@@ -154,12 +155,20 @@ def test_characters_xml_forbids_keep_the_svg_valid(graph, tmp_path):
     assert "Half label" in graph("--censor", str(names))[0]
 
 
-def test_long_area_names_show_whole(graph, tmp_path):
-    names = {}
-    for repo in ("east", "west"):
+def test_area_headings_stay_whole_distinct_and_clear_of_each_other(graph, tmp_path):
+    long = "North American enterprise inventory and supplier order management services " * 2
+    names = {"east": long + "East", "west": long + "West", "wide": "受注" * 45,
+             **{r: "M" * 24 + "A" * 11 + r[-1] for r in ("m1", "m2", "m3")}}
+    for repo in names:
         entry(tmp_path, "claude", repo, cwd=f"/srv/example-org/{repo}", typed=1)
-        names[repo] = f"International procurement {repo.title()} delivery services"
     (tmp_path / "names.json").write_text(json.dumps(names))
     svg, _ = graph("--censor", str(tmp_path / "names.json"))
-    assert all(f">{name}</text>" in svg for name in names.values())
-    assert history_graph._width("受注" * 20) > history_graph._width("ab" * 20)
+    heads = {t.text: (float(t.get("x")), float(t.get("y")))
+             for t in ET.fromstring(svg).iter("{http://www.w3.org/2000/svg}text")
+             if t.get("font-size") == "17"}
+    assert len(heads) == len(names)  # one distinct heading each
+    assert {n for n in names.values() if n in heads} == {names[r] for r in ("m1", "m2", "m3")}
+    width = history_graph._width
+    for (a, (xa, ya)), (b, (xb, yb)) in itertools.combinations(heads.items(), 2):
+        assert ya != yb or abs(xa - xb) >= (width(a) + width(b)) / 2
+    assert all(width(h) / 2 <= min(x, history_graph.W - x) for h, (x, _) in heads.items())

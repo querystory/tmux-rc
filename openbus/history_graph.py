@@ -211,7 +211,7 @@ def _pack(radii: list[float]) -> list[tuple[float, float]]:
     return out
 
 
-def _layout(nodes: list[dict], edges, areas: list[str]) -> tuple[float, list]:
+def _layout(nodes: list[dict], edges, heads: dict) -> tuple[float, list]:
     """Set each node's x, y and r: an area is one packed blob, its linked sessions side by
     side; blobs fill rows, biggest first. Returns the bottom of the last row and where each
     area's name goes."""
@@ -228,18 +228,18 @@ def _layout(nodes: list[dict], edges, areas: list[str]) -> tuple[float, list]:
         weight[find(n["id"])] += n["size"]
     # Shrink every circle alike until the biggest area, packed about 60% full, fits a row.
     need = max(2 * math.sqrt(sum((n["r"] + GAP) ** 2 for n in nodes if n["area"] == a) / 0.6)
-               for a in areas)
+               for a in heads)
     for n in nodes:
         n["r"] *= min(1.0, (W - 2 * PAD) / need)
     blobs = []
-    for area in areas:
+    for area, head in heads.items():
         ms = sorted((n for n in nodes if n["area"] == area),
                     key=lambda n: (-weight[find(n["id"])], find(n["id"]), -n["size"]))
         for n, (x, y) in zip(ms, _pack([n["r"] for n in ms]), strict=True):
             n["x"], n["y"] = x, y
         x0, x1 = min(n["x"] - n["r"] for n in ms), max(n["x"] + n["r"] for n in ms)
         y0, y1 = min(n["y"] - n["r"] for n in ms), max(n["y"] + n["r"] for n in ms)
-        blobs.append((area, ms, x0, y0, max(x1 - x0, _width(_short(area)) + 20), y1 - y0))
+        blobs.append((area, ms, x0, y0, max(x1 - x0, _width(head) + 20), y1 - y0))
     y, rows, labels = TOP + BOX_H + 120, [[]], []
     for blob in blobs:
         if rows[-1] and sum(b[4] for b in rows[-1]) + 50 * len(rows[-1]) + blob[4] > W - 2 * PAD:
@@ -262,9 +262,17 @@ def _text(x, y, body, size, fill="#333", extra="") -> str:
             f'{html.escape(_xml(str(body)))}</text>')
 
 
-def _short(area: str) -> str:
-    """An area's name as shown: whole, unless it could not fit a row even alone."""
-    return area if len(area) <= 90 else area[:87] + "..."
+def _headings(areas: list[str]) -> dict:
+    """{area: its heading}: the whole name where it fits a row, else its start and end cut
+    to fit, numbered if that matches another heading."""
+    out, room = {}, W - 2 * PAD - 20
+    for area in areas:
+        head, keep = area, len(area)
+        while _width(head) > room:
+            keep -= 1
+            head = f"{area[:keep - 12]}...{area[-12:]}"
+        out[area] = head if head not in out.values() else f"{head} {len(out) + 1}"
+    return out
 
 
 def _width(text: str) -> float:
@@ -309,7 +317,8 @@ def _titles(steered: list[dict]) -> dict:
 def draw(nodes: list[dict], days: int, names: dict | None = None) -> str:
     """The SVG. `names` set means censored: areas by that map or by letter, no titles."""
     areas, edges = _areas(nodes, names), _edges(nodes)
-    bottom, labels = _layout(nodes, edges, areas)
+    heads = _headings(areas)
+    bottom, labels = _layout(nodes, edges, heads)
     colour = dict(zip(areas, COLOURS, strict=False)) | {"Other": OTHER}
     by_id = {n["id"]: n for n in nodes}
     steered = [n for n in nodes if n["steered"]]
@@ -351,7 +360,7 @@ def draw(nodes: list[dict], days: int, names: dict | None = None) -> str:
           f'fill="{colour[n["area"]]}" fill-opacity="{1 if n["steered"] else 0.45}" '
           f'stroke="{"#111" if n["id"] in titled else "#fff"}" '
           f'stroke-width="{2 if n["id"] in titled else 0.8}"/>' for n in nodes]
-    s += [_text(x, y, _short(area), 17, colour[area], f"{bold} {middle}") for x, y, area in labels]
+    s += [_text(x, y, heads[area], 17, colour[area], f"{bold} {middle}") for x, y, area in labels]
     halo = 'stroke="#fff" stroke-width="3.5" paint-order="stroke"'
     s += [_text(x, y, title, 14, "#111", f'{bold} text-anchor="{anchor}" {halo}')
           for x, y, anchor, title in titled.values()]
