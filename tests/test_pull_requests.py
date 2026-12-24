@@ -396,6 +396,16 @@ def test_the_export_is_read_again_only_when_it_changed(world, monkeypatch):
     assert world.look()[1]["title"] == "A longer bed" and len(reads) == 2
 
 
+def test_a_card_says_its_descriptions_opening_line(world, monkeypatch):
+    world.pane(1, 2)
+    assert world.look()[1]["summary"] == ""  # an export without the descriptions
+    monkeypatch.setitem(COLUMNS, "github_prs.csv", [*COLUMNS["github_prs.csv"], "pr_body"])
+    world.prs[0]["pr_body"] = "## Why\n\nBeds water themselves now.\n\nMore."
+    world.write()
+    cards = world.look()
+    assert (cards[1]["summary"], cards[2]["summary"]) == ("Beds water themselves now.", "")
+
+
 def test_ready_waits_to_be_live_only_where_open_work_is_merged_together(world):
     world.pane(1, 2)
     assert world.look()[1]["state"] == "ready"  # a checkout of plain main says nothing

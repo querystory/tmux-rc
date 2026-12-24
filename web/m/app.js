@@ -322,7 +322,7 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
 const report = setupReport({ mount: $("report-section"), request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
-  copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: () => openLaunch(true) }); // a new session's agents: this machine's, not a peer's
+  copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
 let shared = null;

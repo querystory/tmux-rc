@@ -123,6 +123,20 @@ test("a merge sent shows its line as Merging at once, with no Merge and nothing 
   } finally { await demo.close(); }
 });
 
+test("each line says under its title what it changes, on a phone and wide", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    for (const size of [browser.PHONE, browser.WIDE]) {
+      const page = await demo.open(size, "light", "#view=prs"), entry = page.locator(".prs-view .pr-entry", { hasText: "#414" }).first();
+      await entry.waitFor();
+      const [title, said] = await Promise.all([".pr-name", ".pr-sum"].map((s) => entry.locator(s).boundingBox()));
+      assert.match(await entry.locator(".pr-sum").textContent(), /^The order page gets a Refund button/);
+      assert.ok(said.y >= title.y + title.height - 1 && Math.abs(said.x - title.x) < 2, JSON.stringify([size, title, said]));
+      await page.close();
+    }
+  } finally { await demo.close(); }
+});
+
 test("a search finds a folded pull request by its number, and clearing it puts the page back", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await browser.startDemo();
   try {
