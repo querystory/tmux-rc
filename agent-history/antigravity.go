@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // What Antigravity CLI keeps about a conversation outside its transcript, which names
@@ -70,7 +71,7 @@ func ReadAntigravity(files []string) (Session, error) {
 					bare := quoted.ReplaceAllString(text, "")
 					n := len(prCreate.FindAllString(bare, -1))
 					made += n
-					unsure = unsure || !whole || !closed || len(agyGh.FindAllString(cmd, -1)) > n || n > 0 && strings.Contains(bare, "||")
+					unsure = unsure || !whole || !closed || agyGhs(cmd) > n || n > 0 && strings.Contains(bare, "||")
 				}
 			case r.Type == "GENERIC" && made > 0 && strings.Contains(r.Content, "\nCommand exited with code 0.\n"):
 				for _, url := range prURL.FindAllString(r.Content, -1) {
@@ -110,9 +111,19 @@ func ReadAntigravity(files []string) (Session, error) {
 	return s, nil
 }
 
-// agyGh is the word gh anywhere in a command, quotes and heredocs included: wherever it
-// stands, something may run it.
-var agyGh = regexp.MustCompile(`(?:^|[^\w.-])gh(?:[^\w.-]|$)`)
+// agyGhs counts the word gh anywhere in a command, quotes and heredocs included: wherever
+// it stands, something may run it.
+func agyGhs(cmd string) (n int) {
+	words := strings.FieldsFunc(cmd, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("_.-", r)
+	})
+	for _, w := range words {
+		if w == "gh" {
+			n++
+		}
+	}
+	return n
+}
 
 // agyHeredoc opens a heredoc, whose body runs to a line holding only its delimiter.
 var agyHeredoc = regexp.MustCompile(`(?:^|[^<])<<-?\s*['"]?([^\s'"<>;&|()]+)['"]?`) // not <<<, a here-string
