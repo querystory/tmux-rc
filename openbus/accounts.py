@@ -384,15 +384,16 @@ def resume_command(entry: dict, config: str | None = None) -> list[str]:
     return command(provider, config, argv) if provider and config else argv
 
 
-def session_defaults(sessions) -> dict[str, dict[str, str | None]]:
+def session_defaults(sessions, *, fresh: bool = False) -> dict[str, dict[str, str | None]]:
     """Each session's account per provider: the dir a new window there inherits from tmux,
     the session's environment over the global one; None when nothing sets it (unset, or
     removed with -r), so it falls back to the provider's default dir. Under "": a new
     session's, from the global environment alone."""
-    glob = tmux.show_env()
+    kw = {"fresh": True} if fresh else {}
+    glob = tmux.show_env(**kw)
     out = {}
     for session in ["", *sessions]:
-        env = {**glob, **(tmux.show_env(session) if session else {})}
+        env = {**glob, **(tmux.show_env(session, **kw) if session else {})}
         out[session] = {t: _canonical(v) if (v := env.get(ENV[t])) else None for t in ENV}
     return out
 
@@ -476,7 +477,7 @@ def _edit(config: str, label: str | None, *, forget: bool) -> None:
             sessions = {p.session for p in tmux.list_panes()}
         except subprocess.CalledProcessError:  # no tmux: no session defaults either
             sessions = set()
-        for session, chosen in session_defaults(sessions).items():  # "": the global env
+        for session, chosen in session_defaults(sessions, fresh=True).items():  # "": global env
             if chosen.get(profile["provider"]) == profile["dir"]:
                 with contextlib.suppress(subprocess.CalledProcessError):  # gone meanwhile
                     tmux.set_env(ENV[profile["provider"]], None, session=session or None)

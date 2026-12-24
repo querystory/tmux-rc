@@ -294,7 +294,7 @@ def _account(run: dict) -> str | None:
 def _session_accounts(session: str) -> dict[str, str | None]:
     """The session's own account default per provider (`tmux set-environment`, as the
     account picker sets it): a dir, or None where it is marked removed; unset is absent."""
-    env = tmux.show_env(session)
+    env = tmux.show_env(session, fresh=True)
     return {t: plan_usage.canonical(v) if v else None for t, var in ENV.items()
             if (v := env.get(var)) is not None}
 
