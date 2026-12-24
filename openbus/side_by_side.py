@@ -845,31 +845,47 @@ def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[s
             and any(f"/scratch/{name}/" in told for name in (p["name"], quote(p["name"])))}
 
 
-def owners(states: list[dict]):
+def owners(states: list[dict], pane: str | None = None):
     """owner for the pages of one look at scratch: only a folder some run made is looked up,
-    as made_by asks for every page whose writer no pane runs."""
-    made = {n for r in runs() for e in everyone(r) for n in e.get("made") or {}}
-    return lambda page: owner(page, states) if page["name"] in made else None
+    as made_by asks for every page whose writer no pane runs, and each look reads
+    agent-history's index. For `pane`'s own list, only what can concern it: a page a run
+    there made, or one stamped with it (whose run may have resumed elsewhere)."""
+    made, here = set(), set()
+    for r in runs():
+        for e in everyone(r):
+            made |= set(e.get("made") or {})
+            here |= set(e.get("made") or {}) if e.get("pane") == pane else set()
+    tree: list[dict] = []  # the index's sessions and parents, listed once for this look
+
+    def look(page: dict) -> dict | None:
+        if page["name"] not in made or not (
+                pane is None or page["name"] in here or page.get("pane") == pane):
+            return None
+        tree[:] = tree or [agent_history.parents()]
+        return owner(page, states, tree[0])
+    return look
 
 
-def owner(page: dict, states: list[dict]) -> dict | None:
+def owner(page: dict, states: list[dict], tree: dict[str, str] | None = None) -> dict | None:
     """The open pane (its state) of the one entry whose record says it made this folder of
     scratch, the same folder (`made`, by inode), for the viewer to reply to when no open pane
     is found running its writer (an Antigravity pane, a Codex one whose status bar shows no
     session): only where the writer a transcript names is that entry's conversation, or a
     subagent under it. A pane stamp alone is never enough: a daemon or a reviser writes one."""
-    def began(sid: str) -> float:  # after a fresh Continue, its conversation is the new one
-        return agent_history._when(  # noqa: SLF001 - its index's one reading of a time
-            (agent_history.indexed([sid]).get(sid) or {}).get("started"))
+    # The writer and every session above it, from where the index files each entry (`tree`,
+    # agent_history.parents): one listing of the index, which holds thousands of entries.
+    tree = agent_history.parents() if tree is None else tree
     chain, sid = set(), page["session_id"]
-    while sid and sid not in chain:  # up through the subagents, each indexed under its parent
+    while sid and sid not in chain:
         chain.add(sid)
-        rec = agent_history.indexed([sid]).get(sid) or {}
-        up = Path(rec.get("entry", "")).parent.name  # a top entry sits in its harness's folder
-        sid = up if up != rec.get("harness") else ""
+        sid = tree.get(sid)
     claims = [e for r in runs() for e in everyone(r) if e.get("session") in chain
-              and (e.get("made") or {}).get(page["name"]) == page["inode"]
-              and not (e.get("fresh") and began(e["session"]) < e["fresh"])]
+              and (e.get("made") or {}).get(page["name"]) == page["inode"]]
+    # after a fresh Continue, its conversation is the new one: one lookup for those to check
+    renewed = list({e["session"] for e in claims if e.get("fresh")})
+    fresh = agent_history.indexed(renewed) if renewed else {}
+    claims = [e for e in claims if not (e.get("fresh") and agent_history._when(  # noqa: SLF001
+        (fresh.get(e["session"]) or {}).get("started")) < e["fresh"])]
     if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid() or tmux.pane_dead(
             e["pane"]):  # remain-on-exit keeps an exited one
         return None
