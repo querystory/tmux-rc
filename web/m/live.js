@@ -382,7 +382,12 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const heard = recent(current).filter((s) => s.at <= now);
     const played = Math.max(0, ...heard.map((s) => s.level));
     const voiced = heard.some((s) => s.voiced && now < s.end);  // Live talking this moment
-    current.holdOff = false;  // the mic is heard: a hold can be trusted again
+    // Back from a stall of the mic (capture suspended): what was held or paused meanwhile is
+    // stale; from now, a hold can be trusted again.
+    if (Date.now() - (current.heardAt ?? Date.now()) > HOLD_MAX_S * 1000) {
+      current.opening = []; current.openingS = 0; current.paused = 0;
+    }
+    current.heardAt = Date.now(); current.holdOff = false;
     const act = current.bargeIn(level, played, seconds, voiced);
     // Voice that came while the user still talks is the cut reply going on, not an answer.
     if (current.opening?.length && current.bargeIn.talking()) { current.opening = []; current.openingS = 0; current.paused = 0; }
@@ -400,9 +405,6 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function reopen(current) {
     if (current.discard !== Infinity) return;
     const opening = current.opening.splice(0); current.openingS = 0;
-    if (opening.length && Date.now() > current.holdUntil) {  // held across a stall of the mic
-      opening.length = 0; current.paused = 0;
-    }
     current.discard = opening.length || current.paused ? 0 : current.play.currentTime + DISCARD_MAX_S;
     for (const [data, rate] of opening) { try { playAudio(current, data, rate); } catch {} }
   }
@@ -546,16 +548,17 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         // has stopped (within QUIET_S), and then plays whole; heard over their speech, it is
         // the old reply going on, and dropped (talkedOver).
         if (current.opening.length || (!silent && current.paused && !current.holdOff)) {
-          if (!current.opening.length) current.holdUntil = Date.now() + HOLD_MAX_S * 1000;
           current.opening.push([data, sampleRate]);
           // More than a burst's worth, or longer than one, with no word from the mic (its
           // capture stalled): not an answer to wait for, and nothing more is held until the mic
           // is heard again (talkedOver).
           if ((current.openingS = (current.openingS || 0) + pcm.length / sampleRate) > HOLD_MAX_S
-              || Date.now() > current.holdUntil) {
+              || Date.now() - current.heardAt > HOLD_MAX_S * 1000) {
             current.opening = []; current.openingS = 0; current.paused = 0; current.holdOff = true;
           }
-        } else if (silent && !current.holdOff) current.paused += pcm.length / sampleRate;
+        } else if (silent && !current.holdOff && Date.now() - current.heardAt <= HOLD_MAX_S * 1000) {
+          current.paused += pcm.length / sampleRate;
+        }
         return;
       } else if (current.play.currentTime < current.discard && !silent) return;
       current.discard = 0;
