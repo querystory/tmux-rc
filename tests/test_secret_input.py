@@ -102,7 +102,13 @@ tty.setraw(0); sys.stdin.read(1)'""")
         stamped = {}
         watcher._stamp_identity(stamped, steady)
         assert stamped["secret"] is expected
-        assert len(private_tmux.argvs) == 1
+        # On Linux (/proc), every steady pane stays at 1 tmux call; on macOS (ps fallback
+        # without a pre-capture pgrp), positive prompt matches recheck fresh while
+        # non-prompt panes (echoing, raw TUI, idle shell) stay at 1 call.
+        if not expected or os.path.exists("/proc/self/stat"):
+            assert len(private_tmux.argvs) == 1
+        else:
+            assert len(private_tmux.argvs) <= 2
 
     state = {}
     watcher._stamp_identity(state, pane(prompt))

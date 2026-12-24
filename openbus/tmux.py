@@ -165,6 +165,12 @@ def _tty_state(tty: str, shell_pid: str, *,
                 if not icanon:
                     raise
                 pgrp = None  # canonical prompts don't need pgrp; let Pane.secret decide
+            if allow_ps:
+                # Re-read flags after `_foreground_pgrp` (which may fork `ps`): if the
+                # prompt ended while `ps` ran, report the post-`ps` echo/icanon state.
+                lflag = termios.tcgetattr(fd)[3]
+                echo_off = not (lflag & termios.ECHO)
+                icanon = bool(lflag & termios.ICANON)
             return echo_off, icanon, pgrp
         finally:
             os.close(fd)
@@ -1066,13 +1072,17 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
         elif (prompt_out is not None and before is not None
               and after[:2] == before[:2] and (pgrp := after[2]) is not None):
             # Verify fg pgrp didn't change mid-capture (macOS compares against the
-            # prior read) and, in raw mode, isn't the idle shell itself.
+            # prior read) and, in raw mode, isn't the idle shell itself. Never cache a
+            # positive prompt match without an actual pre-capture pgrp sample (macOS
+            # skips pre-capture `ps`, so A -> B -> A could otherwise cache stale True).
             changed = (_pgrp_changed(pane, pgrp) if before[2] is None
                        else pgrp != before[2])
             if not after[1] and pgrp == int(pane.pid):
                 pane.__dict__["secret"] = False
             elif not changed:
-                pane.__dict__["secret"] = _prompt_line(prompt_out)
+                matched = _prompt_line(prompt_out)
+                if not matched or before[2] is not None:
+                    pane.__dict__["secret"] = matched
     if mark_dim:
         size, _, out = out.partition("\n")
         out = out if size != "0" else out[out.find(nonce):]
