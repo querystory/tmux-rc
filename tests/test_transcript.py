@@ -349,6 +349,7 @@ def test_session_scan_shares_one_directory_scan_across_panes_and_threads(homes, 
     path.rename(moved)
     assert transcript._claude_file(panes[0]) == moved
     real_exists, denied = Path.exists, [False]
+    globs_before = len(globs)
     with pytest.MonkeyPatch.context() as mp:
         def deny_once(p):
             if p == moved and not denied[0]:
@@ -357,7 +358,7 @@ def test_session_scan_shares_one_directory_scan_across_panes_and_threads(homes, 
             return real_exists(p)
         mp.setattr(Path, "exists", deny_once)
         assert transcript._claude_file(panes[0]) == moved
-        assert denied[0]
+        assert denied[0] and len(globs) == globs_before + 1
 
     # Empty or non-numeric pids skip _home entirely.
     monkeypatch.setattr(transcript, "_home", lambda *_: (_ for _ in ()).throw(AssertionError()))
@@ -419,11 +420,13 @@ def test_reused_pid_registration_and_failed_scan_recovery(homes, monkeypatch):
         f1 = pool.submit(contextvars.copy_context().run, transcript.claude_session, _pane("80"))
         assert entered.wait(timeout=5)
         inflight = scope._inflight[homes / "claude"]
-        real_wait = inflight.wait
+        real_wait, woke = inflight.wait, []
 
         def track_wait(timeout=None):
             waiter_blocked.set()
-            return real_wait(5 if timeout is None else timeout)
+            notified = real_wait(5 if timeout is None else timeout)
+            woke.append(notified)
+            return notified
 
         monkeypatch.setattr(inflight, "wait", track_wait)
         f2 = pool.submit(contextvars.copy_context().run, transcript.claude_session, _pane("80"))
@@ -432,6 +435,7 @@ def test_reused_pid_registration_and_failed_scan_recovery(homes, monkeypatch):
         with pytest.raises(RuntimeError, match="transient"):
             f1.result(timeout=5)
         assert f2.result(timeout=5)["pid"] == pid
+        assert woke == [True]
 
 
 def test_plan_usage_agent_short_circuits_on_first_match(monkeypatch):
