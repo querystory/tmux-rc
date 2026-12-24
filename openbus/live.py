@@ -1018,6 +1018,8 @@ async def _dispatch(
     if fc.name == "send_image_to_pane":
         return await _send_image(websocket, args, watcher, rec, expected_pid, meter)
     if fc.name == "snooze_pane":
+        if meter is not None and meter.superseded:  # no card, but the user moved on all the same
+            return {"status": "declined", "reason": _DECLINED["superseded"]}
         return await asyncio.to_thread(
             _snooze, getattr(websocket.app.state, "push", None), args, watcher, rec)
     if fc.name == "open_pane":
@@ -1293,15 +1295,11 @@ def _snooze(push, args: dict, watcher, rec: dict) -> dict:
     if ask != _ask_token(d):
         return {"status": "rejected", "reason": "the question changed; read its new one to the "
                 "user before snoozing it"}
-    warn = {}
-    try:
-        status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,
-                        d.get("birth") or "", d["ask_id"])
-    except (OSError, ValueError, RecursionError):  # the push store, read and written after it
-        logger.warning("[live] snooze_pane: the sent push was not cleared", exc_info=True)
-        status, warn = "ok", {"note": "its notification could not be reset, so it may not "
-                              "notify again when the snooze ends: tell the user"}
-    if status != "ok":
+    status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,
+                    d.get("birth") or "", d["ask_id"])
+    warn = {"note": "its notification could not be reset, so it may not notify again when "
+                    "the snooze ends: tell the user"} if status == "unreset" else {}
+    if status not in {"ok", "unreset"}:
         return {"status": "rejected", "reason": SNOOZE_REFUSED[status][1]}
     return {**warn, "status": "snoozed", "pane": _pane_name(d, digest),
             "question": d.get("question"),

@@ -178,8 +178,7 @@ class PushStore:
                 json.dump(self._data, out, separators=(",", ":"))
                 out.flush()
                 os.fsync(out.fileno())
-            os.replace(name, self.path)
-            os.chmod(self.path, 0o600)
+            os.replace(name, self.path)  # last: already 0600, so a raise means nothing landed
         except Exception:
             try:
                 os.unlink(name)
@@ -241,8 +240,12 @@ class PushStore:
         with self._lock:
             turns = self._load()["turns"]
             if pane in turns:
-                turns.pop(pane, None)
-                self._save()
+                turn = turns.pop(pane)
+                try:
+                    self._save()
+                except BaseException:  # still on disk: keep it, so the next snooze retries
+                    turns[pane] = turn
+                    raise
 
     def keep(self, panes: set[str], machines: set[str] = frozenset()) -> None:
         """Forget the turns of panes gone (not in `panes`): what bounds the store. A pane of

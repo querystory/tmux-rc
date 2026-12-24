@@ -3603,6 +3603,7 @@ async function submitSnooze(paneId, until, birth = "", askId = "") {
     const target = panes.find((p) => p.pane_id === paneId);
     if (target) target.snooze = res?.snooze ?? { until };
     $("snooze-dialog").close();
+    if (res?.warning) notice(res.warning, 8000);
     render(); startState();
   } catch (error) {
     showSnoozeError("Could not snooze", error);

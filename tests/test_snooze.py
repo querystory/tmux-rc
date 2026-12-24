@@ -86,6 +86,11 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     assert w.snooze_pane("%4", until, birth="999")[0] == "birth_mismatch"
     assert w.snooze_pane("%4", until, birth="100", ask_id="wrong-digest")[0] == "ask_mismatch"
     assert w.wake_pane("%4", birth="999") == "birth_mismatch"
+    # The old card still shows after its process was forgotten, then after tmux reused the id.
+    for tracked in ({}, {"%4": "555"}):
+        w._birth = tracked
+        assert w.snooze_pane("%4", until, birth="100", ask_id=ask_id)[0] == "birth_mismatch"
+    w._birth = {"%4": "100"}
 
     v1 = w.state_version()
     assert w.wake_pane("%4", birth="100") == "ok"
@@ -252,6 +257,14 @@ def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest
                     json={"until": until, "birth": "100", "ask_id": ask_id})
     assert r.status_code == 200
     assert r.json() == {"ok": True, "snooze": {"until": until}}
+    # A push store that can't be written: the pane is snoozed, so the phone is told it was,
+    # and warned that it may not notify again when the snooze ends.
+    with monkeypatch.context() as m:
+        m.setattr(push_mgr, "forget_turn", MagicMock(side_effect=OSError("disk full")))
+        r = client.post("/api/panes/%254/snooze",
+                        json={"until": until, "birth": "100", "ask_id": ask_id})
+        assert r.status_code == 200 and w.is_snoozed("%4")
+        assert r.json()["ok"] and "may not notify again" in r.json()["warning"]
 
     # Submitting a reply via /send (enter=True) wakes the snoozed pane.
     r = client.post("/api/panes/%254/send", json={"keys": "yes", "enter": True, "literal": True})
@@ -583,6 +596,7 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     monkeypatch.undo()  # the real forget_turn again
     monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: pytest.fail("typed into a pane"))
     push_mgr.store.tell("%4:100", "t2")
+    real_save = push_mgr.store._save
     monkeypatch.setattr(push_mgr.store, "_save", MagicMock(side_effect=OSError("disk full")))
     told = call(pane_id="%4", hours=1)
     assert told["status"] == "snoozed" and "may not notify again" in told["note"]
@@ -591,6 +605,13 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     assert 3500 < row["until"] - time.time() <= 3600
     on_disk = json.loads((tmp_path / "push.json").read_text())["turns"]
     assert on_disk.get("%4:100") == "t2"  # still recorded as sent
+    monkeypatch.setattr(push_mgr.store, "_save", real_save)  # the disk recovers: a retry clears it
+    assert call(pane_id="%4", hours=1)["status"] == "snoozed"
+    assert "%4:100" not in json.loads((tmp_path / "push.json").read_text())["turns"]
+    # A Chat turn the user typed past: its later snooze is declined, as a card would be.
+    meter.superseded = True
+    assert call(pane_id="%5")["reason"] == live._DECLINED["superseded"]
+    meter.superseded = False
     (tmp_path / "bad.json").write_text("{not json")  # and one that can't even be read
     for hours, broken in [(2, OSError), (3, RecursionError)]:  # too deeply nested, too
         push_mgr.store = push.PushStore(tmp_path / "bad.json")

@@ -961,6 +961,9 @@ class Watcher:
             pane_birth = shown.get("birth") or self._birth.get(pane_id)
             if birth and pane_birth and pane_birth != birth:
                 return "birth_mismatch", None
+            # The card outlived its process: gone, or its id reused, and not yet republished.
+            if pane_birth != self._birth.get(pane_id):
+                return "birth_mismatch", None
             if not self._is_needs_you(shown):
                 return "not_needs_you", None
             ask_digest, server = shown["ask_id"], self._server
