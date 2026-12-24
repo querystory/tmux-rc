@@ -90,6 +90,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   let picking = false, held = false, hold; const picked = new Set(); // select mode: the urls picked to merge
   const holding = new Map(); // url -> the open hold form: its kind, "held" (Not yet) or "later", the head it holds and what is typed
   const sending = new Set(); // the urls whose hold is on its way
+  const unfocus = (el) => el.contains(document.activeElement) && document.activeElement.blur();
   const kept = new Map(); // url -> the hold just saved, drawn until a reading of the board has it (one begun before the save does not)
   // Each reading of the board (`fresh`), and the one on screen as a hold saves, with those holds on it
   // until a reading has them, while its head stands: a Later over by then, like the board, shows none.
@@ -127,6 +128,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (form.when && !Number.isFinite(until)) return notice("That time is too far off. Try a day or a time.", 6000);
     if (sending.has(p.url)) return;
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
+    unfocus(form);
     sending.add(p.url); render(); // its fields locked, in every redraw: what is sent is what was typed
     let saved = false;
     try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until })); keep(data, false); saved = true; }
@@ -261,7 +263,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (button?.dataset.act === "send") ask(p, pane(p.pane));
     if (["held", "later", "unhold"].includes(button?.dataset.act)) {
       const line = button.closest("article"); // before render() replaces the button
-      if (button.dataset.act === "unhold") holding.delete(p.url); else if (holding.get(p.url)?.kind !== button.dataset.act) holding.set(p.url, { kind: button.dataset.act, head: p.head });
+      if (button.dataset.act === "unhold") { unfocus(line); holding.delete(p.url); } else if (holding.get(p.url)?.kind !== button.dataset.act) holding.set(p.url, { kind: button.dataset.act, head: p.head });
       render(); line.querySelector(".pr-hold :is(input, textarea)")?.focus();
     }
     if (button?.dataset.act !== "resume" || button.disabled) return;
@@ -271,9 +273,10 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   });
   card.addEventListener("input", (e) => { const form = e.target.closest(".pr-hold"); if (form) Object.assign(holding.get(form.closest("article")._pr.url) || {}, { [e.target.name]: e.target.value }); });
   card.addEventListener("submit", (e) => { e.preventDefault(); holdPr(e.target.closest("article")._pr, e.target); });
-  // A tap on the form's buttons leaves the focus in its box: the typing ending mid-tap brings the
-  // tab bar back over the screen's foot, under the finger, and the release would land on it.
-  card.addEventListener("mousedown", (e) => { if (e.target.closest(".pr-hold button")) e.preventDefault(); });
+  // A tap on a hold's buttons leaves the focus in its box: the typing ending mid-tap brings the tab
+  // bar back over the screen's foot, under the finger, and the release would land on it. The typing
+  // ends once the tap has done its work (unfocus): a box taken away ends nothing in every browser.
+  card.addEventListener("mousedown", (e) => { if (e.target.closest(".pr-hold button, [data-act=held], [data-act=later]")) e.preventDefault(); });
   // `merge` is the button on a ready one wherever else it is shown, and `ask` what a tap on it does.
   return { card, render, refresh, ask, merge: (p) => p.state === "ready" ? button(p) : "" };
 }

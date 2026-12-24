@@ -262,6 +262,18 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     const at = await cancel.boundingBox();
     await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
     await line.locator(".pr-hold").waitFor({ state: "detached", timeout: 2000 });
+    await page.locator("#list-nav").waitFor({ timeout: 2000 }); // and the typing is over: the tabs are back
+    // Typing in its box, a tap on Later at the screen's foot switches the form: the line above opened, to put it there.
+    const above = page.locator(".prs-view article", { hasText: "#413" }).locator("[data-pr-open]");
+    await above.click();
+    await line.getByRole("button", { name: "Not yet" }).click();
+    const switcher = line.getByRole("button", { name: "Later" });
+    await switcher.evaluate((b) => b.scrollIntoView({ block: "end" }));
+    const to = await switcher.boundingBox();
+    await page.touchscreen.tap(to.x + to.width / 2, to.y + to.height / 2);
+    await line.locator("input[name=when]").waitFor({ timeout: 2000 });
+    await line.getByRole("button", { name: "Cancel" }).click();
+    await above.click();
     await line.getByRole("button", { name: "Later" }).click();
     await line.locator("input[name=when]").fill("tonight");
     // Its reason, up to the server's 2,000 characters (not UTF-16 units), reaches the PR's session on
