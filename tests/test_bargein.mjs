@@ -152,3 +152,14 @@ test("a mute forgets how long the room was loud", () => {
   }
   assert.deepEqual(acts, ["duck", "stop"]);  // no early "ended" from loud time before the mute
 });
+
+test("a long request whose syllables are split by quick gaps is speech, not the room", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push(act); }
+  for (let i = 0; i < 1000; i++) {  // 20 s: a 40 ms gap every 280 ms, loud and soft syllables
+    const t = i % 14, level = t >= 12 ? 0.001 : (Math.floor(i / 14) % 2 ? 0.025 : 0.06);
+    const act = heard(level, 0, FRAME_S, false); if (act) acts.push(act);
+  }
+  assert.deepEqual(acts, ["duck", "stop"]);
+});

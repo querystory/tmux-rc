@@ -14,11 +14,13 @@ const GAP_S = 0.1; // a pause this short is still the same burst
 const QUIET_S = 0.3; // this long without speech, the user has stopped
 const LONGEST_S = 10; // loud this long without a pause is the room, however it varies
 const DIP_S = 0.05; // quiet no longer than this is a dip in a noise, not a pause in speech
+const DIP_EVERY_S = 0.5; // dips closer together than this are speech's own rhythm
 
 export function bargeIn() {
   let floor = null, echo = 0.25, speech = 0, gap = 0, idle = 0, state = "idle";
   let mean = 0, wobble = 0;  // the mic level's recent average, and how far it strays from it
   let unbroken = 0;  // seconds loud with no pause (a dip aside): speech always has pauses
+  let sinceDip = Infinity;  // seconds since the last dip began
   // `level` is the RMS of one frame of mic, `seconds` long; `played`, of the voice Live
   // played just then; `armed`, whether Live is talking, so there is anything to talk over
   // (unarmed, it learns the room and follows an interruption to its end, and starts none).
@@ -27,6 +29,7 @@ export function bargeIn() {
   // frame.quiet(): back to idle (a mute), keeping what it learned of the room and the echo.
   const frame = (level, played, seconds = FRAME_S, armed = true) => {
     floor ??= Math.max(level, MIN_LEVEL / OVER_FLOOR);
+    sinceDip += seconds;
     wobble += 0.1 * (Math.abs(level - mean) - wobble); mean += 0.1 * (level - mean);
     const loud = level > Math.max(MIN_LEVEL, floor * OVER_FLOOR, echo * played * OVER_ECHO);
     // Live falling quiet for long while ducked: whatever was starting was not over its voice.
@@ -47,8 +50,12 @@ export function bargeIn() {
     // The room is learned between bursts: during one, the quieter syllables are still speech.
     if (level < floor || state === "idle") floor += (level < floor ? 0.3 : 0.02) * (level - floor);
     if (state === "idle" && played > MIN_LEVEL) echo += 0.05 * (Math.min(level / played, 1) - echo);
+    // A pause resets the noise timer, and so do dips as often as syllables: a noise's
+    // momentary dips are rare.
+    if (!gap && sinceDip < DIP_EVERY_S) unbroken = 0;
+    if (!gap) sinceDip = 0;
     gap += seconds;
-    if (gap > DIP_S) unbroken = 0;  // a pause, not a noise's momentary dip
+    if (gap > DIP_S) unbroken = 0;
     if (state === "ducked" && gap > GAP_S) { state = "idle"; speech = 0; return "release"; }
     if (state === "stopped" && gap >= QUIET_S) { state = "idle"; speech = 0; return "ended"; }
     if (state === "idle") speech = 0;
