@@ -265,7 +265,8 @@ def opt(root: Path, name: str, on: bool) -> str:
 
 
 def _refused(root: Path, name: str, on: bool) -> str | None:
-    if not scratch.folder_name(name) or (on and not _indexed(scratch.named(root, name))):
+    if not scratch.folder_name(name) or (on and not _indexed(
+            scratch.named(root, name, fresh=True))):
         return f"{name} is not a folder of {root} with an index.html or index.md"
     return None
 

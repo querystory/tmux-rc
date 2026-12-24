@@ -746,20 +746,15 @@ class PushManager:
         self._marked = {k: v for k, v in self._marked.items() if k in self._waiting}
         self._published = {k: v for k, v in self._published.items() if k in self._mtimes}
         # And an updating one each time: a fresh asset reads as pending for a minute, a change
-        # in time alone that no mtime shows. On a scan-mode switch, check every waiting folder
-        # too so a pending page that landed across the switch never loses its Ready alert.
-        # And a published one: a file changed in place, or below its top, changes neither its
-        # folder's mtime nor its meta.json.
-        waiting = {name for (name, _), verb in self._waiting.items()
-                   if switched or verb == "Updated"}
-
-        def moved(name: str, at) -> bool:
-            if seen is None:
-                return True
-            return (name not in seen) if switched else (seen.get(name) != at)
-
+        # in time alone that no mtime shows. And a published one: a file changed in place, or
+        # below its top, changes neither its folder's mtime nor its meta.json.
+        waiting = {name for (name, _), verb in self._waiting.items() if verb == "Updated"}
+        # On a scan-mode switch (disk <-> index), recheck every existing folder once so a
+        # brand-new or half-written page that finished across the switch is never missed,
+        # while _done and _published still prevent duplicate alerts or republishes.
         for name in [n for n, at in self._mtimes.items()
-                     if moved(n, at) or n in waiting or n in self._published]:
+                     if switched or seen is None or seen.get(n) != at
+                     or n in waiting or n in self._published]:
             item = (self.scratch_index.get(name) if indexed
                     else scratch.read(self.scratch, self.scratch / name))
             key = item and (name, item["inode"])
@@ -768,10 +763,13 @@ class PushManager:
                 self._published[name] = item["listing"]
             elif item:
                 self._published.pop(name, None)
+            changed = (seen is None or seen.get(name) != self._mtimes[name]
+                       if not switched else (
+                           name not in seen or key in self._waiting
+                           or (bool(item and item["publish"]) and was is None)))
             if item and not (item["pending"] or item["revising"]) and (
-                    moved(name, self._mtimes[name]) or item["publish_failed"]
-                    or was not in (None, item["listing"])
-                    or (switched and key in self._waiting)):
+                    changed or item["publish_failed"]
+                    or was not in (None, item["listing"])):
                 self.settled(item)  # its published copy follows (scratch_publish.ready), or
                 # a failed one is tried again (when its backoff allows)
             if item:  # a folder replaced under its name: the old one's wait is over

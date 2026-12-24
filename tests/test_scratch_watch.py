@@ -689,6 +689,78 @@ def test_publish_sync_rechecks_disk_under_lock_despite_stale_cache(tmp_path, mon
             # Cached read is still stale, but _sync must check disk fresh and skip uploading.
             assert not scratch.named(root, "site")["revising"]
             assert scratch_publish._sync(root, "site", tmp_path) is False
+            # Enabling publishing also checks disk fresh (index.html deleted before watch batch).
+            (page / "index.html").unlink()
+            assert scratch_publish._refused(root, "site", on=True) is not None
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_unrelated_hidden_edit_does_not_bump_revision_or_republish(tmp_path):
+    root = tmp_path / "scratch"
+    page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
+    (page / ".git").mkdir()
+
+    async def scenario():
+        index = ScratchIndex(root, debounce=30)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            clock, watcher = [100.0], Watcher()
+            service, _sender = manager(tmp_path, watcher, clock)
+            service.scratch, service.scratch_index = root, index
+            settled: list[str] = []
+            service.settled = lambda item: settled.append(item["name"])
+
+            service.landed()
+            assert settled == ["site"]
+            rev_before = index.revisions()["site"]
+
+            # Writing an unrelated hidden file (.git/index) must not bump rev or republish.
+            (page / ".git" / "index").write_text("git state")
+            await asyncio.sleep(0.15)
+            assert index.revisions()["site"] == rev_before
+            service.landed()
+            assert settled == ["site"]
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_push_manager_catches_fresh_page_created_across_scan_mode_switch(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    root = tmp_path / "scratch"
+    # Existing folder starts with only a half-written meta.json (not yet in _waiting).
+    fast = root / "fast"
+    fast.mkdir(parents=True)
+    (fast / "meta.json").write_text('{"title": "Fast", "created": "')
+    monkeypatch.setattr(push.scratch, "made_in", lambda *_: True)
+
+    async def scenario():
+        clock, watcher = [100.0], Watcher()
+        index = ScratchIndex(root, debounce=30)
+        service, sender = manager(tmp_path, watcher, clock)
+        service.scratch, service.scratch_index = root, index
+        service.shoot = lambda _item: None
+        service.store.upsert(subscription())
+
+        # Disk mode sees "fast" folder already present, unreadable -> not in _waiting or _done.
+        service.landed()
+        assert service._waiting == {} and sender.payloads == []
+
+        # Before watcher seeds and switches scan mode, fast finishes writing with a fresh stamp.
+        made = datetime.now(UTC).isoformat()
+        (fast / "meta.json").write_text(f'{{"title": "Fast", "created": "{made}"}}')
+        (fast / "index.html").write_text("<title>Fast</title>")
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            service.landed()
+            assert [p["title"] for p in sender.payloads] == ["Ready: Fast"]
         finally:
             await index.stop()
 

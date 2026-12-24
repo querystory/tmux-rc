@@ -231,7 +231,9 @@ class ScratchIndex:
             with self._lock:
                 if closed.is_set():
                     return False
-                self._items = {i["name"]: i for i in listed}
+                self._items = {
+                    i["name"]: {k: v for k, v in i.items() if k != "missed"} for i in listed
+                }
                 self._pending = {i["name"] for i in listed if i["pending"]}
                 self._newest = newest
                 self._rev += 1
@@ -290,6 +292,7 @@ class ScratchIndex:
                 if not self._active:
                     return
                 for name, (item, present, newest) in updates.items():
+                    old_item = self._items.get(name)
                     if item is None:
                         self._items.pop(name, None)
                         self._pending.discard(name)
@@ -301,8 +304,9 @@ class ScratchIndex:
                             self._pending.discard(name)
                     if present:
                         self._newest[name] = newest
-                        self._rev += 1
-                        self._revs[name] = self._rev
+                        if name not in self._revs or item != old_item:
+                            self._rev += 1
+                            self._revs[name] = self._rev
                     else:
                         self._newest.pop(name, None)
                         self._revs.pop(name, None)
