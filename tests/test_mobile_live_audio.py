@@ -1300,6 +1300,30 @@ ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 frames(0.2, 3); wall += 3000; frames(0.001, 2);
 const last = sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over');
 assert.deepEqual(last.slice(-2).map((m) => m.act), ['duck', 'release']);
+// mic_ms is this socket's mic clock: audio dropped under backpressure still counts (the
+// recording pads it), and a new socket starts from zero.
+frames(0.001, 20); ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+sockets[0].bufferedAmount = 1e9; frames(0.001, 20); sockets[0].bufferedAmount = 0;
+const sentBefore = sockets[0].sent.filter((m) => JSON.parse(m).action === 'audio').length;
+frames(0.001, 5); frames(0.2, 2);
+const dropped = sockets[0].sent.map((m) => JSON.parse(m));
+assert.ok(dropped.filter((m) => m.action === 'audio').length > sentBefore, 'audio flows again');
+const duck = dropped.filter((m) => m.action === 'talk_over').at(-1);
+const lost = dropped.filter((m) => m.action === 'audio').reduce((n, m) => n + (m.lost_ms || 0), 0);
+assert.ok(lost > 0 && duck.act === 'duck', 'a duck after a drop');
+const upto = dropped.indexOf(duck), audio = dropped.slice(0, upto).filter((m) => m.action === 'audio');
+const clock = audio.reduce((ms, m) => ms + Buffer.from(m.data, 'base64').length / 32
+                           + (m.lost_ms || 0), 0);
+assert.ok(Math.abs(duck.mic_ms - clock) < 60, `on the recording's clock (${duck.mic_ms} vs ${clock})`);
+frames(0.001, 30);
+sockets[0].onclose({code: 1006}); [...timers].forEach((fn) => fn());
+sockets.at(-1).onmessage({data: JSON.stringify({type: 'status', status: 'listening',
+                                                frame_ms: 40, talk_over: 'phone'})});
+const fresh = sockets.at(-1); for (let i = 0; i < 5; i++) fresh.onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(3000), sample_rate: 16000})}); playNow(5);
+frames(0.001, 10); frames(0.2, 2);
+const first = fresh.sent.map((m) => JSON.parse(m)).find((m) => m.action === 'talk_over');
+assert.ok(first && first.mic_ms < 1000, `a new socket's mic clock starts over (${first?.mic_ms})`);
 """)
 
 
