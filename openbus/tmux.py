@@ -434,15 +434,14 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
                 cmd, input=stdin, capture_output=True, text=True, check=True, timeout=10, env=env,
             ).stdout
         except (FileNotFoundError, PermissionError):
-            # Re-resolve once if a cached tmux path moved or disappeared before execve.
+            # Re-resolve once if a cached tmux path moved or cannot start before execve;
+            # fall back to bare "tmux" so PATH search can try the next installation.
             if prefix or binary == "tmux":
                 raise
             with _meta_lock:
                 _tmux_bin_cache.clear()
             resolved = _tmux_bin(path_env)
-            if resolved == binary:
-                raise
-            cmd[0] = resolved
+            cmd[0] = "tmux" if resolved == binary else resolved
             return subprocess.run(
                 cmd, input=stdin, capture_output=True, text=True, check=True, timeout=10, env=env,
             ).stdout
@@ -559,7 +558,7 @@ def server_uid(*, strict: bool = False) -> str:
         and after_stat == before_stat
         and os.path.realpath(sock_path) == os.path.realpath(expected_sock)
     )
-    ident = (uid, pid, birth, sock_path, *after_stat) if birth and same_sock else None
+    ident = (uid, pid, birth, expected_sock, *after_stat) if birth and same_sock else None
     with _meta_lock:
         prev = _server_uid_cache.get(skey)
         _server_uid = uid
@@ -597,8 +596,8 @@ def server_running() -> bool:
 
 
 def prefix_key() -> str:
-    """The tmux prefix key (e.g. 'C-a'), auto-detected for state display and legacy
-    clients (tapping Prefix uses send_prefix instead). Falls back to C-b."""
+    """The tmux prefix key (e.g. 'C-a'), sent in `/api/state` as a compatibility fallback
+    for older peers/clients (current clients use `send_prefix`). Falls back to C-b."""
     skey = _socket_key()
     live = _verified_server(skey)
     now = time.monotonic()

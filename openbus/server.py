@@ -1115,7 +1115,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
             "msg"
         ],  # transient; UI shows it subtly, not a big banner
         "usage": usage_totals(),  # running tokens/cost/calls/errors for the top-bar readout
-        "prefix": tmux.prefix_key(),  # auto-detected tmux prefix, so the phone button matches
+        "prefix": tmux.prefix_key(),  # compatibility fallback for older clients/peers
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
         "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)

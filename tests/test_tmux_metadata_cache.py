@@ -149,6 +149,54 @@ def test_server_uid_does_not_cache_when_socket_swaps_mid_call(monkeypatch, tmp_p
     assert len(calls) == 2
 
 
+def test_symlink_socket_retarget_invalidates_uid_prefix_and_env(monkeypatch, tmp_path):
+    """If $TMUX points to a symlink that is repointed from live server A to server B while
+    A stays alive, _verified_server() follows the symlink and invalidates uid, prefix, and env."""
+    sock_a, sock_b = tmp_path / "a.sock", tmp_path / "b.sock"
+    sock_a.touch()
+    sock_b.touch()
+    link = tmp_path / "current.sock"
+    link.symlink_to(sock_a)
+    monkeypatch.delenv("TMUXRC_TMUX_SOCKET", raising=False)
+    monkeypatch.setenv("TMUX", f"{link},4100,0")
+
+    stats = {
+        "4100": _stat_line("4100", "tmux: server", "S", "8100"),
+        "4200": _stat_line("4200", "tmux: server", "S", "8200"),
+    }
+    monkeypatch.setattr(T, "proc_read", lambda pid, name: stats.get(pid, "")
+                        if name == "stat" else "")
+    active = ["a"]
+
+    def fake_run(argv):
+        if argv[0] == "display-message":
+            return f"4100\t{sock_a}\n" if active[0] == "a" else f"4200\t{sock_b}\n"
+        if argv[0] == "show-options":
+            return "prefix C-a\n" if active[0] == "a" else "prefix C-x\n"
+        if argv[0] == "show-environment":
+            return "DEMO=from-A\n" if active[0] == "a" else "DEMO=from-B\n"
+        raise AssertionError(f"unexpected call: {argv}")
+
+    monkeypatch.setattr(T, "_run", fake_run)
+
+    uid_a = T.server_uid()
+    assert uid_a.endswith(":4100")
+    assert T.prefix_key() == "C-a"
+    assert T.show_env("demo") == {"DEMO": "from-A"}
+
+    # Repoint the symlink to B while A's process and socket file remain untouched.
+    repoint = tmp_path / "current-new.sock"
+    repoint.symlink_to(sock_b)
+    repoint.replace(link)
+    active[0] = "b"
+
+    assert T.prefix_key() == "C-x"
+    assert T.show_env("demo") == {"DEMO": "from-B"}
+    uid_b = T.server_uid()
+    assert uid_b.endswith(":4200")
+    assert uid_b != uid_a
+
+
 def test_server_uid_invalidates_on_zombie_or_recycled_pid_or_ttl(monkeypatch, tmp_path):
     clock = [200.0]
     monkeypatch.setattr(T.time, "monotonic", lambda: clock[0])
@@ -458,6 +506,20 @@ def test_tmux_bin_caches_expires_recovers_and_defers_for_prefix_wrappers(monkeyp
     (dir_a / "tmux").unlink()
     assert T._run(["-V"]).strip() == "from-b"
 
+    # If the cached path fails to start (e.g. broken shim) and shutil.which still picks it,
+    # _run falls back once to bare "tmux" so PATH search can reach the next installation.
+    attempts = []
+
+    def fake_subproc(cmd, **kw):
+        attempts.append(cmd[0])
+        if cmd[0] != "tmux":
+            raise FileNotFoundError(cmd[0])
+        return SimpleNamespace(stdout="fallback-ok\n")
+
+    monkeypatch.setattr(T.subprocess, "run", fake_subproc)
+    assert T._run(["-V"]).strip() == "fallback-ok"
+    assert attempts == [str(dir_b / "tmux"), "tmux"]
+
     # Wrapper launches (e.g. systemd-run --scope) pass plain "tmux" so the wrapper resolves
     # PATH fresh instead of pinning a cached executable path.
     seen = []
@@ -576,8 +638,7 @@ def test_real_isolated_tmux_unlinked_socket_replacement(monkeypatch, tmp_path):
     sock = f"tmuxrc-swap-{os.getpid()}-{tmp_path.name}"
     pane_a: str | None = None
     pane_b: str | None = None
-    sock_a_moved = str(tmp_path / "server-a.sock")
-    moved = False
+    sock_a_moved: str | None = None
     clean_env = {k: v for k, v in os.environ.items() if k != "TMUX"}
     try:
         pane_a = _start_isolated_tmux(monkeypatch, sock, str(tmp_path))
@@ -590,10 +651,10 @@ def test_real_isolated_tmux_unlinked_socket_replacement(monkeypatch, tmp_path):
         assert T.prefix_key() == "C-a"
         assert T.show_env("demo")["DEMO_VAR"] == "from-A"
 
-        # Rename A's socket aside (keeping A alive and reachable for clean pane teardown),
-        # then start server B at the original socket path.
+        # Rename A's socket beside itself on the same filesystem (avoiding EXDEV and
+        # keeping sun_path short) while leaving A alive and reachable for teardown.
+        sock_a_moved = f"{sock_path}.a"
         os.rename(sock_path, sock_a_moved)
-        moved = True
         pane_b = _start_isolated_tmux(monkeypatch, sock, str(tmp_path))
         subprocess.run(["tmux", "-L", sock, "set-option", "-g", "prefix", "C-x"],
                        check=True, env=clean_env)
@@ -617,6 +678,6 @@ def test_real_isolated_tmux_unlinked_socket_replacement(monkeypatch, tmp_path):
             subprocess.run(["tmux", "-L", sock, "kill-pane", "-t", pane_b], check=False,
                            env=clean_env)
         if pane_a:
-            target = ["-S", sock_a_moved] if moved else ["-L", sock]
+            target = ["-S", sock_a_moved] if sock_a_moved else ["-L", sock]
             subprocess.run(["tmux", *target, "kill-pane", "-t", pane_a], check=False,
                            env=clean_env)
