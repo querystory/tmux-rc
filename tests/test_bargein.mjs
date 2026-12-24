@@ -126,3 +126,29 @@ test("a long request with short pauses between its words is speech, not the room
   }
   assert.deepEqual(acts, ["duck", "stop"]);
 });
+
+test("a noise with a momentary dip every second still becomes the room", () => {
+  const r = noise(4), heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push([act, i]); }
+  for (let i = 0; i < 1000; i++) {
+    const level = i % 50 === 49 ? 0.001 : 0.02 * (0.75 + 0.5 * r());  // a 20 ms dip each second
+    const act = heard(level, 0, FRAME_S, false); if (act) acts.push([act, 20 + i]);
+  }
+  assert.deepEqual(acts.map(([act]) => act), ["duck", "stop", "ended"]);
+  assert.ok(acts[2][1] * FRAME_S < 12, `ended at ${acts[2][1] * FRAME_S} s`);
+});
+
+test("a mute forgets how long the room was loud", () => {
+  const heard = bargeIn(), acts = [];
+  const talk = (i) => (i % 2 ? 0.04 : 0.06);  // speech-like: never steady
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) heard(talk(i), 0.01);  // an interruption...
+  for (let i = 0; i < 475; i++) heard(talk(i), 0, FRAME_S, false);  // ...9.5 s of talking
+  heard.quiet();  // a mute
+  for (let i = 0; i < 20; i++) { const act = heard(talk(i), 0.01); if (act) acts.push(act); }
+  for (let i = 0; i < 100; i++) {
+    const act = heard(talk(i), 0, FRAME_S, false); if (act) acts.push(act);
+  }
+  assert.deepEqual(acts, ["duck", "stop"]);  // no early "ended" from loud time before the mute
+});

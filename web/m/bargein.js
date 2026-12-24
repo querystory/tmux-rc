@@ -12,12 +12,13 @@ const MIN_LEVEL = 0.0002; // -74 dBFS: below it is a dead mic, not a quiet room
 const STOP_S = 0.25; // talking on this long stops Live; a cough or a word less only ducks it
 const GAP_S = 0.1; // a pause this short is still the same burst
 const QUIET_S = 0.3; // this long without speech, the user has stopped
-const LONGEST_S = 10; // loud this long without one quiet frame is the room, however it varies
+const LONGEST_S = 10; // loud this long without a pause is the room, however it varies
+const DIP_S = 0.05; // quiet no longer than this is a dip in a noise, not a pause in speech
 
 export function bargeIn() {
   let floor = null, echo = 0.25, speech = 0, gap = 0, idle = 0, state = "idle";
   let mean = 0, wobble = 0;  // the mic level's recent average, and how far it strays from it
-  let unbroken = 0;  // seconds loud without a single quiet frame: speech always has some
+  let unbroken = 0;  // seconds loud with no pause (a dip aside): speech always has pauses
   // `level` is the RMS of one frame of mic, `seconds` long; `played`, of the voice Live
   // played just then; `armed`, whether Live is talking, so there is anything to talk over
   // (unarmed, it learns the room and follows an interruption to its end, and starts none).
@@ -46,13 +47,14 @@ export function bargeIn() {
     // The room is learned between bursts: during one, the quieter syllables are still speech.
     if (level < floor || state === "idle") floor += (level < floor ? 0.3 : 0.02) * (level - floor);
     if (state === "idle" && played > MIN_LEVEL) echo += 0.05 * (Math.min(level / played, 1) - echo);
-    gap += seconds; unbroken = 0;
+    gap += seconds;
+    if (gap > DIP_S) unbroken = 0;  // a pause, not a noise's momentary dip
     if (state === "ducked" && gap > GAP_S) { state = "idle"; speech = 0; return "release"; }
     if (state === "stopped" && gap >= QUIET_S) { state = "idle"; speech = 0; return "ended"; }
     if (state === "idle") speech = 0;
     return undefined;
   };
-  frame.quiet = () => { state = "idle"; speech = gap = idle = 0; };
+  frame.quiet = () => { state = "idle"; speech = gap = idle = unbroken = 0; };
   frame.talking = () => state !== "idle" && gap === 0;  // the user audible this very frame
   return frame;
 }
