@@ -889,7 +889,7 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pan
                      or not c["session"] or c["session"] in mine}
     files = _files(root, *(root / n for n in names)) if names else {}  # one find for them all
     listed = sorted(filter(None, (read(root, root / n, files.get(n, [])) for n in names)),
-                    key=lambda i: -i["updated"])
+                    key=lambda i: (-i["updated"], i["name"]))
     resolve(listed, states, profiles, pane_of)
     return [thumbed(i) for i in listed if i["pane"] == pane]
 

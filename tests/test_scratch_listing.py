@@ -833,7 +833,10 @@ def test_a_panes_pages_never_wait_for_the_author_search(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_history, "get_many", lambda ids: {
         "s1": {"session_id": "s1", "running": {"tmux_pane": "%9"}}} if "s1" in ids else {})
     _folder(tmp_path, "mine", time.time() - 60, {"pane": "%9"})
-    _folder(tmp_path, "late", time.time() - 30, {"pane": "%4"})  # its writer runs in %9
+    late = _folder(tmp_path, "late", time.time() - 30, {"pane": "%4"})  # its writer runs in %9
+    old = time.time() - 3 * 86400  # its meta.json days older than its page, its first search missed
+    os.utime(late / "meta.json", (old, old))
+    scratch._missed[("late", late.stat().st_ino, "")] = time.time() - 2 * scratch._RETRY
     _folder(tmp_path, "theirs", time.time() - 60, {"pane": "%4", "agent_session": "s2"})
     read, real = [], scratch.read
     monkeypatch.setattr(scratch, "read", lambda root, f, files=None: read.append(f.name)
