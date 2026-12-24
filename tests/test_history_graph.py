@@ -244,15 +244,16 @@ def test_a_removed_worktree_joins_a_job_whose_checkout_only_an_old_root_names(
 def test_a_removed_worktree_finds_a_checkout_only_its_fork_worktree_uses(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
     monkeypatch.setattr(history_graph, "_temp", set)
-    main = checkout(tmp_path / "e" / "lib", "https://gitlab.example/team/tools/lib.git",
-                    shared=True)  # a nested group
-    fork = tmp_path / "e" / "lib-fork"
+    main = checkout(tmp_path / "e" / "lib", "https://gitlab.example/team/pull/lib.git")
+    fork = tmp_path / "e" / "lib-fork"  # a nested group named pull, and a fork's own origin
     git("-C", main, "worktree", "add", "-q", "--orphan", "-b", "z", fork)
     git("-C", fork, "config", "--worktree", "remote.origin.url",
         "https://gitlab.example/me/lib.git")
+    assert git("-C", fork, "remote", "get-url", "origin") != git("-C", main, "remote",
+                                                                   "get-url", "origin")
     entry(tmp_path, "claude", "fork", cwd=str(fork), typed=1, branches=["z"])
     entry(tmp_path, "claude", "gone", cwd="/srv/removed/wt-4", typed=1, branches=["z"],
-          prs=["https://gitlab.example/team/tools/lib/pull/2"])
+          prs=["https://gitlab.example/team/pull/lib/pull/2"])
     nodes = history_graph.sessions(7)
     assert [n["repo"] for n in nodes] == ["lib", "lib"]
     assert set(history_graph._edges(nodes)) == {("claude:/fork", "claude:/gone")}

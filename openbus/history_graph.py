@@ -44,17 +44,19 @@ def _repo(cwd: str) -> tuple[str, str, set[str]] | None:
 def _checkout(folder: Path) -> tuple[str, str, set[str]] | None:
     """Named once per repository, from its shared origin, else its main worktree's folder,
     so every worktree shows one name whatever remote it fetches from. Its origins are the
-    shared one and this worktree's own, each a host/owner/name a PR link can match."""
+    shared one, as written and as insteadOf rewrites it, and this worktree's own: each a
+    host/owner/name a PR link can match."""
     common = _git("-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
         return None
     common = common.strip()
     shared = _remote(_git("--git-dir", common, "remote", "get-url", "origin") or "")
+    written = _remote(_git("--git-dir", common, "config", "remote.origin.url") or "")
     here = _remote(_git("-C", str(folder), "remote", "get-url", "origin") or "")
     listing = _git("--git-dir", common, "worktree", "list", "--porcelain") or ""
     main = listing.partition("\n")[0].removeprefix("worktree ") or common
     name = shared[2] if shared else Path(main).name.removesuffix(".git")
-    return common, name, {_alias(r) for r in (shared, here) if r}
+    return common, name, {_alias(r) for r in (shared, written, here) if r}
 
 
 def _remote(url: str) -> tuple[str, str, str] | None:
@@ -69,7 +71,9 @@ def _remote(url: str) -> tuple[str, str, str] | None:
     else:
         host, _, path = url.partition(":")
         host = host.rpartition("@")[2]
-    parts = path.partition("/pull/")[0].strip("/").removesuffix(".git").split("/")
+    head, pull, number = path.rstrip("/").rpartition("/pull/")
+    path = head if pull and number.isdigit() else path  # a PR link's repository
+    parts = path.strip("/").removesuffix(".git").split("/")
     host = "github.com" if host.lower() == "ssh.github.com" else host  # GitHub's SSH over 443
     return (host, "/".join(parts[:-1]), parts[-1]) if host and len(parts) > 1 else None
 
