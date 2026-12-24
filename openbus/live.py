@@ -68,6 +68,7 @@ def enabled() -> bool:
 # Ambient [tmux update] messages: at most one per this many seconds, and only when the
 # watcher's state_version moved (the same change signal /api/state long-polls on).
 UPDATE_MIN_SECONDS = 2.5
+SCREEN_LABEL = "screen (a link here: say where it is, never copy it out):"
 # Screen tail sent per pane in the connect snapshot and in post-type refreshes. Enough
 # to answer "what's it doing / asking"; SCREEN_BUDGET_CHARS below is what keeps N of
 # these cheap — the per-pane cap alone is not.
@@ -392,7 +393,9 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
             f" (a menu: {' / '.join(map(_flat, menu))})" if menu
             else " (a menu)" if menu is not None else ""))
     if screen:
-        parts.append(f"screen:\n{screen}")
+        # Said here, where a link on the screen is read: the replay gave the URL whole in
+        # every run when only the prompt's own guidance said it.
+        parts.append(f"{SCREEN_LABEL}\n{screen}")
     return "\n".join(parts)
 
 

@@ -1286,15 +1286,15 @@ def test_connect_snapshot_screen_budget():
     for i in range(30):
         assert f"headline-{i}" in ctx
     # Total screen payload is bounded: budget, plus at most one tail of overshoot.
-    screens = ctx.count("screen:\n")
+    screens = ctx.count(L.SCREEN_LABEL + "\n")
     assert screens < 30, "budget did not drop any screens"
     assert len(ctx) <= L.SCREEN_BUDGET_CHARS + L.SCREEN_TAIL_CHARS + 30 * 400
     # Priority: the ACTIVE pane always keeps its screen, however it sorts in digest
     # order; the longest-idle pane is the first to lose its own.
     active_block = ctx.split('## "p29 ')[1]
-    assert "screen:" in active_block.split("##")[0]
+    assert L.SCREEN_LABEL in active_block.split("##")[0]
     idlest_block = ctx.split('## "p28 ')[1]  # idle_seconds=2800, the stalest
-    assert "screen:" not in idlest_block.split("##")[0]
+    assert L.SCREEN_LABEL not in idlest_block.split("##")[0]
 
 
 @pytest.mark.parametrize("name", ["rm_rf", ["type_in_pane"]])

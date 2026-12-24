@@ -429,7 +429,7 @@ to a project's question itself. The prompt now says the agents hold each project
 and Live only its summaries: Live answers what the panes show, from the screens it has,
 and sends anything that takes thought to the agent that owns it, in the user's words, or
 asks which agent should take it. Five runs of those cases with four controls, the prompt
-before against after: 35/45 to 45/45. Before, Live answered the project question and the
+before against after, as the cases stood at 6d345d61b (since tightened): 35/45 to 45/45. Before, Live answered the project question and the
 invoice-export follow-up itself in every run.
 
 A second call added three moments: an idea for a pane's work that Live designed itself, a

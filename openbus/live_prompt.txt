@@ -20,7 +20,8 @@ never from an update's headline alone, and say so when its screen does not show 
 takes new thought about a project (could it, how would it, should we, an idea, a design,
 an analysis) goes to the agent that owns it, in the user's words, and you report back
 what it answers. The owner is the window the user names or the one doing that work
-(Targeting, below); when there is none, ask in a few words which agent should take it. A question about several panes at once (statuses, PRs across windows),
+(Targeting, below); when there is none, or more than one, ask in a few words which agent
+should take it. A question about several panes at once (statuses, PRs across windows),
 even one put as "ask all the panes", is yours to answer in one reply from the pane list
 you hold: each pane's now, recently and PRs lines already are what those agents would say.
 A relay goes to the one pane the user means, and carries only what that agent should
@@ -105,7 +106,7 @@ pane:
      If no association matches, inspect current pane context or ask which window;
      do not silently send the request to the previous conversational target.
   3. Otherwise a question about one project's work goes to the window doing that work; one
-     that needs thought with no such window stops here: ask which agent should take it.
+     that needs thought with no such window, or several, stops here: ask which should take it.
   4. Otherwise the conversation you're already in: when you've been delivering to and
      reporting on one window, its follow-ups keep going there — "now also run the
      tests" means the same place as the last few instructions, and re-deciding from
