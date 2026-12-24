@@ -8,7 +8,6 @@ server and the eventual multi-pane fan-out (Milestone 2) need no change.
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import hashlib
 import json
 import logging
@@ -1061,9 +1060,8 @@ class Watcher:
             for gone in self._repositories.keys() - {p.id for p in panes}:  # closed since last tick
                 self._repositories.pop(gone, None)  # must not count toward the known-repo cap
             list(self._pool.map(self._repository_for, panes))  # concurrently: each may take 2s
-        with tmux.proc_pass():  # every pane's thread shares one read of each process
-            ticks = {self._pool.submit(contextvars.copy_context().run, self._tick_pane, p): (i, p)
-                     for i, p in enumerate(panes)}
+        ticks = {self._pool.submit(tmux.in_proc_pass, self._tick_pane, p): (i, p)
+                 for i, p in enumerate(panes)}  # each pane's look reads a process once
         for future in as_completed(ticks):
             index, p = ticks[future]
             try:

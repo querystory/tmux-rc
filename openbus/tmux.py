@@ -1217,24 +1217,30 @@ def send_transaction(pane_id: str):
         yield identity
 
 
-# One pass over the fleet (a watcher tick, a usage poll) asks after the same processes from
-# several places: each pane's tree is walked for Claude, for Codex, for the account's
-# environment, about four reads for every distinct one. Inside proc_pass() a process's
-# command line, name, environment and children are read once; stat is always read afresh,
-# since its foreground group is what tells an answered password prompt.
+# One look at a pane asks after its processes from several places: its tree is walked for
+# Claude, for Codex, for the account's environment, about four reads for every distinct
+# one. Inside proc_pass() a process's command line, name, environment and children are read
+# once; stat is always read afresh, since its foreground group is what tells an answered
+# password prompt. A pass is one thread's: one pane's look, or one usage poll, so a process
+# that exits during it is seen gone on the next look, as it is if it exits just after.
 _pass: contextvars.ContextVar[dict | None] = contextvars.ContextVar("proc_pass", default=None)
 _STEADY = ("cmdline", "comm", "environ", "task/")
 
 
 @contextmanager
 def proc_pass():
-    """Share proc_read's steady reads for the rest of this block, in this context and in
-    any copied from it (contextvars.copy_context) for a pool thread."""
+    """Share proc_read's steady reads for the rest of this block, on this thread."""
     token = _pass.set({})
     try:
         yield
     finally:
         _pass.reset(token)
+
+
+def in_proc_pass(fn: Callable, *args):
+    """fn(*args) in a pass of its own: a pool job's."""
+    with proc_pass():
+        return fn(*args)
 
 
 def proc_read(pid: int | str, name: str) -> str:
