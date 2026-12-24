@@ -152,6 +152,7 @@ def _invalid(every: list) -> str | None:
     words = lambda x: isinstance(x, str) and bool(x.strip())  # noqa: E731
     if not isinstance(every, list) or not every:
         return 'the file needs {"cases": [...]}, a non-empty list'
+    panes = set(Fleet.load().panes)  # the windows the runner replays, the only ones it can send to
     names = [c.get("name") if isinstance(c, dict) else None for c in every]
     for c, name in zip(every, names, strict=True):
         if not words(name) or names.count(name) > 1:
@@ -173,10 +174,13 @@ def _invalid(every: list) -> str | None:
             if extra := set(t) - _CHECKS - {"say", "sends"}:
                 return f"{where}: {sorted(extra)} are not checks the scorer reads"
             for key in _CHECKS & set(t) - {"snoozes"}:  # a {pane: hours} map, not a list
-                if key == "sent" and not t[key] and (sends if count(sends) else sends[0]):
-                    return f"{where}: sent needs a message to accept"
+                if key in ("sent", "to") and not t[key] and (sends if count(sends) else sends[0]):
+                    return f"{where}: {key} needs an entry when the turn must send"
                 if not (isinstance(t[key], list) and all(map(words, t[key]))):
                     return f"{where}: {key} must be a list of strings"
+                own = {p.get("pane_id") for p in c.get("panes", ()) if isinstance(p, dict)}
+                if key == "to" and set(t[key]) - panes - own:  # a case's own panes replay too
+                    return f"{where}: to names a window the replay fleet lacks"
     return None
 
 

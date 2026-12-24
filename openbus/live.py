@@ -71,6 +71,7 @@ def enabled() -> bool:
 # Ambient [tmux update] messages: at most one per this many seconds, and only when the
 # watcher's state_version moved (the same change signal /api/state long-polls on).
 UPDATE_MIN_SECONDS = 2.5
+SCREEN_LABEL = "screen (a link here: say where it is, never copy it out):"
 # Screen tail sent per pane in the connect snapshot and in post-type refreshes. Enough
 # to answer "what's it doing / asking"; SCREEN_BUDGET_CHARS below is what keeps N of
 # these cheap — the per-pane cap alone is not.
@@ -462,7 +463,9 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
             f" (a menu: {' / '.join(map(_flat, menu))})" if menu
             else " (a menu)" if menu is not None else ""))
     if screen:
-        parts.append(f"screen:\n{screen}")
+        # Said here, where a link on the screen is read: the replay gave the URL whole in
+        # every run when only the prompt's own guidance said it.
+        parts.append(f"{SCREEN_LABEL}\n{screen}")
     return "\n".join(parts)
 
 
@@ -1183,8 +1186,8 @@ async def _dispatch(
         tail = await asyncio.to_thread(_screen_tail, watcher, pane_id)
         if tail:
             await _send_ambient(
-                session, f"[tmux update] {label} ({pane_id}) after your input:\n{tail}"
-            )
+                session,
+                f"[tmux update] {label} ({pane_id}) after your input, {SCREEN_LABEL}\n{tail}")
 
     if session is not None:  # none for a resumed card (_resume)
         _background(asyncio.create_task(refresh()))
@@ -1253,7 +1256,12 @@ def _foreign(text: str) -> bool:
     user's ("From the assistant", which the voice once used for its own requests), or a note
     (spelled any way). An unlabelled send, a literal command, is never read for either."""
     return bool(labelled := _labelled(text)) and (
-        not labelled[0].startswith("from the user") or _noted(text))
+        not _users(labelled[0]) or _noted(text))
+
+
+def _users(label: str) -> bool:
+    """The user's own label, exactly: nothing added to it can pass for theirs."""
+    return label.strip() in ("from the user", "from the user (via voice)")
 
 
 def _noted(text: str) -> bool:
