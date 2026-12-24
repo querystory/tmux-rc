@@ -945,9 +945,9 @@ VIEWPORT_ROWS = 150
 # context for the headline, not the live screen, and a tall window's viewport already has
 # 150 rows: sending all 500 of the window's rows, plus 200 of tmux history, in each of a
 # read's three frames (with the prior ones) made a tall pane's read cost several times a
-# short one's. The current turn goes whole, since the ask it ends on may open it. Older
-# turns alone, a 52-row window keeps 148 of its 200 history rows. Rows are counted as
-# captured, a wrapped line as one: the cut is for cost, and agent TUIs hard-wrap their output.
+# short one's. The current turn goes whole, since the ask it ends on may open it. A screen
+# of 52 inked rows with the turn begun on it keeps 148 of 200 history rows. Rows are counted
+# as captured, a wrapped line as one: the cut is for cost, and agent TUIs hard-wrap output.
 LLM_ROWS = 200
 
 

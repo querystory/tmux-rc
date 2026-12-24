@@ -1038,9 +1038,10 @@ def _obvious_idle(text: str) -> bool:
 def _model_view(text: str) -> str:
     """The capture as the model reads it (tmux.llm_view), keeping the current turn whole:
     every history row from the last one the user sent down, or all of history when the
-    turn began above it. A turn the user began on the screen keeps none; a draft in the
-    input box (_below_turn) begins no turn."""
-    if _USER_ROW_RE.search(_below_turn(_visible(text), 0)):
+    turn began above it. A turn the user began on the screen keeps none; a draft in
+    Claude's input box (_below_turn) or Codex's composer begins no turn."""
+    screen = _below_turn(_visible(text), 0)
+    if _USER_ROW_RE.search(_CODEX_COMPOSER_RE.split(screen, 1)[0]):
         return llm_view(text)
     plain = _visible(text.rpartition(VISIBLE_SCREEN)[0])
     *_, start = [None, *_USER_ROW_RE.finditer(plain)]
