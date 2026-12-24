@@ -3419,7 +3419,7 @@ if _scratch_dir:
             raise HTTPException(503, "the daemon is starting; try again")
         states, profiles, _style, pane_of = _who()
         return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of,
-                               side_by_side.owners(states))
+                               side_by_side.owners(states, pane_id))
 
     @app.get("/scratch/", include_in_schema=False)
     async def scratch_listing(archived: str | None = None, seen: str | None = None) -> Response:

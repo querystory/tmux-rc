@@ -845,10 +845,12 @@ def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[s
             and any(f"/scratch/{name}/" in told for name in (p["name"], quote(p["name"])))}
 
 
-def owners(states: list[dict]):
-    """owner for the pages of one look at scratch: only a folder some run made is looked up,
-    as made_by asks for every page whose writer no pane runs."""
-    made = {n for r in runs() for e in everyone(r) for n in e.get("made") or {}}
+def owners(states: list[dict], pane: str | None = None):
+    """owner for the pages of one look at scratch: only a folder some run made is looked up
+    (in `pane`, given one: the only owner made_by can use), as made_by asks for every page
+    whose writer no pane runs, and each look reads agent-history's index."""
+    made = {n for r in runs() for e in everyone(r) if pane in (None, e.get("pane"))
+            for n in e.get("made") or {}}
     return lambda page: owner(page, states) if page["name"] in made else None
 
 
@@ -858,16 +860,21 @@ def owner(page: dict, states: list[dict]) -> dict | None:
     is found running its writer (an Antigravity pane, a Codex one whose status bar shows no
     session): only where the writer a transcript names is that entry's conversation, or a
     subagent under it. A pane stamp alone is never enough: a daemon or a reviser writes one."""
-    def began(sid: str) -> float:  # after a fresh Continue, its conversation is the new one
-        return agent_history._when(  # noqa: SLF001 - its index's one reading of a time
-            (agent_history.indexed([sid]).get(sid) or {}).get("started"))
-    chain, sid = set(), page["session_id"]
-    while sid and sid not in chain:  # up through the subagents, each indexed under its parent
-        chain.add(sid)
-        sid = Path((agent_history.indexed([sid]).get(sid) or {}).get("entry", "")).parent.name
+    # The writer and, for a subagent, the session above it: a subagent's entry sits in its
+    # parent's folder (index/<harness>/<parent>/<id>.md), a session's own in its harness's
+    # (index/<harness>/<id>.md), so the path names the parent and no lookup climbs further.
+    # Every lookup reads the index, which holds thousands of entries.
+    sid = page["session_id"]
+    entry = (agent_history.indexed([sid]).get(sid) or {}) if sid else {}
+    parent = Path(entry.get("entry", "")).parent
+    chain = {sid, parent.name} - {"", None} if parent.name != entry.get("harness") else {sid}
     claims = [e for r in runs() for e in everyone(r) if e.get("session") in chain
-              and (e.get("made") or {}).get(page["name"]) == page["inode"]
-              and not (e.get("fresh") and began(e["session"]) < e["fresh"])]
+              and (e.get("made") or {}).get(page["name"]) == page["inode"]]
+    # after a fresh Continue, its conversation is the new one: one lookup for those to check
+    renewed = list({e["session"] for e in claims if e.get("fresh")})
+    fresh = agent_history.indexed(renewed) if renewed else {}
+    claims = [e for e in claims if not (e.get("fresh") and agent_history._when(  # noqa: SLF001
+        (fresh.get(e["session"]) or {}).get("started")) < e["fresh"])]
     if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid() or tmux.pane_dead(
             e["pane"]):  # remain-on-exit keeps an exited one
         return None

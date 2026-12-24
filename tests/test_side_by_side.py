@@ -202,9 +202,12 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     # a Codex one whose status bar shows no session): its run knows which agent's pane it is.
     run = started(client, repo, ("Codex", None), ("Claude", None))
     codex, claude = run["entries"]
-    under = {"sub-1": "conv-0", "sub-2": "sub-1", "conv-0": "codex"}  # a subagent: under its parent
+    # The index's own layout: a session in its harness's folder, every subagent (a subagent's
+    # subagent too) in its session's folder.
+    entries = {"conv-0": "/h/index/codex/conv-0.md", "sub-1": "/h/index/codex/conv-0/sub-1.md",
+               "sub-2": "/h/index/codex/conv-0/sub-2.md"}
     monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: {
-        i: {"entry": f"/index/{under[i]}/{i}.md"} for i in ids if i in under})
+        i: {"entry": entries[i], "harness": "codex"} for i in ids if i in entries})
     page(scratch_dir / "rye", 2, pane=claude["pane"], agent_session="conv-1")
     page(scratch_dir / "salt", 2, pane="%77", agent_session="sub-2")  # its subagent's subagent
     page(scratch_dir / "salt-2", 2, pane=codex["pane"])  # every Codex session stamps that pane
@@ -231,9 +234,9 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     page(scratch_dir / "rye", 4, pane=claude["pane"], agent_session="conv-1")  # another folder
     assert to("rye", [{"pane_id": "%5", "birth": "7"}]) is None
     # Continue started anew in its pane: only what it makes since is answered there.
-    under["conv-0"], begun = "codex", "2026-01-02T03:04:05Z"  # when its conversation began
+    begun = "2026-01-02T03:04:05Z"  # when its conversation began
     monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: {i: {
-        "entry": f"/index/{under[i]}/{i}.md", "started": begun} for i in ids if i in under})
+        "entry": entries[i], "harness": "codex", "started": begun} for i in ids if i in entries})
     for launched, there in ((begun, codex["pane"]), ("2026-01-02T04:00:00Z", None)):
         sbs.change(run["id"], lambda r, at=launched: r["entries"][0].update(
             fresh=datetime.fromisoformat(at).timestamp()))
@@ -1483,3 +1486,33 @@ def test_picker_reads_the_cli_catalog(repo, icon, output, expected):
                                        "request": {"subtype": "initialize"}}
     else:
         assert not request
+
+
+def test_owner_reads_the_index_at_most_twice_a_page(client, repo, scratch_dir, monkeypatch,
+                                                    tmp_path):
+    """On an index laid out as agent-history writes it, with thousands of entries, a page's
+    owner costs one lookup (two after a fresh Continue), never a climb into the harness
+    folder: climbing to "codex" as if it were a session re-read the whole index per page."""
+    index = tmp_path / "ah" / "index"
+    def entry(path, sid):
+        path.write_text(f'session_id: {json.dumps(sid)}\nharness: "codex"\n---\n')
+    (index / "codex").mkdir(parents=True)
+    for i in range(3000):  # sessions, and a subagent under each tenth
+        entry(index / "codex" / f"s{i}.md", f"s{i}")
+        if not i % 10:
+            (index / "codex" / f"s{i}").mkdir()
+            entry(index / "codex" / f"s{i}" / f"a{i}.md", f"a{i}")
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "ah"))
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    codex = run["entries"][0]
+    sbs.change(run["id"], lambda r: r["entries"][0].update(session="s10"))
+    looked = []
+    real = sbs.agent_history.indexed
+    monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: looked.append(ids) or real(ids))
+    states = [{"pane_id": e["pane"], "birth": e["birth"]} for e in run["entries"]]
+    began = time.monotonic()
+    for sid in ("a10", "s10", "s11", "nowhere"):
+        sbs.owner({"name": "p", "session_id": sid, "inode": 1}, states)
+    assert len(looked) <= 4  # one each
+    assert time.monotonic() - began < 5  # a re-read of the index per page took far longer
+    assert codex["pane"]  # (the run under test)
