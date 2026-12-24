@@ -111,9 +111,10 @@ export function extractHtmlParts(html, { origin = globalThis.location?.origin ||
   if (!html || (!includeTextOnly && !/<img\b/i.test(html))) return null;
   const parts = [];
   let text = "", started = false, lineStart = true, pending = 0;
-  const stack = []; // { tag, hidden, pre, cellCount }
+  const stack = []; // { tag, hidden, pre, foreign, cellCount }
   const hidden = () => stack.some((f) => f.hidden);
   const inPre = () => stack.some((f) => f.pre);
+  const inForeign = () => stack.some((f) => f.foreign);
   const flushBreaks = () => {
     if (!started || !pending) return;
     text = text.replace(/[ \t]+$/, "") + "\n".repeat(pending);
@@ -174,7 +175,9 @@ export function extractHtmlParts(html, { origin = globalThis.location?.origin ||
       continue;
     }
     const { attrs, selfClose: attrSelfClose } = parseAttrs(inner.slice(nameMatch[0].length));
-    const selfClose = attrSelfClose || VOID_TAGS.has(tag);
+    const isForeign = tag === "SVG" || tag === "MATH" || inForeign();
+    // HTML5 honors '/>' only on void elements and foreign (SVG/MathML) elements, never ordinary HTML.
+    const selfClose = VOID_TAGS.has(tag) || (attrSelfClose && isForeign);
     if (RAW_SKIP_TAGS.has(tag) && !selfClose) {
       const closeRe = new RegExp(`</${tag}\\s*>`, "i");
       const tail = html.slice(pos).search(closeRe);
@@ -206,7 +209,7 @@ export function extractHtmlParts(html, { origin = globalThis.location?.origin ||
         }
       }
     }
-    if (!selfClose) stack.push({ tag, hidden: hide, pre: tag === "PRE", cellCount: 0 });
+    if (!selfClose) stack.push({ tag, hidden: hide, pre: tag === "PRE", foreign: isForeign, cellCount: 0 });
   }
   text = text.replace(/[ \t]+$/, "");
   flushText();
@@ -579,24 +582,36 @@ export class Composer {
     if (parts) { this.pasteHtmlParts(parts); return; }
     this.insert(document.createTextNode(plain));
   }
-  hasContentBefore(range) {
+  // True when content precedes `range` in the editor AND the range does not start mid-block
+  // (where cloneContents() produces a partial wrapper <div> whose boundary was never removed).
+  startsNewBlockAfterContent(range) {
     let cur = range.startContainer, offset = range.startOffset;
+    let inBlock = false;
+    const hasContent = (node, limit) => {
+      for (let i = 0; i < limit; i++) {
+        const n = node.childNodes[i];
+        if (this.files.has(n) || n.nodeName === "BR" || (n.nodeType === Node.TEXT_NODE && n.nodeValue.replace(ZW, "")) || (n.nodeType === 1 && !this.pending.has(n) && n.className !== "paste-anchor")) return true;
+      }
+      return false;
+    };
     if (cur.nodeType === Node.TEXT_NODE) {
-      if (cur.nodeValue.slice(0, offset).replace(ZW, "")) return true;
+      if (cur.nodeValue.slice(0, offset).replace(ZW, "")) {
+        // Content precedes the caret in this text node: if inside a child block, it's mid-block.
+        for (let p = cur.parentNode; p && p !== this.editor; p = p.parentNode) if (p.nodeName === "DIV") return false;
+        return true;
+      }
       if (!cur.parentNode) return false;
       offset = [...cur.parentNode.childNodes].indexOf(cur);
       cur = cur.parentNode;
     }
-    while (cur) {
-      for (let i = 0; i < offset; i++) {
-        const n = cur.childNodes[i];
-        if (this.files.has(n) || n.nodeName === "BR" || (n.nodeType === Node.TEXT_NODE && n.nodeValue.replace(ZW, "")) || (n.nodeType === 1 && !this.pending.has(n) && n.className !== "paste-anchor")) return true;
-      }
-      if (cur === this.editor || !cur.parentNode) break;
+    while (cur && cur !== this.editor) {
+      if (cur.nodeName === "DIV") inBlock = true;
+      if (hasContent(cur, offset)) return !inBlock;
+      if (!cur.parentNode) return false;
       offset = [...cur.parentNode.childNodes].indexOf(cur);
       cur = cur.parentNode;
     }
-    return false;
+    return cur === this.editor && hasContent(this.editor, offset);
   }
   snapshotRange(range) {
     if (!range || range.collapsed || typeof range.cloneContents !== "function") return null;
@@ -613,7 +628,7 @@ export class Composer {
     let idx = 0;
     const fileOf = (node) => (node.className?.includes("attach-chip") && !node.className?.includes("loading")
       ? selectedFiles[idx++] ?? null : null);
-    const segments = this.segmentsOf(frag, fileOf, this.hasContentBefore(range));
+    const segments = this.segmentsOf(frag, fileOf, this.startsNewBlockAfterContent(range));
     return segments.length ? segments : null;
   }
   pasteHtmlParts(parts) {

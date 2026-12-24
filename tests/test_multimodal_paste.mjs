@@ -124,6 +124,7 @@ test("extractHtmlParts preserves text/image order, decodes full HTML5 entities, 
     <!--StartFragment-->
     <style>.hidden { color: red; }</style>
     <svg hidden/>
+    <div hidden/><img src="https://cdn.example.org/hidden-slash.png"></div>
     <p>Ji&rcaron;&iacute; at Caf&eacute &amp; &Eacute;clair: <strong>pi&ntilde;ata</strong> &#128;5 (&#x80;5) Copyright &copy2026; &mdash; 10&deg;C (&uuml;ber).</p>
     <div style="display:none"><img src="https://cdn.example.org/hidden.png"><p>secret</p></div>
     <table><tr><td>
@@ -498,6 +499,36 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
     });
     await waitTick();
     assert.deepEqual(blockRestore.segments(), [{ text: "First\n\nSecond" }]);
+
+    // 2i. Selecting mid-block ("word" in <div>First word</div> through <div>Second line</div>)
+    //     restores "First word\nSecond line" without inserting a spurious newline before "word".
+    const partialRestore = new Composer(() => {}, () => {}, {
+      fetchImage: () => Promise.reject(new Error("415")),
+    });
+    const d1 = document.createElement("div");
+    const t1 = document.createTextNode("First word");
+    d1.append(t1);
+    const d2 = document.createElement("div");
+    d2.append(document.createTextNode("Second line"));
+    partialRestore.editor.append(d1, d2);
+    const r6 = document.createRange();
+    r6.startContainer = t1; r6.startOffset = 6;
+    r6.endContainer = partialRestore.editor; r6.endOffset = 2;
+    r6.cloneContents = () => {
+      const frag = new (d1.constructor)(11, "#document-fragment");
+      const p1 = document.createElement("div"); p1.append(document.createTextNode("word"));
+      const p2 = document.createElement("div"); p2.append(document.createTextNode("Second line"));
+      frag.append(p1, p2);
+      return frag;
+    };
+    r6.deleteContents = () => { t1.nodeValue = "First "; d2.remove(); r6.endContainer = t1; r6.endOffset = 6; };
+    selection.addRange(r6);
+    partialRestore.paste({
+      getData: (t) => (t === "text/html" ? '<img src="https://cdn.example.org/fail.png">' : ""),
+      files: [],
+    });
+    await waitTick();
+    assert.deepEqual(partialRestore.segments(), [{ text: "First word\nSecond line" }]);
 
     // 3. Selecting all existing attachments at `max` and pasting replaces them cleanly;
     //    rejected paste (e.g. HEIC in Live Chat) leaves selected text intact.
