@@ -26,7 +26,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache
 
 from .agents import PROCESS_TOOLS
 
@@ -261,6 +261,109 @@ def _meaningful(name: str) -> bool:
     return bool(name) and name.lower() not in _GENERIC_NAMES and not name.isdigit()
 
 
+@lru_cache(maxsize=16)
+def _tmux_bin(path_env: str | None) -> str:
+    """Resolve `tmux` once per PATH so every _run avoids failed execve PATH probes."""
+    return shutil.which("tmux", path=path_env) or "tmux"
+
+
+_SocketKey = tuple[str | None, str | None, str | None]
+
+
+def _socket_key() -> _SocketKey:
+    return (
+        os.environ.get("TMUXRC_TMUX_SOCKET"),
+        os.environ.get("TMUX"),
+        os.environ.get("TMUX_TMPDIR"),
+    )
+
+
+_SERVER_UID_TTL = 5.0
+_PREFIX_TTL = 30.0
+_SHOW_ENV_TTL = 5.0
+_ENV_CACHE_MAX = 128
+
+_meta_lock = threading.Lock()
+_meta_gen = [0]  # bumped on invalidation so an in-flight read cannot store stale data
+_boot_id_cache: list[str] = []
+_server_uid: str | None = None
+# socket_key -> (uid, pid, birth_ticks, cached_at); birth_ticks=None forces re-query
+_server_uid_cache: dict[_SocketKey, tuple[str, str, str | None, float]] = {}
+_prefix_cache: dict[_SocketKey, tuple[str, float]] = {}
+_env_cache: dict[tuple[_SocketKey, str | None], tuple[dict[str, str], float]] = {}
+
+
+def clear_metadata_cache() -> None:
+    """Drop cached tmux server metadata (for tests and explicit resets)."""
+    global _server_uid  # noqa: PLW0603 - reset alongside the structured caches
+    with _meta_lock:
+        _meta_gen[0] += 1
+        _boot_id_cache.clear()
+        _server_uid = None
+        _server_uid_cache.clear()
+        _prefix_cache.clear()
+        _env_cache.clear()
+    _tmux_bin.cache_clear()
+
+
+def _tmux_server_birth(pid: str) -> str | None:
+    """Start ticks (field 22) of `pid` if `/proc/<pid>/stat` shows a live tmux server, else
+    None. Checking comm and non-zombie state prevents a recycled PID or a test's fake PID
+    (e.g. '1') from passing as a live tmux server."""
+    head, sep, tail = proc_read(pid, "stat").rpartition(")")
+    if not sep or head.partition("(")[2] not in ("tmux: server", "tmux"):
+        return None
+    fields = tail.split()
+    return fields[19] if len(fields) > 19 and fields[0] not in ("Z", "X") else None
+
+
+def _drop_env_for_socket(skey: _SocketKey) -> None:
+    for k in [k for k in _env_cache if k[0] == skey]:
+        del _env_cache[k]
+
+
+def _invalidate_env(skey: _SocketKey, session: str | None = None) -> None:
+    with _meta_lock:
+        _meta_gen[0] += 1
+        if session is None:
+            _drop_env_for_socket(skey)
+        else:
+            _env_cache.pop((skey, session), None)
+
+
+def _invalidate_server(skey: _SocketKey) -> None:
+    with _meta_lock:
+        _meta_gen[0] += 1
+        _prefix_cache.pop(skey, None)
+        _drop_env_for_socket(skey)
+        if entry := _server_uid_cache.get(skey):
+            _server_uid_cache[skey] = (entry[0], entry[1], None, 0.0)
+
+
+def _drop_dead_server(skey: _SocketKey) -> None:
+    with _meta_lock:
+        entry = _server_uid_cache.get(skey)
+    if entry is not None and entry[2] is not None and _tmux_server_birth(entry[1]) != entry[2]:
+        _invalidate_server(skey)
+
+
+def _boot_id(*, strict: bool) -> str:
+    with _meta_lock:
+        if _boot_id_cache:
+            return _boot_id_cache[0]
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            boot = f.read().strip()
+    except OSError:
+        if strict:
+            raise
+        return "nobootid"
+    with _meta_lock:
+        if not _boot_id_cache:
+            _boot_id_cache.append(boot)
+        return _boot_id_cache[0]
+
+
 def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None = None,
          env: dict[str, str] | None = None) -> str:
     """Run a tmux command, returning stdout. Raises on non-zero exit.
@@ -277,8 +380,9 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
     otherwise a raw TimeoutExpired would leak past them and fail a tick unexpectedly."""
     try:
         sock = os.environ.get("TMUXRC_TMUX_SOCKET")
+        path_env = os.environ.get("PATH") if env is None else env.get("PATH", "")
         return subprocess.run(
-            [*(prefix or []), "tmux", *(["-L", sock] if sock else []), *args],
+            [*(prefix or []), _tmux_bin(path_env), *(["-L", sock] if sock else []), *args],
             input=stdin, capture_output=True, text=True, check=True, timeout=10, env=env,
         ).stdout
     except subprocess.TimeoutExpired as e:
@@ -294,20 +398,40 @@ def set_env(name: str, value: str | None, session: str | None = None) -> None:
     server's global one, which new panes there inherit. A session's None marks it removed
     (-r) rather than unset, so a global value can't show through."""
     unset = ["-r" if session else "-u", name]
-    _run(["set-environment", *_env_scope(session), *(unset if value is None else [name, value])])
+    arg = unset if value is None else [name, value]
+    try:
+        _run(["set-environment", *_env_scope(session), *arg])
+    finally:
+        _invalidate_env(_socket_key(), session)
 
 
 def show_env(session: str | None = None) -> dict[str, str]:
     """A session's own environment, else the global one; a variable tmux marks removed
     ("-NAME") reads as empty. {} when tmux can't say."""
+    skey = _socket_key()
+    _drop_dead_server(skey)
+    key = (skey, session)
+    now = time.monotonic()
+    with _meta_lock:
+        hit = _env_cache.get(key)
+        if hit is not None and now - hit[1] < _SHOW_ENV_TTL:
+            return dict(hit[0])
+        gen = _meta_gen[0]
     try:
         out = _run(["show-environment", *_env_scope(session)])
     except subprocess.CalledProcessError:
         return {}
-    return {k.lstrip("-"): v for k, _, v in (line.partition("=") for line in out.splitlines())}
-
-
-_server_uid: str | None = None
+    parsed = {k.lstrip("-"): v for k, _, v in (line.partition("=") for line in out.splitlines())}
+    with _meta_lock:
+        if _meta_gen[0] == gen:
+            at = time.monotonic()
+            if len(_env_cache) >= _ENV_CACHE_MAX:
+                for k in [k for k, (_, ts) in _env_cache.items() if at - ts >= _SHOW_ENV_TTL]:
+                    del _env_cache[k]
+                if len(_env_cache) >= _ENV_CACHE_MAX:
+                    _env_cache.clear()
+            _env_cache[key] = (parsed, at)
+    return dict(parsed)
 
 
 def server_uid(*, strict: bool = False) -> str:
@@ -320,27 +444,52 @@ def server_uid(*, strict: bool = False) -> str:
     breaking if a read fails: an unreadable boot_id becomes the literal 'nobootid', and
     an unreachable tmux yields the last good uid (or '<boot>:0' if we never had one).
 
-    SUCCESS is cached, failure is not: started at boot by a systemd unit, the daemon can
-    outlive several tmux servers and — the case that bit us — start before any exists.
-    Caching the failed read froze every pane_uid at ':0' for the process's life, silently
-    fusing telemetry from unrelated tmux servers together. A pid CHANGE also re-derives:
-    same reason the watcher re-keys panes on pid, one tmux server is one identity."""
+    SUCCESS is cached while `/proc/<pid>/stat` confirms the same tmux server process is
+    still alive (within _SERVER_UID_TTL), failure is not: started at boot by a systemd
+    unit, the daemon can outlive several tmux servers and — the case that bit us — start
+    before any exists. Caching the failed read froze every pane_uid at ':0' for the
+    process's life, silently fusing telemetry from unrelated tmux servers together. A pid
+    CHANGE also re-derives: same reason the watcher re-keys panes on pid, one tmux server
+    is one identity."""
     global _server_uid  # noqa: PLW0603 - the documented cache this function exists to fill
-    try:
-        with open("/proc/sys/kernel/random/boot_id") as f:
-            boot = f.read().strip()
-    except OSError:
-        if strict: raise
-        boot = "nobootid"
+    boot = _boot_id(strict=strict)
+    skey = _socket_key()
+    now = time.monotonic()
+    with _meta_lock:
+        fallback = _server_uid
+        entry = _server_uid_cache.get(skey)
+        has_any = bool(_server_uid_cache)
+    if (
+        fallback is not None
+        and entry is not None
+        and entry[2] is not None
+        and entry[0] == f"{boot}:{entry[1]}"
+        and now - entry[3] < _SERVER_UID_TTL
+        and _tmux_server_birth(entry[1]) == entry[2]
+    ):
+        return entry[0]
     try:
         pid = _run(["display-message", "-p", "#{pid}"]).strip()
     except (OSError, subprocess.CalledProcessError):
-        if strict: raise
-        # No server (yet). Serve the last good identity if we have one rather than
-        # inventing a ':0' that would look like a different server to the backend.
-        return _server_uid or f"{boot}:0"
-    _server_uid = f"{boot}:{pid}"
-    return _server_uid
+        _invalidate_server(skey)
+        if strict:
+            raise
+        # No server (yet). Serve the last good identity for this socket if we have one
+        # rather than inventing a ':0' that would look like a different server to the backend.
+        if fallback is not None and (entry is not None or not has_any):
+            return entry[0] if entry is not None else fallback
+        return f"{boot}:0"
+    uid = f"{boot}:{pid}"
+    birth = _tmux_server_birth(pid)
+    with _meta_lock:
+        prev = _server_uid_cache.get(skey)
+        _server_uid = uid
+        _server_uid_cache[skey] = (uid, pid, birth, time.monotonic())
+        if prev is not None and prev[0] != uid:
+            _meta_gen[0] += 1
+            _prefix_cache.pop(skey, None)
+            _drop_env_for_socket(skey)
+    return uid
 
 
 def pane_uid(pane: Pane) -> str:
@@ -363,6 +512,7 @@ def server_running() -> bool:
             "no server running" in message
             or ("no such file or directory" in message and "connect" in message)
         ):
+            _invalidate_server(_socket_key())
             return False
         raise
 
@@ -370,12 +520,24 @@ def server_running() -> bool:
 def prefix_key() -> str:
     """The tmux prefix key (e.g. 'C-a'), auto-detected so the phone's prefix button
     matches the user's config instead of assuming the C-b default. Falls back to C-b."""
+    skey = _socket_key()
+    _drop_dead_server(skey)
+    now = time.monotonic()
+    with _meta_lock:
+        hit = _prefix_cache.get(skey)
+        if hit is not None and now - hit[1] < _PREFIX_TTL:
+            return hit[0]
+        gen = _meta_gen[0]
     try:
         out = _run(["show-options", "-g", "prefix"]).strip()  # e.g. "prefix C-a"
         parts = out.split()
-        return parts[1] if len(parts) >= 2 and parts[1] != "None" else "C-b"
+        key = parts[1] if len(parts) >= 2 and parts[1] != "None" else "C-b"
     except subprocess.CalledProcessError:
         return "C-b"
+    with _meta_lock:
+        if _meta_gen[0] == gen:
+            _prefix_cache[skey] = (key, time.monotonic())
+    return key
 
 
 def active_pane_id() -> str | None:
@@ -684,8 +846,11 @@ def new_session(name: str, cwd: str, command: str | list[str] | None = None, win
         argv += ["-n", window]
     if size:
         argv += ["-x", str(size[0]), "-y", str(size[1])]
-    return _run([*argv, *_argv(command)], prefix=scope,
-                env=server_env() if env is None else env).strip()
+    try:
+        return _run([*argv, *_argv(command)], prefix=scope,
+                    env=server_env() if env is None else env).strip()
+    finally:
+        _invalidate_server(_socket_key())
 
 
 # OSC 8 hyperlink: ESC]8;params;URL(BEL|ESC\) LABEL ESC]8;;(BEL|ESC\). Terminals show
