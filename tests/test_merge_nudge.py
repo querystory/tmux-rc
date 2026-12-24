@@ -118,6 +118,7 @@ def test_a_hold_made_during_a_check_waits_for_it_and_counts(tmp_path):
 def test_a_hold_drops_its_pr_from_the_needs_you_item_at_once(tmp_path):
     now = [20 * H]
     nudge, sent = _nudge(tmp_path, now)
-    _look(nudge, _pr(1), _pr(2))
+    _look(nudge, _pr(1), _pr(2), _pr(3, since=19 * H))
+    now[0] = 40 * H  # 3 is due now, but only a check may say so, and push it
     nudge.hold("example-org/shop", 1, "a", "Split it first", None)
     assert nudge.shown["titles"] == ["#2 Change 2"] and len(sent) == 1

@@ -53,8 +53,8 @@ export function later(said, now = new Date()) {
     if (c && (c[2] || c[3]) && !t && (c[3] ? +c[1] >= 1 && +c[1] <= 12 : +c[1] < 24) && +(c[2] || 0) < 60) t = c;
     else if (d >= 0) day = d; else known &&= FILLER.has(w);
   }
-  if (!known || joins) [day, t] = [-1, null];
-  const tomorrow = known && !joins && s.includes("tomorrow");
+  const vague = !known || joins || (day >= 0 && s.includes("tomorrow")), tomorrow = !vague && s.includes("tomorrow"); // one day, said once
+  if (vague) [day, t] = [-1, null];
   let h = t ? +t[1] : day >= 0 || tomorrow ? 9 : 22;
   if (t?.[3] === "pm" && h < 12) h += 12; else if (t?.[3] === "am" && h === 12) h = 0;
   at.setHours(h, +(t?.[2] || 0), 0, 0);
@@ -110,6 +110,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     const reason = form.reason.value.trim(), until = form.when ? later(form.when.value) : null, draft = holding.get(p.url), { head } = draft || {};
     const live = !p.listed && pane(p.pane);
     if (!until && !reason) return notice("Say why not, so its session can fix it.", 4000);
+    if (form.when && !Number.isFinite(until)) return notice("That time is too far off. Try a day or a time.", 6000);
     if (sending.has(p.url)) return;
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
     sending.add(p.url); render(); // its fields locked, in every redraw: what is sent is what was typed

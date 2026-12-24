@@ -52,7 +52,7 @@ class Nudge:
     def __init__(self, store: Path, send, wake, clock=time.time):
         self.store, self.send, self.wake, self.clock = store, send, wake, clock
         self.shown: dict | None = None  # what /api/state carries: the batch, while there is one
-        self._last: dict | None = None  # the list it was drawn from
+        self._due: list[dict] = []  # the PRs it names
         self._lock = threading.RLock()  # each change to the store reads and writes it whole
 
     def _change(self, change) -> None:
@@ -64,12 +64,12 @@ class Nudge:
         pr = f"{repo.lower()}#{number}"
         held = {"pr": pr, "head": head, "reason": reason.strip(),
                 "at": self.clock(), "until": until, "kind": "later" if until else "held"}
-        # Out of what was told, too: back, however soon, it is news again.
-        self._change(lambda data: {**data, "holds": [*data.get("holds", []), held][-KEEP:],
-                                   "told": [t for t in data.get("told", [])
-                                            if t != f"{pr}@{head}"]})
-        if self._last:  # the Needs-you item drops it now; a smaller batch sends nothing
-            self.check(self._last)
+        with self._lock:  # out of what was told, too: back, however soon, it is news again
+            self._change(lambda data: {**data, "holds": [*data.get("holds", []), held][-KEEP:],
+                                       "told": [t for t in data.get("told", [])
+                                                if t != f"{pr}@{head}"]})
+            # Out of the Needs-you item now; the push is the next check's alone.
+            self._show([p for p in self._due if (_key(p), p["head"]) != (pr, head)])
         return held
 
     def annotate(self, report: dict) -> dict:
@@ -88,24 +88,28 @@ class Nudge:
         if not report["complete"] or report["failed"]:
             return
         with self._lock:  # the holds read, the push and what was told, as one: a hold waits
-            self._last = report
             self._check(self.annotate(report))
+
+    def _show(self, due: list[dict]) -> None:
+        """Name `due` in the Needs-you item (/api/state)."""
+        are = f"{len(due)} PRs are" if len(due) > 1 else "1 PR is"
+        shown = {"title": f"{are} ready: merge or say why not",
+                 "titles": [f"#{p['number']} {p['title']}" for p in due]} if due else None
+        self._due = due
+        if shown != self.shown:
+            self.shown = shown
+            self.wake()
 
     def _check(self, report: dict) -> None:
         now, data = self.clock(), load(self.store, {})
         due = [p for p in report["prs"] if p["group"] == p["state"] == "ready" and not p["held"]
                and now - p["since"] >= HOURS * 3600]
         batch = sorted(f"{_key(p)}@{p['head']}" for p in due)
-        are = f"{len(due)} PRs are" if len(due) > 1 else "1 PR is"
-        shown = {"title": f"{are} ready: merge or say why not",
-                 "titles": [f"#{p['number']} {p['title']}" for p in due]} if due else None
-        if shown != self.shown:
-            self.shown = shown
-            self.wake()
+        self._show(due)
         if batch == data.get("told"):
             return
         if set(batch) - set(data.get("told", [])) and not self.send({
-                "title": shown["title"], "body": "\n".join(shown["titles"])[:400],
+                "title": self.shown["title"], "body": "\n".join(self.shown["titles"])[:400],
                 "tag": "merge-nudge",
                 "url": "/m#" + urlencode({"view": "prs"}), "actions": []}):
             return  # no device, or a full queue: told on the next look
