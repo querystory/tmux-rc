@@ -183,14 +183,20 @@ def test_a_numbered_heading_takes_no_other_areas_name():
         "Warehouse East", "Warehouse East 3", "Warehouse East 2", "Warehouse East 4"]
 
 
-def test_same_named_repositories_stay_apart_and_folderless_sessions_count(tmp_path, monkeypatch):
+def test_repositories_are_told_apart_by_identity_not_name(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    monkeypatch.setattr(history_graph, "_temp", set)  # these checkouts sit under /tmp
     for org in ("org-a", "org-b"):
         checkout = tmp_path / org / "web"
         checkout.mkdir(parents=True)
         subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+        subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin",
+                        f"https://github.com/{org}/web.git"], check=True)
         entry(tmp_path, "claude", org, cwd=str(checkout), typed=1, branches=["idea"])
+    # A removed worktree's session finds its checkout through its PR.
+    entry(tmp_path, "claude", "gone", cwd="/srv/removed/wt-1", typed=1, branches=["idea"],
+          prs=["https://github.com/Org-A/web/pull/5"])
     entry(tmp_path, "antigravity", "nowhere", typed=1)  # Antigravity may know no folder
     nodes = history_graph.sessions(7)
-    assert sorted(n["repo"] for n in nodes) == ["no folder", "web", "web"]
-    assert not history_graph._edges(nodes)  # one branch name, two repositories
+    assert sorted(n["repo"] for n in nodes) == ["no folder", "web", "web", "web"]
+    assert set(history_graph._edges(nodes)) == {("claude:/gone", "claude:/org-a")}

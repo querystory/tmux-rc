@@ -23,6 +23,7 @@ import unicodedata
 from pathlib import Path
 
 from . import agent_history
+from .repository import github_repository
 from .worktrees import _git, repo_name
 
 W, PAD, TOP, BOX_H, GAP = 1500, 60, 150, 60, 4
@@ -41,8 +42,13 @@ def _repo(cwd: str) -> tuple[str, str] | None:
 
 @functools.cache  # per folder: a thousand gone batch folders share one surviving parent
 def _checkout(folder: Path) -> tuple[str, str] | None:
+    """Keyed by GitHub's owner/name where it has one, as a PR link names it, so a removed
+    worktree's PR finds its checkout's key; else by the common dir."""
     common = _git("-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return (common.strip(), repo_name(str(folder), Path(common.strip()))) if common else None
+    if not common:
+        return None
+    key = (github_repository(str(folder)) or "").lower() or common.strip()
+    return key, repo_name(str(folder), Path(common.strip()))
 
 
 def _throwaway(cwd: str) -> bool:
@@ -87,9 +93,11 @@ def _place(e: dict) -> tuple[str, str, list[str], list[str]]:
              for p in prs if len(p.split("/")) > 4}
     found = _repo(cwd) if cwd else None
     if not found and len(named) == 1 and not (cwd and Path(cwd).is_dir()):
-        found = ("/".join(next(iter(named))), next(iter(named))[2])
+        host, owner, name = next(iter(named))
+        key = f"{owner}/{name}" if host == "github.com" else f"{host}/{owner}/{name}"
+        found = (key.lower(), name)
     if not found:  # Antigravity may know no folder at all
-        name = "temp folders" if _throwaway(cwd) else Path(cwd).name or "no folder"
+        name = "temp folders" if _throwaway(cwd) else Path(cwd).name or cwd or "no folder"
         found = (name, name)
     return *found, [b for b in e.get("branches") or [] if b not in TRUNK], prs
 
