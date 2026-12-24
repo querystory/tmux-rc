@@ -311,8 +311,7 @@ def test_route_refuses_a_changed_session_without_killing(monkeypatch, claude):
     monkeypatch.setattr(tmux, "capture_pane", lambda _p: "")
     server.app.state.watcher = SimpleNamespace()
     client = TestClient(server.app)
-    seen = client.get("/api/panes/%251/expunge?birth=1234").json()
-    assert seen["session_id"] == A and seen["size"] > 0  # the transcript's, for Move's consent
+    assert client.get("/api/panes/%251/expunge?birth=1234").json()["session_id"] == A
     monkeypatch.setattr(expunge, "identify", lambda *_a: (_ for _ in ()).throw(
         Empty("this agent has not saved a conversation yet")))
     assert client.get("/api/panes/%251/expunge?birth=1234").json() == {"nothing": True}

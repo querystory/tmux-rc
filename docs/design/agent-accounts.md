@@ -374,6 +374,8 @@ session list itself, took more taps or more code.
   cancel and recovery.
 - **The sessions are named at the go.** Every ticked pane's session id is read before the first
   move, and each move is bound to it, so one that changes while it waits is refused.
+  A move to another vendor is also bound to the agent process and account consented to: a
+  pane can resume another account's copy under the same session id.
 - **A failure stays on its row** and the rest go on. For a move to another account, an older
   copy there is such a failure: replacing it deletes something, so it is decided from that
   session's own pane. A move to Codex still adds to its earlier import, as above.

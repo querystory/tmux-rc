@@ -16,9 +16,11 @@ export const carries = (to) => {
 // No status means no answer at all: the server may have done it, so never just "could not".
 export const failure = (what, maybe, error) => error.status === undefined ? `Connection lost; ${maybe}` : `${what}: ${error.detail || error.message}`;
 export const MAYBE_MOVED = "the move may have completed. Look for its new window before trying again.";
-// The requests. `look` (Expunge's preview) names the session a pane runs now, which the other two are bound to.
+// The requests. `look` names the session a pane runs now, which the other two are bound to: from Expunge's preview or, for
+// another vendor, the handoff options, whose agent process and account (`bound`) also hold a move to the copy consented to.
+export const bound = ({ agent_token, source_account }) => ({ agent_token, source_account });
 export const mover = ({ request, post, paneUrl, slow }) => ({
-  look: (pane, timeout) => request(`${paneUrl(pane.pane_id, "expunge")}?birth=${encodeURIComponent(pane.birth ?? "")}`, {}, timeout),
+  look: (pane, timeout, across) => request(`${paneUrl(pane.pane_id, across ? "handoff/options" : "expunge")}?birth=${encodeURIComponent(pane.birth ?? "")}`, {}, timeout),
   move: (pane, session_id, to, flags) => post(paneUrl(pane.pane_id, "move"), { dir: to.dir, birth: pane.birth, session_id, ...to.provider !== pane.tool && { agent: to.provider }, ...flags }, slow),
   exit: (pane, session_id) => post(paneUrl(pane.pane_id, "exit"), { birth: pane.birth, session_id }),
 });
@@ -100,7 +102,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     const asked = step;
     await Promise.all(list.map(async (r) => {
       r.why = "";
-      try { Object.assign(r, { session_id: null }, await agent.look(r.pane, slow)); } catch (e) { r.why = failure("Not moved", "nothing was moved.", e); }
+      try { Object.assign(r, { session_id: null }, await agent.look(r.pane, slow, !!vendor())); } catch (e) { r.why = failure("Not moved", "nothing was moved.", e); }
       if (!r.why && !r.session_id) r.why = "Not moved: this window has no saved conversation.";
     }));
     if (asked !== step || !dialog.open) return; // closed meanwhile: nothing starts behind it
@@ -132,7 +134,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     list.forEach((r) => { r.now = "later"; });
     sheet(`Moving ${count(list.length)} to ${esc(to.name)}`, "", footer("stop", "Stop after this one", "One at a time. Keep this open until it is done.", ""));
     draw();
-    await moveAll(list, (r) => agent.move(r.pane, r.session_id, to), to.name, () => stopping, draw);
+    await moveAll(list, (r) => agent.move(r.pane, r.session_id, to, vendor() ? bound(r) : {}), to.name, () => stopping, draw);
     running = false;
     const ok = list.filter((r) => r.now === "moved").length;
     sheet(ok === list.length ? `${count(ok)} moved to ${esc(to.name)}` : `${ok} of ${list.length} moved to ${esc(to.name)}`, "", footer("done", "Done"));

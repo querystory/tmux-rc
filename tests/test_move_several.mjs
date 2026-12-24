@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 const model = new URL("../web/m/pane-model.js", import.meta.url).href;
 const source = readFileSync(new URL("../web/m/move.js", import.meta.url), "utf8").replace("/m/pane-model.js", model).replace("/m/composer.js", new URL("../web/m/composer.js", import.meta.url).href);
-const { moveAll, mover } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+const { bound, moveAll, mover } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
 const refuse = (fields) => Object.assign(new Error("Request failed"), fields);
 
 test("moves run one at a time, and a failure stays on its row", async () => {
@@ -43,6 +43,13 @@ test("a move names the other agent only when it changes agents", async () => {
   assert.deepEqual(sent, [{ dir: "~/.claude-b", birth: "1", session_id: "s" }, { dir: "~/.codex", birth: "1", session_id: "s", agent: "codex" }]);
 });
 
+test("only a look for another vendor reads the agent and account the move is held to", async () => {
+  const asked = [], agent = mover({ request: (url) => asked.push(url), paneUrl: (id, what) => what });
+  agent.look({ birth: "1" }, 0); agent.look({ birth: "1" }, 0, true);
+  assert.deepEqual(asked, ["expunge?birth=1", "handoff/options?birth=1"]);
+  assert.deepEqual(bound({ agent_token: "t", source_account: "/a", size: 1 }), { agent_token: "t", source_account: "/a" });
+});
+
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 
 test("the sheet, from a full account's card to its old panes", { skip: !demo && "no Playwright", timeout: 120000 }, async () => {
@@ -71,7 +78,8 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
         }
         if (json) await r.fulfill({ response, json });
       });
-      await page.route("**/api/panes/*/expunge*", (r) => r.fulfill({ json: { session_id: `s-${paneOf(r)}`, size: 2e6 } }));
+      await page.route("**/api/panes/*/expunge*", (r) => r.fulfill({ json: { session_id: `s-${paneOf(r)}` } }));
+      await page.route("**/api/panes/*/handoff/options*", (r) => r.fulfill({ json: { session_id: `s-${paneOf(r)}`, size: 2e6, agent_token: `t-${paneOf(r)}`, source_account: "/work" } }));
       await page.route("**/api/panes/*/move", async (r) => { sent.push([paneOf(r), r.request().postDataJSON()]); await hold; await r.fulfill({ json: { pane_id: "%9" } }); });
       await page.route("**/api/panes/*/exit", async (r) => {
         exits.push([paneOf(r), r.request().postDataJSON()]); await hold;
@@ -102,6 +110,7 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     await tap('[data-to="2"]'); await tap('[data-act="move"]'); // to the other vendor: the consent first
     await page.waitForSelector('[data-act="send"]');
     assert.match(await page.textContent("#moves-title"), /^Send \d sessions to OpenAI\?$/);
+    assert.match(await page.locator(".mv-s time").first().textContent(), /MB/);
     assert.deepEqual(sent, []);
     await tap("#moves-back");
     assert.equal(await page.locator("#moves-dialog input:checked").count(), n); // the picks are kept
@@ -152,5 +161,12 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     await page.locator(".mv-old", { hasText: "Old pane not exited" }).waitFor(); // on its row, and announced
     assert.match(await status.evaluate((p) => p.isConnected && p.textContent), /Old pane not exited/);
     assert.equal(await page.evaluate(() => document.activeElement.dataset.act), "done");
+    assert.ok(sent.every(([, body]) => !("agent_token" in body))); // to the same agent, though Codex was looked at first
+
+    await tap('[data-act="done"]'); await page.locator(".mv-go").first().click(); await page.waitForSelector("#moves-dialog[open] label input");
+    await page.locator("#moves-dialog input").first().check(); await tap('[data-to="2"]'); await tap('[data-act="move"]');
+    await page.waitForSelector('[data-act="send"]'); await tap('[data-act="send"]'); await page.waitForSelector("[data-exit]");
+    const [id, body] = sent.at(-1);
+    assert.deepEqual([body.agent, body.session_id, body.agent_token, body.source_account], ["codex", `s-${id}`, `t-${id}`, "/work"]);
   } finally { await api.close(); }
 });
