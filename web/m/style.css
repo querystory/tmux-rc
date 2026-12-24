@@ -210,9 +210,9 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 /* Every answer is the same raised button, none preferred: side by side when short, stacked when
    long. Only one the agent itself marks recommended is dark. A tap presses it in. */
 #options { --fill: color-mix(in srgb, var(--fg) 11%, var(--surface)); --edge: color-mix(in srgb, var(--fg) 42%, var(--surface));
-  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; margin-top: 16px; }
-#options.stack { grid-auto-flow: row; } #options.stack button { text-align: left; }
-#options button { min-height: 52px; padding: 12px 16px; border: 1.5px solid var(--edge); border-radius: 12px; background: var(--fill); font-size: 16px; font-weight: 650; line-height: 1.3; overflow-wrap: break-word;
+  display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+#options.stack button { flex-basis: 100%; text-align: left; }
+#options button { flex: 1 1 0; min-width: fit-content; min-height: 52px; padding: 12px 16px; border: 1.5px solid var(--edge); border-radius: 12px; background: var(--fill); font-size: 16px; font-weight: 650; line-height: 1.3; overflow-wrap: break-word;
   box-shadow: 0 3px 0 var(--edge), 0 4px 8px rgb(0 0 0 / .12); }
 #options button:active:not(:disabled, [aria-disabled="true"]) { transform: translateY(2px); box-shadow: 0 1px 0 var(--edge), 0 1px 3px rgb(0 0 0 / .12); }
 #options button.default { --fill: var(--fg); --edge: #000; color: var(--surface); }
