@@ -83,18 +83,16 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .pane-row::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; }
 .pane-row.needs-you::before { background: var(--amber); }
 .pane-row.fresh::before { background: var(--accent); }
-.pane-row.needs-you, .pane-card:has(.needs-you) { background: var(--amber-bg); --card: var(--amber-bg); }
 .needs-you .row-age { color: var(--amber); font-weight: 700; }
 .needs-you .row-status { color: var(--fg); } /* the ask is the row's point */
 /* Colour in this list means STATUS (badge, amber Needs-you row), so selection uses none: a
    raised card (soft ink hairline and shadow) with a short ink bar and a heavier title. It
-   layers over the status background, so a selected Needs-you row stays amber. Only the
+   layers over the row's background. Only the
    selected row is inset, so the other rows' full-width dividers are untouched. The ring is
    an inset box-shadow, leaving the focus outline free to look different. :not(:disabled)
    outranks the global button hover rule, so hover cannot repaint a selected row. */
 .row-title strong { font-weight: 600; }
 .pane-row[aria-current="true"]:not(:disabled) { background: var(--lift); --card: var(--lift); width: calc(100% - 12px); margin-inline: 6px; border-radius: 10px; border-bottom-color: transparent; position: relative; box-shadow: inset 4px 0 var(--fg), inset 0 0 0 1px color-mix(in srgb, var(--fg) 45%, transparent), 0 2px 10px rgb(0 0 0 / .2); }
-.pane-row.needs-you[aria-current="true"]:not(:disabled) { background: var(--amber-bg); --card: var(--amber-bg); }
 .pane-row[aria-current="true"] .row-title strong { font-weight: 800; }
 .pane-row[aria-current="true"] .row-body { border-bottom-color: transparent; }
 .pane-icon { width: 50px; height: 50px; flex: none; display: grid; place-items: center; position: relative; }
@@ -140,12 +138,10 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .row-title strong { font-size: 15px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-age { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .row-title svg { flex: none; color: var(--muted); }
-/* A held widget's raw rows (tool, command, notice): folded in the pane view, and in the
+/* A held widget's raw rows (tool, command, notice): in full in the pane view, clamped in the
    hover card; cards show its plain restatement instead. */
 .q-cmd { margin: 4px 0 0; color: var(--muted); font: 11.5px/1.35 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 #side-hover .q-cmd:not(:empty) { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
-.q-command { margin-top: 8px; color: var(--muted); font-size: 12.5px; }
-.q-command summary { cursor: pointer; }
 .q-cmd:empty, .q-items:empty { display: none; }
 .q-items { margin: 6px 0 0; white-space: pre-wrap; }
 .row-status { color: var(--muted); font-size: 13px; line-height: 1.35; margin-top: 1px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
@@ -182,7 +178,6 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 #list-nav button { flex: 1 1 0; min-width: 0; width: auto; height: auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0 2px; border-radius: 28px; font-size: min(10.5px, 2.8vw); font-weight: 600; white-space: nowrap; color: var(--ink); text-shadow: 0 0 4px var(--halo); box-shadow: none; }
 #list-nav svg { width: 22px; height: 22px; filter: drop-shadow(0 0 3px var(--halo)); }
 #list-nav [aria-pressed="true"] { background: var(--accent-bg); color: var(--accent); }
-#list-nav #attention-tab[aria-pressed="true"] { background: var(--amber-bg); color: var(--amber); }
 .nav-icon { position: relative; display: grid; place-items: center; }
 .count { font-size: 11px; font-variant-numeric: tabular-nums; }
 #list-nav .count { position: absolute; left: calc(50% + 5px); top: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--amber); color: var(--surface); line-height: 18px; font-weight: 700; text-align: center; }
@@ -193,28 +188,44 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .section-heading { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px; }
 #status-line { margin: 10px 0; font-size: 19px; line-height: 1.45; font-weight: 550; white-space: pre-wrap; }
 #metadata { font-size: 12px; color: var(--muted); }
-#question:not(.answered, .snoozed) { background: var(--amber-bg); }
-#question.snoozed { background: var(--surface); }
+/* The question is a white panel on the page; orange is left to the "Needs you" label elsewhere. */
+.q-panel { padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / .04); }
+#overview > #question { padding: 14px 16px 6px; }
+#question .q-cmd { margin-top: 8px; font-size: 12.5px; }
+#question-free { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; color: var(--muted); font-size: 14px; }
+#question-free[hidden] { display: none; }
 #snooze-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font-size: 13px; color: var(--muted); }
 #snooze-bar[hidden] { display: none; }
 #snooze-text { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
 #snooze-text svg { flex: none; }
 .snooze-acts { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-.snooze-acts button, #question-snooze { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--fg); font-size: 12.5px; font-weight: 600; }
-.snooze-acts button:hover, #question-snooze:hover { border-color: var(--accent); }
-#question-foot { margin-top: 12px; display: flex; }
+/* Snooze, Change, Wake and Reply are not answers: quiet text, never shaped like one. */
+.quiet { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 4px 2px; color: var(--muted); font-size: 13.5px; font-weight: 500; }
+.quiet:hover:not(:disabled) { color: var(--fg); }
+.snooze-acts .quiet { color: var(--fg); font-weight: 600; }
+#question-foot { margin-top: 10px; display: flex; }
 #question-foot[hidden] { display: none; }
-#question-snooze { color: var(--muted); }
-#question-snooze:hover { color: var(--fg); }
-#question h2 { font-size: 17px; white-space: pre-wrap; }
-/* Answers are pills, as the list row draws them (.sb-replies): a reply reads as a button, not a field. */
+#question h2 { font-size: 17px; line-height: 1.35; white-space: pre-wrap; }
+/* Every answer is an equally loud raised white button, none singled out (a risky Yes is not
+   the dark one): firm border, bold label, a soft shadow, and it presses in when tapped. */
+:where(#options, .offer-choices, .sb-replies) button:not(.quiet, .link-copy) { min-height: 48px; max-width: 100%; padding: 8px 16px; border: 1.5px solid color-mix(in srgb, var(--fg) 50%, var(--surface)); border-radius: 10px; background: var(--surface); color: var(--fg); font-weight: 600; font-size: 15.5px; overflow-wrap: anywhere; box-shadow: 0 1px 0 rgb(0 0 0 / .08), 0 2px 6px rgb(0 0 0 / .07); transition: transform .06s, box-shadow .06s; }
+:where(#options, .offer-choices, .sb-replies) button:not(.quiet, .link-copy):hover:not(:disabled, [aria-disabled="true"]) { background: var(--surface); border-color: var(--fg); }
+:where(#options, .offer-choices, .sb-replies) button:not(.quiet, .link-copy):active:not(:disabled, [aria-disabled="true"]) { transform: translateY(1px); box-shadow: inset 0 1px 2px rgb(0 0 0 / .12); background: var(--bg); border-color: var(--fg); }
+/* Short answers: chips stretched across a row, each with the agent's number; tiles: stacked, with an arrow. */
 #options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-#options button { min-height: 40px; max-width: 100%; padding: 8px 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); font-weight: 600; overflow-wrap: anywhere; }
-#prompt:empty { display: none; } /* a finished turn's offers alone: pills, no empty heading */
-.offer-choices button { min-height: 48px; background: var(--surface); border: 1px solid var(--line); padding: 11px 14px; text-align: left; overflow-wrap: anywhere; }
-:is(#options, .offer-choices) button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--amber); }
+#options button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: 1 1 auto; min-width: 104px; padding-left: 10px; }
+#options.tiles { display: grid; grid-template-columns: minmax(0, 1fr); }
+#options.tiles button { justify-content: flex-start; gap: 12px; min-height: 52px; padding: 10px 14px 10px 10px; text-align: left; line-height: 1.3; }
+.ny-n { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 50%; background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tiles .ny-n { width: 28px; height: 28px; font-size: 13px; }
+.tiles .ny-t { flex: 1; min-width: 0; }
+#options:not(.tiles) svg, #options.bare .ny-n { display: none; }
+#options.bare button { padding-left: 16px; }
+#options.tiles svg { flex: none; color: var(--accent); }
+#prompt:empty { display: none; } /* a finished turn's offers alone: no empty heading */
+.offer-choices button { text-align: left; }
 #offers:not(:empty) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; } /* minmax: a long offer clips, not widens the card */
-#offers:not(:empty) + #options:empty, .offer-choices .picked svg, .offer-text.fits svg { display: none; } /* no gap for no answers; the spinner stands in for the icon */
+#offers:not(:empty) + #options:empty, .offer-choices .picked svg, button.picked .ny-n, .offer-text.fits svg { display: none; } /* no gap for no answers; the spinner stands in for the icon */
 #prompt:empty ~ #offers { margin-top: 0; } /* a finished turn's card: no question above */
 .offer-text { display: flex; align-items: flex-start; gap: 6px; width: 100%; min-height: 40px; padding: 9px 6px 9px 12px; text-align: left; border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 60%, transparent); }
 .offer-text code { flex: 1; min-width: 0; font: 12.5px/1.4 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -308,13 +319,13 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .link-group .link-row { border-top: 1px solid var(--line); color: var(--fg); }
 .link-row :is(span, small) { grid-column: 2; overflow-wrap: anywhere; }
 .link-row small { color: var(--muted); font-size: 12px; }
-.link-group .link-row img { grid-column: 1; grid-row: 1 / 3; width: 60px; height: 38px; margin-right: 12px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 5px; }
+:is(.link-group, #ask-link) .link-row img { grid-column: 1; grid-row: 1 / 3; width: 60px; height: 38px; margin-right: 12px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 5px; }
 .link-row :is(.link-state, svg) { grid-column: 3; grid-row: 1 / 3; margin-left: 12px; }
 .link-state { padding: 0 7px; border-radius: 9px; font-size: 11px; line-height: 18px; white-space: nowrap; color: var(--accent); background: var(--accent-bg); }
 .link-state[data-state="Draft"] { color: var(--muted); background: var(--raised); }
 .link-state.pending { color: var(--amber); background: var(--amber-bg); }
-/* The link a question asks you to open leads its card, framed like its answers. */
-#ask-link .link-row { margin-top: 14px; padding: 8px 14px; border: 1px solid var(--amber); border-radius: 6px; }
+/* The link a question asks you to open leads its card: a neutral row that reads "open this", not an answer. */
+#ask-link .link-row { margin-top: 14px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; color: var(--fg); }
 .pane-table + .pane-table { margin-top: 20px; }
 .pane-table h2 { margin-bottom: 8px; }
 .table-scroll { overflow: auto; max-width: 100%; max-height: 60dvh; overscroll-behavior: contain; }
@@ -715,7 +726,6 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 .sb-logo img { width: 20px; height: 20px; object-fit: contain; }
 .sb-logo .model-badge { width: 11px; height: 11px; padding: 1px; right: -4px; bottom: -4px; }
 .sb-card { margin-bottom: 4px; border-radius: 9px; }
-.sb-card.need { background: var(--amber-bg); --card: var(--amber-bg); }
 .sb-card .sb-open { flex-wrap: wrap; align-items: flex-start; row-gap: 2px; padding: 7px 10px; white-space: normal; }
 .sb-open p { flex-basis: 100%; padding-left: 31px; color: var(--muted); font-size: 12px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sb-open p.sb-items { color: var(--fg); white-space: pre-line; -webkit-line-clamp: 3; } /* More (sidebar.js) unfolds it */
@@ -739,7 +749,6 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 /* Selection is #277's neutral card, not a colour: colour here means state. */
 :is(.sb-row, .sb-card)[aria-current="true"]:not(:disabled) { background: var(--lift); --card: var(--lift); box-shadow: inset 3px 0 var(--fg), inset 0 0 0 1px color-mix(in srgb, var(--fg) 45%, transparent); }
 /* :not(:disabled) outranks the global button hover, so hover cannot repaint a selection. */
-.sb-card.need[aria-current="true"]:not(:disabled) { background: var(--amber-bg); --card: var(--amber-bg); }
 :is(.sb-row, .sb-card)[aria-current="true"] b { font-weight: 800; }
 /* Folded: a 60px rail, top down: expand, +, search, the filter, the places, then every
    listed pane (it scrolls), and Settings at the foot. The rows' containers step aside so
@@ -766,7 +775,6 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #app.rail #side-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; width: 100%; display: grid; justify-items: center; align-content: start; gap: 2px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); scrollbar-width: none; }
 .sb-rail { position: relative; width: 36px; height: 36px; min-height: 36px; padding: 0; display: grid; place-items: center; border-radius: 8px; }
 .sb-rail .sb-logo, .sb-rail .sb-logo img:not(.model-badge) { width: 22px; height: 22px; }
-.sb-rail.need { background: var(--amber-bg); --card: var(--amber-bg); }
 /* The open pane: a soft filled square, symmetric (the rows' left bar reads oddly round an icon).
    Needs you: an amber dot top right; running: the logo's own ring, as in the rows. With
    several accounts, the account's dot bottom left. The model badge steps aside for them. */
@@ -774,8 +782,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 :is(.sb-row, .sb-card, .pane-card, .pane-row, .sb-rail).outside { opacity: .72; }
 :is(.sb-row, .sb-card).outside b::after, .outside .row-title strong::after { content: "outside filter"; margin-left: 6px; font-size: 10.5px; font-weight: 500; color: var(--muted); }
 .sb-rail[aria-current="true"]:not(:disabled) { background: color-mix(in srgb, var(--fg) 14%, transparent); }
-.sb-rail.need[aria-current="true"]:not(:disabled) { background: color-mix(in srgb, var(--amber) 32%, var(--amber-bg)); }
-.sb-rail[data-state="need"]::after { content: ""; position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px var(--amber-bg); }
+.sb-rail[data-state="need"]::after { content: ""; position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px var(--card, var(--surface)); }
 .sb-rail .model-badge { display: none; }
 .sb-rail .sb-acct { position: absolute; left: 3px; bottom: 3px; display: flex; }
 .sb-rail .acct-badge { padding: 0; border: 0; background: none; }
@@ -793,11 +800,11 @@ dialog.beside .dialog-heading { min-height: var(--bar); }
 .sb-icon { width: 32px; height: 32px; min-height: 32px; padding: 0; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
 .sb-icon[aria-pressed="true"] { color: var(--accent); background: var(--accent-bg); }
 .sb-replies:not(:empty), .sb-compose { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 10px 8px 41px; }
-.sb-replies :is(button, a) { min-height: 28px; max-width: 100%; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 12px; font-weight: 600; }
-.sb-replies :is(button, a):not(:disabled, [aria-disabled="true"]):hover { border-color: var(--amber); }
+.sb-replies :is(button, a) { min-height: 30px; max-width: 100%; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 7px; font-size: 12.5px; font-weight: 600; } /* the desktop list is compact */
+.sb-replies :is(a, .link-copy) { border: 1px solid var(--line); background: var(--surface); }
+.sb-replies button:not(.quiet, .link-copy) { flex: 1 1 auto; } /* answers fill their row; Reply and Snooze share the next */
 .sb-replies a { display: inline-flex; align-items: center; color: var(--fg); text-decoration: none; }
-.sb-replies .sb-snooze { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-weight: 500; }
-.sb-replies .sb-snooze:hover { color: var(--fg); }
+.sb-replies .quiet { padding: 0 2px; font-size: 12px; font-weight: 500; }
 .sb-replies .link-copy { width: 28px; height: 28px; padding: 0; }
 .sb-offer { flex-basis: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 12px/1.35 var(--mono); }
 .sb-note { align-self: center; color: var(--muted); font-size: 12px; }
@@ -1071,7 +1078,9 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
   .pane-card { border-bottom: 1px solid var(--line); }
   .pane-card .row-body { border-bottom-color: transparent; }
   .pane-card .sb-replies:not(:empty), .pane-card .sb-compose { gap: 8px; padding: 0 16px 12px 84px; }
-  .pane-card .sb-replies :is(button, a) { min-height: 40px; padding: 0 14px; border-radius: 20px; font-size: 14px; }
+  .pane-card .sb-replies :is(button, a) { min-height: 40px; padding: 0 14px; border-radius: 10px; font-size: 14px; }
+  .pane-card .sb-replies button:not(.quiet, .link-copy) { min-height: 48px; min-width: 88px; padding: 0 18px; font-size: 15.5px; }
+  .pane-card .sb-replies .quiet { padding: 0 4px; font-size: 14px; }
   .pane-card .sb-replies .link-copy { width: 40px; height: 40px; padding: 0; }
   .pane-card .sb-icon { width: 40px; height: 40px; min-height: 40px; }
   .pane-card #side-reply { min-height: 40px; padding: 9px 12px; border-radius: 20px; font-size: 16px; line-height: 20px; } /* 16px: iOS zooms a smaller field */
@@ -1841,17 +1850,16 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 :is(.prs-view, .pr-entry) p { margin: 0; }
 .pr-entry a { color: var(--accent); }
 #overview .pr-entry .pr-name { white-space: normal; }
-#ask-link > .pr-entry { margin-top: 14px; padding: 0 14px; border: 1px solid var(--amber); border-radius: 6px; }
+#ask-link > .pr-entry { margin-top: 14px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; }
 /* On a card in the list, under its question and in its column: the pane's line, as text, since a
    shape there is an answer to send. Opened, it is on a panel the card's width. */
 .sb-prs:not(:empty) { --in: 31px; padding: 0 10px 6px 41px; }
 .pane-card .sb-prs:not(:empty) { --in: 68px; padding: 0 16px 8px 84px; }
-.sb-prs > .pr-entry + .pr-entry { border-top: 1px solid color-mix(in oklab, var(--amber) 25%, transparent); }
+.sb-prs > .pr-entry + .pr-entry { border-top: 1px solid var(--line); }
 .sb-prs .pr-name:has([aria-expanded="false"]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.35; }
 .sb-prs .pr-row:has([aria-expanded="false"]) :is(.pr-chips, .pr-thumb) { display: none; } /* a card is short: they are a tap away */
 .sb-prs > .pr-entry:has(> .pr-body) { width: calc(100% + var(--in)); margin: 4px 0 4px calc(-1 * var(--in)); padding: 2px 12px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .sb-prs .pr-row:has([aria-expanded="false"]) .pr-s { padding: 0; background: none; font-size: 12.5px; }
-#ask-link .pr-s { background: var(--surface); } /* amber on amber has no edge */
 .prs-view .search { position: sticky; top: 8px; z-index: 2; margin: 0 0 8px; }
 .pr-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
 .pr-bar .header-picker summary { min-height: 40px; padding-right: 6px; color: var(--accent); font-size: 13px; font-weight: 600; }
