@@ -157,7 +157,8 @@ def test_characters_xml_forbids_keep_the_svg_valid(graph, tmp_path):
 
 def test_area_headings_stay_whole_distinct_and_clear_of_each_other(graph, tmp_path):
     long = "North American enterprise inventory and supplier order management services " * 2
-    names = {"east": long + "East", "west": long + "West", "wide": "受注" * 45,
+    names = {"east": long + "East  warehouse", "west": long + "West warehouse",
+             "wide": "受注" * 45,
              **{r: "M" * 24 + "A" * 11 + r[-1] for r in ("m1", "m2", "m3")}}
     for repo in names:
         entry(tmp_path, "claude", repo, cwd=f"/srv/example-org/{repo}", typed=1)
@@ -172,3 +173,4 @@ def test_area_headings_stay_whole_distinct_and_clear_of_each_other(graph, tmp_pa
     for (a, (xa, ya)), (b, (xb, yb)) in itertools.combinations(heads.items(), 2):
         assert ya != yb or abs(xa - xb) >= (width(a) + width(b)) / 2
     assert all(width(h) / 2 <= min(x, history_graph.W - x) for h, (x, _) in heads.items())
+    assert len({heads[names[r]][1] for r in ("m1", "m2", "m3")}) > 1  # ~485px each: no 3 fit

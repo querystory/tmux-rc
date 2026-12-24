@@ -263,14 +263,21 @@ def _text(x, y, body, size, fill="#333", extra="") -> str:
 
 
 def _headings(areas: list[str]) -> dict:
-    """{area: its heading}: the whole name where it fits a row, else its start and end cut
-    to fit, numbered if that matches another heading."""
-    out, room = {}, W - 2 * PAD - 20
+    """{area: its heading}: the whole name, spaced as SVG shows it, where it fits a row
+    (with room for a number), else its start and end cut to fit, numbered if that matches
+    another heading."""
+    out, room = {}, W - 2 * PAD - 20 - _width(" 99")
     for area in areas:
-        head, keep = area, len(area)
-        while _width(head) > room:
-            keep -= 1
-            head = f"{area[:keep - 12]}...{area[-12:]}"
+        head = " ".join(area.split())
+        if _width(head) > room:
+            tail, start = head[-12:], ""
+            budget = room - _width("..." + tail)
+            for c in head[:-12]:
+                budget -= _width(c)
+                if budget < 0:
+                    break
+                start += c
+            head = f"{start}...{tail}"
         out[area] = head if head not in out.values() else f"{head} {len(out) + 1}"
     return out
 
