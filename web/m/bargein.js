@@ -14,7 +14,7 @@ const GAP_S = 0.1; // a pause this short is still the same burst
 const QUIET_S = 0.3; // this long without speech, the user has stopped
 
 export function bargeIn() {
-  let floor = null, echo = 0.25, speech = 0, gap = 0, state = "idle";
+  let floor = null, echo = 0.25, speech = 0, gap = 0, idle = 0, state = "idle";
   // `level` is the RMS of one frame of mic, `seconds` long; `played`, of the voice Live
   // played just then; `armed`, whether Live is talking, so there is anything to talk over
   // (unarmed, it learns the room and follows an interruption to its end, and starts none).
@@ -24,6 +24,9 @@ export function bargeIn() {
   const frame = (level, played, seconds = FRAME_S, armed = true) => {
     floor ??= Math.max(level, MIN_LEVEL / OVER_FLOOR);
     const loud = level > Math.max(MIN_LEVEL, floor * OVER_FLOOR, echo * played * OVER_ECHO);
+    // Live falling quiet for long while ducked: whatever was starting was not over its voice.
+    idle = armed ? 0 : idle + seconds;
+    if (state === "ducked" && idle >= QUIET_S) { state = "idle"; speech = 0; return "release"; }
     if (loud) {
       floor += 0.001 * (level - floor); // a noise that stays becomes the room, slowly
       gap = 0;
@@ -41,6 +44,6 @@ export function bargeIn() {
     if (state === "idle") speech = 0;
     return undefined;
   };
-  frame.quiet = () => { state = "idle"; speech = gap = 0; };
+  frame.quiet = () => { state = "idle"; speech = gap = idle = 0; };
   return frame;
 }

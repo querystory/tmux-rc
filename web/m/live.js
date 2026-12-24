@@ -16,6 +16,7 @@ const CATCH_UP_S = 0.3; // Voice queued this far past now is backlog the user's 
 const DUCK_GAIN = 0.2; // Live's voice while the user may be starting to talk (-14 dB).
 const ECHO_TAIL_S = 0.15; // How long Live's voice can still be coming back into the mic.
 const SILENT_PEAK = 100; // Of 32768: a chunk of a voice's own silence, between its sentences.
+const PAUSE_S = 0.3; // The cut reply's voice silent this long has ended: what follows is new.
 const DISCARD_MAX_S = 1.5; // After the user stops, the longest a stopped reply is still dropped.
 const MIN_FRAME_SAMPLES = 4096; // Batch mic samples so each WebSocket frame is worth its JSON overhead.
 const MAX_SOCKET_BACKLOG = 65536; // Drop mic audio once this much is unsent, instead of piling up latency.
@@ -386,13 +387,13 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     else if (act === "release") volume(current, 1);
     else if (act === "stop") {
       volume(current, 1);
-      if (voiced) { silence(current); current.discard = Infinity; current.paused = false; }
+      if (voiced) { silence(current); current.discard = Infinity; current.paused = 0; }
     } else if (act === "ended") reopen(current);
   }
   // The user has finished (or muted): drop the cut reply only until its voice falls silent,
   // at once when it already has.
   function reopen(current) {
-    if (current.discard === Infinity) current.discard = current.paused ? 0 : current.play.currentTime + DISCARD_MAX_S;
+    if (current.discard === Infinity) current.discard = current.paused >= PAUSE_S ? 0 : current.play.currentTime + DISCARD_MAX_S;
   }
   function volume(current, gain) {  // what has not played yet plays at the new volume
     const now = current.play.currentTime, was = current.duck.gain.value;
@@ -523,8 +524,12 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const pcm = new Int16Array(bytes.buffer);
     const silent = pcm.every((s) => Math.abs(s) < SILENT_PEAK);
     if (current.discard) {
-      if (current.discard === Infinity) { current.paused ||= silent; return; } // the user still talking
-      if (current.play.currentTime < current.discard && !silent) return;
+      if (current.discard === Infinity) {  // the user still talking
+        // GPT-Live stops its reply for the user and answers once they finish: after its pause
+        // (longer than a breath between sentences) new words are the answer, kept whole.
+        if (silent) { current.paused += pcm.length / sampleRate; return; }
+        if (current.paused < PAUSE_S) { current.paused = 0; return; }
+      } else if (current.play.currentTime < current.discard && !silent) return;
       current.discard = 0;
     }
     const buffer = current.play.createBuffer(1, pcm.length, sampleRate);

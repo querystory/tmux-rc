@@ -1052,7 +1052,8 @@ say(3000);
 assert.equal(ctx.sources.length, count + 2, 'resumed after silence');
 // It fell silent while the user was still talking: the next words are the new reply.
 for (let i = 0; i < 10; i++) say(3000); playNow(10);
-mic(0.05, 320); say(0); mic(0.05, 100); mic(0.001, 320);
+mic(0.05, 320); for (let i = 0; i < 4; i++) say(0);  // it stops for the user, 0.4 s
+mic(0.05, 100); mic(0.001, 320);
 count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'the reply after a pause plays');
 // A cough ducks and comes back without stopping anything.
@@ -1084,7 +1085,7 @@ assert.ok(!ctx.sources.at(-1).stopped, 'its answer plays');
 mic(0.001, 400);
 // Stopped, then the voice falls silent, then a mute: the next words are the new reply.
 ctx.currentTime += 10; for (let i = 0; i < 10; i++) say(3000); playNow(10);
-mic(0.001, 200); mic(0.05, 300); say(0);
+mic(0.001, 200); mic(0.05, 300); for (let i = 0; i < 4; i++) say(0);
 await document.getElementById('voice-mute').onclick();
 count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'the reply after a pause, muted');
@@ -1141,6 +1142,7 @@ const ctx = contexts[0], duck = ctx.gains[0], tap = worklets[0];
 const pcm = (level, n) => Buffer.from(new Int16Array(n).fill(level).buffer).toString('base64');
 const say = (level, n = 1600) => sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: pcm(level, n), sample_rate: 16000})});
+const playNow = (n) => { ctx.currentTime = ctx.sources.at(-n).startedAt + 0.01; };
 const mic = (level, ms) => { for (let i = 0; i < ms * 16 / 128; i++) tap.port.onmessage(
   {data: new Float32Array(128).fill(level)}); };
 ctx.currentTime = 0; mic(0.001, 400);
@@ -1160,7 +1162,7 @@ assert.equal(ctx.sources.length, count + 1, 'the next reply plays');
 // finished while that silence plays.
 ctx.currentTime = 3; for (let i = 0; i < 5; i++) say(0);
 for (let i = 0; i < 5; i++) say(3000);
-for (let t = 3; t < 3.3; t += 0.024) { ctx.currentTime = t; mic(0.2, 24); }
+for (let t = 3; t < 3.55; t += 0.024) { ctx.currentTime = t; mic(0.2, 24); }  // on into it
 assert.ok(ctx.sources.slice(-5).every((s) => !s.stopped), 'the queued answer survives');
 mic(0.001, 320);
 // The echo of Live's voice, learned at full volume.
@@ -1176,11 +1178,27 @@ for (let t = 6.3; t < 6.7; t += 0.04) {
   ctx.currentTime = t; mic(leak(3000), 40);
   assert.equal(duck.gain.value, 1, 'restored voice does not duck itself');
 }
+// A question begun over the last of a reply and talked on through a second of its silence
+// is not held against the next answer.
+ctx.currentTime = 20; say(3000); for (let i = 0; i < 10; i++) say(0);
+for (let i = 0; i < 3; i++) say(3000);
+ctx.currentTime = 20.02; mic(0.2, 48);
+for (let t = 20.1; t < 21.1; t += 0.024) { ctx.currentTime = t; mic(0.2, 24); }
+ctx.currentTime = 21.15; mic(0.2, 24);  // 24 ms into the next answer
+assert.ok(ctx.sources.slice(-3).every((s) => !s.stopped), 'the next answer plays');
+mic(0.001, 400);
+// After the cut reply has paused, a quick answer keeps its opening.
+ctx.currentTime = 30; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+mic(0.2, 300); for (let i = 0; i < 4; i++) say(0); mic(0.001, 144);
+count = ctx.sources.length; say(3000);
+assert.equal(ctx.sources.length, count + 1, 'the quick answer opens whole');
+mic(0.001, 400);
 // A trim that leaves only silence playing: talking over that silence stops nothing, and the
 // next reply plays.
-ctx.currentTime = 10; for (let i = 0; i < 3; i++) say(0);
+ctx.currentTime = 10; for (let i = 0; i < 4; i++) say(0);
 for (let i = 0; i < 10; i++) say(3000);
 sockets[0].onmessage({data: JSON.stringify({type: 'user_speaking'})});  // keeps to 10.3 s
+assert.ok(ctx.sources.slice(-10).every((s) => s.stopped), 'only silence is left playing');
 ctx.currentTime = 10.05; mic(0.2, 400); mic(0.001, 320);
 count = ctx.sources.length; ctx.currentTime = 11; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'the reply after a trim to silence plays');
@@ -1198,6 +1216,7 @@ const ctx = contexts[0], tap = worklets[0];
 const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
 const say = (level) => sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: tone(level), sample_rate: 24000})});
+ctx.currentTime = 0;  // the voice is playing as the user talks
 for (let i = 0; i < 10; i++) say(3000);
 const block = (level, n) => { for (let i = 0; i < n; i++) tap.port.onmessage(
   {data: new Float32Array(128).fill(level)}); };
