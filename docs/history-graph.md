@@ -10,7 +10,7 @@ more) as an SVG, and a PNG when `rsvg-convert` is installed. It is the chart for
 around for showing how one person runs many agents: you and your agents in boxes at the
 top, every session a circle below, and lines for who started what.
 
-![An invented week: 281 sessions in four repositories, the 70 the person typed into solid and ringed with their titles, the rest pale, joined by green lines to "Me", slate lines to "My agents" and grey lines between sessions that share a pull request or branch](img/history-graph-example.png)
+![An invented week: 281 sessions in four repositories, the 70 the person typed into solid, the busiest of them ringed and titled, the rest pale, joined by green lines to "Me", slate lines to "My agents" and grey lines between sessions that share a pull request or branch](img/history-graph-example.png)
 
 *An invented week, drawn from the test fixture.*
 
@@ -28,14 +28,15 @@ sessions only reach it that way.
   The nine busiest get a colour; the rest share Other.
 - **Size is the transcript's bytes**, on a log scale. Most of that is tool output, so it is
   a fair stand-in for how much work a session did, and it needs no token counts that some
-  harnesses do not keep.
+  harnesses do not keep. A resumed Codex thread counts only its latest file: finding the
+  earlier ones costs a directory search per thread, close to a minute for a busy week.
 - **Solid circles are sessions you typed into**, pale ones were started by an agent: a
   subagent, a headless run (Claude's `-p`, Codex's `exec`), or a session in a system temp
   folder. Nothing on disk says who started an Antigravity or Freehand run, and batch runs
   land in fresh temp folders where a person seldom works.
-- **Headless runs and their subagents fold into one circle per branch.** A review loop is
-  dozens of passes on one branch; drawn separately they bury everything else, as CI charts
-  fold the runs of one job.
+- **Headless runs and their subagents fold into one circle per branch** (else per PR, else
+  one per repository). A review loop is dozens of passes on one branch; drawn separately
+  they bury everything else, as CI charts fold the runs of one job.
 - **Grey lines join sessions that share a pull request, a branch, or a parent.** A key
   shared by more than twelve sessions links each only to the biggest, or the picture
   becomes a hairball.
@@ -50,4 +51,6 @@ Session titles and repository names say what you work on, and titles often name 
 `--censor` drops every title and renames every repository Project A, B, and so on.
 `--censor names.json` takes a JSON object of repository to the name to show, so you can
 group private repositories into areas ("Product", "Infra") and keep an open-source one's
-real name by mapping it to itself. Branch names and people's names are never drawn.
+real name by mapping it to itself. Branch names and people's names are not drawn as
+fields of their own, but without `--censor` a session title can contain either, and
+`--censor` shows whatever names your map gives.

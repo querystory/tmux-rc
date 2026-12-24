@@ -6,6 +6,7 @@ local git only: no network, no GitHub, no model call. docs/history-graph.md has 
 
 import argparse
 import collections
+import contextlib
 import functools
 import html
 import itertools
@@ -30,17 +31,20 @@ COLOURS = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b
            "#ff9da7", "#9c755f")
 TRUNK = {"main", "master", "HEAD"}  # every session shares these: not a link
 TEMP = {"/tmp", "/var/tmp", tempfile.gettempdir()}
+CONTROL = dict.fromkeys(c for c in range(32) if c not in (9, 10, 13))  # not allowed in XML
 
 
 @functools.cache
 def _repo(cwd: str) -> str:
     """The repository a session ran in, a worktree folded into its own; a folder that is
-    gone (a removed worktree) asks its nearest surviving parent."""
-    if _throwaway(cwd):
+    gone asks its nearest surviving parent, unless it was a temp folder: none of those is."""
+    if _throwaway(cwd) and not Path(cwd).is_dir():
         return "temp folders"
     near = next((p for p in (Path(cwd), *Path(cwd).parents) if p.is_dir()), Path("/"))
     common = _git("-C", str(near), "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return repo_name(str(near), Path(common.strip())) if common else Path(cwd).name or "/"
+    if common:
+        return repo_name(str(near), Path(common.strip()))
+    return "temp folders" if _throwaway(cwd) else Path(cwd).name or "/"
 
 
 def _throwaway(cwd: str) -> bool:
@@ -50,44 +54,57 @@ def _throwaway(cwd: str) -> bool:
     return any(cwd == t or cwd.startswith(t + "/") for t in TEMP)
 
 
+def _headless(e: dict) -> bool:
+    entry = str(e.get("entrypoint", ""))  # Claude's sdk-*, Codex's exec, Freehand's headless
+    return entry.startswith("sdk") or entry in ("exec", "headless") or _throwaway(e["cwd"])
+
+
+def _size(e: dict) -> int:
+    """The bytes of the session's conversation; none for one whose source is shared by every
+    session (opencode's database). A Codex thread's is its latest rollout: finding a resumed
+    thread's earlier ones takes a glob per thread, near a minute for a few thousand."""
+    if not isinstance(e.get("source"), str):
+        return 0
+    total = 0
+    codex = e.get("harness") == "codex"
+    for path in [e["source"]] if codex else agent_history._transcripts(e):  # noqa: SLF001
+        with contextlib.suppress(OSError):
+            total += Path(path).stat().st_size
+    return total
+
+
 def sessions(days: int) -> list[dict]:
     """A circle per session active in the last `days`, from the index, except that headless
     runs (Codex's exec, Claude's -p) and their subagents fold into one circle per repository
-    and branch: a loop of review passes is one job, as a CI chart folds one job's runs. Size
-    is the transcripts' bytes, mostly tool output: the nearest thing on disk to work done."""
-    since, found = time.time() - days * 86400, []
-    for e in agent_history._entries():  # noqa: SLF001 - the index's documented reader
+    and branch, else PR, else one for the rest: a loop of review passes is one job, as a CI
+    chart folds one job's runs. Size is the transcripts' bytes, mostly tool output: the
+    nearest thing on disk to work."""
+    since, entries = time.time() - days * 86400, list(agent_history._entries())  # noqa: SLF001
+    tops = {e.get("session_id"): e for e in entries if not e.get("parent_session")}
+    out, loops = [], {}
+    for e in entries:
         if agent_history._when(e.get("last_active")) < since or not e.get("cwd"):  # noqa: SLF001
             continue
-        try:
-            size = Path(e["source"]).stat().st_size
-        except (KeyError, TypeError, OSError):
-            size = 0
-        repo, parent = _repo(e["cwd"]), e.get("parent_session")
-        entry = str(e.get("entrypoint", ""))  # Claude's sdk-*, Codex's exec, Freehand's
+        parent, prs, cwd = e.get("parent_session"), e.get("prs") or [], e["cwd"]
+        # A removed worktree's folder says nothing; its PR still names the repository.
+        gone = prs and not Path(cwd).is_dir() and len(prs[0].split("/")) > 4
+        repo = prs[0].split("/")[4] if gone else _repo(cwd)
         branches = [b for b in e.get("branches") or [] if b not in TRUNK]
-        found.append({
-            "id": f"{parent}/{e['session_id']}" if parent else e["session_id"],
-            "sid": e["session_id"], "parent": parent, "repo": repo, "size": size, "runs": 1,
-            "title": e.get("title") or "", "messages": e.get("messages") or 0,
-            "headless": entry.startswith("sdk") or entry in ("exec", "headless")
-                        or _throwaway(e["cwd"]),
-            "where": f"loop:{repo}:{branches[0] if branches else ''}",
-            "keys": {*(e.get("prs") or []), *(f"{repo}:{b}" for b in branches)}})
-    tops = {n["sid"]: n for n in found if not n["parent"]}
-    out, loops = [], {}
-    for n in found:
-        root = tops.get(n["parent"], n)
-        n["steered"] = n is root and bool(n["messages"]) and not n["headless"]
-        if not root["headless"]:
+        n = {"id": f"{parent}/{e['session_id']}" if parent else e["session_id"],
+             "parent": parent, "repo": repo, "size": _size(e), "runs": 1,
+             "title": e.get("title") or "", "messages": e.get("messages") or 0,
+             "steered": not parent and bool(e.get("messages")) and not _headless(e),
+             "keys": {("pr", p) for p in prs} | {("branch", repo, b) for b in branches}}
+        root, job = tops.get(parent) if parent else e, (branches or prs or ["trunk"])[0]
+        if not (root and root.get("cwd") and _headless(root)):
             out.append(n)
             continue
-        if root["where"] not in loops:
-            loops[root["where"]] = loop = {**root, "id": root["where"], "parent": None,
-                                           "size": 0, "runs": 0, "keys": set(), "title": "",
-                                           "steered": False}
-            out.append(loop)
-        loop = loops[root["where"]]
+        loop_id = f"loop:{repo}:{job}"
+        if loop_id not in loops:
+            loops[loop_id] = {**n, "id": loop_id, "parent": None, "size": 0, "runs": 0,
+                              "keys": set(), "title": ""}
+            out.append(loops[loop_id])
+        loop = loops[loop_id]
         loop["size"], loop["runs"] = loop["size"] + n["size"], loop["runs"] + 1
         loop["keys"] |= n["keys"]
     return out
@@ -99,14 +116,14 @@ def _areas(nodes: list[dict], names: dict | None) -> list[str]:
     work = collections.Counter()
     for n in nodes:
         work[n["repo"]] += n["size"] + 1
-    letters = (f"Project {''.join(p)}" for k in (1, 2)
-               for p in itertools.product(string.ascii_uppercase, repeat=k))
-    label = {r: r if names is None else names.get(r) or next(letters)
+    unnamed = (f"Project {string.ascii_uppercase[i]}" if i < 26 else f"Project {i + 1}"
+               for i in itertools.count())
+    label = {r: r if names is None else names.get(r) or next(unnamed)
              for r, _ in work.most_common()}
     area_work = collections.Counter()
     for r, w in work.items():
         area_work[label[r]] += w
-    kept = [a for a, _ in area_work.most_common(len(COLOURS))]
+    kept = [a for a, _ in area_work.most_common() if a != "Other"][:len(COLOURS)]
     for n in nodes:
         n["area"] = label[n["repo"]] if label[n["repo"]] in kept else "Other"
     return kept + ["Other"] * any(n["area"] == "Other" for n in nodes)
@@ -117,7 +134,7 @@ def _edges(nodes: list[dict]) -> collections.Counter:
     members, weight = collections.defaultdict(list), collections.Counter()
     ids = {n["id"] for n in nodes}
     for n in nodes:
-        for k in n["keys"]:
+        for k in sorted(n["keys"]):  # sorted: the same history draws the same picture
             members[k].append(n)
     for ms in members.values():
         hub = max(ms, key=lambda n: n["size"])
@@ -203,7 +220,7 @@ def _layout(nodes: list[dict], edges, areas: list[str]) -> tuple[float, list]:
 
 def _text(x, y, body, size, fill="#333", extra="") -> str:
     return (f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{fill}" {extra}>'
-            f'{html.escape(str(body))}</text>')
+            f'{html.escape(str(body).translate(CONTROL))}</text>')
 
 
 def _path(d, stroke, width, opacity) -> str:
@@ -243,7 +260,7 @@ def draw(nodes: list[dict], days: int, names: dict | None = None) -> str:
     steered = [n for n in nodes if n["steered"]]
     agents = [n for n in nodes if not n["steered"]]
     msgs, started = sum(n["messages"] for n in steered), sum(n["runs"] for n in agents)
-    prs = {k for n in nodes for k in n["keys"] if "/pull/" in k}
+    prs = {k for n in nodes for k in n["keys"] if k[0] == "pr"}
     height, bold = bottom + 110, 'font-weight="700"'
     s = [(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {height:.0f}" width="{W}" '
           f'height="{height:.0f}" font-family="Inter, Helvetica Neue, Arial, sans-serif">'),
@@ -303,6 +320,11 @@ def cli(argv: list[str]) -> None:
     p.add_argument("-o", "--out", type=Path, default=Path("history-graph.svg"))
     a = p.parse_args(argv)
     names = json.loads(Path(a.censor).read_text()) if a.censor else {} if a.censor == "" else None
+    if a.censor is not None and not (isinstance(names, dict) and all(
+            isinstance(v, str) for v in names.values())):
+        p.error(f"{a.censor}: not a JSON object of repository to the name to show")
+    if a.out.suffix != ".svg":
+        p.error("-o must name an .svg file (the PNG goes beside it)")
     agent_history.reconcile()  # Codex sessions reach the index only this way
     nodes = sessions(a.days)
     if not nodes:
