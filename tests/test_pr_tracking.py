@@ -221,10 +221,10 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
         w, "_tick_pane", lambda pane, *_: {"pane_id": pane.id, "repo": w._tick_repository(pane)}
     )
 
-    # Cold tick: only one representative per distinct cwd is submitted to the pool.
+    # Cold tick: only one lookup per distinct cwd is submitted to the pool.
     w._tick()
     assert len(mapped) == 1
-    assert sorted(p.cwd for p in mapped[0]) == ["/repo/alpha", "/repo/beta"]
+    assert sorted(mapped[0]) == ["/repo/alpha", "/repo/beta"]
     assert sorted(calls) == ["/repo/alpha", "/repo/beta"]
     assert w._known_repositories() == ("example-org/alpha", "example-org/beta")
 
@@ -240,14 +240,14 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
     w._tick()
     assert calls == []
 
-    # Expired tick: still only one representative per distinct cwd submitted and refreshed.
+    # Expired tick: still only one lookup per distinct cwd submitted and refreshed.
     monkeypatch.setattr(
         w, "_tick_pane", lambda pane, *_: {"pane_id": pane.id, "repo": w._tick_repository(pane)}
     )
     mapped.clear()
     w._tick()
     assert len(mapped) == 1
-    assert sorted(p.cwd for p in mapped[0]) == ["/repo/alpha", "/repo/beta"]
+    assert sorted(mapped[0]) == ["/repo/alpha", "/repo/beta"]
     assert sorted(calls) == ["/repo/alpha", "/repo/beta"]
 
     # Idle pane (does not call _repository_for in _tick_pane) moves into a shared directory:
@@ -283,50 +283,153 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
 
 
 def test_mid_tick_reparse_move_is_not_reverted_by_bootstrap(monkeypatch):
-    repos = {"/repo/old": "example-org/old", "/repo/new": "example-org/new"}
+    """Exercise the real _tick, _tick_pane, _reparse_now, and _maybe_bootstrap paths:
+    1) a phone-triggered _reparse_now during a slow scheduled refresh records the moved
+       pane's new directory and the finishing refresh + old-listing _tick_pane + bootstrap
+       never undo it;
+    2) two simultaneous _reparse_now reads in a shared directory whose TTL expired during
+       an active refresh reuse the refresh's result without spawning redundant git calls."""
+    now = [100.0]
+    repos = {
+        "/repo/old": "example-org/old",
+        "/repo/new": "example-org/new",
+        "/repo/slow": "example-org/slow",
+    }
     calls = []
-    monkeypatch.setattr(W, "github_repository", lambda cwd: calls.append(cwd) or repos.get(cwd))
+    slow_entered = threading.Event()
+    slow_release = threading.Event()
+
+    def lookup(cwd):
+        calls.append(cwd)
+        if cwd == "/repo/slow":
+            slow_entered.set()
+            assert slow_release.wait(5)
+        return repos.get(cwd)
+
+    monkeypatch.setattr(W.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(W.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(W, "github_repository", lookup)
     monkeypatch.setattr(W, "backing_off", lambda: False)
     monkeypatch.setattr(W.tmux, "server_running", lambda: True)
     monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
     monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
-    monkeypatch.setattr(W.tmux, "capture_pane", lambda *a, **k: "scrollback")
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: f"server:{pane.id}")
     monkeypatch.setattr(W.fit, "release_attached", lambda rows: None)
 
-    old_pane = _Pane()
-    old_pane.id, old_pane.pid, old_pane.cwd = "%1", "100", "/repo/old"
-    shared_pane = _Pane()
-    shared_pane.id, shared_pane.pid, shared_pane.cwd = "%2", "101", "/repo/new"
-    moved_pane = _Pane()
-    moved_pane.id, moved_pane.pid, moved_pane.cwd = "%1", "100", "/repo/new"
+    frame_n = [0]
+    frame_lock = threading.Lock()
+
+    def capture(pane_id, *_a, **_k):
+        with frame_lock:
+            frame_n[0] += 1
+            return f"screen-{pane_id}-{frame_n[0]}"
+
+    monkeypatch.setattr(W.tmux, "capture_pane", capture)
+
+    old_p1 = _Pane()
+    old_p1.id, old_p1.pid, old_p1.cwd = "%1", "100", "/repo/old"
+    p2 = _Pane()
+    p2.id, p2.pid, p2.cwd = "%2", "101", "/repo/new"
+    p3 = _Pane()
+    p3.id, p3.pid, p3.cwd = "%3", "102", "/repo/slow"
+    moved_p1 = _Pane()
+    moved_p1.id, moved_p1.pid, moved_p1.cwd = "%1", "100", "/repo/new"
+
+    listed = [old_p1, p2, p3]
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: list(listed))
 
     w = Watcher(None, use_llm=True)
-    monkeypatch.setattr(W.tmux, "list_panes", lambda: [old_pane, shared_pane])
+    # Seed birth pids so _reparse_now recognizes live panes before the first tick finishes.
+    w._birth.update({"%1": "100", "%2": "101", "%3": "102"})
     monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
     monkeypatch.setattr(w._pr_titles, "enrich", list)
 
-    def tick_pane_with_concurrent_move(pane, since=0.0):
-        if pane.id == "%1" and since == 0.0:
-            # Concurrent input-driven lookup sees %1 moved into shared /repo/new.
-            assert w._repository_for(moved_pane) == "example-org/new"
-        return {"pane_id": pane.id}
+    classify_seen = []
+    classify_lock = threading.Lock()
+    mid_tick_reparse_done = threading.Event()
+    mid_tick_reparse_started = threading.Event()
+
+    def fake_classify(pane, text, **kwargs):
+        with classify_lock:
+            classify_seen.append((pane.id, pane.cwd, kwargs["repository"]))
+        # While _tick_repos is active (during p3's scheduled read), expire TTL and run two
+        # simultaneous _reparse_now reads in shared /repo/new — neither may spawn git.
+        if pane.id == "%3" and not mid_tick_reparse_started.is_set():
+            mid_tick_reparse_started.set()
+            now[0] += W.REPOSITORY_REFRESH_SECONDS + 1
+            barrier = threading.Barrier(2)
+
+            def run_input(pid):
+                w._queued[pid] = 2_000.0
+                barrier.wait(5)
+                w._reparse_now(pid)
+
+            t1 = threading.Thread(target=run_input, args=("%1",))
+            t2 = threading.Thread(target=run_input, args=("%2",))
+            t1.start()
+            t2.start()
+            t1.join(5)
+            t2.join(5)
+            assert not t1.is_alive() and not t2.is_alive()
+            # Also move %2 into shared /repo/slow while _tick_repos is active: real
+            # _reparse_now must record the move (proving live reads update _repositories
+            # even when reusing _tick_repos).
+            moved_p2 = _Pane()
+            moved_p2.id, moved_p2.pid, moved_p2.cwd = "%2", "101", "/repo/slow"
+            listed[:] = [moved_p1, moved_p2, p3]
+            w._queued["%2"] = 3_000.0
+            w._reparse_now("%2")
+            mid_tick_reparse_done.set()
+        return {"tool": "codex", "activity": "idle", "events": [], "working_prs": []}
 
     boot_repos = []
+    monkeypatch.setattr(W, "classify", fake_classify)
     monkeypatch.setattr(
         W,
         "bootstrap",
         lambda p, text, llm_fn, repository=None, known=(): (
-            boot_repos.append(repository) or {"summary": "s", "name": None, "events": []}
+            boot_repos.append((p.id, repository)) or {"summary": "s", "name": None, "events": []}
         ),
     )
-    monkeypatch.setattr(w, "_tick_pane", tick_pane_with_concurrent_move)
 
-    w._tick()
-    assert sorted(calls) == ["/repo/new", "/repo/old"]
-    assert boot_repos == ["example-org/old"]  # bootstrap ran with the tick snapshot
+    # Start the scheduled tick on a thread; while /repo/slow blocks its lookup workers,
+    # move %1 to /repo/new via real _reparse_now, then let the scheduled tick finish.
+    tick_err = []
+
+    def run_tick():
+        try:
+            w._tick()
+        except Exception as exc:  # noqa: BLE001 — surface thread failures to main thread
+            tick_err.append(exc)
+
+    tick_thread = threading.Thread(target=run_tick)
+    tick_thread.start()
+    assert slow_entered.wait(5)
+
+    # Switch tmux listing to reflect %1's move to /repo/new, then run real _reparse_now.
+    listed[:] = [moved_p1, p2, p3]
+    w._queued["%1"] = 1_000.0
+    w._reparse_now("%1")
     assert w._repositories["%1"] == ("/repo/new", "example-org/new")
-    assert w._known_repositories() == ("example-org/new",)
+    slow_release.set()
+
+    tick_thread.join(10)
+    assert not tick_thread.is_alive()
+    assert not tick_err
+    assert mid_tick_reparse_done.is_set()
+
+    # Every distinct cwd was looked up at most once (zero extra calls on the two expired
+    # simultaneous _reparse_now reads during the active tick).
+    assert sorted(calls) == ["/repo/new", "/repo/old", "/repo/slow"]
+    # Neither the finishing lookup pass, nor scheduled _tick_pane(old_p1), nor bootstrap
+    # reverted %1 from /repo/new back to /repo/old.
+    assert ("%1", "/repo/old", "example-org/old") in classify_seen
+    assert ("%1", "/repo/new", "example-org/new") in classify_seen
+    assert boot_repos == [("%1", "example-org/old")]
+    assert w._repositories["%1"] == ("/repo/new", "example-org/new")
+    assert w._repositories["%2"] == ("/repo/slow", "example-org/slow")
+    assert w._known_repositories() == ("example-org/new", "example-org/slow")
+    assert "/repo/old" not in w._repo_by_cwd
 
 
 def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):

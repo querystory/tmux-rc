@@ -420,6 +420,10 @@ class Watcher:
         self._repo_by_cwd: dict[
             str, tuple[str | None, float]
         ] = {}  # cwd -> (GitHub owner/name, monotonic expiry); single TTL cache shared across panes
+        self._repo_lock = threading.Lock()
+        self._repo_seq: int = 0  # bumped on live/input pane repo writes
+        self._repo_pane_seq: dict[str, int] = {}  # pane_id -> seq of latest live write
+        self._repo_inflight: dict[str, tuple[threading.Event, list[str | None]]] = {}
         self._tick_repos: dict[str, str | None] | None = None  # frozen cwd -> repo for active tick
         self._prs: dict[str, list[dict]] = {}  # pane_id -> accumulated semantic associations
         self._prs_lock = threading.Lock()  # short, so a move never waits on a pane's read
@@ -962,6 +966,8 @@ class Watcher:
             except (OSError, subprocess.CalledProcessError):
                 pass  # Publish UI state, but leave history unobserved without proof.
         held = self._held()  # before the listing: a window a move opens after it is no closed one
+        with self._repo_lock:
+            repo_list_seq = self._repo_seq  # before the listing: newer input moves beat this tick
         # Multi-pane: watch every pane (or just the configured target if set). Each
         # pane's per-tick work is keyed by pane.id, so panes are fully independent.
         if self.target:
@@ -1061,23 +1067,26 @@ class Watcher:
         if not prepublish:
             states = [None] * len(panes)
         if self.use_llm:  # every checkout is known, and current, before a pane is read
-            for gone in list(self._repositories):  # closed since last tick
-                if gone not in alive:
-                    self._repositories.pop(gone, None)  # must not count toward the known-repo cap
-            first_by_cwd = {getattr(p, "cwd", ""): p for p in panes}
-            for old_cwd in list(self._repo_by_cwd):
-                if old_cwd not in first_by_cwd:
-                    self._repo_by_cwd.pop(old_cwd, None)
+            cwds = list(dict.fromkeys(getattr(p, "cwd", "") for p in panes))
+            with self._repo_lock:
+                for gone in list(self._repositories):  # closed since last tick
+                    if gone not in alive:
+                        self._repositories.pop(gone, None)  # must not count toward known-repo cap
+                        self._repo_pane_seq.pop(gone, None)
             # One lookup per distinct cwd concurrently (each git call may take 2s),
-            # then freeze this tick's cwd->repo snapshot so pane reads and bootstrap
-            # stay consistent without re-checking expiry mid-tick.
-            reps = list(first_by_cwd.values())
-            resolved = dict(
-                zip(first_by_cwd, self._pool.map(self._repository_for, reps), strict=True)
-            )
-            for p in panes:
-                cwd = getattr(p, "cwd", "")
-                self._repositories[p.id] = (cwd, resolved[cwd])
+            # updating only the directory cache; then record each listed pane's repo
+            # unless a newer input-driven read already moved it, and freeze this tick's
+            # cwd -> repo snapshot for pane reads and bootstrap.
+            resolved = dict(zip(cwds, self._pool.map(self._resolve_cwd, cwds), strict=True))
+            with self._repo_lock:
+                for p in panes:
+                    if self._repo_pane_seq.get(p.id, 0) <= repo_list_seq:
+                        cwd = getattr(p, "cwd", "")
+                        self._repositories[p.id] = (cwd, resolved[cwd])
+                live_cwds = {c for c, _ in self._repositories.values()}
+                for old_cwd in list(self._repo_by_cwd):
+                    if old_cwd not in live_cwds and old_cwd not in self._repo_inflight:
+                        self._repo_by_cwd.pop(old_cwd, None)
             self._tick_repos = resolved
         try:
             ticks = {self._pool.submit(self._tick_pane, p): (i, p) for i, p in enumerate(panes)}
@@ -1477,6 +1486,38 @@ class Watcher:
         t = self._tool.get(pane_id)
         return t[0] if t else None
 
+    def _resolve_cwd(self, cwd: str) -> str | None:
+        """Resolve `cwd` via the shared TTL cache, coalescing concurrent misses so only
+        one `git` lookup runs per directory."""
+        while True:
+            now = time.monotonic()
+            with self._repo_lock:
+                entry = self._repo_by_cwd.get(cwd)
+                if entry is not None and now < entry[1]:
+                    return entry[0]
+                flight = self._repo_inflight.get(cwd)
+                if flight is None:
+                    flight = (threading.Event(), [])
+                    self._repo_inflight[cwd] = flight
+                    owner = True
+                else:
+                    owner = False
+            if not owner:
+                flight[0].wait()
+                if flight[1]:
+                    return flight[1][0]
+                continue
+            try:
+                repo = github_repository(cwd)
+                with self._repo_lock:
+                    self._repo_by_cwd[cwd] = (repo, now + REPOSITORY_REFRESH_SECONDS)
+                flight[1].append(repo)
+                return repo
+            finally:
+                with self._repo_lock:
+                    self._repo_inflight.pop(cwd, None)
+                flight[0].set()
+
     def _tick_repository(self, pane) -> str | None:
         """Read this tick's frozen cwd -> repo map without mutating _repositories;
         outside a tick, fall back to _repository_for(pane)."""
@@ -1488,18 +1529,22 @@ class Watcher:
 
     def _repository_for(self, pane) -> str | None:
         cwd = getattr(pane, "cwd", "")
-        now = time.monotonic()
-        entry = self._repo_by_cwd.get(cwd)
-        if entry is None or now >= entry[1]:
-            entry = (github_repository(cwd), now + REPOSITORY_REFRESH_SECONDS)
-            self._repo_by_cwd[cwd] = entry
-        self._repositories[pane.id] = (cwd, entry[0])
-        return entry[0]
+        tick_repos = self._tick_repos
+        if tick_repos is not None and cwd in tick_repos:
+            repo = tick_repos[cwd]
+        else:
+            repo = self._resolve_cwd(cwd)
+        with self._repo_lock:
+            self._repo_seq += 1
+            self._repo_pane_seq[pane.id] = self._repo_seq
+            self._repositories[pane.id] = (cwd, repo)
+        return repo
 
     def _known_repositories(self) -> tuple[str, ...]:
         """The GitHub repositories the fleet's panes sit in: the checkouts an agent can be
         working in from another pane's directory, already looked up and cached."""
-        found = {cached[1] for cached in list(self._repositories.values()) if cached[1]}
+        with self._repo_lock:
+            found = {cached[1] for cached in list(self._repositories.values()) if cached[1]}
         return tuple(sorted(found)[:MAX_KNOWN_REPOSITORIES])
 
     def _accumulate_prs(self, pane_id: str, candidates: list[dict], pane=None,
@@ -1598,6 +1643,7 @@ class Watcher:
             self._burst,
             self._summary,
             self._repositories,
+            self._repo_pane_seq,
             self._prs,
             self._link_seen,
             self._birth,
@@ -1660,7 +1706,8 @@ class Watcher:
         for pid in (self._held() if held is None else held) - alive:
             self._forget(pid)
         if not alive:
-            self._repo_by_cwd.clear()
+            with self._repo_lock:
+                self._repo_by_cwd.clear()
 
     def _maybe_summarize(self, pane_id: str, idle: int) -> dict | None:
         """Once a pane has been idle past the threshold, summarize its recent activity
