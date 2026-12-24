@@ -351,7 +351,9 @@ def test_mid_tick_reparse_move_is_not_reverted_by_bootstrap(monkeypatch):
 
     def fake_classify(pane, text, **kwargs):
         with classify_lock:
-            classify_seen.append((pane.id, pane.cwd, kwargs["repository"]))
+            classify_seen.append(
+                (threading.get_ident(), pane.id, pane.cwd, kwargs["repository"])
+            )
         # While _tick_repos is active (during p3's scheduled read), expire TTL and run two
         # simultaneous _reparse_now reads in shared /repo/new — neither may spawn git.
         if pane.id == "%3" and not mid_tick_reparse_started.is_set():
@@ -376,8 +378,8 @@ def test_mid_tick_reparse_move_is_not_reverted_by_bootstrap(monkeypatch):
             assert not t1.is_alive() and not t2.is_alive()
             with classify_lock:
                 shared_phase = classify_seen[before_shared:]
-            assert ("%1", "/repo/new", "example-org/new") in shared_phase
-            assert ("%2", "/repo/new", "example-org/new") in shared_phase
+            assert (t1.ident, "%1", "/repo/new", "example-org/new") in shared_phase
+            assert (t2.ident, "%2", "/repo/new", "example-org/new") in shared_phase
             assert len(calls) == calls_before_shared
             # Also move %2 into shared /repo/slow while _tick_repos is active: real
             # _reparse_now must record the move (proving live reads update _repositories
@@ -412,14 +414,15 @@ def test_mid_tick_reparse_move_is_not_reverted_by_bootstrap(monkeypatch):
 
     tick_thread = threading.Thread(target=run_tick)
     tick_thread.start()
-    assert slow_entered.wait(5)
-
-    # Switch tmux listing to reflect %1's move to /repo/new, then run real _reparse_now.
-    listed[:] = [moved_p1, p2, p3]
-    w._queued["%1"] = 1_000.0
-    w._reparse_now("%1")
-    assert w._repositories["%1"] == ("/repo/new", "example-org/new")
-    slow_release.set()
+    try:
+        assert slow_entered.wait(5)
+        # Switch tmux listing to reflect %1's move to /repo/new, then run real _reparse_now.
+        listed[:] = [moved_p1, p2, p3]
+        w._queued["%1"] = 1_000.0
+        w._reparse_now("%1")
+        assert w._repositories["%1"] == ("/repo/new", "example-org/new")
+    finally:
+        slow_release.set()
 
     tick_thread.join(10)
     assert not tick_thread.is_alive()
@@ -431,8 +434,9 @@ def test_mid_tick_reparse_move_is_not_reverted_by_bootstrap(monkeypatch):
     assert sorted(calls) == ["/repo/new", "/repo/old", "/repo/slow"]
     # Neither the finishing lookup pass, nor scheduled _tick_pane(old_p1), nor bootstrap
     # reverted %1 from /repo/new back to /repo/old.
-    assert ("%1", "/repo/old", "example-org/old") in classify_seen
-    assert ("%1", "/repo/new", "example-org/new") in classify_seen
+    classified_triples = [(pid, cwd, repo) for _tid, pid, cwd, repo in classify_seen]
+    assert ("%1", "/repo/old", "example-org/old") in classified_triples
+    assert ("%1", "/repo/new", "example-org/new") in classified_triples
     assert boot_repos == [("%1", "example-org/old")]
     assert w._repositories["%1"] == ("/repo/new", "example-org/new")
     assert w._repositories["%2"] == ("/repo/slow", "example-org/slow")
@@ -506,35 +510,40 @@ def test_slow_reparse_does_not_overwrite_newer_tick_directory(monkeypatch):
 
     t = threading.Thread(target=run_reparse)
     t.start()
-    assert old_entered.wait(5)
+    tick_thread = None
+    try:
+        assert old_entered.wait(5)
 
-    # Meanwhile %1 moves to /repo/new and a scheduled _tick() observes and records /repo/new
-    # before submitting _tick_pane (which waits for %1's pane lock).
-    tick_recorded = threading.Event()
-    real_submit = w._pool.submit
+        # Meanwhile %1 moves to /repo/new and a scheduled _tick() observes and records /repo/new
+        # before submitting _tick_pane (which waits for %1's pane lock).
+        tick_recorded = threading.Event()
+        real_submit = w._pool.submit
 
-    def spy_submit(*args, **kwargs):
-        tick_recorded.set()
-        return real_submit(*args, **kwargs)
+        def spy_submit(fn, *args, **kwargs):
+            if fn == w._tick_pane:
+                tick_recorded.set()
+            return real_submit(fn, *args, **kwargs)
 
-    monkeypatch.setattr(w._pool, "submit", spy_submit)
-    listed[:] = [new_p1]
-    tick_err = []
+        monkeypatch.setattr(w._pool, "submit", spy_submit)
+        listed[:] = [new_p1]
+        tick_err = []
 
-    def run_tick():
-        try:
-            w._tick()
-        except Exception as exc:  # noqa: BLE001 — surface thread failures to main thread
-            tick_err.append(exc)
+        def run_tick():
+            try:
+                w._tick()
+            except Exception as exc:  # noqa: BLE001 — surface thread failures to main thread
+                tick_err.append(exc)
 
-    tick_thread = threading.Thread(target=run_tick)
-    tick_thread.start()
-    assert tick_recorded.wait(5)
-    assert w._repositories["%1"] == ("/repo/new", "example-org/new")
+        tick_thread = threading.Thread(target=run_tick)
+        tick_thread.start()
+        assert tick_recorded.wait(5)
+        assert w._repositories["%1"] == ("/repo/new", "example-org/new")
+    finally:
+        # Always release the blocked phone read so neither thread can hang on failure.
+        old_release.set()
 
-    # Release the older _reparse_now: its older observation must not revert /repo/new.
-    old_release.set()
     t.join(5)
+    assert tick_thread is not None
     tick_thread.join(5)
     assert not t.is_alive() and not tick_thread.is_alive()
     assert not reparse_err and not tick_err
@@ -554,15 +563,7 @@ def test_resolve_cwd_coalesces_concurrent_cold_lookups(monkeypatch):
         assert release.wait(5)
         return "example-org/cold"
 
-    real_event = threading.Event
-
-    class _TrackedEvent(real_event):
-        def wait(self, timeout=None):
-            second_waiting.set()
-            return super().wait(timeout)
-
     monkeypatch.setattr(W, "github_repository", lookup)
-    monkeypatch.setattr(W.threading, "Event", _TrackedEvent)
 
     w = Watcher(None)
     results = []
@@ -572,14 +573,27 @@ def test_resolve_cwd_coalesces_concurrent_cold_lookups(monkeypatch):
 
     t1 = threading.Thread(target=call)
     t1.start()
-    assert entered.wait(5)
+    t2 = None
+    try:
+        assert entered.wait(5)
+        # Wrap only this inflight entry's Event.wait so second_waiting fires strictly when
+        # the second caller enters the shared inflight wait (not Thread.start's own Event).
+        inflight_event = w._repo_inflight["/repo/cold"][0]
+        real_wait = inflight_event.wait
 
-    t2 = threading.Thread(target=call)
-    t2.start()
-    assert second_waiting.wait(5)
+        def tracked_wait(timeout=None):
+            second_waiting.set()
+            return real_wait(timeout)
 
-    release.set()
+        inflight_event.wait = tracked_wait
+        t2 = threading.Thread(target=call)
+        t2.start()
+        assert second_waiting.wait(5)
+    finally:
+        release.set()
+
     t1.join(5)
+    assert t2 is not None
     t2.join(5)
     assert not t1.is_alive() and not t2.is_alive()
     assert results == ["example-org/cold", "example-org/cold"]

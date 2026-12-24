@@ -421,7 +421,8 @@ class Watcher:
             str, tuple[str | None, float]
         ] = {}  # cwd -> (GitHub owner/name, monotonic expiry); single TTL cache shared across panes
         self._repo_lock = threading.Lock()
-        self._repo_seq: int = 0  # bumped on live/input pane repo writes
+        self._list_panes_lock = threading.Lock()  # orders tmux.list_panes() with _next_repo_seq()
+        self._repo_seq: int = 0  # bumped on each tmux pane listing / direct lookup
         self._repo_pane_seq: dict[str, int] = {}  # pane_id -> seq of latest live write
         self._repo_inflight: dict[str, tuple[threading.Event, list[str | None]]] = {}
         self._tick_repos: dict[str, str | None] | None = None  # frozen cwd -> repo for active tick
@@ -696,9 +697,9 @@ class Watcher:
         time.sleep(SETTLE_SECONDS)  # sends meanwhile join this read
         with self._publish_lock:
             since = self._queued.pop(pane_id)
-        obs_seq = self._next_repo_seq()  # before the listing: orders against concurrent ticks
         try:
-            pane = next(p for p in tmux.dedupe_grouped(tmux.list_panes())  # the pane the tick
+            rows, obs_seq = self._list_panes_with_seq()
+            pane = next(p for p in tmux.dedupe_grouped(rows)  # the pane the tick
                         if p.id == pane_id and p.pid == self._birth.get(p.id))  # knows, not a reuse
             s = self._finish(dict(self._tick_pane(pane, since, repo_seq=obs_seq)), pane)
         except Exception:  # gone, or tmux failed: the full tick reads it instead
@@ -967,11 +968,12 @@ class Watcher:
             except (OSError, subprocess.CalledProcessError):
                 pass  # Publish UI state, but leave history unobserved without proof.
         held = self._held()  # before the listing: a window a move opens after it is no closed one
-        obs_seq = self._next_repo_seq()  # before the listing: orders against concurrent reparses
         # Multi-pane: watch every pane (or just the configured target if set). Each
         # pane's per-tick work is keyed by pane.id, so panes are fully independent.
         if self.target:
-            p = tmux.find_pane(self.target)
+            with self._list_panes_lock:
+                p = tmux.find_pane(self.target)
+                obs_seq = self._next_repo_seq()
             if p is None and not self._warned_no_target:
                 self._warned_no_target = True
                 logger.warning(
@@ -986,7 +988,7 @@ class Watcher:
             if p:  # every session's row for it: an attached group sibling counts too
                 fit.release_attached([r for r in tmux.list_panes() if r.id == p.id])
         else:
-            rows = tmux.list_panes()
+            rows, obs_seq = self._list_panes_with_seq()
             fit.release_attached(rows)  # every session's rows: any attached one counts
             panes = tmux.dedupe_grouped(rows)
         if history_server and self._checkpoints is None:
@@ -1527,6 +1529,10 @@ class Watcher:
         if tick_repos is not None and cwd in tick_repos:
             return tick_repos[cwd]
         return self._repository_for(pane)
+
+    def _list_panes_with_seq(self) -> tuple[list, int]:
+        with self._list_panes_lock:
+            return tmux.list_panes(), self._next_repo_seq()
 
     def _next_repo_seq(self) -> int:
         with self._repo_lock:
