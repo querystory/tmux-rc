@@ -1661,12 +1661,14 @@ def test_a_gemini_utterance_boundary_reaches_the_matcher(end):
 def test_past_the_deadline_late_words_get_one_look_and_no_more(monkeypatch):
     """Words that arrive during a match get one more comparison past the deadline; words that
     keep arriving after that do not hold the reply up."""
-    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0)
+    clock = [0.0]
+    monkeypatch.setattr(L, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     looks = []
     def match(meter_, text, heard):
         looks.append(len(heard))
         meter.heard.append(" more"); meter.heard_count += 1  # noqa: E702 - words keep coming
+        clock[0] += 10  # and the deadline passes during the match
         return True
     monkeypatch.setattr(L, "_not_theirs", match)
     got = _run(L._honest(meter, _FC(args={"pane_id": "%1",
@@ -1677,24 +1679,49 @@ def test_past_the_deadline_late_words_get_one_look_and_no_more(monkeypatch):
 
 def test_words_arriving_while_it_waits_get_one_look_past_the_deadline(monkeypatch):
     """Words that land during the last wait before the deadline get one comparison after
-    it, and words after that one get none."""
-    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.25)
+    it, and words after that one get none. The clock moves only when the test says."""
+    clock = [0.0]
+    monkeypatch.setattr(L, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
-    looks, deadline = [], time.monotonic() + 0.25
+    looks = []
     def match(meter_, text, heard):
         looks.append(len(heard))
-        if time.monotonic() >= deadline:  # each look past the deadline brings more words
+        if clock[0] >= L.HEARD_WAIT_SECONDS:  # each look past the deadline brings more words
             meter.heard.append(" more"); meter.heard_count += 1  # noqa: E702
         return True
     monkeypatch.setattr(L, "_not_theirs", match)
     async def run():
         task = asyncio.create_task(L._honest(meter, _FC(args={
             "pane_id": "%1", "text": "From the user (via voice): rerun tests"})))
-        await asyncio.sleep(0.22)  # in the last wait (polled every 0.1 s) before the deadline
+        await asyncio.sleep(0.05)  # its first match done, it is waiting now
         meter.heard.append("rerun"); meter.heard_count += 1  # noqa: E702
+        clock[0] = L.HEARD_WAIT_SECONDS + 0.5  # and its deadline passes while it waits
         return await task
     assert _run(run())["status"] == "rejected"
     assert looks == [0, 1]  # the first match, and one last look past the deadline
+
+
+def test_a_slow_last_look_does_not_hold_the_refusal(monkeypatch):
+    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
+    meter = L._Meter("s1", "tester", P._DEFAULT[0])
+    calls = []
+    def match(meter_, text, heard):
+        calls.append(1)
+        if len(calls) == 1:  # words come in during the first match; the last look is slow
+            time.sleep(0.25)
+            meter.heard.append("rerun"); meter.heard_count += 1  # noqa: E702
+            return True
+        time.sleep(1)
+        return False
+    monkeypatch.setattr(L, "_not_theirs", match)
+    async def run():  # timed here: the loop's own close still joins the worker thread
+        began = time.monotonic()
+        got = await L._honest(meter, _FC(args={"pane_id": "%1",
+                                               "text": "From the user (via voice): rerun tests"}))
+        return got, time.monotonic() - began
+    got, took = _run(run())
+    assert got["status"] == "rejected" and len(calls) == 2
+    assert took < 0.8  # the 1 s look was not waited out
 
 
 def test_a_title_like_a_note_is_not_a_note():

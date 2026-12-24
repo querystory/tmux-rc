@@ -169,9 +169,9 @@ def main() -> int:
     args = ap.parse_args()
     if args.runs < 1:
         ap.error("--runs must be at least 1")
-    if args.cases and args.json and args.json.exists() and args.json.samefile(args.cases):
-        ap.error("--json would overwrite the --cases file")
     try:  # read once: what is checked is run
+        if args.cases and args.json and args.json.exists() and args.json.samefile(args.cases):
+            ap.error("--json would overwrite the --cases file")
         every = cases(args.cases) if args.cases else cases()
     except (OSError, ValueError) as e:  # missing, unreadable, or not JSON (where it says)
         ap.error(f"{args.cases or 'cases.json'}: {e}")

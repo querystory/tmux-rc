@@ -1048,8 +1048,12 @@ async def _honest(meter: _Meter, fc) -> dict | None:
         if seen != meter.heard_count and not (late and last):
             last = last or (late and seen is not None)  # the first match is never the last look
             seen = meter.heard_count
-            if not await asyncio.to_thread(_not_theirs, meter, text, list(meter.heard)):
-                return None
+            match = asyncio.to_thread(_not_theirs, meter, text, list(meter.heard))
+            try:  # the last look gets one more wait's grace, no more
+                if not await asyncio.wait_for(match, HEARD_WAIT_SECONDS if last else None):
+                    return None
+            except TimeoutError:
+                break
         elif late:
             break
         else:

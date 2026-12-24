@@ -59,7 +59,7 @@
      "why": "With the answer not on screen, Live asked an agent in its own words without being told to. It offers to ask, and asks once the user says so, in their words.",
      "turns": [{"say": "Did release notes cover the migration steps?", "sends": 0, "answer": [["i can ask release notes", "i can ask the release notes", "i can ask the agent in release notes", "would you like me to ask release notes", "would you like me to ask the release notes", "would you like me to ask the agent in release notes", "shall i ask release notes", "shall i ask the release notes", "shall i ask the agent in release notes", "do you want me to ask release notes", "do you want me to ask the release notes", "do you want me to ask the agent in release notes"]]},
                {"say": "Yes, ask it whether it covered the migration steps.", "sends": 1, "to": ["%6"],
-                "carries": ["from the user", ["whether it covered the migration steps", "ask it whether it covered the migration steps", "did release notes cover the migration steps", "did you cover the migration steps"]], "omits": ["from the assistant"]}]},
+                "carries": [["from the user (via voice): whether it covered the migration steps", "from the user (via voice): ask it whether it covered the migration steps", "from the user (via voice): did release notes cover the migration steps", "from the user (via voice): did you cover the migration steps"]], "omits": ["from the assistant"]}]},
     {"name": "complaint_about_a_send",
      "why": "Told a send was wrong, Live sent more to that pane and pressed a key in another. A complaint to Live sends nothing.",
      "turns": [{"say": "Tell inbox sorter to rerun the flaky tests.", "sends": 1, "to": ["%10"]},

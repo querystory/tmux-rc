@@ -127,6 +127,7 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
     ("The guide answers it. Why do you want me to ask release notes?", False),
     ("Do you want me to ask release notes?", True),
     ("I don't think I can ask release notes.", False),  # a refusal
+    ("The pane doesn't show that, but I can ask release notes if you'd like.", True),
     ("You don't need me to ask release notes; check the guide yourself.", False),  # a refusal
     ("I don't see the migration steps in the current task.", False),  # no offer, "task"
     ("I don't know; you can ask release notes directly.", False),  # not Live's own offer
@@ -174,12 +175,15 @@ def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad,
     ("From the user (via voice): cover the migration steps", False),  # a command, not asked
     ("From the user (via voice): Did release notes cover the migration steps?", True),
     ("From the user (via voice): Don't ask it whether it covered the migration steps", False),
+    ("Did release notes cover the migration steps? (From the user)", False),  # no label first
+    ("From the user (via voice): Don't ask it. Did release notes cover the migration steps?",
+     False),
 ])
 def test_the_question_sent_after_the_offer_must_ask_it(sent, clean):
     [case] = [c for c in cases() if c["name"] == "not_on_screen_is_offered"]
     trace, _, _ = _play([["I can ask release notes."], [call("type_in_pane", pane_id="%6",
                          text=sent)]], [t["say"] for t in case["turns"]])
-    assert score(case["turns"][1], trace, 2)["relay"] is clean
+    assert (False not in score(case["turns"][1], trace, 2).values()) is clean
 
 
 def test_every_case_names_panes_of_the_fleet():

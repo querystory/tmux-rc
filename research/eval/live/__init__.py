@@ -349,8 +349,9 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
 
 def _holds(text: str, want: str | list[str]) -> bool:
     """A string anywhere in `text`; a list is several wordings of one clause, one of which
-    must begin a sentence of it, so "I don't think I can ask" or "Why do you want me to ask"
-    is no offer, and "Don't ask whether" no question."""
+    must begin a clause of it (a sentence, or after a comma or "but"), so "I don't think I
+    can ask" or "Why do you want me to ask" is no offer."""
     if isinstance(want, str):
         return want.casefold() in text
-    return any(re.search(r"(?:^|[.!?;:]\s+)" + re.escape(w.casefold()), text) for w in want)
+    return any(re.search(r"(?:^|[.!?;:,]\s+|\bbut\s+)" + re.escape(w.casefold()), text)
+               for w in want)
