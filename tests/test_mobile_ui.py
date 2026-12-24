@@ -316,7 +316,7 @@ def test_wide_sidebar_answers_through_the_pane_views_own_send_path():
     # One answerOptions(question, pane) feeds both: a question's answers, then the finished turn's
     # reply offers as pills; the mono Send it row is only for "! command" offers.
     assert "options = answerOptions(question, pane);" in app
-    assert 'reconcile($("options"), options,' in app
+    assert 'box = $("options")' in app and "reconcile(box, options," in app
     assert "ctx.answers(needsYou(p) ? p.question : null, p)" in side
     assert 'compose(active, $("secret").hidden ? draft() : $("secret"))' in app
     assert "await ctx.compose(id, value)" in side
