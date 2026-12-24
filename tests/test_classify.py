@@ -367,7 +367,12 @@ TTY, NULL = "/dev/pts/1", "/dev/null"
     # the outermost agent wins: omp running `codex exec` is still omp
     ("sh", "π ⠧ x", "10", {"11": ("omp", "10", TTY, "10"),
                             "12": ("codex exec x", "10", TTY, "11")}, "omp"),
-    # agents side by side under one wrapper prove neither: the model decides
+    # an agent stopped without leaving the wrapper's group is not in front
+    ("sh", "x", "10", {"11": ("codex", "10", TTY, "10", "T")}, "opencode"),
+    # two of the same agent in one pipeline agree on the tool
+    ("node", "x", "10", {"11": ("node /opt/bin/claude -p", "10", TTY, "10"),
+                         "12": ("node /opt/bin/claude -p", "10", "pipe:[7]", "10")}, "claude"),
+    # different agents side by side under one wrapper prove neither: the model decides
     ("sh", "x", "10", {"11": ("claude", "10", TTY, "10"),
                        "12": ("codex", "10", TTY, "10")}, "opencode"),
 ])
@@ -375,8 +380,8 @@ def test_host_tool_walks_only_the_foreground_group(monkeypatch, command, title, 
                                                    tree, tool):
     tree = {"10": ("bash", "10", TTY, "1"), **tree}
     proc = {}
-    for pid, (argv, group, _stdin, parent) in tree.items():
-        proc[pid, "stat"] = f"{pid} (x) S {parent} {group} 10 0 {foreground}"
+    for pid, (argv, group, _stdin, parent, *state) in tree.items():
+        proc[pid, "stat"] = f"{pid} (x) {(state or ['S'])[0]} {parent} {group} 10 0 {foreground}"
         proc[pid, "cmdline"] = argv.replace(" ", "\0")
         kids = parent, f"task/{parent}/children"
         proc[kids] = f"{proc.get(kids, '')} {pid}"

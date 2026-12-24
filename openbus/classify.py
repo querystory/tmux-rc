@@ -226,17 +226,18 @@ _OMP_NOT_ASKING_RE = re.compile(
 # stdin at /dev/null, so a shell's walk also counts only processes reading the pane's
 # terminal. An interpreter in front is itself the foreground job, so its walk keeps an
 # agent reading a pipe (`printf task | node …/claude -p`).
-# The outermost agent wins: omp running `codex exec` is still omp. Agents side by side
-# (a wrapper running `claude` and `codex` both) prove neither, so the model decides. omp's
+# The outermost agent wins: omp running `codex exec` is still omp. Different agents side by
+# side (a wrapper running `claude` and `codex` both) prove neither, so the model decides. omp's
 # title outlives omp, so it proves omp only with a live omp process under the pane.
 def _members(pid: str, group: str | None = None, *, on_tty: bool = False) -> list[str]:
     """`pid` and its descendants, each before its own; given the terminal's foreground
-    `group`, only those in it, and `on_tty`, only those reading `pid`'s stdin."""
+    `group`, only those running in it, and `on_tty`, only those reading `pid`'s stdin."""
     tty = proc_stdin(pid) if on_tty else ""
     if on_tty and not tty.startswith("/dev/pts/"):  # its stdin is no terminal: nothing to match
         return []
     return [p for p in processes(pid) if group is None or (
-        proc_stat(p)[2:3] == [group] and (not on_tty or proc_stdin(p) == tty))]
+        (st := proc_stat(p))[2:3] == [group] and st[0] not in "TtZ"  # stopped or dead
+        and (not on_tty or proc_stdin(p) == tty))]
 
 
 def _programs(pid: str) -> list[str]:
@@ -275,10 +276,12 @@ def _host_tool(pane: Pane) -> str | None:
     group = proc_stat(pane.pid)[5:6] if hosted else []  # the terminal's foreground group
     names = {p: program(p) for p in _members(pane.pid, *group,
                                               on_tty=pane.current_command in SHELLS)}
-    agents = [p for p, name in names.items() if name in (PROCESS_TOOLS if hosted else {"omp"})]
-    if not agents or not set(agents) <= set(processes(agents[0])):  # none, or side by side
-        return None
-    return PROCESS_TOOLS[names[agents[0]]]
+    agents = {p: PROCESS_TOOLS[name] for p, name in names.items()
+              if name in (PROCESS_TOOLS if hosted else {"omp"})}
+    outer = next(iter(agents), "")
+    if len(set(agents.values())) > 1 and not agents.keys() <= set(processes(outer)):
+        return None  # different agents side by side
+    return agents.get(outer)
 
 
 # omp's status row is fixed-format chrome (status-line/metrics.ts), read here rather than
