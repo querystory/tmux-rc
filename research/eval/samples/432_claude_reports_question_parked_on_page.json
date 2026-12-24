@@ -1,0 +1,10 @@
+{
+ "description": "Synthetic, dim-marked as the daemon captures it: an auto-mode Claude turn's final message reports that a question now sits on a page's list (quoted, as item 3) and asks the user nothing; a background agent's finished notice follows. Reporting a question parked on a page is no ask: idle.",
+ "current_command": "claude",
+ "capture": "\u001e[visible screen]\u001f\n● The comparison is on the trip planner page now, under the opening summary.\n\n  - Ferries: cheaper, two crossings a day, bikes allowed.\n  - Flights: one hour, but bikes cost extra and need a box.\n\n  My recommendation: take the morning ferry and keep the flight as a fallback.\n\n  The page now has a decision on it: ferry or flight for the outbound leg. It is at the same\n  link: https://example.org/trips/coast/\n\n⟪dim⟫✻ Worked for 31s · done Thursday, Mar 4, 6:02 PM\n› Message from @general-purpose (ctrl+o to expand)\n⟪/dim⟫● The ferry timetable section is on the trip planner page: https://example.org/trips/coast/\n  It contains:\n  - Both crossings with their times and prices.\n  - The bike rules for each operator.\n\n  The page's \"Waiting on you\" list has \"Ferry or flight for the outbound leg?\" as item 3, with\n  the ferry recommended. The hotel choice moved to item 4.\n\n● Agent \"Add ferry timetable to the trip page\" finished⟪dim⟫ · 1m 12s\n                                                              ⟪/dim⟫✔ Update installed · Restart to update\n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────────────\n⟪/dim⟫❯ \n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⟪/dim⟫~/src/trips ⟪dim⟫| ⟪/dim⟫Opus 5.5 ⟪dim⟫| ⟪/dim⟫21% ⟪dim⟫ctx · ⟪/dim⟫3h10m⟪dim⟫\n  ⟪/dim⟫⏵⏵ auto mode on⟪dim⟫ (shift+tab to cycle)⟪/dim⟫",
+ "expected": {
+  "tool": "claude",
+  "activity": "idle",
+  "headline": "Added the ferry timetable to the trip planner page"
+ }
+}
