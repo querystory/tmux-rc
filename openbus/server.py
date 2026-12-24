@@ -284,7 +284,7 @@ class SnoozeBody(BaseModel):
 
 
 class ClickBody(BaseModel):
-    frame: str = Field(pattern=r"^[0-9a-f]{32}$")
+    text: str | None = None  # the tapped row (see tmux.click); None from an older app
     from_bottom: int = Field(ge=0)  # lines above the live frame's last line (see tmux.click)
     col: int = Field(ge=1)  # 1-based
 
@@ -1760,7 +1760,7 @@ def click(pane_id: str, body: ClickBody, request: Request):
     def deliver(pane: tmux.Pane) -> bool:
         with _pane_input(pane.id):
             return tmux.click(pane.id, body.from_bottom, body.col, expected_pid=pane.pid,
-                              expected_frame=body.frame)
+                              expected_text=body.text)
     return {"sent": _mouse("click", pane_id, f"from_bottom={body.from_bottom} col={body.col}",
                            request, deliver)}
 
