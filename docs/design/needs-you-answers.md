@@ -21,9 +21,10 @@ Every answer is a raised white button of equal weight: a firm border, a bold lab
 shadow, and a pressed look when tapped. Short answers stretch across one row as chips; if
 any answer runs past about 22 characters (or there are more than four), the whole set
 turns into stacked tiles with an arrow, because a half-chip, half-tile set reads as two
-different kinds of thing. Each answer carries a small grey number, its row in the agent's
-menu, so "the second one" on the phone is the second one in the terminal; a reply the agent
-merely offered has no row and no number. When
+different kinds of thing. Each answer carries a small grey number: on a numbered menu it is
+the answer's row, so "the second one" on the phone is the second one in the terminal; on
+other questions it is the order the answers came in. A reply the agent merely offered in its
+last message has no number. When
 chips wrap to a second row and dropping the numbers would fit them back on one, the
 numbers go: one row beats the numbers there. When dropping them would not help, they stay.
 

@@ -1414,7 +1414,7 @@ function render() {
   show("question", asking || waitingUser || offers.length > 0 || options.length > 0);
   text($("prompt"), question?.ask || question?.prompt || "");
   text($("question-items"), questionItems(question, options.map((o) => o.option)));
-  // The widget's own rows (a command's folder and arguments), in full: what a Yes approves.
+  // The widget's rows as the pane captured them (a command, its folder and arguments): what a Yes approves.
   text($("question-command"), question?.context || "");
   const answered = pane && isAnswered(pane);
   $("question").classList.toggle("answered", !!answered);
@@ -1469,7 +1469,7 @@ function fitChips() {
   box.classList.remove("bare");
   if (wraps()) { box.classList.add("bare"); box.classList.toggle("bare", !wraps()); }
 }
-new ResizeObserver(fitChips).observe($("options"));
+new ResizeObserver(() => requestAnimationFrame(fitChips)).observe($("options")); // a frame later: refitting resizes the box it watches
 
 // A card's link chip: a real <a>, so a long press offers the system's own link menu, and a
 // Copy link button beside it, so a link (a sign-in, say) can be opened in another browser
