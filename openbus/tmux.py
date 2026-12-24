@@ -119,17 +119,18 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
         os.close(fd)
 
 
-def _echo_off(tty: str) -> bool:
-    """Whether `tty` has ECHO cleared. Pure local ioctl (no /proc or ps); unreadable
-    reads as False (matching Pane.secret's unknown-is-False fallback)."""
+def _tty_flags(tty: str) -> tuple[bool, bool] | None:
+    """(echo_off, icanon) of `tty` via one local tcgetattr ioctl (no /proc or ps), or
+    None when unreadable (matching Pane.secret's unknown-is-False fallback)."""
     try:
         fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
         try:
-            return not (termios.tcgetattr(fd)[3] & termios.ECHO)
+            lflag = termios.tcgetattr(fd)[3]
+            return not (lflag & termios.ECHO), bool(lflag & termios.ICANON)
         finally:
             os.close(fd)
     except _UNREADABLE:
-        return False
+        return None
 
 
 def _quiet_for(pane: Pane) -> bool:
@@ -1008,27 +1009,33 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
                 ";", "display-message", "-p", "-t", pane_id,
                 "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"]
     prompt_nonce = ""
-    cache_not_secret = False
-    if isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__:
-        # Decide from the local ECHO bit alone (no /proc or ps fork); only run the
+    before_flags: tuple[bool, bool] | None = None
+    check_secret = isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__
+    if check_secret:
+        # Decide from local tty flags alone (no /proc or ps fork); only run the
         # process-group lookup below if the captured cursor row matches a prompt.
-        if _echo_off(pane.tty):
+        before_flags = _tty_flags(pane.tty)
+        if before_flags and before_flags[0]:
             prompt_nonce = os.urandom(16).hex()
             args = [*args, ";", "display-message", "-p", prompt_nonce,
                     ";", *_prompt_capture_args(pane_id)]
-        else:
-            cache_not_secret = True
     out = _run(args)
-    if cache_not_secret:
-        # Recheck echo after the capture: if a password prompt started mid-read, leave
-        # `secret` uncached so Pane.secret inspects the current cursor row.
-        if not _echo_off(pane.tty):
+    if check_secret:
+        after_flags = _tty_flags(pane.tty)
+        if prompt_nonce:
+            head, sep, prompt_out = out.rpartition(f"{prompt_nonce}\n")
+            if sep:
+                out = head
+                if not after_flags or not after_flags[0]:
+                    pane.__dict__["secret"] = False
+                elif _prompt_line(prompt_out):
+                    pane.__dict__["secret"] = after_flags[1] or _quiet_for(pane)
+                elif after_flags == before_flags:
+                    pane.__dict__["secret"] = False
+                # Else tty mode changed mid-capture (e.g. readline -> canonical prompt):
+                # leave `secret` uncached so Pane.secret inspects the current cursor row.
+        elif not after_flags or not after_flags[0]:
             pane.__dict__["secret"] = False
-    elif prompt_nonce:
-        head, sep, prompt_out = out.rpartition(f"{prompt_nonce}\n")
-        if sep:
-            out = head
-            pane.__dict__["secret"] = _prompt_line(prompt_out) and _quiet_for(pane)
     if mark_dim:
         size, _, out = out.partition("\n")
         out = out if size != "0" else out[out.find(nonce):]

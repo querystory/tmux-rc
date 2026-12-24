@@ -311,15 +311,18 @@ refused every send. That group check keeps sudo on a raw tty (its own job) and `
 shell" alone was rejected as the rule: it would miss `read -s`, and an agent TUI is never
 the shell anyway. Asking the classifier instead would cost a model call, and a misread would put a
 password field over an agent's prompt, or leave a plain composer echoing a password onto
-the screen. The check is one ioctl, plus that group read, plus one tmux call only when
-echo is off (`capture-pane -E #{cursor_y}`). Steady-state watcher reads piggyback that
-cursor-row capture onto the existing screen capture whenever echo is off beforehand, so
-an unchanged screen normally adds zero extra tmux subprocesses (and defers the process-group
-lookup until the row matches a prompt); a mid-capture echo drop triggers a fresh cursor-row
-check even on an unchanged screen, and a changed screen that runs slow classification
-rechecks password mode fresh before publishing. `ps` runs only when the first two lookups
-cannot say, and the send path runs the same helper fresh under the pane's send lock (with a
-separate pane lookup for its tty and pid).
+the screen. The check reads the tty's termios flags with a local ioctl before and after the screen
+capture (plus a process-group lookup only when line editing is off and a cursor row
+matches, or before a standalone check), and one tmux call when echo is off
+(`capture-pane -E #{cursor_y}`). Steady-state watcher reads piggyback that cursor-row
+capture onto the existing screen capture whenever echo is off beforehand, avoiding an
+extra tmux subprocess on an unchanged screen when the tty mode stays put (and deferring
+the process-group lookup until the row matches a prompt); a mid-capture tty transition
+(echo dropping or line editing turning on) triggers a fresh standalone check even on an
+unchanged screen, and a changed screen that runs slow classification rechecks password
+mode fresh before publishing. `ps` runs only when `tcgetpgrp` and `/proc` cannot say, and
+the send path runs the same standalone helper fresh under the pane's send lock (with a
+separate pane lookup for its tty and pid, re-reading the tty after a matching cursor row).
 
 **The secret takes its own narrow path.** Ordinary text goes through `send-keys`, whose
 argv any local `ps` can read, and the audit line carries typed keys by default. The
