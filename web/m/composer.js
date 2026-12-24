@@ -52,12 +52,36 @@ function decodeEntities(text, inAttr = false) {
 }
 function parseAttrs(raw) {
   const attrs = Object.create(null);
-  const re = /([^\s=/>"'`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/g;
-  let match;
-  while ((match = re.exec(raw))) {
-    attrs[match[1].toLowerCase()] = decodeEntities(match[2] ?? match[3] ?? match[4] ?? "", true);
+  let i = 0, selfClose = false;
+  while (i < raw.length) {
+    while (i < raw.length && /\s/.test(raw[i])) i++;
+    if (i >= raw.length) break;
+    if (raw[i] === "/") { if (!raw.slice(i + 1).trim()) selfClose = true; i++; continue; }
+    const nameStart = i;
+    while (i < raw.length && !/[\s=/>"'`]/.test(raw[i])) i++;
+    if (i === nameStart) { i++; continue; }
+    const name = raw.slice(nameStart, i).toLowerCase();
+    while (i < raw.length && /\s/.test(raw[i])) i++;
+    let val = "";
+    if (raw[i] === "=") {
+      i++;
+      while (i < raw.length && /\s/.test(raw[i])) i++;
+      const q = raw[i];
+      if (q === '"' || q === "'") {
+        i++;
+        const start = i;
+        while (i < raw.length && raw[i] !== q) i++;
+        val = raw.slice(start, i);
+        if (i < raw.length) i++;
+      } else {
+        const start = i;
+        while (i < raw.length && !/[\s"'<>`]/.test(raw[i])) i++;
+        val = raw.slice(start, i);
+      }
+    }
+    attrs[name] = decodeEntities(val, true);
   }
-  return attrs;
+  return { attrs, selfClose };
 }
 function parsePx(value) {
   if (value == null) return null;
@@ -149,9 +173,8 @@ export function extractHtmlParts(html, { origin = globalThis.location?.origin ||
       }
       continue;
     }
-    const trailingSlash = /(?:^|[\s"'])\/$/.test(inner);
-    const selfClose = trailingSlash || VOID_TAGS.has(tag);
-    const attrStr = inner.slice(nameMatch[0].length, trailingSlash ? -1 : undefined);
+    const { attrs, selfClose: attrSelfClose } = parseAttrs(inner.slice(nameMatch[0].length));
+    const selfClose = attrSelfClose || VOID_TAGS.has(tag);
     if (RAW_SKIP_TAGS.has(tag) && !selfClose) {
       const closeRe = new RegExp(`</${tag}\\s*>`, "i");
       const tail = html.slice(pos).search(closeRe);
@@ -159,7 +182,6 @@ export function extractHtmlParts(html, { origin = globalThis.location?.origin ||
       pos += tail + html.slice(pos + tail).indexOf(">") + 1;
       continue;
     }
-    const attrs = parseAttrs(attrStr);
     const hide = SKIP_TAGS.has(tag) || isHiddenAttrs(attrs);
     if (tag === "BR") { if (!hidden() && !hide && started) pending = Math.min(pending + 1, 2); continue; }
     if (tag === "IMG") {
@@ -557,6 +579,25 @@ export class Composer {
     if (parts) { this.pasteHtmlParts(parts); return; }
     this.insert(document.createTextNode(plain));
   }
+  hasContentBefore(range) {
+    let cur = range.startContainer, offset = range.startOffset;
+    if (cur.nodeType === Node.TEXT_NODE) {
+      if (cur.nodeValue.slice(0, offset).replace(ZW, "")) return true;
+      if (!cur.parentNode) return false;
+      offset = [...cur.parentNode.childNodes].indexOf(cur);
+      cur = cur.parentNode;
+    }
+    while (cur) {
+      for (let i = 0; i < offset; i++) {
+        const n = cur.childNodes[i];
+        if (this.files.has(n) || n.nodeName === "BR" || (n.nodeType === Node.TEXT_NODE && n.nodeValue.replace(ZW, "")) || (n.nodeType === 1 && !this.pending.has(n) && n.className !== "paste-anchor")) return true;
+      }
+      if (cur === this.editor || !cur.parentNode) break;
+      offset = [...cur.parentNode.childNodes].indexOf(cur);
+      cur = cur.parentNode;
+    }
+    return false;
+  }
   snapshotRange(range) {
     if (!range || range.collapsed || typeof range.cloneContents !== "function") return null;
     const selectedFiles = [];
@@ -572,20 +613,8 @@ export class Composer {
     let idx = 0;
     const fileOf = (node) => (node.className?.includes("attach-chip") && !node.className?.includes("loading")
       ? selectedFiles[idx++] ?? null : null);
-    const segments = this.segmentsOf(frag, fileOf);
-    if (!segments.length) return null;
-    // Detect if the selection begins with a block-level <div> after earlier content in the editor,
-    // so restoring flat segments doesn't glue the restored block onto the preceding line.
-    let leadingBreak = false;
-    const first = range.startContainer === this.editor
-      ? this.editor.childNodes[range.startOffset]
-      : range.startContainer;
-    if (first?.nodeName === "DIV" && first.previousSibling) leadingBreak = true;
-    else if (first?.parentNode?.nodeName === "DIV" && first.parentNode.parentNode === this.editor
-      && first.parentNode.previousSibling && !first.previousSibling && range.startOffset === 0) {
-      leadingBreak = true;
-    }
-    return { segments, leadingBreak };
+    const segments = this.segmentsOf(frag, fileOf, this.hasContentBefore(range));
+    return segments.length ? segments : null;
   }
   pasteHtmlParts(parts) {
     // If an image-only HTML paste (including layout-only whitespace like \n\n between images)
@@ -661,12 +690,7 @@ export class Composer {
       if (!attachedAny && saved && alive) {
         // Only remove tentative whitespace nodes that the user hasn't typed into since pasting.
         for (const n of tentativeNodes) if (owner.editor.contains(n) && !n.nodeValue.trim()) n.remove();
-        const prev = anchor.previousSibling;
-        const needBreak = saved.leadingBreak && prev && anchor.parentNode === owner.editor;
-        const restored = [
-          ...(needBreak ? [document.createTextNode("\n")] : []),
-          ...owner.adopt(saved.segments).flatMap((s) => s.chip ? [s.chip, spacer()] : [document.createTextNode(s.text)]),
-        ];
+        const restored = owner.adopt(saved).flatMap((s) => s.chip ? [s.chip, spacer()] : [document.createTextNode(s.text)]);
         anchor.before(...restored);
         anchor.remove();
         anchor = null; saved = null;
@@ -862,9 +886,9 @@ export class Composer {
   // The containers whose last <br> is filler: it draws no line.
   block(node) { return node === this.editor || node.nodeName === "DIV"; }
   segments() { return this.segmentsOf(this.editor, (node) => this.files.get(node)); }
-  segmentsOf(root, fileOf) {
+  segmentsOf(root, fileOf, initialStarted = false) {
     const segments = [];
-    let text = "", started = false, pending = 0;
+    let text = "", started = initialStarted, pending = 0;
     const flush = () => { if (text) { segments.push({ text }); text = ""; } };
     const content = () => { text += "\n".repeat(pending); pending = 0; started = true; };
     const walk = (node) => {

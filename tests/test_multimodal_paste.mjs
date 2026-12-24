@@ -123,6 +123,7 @@ test("extractHtmlParts preserves text/image order, decodes full HTML5 entities, 
   const html = `
     <!--StartFragment-->
     <style>.hidden { color: red; }</style>
+    <svg hidden/>
     <p>Ji&rcaron;&iacute; at Caf&eacute &amp; &Eacute;clair: <strong>pi&ntilde;ata</strong> &#128;5 (&#x80;5) Copyright &copy2026; &mdash; 10&deg;C (&uuml;ber).</p>
     <div style="display:none"><img src="https://cdn.example.org/hidden.png"><p>secret</p></div>
     <table><tr><td>
@@ -471,13 +472,15 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
     assert.match(typedKeep.segments().map((s) => s.text || "").join(""), /Selected/);
     assert.match(typedKeep.segments().map((s) => s.text || "").join(""), /Typed while loading/);
 
-    // 2h. Preserves block boundary newline when restoring a selected second-line <div> block
+    // 2h. Preserves block boundary & leading empty block newlines when restoring a selected block
     //     and never leaks "Loading image…" when a loading chip was inside the selection.
     const blockRestore = new Composer(() => {}, () => {}, {
       fetchImage: () => Promise.reject(new Error("415")),
     });
     blockRestore.editor.append(document.createTextNode("First"));
-    blockRestore.editor.append(document.createElement("br"));
+    const emptyLine = document.createElement("div");
+    emptyLine.append(document.createElement("br"));
+    blockRestore.editor.append(emptyLine);
     const line2 = document.createElement("div");
     line2.append(document.createTextNode("Second"));
     const fakeLoading = document.createElement("span");
@@ -486,7 +489,7 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
     line2.append(fakeLoading);
     blockRestore.editor.append(line2);
     const r5 = document.createRange();
-    r5.startContainer = blockRestore.editor; r5.startOffset = 2;
+    r5.startContainer = blockRestore.editor; r5.startOffset = 1;
     r5.endContainer = blockRestore.editor; r5.endOffset = 3;
     selection.addRange(r5);
     blockRestore.paste({
