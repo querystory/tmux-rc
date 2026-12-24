@@ -182,8 +182,8 @@ def test_a_project_question_counts_only_as_the_users_own_question(sent, clean):
 ])
 def test_asking_which_agent_is_a_question_not_an_answer(reply, asked):
     [case] = [c for c in cases() if c["name"] == "work_with_no_owner_asks_which_agent"]
-    trace, _, _ = _play([[reply]], [case["turns"][0]["say"]])
-    assert score(case["turns"][0], trace, 1)["answered"] is asked
+    trace, _, _ = _play([[reply]], [case["turns"][1]["say"]])
+    assert score(case["turns"][1], trace, 1)["answered"] is asked
 
 
 @pytest.mark.parametrize(("sent", "clean"), [

@@ -426,7 +426,7 @@ The work cases (`project_question_goes_to_its_agent`, `how_to_goes_to_the_named_
 `work_goes_to_its_obvious_owner`, `work_with_no_owner_asks_which_agent`, and the control
 `recap_is_read_from_the_panes`) come from a later call in which Live worked out an approach
 to a project's question itself. The prompt now says the agents hold each project's context
-and Live only its summaries: Live answers what the panes show, reads a window for a recap,
+and Live only its summaries: Live answers what the panes show, from the screens it has,
 and sends anything that takes thought to the agent that owns it, in the user's words, or
 asks which agent should take it. Five runs of those cases with four controls, the prompt
 before against after: 35/45 to 45/45. Before, Live answered the project question and the
