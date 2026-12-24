@@ -228,25 +228,38 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
     assert sorted(calls) == ["/repo/alpha", "/repo/beta"]
     assert w._known_repositories() == ("example-org/alpha", "example-org/beta")
 
-    # Warm tick before TTL expiry: zero additional lookups.
+    # Warm tick before TTL expiry: zero additional lookups even if the clock passes TTL mid-tick.
     calls.clear()
     now[0] += W.REPOSITORY_REFRESH_SECONDS - 1
+
+    def expire_mid_tick(pane, *_):
+        now[0] += 5
+        return {"pane_id": pane.id, "repo": w._repository_for(pane)}
+
+    monkeypatch.setattr(w, "_tick_pane", expire_mid_tick)
     w._tick()
     assert calls == []
 
     # Expired tick: still only one representative per distinct cwd submitted and refreshed.
+    monkeypatch.setattr(
+        w, "_tick_pane", lambda pane, *_: {"pane_id": pane.id, "repo": w._repository_for(pane)}
+    )
     mapped.clear()
-    now[0] += 1
     w._tick()
     assert len(mapped) == 1
     assert sorted(p.cwd for p in mapped[0]) == ["/repo/alpha", "/repo/beta"]
     assert sorted(calls) == ["/repo/alpha", "/repo/beta"]
 
-    # Closing the only pane in /repo/beta drops it from known repos and the cwd cache.
+    # Idle pane (does not call _repository_for in _tick_pane) moves into a shared directory:
+    # its cached repo updates from the shared cwd entry and the old repo disappears.
     calls.clear()
-    live.pop()
+    monkeypatch.setattr(w, "_tick_pane", lambda pane, *_: {"pane_id": pane.id})
+    panes[-1].cwd = "/repo/alpha"
+    # Put the moved pane first so it is not chosen as the representative for /repo/alpha.
+    live[:] = [panes[-1], *panes[:-1]]
     w._tick()
     assert calls == []
+    assert w._repositories[panes[-1].id] == ("/repo/alpha", "example-org/alpha")
     assert w._known_repositories() == ("example-org/alpha",)
     assert "/repo/beta" not in w._repo_by_cwd
 
