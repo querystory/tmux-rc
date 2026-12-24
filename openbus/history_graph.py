@@ -30,28 +30,34 @@ GREEN, SLATE, GREY, OTHER = "#1f5c3a", "#46536a", "#6b6b6b", "#bab0ac"
 COLOURS = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b07aa1",
            "#ff9da7", "#9c755f")
 TRUNK = {"main", "master", "HEAD"}  # every session shares these: not a link
-TEMP = {"/tmp", "/var/tmp", os.environ.get("TMPDIR", "/tmp").rstrip("/") or "/tmp"}
 
 
-@functools.cache
 def _repo(cwd: str) -> str | None:
     """The repository a session ran in, a worktree folded into its own; a folder that is
-    gone asks its nearest surviving parent, unless it was a temp folder (its parent is a
-    temp root: thousands of git calls for nothing). None outside any repository."""
-    if _throwaway(cwd) and not Path(cwd).is_dir():
+    gone asks its nearest surviving parent. None outside any repository."""
+    return _checkout(next((p for p in (Path(cwd), *Path(cwd).parents) if p.is_dir()), Path("/")))
+
+
+@functools.cache  # per folder: a thousand gone batch folders share one surviving parent
+def _checkout(folder: Path) -> str | None:
+    if str(folder) in _temp():  # a temp root is no checkout
         return None
-    near = next((p for p in (Path(cwd), *Path(cwd).parents) if p.is_dir()), Path("/"))
-    common = _git("-C", str(near), "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if common:
-        return repo_name(str(near), Path(common.strip()))
-    return None
+    common = _git("-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return repo_name(str(folder), Path(common.strip())) if common else None
 
 
 def _throwaway(cwd: str) -> bool:
     """A system temp folder. Nothing on disk says who started an Antigravity run (Freehand
     marks its headless ones), but a batch of them runs in fresh temp folders and a person
     seldom opens one there, so a session in one counts as an agent's."""
-    return any(cwd == t or cwd.startswith(t + "/") for t in TEMP)
+    return any(cwd == t or cwd.startswith(t + "/") for t in _temp())
+
+
+@functools.cache
+def _temp() -> set[str]:
+    """The system temp roots, as tempfile would find them, without needing one writable."""
+    found = (os.environ.get(k) for k in ("TMPDIR", "TEMP", "TMP"))
+    return {"/tmp", "/var/tmp", *(t.rstrip("/") for t in found if t and t.rstrip("/"))}
 
 
 @functools.cache
@@ -77,8 +83,8 @@ def _place(e: dict) -> tuple[str, list[str], list[str]]:
     prs, cwd = e.get("prs") or [], e.get("cwd") or "/"
     # A removed sibling worktree has no checkout above it; PRs all on one repository still
     # name it.
-    named = {p.split("/")[4] for p in prs if len(p.split("/")) > 4}
-    repo = _repo(cwd) or (named.pop() if len(named) == 1 and not Path(cwd).is_dir() else
+    named = {tuple(p.split("/")[3:5]) for p in prs if len(p.split("/")) > 4}  # owner, name
+    repo = _repo(cwd) or (named.pop()[1] if len(named) == 1 and not Path(cwd).is_dir() else
                           "temp folders" if _throwaway(cwd) else Path(cwd).name or "/")
     return repo, [b for b in e.get("branches") or [] if b not in TRUNK], prs
 
@@ -151,7 +157,7 @@ def _areas(nodes: list[dict], names: dict | None) -> list[str]:
     taken = set((names or {}).values())  # a map may itself say "Project A"
     unnamed = (a for i in itertools.count() if (a := f"Project {string.ascii_uppercase[i]}"
                if i < 26 else f"Project {i + 1}") not in taken)
-    label = {r: r if names is None else names.get(r) or next(unnamed)
+    label = {r: (r if names is None else names.get(r) or next(unnamed))[:40]  # fits a row
              for r, _ in work.most_common()}
     area_work = collections.Counter()
     for r, w in work.items():
