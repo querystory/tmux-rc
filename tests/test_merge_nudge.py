@@ -126,8 +126,12 @@ def test_a_hold_drops_its_pr_from_the_needs_you_item_at_once(tmp_path):
 
 def test_a_later_already_over_changes_nothing(tmp_path):
     now = [20 * H]
-    nudge, _sent = _nudge(tmp_path, now)
+    nudge, sent = _nudge(tmp_path, now)
     _look(nudge, _pr(1))
+    saved = (tmp_path / "n.json").read_text()
     with pytest.raises(ValueError, match="passed"):
         nudge.hold("example-org/shop", 1, "a", "", 20 * H)
     assert nudge.shown["titles"] == ["#1 Change 1"]
+    assert (tmp_path / "n.json").read_text() == saved
+    _look(nudge, _pr(1))
+    assert len(sent) == 1
