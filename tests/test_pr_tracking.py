@@ -218,7 +218,7 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
 
     monkeypatch.setattr(w._pool, "map", spy_map)
     monkeypatch.setattr(
-        w, "_tick_pane", lambda pane, *_: {"pane_id": pane.id, "repo": w._repository_for(pane)}
+        w, "_tick_pane", lambda pane, *_: {"pane_id": pane.id, "repo": w._tick_repository(pane)}
     )
 
     # Cold tick: only one representative per distinct cwd is submitted to the pool.
@@ -234,7 +234,7 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
 
     def expire_mid_tick(pane, *_):
         now[0] += 5
-        return {"pane_id": pane.id, "repo": w._repository_for(pane)}
+        return {"pane_id": pane.id, "repo": w._tick_repository(pane)}
 
     monkeypatch.setattr(w, "_tick_pane", expire_mid_tick)
     w._tick()
@@ -242,7 +242,7 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
 
     # Expired tick: still only one representative per distinct cwd submitted and refreshed.
     monkeypatch.setattr(
-        w, "_tick_pane", lambda pane, *_: {"pane_id": pane.id, "repo": w._repository_for(pane)}
+        w, "_tick_pane", lambda pane, *_: {"pane_id": pane.id, "repo": w._tick_repository(pane)}
     )
     mapped.clear()
     w._tick()
@@ -280,6 +280,53 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
     w._tick()
     assert calls == []
     assert seen_mid_tick == [(("/repo/alpha", "example-org/alpha"), ("example-org/alpha",))]
+
+
+def test_mid_tick_reparse_move_is_not_reverted_by_bootstrap(monkeypatch):
+    repos = {"/repo/old": "example-org/old", "/repo/new": "example-org/new"}
+    calls = []
+    monkeypatch.setattr(W, "github_repository", lambda cwd: calls.append(cwd) or repos.get(cwd))
+    monkeypatch.setattr(W, "backing_off", lambda: False)
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda *a, **k: "scrollback")
+    monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: f"server:{pane.id}")
+    monkeypatch.setattr(W.fit, "release_attached", lambda rows: None)
+
+    old_pane = _Pane()
+    old_pane.id, old_pane.pid, old_pane.cwd = "%1", "100", "/repo/old"
+    shared_pane = _Pane()
+    shared_pane.id, shared_pane.pid, shared_pane.cwd = "%2", "101", "/repo/new"
+    moved_pane = _Pane()
+    moved_pane.id, moved_pane.pid, moved_pane.cwd = "%1", "100", "/repo/new"
+
+    w = Watcher(None, use_llm=True)
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: [old_pane, shared_pane])
+    monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+
+    def tick_pane_with_concurrent_move(pane, since=0.0):
+        if pane.id == "%1" and since == 0.0:
+            # Concurrent input-driven lookup sees %1 moved into shared /repo/new.
+            assert w._repository_for(moved_pane) == "example-org/new"
+        return {"pane_id": pane.id}
+
+    boot_repos = []
+    monkeypatch.setattr(
+        W,
+        "bootstrap",
+        lambda p, text, llm_fn, repository=None, known=(): (
+            boot_repos.append(repository) or {"summary": "s", "name": None, "events": []}
+        ),
+    )
+    monkeypatch.setattr(w, "_tick_pane", tick_pane_with_concurrent_move)
+
+    w._tick()
+    assert sorted(calls) == ["/repo/new", "/repo/old"]
+    assert boot_repos == ["example-org/old"]  # bootstrap ran with the tick snapshot
+    assert w._repositories["%1"] == ("/repo/new", "example-org/new")
+    assert w._known_repositories() == ("example-org/new",)
 
 
 def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):

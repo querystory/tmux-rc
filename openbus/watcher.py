@@ -1403,7 +1403,7 @@ class Watcher:
                     p,
                     text,
                     llm_fn,
-                    repository=self._repository_for(p),
+                    repository=self._tick_repository(p),
                     known=self._known_repositories(),
                 )
             except Exception:  # one pane must never wedge the watcher
@@ -1477,13 +1477,17 @@ class Watcher:
         t = self._tool.get(pane_id)
         return t[0] if t else None
 
+    def _tick_repository(self, pane) -> str | None:
+        """Read this tick's frozen cwd -> repo map without mutating _repositories;
+        outside a tick, fall back to _repository_for(pane)."""
+        tick_repos = self._tick_repos
+        cwd = getattr(pane, "cwd", "")
+        if tick_repos is not None and cwd in tick_repos:
+            return tick_repos[cwd]
+        return self._repository_for(pane)
+
     def _repository_for(self, pane) -> str | None:
         cwd = getattr(pane, "cwd", "")
-        tick_repos = self._tick_repos
-        if tick_repos is not None and cwd in tick_repos:
-            repo = tick_repos[cwd]
-            self._repositories[pane.id] = (cwd, repo)
-            return repo
         now = time.monotonic()
         entry = self._repo_by_cwd.get(cwd)
         if entry is None or now >= entry[1]:
@@ -2032,7 +2036,11 @@ class Watcher:
             recent_events=recent_texts,
             # What we last knew, so a failed parse holds that instead of guessing.
             prev_activity=(previous or {}).get("activity"),
-            repository=self._repository_for(pane) if self.use_llm else None,
+            repository=(
+                (self._repository_for(pane) if since else self._tick_repository(pane))
+                if self.use_llm
+                else None
+            ),
             known=self._known_repositories(),
         )
         state["turn"] = _turn(said, text)
