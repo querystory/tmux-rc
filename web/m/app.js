@@ -1070,7 +1070,7 @@ const tellMoved = () => {
 addEventListener("message", (e) => {
   const { pane, view, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
   const shown = viewer.querySelector("iframe");
-  if (reload && e.source === shown?.contentWindow) return reloadViewer(); // a placeholder or an updating page (viewerFrame)
+  if (reload && e.source === shown?.contentWindow) return viewerWriting() || reloadViewer(); // a placeholder or an updating page (viewerFrame), which asks again
   // The page the viewer opened (a pinned one included) may ask to send a line, and only ask
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
@@ -1136,13 +1136,17 @@ function viewerFrame(href, title) {
 }
 // Back at the page opened, whose composer a page navigated to had put away.
 const reloadViewer = () => { const { src, title } = viewer.querySelector("iframe"); viewerFrame(src, title); if (!viewerTo?.about) findMaker(src); }; // a draft shown before its pane was found asks again
+// Not on its own while a message is being written below it: the fresh frame takes the box's focus
+// (WebKit) and the next keystrokes are lost. The next ask (every few seconds) reloads it once the
+// box is left, empty.
+const viewerWriting = () => { const box = $("viewer-form").querySelector("#viewer-reply"); return !!box && !$("viewer-form").hidden && (box.contains(document.activeElement) || !!box.textContent); };
 // The page open changed on disk (its folder's version, GET /api/scratch/{name}/version, asked
 // every 5s while it is seen): the bar says "Update available", a tap on it reloads the page,
 // and with Auto-reload checked (remembered on this device) the page reloads at once.
 let viewerVersion = null;
 try { $("viewer-auto").checked = localStorage.getItem("tmuxrc-scratch-auto-reload") === "1"; } catch {}
 function paintUpdate(available) {
-  if (available && $("viewer-auto").checked) return reloadViewer();
+  if (available && $("viewer-auto").checked) return viewerWriting() || reloadViewer(); // checkUpdate asks again
   $("viewer-reload").hidden = !available; $("viewer-auto-box").hidden = !available && !$("viewer-auto").checked;
 }
 async function checkUpdate() {
