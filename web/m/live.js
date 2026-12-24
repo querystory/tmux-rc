@@ -669,9 +669,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       current.micPending = Math.round((pending.length + data.length) * CAPTURE_RATE / rate);
       // A track the browser muted sends zeros, which are not the user falling quiet.
       const heard = !current.stream?.getAudioTracks().some((track) => track.muted);
-      // A block the page got to later than what played is kept for (ECHO_TAIL_S) has nothing
-      // to be matched with: it is sent, but skipped here, and the frame it would have joined
-      // starts over. The user talking on is heard as soon as the page catches up.
+      // The detector's contract with a busy page: a block handled within ECHO_TAIL_S of its
+      // capture is judged as if captured now, against what plays now (that much skew is
+      // accepted); one handled later is sent but not judged, and the frame it would have
+      // joined starts over. Nothing more is matched to past playback (live-mode.md).
       const stale = late(current) > ECHO_TAIL_S;
       if (run === current && current.listening && !current.muted && current.talkOver && heard && !stale) {
         if (Date.now() - (current.heardAt ?? Date.now()) > HOLD_MAX_S * 1000) {
@@ -681,7 +682,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         if ((counted += data.length) >= rate * FRAME_S) {  // as long as the blocks made it
           talkedOver(current, Math.sqrt(energy / counted), counted / rate); energy = counted = 0;
         }
-      } else energy = counted = 0;
+      } else {
+        energy = counted = 0;
+        if (stale) current.bargeIn?.skipped(data.length / rate);
+      }
       const live = run === current && current.listening && !(current.muted && !current.frameMs);
       if (!live || current.ws?.readyState !== WebSocket.OPEN || current.ws.bufferedAmount > MAX_SOCKET_BACKLOG) {
         if (live) current.lost = (current.lost || 0) + pending.length + data.length; // told to the server's recording

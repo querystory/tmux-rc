@@ -1188,7 +1188,17 @@ const first = pcm.indexOf(9830);
 assert.ok(speech === 288 * 16 && pcm.slice(first, first + speech).every((v) => v === 9830) &&
           pcm.every((v) => v === 9830 || v === 32), `the speech is sent whole: ${speech}`);
 assert.ok(ctx.sources.every((s) => !s.stopped) && contexts[0].gains[0].gain.value === 1,
-          'the reply plays on');
+          'the reply plays on');// Two short bursts with late audio between them are not one long enough to stop it.
+const onTime = (level, from, ms) => {  // each block handled as it is captured
+  for (let i = 1; i <= ms * 16 / 128; i++) {
+    ctx.currentTime = from + i * 128 / 16000;
+    tap.port.onmessage({data: {samples: new Float32Array(128).fill(level), at: ctx.currentTime}});
+  }
+};
+onTime(0.001, 1.4, 400); onTime(0.3, 1.8, 192);
+ctx.currentTime = 2.536; mic(0.001, 1.992, 384);  // handed over 160 ms late and more: skipped
+onTime(0.3, 2.376, 72);
+assert.ok(ctx.sources.every((s) => !s.stopped), 'two bursts, no stop');
 """)
 
 

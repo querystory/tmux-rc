@@ -19,6 +19,7 @@ export function bargeIn() {
   let mean = 0, wobble = 0;  // the mic level's recent average, and how far it strays from it
   let stopped = 0;  // seconds Live has been held stopped for the user
   let low = 0;  // seconds the mic has been below the room's floor
+  let skip = 0;  // seconds of mic skipped since the last frame judged
   // `level` is the RMS of one frame of mic, `seconds` long; `played`, of the voice Live
   // played just then; `armed`, whether Live is talking, so there is anything to talk over
   // (unarmed, it learns the room and follows an interruption to its end, and starts none).
@@ -26,6 +27,7 @@ export function bargeIn() {
   // nothing.
   // frame.quiet(): back to idle (a mute), keeping what it learned of the room and the echo.
   const frame = (level, played, seconds = FRAME_S, armed = true) => {
+    skip = 0;
     floor ??= Math.max(level, MIN_LEVEL / OVER_FLOOR);
     // Stopped this long by a level that varies only so much (speech swings from syllable to
     // pause to syllable): it is the room.
@@ -72,5 +74,9 @@ export function bargeIn() {
     speech = gap = idle = stopped = low = 0;
   };
   frame.talking = () => state !== "idle" && gap === 0;  // the user audible this very frame
+  // frame.skipped(): audio the caller could not judge (handed over too late). It parts two
+  // bursts, so their speech is not added up toward a stop, but proves nothing about the user
+  // stopping: nothing is released or ended by it.
+  frame.skipped = (seconds) => { if ((skip += seconds) > GAP_S) speech = 0; };
   return frame;
 }
