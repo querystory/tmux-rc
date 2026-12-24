@@ -192,7 +192,7 @@ func TestAntigravityPRs(t *testing.T) {
 	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
 	pr := func(n int) string { return fmt.Sprintf("https://github.com/example-org/feeder/pull/%d", n) }
 	ok := func(out string) string { return "Command exited with code 0.\n\nCommand output:\n" + out }
-	create := `"gh pr create --title \"Hinges\" --body \"not gh pr create, a || b\""`
+	create := `"gh pr create --title \"Hinges\" --body \"brass, not steel; a || b\""`
 	failed := "Command exited with code 1.\n\nCommand output:\nalready exists:\n"
 	agyTranscript(t, agyID, agyTyped("2026-12-01T09:00:00Z", "build the feeder"),
 		// Results out of order, one with a pushed branch's link, one a failed script's.
@@ -205,7 +205,7 @@ func TestAntigravityPRs(t *testing.T) {
 		agyStep([]string{`"gh pr create --title Kay\\'s || gh pr view --jq '.url'"`}, ok(pr(7)+"\n")),                              // the fallback's, maybe
 		agyStep([]string{`"gh pr create > out"`, `"gh pr view 11 --json url"`}, ok(""), ok(pr(11)+"\n")),
 		agyStep([]string{`"gh pr create > out; gh pr view 13"`}, ok(pr(13)+"\n")),
-		agyStep([]string{`"gh pr create --body-file - <<'PR-BODY' && echo done\nkeep a || b, don't run\ngh auth status || gh auth login\nPR-BODY"`}, ok(pr(14)+"\ndone\n")),
+		agyStep([]string{`"gh pr create --body-file - <<'PR-BODY' && echo done\nkeep a || b, don't run\nmake test || make lint\nPR-BODY"`}, ok(pr(14)+"\ndone\n")),
 		agyStep([]string{`"gh pr create --body-file - <<PR-BODY > out\nhi\nPR-BODY\ngh pr view 18"`}, ok(pr(18)+"\n")),
 		agyStep([]string{`"gh pr create || cat url.txt"`}, ok(pr(15)+"\n")),
 		agyStep([]string{`"gh pr create --body-file - <<< \"$b\" > out\ngh pr view 19"`}, ok(pr(19)+"\n")),
@@ -214,6 +214,9 @@ func TestAntigravityPRs(t *testing.T) {
 		agyStep([]string{`"gh pr create > out"`, `"echo \"$(gh pr view 25)\""`}, ok(""), ok(pr(25)+"\n")),
 		agyStep([]string{`"gh pr create > out"`, `"bash -lc 'gh pr view 26'"`}, ok(""), ok(pr(26)+"\n")),
 		agyStep([]string{`"gh pr create > out"`, `"/usr/bin/gh pr view 27"`}, ok(""), ok(pr(27)+"\n")),
+		agyStep([]string{`"gh pr create > out"`, `"\"/usr/bin/gh\" pr view 28"`}, ok(""), ok(pr(28)+"\n")),
+		agyStep([]string{`"gh pr create > out"`, "\"u=`gh pr view 29`; echo $u\""}, ok(""), ok(pr(29)+"\n")),
+		agyStep([]string{`"gh pr create > out"`, `"bash -lc 'cd /r && gh pr view 30'"`}, ok(""), ok(pr(30)+"\n")),
 		agyStep([]string{`"gh pr create > out"`, `"echo pr view 24 | xargs gh;"`}, ok(""), ok(pr(24)+"\n")),
 		agyStep([]string{`"gh pr create > out"`, `"echo 23 | xargs -I type \\\ntype gh pr view type"`}, ok(""), ok(pr(23)+"\n")),
 		agyStep([]string{`"gh pr create --title 'fix <<EOF' > out\ngh pr view 20"`}, ok(pr(20)+"\n")),

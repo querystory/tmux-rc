@@ -70,8 +70,7 @@ func ReadAntigravity(files []string) (Session, error) {
 					bare := quoted.ReplaceAllString(text, "")
 					n := len(prCreate.FindAllString(bare, -1))
 					made += n
-					unsure = unsure || !whole || !closed || len(agyGh.FindAllString(bare, -1)) > n || n > 0 && strings.Contains(bare, "||") ||
-						len(agyGhRun.FindAllString(text, -1)) > len(agyGhRun.FindAllString(bare, -1)) // run from quotes
+					unsure = unsure || !whole || !closed || len(agyGh.FindAllString(cmd, -1)) > n || n > 0 && strings.Contains(bare, "||")
 				}
 			case r.Type == "GENERIC" && made > 0 && strings.Contains(r.Content, "\nCommand exited with code 0.\n"):
 				for _, url := range prURL.FindAllString(r.Content, -1) {
@@ -111,11 +110,9 @@ func ReadAntigravity(files []string) (Session, error) {
 	return s, nil
 }
 
-// agyGh is the word gh, which a wrapper of any kind may run.
-var agyGh = regexp.MustCompile(`(?:^|[\s;&|(/])gh(?:[\s;&|()<>]|$)`)
-
-// agyGhRun is gh that quoted text runs: in "$(…)", `…`, or a shell's -c argument.
-var agyGhRun = regexp.MustCompile("(?:\\$\\(|`|\\s-\\w*c\\s+['\"]?)\\s*(?:\\S*/)?gh(?:[\\s;&|()<>'\"`]|$)")
+// agyGh is the word gh anywhere in a command, quotes and heredocs included: wherever it
+// stands, something may run it.
+var agyGh = regexp.MustCompile(`(?:^|[^\w.-])gh(?:[^\w.-]|$)`)
 
 // agyHeredoc opens a heredoc, whose body runs to a line holding only its delimiter.
 var agyHeredoc = regexp.MustCompile(`(?:^|[^<])<<-?\s*['"]?([^\s'"<>;&|()]+)['"]?`) // not <<<, a here-string
