@@ -624,7 +624,7 @@ class PushManager:
         self.settled = settled  # told of every folder seen whole after a change, news or not
         self._mtimes: dict[str, tuple | int] | None = None
         self._revs_indexed = False
-        self._published: dict[str, int] = {}  # a published folder's files, as last read
+        self._published: dict[str, tuple] = {}  # a published folder's files and card metadata
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
         self._done: set[tuple[str, int]] = set()
@@ -758,18 +758,18 @@ class PushManager:
             item = (self.scratch_index.get(name) if indexed
                     else scratch.read(self.scratch, self.scratch / name))
             key = item and (name, item["inode"])
+            published = item and (item["listing"], item["title"], item["description"],
+                                  item["publish"])
             was = self._published.get(name)  # kept through a read that failed
             if item and item["publish"]:
-                self._published[name] = item["listing"]
+                self._published[name] = published
             elif item:
                 self._published.pop(name, None)
             changed = (seen is None or seen.get(name) != self._mtimes[name]
-                       if not switched else (
-                           name not in seen or key in self._waiting
-                           or (bool(item and item["publish"]) and was is None)))
+                       if not switched else (name not in seen or key in self._waiting))
             if item and not (item["pending"] or item["revising"]) and (
                     changed or item["publish_failed"]
-                    or was not in (None, item["listing"])):
+                    or (item["publish"] and was != published)):
                 self.settled(item)  # its published copy follows (scratch_publish.ready), or
                 # a failed one is tried again (when its backoff allows)
             if item:  # a folder replaced under its name: the old one's wait is over

@@ -48,7 +48,7 @@ before either lands.
   (below); the root's only writes are the detached checkout and `.env`.
 - `.env` (gitignored) lives in the root. Provider API keys do **not**: they go in
   `~/.config/tmux-rc/openai.env`, outside every checkout, so no worktree or commit can
-  carry one. Logs: `journalctl --user -fu tmux-rc`. `make dev` (StatReload) is for iterating
+  carry one. Logs: `journalctl --user -fu tmux-rc`. `make dev` (auto-reload) is for iterating
   in a worktree, never the root.
 - The live instance is reached through the tunnel client (`tmux-rc-tunnel.service`). A
   momentary "no tunnel connected" is the relay's ~1h connection cap; the client reconnects

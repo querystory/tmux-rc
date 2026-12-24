@@ -718,12 +718,84 @@ def test_unrelated_hidden_edit_does_not_bump_revision_or_republish(tmp_path):
             assert settled == ["site"]
             rev_before = index.revisions()["site"]
 
-            # Writing an unrelated hidden file (.git/index) must not bump rev or republish.
-            (page / ".git" / "index").write_text("git state")
-            await asyncio.sleep(0.15)
+            # Process a hidden-file batch deterministically and also via the live watcher
+            # (followed by a sentinel folder so we wait until the watcher has drained it).
+            git_index = page / ".git" / "index"
+            git_index.write_text("git state")
+            assert index._handle_changes({(watchfiles.Change.modified, str(git_index))})
+            _folder(root, "sentinel", 2000, {"title": "Sentinel"})
+            await _wait_until(lambda: index.get("sentinel") is not None)
             assert index.revisions()["site"] == rev_before
             service.landed()
+            assert settled == ["site", "sentinel"]
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_visible_file_replaced_with_same_mtime_bumps_revision_and_republishes(tmp_path):
+    root = tmp_path / "scratch"
+    page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
+    script = page / "app.js"
+    script.write_text("console.log('v1');")
+    os.utime(script, (1000, 1000))
+
+    async def scenario():
+        index = ScratchIndex(root, debounce=30)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            clock, watcher = [100.0], Watcher()
+            service, _sender = manager(tmp_path, watcher, clock)
+            service.scratch, service.scratch_index = root, index
+            settled: list[str] = []
+            service.settled = lambda item: settled.append(item["name"])
+
+            service.landed()
             assert settled == ["site"]
+            rev_before = index.revisions()["site"]
+
+            # Replace app.js with new contents while preserving its exact mtime.
+            script.write_text("console.log('v2');")
+            os.utime(script, (1000, 1000))
+            await _wait_until(lambda: index.revisions()["site"] > rev_before)
+            service.landed()
+            assert settled == ["site", "site"]
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_push_manager_publishes_title_change_across_scan_mode_switch(tmp_path):
+    root = tmp_path / "scratch"
+    page = _folder(
+        root, "site", 1000,
+        {"title": "Old Title", "publish": "https://pub.example/site/"},
+    )
+
+    async def scenario():
+        clock, watcher = [100.0], Watcher()
+        index = ScratchIndex(root, debounce=30)
+        service, _sender = manager(tmp_path, watcher, clock)
+        service.scratch, service.scratch_index = root, index
+        settled: list[str] = []
+        service.settled = lambda item: settled.append(item["title"])
+
+        # First scan runs in disk mode while index is inactive.
+        service.landed()
+        assert settled == ["Old Title"]
+
+        # Title changes in meta.json before the watcher starts and takes over.
+        (page / "meta.json").write_text(
+            '{"title": "New Title", "publish": "https://pub.example/site/"}'
+        )
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            service.landed()
+            assert settled == ["Old Title", "New Title"]
         finally:
             await index.stop()
 

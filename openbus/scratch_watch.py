@@ -247,11 +247,12 @@ class ScratchIndex:
                 return False
             return True
 
-    def _folder_for(self, raw_path: str) -> str | None:
-        """Top-level non-hidden folder name under `self.root` touched by `raw_path`, or None.
+    def _path_target(self, raw_path: str) -> tuple[str, bool] | None:
+        """`(folder_name, visible_content)` for `raw_path` under `self.root`, or None.
 
-        Only top-level dot entries (`.archive`, `.git`, `.staging`) are ignored: a nested
-        dot file inside a visible folder may be a symlink target referenced by its page.
+        Top-level dot entries (`.archive`, `.git`, `.staging`) are ignored. Nested dot
+        paths inside a visible folder still trigger a re-read (a page may symlink to one),
+        but only events on visible non-sidecar paths force a revision bump when mtimes match.
         """
         for prefix in self._prefixes:
             if raw_path.startswith(prefix):
@@ -259,25 +260,36 @@ class ScratchIndex:
                 break
         else:
             return None
-        name, _, _ = rel.partition(os.sep)
-        if not name or name.startswith("."):
+        parts = [p for p in rel.split(os.sep) if p]
+        if not parts or parts[0].startswith("."):
             return None
-        return name
+        sub = parts[1:]
+        visible = (bool(sub) and not any(p.startswith(".") for p in sub)
+                   and sub not in (["meta.json"], ["thumb.webp"]))
+        return parts[0], visible
 
     def _handle_changes(self, changes: set[tuple[watchfiles.Change, str]]) -> bool:
         """Apply one debounced batch from watchfiles. Returns False if root was replaced/gone."""
         if not self._check_root():
             return False
-        names = {name for _, path in changes if (name := self._folder_for(path))}
+        names: set[str] = set()
+        visible: set[str] = set()
+        for _, path in changes:
+            if hit := self._path_target(path):
+                name, is_visible = hit
+                names.add(name)
+                if is_visible:
+                    visible.add(name)
         if names:
-            self.refresh(names)
+            self.refresh(names, force_bump=visible)
         return True
 
-    def refresh(self, names: Iterable[str]) -> None:
+    def refresh(self, names: Iterable[str], *, force_bump: Iterable[str] = ()) -> None:
         """Re-read only the named top-level folders in place (e.g. right after scratch.act)."""
         valid = [n for n in dict.fromkeys(names) if scratch.folder_name(n)]
         if not valid or not self._check_root():
             return
+        forced = set(force_bump)
         with self._update_lock:
             if not self._check_root():
                 return
@@ -304,7 +316,7 @@ class ScratchIndex:
                             self._pending.discard(name)
                     if present:
                         self._newest[name] = newest
-                        if name not in self._revs or item != old_item:
+                        if name not in self._revs or item != old_item or name in forced:
                             self._rev += 1
                             self._revs[name] = self._rev
                     else:
