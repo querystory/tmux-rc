@@ -223,16 +223,47 @@ export function extractHtmlParts(html, { origin = globalThis.location?.origin ||
   flushText();
   return (includeTextOnly ? parts.length > 0 : parts.some((p) => p.src)) ? parts : null;
 }
-function tinyRasterBytes(bytes, mime) {
+function rasterDimensions(bytes, mime) {
   if (mime === "image/gif" && bytes.length >= 10) {
-    const w = bytes[6] | (bytes[7] << 8), h = bytes[8] | (bytes[9] << 8);
-    return w <= 2 || h <= 2;
+    return [bytes[6] | (bytes[7] << 8), bytes[8] | (bytes[9] << 8)];
   }
   if (mime === "image/png" && bytes.length >= 24) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    return view.getUint32(16) <= 2 || view.getUint32(20) <= 2;
+    return [view.getUint32(16), view.getUint32(20)];
   }
-  return false;
+  if (mime === "image/webp" && bytes.length >= 30) {
+    const tag = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+    if (tag === "VP8 ") return [(bytes[26] | (bytes[27] << 8)) & 0x3fff, (bytes[28] | (bytes[29] << 8)) & 0x3fff];
+    if (tag === "VP8L") {
+      const bits = bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24);
+      return [(bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1];
+    }
+    if (tag === "VP8X") {
+      return [(bytes[24] | (bytes[25] << 8) | (bytes[26] << 16)) + 1, (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16)) + 1];
+    }
+  }
+  if (mime === "image/jpeg" && bytes.length >= 4) {
+    let i = 2;
+    while (i + 3 < bytes.length) {
+      while (i < bytes.length && bytes[i] !== 0xff) i++;
+      while (i < bytes.length && bytes[i] === 0xff) i++;
+      if (i >= bytes.length) break;
+      const marker = bytes[i++];
+      if (marker === 0xd9 || marker === 0xda) break; // EOI / SOS
+      if ((marker >= 0xd0 && marker <= 0xd8) || marker === 0x01) continue;
+      if (i + 1 >= bytes.length) break;
+      const len = (bytes[i] << 8) | bytes[i + 1];
+      if (len < 2 || i + len > bytes.length) break;
+      const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+      if (isSof && len >= 7) return [(bytes[i + 5] << 8) | bytes[i + 6], (bytes[i + 3] << 8) | bytes[i + 4]];
+      i += len;
+    }
+  }
+  return null;
+}
+function tinyRasterBytes(bytes, mime) {
+  const dims = rasterDimensions(bytes, mime);
+  return !!(dims && (dims[0] <= 2 || dims[1] <= 2));
 }
 function percentDecodeBytes(str, maxBytes) {
   let len = 0;
@@ -390,6 +421,11 @@ export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin 
     const blob = await readBoundedBlob(response, headerMime, maxBytes);
     const mime = (headerMime || blob.type || "").split(";")[0].trim().toLowerCase();
     if (!MIME_EXT[mime]) throw new Error("unsupported image type");
+    if (!w || !h) {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (!validRasterHeader(bytes, mime)) throw new Error("unsupported image type");
+      if (tinyRasterBytes(bytes, mime)) return { skip: true };
+    }
     return { file: new File([blob], imageName(src, mime), { type: mime }) };
   } finally {
     clearTimeout(timer);
@@ -905,7 +941,9 @@ export class Composer {
     if (!segments.length) return;
     const hasCurrent = this.segments().length || this.pending.size;
     const nodes = this.adopt(segments).flatMap((s) => s.chip ? [s.chip, spacer()] : [document.createTextNode(s.text)]);
-    if (hasCurrent) nodes.push(document.createTextNode("\n"));
+    let first = this.editor.firstChild;
+    while (first?.nodeType === Node.TEXT_NODE && !first.nodeValue.replace(ZW, "")) first = first.nextSibling;
+    if (hasCurrent && first?.nodeName !== "DIV") nodes.push(document.createTextNode("\n"));
     this.editor.prepend(...nodes);
     this.edited();
   }

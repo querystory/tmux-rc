@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Composer, decodeDataImage, extractHtmlParts, fetchPastedImage, sendBlock, tooManyFiles } from "../web/m/composer.js";
 
-// Valid 1x1 GIF (spacer/tracker) and Pillow-verified 8x8 PNG invented for tests.
+// Valid 1x1 GIF/JPEG/WebP (spacers/trackers) and Pillow-verified 8x8 PNG invented for tests.
 const ONE_PX_GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const ONE_PX_JPEG = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5/ooooA//2Q==";
+const ONE_PX_WEBP = "data:image/webp;base64,UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAUAmJaQAA3AA/v02aAA=";
+const ONE_PX_WEBP_BYTES = Buffer.from("UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAUAmJaQAA3AA/v02aAA=", "base64");
 const REAL_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGPUqDjBgA0wYRUdtBIAHOcBeDC+JtEAAAAASUVORK5CYII=";
 const REAL_PNG_DATA = `data:image/png;base64,${REAL_PNG_B64}`;
 const REAL_PNG_BYTES = Buffer.from(REAL_PNG_B64, "base64");
@@ -19,6 +22,7 @@ function withDom(fn) {
       this.parentNode = null; this.childNodes = []; this.dataset = {}; this.attrs = {};
     }
     get isConnected() { return !!this.parentNode || this.nodeName === "DIV"; }
+    get firstChild() { return this.childNodes[0] ?? null; }
     get nextSibling() { const a = this.parentNode?.childNodes; return a ? a[a.indexOf(this) + 1] ?? null : null; }
     get previousSibling() { const a = this.parentNode?.childNodes; return a ? a[a.indexOf(this) - 1] ?? null : null; }
     get nextElementSibling() { let n = this.nextSibling; while (n && n.nodeType !== 1) n = n.nextSibling; return n; }
@@ -175,6 +179,8 @@ test("decodeDataImage decodes base64 and non-UTF-8 percent-encoded bytes and rej
   assert.deepEqual(decodeDataImage(`data:image/png,${pct}`, 10), { tooLarge: true });
 
   assert.deepEqual(decodeDataImage(ONE_PX_GIF), { skip: true });
+  assert.deepEqual(decodeDataImage(ONE_PX_JPEG), { skip: true });
+  assert.deepEqual(decodeDataImage(ONE_PX_WEBP), { skip: true });
   assert.equal(decodeDataImage("data:image/jpeg;base64,bm90IGFuIGltYWdl"), null); // valid base64, invalid JPEG bytes
   assert.equal(decodeDataImage("data:image/svg+xml,<svg/>"), null);
   assert.equal(decodeDataImage("data:image/png;base64,!!!not-base64!!!"), null);
@@ -217,6 +223,18 @@ test("fetchPastedImage bounds success and error streams and times out hung fetch
     }),
   });
   assert.deepEqual(tracker, { skip: true });
+
+  // 1x1 same-origin image with NO dimension headers is still skipped via byte inspection.
+  const localTracker = await fetchPastedImage("http://127.0.0.1:18030/scratch/demo/pixel.webp", {
+    origin: "http://127.0.0.1:18030",
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "image/webp" }),
+      blob: async () => new Blob([ONE_PX_WEBP_BYTES], { type: "image/webp" }),
+    }),
+  });
+  assert.deepEqual(localTracker, { skip: true });
 
   // Oversized same-origin stream stops reading as soon as cumulative bytes cross maxBytes.
   let chunksRead = 0;
@@ -608,7 +626,15 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
       [{ text: "Earlier\nSide\n\n" }, { file: "moved.png" }],
     );
 
-    // 6. Restored draft exceeding max is blocked with an actionable tooManyFiles reason.
+    // 6. Restored draft exceeding max is blocked with an actionable tooManyFiles reason,
+    //    and prepending ahead of a <div> block does not duplicate its newline.
+    const divDraft = new Composer(() => {}, () => {});
+    const divLine = document.createElement("div");
+    divLine.append(document.createTextNode("New"));
+    divDraft.editor.append(divLine);
+    divDraft.prepend([{ text: "Sent" }]);
+    assert.deepEqual(divDraft.segments(), [{ text: "Sent\nNew" }]);
+
     const full = new Composer(() => {}, () => {}, { max: 2 });
     full.attach(mkFile("c.png"));
     full.prepend([{ file: mkFile("a.png") }, { file: mkFile("b.png") }]);
