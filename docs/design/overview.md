@@ -53,6 +53,16 @@ streams, which would be lower-latency and lower-overhead. We deferred it because
 - ~1.5s latency is imperceptible for "is my agent done / blocked" — this is a
   glance-and-unblock tool, not a live terminal.
 
+The polls themselves no longer fork. At 200+ panes a forked `tmux` per capture (exec,
+client handshake, teardown) cost several times the capture itself, so reads that name
+their target go over one long-lived control-mode client (`openbus/tmux_control.py`): still
+polling, still `capture-pane`, with the `%output` stream switched off, so no terminal
+emulator. It is an attached client, which is what kept control mode out before, so it
+attaches read-only, without a size, to the session tmux already counts as current, and
+the daemon discounts it wherever it asks whether a person is attached. What remains
+visible: tmux lists the session as attached, a `client-attached` hook runs when it
+connects, and a `destroy-unattached` session outlives its last real client.
+
 Control-mode is the natural post-PoC upgrade; nothing in the state model or the HTTP
 API changes when we swap the watcher's input source.
 

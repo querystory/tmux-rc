@@ -1,8 +1,9 @@
 """Thin wrappers over the tmux CLI.
 
 We observe panes with `capture-pane` (non-disruptive, works from an unrelated
-process) and inject input with `send-keys`. Nothing here holds a pty or attaches
-to the session, so a human can stay attached at the same time.
+process) and inject input with `send-keys`. Nothing here holds a pty; the one
+attachment, tmux_control's read-only client for reads, takes no size and no output,
+so a human can stay attached at the same time.
 """
 
 from __future__ import annotations
