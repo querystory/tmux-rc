@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import zlib
 
 import openbus.watcher as W
 
@@ -47,6 +48,31 @@ def test_hot_tail_stays_uncompressed_and_older_entries_compress():
 
     assert w.snapshot_text("%1", "missing") is None
     assert w.snapshot_text("%999", "id-0") is None
+
+
+def test_snapshot_text_stays_readable_during_compression(monkeypatch):
+    w = W.Watcher(None, use_llm=False)
+    hist = w.snapshots.setdefault("%1", [])
+    expected = W.tmux.strip_dim(_fake_screen(0, lines=20))
+    for i in range(W.SNAPSHOT_HOT):
+        W._append_snapshot(hist, f"id-{i}", _fake_screen(i, lines=20), 1000.0 + i)
+
+    mid_reads: list[str | None] = []
+    real_compress = zlib.compress
+
+    def spy_compress(data: bytes, level: int = -1) -> bytes:
+        # While entry 0 is being compressed, concurrent readers must still see its full text
+        # (fails if the entry were mutated in place by popping "text" before compressing).
+        mid_reads.append(w.snapshot_text("%1", "id-0"))
+        return real_compress(data, level)
+
+    monkeypatch.setattr(W.zlib, "compress", spy_compress)
+    nxt = W.SNAPSHOT_HOT
+    W._append_snapshot(hist, f"id-{nxt}", _fake_screen(nxt, lines=20), 1000.0 + nxt)
+
+    assert mid_reads == [expected]
+    assert "text" not in hist[0] and isinstance(hist[0]["z"], bytes)
+    assert w.snapshot_text("%1", "id-0") == expected
 
 
 def test_ring_cap_and_memory_footprint():
@@ -121,15 +147,21 @@ def test_prior_frames_and_reflow_with_compressed_history(monkeypatch):
     assert all("z" in s and "text" not in s for s in hist[: -W.SNAPSHOT_HOT])
     assert all("text" in s and "z" not in s for s in hist[-W.SNAPSHOT_HOT :])
 
-    # Every tick past the first saw the exact prior frames from the hot tail.
-    assert seen_priors[-1] == screens[-W.PRIOR_FRAMES - 1 : -1]
+    # Every tick saw the exact prior frames from the hot tail.
+    expected_priors = [
+        screens[max(0, i - W.PRIOR_FRAMES) : i] for i in range(len(screens))
+    ]
+    assert seen_priors == expected_priors
     assert w.snapshot_text("%1", hist[0]["id"]) == screens[0]
 
     # Reflow check compares against the hot latest snapshot and skips re-parsing.
+    # Call _tick_pane directly so any snapshot lookup error raises instead of being caught.
     parses_before = len(seen_priors)
     monkeypatch.setattr(W.fit, "just_resized", lambda _pid, _t: "settled")
     current["text"] = screens[-1].replace(" gamma ", "\ngamma ")
     current["now"] += 1.0
-    w._tick()
+    state = w._tick_pane(pane)
+    assert state["activity"] == "running"
+    assert state["snapshot_id"] == hist[-1]["id"]
     assert len(seen_priors) == parses_before
     assert len(w.snapshots["%1"]) == len(screens)

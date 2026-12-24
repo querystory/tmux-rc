@@ -66,9 +66,9 @@ FAST_POLL = 0.1
 # rather than the screen the key was typed on (request_reparse).
 SETTLE_SECONDS = 0.3
 # Full-text snapshots per pane (the timeline). Snapshots append on real content change
-# only; each is <=~24KB (200 lines), so keeping 200 raw strings per pane across a large
-# fleet inflates the heap by ~1GB. Keep the hot tail uncompressed and zlib-compress older
-# entries (~8-12x smaller, level 1).
+# only; a typical capture (~200 scrollback lines plus the visible screen, ~24KB) stored
+# as 200 raw strings per pane inflates a large fleet's heap by ~1GB. Keep the hot tail
+# uncompressed and zlib-compress older entries (~8-12x smaller, level 1).
 SNAPSHOT_HISTORY = 200
 # Restart checkpoints (docs/design/activity-clock-persistence.md): the tail of the
 # activity log stored with each card.
