@@ -139,13 +139,34 @@ def test_a_blank_cursor_row_beside_the_panel_still_ends_the_capture(monkeypatch)
 def test_an_unchanged_screen_is_read_once_and_a_huge_one_is_not_kept(monkeypatch):
     read = []
     monkeypatch.setattr(tmux, "_bars", lambda row: read.append(row) or {})
-    raw = f"{tmux.VISIBLE_SCREEN}\nkept once"
+    raw = f"{tmux.VISIBLE_SCREEN}\nkept once│"
     for _ in range(3):
         assert split_side_panel(raw, 61) == raw
-    assert read.count("kept once") == 1
+    assert read.count("kept once│") == 1
     # Too much to keep, the second only as the emoji makes each of its characters take four bytes.
     for huge in (raw + "x" * tmux.SCREEN_MAX, raw + "x" * (tmux.SCREEN_MAX // 2) + "🍐"):
         read.clear()
         for _ in range(2):
             split_side_panel(huge, 61)
-        assert len([r for r in read if r.startswith("kept oncex")]) == 2
+        assert len([r for r in read if r.startswith("kept once│x")]) == 2
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "plain screen without marker\nline 2\n",
+        f"history\n{VISIBLE_SCREEN}\nplain ascii output\n$ echo ok\n",
+        f"history\n{VISIBLE_SCREEN}\n● Done.\n{'─' * 50}\n❯ \n",
+    ],
+    ids=["no-marker", "ascii-screen", "non-ascii-no-verticals"],
+)
+def test_split_side_panel_fast_path_skips_bar_scan_when_no_verticals(monkeypatch, raw):
+    monkeypatch.setattr(tmux, "_bars", lambda row: pytest.fail("should skip _bars"))
+    assert split_side_panel(raw, 80) == raw
+
+
+def test_bottom_viewport_fast_path_skips_cell_width_on_short_screens(monkeypatch):
+    raw = f"history\n{VISIBLE_SCREEN}\n" + "\n".join(f"row {i}" for i in range(40))
+    monkeypatch.setattr(tmux, "_cell_width", lambda ch: pytest.fail("should skip _cell_width"))
+    assert tmux._bottom_viewport(raw, 80) == raw
+    assert tmux._bottom_viewport("no marker here\nline 2", 80) == "no marker here\nline 2"

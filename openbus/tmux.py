@@ -880,6 +880,8 @@ def _cell_width(ch: str) -> int:
 
 def _bars(row: str) -> dict[int, int]:
     """Screen column -> string index of each bar or junction in a raw row."""
+    if row.isascii():
+        return {}
     bars, col, last = {}, 0, 0
     for m in _CELL_RE.finditer(row):
         if m[0] in _VERTICALS + _JUNCTIONS:
@@ -913,11 +915,13 @@ def split_side_panel(text: str, width: int) -> str:
     trying each column of bars, most common first (a gutter may tie with the panel's).
     `width` is the pane's, in cells."""
     head, mark, screen = text.rpartition(VISIBLE_SCREEN)
+    if not mark or screen.isascii() or not any(v in screen for v in _VERTICALS):
+        return text
     rows = screen.split("\n")
     bars = list(map(_bars, rows))
     counts = Counter(col for row in bars for col in row)
-    halves = mark and next(filter(None, (_panel_halves(rows, bars, width, col)
-                                         for col, _ in counts.most_common())), None)
+    halves = next(filter(None, (_panel_halves(rows, bars, width, col)
+                                for col, _ in counts.most_common())), None)
     if not halves:
         return text
     for i, (left, right) in halves.items():  # the panel's styles stay, so later rows keep theirs
@@ -1057,13 +1061,18 @@ def _bottom_viewport(out: str, width: int) -> str:
     """Move the VISIBLE_SCREEN boundary down to VIEWPORT_ROWS inked rows above the last,
     counted in the physical rows a -J-joined line wrapped across at `width` cells."""
     head, mark, screen = out.rpartition(VISIBLE_SCREEN)
+    if not mark:
+        return out
     rows = screen.split("\n")  # rows[0] ends the boundary's own line
+    if width > 0 and sum(-(-(len(r) if r.isascii() else len(r) * 2) // width)
+                         for r in rows[2:]) < VIEWPORT_ROWS:
+        return out
     last = max((i for i, row in enumerate(rows) if _ANSI.sub("", row).strip()), default=0)
     cut, height = last + 1, 0
     while cut > 1 and height < VIEWPORT_ROWS:
         cut -= 1
         height += -(-sum(map(_cell_width, _ANSI.sub("", rows[cut]).rstrip())) // width)
-    if not mark or cut < 2:
+    if cut < 2:
         return out
     return "\n".join([head + "\n".join(rows[1:cut]), mark, *rows[cut:]])
 

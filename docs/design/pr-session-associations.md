@@ -89,8 +89,9 @@ The pane's summary is the model's prose and can still mention the folder's PR.
 
 The watcher resolves the pane cwd's local `origin` with `git remote get-url origin` and
 passes an exact GitHub `owner/name` into the classifier. This uses no network access and
-is cached for the pane's current cwd and refreshed when it changes or the next semantic
-read occurs after 60 seconds. Failures expire too, so transient Git errors do not
+is cached by working directory for 5 minutes (300 seconds): changing directories switches
+the pane to the destination directory's cached result, and only a missing or expired entry
+runs `git`. Failures expire too, so transient Git errors do not
 disable tracking for the rest of a pane's lifetime. Repository
 lookup is skipped when LLM classification is disabled. The model
 uses that value for bare PR numbers; it may name another
@@ -111,8 +112,9 @@ The context line therefore also lists the GitHub repositories of the fleet's oth
 panes, and validation accepts those as well. Which repository a PR belongs to remains
 the model's judgement from what the screen says; the list only supplies exact,
 locally-proven `owner/name` values to choose from, so no owner is ever guessed. The
-source is the per-pane lookup above, refreshed for every pane before a tick reads any
-(one local git call per pane a minute). It is capped at 20 repositories. A card is not
+source is the shared cwd lookup above, refreshed once per distinct working directory
+before a tick reads any (one local git call every 5 minutes per distinct cwd that
+remains in use). It is capped at 20 repositories. A card is not
 read again merely because the list changed: that would spend a model call on every pane
 each time a checkout opens or closes, to correct the rare idle pane whose PR was waiting
 for it, which its next screen change corrects anyway.
