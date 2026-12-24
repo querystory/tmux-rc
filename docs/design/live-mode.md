@@ -71,6 +71,16 @@ a call: it would otherwise all play late on return, and its words are on screen.
 reply faster than real time and then stop, so their queue is the reply itself; that audio
 is unmarked and plays whole, pauses included.
 
+A caption comes only once the words are transcribed, so the phone also listens for itself
+(`web/m/bargein.js`). Its echo-cancelled mic counts as the user talking when a 20 ms frame is
+well above both the room's noise floor and the share of Live's own voice that comes back
+through the speaker, each learned while the user is silent. A fixed loudness bar was tried and
+dropped: it never heard a quiet speaker. The first such frame ducks Live; a quarter second
+more stops everything playing. The reply that was cut keeps streaming in, because GPT-Live
+never stops sending and marks no end of a response, so it is dropped until the user has
+finished and the voice falls silent between sentences, or 1.5 s pass. A cough only ducks Live
+for a moment, and a muted phone hears nothing. The caption path stays as a backup.
+
 Each fleet update replaces the backend's instructions (`session.update`): its prompt is
 rebuilt with the panes as they stand now. Appended to its conversation instead, every
 snapshot stayed there and each later request re-read them all, about 9k tokens apiece on a
