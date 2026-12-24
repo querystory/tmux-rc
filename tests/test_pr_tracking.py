@@ -600,6 +600,124 @@ def test_resolve_cwd_coalesces_concurrent_cold_lookups(monkeypatch):
     assert calls == ["/repo/cold"]
 
 
+def test_overlapping_listings_keep_most_recently_observed_repository(monkeypatch):
+    """A phone read and a scheduled tick overlapping at tmux.list_panes() serialize under
+    _list_panes_lock so an earlier listing cannot receive a higher obs_seq and overwrite
+    the directory observed last."""
+    repos = {"/repo/old": "example-org/old", "/repo/new": "example-org/new"}
+    monkeypatch.setattr(W.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(W, "github_repository", repos.get)
+    monkeypatch.setattr(W, "backing_off", lambda: False)
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
+    monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: f"server:{pane.id}")
+    monkeypatch.setattr(W.fit, "release_attached", lambda rows: None)
+
+    frame_n = [0]
+    frame_lock = threading.Lock()
+
+    def capture(pane_id, *_a, **_k):
+        with frame_lock:
+            frame_n[0] += 1
+            return f"screen-{pane_id}-{frame_n[0]}"
+
+    monkeypatch.setattr(W.tmux, "capture_pane", capture)
+    monkeypatch.setattr(
+        W,
+        "classify",
+        lambda pane, text, **kwargs: {
+            "tool": "codex",
+            "activity": "idle",
+            "events": [],
+            "working_prs": [],
+        },
+    )
+
+    reparse_in_list = threading.Event()
+    tick_arrived = threading.Event()
+    release_reparse_list = threading.Event()
+    overlap_detected = threading.Event()
+    current_cwd = ["/repo/old"]
+    active_listings = [0]
+
+    def make_pane(cwd: str):
+        p = _Pane()
+        p.id, p.pid, p.cwd = "%1", "100", cwd
+        return p
+
+    def list_panes():
+        if not reparse_in_list.is_set():
+            active_listings[0] += 1
+            reparse_in_list.set()
+            try:
+                assert release_reparse_list.wait(5)
+                return [make_pane(current_cwd[0])]
+            finally:
+                active_listings[0] -= 1
+        if active_listings[0] > 0:
+            overlap_detected.set()
+            return [make_pane("/repo/old")]
+        return [make_pane(current_cwd[0])]
+
+    monkeypatch.setattr(W.tmux, "list_panes", list_panes)
+
+    w = Watcher(None, use_llm=True)
+    w._birth["%1"] = "100"
+    monkeypatch.setattr(w, "_maybe_bootstrap", lambda ps: None)
+    monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+
+    real_list_with_seq = w._list_panes_with_seq
+
+    def tracked_list_with_seq():
+        if reparse_in_list.is_set():
+            tick_arrived.set()
+        return real_list_with_seq()
+
+    monkeypatch.setattr(w, "_list_panes_with_seq", tracked_list_with_seq)
+
+    reparse_err = []
+    tick_err = []
+
+    def run_reparse():
+        try:
+            w._queued["%1"] = 1_000.0
+            w._reparse_now("%1")
+        except Exception as exc:  # noqa: BLE001 — surface thread failures to main thread
+            reparse_err.append(exc)
+
+    def run_tick():
+        try:
+            w._tick()
+        except Exception as exc:  # noqa: BLE001 — surface thread failures to main thread
+            tick_err.append(exc)
+
+    t_reparse = threading.Thread(target=run_reparse)
+    t_tick = None
+    t_reparse.start()
+    try:
+        assert reparse_in_list.wait(5)
+        t_tick = threading.Thread(target=run_tick)
+        t_tick.start()
+        assert tick_arrived.wait(5)
+        # Without _list_panes_lock, t_tick would enter list_panes() here with /repo/old
+        # and a higher obs_seq than t_reparse.
+        assert not overlap_detected.wait(0.05)
+        current_cwd[0] = "/repo/new"
+    finally:
+        release_reparse_list.set()
+
+    t_reparse.join(5)
+    assert t_tick is not None
+    t_tick.join(5)
+    assert not t_reparse.is_alive() and not t_tick.is_alive()
+    assert not reparse_err and not tick_err
+    assert not overlap_detected.is_set()
+    assert w._repositories["%1"] == ("/repo/new", "example-org/new")
+    assert w._known_repositories() == ("example-org/new",)
+
+
 def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
     monkeypatch.setattr(W, "backing_off", lambda: False)
     monkeypatch.setattr(W.tmux, "capture_pane", lambda *args, **kwargs: "scrollback")
