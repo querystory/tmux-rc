@@ -157,11 +157,12 @@ def test_list_panes_populates_window_activity(monkeypatch):
     (and an 11-field line would be dropped by the length guard entirely)."""
     tmux = W.tmux
     fields = ["work", "0", "work", "0", "%1", "bash", "title", "/home/u", "42",
-              "1", "1", "4000", "1", "", "", ""]
+              "1", "1", "4000", "1", "", "", "", "120", "40", "0", "0"]
     monkeypatch.setattr(tmux, "_run", lambda args: "\t".join(fields) + "\n")
     (pane,) = tmux.list_panes()
     assert pane.window_activity == "4000"
     assert (pane.id, pane.pane_active) == ("%1", "1")  # order intact around the new column
+    assert (pane.width, pane.height, pane.in_mode, pane.dead) == ("120", "40", "0", "0")
 
 
 def test_last_activity_survives_refresh_and_restart(monkeypatch):

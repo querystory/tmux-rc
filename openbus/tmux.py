@@ -70,6 +70,10 @@ _PANE_FMT = "\t".join(  # noqa: FLY002
         "#{pane_tty}",
         "#{@tmuxrc-fit}",
         "#{@tmuxrc-name}",  # NAME
+        "#{pane_width}",
+        "#{pane_height}",
+        "#{pane_in_mode}",
+        "#{pane_dead}",
     ]
 )
 # The row the cursor sits on asks for a secret: "[sudo] password for x:", "x@host's
@@ -117,6 +121,18 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
         return _foreground_pgrp(fd, shell_pid) != int(shell_pid)
     finally:
         os.close(fd)
+
+
+def quiet_reader(tty: str, shell_pid: str) -> bool | None:
+    """Whether `tty` has a non-shell reader with ECHO off, or None if unreadable.
+    Pure local ioctl + /proc stat (no tmux subprocess), so the watcher can check if a
+    silent pane's password-prompt state could have changed without re-capturing it."""
+    if not tty or not shell_pid:
+        return None
+    try:
+        return _quiet_reader(tty, shell_pid)
+    except _UNREADABLE:
+        return None
 
 
 def _password_prompt(pane_id: str, tty: str, shell_pid: str) -> bool:
@@ -170,6 +186,13 @@ class Pane:
     tty: str = ""  # the pane's pts, read for `secret`
     fit: str = ""  # the width tmux-rc fitted the window to (openbus/fit.py), if it did
     name: str = ""  # the user's own name for the pane (rename), if they gave one
+    # Screen-shape fields that can change capture-pane output without bumping
+    # #{window_activity} (external resize, copy-mode, remain-on-exit): watcher skips
+    # capture only when all of these match the last real capture.
+    width: str = ""
+    height: str = ""
+    in_mode: str = ""
+    dead: str = ""
 
     @cached_property  # once per listing, i.e. per watcher tick; the send path rereads
     def secret(self) -> bool:
