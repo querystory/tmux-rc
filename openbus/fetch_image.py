@@ -205,7 +205,10 @@ async def _fetch_inner(
                                 raise FetchImageError(502, "redirect missing location")
                             if hops >= MAX_REDIRECTS:
                                 raise FetchImageError(502, "too many redirects")
-                            redirect = urljoin(current, location)
+                            try:
+                                redirect = urljoin(current, location)
+                            except ValueError:
+                                raise FetchImageError(502, "invalid redirect location") from None
                         elif resp.status_code != 200:
                             raise FetchImageError(
                                 502, f"image host returned HTTP {resp.status_code}")

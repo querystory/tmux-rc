@@ -1,3 +1,5 @@
+import MarkdownIt from "./vendor/markdown-it.mjs";
+
 // Ordered text/file model: what is sent is the draft in the order it was typed.
 // A U+200B spacer follows every file to hold the caret after it (see insert()). Every
 // U+200B is dropped from what is sent: it is invisible, so a draft that kept the user's own
@@ -15,27 +17,16 @@ const VOID_TAGS = new Set(["AREA", "BASE", "BR", "COL", "EMBED", "HR", "IMG", "I
 const PARA_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "PRE", "HR"]);
 const LINE_TAGS = new Set(["DIV", "LI", "TR", "TABLE", "SECTION", "ARTICLE", "HEADER", "FOOTER", "FIGURE", "FIGCAPTION", "DT", "DD", "UL", "OL"]);
 const MIME_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
-const ENTITIES = Object.assign(Object.create(null), {
-  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", ensp: " ", emsp: " ", thinsp: " ",
-  ndash: "\u2013", mdash: "\u2014", lsquo: "\u2018", rsquo: "\u2019", sbquo: "\u201A",
-  ldquo: "\u201C", rdquo: "\u201D", bdquo: "\u201E", dagger: "\u2020", Dagger: "\u2021",
-  bull: "\u2022", hellip: "\u2026", permil: "\u2030", lsaquo: "\u2039", rsaquo: "\u203A",
-  euro: "\u20AC", trade: "\u2122", larr: "\u2190", uarr: "\u2191", rarr: "\u2192", darr: "\u2193",
-  minus: "\u2212", infin: "\u221E", approx: "\u2248", ne: "\u2260", le: "\u2264", ge: "\u2265",
-  OElig: "\u0152", oelig: "\u0153", Scaron: "\u0160", scaron: "\u0161", Yuml: "\u0178",
-  fnof: "\u0192", circ: "\u02C6", tilde: "\u02DC",
-});
-"nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
-  .split(" ")
-  .forEach((name, i) => { ENTITIES[name] = i === 0 ? " " : String.fromCharCode(160 + i); });
-
+let _htmlUnescape = null;
 function decodeEntities(text) {
+  if (!_htmlUnescape && typeof MarkdownIt === "function") _htmlUnescape = new MarkdownIt().utils.unescapeAll;
   return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (full, body) => {
+    if (_htmlUnescape) return _htmlUnescape(full).replace(/\u00A0/g, " ");
     if (body[0] === "#") {
       const code = body[1]?.toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
       return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
     }
-    return ENTITIES[body] ?? ENTITIES[body.toLowerCase()] ?? full;
+    return full;
   });
 }
 function parseAttrs(raw) {
@@ -71,8 +62,8 @@ function usableImageSrc(src, origin) {
 // Pure-JS HTML scanner (no DOM/innerHTML sink): extracts ordered { text } and { src, alt }
 // parts when clipboard HTML carries at least one usable raster <img>. Returns null otherwise
 // so plain-text pastes stay verbatim.
-export function extractHtmlParts(html, { origin = globalThis.location?.origin || "" } = {}) {
-  if (!html || !/<img\b/i.test(html)) return null;
+export function extractHtmlParts(html, { origin = globalThis.location?.origin || "", includeTextOnly = false } = {}) {
+  if (!html || (!includeTextOnly && !/<img\b/i.test(html))) return null;
   const parts = [];
   let text = "", started = false, lineStart = true, pending = 0;
   const stack = []; // { tag, hidden, pre, cellCount }
@@ -174,7 +165,7 @@ export function extractHtmlParts(html, { origin = globalThis.location?.origin ||
   }
   text = text.replace(/[ \t]+$/, "");
   flushText();
-  return parts.some((p) => p.src) ? parts : null;
+  return (includeTextOnly ? parts.length > 0 : parts.some((p) => p.src)) ? parts : null;
 }
 function tinyRasterBytes(bytes, mime) {
   if (mime === "image/gif" && bytes.length >= 10) {
@@ -467,13 +458,6 @@ export class Composer {
     for (const [chip] of this.files) if (range.intersectsNode(chip)) count++;
     return count;
   }
-  clearSelection() {
-    const range = this.activeRange?.();
-    if (!range || range.collapsed) return;
-    range.deleteContents();
-    this.caret = range.cloneRange();
-    this.edited();
-  }
   // A multi-select or multi-paste: attach in order what fits under `max`, and say so
   // for the rest, rather than dropping them silently.
   attachMany(files) {
@@ -522,26 +506,22 @@ export class Composer {
     const files = clipboardImages(data);
     const html = data.getData?.("text/html") || "";
     const plain = data.getData?.("text/plain") || "";
-    const parts = html ? extractHtmlParts(html) : null;
-    // Always preserve real clipboard files when supplied: never discard them on an HTML mismatch.
+    // Always preserve real clipboard files when supplied; extract captions from text/plain
+    // or HTML (including cid:-only email HTML) without guessing inline placement by count.
     if (files.length) {
-      this.clearSelection();
-      const htmlImages = parts ? parts.filter((p) => p.src) : [];
-      if (files.length === 1 && htmlImages.length === 1 && parts.some((p) => p.text?.trim())) {
-        for (const part of parts) {
-          if (part.text) this.insert(document.createTextNode(part.text));
-          else this.attach(files[0]);
-        }
-        return;
+      let caption = plain;
+      if (!caption.trim() && html) {
+        const extracted = extractHtmlParts(html, { includeTextOnly: true });
+        caption = extracted ? extracted.filter((p) => p.text).map((p) => p.text).join("") : "";
       }
-      const caption = plain.trim() ? plain : (parts ? parts.filter((p) => p.text).map((p) => p.text).join("") : "");
       if (caption.trim() && !(files.length === 1 && caption.trim() === files[0].name)) {
         this.insert(document.createTextNode(caption));
       }
       this.attachMany(files);
       return;
     }
-    if (parts) { this.clearSelection(); this.pasteHtmlParts(parts); return; }
+    const parts = html ? extractHtmlParts(html) : null;
+    if (parts) { this.pasteHtmlParts(parts); return; }
     this.insert(document.createTextNode(plain));
   }
   pasteHtmlParts(parts) {
@@ -549,18 +529,32 @@ export class Composer {
     let candidates = 0, capped = false, failed = 0, tooLarge = 0;
     for (const part of parts) {
       if (part.text) { this.insert(document.createTextNode(part.text)); continue; }
-      if (this.files.size >= this.max || candidates >= MAX_PASTE_CANDIDATES) { capped = true; continue; }
+      const surviving = this.files.size - this.selectedFileCount();
+      if (surviving >= this.max || candidates >= MAX_PASTE_CANDIDATES) { capped = true; continue; }
       if (/^data:/i.test(part.src)) {
         const decoded = decodeDataImage(part.src);
         if (decoded?.skip) continue;
-        if (decoded?.tooLarge) { tooLarge++; continue; }
-        if (decoded?.file) {
-          if (this.files.size >= this.max) { capped = true; continue; }
-          if (this.validFile(decoded.file)) this.insert(this.chip(decoded.file));
-        } else {
-          if (part.alt) this.insert(document.createTextNode(part.alt));
-          failed++;
+        // If no earlier remote fetch is pending, handle inline right away; otherwise queue
+        // behind earlier images so paste order decides which images keep remaining slots.
+        if (!queue.length) {
+          if (decoded?.tooLarge) { tooLarge++; continue; }
+          if (decoded?.file) {
+            if (this.files.size - this.selectedFileCount() >= this.max) { capped = true; continue; }
+            if (this.validFile(decoded.file)) this.insert(this.chip(decoded.file));
+          } else {
+            if (part.alt) this.insert(document.createTextNode(part.alt));
+            failed++;
+          }
+          continue;
         }
+        const job = this.loadingChip(part.src, part.alt);
+        this.insert(job.placeholder);
+        job.settled = true;
+        if (decoded?.tooLarge) job.error = Object.assign(new Error("image too large"), { status: 413 });
+        else if (decoded?.file) job.result = decoded;
+        else job.error = new Error("invalid data image");
+        queue.push(job);
+        candidates++;
         continue;
       }
       const job = this.loadingChip(part.src, part.alt);
@@ -578,19 +572,30 @@ export class Composer {
       if (failed) this.reportPasteFailed(failed);
       return;
     }
-    let next = 0, commitAt = 0, limitHit = false;
+    let next = 0, commitAt = 0, inFlight = 0, limitHit = false, reported = false;
     const dropFrom = (start) => {
       for (let i = start; i < queue.length; i++) {
         const item = queue[i], owner = item.owner;
+        item.result = null;
         if (owner.pending.has(item.placeholder)) owner.drop(item.placeholder);
       }
     };
-    // Commit settled jobs strictly in paste order so earlier images always keep slots over
-    // faster-finishing later ones when space runs out.
+    const finishIfDone = () => {
+      if (reported || commitAt < queue.length || inFlight > 0) return;
+      reported = true;
+      const owner = queue[0].owner;
+      if (limitHit && !capped) owner.error(limitMessage(owner.max, owner.images));
+      if (tooLarge) owner.reportTooLarge(tooLarge);
+      if (failed) owner.reportPasteFailed(failed);
+    };
+    // Commit settled jobs strictly in paste order and bound how far downloads run ahead of
+    // commitAt to the remaining attachment slots (at most PASTE_CONCURRENCY).
     const commitInOrder = () => {
       while (commitAt < queue.length && queue[commitAt].settled) {
         const job = queue[commitAt++];
         const owner = job.owner;
+        const result = job.result;
+        job.result = null;
         if (!owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) continue;
         if (job.aborted) { owner.pending.delete(job.placeholder); continue; }
         owner.pending.delete(job.placeholder);
@@ -599,14 +604,15 @@ export class Composer {
           if (job.error?.status === 413) tooLarge++; else failed++;
           continue;
         }
-        if (job.result?.skip) { owner.drop(job.placeholder); continue; }
-        const file = job.result?.file;
+        if (result?.skip) { owner.drop(job.placeholder); continue; }
+        const file = result?.file;
         if (!file) { owner.failPlaceholder(job); failed++; continue; }
         if (owner.files.size >= owner.max) {
           limitHit = true;
           owner.drop(job.placeholder);
           dropFrom(commitAt);
-          continue;
+          commitAt = queue.length;
+          break;
         }
         if (!owner.validFile(file)) { owner.drop(job.placeholder); continue; }
         job.placeholder.replaceWith(owner.chip(file));
@@ -614,33 +620,37 @@ export class Composer {
         if (owner.files.size >= owner.max && queue.slice(commitAt).some((q) => q.owner.pending.has(q.placeholder))) {
           limitHit = true;
           dropFrom(commitAt);
+          commitAt = queue.length;
+          break;
         }
       }
     };
-    const worker = async () => {
-      while (next < queue.length) {
-        const job = queue[next++];
-        const startOwner = job.owner;
-        if (!startOwner.pending.has(job.placeholder) || !startOwner.editor.contains(job.placeholder)) {
-          job.settled = true; commitInOrder(); continue;
-        }
-        try {
-          job.result = await startOwner.fetchImage(job.src, { signal: job.ctl.signal });
-        } catch (error) {
-          if (job.ctl.signal.aborted) job.aborted = true;
-          else job.error = error;
-        }
-        job.settled = true;
-        commitInOrder();
-      }
-    };
-    Promise.all(Array.from({ length: Math.min(PASTE_CONCURRENCY, queue.length) }, worker)).then(() => {
+    const pump = () => {
       commitInOrder();
-      const owner = queue[0].owner;
-      if (limitHit && !capped) owner.error(limitMessage(owner.max, owner.images));
-      if (tooLarge) owner.reportTooLarge(tooLarge);
-      if (failed) owner.reportPasteFailed(failed);
-    });
+      while (next < queue.length && commitAt < queue.length) {
+        const job = queue[next];
+        if (job.settled) { next++; continue; }
+        const owner = job.owner;
+        if (!owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) {
+          job.settled = true; next++; commitInOrder(); continue;
+        }
+        const slots = Math.max(0, owner.max - owner.files.size);
+        const windowSize = Math.min(PASTE_CONCURRENCY, slots);
+        if (windowSize === 0 || inFlight >= windowSize || next - commitAt >= windowSize) break;
+        next++;
+        inFlight++;
+        owner.fetchImage(job.src, { signal: job.ctl.signal }).then(
+          (res) => { job.result = res; },
+          (err) => { if (job.ctl.signal.aborted) job.aborted = true; else job.error = err; },
+        ).finally(() => {
+          inFlight--;
+          job.settled = true;
+          pump();
+        });
+      }
+      finishIfDone();
+    };
+    pump();
   }
   reportTooLarge(count) {
     this.error(count === 1 ? "A pasted image was too large; not attached." : `${count} pasted images were too large; not attached.`);

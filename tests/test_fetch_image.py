@@ -169,7 +169,7 @@ def test_redirects_follow_public_block_private_and_drop_cookies_on_shared_ip():
     assert exc.value.status == 403
 
 
-def test_redirect_loop_is_capped():
+def test_redirect_loop_and_malformed_location_are_rejected():
     transport = httpx.MockTransport(
         lambda _req: httpx.Response(302, headers={"location": "/again"})
     )
@@ -180,6 +180,17 @@ def test_redirect_loop_is_capped():
             transport=transport,
         ))
     assert exc.value.status == 502
+
+    bad_redirect = httpx.MockTransport(
+        lambda _req: httpx.Response(302, headers={"location": "http://[::1/bad"})
+    )
+    with pytest.raises(fetch_image.FetchImageError) as exc2:
+        asyncio.run(fetch_image.fetch(
+            "https://loop.example.com/start",
+            resolve=_resolver({"loop.example.com": [PUBLIC_IP]}),
+            transport=bad_redirect,
+        ))
+    assert exc2.value.status == 502
 
 
 def test_corrupt_and_compressed_and_non_raster_responses_are_rejected():

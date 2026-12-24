@@ -106,11 +106,11 @@ function withDom(fn) {
   return Promise.resolve().then(() => fn({ selection })).finally(() => { Object.assign(globalThis, prev); });
 }
 
-test("extractHtmlParts preserves text/image order, decodes Latin-1 entities, and skips trackers/hidden/SVG", () => {
+test("extractHtmlParts preserves text/image order, decodes full HTML5 entities, and skips trackers/hidden/SVG", () => {
   const html = `
     <!--StartFragment-->
     <style>.hidden { color: red; }</style>
-    <p>Caf&eacute; &amp; &Eacute;clair: <strong>pi&ntilde;ata</strong> &mdash; 10&deg;C (&uuml;ber).</p>
+    <p>Ji&rcaron;&iacute; at Caf&eacute; &amp; &Eacute;clair: <strong>pi&ntilde;ata</strong> &mdash; 10&deg;C (&uuml;ber).</p>
     <div style="display:none"><img src="https://cdn.example.org/hidden.png"><p>secret</p></div>
     <table><tr><td>
       <p>Chart below:</p>
@@ -124,7 +124,7 @@ test("extractHtmlParts preserves text/image order, decodes Latin-1 entities, and
   `;
   const parts = extractHtmlParts(html, { origin: "http://127.0.0.1:18030" });
   assert.deepEqual(parts, [
-    { text: "Caf\u00E9 & \u00C9clair: pi\u00F1ata \u2014 10\u00B0C (\u00FCber).\n\nChart below:\n\n" },
+    { text: "Ji\u0159\u00ED at Caf\u00E9 & \u00C9clair: pi\u00F1ata \u2014 10\u00B0C (\u00FCber).\n\nChart below:\n\n" },
     { src: "https://cdn.example.org/rain.png", alt: "Rain chart" },
     { text: " *\n\nLook at " },
     { src: REAL_PNG_DATA, alt: "dot" },
@@ -147,8 +147,14 @@ test("decodeDataImage decodes base64 and non-UTF-8 percent-encoded bytes and rej
   assert.ok(binary?.file);
   assert.equal(binary.file.size, REAL_PNG_BYTES.length);
 
-  // Oversize preflight rejects both base64 and percent-encoded before allocating.
-  assert.deepEqual(decodeDataImage(REAL_PNG_DATA, 10), { tooLarge: true });
+  // Oversize preflight rejects base64 BEFORE calling atob() and percent-encoded before allocating.
+  const origAtob = globalThis.atob;
+  let atobCalls = 0;
+  globalThis.atob = (...args) => { atobCalls++; return origAtob(...args); };
+  try {
+    assert.deepEqual(decodeDataImage(REAL_PNG_DATA, 10), { tooLarge: true });
+    assert.equal(atobCalls, 0);
+  } finally { globalThis.atob = origAtob; }
   assert.deepEqual(decodeDataImage(`data:image/png,${pct}`, 10), { tooLarge: true });
 
   assert.deepEqual(decodeDataImage(ONE_PX_GIF), { skip: true });
@@ -233,6 +239,28 @@ test("fetchPastedImage bounds success and error streams and times out hung fetch
   assert.equal(errorCancelled, true);
   assert.ok(errorPulled <= 1);
 
+  // Oversized streamed JSON error without Content-Length stops at the 4 KB cap and preserves HTTP status.
+  let jsonChunks = 0, jsonCancelled = false;
+  const bigJsonStream = new ReadableStream({
+    pull(controller) {
+      if (jsonChunks >= 20) return controller.close();
+      jsonChunks++;
+      controller.enqueue(new TextEncoder().encode("x".repeat(1500)));
+    },
+    cancel() { jsonCancelled = true; },
+  });
+  await assert.rejects(
+    fetchPastedImage("http://127.0.0.1:18030/scratch/demo/err.png", {
+      origin: "http://127.0.0.1:18030",
+      fetchImpl: async () => ({
+        ok: false, status: 500, headers: new Headers({ "content-type": "application/json" }), body: bigJsonStream,
+      }),
+    }),
+    (err) => err.status === 500,
+  );
+  assert.equal(jsonCancelled, true);
+  assert.ok(jsonChunks <= 4);
+
   // Deadline aborts hung same-origin requests.
   await assert.rejects(
     fetchPastedImage("http://127.0.0.1:18030/scratch/demo/slow.png", {
@@ -267,43 +295,86 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
       [{ text: "Caf\u00E9 intro\n\n" }, { file: "chart.png" }, { text: "\n\nAfter note" }],
     );
 
-    // 2. Paste-order slot reservation: with 1 slot left, slow first image beats faster second image.
+    // 2. Bounded download window & paste-order slot reservation: with 1 slot left and 4 images,
+    //    only candidate #0 starts downloading while in flight (candidates 1..3 wait, never run ahead).
     let finishFirst;
-    const orderErrors = [];
+    const started = [], orderErrors = [];
     const ordered = new Composer(() => {}, (m) => orderErrors.push(m), {
       max: 1,
       images: true,
-      fetchImage: (src) => (src.includes("first")
-        ? new Promise((r) => { finishFirst = () => r({ file: mkFile("first.png") }); })
-        : Promise.resolve({ file: mkFile("second.png") })),
+      fetchImage: (src) => {
+        started.push(src);
+        return src.includes("first")
+          ? new Promise((r) => { finishFirst = () => r({ file: mkFile("first.png") }); })
+          : Promise.resolve({ file: mkFile("later.png") });
+      },
     });
     ordered.paste({
-      getData: (t) => (t === "text/html" ? '<img src="https://cdn.example.org/first.png"><img src="https://cdn.example.org/second.png">' : ""),
+      getData: (t) => (t === "text/html"
+        ? '<img src="https://cdn.example.org/first.png"><img src="https://cdn.example.org/second.png"><img src="https://cdn.example.org/third.png"><img src="https://cdn.example.org/fourth.png">'
+        : ""),
       files: [],
     });
-    await waitTick(); // second.png has already resolved, waiting on first.png
-    assert.equal(ordered.files.size, 0);
+    await waitTick();
+    assert.deepEqual(started, ["https://cdn.example.org/first.png"]); // bounded to 1 remaining slot!
     finishFirst();
     await waitTick();
     assert.deepEqual(ordered.segments().filter((s) => s.file).map((s) => s.file.name), ["first.png"]);
+    assert.deepEqual(started, ["https://cdn.example.org/first.png"]); // later candidates never fetched!
     assert.equal(orderErrors.length, 1);
 
-    // 3. Selecting all existing attachments at `max` and pasting replaces them cleanly.
+    // 2b. Mixed paste [remote, data:] with 1 slot left keeps earlier remote image ahead of embedded data:.
+    let finishRemote;
+    const mixed = new Composer(() => {}, () => {}, {
+      max: 1,
+      images: true,
+      fetchImage: () => new Promise((r) => { finishRemote = () => r({ file: mkFile("remote.png") }); }),
+    });
+    mixed.paste({
+      getData: (t) => (t === "text/html" ? `<img src="https://cdn.example.org/remote.png"><img src="${REAL_PNG_DATA}">` : ""),
+      files: [],
+    });
+    assert.equal(mixed.files.size, 0); // embedded data: waits behind earlier remote image
+    finishRemote();
+    await waitTick();
+    assert.deepEqual(mixed.segments().filter((s) => s.file).map((s) => s.file.name), ["remote.png"]);
+
+    // 3. Selecting all existing attachments at `max` and pasting replaces them cleanly;
+    //    rejected paste (e.g. HEIC in Live Chat) leaves selected text intact.
     const range = document.createRange();
     range.selectNodeContents(ordered.editor);
     selection.addRange(range);
     ordered.paste({ getData: () => "", files: [mkFile("replacement.png")] });
     assert.deepEqual(ordered.segments().filter((s) => s.file).map((s) => s.file.name), ["replacement.png"]);
 
-    // 4. Clipboard file + HTML captions (no text/plain) preserves captions and placement.
-    const cap = new Composer(() => {}, () => {});
-    cap.paste({
-      getData: (t) => (t === "text/html" ? '<p>Before</p><img src="https://private.example.org/pic.png"><p>After</p>' : ""),
-      files: [mkFile("local.png")],
+    const chat = new Composer(() => {}, () => {}, { max: 4, images: true });
+    chat.insert(document.createTextNode("Keep my text"));
+    const textRange = document.createRange();
+    textRange.selectNodeContents(chat.editor);
+    selection.addRange(textRange);
+    chat.paste({ getData: () => "", files: [new File([REAL_PNG_BYTES], "photo.heic", { type: "image/heic" })] });
+    assert.deepEqual(chat.segments(), [{ text: "Keep my text" }]);
+
+    // 4. Email cid: HTML + clipboard file (no text/plain) preserves captions alongside file;
+    //    screenshot file + unrelated HTML logo + text/plain preserves plain text + file without misplacing it.
+    const cidCap = new Composer(() => {}, () => {});
+    cidCap.paste({
+      getData: (t) => (t === "text/html" ? '<p>Ji&rcaron;&iacute; note</p><img src="cid:img1"><p>After</p>' : ""),
+      files: [mkFile("email.png")],
     });
     assert.deepEqual(
-      cap.segments().map((s) => (s.file ? { file: s.file.name } : { text: s.text })),
-      [{ text: "Before\n\n" }, { file: "local.png" }, { text: "\n\nAfter" }],
+      cidCap.segments().map((s) => (s.file ? { file: s.file.name } : { text: s.text })),
+      [{ text: "Ji\u0159\u00ED note\n\nAfter" }, { file: "email.png" }],
+    );
+
+    const logoCase = new Composer(() => {}, () => {});
+    logoCase.paste({
+      getData: (t) => (t === "text/html" ? '<img src="https://cdn.example.org/logo.png"><p>Plain caption</p>' : "Plain caption"),
+      files: [mkFile("screenshot.png")],
+    });
+    assert.deepEqual(
+      logoCase.segments().map((s) => (s.file ? { file: s.file.name } : { text: s.text })),
+      [{ text: "Plain caption" }, { file: "screenshot.png" }],
     );
 
     // 5. append() transfers loading chips without firing source.changed (prevents re-entrant renderList recursion).

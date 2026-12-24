@@ -224,7 +224,7 @@ export function setupSidebar(ctx) {
       const segments = value?.segments() || [];
       const why = sendBlock({ sending: ctx.sending(), loading: !!value?.loading, empty: !segments.length, tooMany: tooManyFiles(segments, value?.max) });
       if (why) ctx.notice(why, 4000);
-      else if (await ctx.compose(id, value) && !value.segments().length && !value.loading) done(id);
+      else if (await ctx.compose(id, value) && drafts.get(id) === value && !value.segments().length && !value.loading) done(id);
     };
   }
   function updateRow(node, { p, g, card }) {
