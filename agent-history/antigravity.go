@@ -1,11 +1,15 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -19,33 +23,80 @@ type antigravityNote struct {
 // antigravityNotes are those of the last listing, by app folder and conversation ID.
 var antigravityNotes map[string]map[string]antigravityNote
 
-// ReadAntigravity parses a conversation's transcript. What the person typed is wrapped
-// in a USER_REQUEST tag, followed by context the CLI adds for the model.
-func ReadAntigravity(path string) (Session, error) {
+// ReadAntigravity parses a conversation's transcript, then those of the subagents it set
+// going, for the PRs they opened. What the person typed is wrapped in a USER_REQUEST
+// tag, followed by context the CLI adds for the model.
+func ReadAntigravity(files []string) (Session, error) {
+	path := files[0]
 	s := Session{Harness: "antigravity", Source: path}
 	s.ID, _ = antigravityIdentity(path)
-	err := scanLines(path, func(line []byte) error {
-		var r struct {
-			Type, Source, Content string
-			At                    string `json:"created_at"`
-		}
-		if json.Unmarshal(line, &r) != nil {
-			return nil // a line cut short by a crash
-		}
-		s.seen(r.At, "", "")
-		if r.Type == "USER_INPUT" && r.Source == "USER_EXPLICIT" {
-			text := r.Content
-			if i := strings.LastIndex(text, "</USER_REQUEST>"); i >= 0 { // the last: a prompt may quote it
-				text = strings.TrimPrefix(text[:i], "<USER_REQUEST>")
+	for i, f := range files {
+		// A step's commands run at once and their results come back in any order, naming
+		// none, so Codex's rule is applied to the step: its creates against the URLs its
+		// commands printed. Its URLs are nobody's if anything else could have printed one:
+		// gh run for more than its creates (a lookup), a fallback (||) on a create, or a
+		// command cut off, as what was cut may be anything. Text a command passes (a
+		// quoted string, a heredoc) is no command.
+		var made int
+		var urls []string
+		unsure := false
+		step := func() {
+			if !unsure && len(urls) <= made {
+				for _, url := range urls {
+					s.opened(url)
+				}
 			}
-			if text = strings.TrimSpace(text); text != "" {
-				s.Messages = append(s.Messages, Message{r.At, "user", text})
-			}
+			made, urls, unsure = 0, nil, false
 		}
-		return nil
-	})
-	if err != nil && !errors.Is(err, os.ErrNotExist) { // deleted, its folder left
-		return Session{}, err
+		err := scanLines(f, func(line []byte) error {
+			var r struct {
+				Type, Source, Content string
+				At                    string                                        `json:"created_at"`
+				Calls                 []struct{ Args struct{ CommandLine string } } `json:"tool_calls"`
+			}
+			if json.Unmarshal(line, &r) != nil {
+				return nil // a line cut short by a crash
+			}
+			switch {
+			case r.Type == "PLANNER_RESPONSE":
+				step()
+				for _, c := range r.Calls {
+					var cmd string
+					if c.Args.CommandLine == "" { // not a command
+						continue
+					}
+					whole := json.Unmarshal([]byte(c.Args.CommandLine), &cmd) == nil
+					bare, closed := agyCommands(cmd)
+					n := len(prCreate.FindAllString(bare, -1))
+					made += n
+					unsure = unsure || !whole || !closed || len(agyGh.FindAllString(bare, -1)) > n || n > 0 && strings.Contains(bare, "||")
+				}
+			case r.Type == "GENERIC" && made > 0 && strings.Contains(r.Content, "\nCommand exited with code 0.\n"):
+				for _, url := range prURL.FindAllString(r.Content, -1) {
+					if url = strings.TrimSpace(url); !slices.Contains(urls, url) {
+						urls = append(urls, url)
+					}
+				}
+			}
+			if i > 0 { // a subagent's
+				return nil
+			}
+			s.seen(r.At, "", "")
+			if r.Type == "USER_INPUT" && r.Source == "USER_EXPLICIT" {
+				text := r.Content
+				if end := strings.LastIndex(text, "</USER_REQUEST>"); end >= 0 { // the last: a prompt may quote it
+					text = strings.TrimPrefix(text[:end], "<USER_REQUEST>")
+				}
+				if text = strings.TrimSpace(text); text != "" {
+					s.Messages = append(s.Messages, Message{r.At, "user", text})
+				}
+			}
+			return nil
+		})
+		step()
+		if err != nil && !errors.Is(err, os.ErrNotExist) { // deleted, its folder left
+			return Session{}, err
+		}
 	}
 	if len(s.Messages) == 0 { // or a subagent the CLI has not listed as one yet
 		return Session{}, errNotIndexed
@@ -54,7 +105,65 @@ func ReadAntigravity(path string) (Session, error) {
 	s.Cwd, s.Title = note.cwd, note.title
 	// Even with no directory known: agy opens a conversation from any.
 	s.ResumeArgv = antigravityResume(s.ID)
+	s.Subagents = antigravitySubagents(files)
 	return s, nil
+}
+
+// agyGh is the word gh, which a wrapper of any kind may run.
+var agyGh = regexp.MustCompile(`(?:^|[\s;&|(])gh(?:[\s;&|()<>]|$)`)
+
+// agyHeredoc opens a heredoc, whose body runs to a line holding only its delimiter.
+var agyHeredoc = regexp.MustCompile(`(?:^|[^<])<<-?\s*['"]?([^\s'"<>;&|()]+)['"]?`) // not <<<, a here-string
+
+// agyCommands is a command line without the text it passes: heredoc bodies, then
+// quoted strings (an apostrophe in a body would open one). A heredoc never closed
+// was likely no heredoc (a << inside quotes), so what follows it is unknown.
+func agyCommands(cmd string) (commands string, closed bool) {
+	var b strings.Builder
+	for m := agyHeredoc.FindStringSubmatchIndex(cmd); m != nil; m = agyHeredoc.FindStringSubmatchIndex(cmd) {
+		delim := cmd[m[2]:m[3]]
+		opening, body, _ := strings.Cut(cmd[m[1]:], "\n")
+		b.WriteString(cmd[:m[1]] + opening + "\n")
+		cmd, closed = "", false
+		for body != "" {
+			var line string
+			if line, body, _ = strings.Cut(body, "\n"); strings.TrimLeft(line, "\t") == delim {
+				cmd, closed = body, true
+				break
+			}
+		}
+		if !closed {
+			return quoted.ReplaceAllString(b.String(), ""), false
+		}
+	}
+	b.WriteString(cmd)
+	return quoted.ReplaceAllString(b.String(), ""), true
+}
+
+// agySender names who sent a message the CLI hands a conversation.
+var agySender = regexp.MustCompile(`^\[Message\] timestamp=\S+ sender=([\w-]+)`)
+
+// antigravityParent is the conversation that set a subagent going: the first of
+// `conversations` to message it, before it acts. Its first message may be the system's.
+func antigravityParent(transcript string, conversations map[string]bool) (parent string, err error) {
+	err = scanLines(transcript, func(line []byte) error {
+		var r struct{ Type, Content string }
+		if json.Unmarshal(line, &r) != nil || r.Type == "PLANNER_RESPONSE" {
+			return io.EOF
+		}
+		_, body, _ := strings.Cut(r.Content, "<SYSTEM_MESSAGE>\n")
+		if m := agySender.FindStringSubmatch(body); m != nil {
+			if conversations[m[1]] {
+				parent = m[1]
+				return io.EOF
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, io.EOF) || errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	return parent, err
 }
 
 func antigravityResume(id string) []string { return []string{"agy", "--conversation", id} }
@@ -69,50 +178,108 @@ func antigravityRoot(path string) string {
 	return filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path)))))
 }
 
-// antigravitySessions lists every account's conversations, as claudeSessions does.
+// antigravitySessions lists every account's conversations, each with the transcripts of
+// the subagents it set going after its own, so a PR a subagent opens lands on the
+// conversation a person typed in, and its entry is rebuilt when one changes. Subagents
+// are matched across accounts: moving a conversation (openbus/accounts.py) copies its
+// folder, not theirs. Which conversation started one is otherwise only in the CLI's
+// SQLite files. So anything unread may change any entry, and leaves them all as they are.
 func antigravitySessions() ([][]string, error) {
 	antigravityNotes = map[string]map[string]antigravityNote{}
-	var out [][]string
-	var errs []error
+	var copies []agyCopy
 	for _, dir := range antigravityDirs() {
 		found, err := antigravityConversations(dir)
-		out, errs = append(out, found...), append(errs, err)
+		if err != nil {
+			return nil, err
+		}
+		copies = append(copies, found...)
 	}
-	return out, errors.Join(errs...)
+	known, parents := map[string]bool{}, map[string]string{}
+	for _, c := range copies {
+		known[c.id] = true
+	}
+	for _, c := range copies {
+		if c.internal {
+			parent, err := antigravityParent(c.transcript, known)
+			if err != nil {
+				return nil, err
+			}
+			parents[c.id] = cmp.Or(parents[c.id], parent)
+		}
+	}
+	isSub := func(id string) bool { _, ok := parents[id]; return ok }
+	subagents := map[string][]string{}
+	for _, c := range copies {
+		if !c.internal {
+			continue
+		}
+		root := c.id
+		for hops := 0; isSub(root) && hops <= len(parents); hops++ { // a subagent's subagent
+			root = parents[root]
+		}
+		if root != "" && !isSub(root) {
+			subagents[root] = append(subagents[root], c.transcript)
+		}
+	}
+	var out [][]string
+	for _, c := range copies {
+		if !c.internal {
+			out = append(out, append([]string{c.transcript}, subagents[c.id]...))
+		}
+	}
+	return out, nil
 }
 
-// antigravityConversations leaves subagents out: which conversation started one is only
-// in the CLI's SQLite files, and they hold nothing a person typed.
-func antigravityConversations(dir string) ([][]string, error) {
+// An agyCopy is one account's copy of a conversation.
+type agyCopy struct {
+	id, transcript string
+	internal       bool // a subagent's
+}
+
+// antigravityConversations lists an account's conversations.
+func antigravityConversations(dir string) ([]agyCopy, error) {
+	// Not find: beside its transcript, a conversation's folder holds whatever the agent
+	// made there, whole dependency trees included.
+	brain := filepath.Join(dir, "brain")
+	conversations, err := os.ReadDir(brain)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	conversations = slices.DeleteFunc(conversations, func(c os.DirEntry) bool { return !c.IsDir() })
+	if len(conversations) == 0 { // so nothing its notes say matters
+		return nil, nil
+	}
 	notes, err := readAntigravityNotes(dir)
 	if err != nil {
 		return nil, err
 	}
 	antigravityNotes[dir] = notes
-	// Not find: beside its transcript, a conversation's folder holds whatever the agent
-	// made there, whole dependency trees included.
-	brain := filepath.Join(dir, "brain")
-	conversations, err := os.ReadDir(brain)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	var out [][]string
+	var out []agyCopy
 	for _, c := range conversations {
-		if c.IsDir() && !notes[c.Name()].internal {
-			out = append(out, []string{filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")})
-		}
+		out = append(out, agyCopy{c.Name(), filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl"), notes[c.Name()].internal})
 	}
-	return out, err
+	return out, nil
 }
 
 // antigravityStale says a conversation's entry is not of this transcript, or does not
-// hold the directory and title the notes now give. No date tells either: files moved may
+// hold the directory, title and subagents the notes now give: a subagent listed late
+// changes no file's time. No date tells either: files moved may
 // keep theirs, and the notes don't say when they learned them.
-func antigravityStale(transcript string) bool {
-	id, _ := antigravityIdentity(transcript)
-	note := antigravityNotes[antigravityRoot(transcript)][id]
+func antigravityStale(files []string) bool {
+	id, _ := antigravityIdentity(files[0])
+	note := antigravityNotes[antigravityRoot(files[0])][id]
 	e, err := ReadEntry(indexPath("antigravity", "", id))
-	return err != nil || e.Source != transcript || e.Cwd != note.cwd || e.Title != note.title
+	return err != nil || e.Source != files[0] || e.Cwd != note.cwd || e.Title != note.title ||
+		!slices.Equal(e.Subagents, antigravitySubagents(files))
+}
+
+// antigravitySubagents are the IDs of the subagents whose transcripts follow a conversation's.
+func antigravitySubagents(files []string) (ids []string) {
+	for _, f := range files[1:] {
+		id, _ := antigravityIdentity(f)
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 // readAntigravityNotes merges three files, the surest word on the directory last: the
