@@ -32,15 +32,15 @@ export function bargeIn() {
     if (stopped > LONGEST_S && wobble < 0.35 * mean) floor = Math.max(floor, mean);
     wobble += 0.1 * (Math.abs(level - mean) - wobble); mean += 0.1 * (level - mean);
     const loud = level > Math.max(MIN_LEVEL, floor * OVER_FLOOR, echo * played * OVER_ECHO);
-    // The room, as the mic would hear it without Live's voice leaking back in.
-    const room = Math.max(level - echo * played, MIN_LEVEL / OVER_FLOOR);
+    // The room is learned only while Live is quiet: under its voice the mic hears its echo too.
+    const quietLive = played <= MIN_LEVEL;
     // Live falling quiet for long while ducked: whatever was starting was not over its voice.
     idle = armed ? 0 : idle + seconds;
     if (state === "ducked" && idle >= QUIET_S) { state = "idle"; speech = 0; return "release"; }
     if (loud) {
       // A noise that lasts (a fan) becomes the room, over some seconds. Mid-interruption only a
       // steady one does: speech rises and falls from syllable to syllable, a fan does not.
-      if (state === "idle" || wobble < 0.15 * mean) floor += 0.001 * (room - floor);
+      if (quietLive && (state === "idle" || wobble < 0.15 * mean)) floor += 0.001 * (level - floor);
       gap = 0;
       if (!armed && state === "idle") return undefined;
       speech += seconds;
@@ -49,15 +49,24 @@ export function bargeIn() {
       return undefined;
     }
     // The room is learned between bursts: during one, the quieter syllables are still speech.
-    if (room < floor || state === "idle") floor += (room < floor ? 0.3 : 0.02) * (room - floor);
-    if (state === "idle" && played > MIN_LEVEL) echo += 0.05 * (Math.min(level / played, 1) - echo);
+    if (quietLive && (level < floor || state === "idle")) {
+      floor += (level < floor ? 0.3 : 0.02) * (level - floor);
+    }
+    // The echo is what the mic hears over the room while Live plays, not the room itself.
+    if (state === "idle" && played > MIN_LEVEL) {
+      echo += 0.05 * (Math.min(Math.max(level - floor, 0) / played, 1) - echo);
+    }
     gap += seconds;
     if (state === "ducked" && gap > GAP_S) { state = "idle"; speech = 0; return "release"; }
     if (state === "stopped" && gap >= QUIET_S) { state = "idle"; speech = 0; return "ended"; }
     if (state === "idle") speech = 0;
     return undefined;
   };
-  frame.quiet = () => { state = "idle"; speech = gap = idle = stopped = 0; };
+  // keepStopped: a stall, after which quiet from the mic still ends what was stopped.
+  frame.quiet = (keepStopped = false) => {
+    state = keepStopped && state === "stopped" ? "stopped" : "idle";
+    speech = gap = idle = stopped = 0;
+  };
   frame.talking = () => state !== "idle" && gap === 0;  // the user audible this very frame
   return frame;
 }

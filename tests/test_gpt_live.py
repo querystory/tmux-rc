@@ -441,8 +441,8 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
 
 
 def test_each_of_the_users_words_tells_the_phone_they_are_speaking():
-    """GPT-Live sends no event when it is talked over, so the user's captions are the sign: the
-    phone drops only the backlog it holds past what is playing (test_mobile_live_audio)."""
+    """GPT-Live sends no event when it is talked over, so the user's captions are the sign, for
+    a phone without its own detector: it drops only the backlog past what is playing."""
     said = {"type": "session.input_transcript.delta", "delta": "stop", "start_ms": 0}
     voice = {"type": "session.output_transcript.delta", "delta": "okay", "start_ms": 0}
     s = session([said, {"type": "session.output_audio.delta", "delta": "AAA="}, voice,

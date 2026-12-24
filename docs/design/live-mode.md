@@ -51,7 +51,9 @@ caption of the user's words tells the phone the user is speaking, and the phone 
 voice queued more than 0.3 s past what it is playing: the backlog a stall leaves, which it
 otherwise played out after the user said stop. With no backlog nothing is dropped, so a
 caption that is not the user talking over it (a late one, or a pane hint GPT-Live has
-captioned as the user's words) costs nothing; while the phone is muted it is ignored.
+captioned as the user's words) costs nothing; while the phone is muted it is ignored. This
+caption path applies only to a phone without its own detector, described next: the one this
+server starts has it, and leaves captions to it.
 
 A caption comes only once the words are transcribed, so the phone also listens for itself
 (`web/m/bargein.js`). Its echo-cancelled mic counts as the user talking when a 20 ms frame is
@@ -71,7 +73,7 @@ What is held is capped at 2 s of audio and dropped past it, and nothing held or 
 survives a stall of the mic longer than 2 s; after a shorter one, what was held within the
 cap plays once the mic hears the user stop. A cough shorter than the quarter second only ducks Live for a moment (a longer one stops it,
 as speech would),
-and a muted phone hears nothing. The caption path stays as a backup.
+and a muted phone hears nothing. 
 
 Each fleet update replaces the backend's instructions (`session.update`): its prompt is
 rebuilt with the panes as they stand now. Appended to its conversation instead, every

@@ -394,11 +394,9 @@ class Session:
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
-                # The user speaking: the phone drops the voice it has queued beyond what it
-                # is playing now. GPT-Live stops its own speech when talked over but sends no
-                # event for it, and its docs leave the queue to the client, which played out
-                # seconds of backlog after the user said stop. With no backlog nothing is
-                # dropped, so a caption that is not the user talking over it costs nothing.
+                # The user speaking, for a phone without its own talk-over detector (the one
+                # this server starts has it, talk_over "phone", and ignores this): it drops the
+                # voice queued beyond what it is playing. GPT-Live sends no interruption event.
                 if role == "user" and event["delta"].strip():
                     await self.browser.send_json({"type": "user_speaking"})
             elif kind == "session.delegation.created":

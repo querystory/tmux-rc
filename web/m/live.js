@@ -388,13 +388,16 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // stale; from now, a hold can be trusted again.
     if (Date.now() - (current.heardAt ?? Date.now()) > HOLD_MAX_S * 1000) {
       current.opening = []; current.openingS = 0; current.paused = 0; current.cutFor = 0;
-      current.bargeIn.quiet(); volume(current, 1);  // speech before the stall is not this speech
+      // Speech before the stall is not this speech; what was stopped stays so until the mic,
+      // heard again, says the user is done.
+      current.bargeIn.quiet(true); restore(current);
     }
     current.heardAt = Date.now(); current.holdOff = false;
     if (current.discard) current.cutFor += seconds;  // time since the stop, heard by the mic
     const act = current.bargeIn(level, played, seconds, voiced);
     // Voice that came while the user still talks is the cut reply going on, not an answer.
     if (current.opening?.length && current.bargeIn.talking()) { current.opening = []; current.openingS = 0; current.paused = 0; }
+    if (act) report(current, act);
     if (act === "duck") volume(current, DUCK_GAIN);
     else if (act === "release") volume(current, 1);
     else if (act === "stop") {
@@ -404,13 +407,19 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         current.cutFor = 0;
       }
     } else if (act === "ended") reopen(current);
-    // Into the call's recording, so a call shows how fast the phone acted (what played is
-    // never on the server's side of the wire).
-    if (act && current.ws?.readyState === WebSocket.OPEN) {
-      // mic_ms: where in the captured mic stream it happened, the clock mic.wav keeps.
-      const mic_ms = Math.round(current.micSamples * 1000 / current.capture.sampleRate);
-      try { current.ws.send(JSON.stringify({ action: "talk_over", act, mic_ms })); } catch {}
-    }
+  }
+  // Into the call's recording, so a call shows how fast the phone acted (what played is never
+  // on the server's side of the wire). mic_ms places it in this socket's mic stream as the
+  // recording keeps it (mic.wav: the audio sent, and the gaps the phone reported lost).
+  function report(current, act) {
+    if (current.ws?.readyState !== WebSocket.OPEN) return;
+    const mic_ms = Math.round(current.micSent * 1000 / CAPTURE_RATE);
+    try { current.ws.send(JSON.stringify({ action: "talk_over", act, mic_ms })); } catch {}
+  }
+  function restore(current) {  // full volume, said so if it was lowered
+    if (!current.duck) return;
+    if (current.duck.gain.value < 1) report(current, "release");
+    volume(current, 1);
   }
   // The user has finished (or muted): drop the cut reply only until its voice falls silent,
   // at once when it already has.
@@ -419,6 +428,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (Date.now() - current.heardAt > HOLD_MAX_S * 1000) {  // from before a stall of the mic
       current.opening = []; current.openingS = 0; current.paused = 0;
     }
+    // The voice gone quiet since before the user finished is a pause (it may stop sending
+    // rather than send silence); a gap that starts later may be the network, and is not.
+    if ((Date.now() - (current.lastChunk ?? Date.now())) / 1000 > PAUSE_GAP_S) current.paused ||= 1;
     const opening = current.opening.splice(0); current.openingS = 0;
     current.discard = opening.length || current.paused ? 0 : current.play.currentTime + DISCARD_MAX_S;
     for (const [data, rate] of opening) { try { playAudio(current, data, rate); } catch {} }
@@ -442,7 +454,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       current.opening = []; current.openingS = 0; current.paused = 0;
     }
     current.bargeIn.quiet();
-    volume(current, 1);
+    restore(current);
     if (fresh) { current.discard = 0; current.opening = []; } else reopen(current);
   }
   // The user is speaking (a provider with no interruption event of its own): drop the voice
@@ -559,10 +571,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // A gap between chunks is a pause too: the voice may stop sending instead of sending silence.
     const arrived = Date.now(), gap = current.lastChunk ? (arrived - current.lastChunk) / 1000 : 0;
     current.lastChunk = arrived;
-    if (gap > PAUSE_GAP_S && current.discard) {
-      if (current.discard !== Infinity) current.discard = 0;  // the user done: a fresh answer
-      else if (!current.holdOff) current.paused += gap;
-    }
+    if (gap > PAUSE_GAP_S && current.discard === Infinity && !current.holdOff) current.paused += gap;
     if (current.discard) {
       // GPT-Live does not talk over a speaking user, and its own stop comes within about two
       // seconds of theirs: whatever it sends once the mic has listened DISCARD_CAP_S past the
@@ -620,9 +629,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // A fresh downsampler too: its filter history would carry ~1 ms of pre-mute audio.
     current.clearPending = () => { pending = new Float32Array(0); resample = rate !== CAPTURE_RATE && downsampler(rate, CAPTURE_RATE); };
     current.clearPending();
-    current.micSamples = 0;
     tap.port.onmessage = ({ data }) => {
-      current.micSamples += data.length;
       // A track the browser muted sends zeros, which are not the user falling quiet.
       const heard = !current.stream?.getAudioTracks().some((track) => track.muted);
       if (run === current && current.listening && !current.muted && current.talkOver && heard) {
@@ -652,6 +659,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       let binary = "";
       for (let i = 0; i < bytes.length; i += CHAR_CHUNK) binary += String.fromCharCode(...bytes.subarray(i, i + CHAR_CHUNK));
       current.ws.send(JSON.stringify({ action: "audio", data: btoa(binary), lost_ms: Math.round((current.lost || 0) * 1000 / rate) }));
+      current.micSent += pcm.length + Math.round((current.lost || 0) * CAPTURE_RATE / rate);
       current.lost = 0;
     };
     source.connect(tap); tap.connect(mute); mute.connect(current.destination);
@@ -671,6 +679,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // A new socket is not listening until it says so, even when it replaced an OPEN one,
     // and an echo lost with the old socket never comes.
     current.ws = ws; current.listening = false; current.held = false; current.thumbs = [];
+    current.micSent = 0;  // a new socket is a new recording, its mic clock from zero
     if (current.bargeIn) unheard(current, true);  // a new provider session owes nothing to the old
     clearTimeout(current.deadline);
     current.deadline = setTimeout(() => {

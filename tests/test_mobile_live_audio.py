@@ -1260,8 +1260,8 @@ let wall = 1e6; sandbox.Date = class extends Date { static now() { return wall; 
 const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
 const say = (level) => sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: tone(level), sample_rate: 16000})});
-const frames = (level, n) => { for (let i = 0; i < n * 3; i++) tap.port.onmessage(
-  {data: new Float32Array(128).fill(level)}); wall += n * 24; };  // n frames, 24 ms each
+const frames = (level, n) => { for (let i = 0; i < n * 3; i++) {  // n frames, 24 ms each
+  tap.port.onmessage({data: new Float32Array(128).fill(level)}); wall += 8; } };
 const playNow = (n) => { ctx.currentTime = ctx.sources.at(-n).startedAt + 0.01; };
 ctx.currentTime = 0; frames(0.001, 20);
 // The voice stops sending instead of sending silence; its answer comes 600 ms after the user.
@@ -1282,6 +1282,24 @@ frames(0.2, 12); say(0); frames(0.001, 2); count = ctx.sources.length; say(3000)
 track.muted = true; frames(0, 20);
 assert.equal(ctx.sources.length, count, 'zeros from a muted track are not quiet');
 track.muted = false;
+frames(0.001, 20);
+// Stopped, then the mic stalls: once it is heard again, its quiet ends the interruption.
+ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+frames(0.2, 12); wall += 3000; frames(0.001, 15); count = ctx.sources.length;
+wall += 100; say(3000);
+assert.equal(ctx.sources.length, count + 1, 'a recovered mic reopens playback');
+// After the user has finished, a delivery stall in the cut reply does not reopen it.
+ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+frames(0.2, 12);
+for (let i = 0; i < 5; i++) { say(3000); frames(0.001, 3); }  // the reply comes on as they stop
+count = ctx.sources.length; wall += 312; say(3000);
+assert.equal(ctx.sources.length, count, 'a late chunk of the cut reply stays dropped');
+frames(0.001, 80);
+// A duck the stall undid is recorded as released.
+ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+frames(0.2, 3); wall += 3000; frames(0.001, 2);
+const last = sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over');
+assert.deepEqual(last.slice(-2).map((m) => m.act), ['duck', 'release']);
 """)
 
 
