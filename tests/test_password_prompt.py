@@ -345,13 +345,15 @@ def test_capture_pane_rechecks_echo_after_capture(monkeypatch):
 
 
 def test_watcher_tick_reads_secret_without_extra_tmux_calls(monkeypatch):
-    """Both prepublish and steady-state ticks (including _finish with bootstrap state)
-    populate state['secret'] from capture_pane with zero standalone secret tmux calls."""
+    """Steady-state ticks (with or without a bootstrap record) update state['secret']
+    from capture_pane with zero standalone secret tmux calls, including when a password
+    prompt toggles while the main capture stays unchanged."""
     from openbus import watcher as W
 
     _install(monkeypatch, tcget=99999, proc=MISS, ps=AssertionError("ps"))
     with _tty(icanon=False) as tty_tui, _tty(icanon=False) as tty_pw:
-        screens = {"%1": TUI, "%2": PASSWORD}
+        main_screens = {"%1": TUI, "%2": TUI}
+        prompt_screens = {"%1": TUI, "%2": PASSWORD}
 
         def make_panes():
             return [
@@ -363,8 +365,10 @@ def test_watcher_tick_reads_secret_without_extra_tmux_calls(monkeypatch):
 
         def fake_run(args):
             captures.append(list(args))
+            if args[0] == "capture-pane":
+                return prompt_screens[args[4]]
             pid = args[3]
-            return _marked_capture(args, screens[pid], screens[pid])
+            return _marked_capture(args, main_screens[pid], prompt_screens[pid])
 
         monkeypatch.setattr(tmux, "_run", fake_run)
         monkeypatch.setattr(tmux, "server_running", lambda: True)
@@ -378,17 +382,124 @@ def test_watcher_tick_reads_secret_without_extra_tmux_calls(monkeypatch):
         )
         w = W.Watcher(None, use_llm=False)
         monkeypatch.setattr(w, "_pane_event", lambda *a, **kw: None)
-        # Seed bootstrap records so _finish exercises its own _stamp_identity call too.
+        # Only %1 has a bootstrap record; %2 exercises _read_pane's cached path alone.
         w._boot["%1"] = {"summary": "s1", "name": "n1", "tool": "codex", "ts": 0, "seq": 0}
-        w._boot["%2"] = {"summary": "s2", "name": "n2", "tool": "codex", "ts": 0, "seq": 0}
 
-        # Tick 1 (prepublish=True): one capture per pane, zero extra secret calls.
+        # Tick 1 (startup prepublish): fresh panes check secret right away so %2 is masked.
         w._tick()
-        assert len(captures) == 2
         assert [s["secret"] for s in w.states] == [False, True]
 
-        # Tick 2 (steady-state cached path): still one capture per pane, zero extra calls.
+        # Tick 2 (steady-state cached path): one capture per pane, zero extra secret calls.
         captures.clear()
         w._tick()
         assert len(captures) == 2
         assert [s["secret"] for s in w.states] == [False, True]
+
+        # Tick 3: %2's prompt clears while its main screen stays unchanged (no _boot).
+        prompt_screens["%2"] = TUI
+        captures.clear()
+        w._tick()
+        assert len(captures) == 2
+        assert [s["secret"] for s in w.states] == [False, False]
+
+        # Tick 4: %2 enters a password prompt again on the same unchanged main screen.
+        prompt_screens["%2"] = PASSWORD
+        captures.clear()
+        w._tick()
+        assert len(captures) == 2
+        assert [s["secret"] for s in w.states] == [False, True]
+
+
+def test_slow_classify_rechecks_echo_before_publishing_secret(monkeypatch):
+    """If the user answers a password prompt while classify() runs, _read_pane drops
+    the cached secret=True via local tty check instead of publishing stale secret=True."""
+    from openbus import watcher as W
+
+    quiet = [True]
+    monkeypatch.setattr(tmux, "_quiet_reader", lambda tty, pid: quiet[0])
+    pane = tmux.Pane("work", "0", "pw", "0", "%9", "sudo", "t", pid=SHELL, tty="/dev/pts/9")
+    calls = []
+    monkeypatch.setattr(
+        tmux, "_run",
+        lambda args: calls.append(list(args)) or _marked_capture(args, PASSWORD, PASSWORD),
+    )
+    monkeypatch.setattr(tmux, "pane_uid", lambda p: f"srv:1:{p.id}")
+
+    def slow_classify(p, text, **_kw):
+        assert p.__dict__["secret"] is True  # was True at capture time
+        quiet[0] = False  # user answered the prompt while classify() was running
+        return {"pane_id": p.id, "activity": "idle", "events": [], "tool": "shell"}
+
+    monkeypatch.setattr(W, "classify", slow_classify)
+    w = W.Watcher(None, use_llm=False)
+    w._forced_this_tick = set()
+    state = w._tick_pane(pane)
+    assert state["secret"] is False
+    assert pane.secret is False
+    assert len(calls) == 1  # zero extra tmux subprocesses
+
+
+def test_prepublish_masks_fresh_pane_and_failed_capture_keeps_secret(monkeypatch):
+    """A newly opened pane at a password prompt is masked on prepublish while existing
+    panes keep zero extra calls; a failed screen capture still preserves secret=True."""
+    from openbus import watcher as W
+
+    _install(monkeypatch, tcget=99999, proc=MISS, ps=AssertionError("ps"))
+    with _tty(icanon=False) as tty_old, _tty(icanon=False) as tty_new:
+        include_new = [False]
+        prepublish_seen = []
+        calls = []
+
+        def make_panes():
+            out = [tmux.Pane("work", "0", "tui", "0", "%1", "node", "t", pid=SHELL, tty=tty_old)]
+            if include_new[0]:
+                out.append(tmux.Pane("work", "1", "pw", "0", "%2", "sudo", "t",
+                                     pid=SHELL, tty=tty_new))
+            return out
+
+        def fake_run(args):
+            calls.append(list(args))
+            if args[0] == "capture-pane":
+                return PASSWORD if args[4] == "%2" else TUI
+            pid = args[3]
+            if pid == "%2":
+                raise subprocess.CalledProcessError(1, args, stderr="capture failed")
+            return _marked_capture(args, TUI, TUI)
+
+        monkeypatch.setattr(tmux, "_run", fake_run)
+        monkeypatch.setattr(tmux, "server_running", lambda: True)
+        monkeypatch.setattr(tmux, "list_panes", make_panes)
+        monkeypatch.setattr(tmux, "active_pane_id", lambda: "%1")
+        monkeypatch.setattr(tmux, "pane_uid", lambda p: f"srv:1:{p.id}")
+        monkeypatch.setattr(
+            W, "classify",
+            lambda p, text, **_kw: {"pane_id": p.id, "activity": "idle", "events": [],
+                                    "tool": "codex"},
+        )
+        w = W.Watcher(None, use_llm=False)
+        monkeypatch.setattr(w, "_pane_event", lambda *a, **kw: None)
+        w._tick()
+
+        # Tick 2: open a fresh pane %2 at a password prompt whose full capture fails.
+        include_new[0] = True
+        calls.clear()
+        real_publish = w._publish_states
+
+        def spy_publish(states, **kw):
+            if not prepublish_seen:
+                prepublish_seen.append({s["pane_id"]: s["secret"] for s in states})
+            real_publish(states, **kw)
+
+        monkeypatch.setattr(w, "_publish_states", spy_publish)
+        w._tick()
+        assert prepublish_seen[0] == {"%1": False, "%2": True}
+        assert {s["pane_id"]: s["secret"] for s in w.states} == {"%1": False, "%2": True}
+        # Existing pane %1 still made only its single capture call (none during prepublish).
+        assert sum(1 for c in calls if "%1" in c) == 1
+
+        # Tick 3 (steady state): %2's capture fails again with no cached secret yet;
+        # the failed-pane stub still checks p.secret and keeps secret=True.
+        w._state["%2"] = {"pane_id": "%2", "parsed_at": 1, "activity": "idle"}
+        w.states = [{**s, "parsed_at": 1} for s in w.states]
+        w._tick()
+        assert {s["pane_id"]: s["secret"] for s in w.states} == {"%1": False, "%2": True}

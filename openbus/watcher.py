@@ -1041,9 +1041,10 @@ class Watcher:
                                          {"tool": _host_tool(p) or "unknown", "activity": "unknown",
                                           "prs": [], "last_activity_at": _activity_ts(p)})}
                 s["tmux_active"] = p.id == focused
-                # Don't trigger Pane.secret subprocesses before _tick_pane captures:
-                # prior cards keep their last flag; fresh ones fill in on capture.
-                _stamp_identity(s, p, check_secret=False)
+                # Prior cards keep their last secret flag until _tick_pane captures (avoiding
+                # serial subprocesses across the fleet); fresh panes check right away so an
+                # already-waiting password prompt stays masked while capture/parse runs.
+                _stamp_identity(s, p, check_secret=prior is None)
                 states.append(s)
             self._publish_states(states, record_history=False)
         # Drain the forced-reparse requests for THIS pass in one atomic swap, so a
@@ -1099,7 +1100,7 @@ class Watcher:
                     "activity": "unknown",
                     "updated_at": time.time(),
                 }
-                _stamp_identity(s, p, check_secret=False)  # no tmux_label yet ⇒ stamps label too
+                _stamp_identity(s, p)  # no tmux_label yet ⇒ stamps label too
             if not self._parse_valid.get(p.id, True):
                 unread.add(p.id)
             states[index] = s
@@ -2191,7 +2192,9 @@ class Watcher:
                 self._tool.pop(pane.id, None)  # agent is genuinely gone; forget it
 
         # The pane's display name, window number as shown in tmux's status bar, and
-        # per-session focus — see _stamp_identity.
+        # per-session focus — see _stamp_identity. Recheck echo after the slow parse
+        # so a prompt answered mid-classify does not publish stale secret=True.
+        tmux.refresh_secret(pane)
         _stamp_identity(state, pane)
         if ran:
             state["model"] = ran
