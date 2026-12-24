@@ -1087,10 +1087,13 @@ await document.getElementById('voice-mute').onclick();
 // though the user is still finishing it as the answer starts.
 ctx.currentTime += 10; for (let i = 0; i < 20; i++) say(0);
 mic(0.001, 400); mic(0.05, 600);
-count = ctx.sources.length; say(3000); mic(0.05, 72);
+count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'a question to a quiet Live');
-assert.ok(!ctx.sources.at(-1).stopped, 'its answer plays');
+const answer = ctx.sources.at(-1);
+ctx.currentTime = answer.at + 0.01; mic(0.05, 72);  // the last of the question over it
+assert.ok(!answer.stopped, 'its answer plays');
 mic(0.001, 400);
+assert.equal(duck.gain.value, 1, 'lowered for a moment at most');
 // Stopped, then the voice falls silent, then a mute: the next words are the new reply.
 ctx.currentTime += 10; for (let i = 0; i < 10; i++) say(3000); playNow(10);
 mic(0.001, 200); mic(0.05, 300); for (let i = 0; i < 4; i++) say(0);
@@ -1200,6 +1203,18 @@ onTime(0.001, 1.4, 400); onTime(0.3, 1.8, 192);
 ctx.currentTime = 2.536; mic(0.001, 1.992, 384);  // handed over 160 ms late and more: skipped
 onTime(0.3, 2.376, 72);
 assert.ok(ctx.sources.every((s) => !s.stopped), 'two bursts, no stop');
+// Stopped, the quiet that ends it is heard whole: a stretch the browser muted restarts it.
+const acts = () => sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over')
+  .map((m) => m.act);
+onTime(0.001, 2.448, 400); onTime(0.3, 2.848, 300);
+assert.equal(acts().at(-1), 'stop');
+onTime(0.001, 3.148, 240);
+const track = streams[0].getAudioTracks()[0];
+track.muted = true; onTime(0, 3.388, 160); track.muted = false;
+onTime(0.001, 3.548, 136);  // with what it took to send: still under 300 ms since
+assert.equal(acts().at(-1), 'stop', 'not yet ended');
+onTime(0.001, 3.684, 300);
+assert.equal(acts().at(-1), 'ended');
 """)
 
 

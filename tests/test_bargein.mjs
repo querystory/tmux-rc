@@ -251,4 +251,10 @@ test("audio skipped as too late splits what must be heard throughout", () => {
   heard.skipped();
   assert.deepEqual(frames(heard, 0.001, 0.01, 4), []);  // 80 ms more: not yet
   assert.deepEqual(frames(heard, 0.001, 0.01, 12), ["ended"]);
+  // Two dips below the room under Live's voice, parted by skipped audio, are not one long
+  // enough to lower the room: its noise coming back is still the room.
+  heard = bargeIn();
+  frames(heard, 0.01, 0, 100);
+  frames(heard, 0.002, 0.005, 19); heard.skipped(); frames(heard, 0.002, 0.005, 19);
+  assert.deepEqual(frames(heard, 0.01, 0.005, 20), []);
 });

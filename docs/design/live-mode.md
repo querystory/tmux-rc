@@ -63,10 +63,14 @@ also from a level that stays steady, or that has held Live stopped for 10 s whil
 far less than speech does from syllable to pause, so a fan that starts mid-call becomes the
 room. The detector's contract with a busy page: a mic block handled within the 0.15 s echo
 tail of its capture is judged as if captured now, against what plays now, and that much
-skew is accepted; one handled later is sent to GPT-Live but not judged (matched against
+skew is accepted; one handled later is not judged (matched against
 later playback, an old echo could pass for the user, and a stop would cut the wrong reply).
-Skipped audio parts two bursts, so their speech is not added up toward a stop, but proves
-nothing about the user stopping. Matching each block to the playback of its capture time was
+It is still sent to the server like any other block, so the socket's backlog limit and the
+server's pacing (audio faster than real time beyond a 3 s allowance is dropped) apply as
+before.
+Skipped audio, and a block the browser muted, restart every run the detector must hear
+whole (a burst toward a stop, quiet toward the end of an interruption, a dip toward a lower
+room) and prove nothing about the user stopping. Matching each block to the playback of its capture time was
 tried and dropped: every case it fixed (a new answer queued since, a pause in the reply)
 opened another, while a user who keeps talking is heard as soon as the page catches up.
 A fixed loudness bar was tried and
