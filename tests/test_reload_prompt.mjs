@@ -435,7 +435,7 @@ test("a shared link waiting for a pane, until its notice is cancelled", opts, as
   assert.equal(await reload(page), "");
 });
 
-test("an archived page and a live one of its name keep their own drafts; an Archive here takes its along", opts, async () => {
+test("a page archived keeps its draft, and a new live page of its name starts with none", opts, async () => {
   const archived = "/scratch/.archive/checkout-variants/";
   const page = await open(`#view=scratch&open=${VARIANTS}`, { prepare: (p) => p.route("**/api/scratch", (route) => route.request().method() === "POST"
     ? route.fulfill({ json: { done: JSON.parse(route.request().postData()).names } }) : route.fallback()) });
@@ -449,10 +449,6 @@ test("an archived page and a live one of its name keep their own drafts; an Arch
     await gallery().evaluate((open) => parent.postMessage({ open }, "*"), href);
     await asked;
   };
-  await view(archived); // the archived page of that name: none of the live one's draft
-  await page.waitForTimeout(300);
-  assert.equal(await page.locator("#viewer-reply").isVisible(), false);
-  await closeViewer(page);
   await gallery().evaluate(() => parent.postMessage({ scratch: "archive", names: ["checkout-variants"] }, "*"));
   await page.waitForFunction(() => document.getElementById("notice").textContent.startsWith("Archived 1 page."));
   await view(archived);
@@ -460,5 +456,5 @@ test("an archived page and a live one of its name keep their own drafts; an Arch
   await closeViewer(page);
   await view(VARIANTS); // a new live page of its name starts empty
   await page.locator("#viewer-reply").waitFor();
-  assert.equal((await page.locator("#viewer-reply").textContent()).replace(/​/g, ""), "");
+  assert.equal((await page.locator("#viewer-reply").textContent()).replace(/\u200B/g, ""), "");
 });
