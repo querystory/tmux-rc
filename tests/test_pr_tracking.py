@@ -722,6 +722,58 @@ def test_overlapping_listings_keep_most_recently_observed_repository(monkeypatch
     assert w._known_repositories() == ("example-org/new",)
 
 
+def test_concurrent_pane_listings_do_not_overlap(monkeypatch):
+    """tmux.list_panes() runs inside _list_panes_lock so two callers cannot overlap and
+    observe directories in the opposite order of their sequence numbers."""
+    in_first = threading.Event()
+    second_arrived = threading.Event()
+    release_first = threading.Event()
+    overlapped = threading.Event()
+    active = [0]
+
+    def list_panes():
+        if active[0] > 0:
+            overlapped.set()
+        active[0] += 1
+        try:
+            if not in_first.is_set():
+                in_first.set()
+                assert release_first.wait(5)
+            return []
+        finally:
+            active[0] -= 1
+
+    monkeypatch.setattr(W.tmux, "list_panes", list_panes)
+    w = Watcher(None)
+    seqs = []
+
+    def first():
+        seqs.append(("first", w._list_panes_with_seq()[1]))
+
+    def second():
+        second_arrived.set()
+        seqs.append(("second", w._list_panes_with_seq()[1]))
+
+    t1 = threading.Thread(target=first)
+    t2 = None
+    t1.start()
+    try:
+        assert in_first.wait(5)
+        t2 = threading.Thread(target=second)
+        t2.start()
+        assert second_arrived.wait(5)
+        assert not overlapped.wait(0.05)
+    finally:
+        release_first.set()
+
+    t1.join(5)
+    assert t2 is not None
+    t2.join(5)
+    assert not t1.is_alive() and not t2.is_alive()
+    assert not overlapped.is_set()
+    assert seqs == [("first", 1), ("second", 2)]
+
+
 def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
     monkeypatch.setattr(W, "backing_off", lambda: False)
     monkeypatch.setattr(W.tmux, "capture_pane", lambda *args, **kwargs: "scrollback")
