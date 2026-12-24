@@ -962,6 +962,104 @@ def test_push_manager_publishes_title_change_across_scan_mode_switch(tmp_path):
     asyncio.run(scenario())
 
 
+def test_exported_inventory_skips_unpublished_and_survives_unreadable_meta(tmp_path, monkeypatch):
+    from openbus import scratch_watch
+
+    root = tmp_path / "scratch"
+    unpub = _folder(root, "plain", 1000, page="<title>Plain</title>")
+    pub = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
+    script = pub / "app.js"
+    script.write_text("v1")
+    os.utime(script, (1000, 1000))
+
+    walked: list[str] = []
+    real_exported = scratch_watch._exported_files
+
+    def spy_exported(folder: Path):
+        walked.append(folder.name)
+        return real_exported(folder)
+
+    monkeypatch.setattr(scratch_watch, "_exported_files", spy_exported)
+
+    async def scenario():
+        index = ScratchIndex(root, debounce=30)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            # Only the published folder is walked at seed; unpublished is skipped.
+            assert walked == ["site"]
+            walked.clear()
+
+            # Editing an unpublished folder never walks _exported_files.
+            (unpub / "index.html").write_text("<title>Plain v2</title>")
+            await _wait_until(lambda: (index.get("plain") or {}).get("title") == "Plain v2")
+            assert walked == []
+
+            # Temporarily unreadable meta.json retains previous exported inventory.
+            (pub / "meta.json").write_text('{"title": "Si')
+            await _wait_until(lambda: not (index.get("site") or {}).get("read", True))
+            assert "site" in index._exported
+            assert walked == []
+
+            # Replacing app.js with preserved mtime while meta.json recovers still detects diff.
+            staged = tmp_path / "app.js.staged"
+            staged.write_text("v2")
+            os.utime(staged, (1000, 1000))
+            os.replace(staged, script)
+            (pub / "meta.json").write_text(
+                '{"title": "Site", "publish": "https://pub.example/site/"}'
+            )
+            await _wait_until(lambda: (index.get("site") or {}).get("read"))
+            assert walked == ["site"]
+
+            # Opting out clears the tracked inventory and stops walking.
+            walked.clear()
+            (pub / "meta.json").write_text('{"title": "Site"}')
+            await _wait_until(lambda: not (index.get("site") or {}).get("publish"))
+            assert "site" not in index._exported
+            assert walked == []
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_push_manager_settles_same_mtime_replacement_on_watcher_handoff(tmp_path):
+    root = tmp_path / "scratch"
+    page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
+    script = page / "app.js"
+    script.write_text("v1")
+    os.utime(script, (1000, 1000))
+
+    async def scenario():
+        clock, watcher = [100.0], Watcher()
+        index = ScratchIndex(root, debounce=30)
+        service, _sender = manager(tmp_path, watcher, clock)
+        service.scratch, service.scratch_index = root, index
+        settled: list[str] = []
+        service.settled = lambda item: settled.append(item["name"])
+
+        # Disk scan settles the published page initially.
+        service.landed()
+        assert settled == ["site"]
+
+        # Atomically replace app.js with preserved mtime before the watcher starts.
+        staged = tmp_path / "app.js.staged"
+        staged.write_text("v2")
+        os.utime(staged, (1000, 1000))
+        os.replace(staged, script)
+
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            service.landed()
+            assert settled == ["site", "site"]
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
 def test_push_manager_catches_fresh_page_created_across_scan_mode_switch(tmp_path, monkeypatch):
     from datetime import UTC, datetime
 

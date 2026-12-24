@@ -766,7 +766,9 @@ class PushManager:
             elif item:
                 self._published.pop(name, None)
             changed = (seen is None or seen.get(name) != self._mtimes[name]
-                       if not switched else (name not in seen or key in self._waiting))
+                       if not switched else (
+                           name not in seen or key in self._waiting
+                           or bool(item and item["publish"])))
             if item and not (item["pending"] or item["revising"]) and (
                     changed or item["publish_failed"]
                     or (item["publish"] and was != published)):

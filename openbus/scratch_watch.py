@@ -274,8 +274,10 @@ class ScratchIndex:
                 return False
             listed = scratch.items(self.root, fresh=True)
             newest = scratch.changes(self.root)
-            exported = {name: _exported_files(self.root / name)
-                        for name in newest.keys() | {i["name"] for i in listed}}
+            exported = {
+                i["name"]: _exported_files(self.root / i["name"])
+                for i in listed if i["publish"]
+            }
             if closed.is_set() or _stat_id(self.root) != root_id:
                 return False
             with self._lock:
@@ -356,21 +358,24 @@ class ScratchIndex:
             if not self._check_root():
                 return
             updates: dict[
-                str, tuple[dict | None, bool, float, frozenset[tuple[str, int, int, int]]]
+                str, tuple[dict | None, bool, float, frozenset[tuple[str, int, int, int]] | None]
             ] = {}
             for name in valid:
                 folder = self.root / name
                 item = scratch.read(self.root, folder, fresh=True)
                 present = item is not None or (not folder.is_symlink() and folder.is_dir())
                 newest = scratch.folder_newest(folder) if present else 0.0
-                exported = _exported_files(folder) if present else frozenset()
+                exported = (
+                    _exported_files(folder) if present and item is not None and item["publish"]
+                    else None
+                )
                 updates[name] = (item, present, newest, exported)
             with self._lock:
                 if not self._active:
                     return
                 for name, (item, present, newest, exported) in updates.items():
                     old_item = self._items.get(name)
-                    old_exported = self._exported.get(name, frozenset())
+                    old_exported = self._exported.get(name)
                     if item is None:
                         self._items.pop(name, None)
                         self._pending.discard(name)
@@ -382,14 +387,26 @@ class ScratchIndex:
                             self._pending.discard(name)
                     if present:
                         self._newest[name] = newest
-                        self._exported[name] = exported
-                        prefixes = tuple((swapped_dirs or {}).get(name, ()))
-                        dir_swapped = bool(prefixes) and any(
-                            rel.startswith(prefixes)
-                            for rel, *_ in (old_exported | exported)
-                        )
+                        exported_changed = False
+                        dir_swapped = False
+                        file_forced = False
+                        if exported is not None:
+                            self._exported[name] = exported
+                            exported_changed = (
+                                old_exported is not None and exported != old_exported
+                            )
+                            prefixes = tuple((swapped_dirs or {}).get(name, ()))
+                            dir_swapped = bool(prefixes) and any(
+                                rel.startswith(prefixes)
+                                for rel, *_ in ((old_exported or frozenset()) | exported)
+                            )
+                            file_forced = name in forced
+                        elif item is not None and item["read"]:
+                            self._exported.pop(name, None)
+                        # If item is None or not item["read"] (meta.json temporarily unreadable),
+                        # retain old_exported so the next readable scan still detects file diffs.
                         if (name not in self._revs or item != old_item
-                                or exported != old_exported or name in forced or dir_swapped):
+                                or exported_changed or file_forced or dir_swapped):
                             self._rev += 1
                             self._revs[name] = self._rev
                     else:
