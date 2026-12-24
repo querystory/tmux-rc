@@ -367,14 +367,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     [...current.proposals.keys()].forEach((id) => settle(current, id, "Expired"));
     drop(current);
   }
-  // Stops the voice queued to start before `before` (all of it by default); a later answer
-  // already queued after a pause plays on.
-  function silence(current, before = Infinity) {
-    current.queued.forEach((source) => {
-      if (source.at < before) { try { source.stop(); } catch {} current.queued.delete(source); }
-    });
-    if (!current.queued.size) current.playAt = 0;
-    forget(current, current.play?.currentTime, before);
+  function silence(current) {
+    current.queued.forEach((source) => { try { source.stop(); } catch {} });
+    current.queued.clear(); current.playAt = 0;
+    forget(current, current.play?.currentTime);
   }
   // The phone's own read of the user talking over Live (bargein.js), for a voice with no
   // interruption event of its own (the server says so: talk_over "phone"). Stopped, the reply
@@ -410,7 +406,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     else if (act === "stop") {
       volume(current, 1);
       if (voiced) {
-        silence(current, until); current.discard = Infinity; current.paused = 0; current.opening = []; current.openingS = 0;
+        // Everything queued goes, an answer queued behind the cut reply too: what the voice
+        // says after the user stops comes back through the held opening (reopen), the one
+        // path for it, rather than half of it playing while the user still talks.
+        silence(current); current.discard = Infinity; current.paused = 0; current.opening = []; current.openingS = 0;
         current.cutFor = 0;
       }
     } else if (act === "ended") reopen(current);
@@ -511,10 +510,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       ...[...current.queued].map((source) => source.at + source.buffer.duration));
   }
   // Everything stopped at `at`: what was heard until then still echoes a moment, the rest never.
-  function forget(current, at, before = Infinity) {
+  function forget(current, at) {
     if (!current.rendered) return;
-    current.rendered = current.rendered.filter((s) => s.at <= at || s.at >= before)
-      .map((s) => (s.at >= before ? s : { ...s, end: Math.min(s.end, at) }));
+    current.rendered = current.rendered.filter((s) => s.at <= at)
+      .map((s) => ({ ...s, end: Math.min(s.end, at) }));
   }
   async function keepAwake(current) {
     if (run !== current || document.hidden || !navigator.wakeLock || current.wakePending ||

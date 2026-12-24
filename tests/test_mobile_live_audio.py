@@ -1207,11 +1207,8 @@ quiet(12); sockets[0].onmessage({data: JSON.stringify({type: 'status', status: '
                                                        frame_ms: 40, talk_over: 'phone'})});
 ctx.currentTime = 13; for (let i = 0; i < 3; i++) say(3000);
 say(0); for (let i = 0; i < 3; i++) say(3000);  // 13.3 to 13.4 silent, then more of it
-for (let i = 0; i < 5; i++) say(0);  // half a second of silence, then the next answer
-say(3000); const next = ctx.sources.at(-1);
 ctx.currentTime = 13.35; mic(0.3, 13, 288);
-assert.ok(ctx.sources.at(-7).stopped, 'the reply spoken over stops');
-assert.ok(!next.stopped, 'the answer queued after it plays on');
+assert.ok(ctx.sources.at(-1).stopped, 'the reply spoken over stops');
 """)
 
 
