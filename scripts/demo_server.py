@@ -302,7 +302,7 @@ def install() -> None:
                    demo.SCRATCH_WRITERS.values() if e.get("resume_argv")}
         index_get = server.agent_history.get
         server.agent_history.get = lambda sid, *a, **k: stopped.get(sid) or index_get(sid, *a, **k)
-        live.running_pane = lambda entry, _watcher: entry.get("running", {}).get("tmux_pane")
+        live.running_pane = lambda entry, *_, **__: entry.get("running", {}).get("tmux_pane")
     live.enabled = lambda: True
     live.offered = lambda: [live_providers.LiveModel("Demo chat", "demo", "anthropic")]
     live_providers.models = list
