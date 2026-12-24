@@ -263,6 +263,24 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
     assert w._known_repositories() == ("example-org/alpha",)
     assert "/repo/beta" not in w._repo_by_cwd
 
+    # Concurrent lookup during a tick (e.g. input-driven reparse) for a pane that just
+    # moved into a shared cwd updates _repositories and drops its old repo at once.
+    moved = _Pane()
+    moved.id, moved.cwd = "%9", "/repo/alpha"
+    seen_mid_tick = []
+
+    def check_mid_tick_move(pane, *_):
+        if pane.id == "%0":
+            w._repositories["%9"] = ("/repo/gamma", "example-org/gamma")
+            assert w._repository_for(moved) == "example-org/alpha"
+            seen_mid_tick.append((w._repositories["%9"], w._known_repositories()))
+        return {"pane_id": pane.id}
+
+    monkeypatch.setattr(w, "_tick_pane", check_mid_tick_move)
+    w._tick()
+    assert calls == []
+    assert seen_mid_tick == [(("/repo/alpha", "example-org/alpha"), ("example-org/alpha",))]
+
 
 def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
     monkeypatch.setattr(W, "backing_off", lambda: False)

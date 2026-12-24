@@ -1481,7 +1481,9 @@ class Watcher:
         cwd = getattr(pane, "cwd", "")
         tick_repos = self._tick_repos
         if tick_repos is not None and cwd in tick_repos:
-            return tick_repos[cwd]
+            repo = tick_repos[cwd]
+            self._repositories[pane.id] = (cwd, repo)
+            return repo
         now = time.monotonic()
         entry = self._repo_by_cwd.get(cwd)
         if entry is None or now >= entry[1]:
