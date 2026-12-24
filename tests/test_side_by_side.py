@@ -202,9 +202,10 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     # a Codex one whose status bar shows no session): its run knows which agent's pane it is.
     run = started(client, repo, ("Codex", None), ("Claude", None))
     codex, claude = run["entries"]
-    under = {"sub-1": "conv-0", "sub-2": "sub-1", "conv-0": "codex"}  # a subagent: under its parent
-    monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: {
-        i: {"entry": f"/index/{under[i]}/{i}.md"} for i in ids if i in under})
+    # The index's own layout (agent-history's index.go): a session in its harness's folder,
+    # each subagent in its parent's folder: index/codex/conv-0/sub-1.md, index/codex/sub-1/sub-2.md.
+    monkeypatch.setattr(sbs.agent_history, "parents",
+                        lambda: {"conv-0": "", "sub-1": "conv-0", "sub-2": "sub-1"})
     page(scratch_dir / "rye", 2, pane=claude["pane"], agent_session="conv-1")
     page(scratch_dir / "salt", 2, pane="%77", agent_session="sub-2")  # its subagent's subagent
     page(scratch_dir / "salt-2", 2, pane=codex["pane"])  # every Codex session stamps that pane
@@ -227,13 +228,18 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     assert to("rye", []) is None  # its pane closed: the chooser
     sbs.change(run["id"], lambda r: r["entries"][1].update(pane="%5", birth="7"))  # resumed
     assert to("rye", [{"pane_id": "%5", "birth": "7"}]) == "%5"
+    both = [*states, {"pane_id": "%5", "birth": "7"}]  # its pages follow it, off the old pane
+    def listed(pane):
+        return [m["href"] for m in scratch.made_by(scratch_dir, pane, both, [],
+                                                   owner=sbs.owners(both, pane))]
+    assert "rye/" not in listed(claude["pane"]) and "rye/" in listed("%5")
     (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
     page(scratch_dir / "rye", 4, pane=claude["pane"], agent_session="conv-1")  # another folder
     assert to("rye", [{"pane_id": "%5", "birth": "7"}]) is None
     # Continue started anew in its pane: only what it makes since is answered there.
-    under["conv-0"], begun = "codex", "2026-01-02T03:04:05Z"  # when its conversation began
-    monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: {i: {
-        "entry": f"/index/{under[i]}/{i}.md", "started": begun} for i in ids if i in under})
+    begun = "2026-01-02T03:04:05Z"  # when its conversation began
+    monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: {
+        i: {"started": begun} for i in ids if i in ("conv-0", "sub-1", "sub-2")})
     for launched, there in ((begun, codex["pane"]), ("2026-01-02T04:00:00Z", None)):
         sbs.change(run["id"], lambda r, at=launched: r["entries"][0].update(
             fresh=datetime.fromisoformat(at).timestamp()))
@@ -1483,3 +1489,43 @@ def test_picker_reads_the_cli_catalog(repo, icon, output, expected):
                                        "request": {"subtype": "initialize"}}
     else:
         assert not request
+
+
+def test_owner_reads_the_index_at_most_twice_a_page(client, repo, scratch_dir, monkeypatch,
+                                                    tmp_path):
+    """On an index laid out as agent-history writes it, with thousands of entries, a page's
+    owner lists the index once for the chain, and reads the claims' starts in one more
+    lookup when a fresh Continue made any: never a lookup per session climbed."""
+    index = tmp_path / "ah" / "index" / "codex"
+    def entry(path, sid, started):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'session_id: {json.dumps(sid)}\nharness: "codex"\n'
+                        f"started: {json.dumps(started)}\n---\n")
+    for i in range(3000):  # sessions, a subagent of each tenth, and its own subagent
+        entry(index / f"s{i}.md", f"s{i}", "2026-01-02T03:04:05Z")
+        if not i % 10:
+            entry(index / f"s{i}" / f"a{i}.md", f"a{i}", "2026-01-02T05:00:00Z")
+            entry(index / f"a{i}" / f"b{i}.md", f"b{i}", "2026-01-02T05:00:00Z")
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "ah"))
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    at = lambda stamp: datetime.fromisoformat(stamp).timestamp()  # noqa: E731
+    # Two claims on one page: the session's, after its fresh Continue, and its subagent's,
+    # whose Continue came after that subagent began (too old to be it).
+    sbs.change(run["id"], lambda r: (
+        r["entries"][0].update(session="s10", fresh=at("2026-01-02T03:00:00Z"), made={"p": 1}),
+        r["entries"][1].update(session="a10", fresh=at("2026-01-02T06:00:00Z"), made={"p": 1})))
+    listed, looked = [], []
+    real_parents, real_indexed = sbs.agent_history.parents, sbs.agent_history.indexed
+    monkeypatch.setattr(sbs.agent_history, "parents", lambda: listed.append(1) or real_parents())
+    monkeypatch.setattr(sbs.agent_history, "indexed",
+                        lambda ids: looked.append(sorted(ids)) or real_indexed(ids))
+    states = [{"pane_id": e["pane"], "birth": e["birth"]} for e in run["entries"]]
+    began = time.monotonic()
+    owner = sbs.owners(states)
+    for sid in ("b10", "a10", "s10"):  # a subagent's subagent, a subagent, the session
+        found = owner({"name": "p", "session_id": sid, "inode": 1})
+        assert found and found["pane_id"] == run["entries"][0]["pane"]  # only the valid claim
+    assert len(listed) == 1  # one listing of the index for the whole look
+    assert looked[0] == ["a10", "s10"] and len(looked) == 3  # both starts, read together
+    assert owner({"name": "p", "session_id": "s11", "inode": 1}) is None and len(looked) == 3
+    assert time.monotonic() - began < 5  # a lookup per session climbed took far longer
