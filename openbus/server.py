@@ -3749,8 +3749,9 @@ if _scratch_dir:
         Their accounts aren't asked for: Links shows none."""
         if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
             raise HTTPException(503, "the daemon is starting; try again")
-        made = scratch.made_by(Path(_scratch_dir), pane_id, list(app.state.watcher.states), [],
-                               _pane_of)
+        states = list(app.state.watcher.states)
+        made = scratch.made_by(Path(_scratch_dir), pane_id, states, [], _pane_of,
+                               side_by_side.owners(states))
         # An app from before asks again soon only on a 503: pages that may be wrong, or none yet.
         if not pending and (made["stale"] or (made["pending"] and not made["pages"])):
             raise HTTPException(503, "still matching; try again")
@@ -3854,7 +3855,7 @@ if _scratch_dir:
         watcher = app.state.watcher
         states = list(watcher.states)
         pane = scratch.maker(root, name, states, lambda entry: live.running_pane(entry, watcher),
-                             lambda page: side_by_side.owner(page, states)) or {}
+                             side_by_side.owners(states)) or {}
         live_page = scratch.named(root, name)
         page = live_page or scratch.named(scratch.archive(root), name) or {}
         sid = (live_page or {}).get("session_id")

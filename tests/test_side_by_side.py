@@ -217,10 +217,13 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
         sbs.change(run["id"], lambda r, n=n: r["entries"][n].update(session=f"conv-{n}"))
     states = [{"pane_id": e["pane"], "birth": e["birth"]} for e in run["entries"]]
     def to(name, states=states):
-        pane = scratch.maker(scratch_dir, name, states, owner=lambda p: sbs.owner(p, states))
+        pane = scratch.maker(scratch_dir, name, states, owner=sbs.owners(states))
         return pane and pane["pane_id"]
     assert [to(n) for n in ("rye", "salt", "salt-2", "oats", "rolls")] == [
         claude["pane"], codex["pane"], None, None, None]
+    # The pane's own list of pages has the same pages its viewer sends from there.
+    mine = scratch.made_by(scratch_dir, codex["pane"], states, [], owner=sbs.owners(states))
+    assert [m["href"] for m in mine] == ["salt-2/", "salt/"]
     assert to("rye", []) is None  # its pane closed: the chooser
     sbs.change(run["id"], lambda r: r["entries"][1].update(pane="%5", birth="7"))  # resumed
     assert to("rye", [{"pane_id": "%5", "birth": "7"}]) == "%5"
@@ -346,6 +349,28 @@ def test_a_codex_session_is_looked_for_in_every_account(client, repo, monkeypatc
     sbs.observe([])
     sbs.observe([])  # not again at once
     assert homes == ["/its-own", "/its-session's", "/home-a", "/home-b"]
+
+
+def test_a_continue_is_looked_for_at_once_and_an_older_look_writes_nothing_on_it(
+        client, repo, monkeypatch):
+    looked = []
+    monkeypatch.setattr(sbs.agent_history, "first_in", lambda due, _since: looked.append(due) or {})
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    sbs.observe([])
+    sbs.observe([])  # the same launch waits for its retry
+    assert len(looked) == 1
+    # Continue launches anew in a pane that got the old one's pid: looked for at once.
+    relaunch = {"pane": "%9", "started": time.time() + 1, "fresh": time.time()}
+    sbs.change(run["id"], lambda r: r["entries"][0].update(relaunch))
+    sbs.observe([])
+    assert len(looked) == 2
+    # A look at the old launch that ends after Continue writes nothing over the new one.
+    def slow(_entries):
+        sbs.change(run["id"], lambda r: r["entries"][0].update(pane="%10", started=time.time() + 2))
+        return {e["worktree"]: {"session": "old"} for e in run["entries"]}
+    monkeypatch.setattr(sbs, "_sessions", slow)
+    sbs.observe([])
+    assert not sbs.get(run["id"])["entries"][0].get("session")
 
 
 @pytest.fixture
