@@ -723,15 +723,30 @@ def test_overlapping_listings_keep_most_recently_observed_repository(monkeypatch
 
 
 def test_concurrent_pane_listings_do_not_overlap(monkeypatch):
-    """tmux.list_panes() runs inside _list_panes_lock so two callers cannot overlap and
-    observe directories in the opposite order of their sequence numbers."""
+    """tmux.list_panes() runs while holding _list_panes_lock so two callers cannot overlap
+    and observe directories in the opposite order of their sequence numbers."""
     in_first = threading.Event()
-    second_arrived = threading.Event()
+    second_at_lock = threading.Event()
     release_first = threading.Event()
     overlapped = threading.Event()
+    real_lock = threading.Lock()
+    owner: list[int | None] = [None]
     active = [0]
 
+    class _TrackedLock:
+        def __enter__(self):
+            if in_first.is_set():
+                second_at_lock.set()
+            real_lock.acquire()
+            owner[0] = threading.get_ident()
+            return self
+
+        def __exit__(self, *exc):
+            owner[0] = None
+            real_lock.release()
+
     def list_panes():
+        assert owner[0] == threading.get_ident()
         if active[0] > 0:
             overlapped.set()
         active[0] += 1
@@ -745,24 +760,25 @@ def test_concurrent_pane_listings_do_not_overlap(monkeypatch):
 
     monkeypatch.setattr(W.tmux, "list_panes", list_panes)
     w = Watcher(None)
-    seqs = []
+    w._list_panes_lock = _TrackedLock()
+    seqs: dict[str, int] = {}
+    errors: list[Exception] = []
 
-    def first():
-        seqs.append(("first", w._list_panes_with_seq()[1]))
+    def call(name: str):
+        try:
+            seqs[name] = w._list_panes_with_seq()[1]
+        except Exception as exc:  # noqa: BLE001 — surface assertion failures to main thread
+            errors.append(exc)
 
-    def second():
-        second_arrived.set()
-        seqs.append(("second", w._list_panes_with_seq()[1]))
-
-    t1 = threading.Thread(target=first)
+    t1 = threading.Thread(target=call, args=("first",))
     t2 = None
     t1.start()
     try:
         assert in_first.wait(5)
-        t2 = threading.Thread(target=second)
+        t2 = threading.Thread(target=call, args=("second",))
         t2.start()
-        assert second_arrived.wait(5)
-        assert not overlapped.wait(0.05)
+        assert second_at_lock.wait(5)
+        assert not overlapped.is_set()
     finally:
         release_first.set()
 
@@ -770,8 +786,9 @@ def test_concurrent_pane_listings_do_not_overlap(monkeypatch):
     assert t2 is not None
     t2.join(5)
     assert not t1.is_alive() and not t2.is_alive()
+    assert not errors
     assert not overlapped.is_set()
-    assert seqs == [("first", 1), ("second", 2)]
+    assert seqs == {"first": 1, "second": 2}
 
 
 def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
