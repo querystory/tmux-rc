@@ -35,19 +35,30 @@ necessary.
 
 Future regressions tend to look identical from `top` ("the daemon is using 100%+ CPU"),
 even when the cause is completely different (a fork storm vs a cache miss vs a GC loop).
-Follow these four steps in order before proposing any optimization.
+First locate the live Python daemon PID: `deploy/systemd/tmux-rc.service` launches via
+`uv run python -m openbus.server`, so systemd's `MainPID` is the `uv` launcher rather than
+Python itself. Select the `openbus.server` Python child inside the unit's cgroup (or read
+it from `systemctl --user status tmux-rc`) and verify it before sampling:
+
+```sh
+MAIN=$(systemctl --user show -p MainPID --value tmux-rc)
+PID=$(pgrep -P "$MAIN" -f "openbus\.server")
+ps -p "$PID" -o pid,comm,args
+```
+
+Then follow these four steps in order before proposing any optimization.
 
 ### 1. Split self vs child CPU and per-thread CPU from `/proc`
 
-Sample `/proc/<pid>/stat` twice over a 10–30 second window and compute both deltas in the
+Sample `/proc/$PID/stat` twice over a 10–30 second window and compute both deltas in the
 same unit (**CPU-seconds per wall-clock second**, i.e. fraction of a core): `utime +
 stime` (time inside the daemon process itself) versus `cutime + cstime` (time spent in
 reaped child processes). Sample the `tmux` server's `/proc/<tmux-pid>/stat` over the same
 window. Putting all three on one common core-fraction scale answers the most important
 question first: is the load inside Python, in child forks, or in `tmux`?
 
-In the same window, sample `/proc/<pid>/task/*/stat` to attribute self CPU to individual
-OS thread IDs (TIDs). Note that Linux `/proc/<pid>/task/*/comm` only reflects Python's
+In the same window, sample `/proc/$PID/task/*/stat` to attribute self CPU to individual
+OS thread IDs (TIDs). Note that Linux `/proc/$PID/task/*/comm` only reflects Python's
 `Thread.name` starting in Python 3.14; on Python 3.12 and 3.13 every worker thread reports
 `python3` in `comm`. Pair the hot TIDs with `py-spy dump -p "$PID"` to map each OS TID
 back to its Python thread name (`MainThread`, `tick_*`, `asyncio_*`, background scanners)
@@ -55,12 +66,11 @@ so you know whether CPU sits on the event loop or in a worker pool.
 
 ### 2. Sample Python stacks with `py-spy`
 
-Capture collapsed thread-tagged stacks from the live process without restarting it (on
+Record collapsed thread-tagged stacks from `"$PID"` without restarting the daemon (on
 Linux, non-child attachment requires `kernel.yama.ptrace_scope=0` or elevated privileges
 such as `CAP_SYS_PTRACE`):
 
 ```sh
-PID=$(systemctl --user show -p MainPID --value tmux-rc)
 uvx py-spy record -p "$PID" -d 15 -r 25 -t -f raw -o profile.raw
 ```
 
@@ -91,12 +101,14 @@ journal for its warnings, which separately report:
 - **Stop-the-world GC pauses** (the generation collected and how long every thread stayed
   paused).
 
-On plain `main` without that watchdog, collect equivalent data directly by registering a
-short-lived `gc.callbacks` timer (recording `start`/`stop` elapsed time per generation)
-paired with an `asyncio.sleep` wakeup-drift probe on the event loop, or by checking GC
-collection stats under staging load. Correlating gen-2 pause intervals with process RSS
-tells you whether latency spikes come from cyclic GC traversal, heap growth, or a
-blocking call on the event loop.
+On plain `main` without that watchdog, collect equivalent latency data by registering a
+short-lived timed `gc.callbacks` hook (recording `start` → `stop` elapsed duration per
+generation) paired with an `asyncio.sleep` wakeup-drift probe on the event loop. Note
+that `gc.get_stats()` only reports collection *counts*, not pause *duration*, so it
+cannot by itself distinguish frequent short collections from multi-hundred-millisecond
+stalls. Correlating measured gen-2 pause durations with process RSS tells you whether
+latency spikes come from cyclic GC traversal, heap growth, or a blocking call on the
+event loop.
 
 ### 4. Isolate hot functions with read-only `cProfile` microbenchmarks
 
@@ -133,10 +145,14 @@ stack up:
   `_password_prompt()` immediately spawns **two extra `tmux` subprocesses**
   (`display-message` to read `cursor_y` and a second `capture-pane` for the cursor row),
   right after the watcher just captured that exact pane.
-- **Auxiliary forks.** Active `/live` streamers capture on demand, `openbus/scratch.py`
-  shells out to `find` when scanning scratch trees, and `openbus/repository.py` shells out
-  to `git -C <cwd> remote get-url origin` per pane on every `REPOSITORY_REFRESH_SECONDS`
-  cycle.
+- **Auxiliary forks.** Active `/live` streamers capture on demand; `openbus/scratch.py`
+  shells out to `find` both for full-tree scans and for single-folder `scratch.read()`
+  calls (invoked from `scratch`, `side_by_side`, and `push` when `files=None`); uncached
+  `tmux` metadata helpers (`tmux.server_uid()`, `tmux.prefix_key()`, `tmux.show_env()`)
+  spawn additional short-lived `tmux` processes; `openbus/repository.py` shells out to
+  `git -C <cwd> remote get-url origin` per pane every `REPOSITORY_REFRESH_SECONDS`; and
+  passing bare command names (`tmux`, `find`, `git`) repeats `PATH` resolution on every
+  spawn.
 
 Combined on the measured 200+ pane integration fleet, the daemon sustains roughly
 **70–100 `fork+exec` calls per second** continuously — consuming ~0.4+ CPU core in reaped
@@ -148,7 +164,8 @@ cycle of local workarounds compounded the baseline `tmux` polling:
 
 - Full-fleet polling and scanning at 200+ panes created GIL contention, so `scratch.py`
   shelled out to `find` to keep directory walks off the GIL.
-- `repository.py` forked `git remote` per pane instead of reading `.git/config` directly.
+- `repository.py` forked `git remote` per pane without deduplicating shared working
+  directories or caching across longer TTLs.
 - On integration branches battling GC pauses from large in-RAM snapshot rings, chart
   queries were even pushed into a fresh `python -m openbus.history` subprocess to dodge
   GC/GIL pauses during Live voice (on `main`, `/api/history` still calls `History.query()`
@@ -243,15 +260,19 @@ empirical facts make a Go rewrite the wrong lever here:
    associations, and agent accounts. A full port is no longer a quick sprint; it is a
    multi-month rewrite with substantial regression risk across subtle terminal and
    classification heuristics.
-2. **Profiling disproves the "Python compute" hypothesis.** Measured over the same
-   wall-clock window on a 200+ pane integration fleet (~1.0+ core total across daemon +
-   children, plus ~0.2 core in `tmux`), roughly ~0.4+ core runs outside Python in child
-   subprocesses and another ~0.2 core runs inside `tmux`. The remaining ~0.6+ core inside
-   Python is overwhelmingly algorithmic waste (repeated `/proc` walks, global cache
-   invalidation over thousands of rollout files, uncached JSON polling, character-by-character
-   scans with no fast path). Translating those same patterns into Go preserves the fork
-   storm, preserves the `tmux` server load, preserves the kernel exec overhead, and
-   preserves the O(N × M) directory walks.
+2. **Profiling disproves the "Python compute" hypothesis.** On an integration snapshot
+   combining open PRs over a workload of 200+ panes, ~700 scratch folders, and ~6,600
+   Codex rollout files (measured across both a ~2.5-hour cumulative window and a 20-second
+   live window), total daemon + child usage exceeded ~1.0 CPU core (~0.6+ core inside
+   Python and ~0.4+ core in reaped child subprocesses) while `tmux` consumed another ~0.2
+   core alongside it. Because integration tips move as PRs land, treat those numbers as a
+   snapshot of that workload and re-run the four-step playbook above on your target
+   revision. The structural conclusion holds across revisions: the in-process CPU is
+   overwhelmingly algorithmic waste (repeated `/proc` walks, global cache invalidation
+   over thousands of rollout files, uncached JSON polling, character-by-character scans
+   with no fast path). Translating those same patterns into Go preserves the fork storm,
+   preserves the `tmux` server load, preserves the kernel exec overhead, and preserves the
+   O(N × M) directory walks.
 
 **When Go *would* be justified:** only as a **small, targeted sidecar** — not a full
 rewrite — and only if, *after* the architectural waste and redundant forks are gone,
@@ -277,11 +298,11 @@ bulk of wasted work right away:
    a 200+ pane fleet, ~85–90% of panes produce zero bytes in any 5-second window, and
    `list-panes` already fetches `#{window_activity}` for free. Two `tmux` semantics must
    be respected so updates are never missed:
-   - *1-second granularity:* output written in the same second *after* a capture finishes
-     will not bump `#{window_activity}`. Only skip a pane when the previous capture
-     completed strictly *after* `window_activity + 1s`, no pane geometry or mode changed,
-     no forced reparse/input arrived, and a periodic reconciliation safety pass still
-     sweeps idle panes.
+   - *1-second granularity:* output written in the same second after a capture begins will
+     not bump `#{window_activity}`. Only skip a pane when the previous capture **started**
+     (not merely finished) strictly *after* `window_activity + 1s`, no pane geometry or
+     mode changed, no forced reparse/input arrived, and a periodic reconciliation safety
+     pass still sweeps idle panes.
    - *Window-wide scope:* `#{window_activity}` tracks the whole window, so one active
      sibling pane in a split window defeats skipping for quiet siblings in that window
      (which Tier 3's per-pane `%output` dirty set solves cleanly).
@@ -296,14 +317,16 @@ bulk of wasted work right away:
    single `/proc` process-tree snapshot once per tick instead of having half a dozen
    modules independently walk `/proc/<pid>/task/*/children`, and resolve each pane's
    transcript path once per tick across `last_reply`, `turn`, `turn_live`, and `model`.
-4. **Direct `.git/config` read with safe fallback, cwd deduplication, and
-   `split_side_panel` fast-path.** Deduplicate repository lookups by `cwd` across panes
-   sharing a working directory. For the common local case, walk up from subdirectories to
-   read `origin` directly from `.git/config` (resolving worktree `.git` pointer files via
-   `gitdir:` and `commondir`), and fall back to `git -C <cwd> remote get-url origin`
-   whenever `[include]`/`[includeIf]`, `url.*.insteadOf` rewrites,
-   `extensions.worktreeConfig`, or a bare repository is detected. In `split_side_panel()`,
-   short-circuit immediately when a screen contains no vertical bar glyph at all.
+4. **Deduplicated Git repository lookups, cached `tmux` metadata, and `split_side_panel`
+   fast-path.** Keep `git -C <cwd> remote get-url origin` as the authoritative resolver
+   (preserving global `~/.gitconfig` `url.*.insteadOf` rewrites, `[include]`/`[includeIf]`,
+   worktrees, bare repositories, and subprocess timeouts without reimplementing Git's
+   config semantics), and eliminate the fork volume instead by deduplicating lookups by
+   `cwd` across panes sharing a working directory and lengthening the refresh TTL (for
+   example, 300s instead of 60s). Cache stable `tmux` metadata (`tmux.server_uid()`,
+   `tmux.prefix_key()`, `tmux.show_env()`) and resolve executable paths once instead of
+   repeating `PATH` lookups on every spawn. In `split_side_panel()`, short-circuit
+   immediately when a screen contains no vertical bar glyph at all.
 5. **Tactical cache fixes (if landed before Tier 2's `watchfiles` observer).** Replacing
    `_codex_rollout()`'s full-archive glob with an incremental thread-ID index and keying
    scratch/`side_by_side` reads on exact `(mtime_ns, ino, size)` stat signatures stops the
@@ -333,23 +356,29 @@ remove the underlying mechanisms:
    explicitly alongside the observer: `pending`'s 60-second clock deadline, `scratch.tag()`
    changes driven by pane state or pane closes, and client refresh triggers are not disk
    events and still belong in memory/timer state.
-2. **Move 200-snapshot history rings off-heap and flatten long-lived containers.**
-   Separating the two memory costs keeps expectations honest:
-   - *RSS reduction:* storing per-pane `SNAPSHOT_HISTORY` text as compressed `bytes` or
-     spilling older frames to SQLite targets an order-of-magnitude reduction in snapshot
-     RSS (~10× smaller on text-heavy terminal history).
-   - *GC pause reduction:* replacing nested long-lived dicts/lists (or spilling historical
-     records out of Python container objects altogether) shrinks the container graph
-     CPython's cyclic collector must walk on gen-2 collections, avoiding the need for
+2. **Shrink snapshot RSS and long-lived GC container graphs.** Distinguish what each
+   storage change actually improves:
+   - *In-heap compression* (storing per-pane `SNAPSHOT_HISTORY` text as compressed `bytes`
+     payloads) targets an order-of-magnitude reduction in snapshot RSS (~10× smaller on
+     text-heavy terminal history), while keeping the per-pane list/dict wrapper entries in
+     Python's heap (so cyclic GC still traverses those container wrappers).
+   - *Spilling older snapshots to SQLite/disk* (and flattening remaining in-memory
+     records) shrinks **both** RSS and the GC-tracked container graph CPython's cyclic
+     collector must walk on gen-2 collections — removing the pressure behind
      integration-branch workarounds like `_settle_heap()` / `gc.freeze()` or
      subprocess-isolated `python -m openbus.history` chart queries.
 3. **Replace Starlette `BaseHTTPMiddleware` (`no_cache`) with pure ASGI middleware.**
    `@app.middleware("http")` wraps every request in `BaseHTTPMiddleware`, adding extra
    async task and response-stream allocations on hot endpoints (`/api/state`,
    `/scratch/?seen=`). Keep eligible `/scratch/` document redirects **before** dispatching
-   to the downstream ASGI app (preserving redirect/sandbox policy without triggering
-   wasted downstream renders), and wrap the ASGI `send` hook only to attach
-   `Cache-Control` headers on outgoing responses.
+   to the downstream ASGI app (preserving redirect policy without triggering wasted
+   downstream renders), and in the ASGI `send` hook preserve **all** response headers and
+   policies `no_cache` enforces today — not just `Cache-Control`: `Content-Security-Policy`
+   (`scratch.SANDBOX` on `/scratch/` and `/docs/mocks/`, `frame-ancestors 'self'`
+   elsewhere), `Permissions-Policy: microphone=(self)`, `Cache-Control` plus stripping
+   `etag`/`last-modified`, scratch visit recording on document/iframe `200`/`202`
+   responses, and rewriting same-host `Location` redirects to path-only URLs behind TLS
+   tunnels.
 
 ### Tier 3 — Structural `tmux` simplification: hybrid `tmux -C` dirty-set client
 
@@ -373,7 +402,10 @@ At **200+ panes**, the tradeoff shifts enough to keep control mode as Tier 3 —
   periodic reconciliation for unattached sessions.
 - Treat `%output %id` events strictly as a per-pane dirty flag (`dirty.add(id)`), solving
   `#{window_activity}`'s noisy-sibling limitation, and track focus changes directly from
-  control-mode notifications.
+  control-mode notifications. Because `%output` misses non-output visual changes (such as
+  pane resizes emitting `%layout-change`, or copy/mode transitions), also mark affected
+  panes dirty on `%layout-change` / mode events and run a full baseline refresh on initial
+  attach or reconnect.
 - Pipeline `capture-pane` commands over the control pipe only for dirty panes (the
   ~10–15% of the fleet that actually produced output).
 
