@@ -263,21 +263,18 @@ def test_delayed_inventory_row_forces_real_capture(monkeypatch):
     assert counts["capture"] == 1
 
     # Fresh listing (< POLL_SECONDS old) skips.
-    w._listed_at = time.monotonic()
     now[0] = 107.0
-    w._tick_pane(_pane(activity="100"))
+    w._tick_pane(_pane(activity="100"), listed_at=time.monotonic())
     assert counts["capture"] == 1
 
     # Delayed worker (>= POLL_SECONDS after list_panes) must take a fresh real capture.
-    w._listed_at = time.monotonic() - W.POLL_SECONDS - 0.1
     now[0] = 109.0
-    w._tick_pane(_pane(activity="100"))
+    w._tick_pane(_pane(activity="100"), listed_at=time.monotonic() - W.POLL_SECONDS - 0.1)
     assert counts["capture"] == 2
 
     # A slow quiet probe that pushes listing age past POLL_SECONDS must also force capture.
     mono = [1000.0]
     monkeypatch.setattr(W.time, "monotonic", lambda: mono[0])
-    w._listed_at = 1000.0
     real_quiet = W.tmux.quiet_reader
 
     def slow_quiet(tty, pid):
@@ -286,8 +283,37 @@ def test_delayed_inventory_row_forces_real_capture(monkeypatch):
 
     monkeypatch.setattr(W.tmux, "quiet_reader", slow_quiet)
     now[0] = 111.0
-    w._tick_pane(_pane(activity="100"))
+    w._tick_pane(_pane(activity="100"), listed_at=1000.0)
     assert counts["capture"] == 3
+
+
+def test_reparse_now_forces_real_capture_when_quiet_probe_delays_listing(monkeypatch):
+    """_reparse_now passes its own listed_at, so a slow quiet_reader probe cannot let a
+    phone refresh reuse a stale inventory listing."""
+    frame = ["$ ready"]
+    w, counts, now, _quiet, _secret = _harness(monkeypatch, frame, clock=[105.0])
+    w._forced_this_tick = set()
+    first = w._tick_pane(_pane(activity="100"))
+    w._birth["%1"] = "500"
+    w.states = [dict(first)]
+    assert counts["capture"] == 1
+
+    mono = [2000.0]
+    monkeypatch.setattr(W.time, "monotonic", lambda: mono[0])
+    monkeypatch.setattr(W, "SETTLE_SECONDS", 0)
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: [_pane(activity="100")])
+    real_quiet = W.tmux.quiet_reader
+
+    def slow_quiet(tty, pid):
+        mono[0] += W.POLL_SECONDS + 0.1
+        return real_quiet(tty, pid)
+
+    monkeypatch.setattr(W.tmux, "quiet_reader", slow_quiet)
+    # since <= _parsed_capture_at (105.0) so only the post-probe listing age forces capture.
+    w._queued["%1"] = 104.0
+    now[0] = 107.0
+    w._reparse_now("%1")
+    assert counts["capture"] == 2
 
 
 def test_active_pane_probes_quiet_reader_at_most_once_per_tick(monkeypatch):
@@ -560,7 +586,9 @@ def test_real_tmux_skip(tmp_path, monkeypatch):
         assert len(captures) == 1
 
         # Real output in a new wall-clock second bumps window_activity -> captures it!
+        deadline = time.monotonic() + 5.0
         while int(real_time()) <= int(act):
+            assert time.monotonic() < deadline, "wall clock did not advance past window_activity"
             time.sleep(0.05)
         run(["send-keys", "-t", pane_id, "-l", "wake-line"])
         run(["send-keys", "-t", pane_id, "Enter"])

@@ -53,9 +53,11 @@ stay attached to the same session at the same time.
 - **tmux** — the system of record. Every pane is a running program (an AI agent, a
   shell). tmux-rc reads panes with `capture-pane` (non-disruptive, works from an
   unrelated process) and injects input with `send-keys`. Nothing here holds a pty.
-- **The watcher** — a background poll loop in the daemon. Each tick it captures the
-  target panes, decides whether anything meaningful changed, and (when it did) asks the
-  LLM to turn the raw screen into a structured card. See [the observation loop](#the-observation-loop).
+- **The watcher** — a background poll loop in the daemon. Each tick it polls pane
+  metadata, captures active panes (reusing the previous capture for settled silent panes
+  between periodic reconciliations), decides whether anything meaningful changed, and
+  (when it did) asks the LLM to turn the raw screen into a structured card. See
+  [the observation loop](#the-observation-loop).
 - **The parser LLM** — a small, cheap model given a context-cached prompt. It reads a
   screen of terminal text and returns JSON: a headline, an activity state
   (running / waiting / idle), a pending question with its options, a task list, links,
@@ -136,11 +138,15 @@ flowchart TD
   idle -->|yes| skip["reuse cached capture<br/>(skip capture-pane)"]
   idle -->|no: activity, resize/mode,<br/>tty change, input, or 30s reconcile| cap["capture-pane"]
   cap --> fp["fingerprint:<br/>strip volatile churn<br/>(timers, spinners, token counts)"]
+  fp --> moved{"screen moved?"}
+  moved -->|yes| snap["append ring-buffer snapshot"]
+  moved -->|no| trigger
+  snap --> trigger
   skip --> trigger
-  fp --> trigger{"screen fingerprint changed,<br/>transcript updated,<br/>or forced by input?"}
+  trigger{"changed vs last parse,<br/>transcript updated,<br/>or forced by input?"}
   trigger -->|no| reuse["reuse cached card<br/>(tick idle timer + identity)"]
   trigger -->|yes| parse["LLM parse<br/>→ structured card"]
-  parse --> store["update per-pane state<br/>+ append to events log<br/>+ ring-buffer snapshot"]
+  parse --> store["update per-pane state<br/>+ append to events log"]
   reuse --> serve
   store --> serve["/api/state serves the cards"]
 ```
