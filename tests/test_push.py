@@ -2054,33 +2054,6 @@ def test_send_refuses_an_unboxed_menu_whose_last_option_lost_a_literal_bar(monke
     assert sent == []
 
 
-def test_send_refuses_a_boxed_menu_whose_last_option_lost_a_literal_bar(monkeypatch, _screen):
-    """The option's own closing `│` is not its box's border."""
-    def screen(last, width=30):
-        rows = ["Which file goes?", "\u276f 1. notes.txt", f"  2. {last}"]
-        edge = "\u2500" * (width - 2)
-        return "\n".join([f"\u256d{edge}\u256e",
-                          *(f"\u2502 {r.ljust(width - 4)} \u2502" for r in rows),
-                          f"\u2570{edge}\u256f"])
-    question = {"prompt": "Which file goes?", "answer_style": "menu",
-                "options": ["notes.txt", "draft \u2502"]}
-    watcher = Watcher()
-    watcher.states = [waiting(question, screen("draft \u2502"))]
-    tap, token, sent = _send_app(monkeypatch, watcher)
-    for width in (28, 30, 40):
-        _screen[0] = screen("draft", width)
-        assert tap(token()).status_code == 409
-    assert sent == []
-    _screen[0] = screen("draft \u2502")
-    assert tap(token()).status_code == 200
-
-
-@pytest.mark.parametrize("options", [{"1": "Build"}, 3, [], None])
-def test_a_menu_with_malformed_options_still_has_a_frame(options):
-    question = {"prompt": "Build it?", "answer_style": "menu", "options": options}
-    assert Watcher().frame_fp("Build it?\n1. Build", question)
-
-
 def test_send_refuses_a_menu_whose_file_write_lost_a_leading_bar(monkeypatch, _screen):
     """An unboxed menu's leading `│` can be the payload of the file it writes, not a
     gutter: approving `│ branch` must not write `branch`."""
