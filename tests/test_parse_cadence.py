@@ -821,3 +821,36 @@ def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):
         "activity": "idle", "tool": "claude", "events": [], "links": [dict(link)]})
     [shown] = w._tick_pane(_Pane(current_command="node"))["links"]
     assert shown["seen"] > 1
+
+
+def test_watcher_tick_scans_claude_sessions_once_across_panes(monkeypatch, tmp_path):
+    """A multi-pane tick resolves each pane's transcript once and scans claude/sessions
+    once across all worker threads."""
+    import os
+
+    w, _calls = _harness(monkeypatch, ["$ idle prompt"])
+    (tmp_path / "claude/sessions").mkdir(parents=True)
+    panes = []
+    for i in range(6):
+        p = _Pane(pid=f"%{i + 1}", label=f"w{i}")
+        p.pid = str(910000 + i)
+        p.is_attached = True
+        p.window_activity = ""
+        p.cwd = "/x"
+        p.secret = False
+        panes.append(p)
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: panes)
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
+    scans, lookups = [], []
+    real_scandir = os.scandir
+    real_claude = W.transcript.claude_session
+    monkeypatch.setattr(os, "scandir", lambda p: scans.append(p) or real_scandir(p))
+    monkeypatch.setattr(W.transcript, "claude_session",
+                        lambda p: lookups.append(p.id) or real_claude(p))
+    try:
+        w._tick()
+    finally:
+        w._pool.shutdown(wait=True)
+    assert len(lookups) == len(panes)
+    assert scans == [tmp_path / "claude/sessions"]
