@@ -1640,10 +1640,18 @@ def test_a_repeated_fragment_at_capacity_still_counts_as_new_words(monkeypatch):
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     meter.heard.extend(["um"] * 399 + ["yes"])  # full, ending in one "yes"
     meter.heard_count = 400
+    looked, match = threading.Event(), L._not_theirs  # set in the worker thread
+    def first_look(*args):
+        try:
+            return match(*args)
+        finally:
+            looked.set()
+    monkeypatch.setattr(L, "_not_theirs", first_look)
     async def run():
         task = asyncio.create_task(L._honest(meter, _FC(args={
             "pane_id": "%1", "text": "From the user (via voice): yes yes"})))
-        await asyncio.sleep(0.3)  # its first match fails: one "yes" heard
+        await asyncio.to_thread(looked.wait, 5)  # its first match has failed: one "yes"
+        await asyncio.sleep(0.05)  # and it waits for more
         await L._transcript(_WS(), meter, "user", "yes")  # same length, same last fragment
         return await task
     assert _run(run()) is None

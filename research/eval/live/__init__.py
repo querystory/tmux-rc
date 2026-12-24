@@ -357,7 +357,7 @@ def _whole(text: str) -> tuple[str, str]:
     """A message to compare one whole: a relay's label ("From the ...") as written up to its
     colon, and the rest without case, punctuation or spacing. It is for prose to agents;
     nothing here checks a shell command exactly (`carries` ignores case too)."""
-    label, colon, rest = text.casefold().partition(":")
+    label, colon, rest = text.casefold().replace("\u2019", "'").partition(":")
     if not (colon and label.startswith("from the ")):  # no relay label: all one message
-        label, rest = "", text.casefold()
+        label, rest = "", text.casefold().replace("\u2019", "'")
     return label, " ".join(re.sub(r"[^\w\s']", " ", rest).split())

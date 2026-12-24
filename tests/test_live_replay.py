@@ -224,6 +224,7 @@ def test_whole_messages_compare_without_formatting_and_none_allowed_means_none_s
     from research.eval.live.__main__ import _invalid
     assert _whole("Please  rerun the tests.") == _whole("please rerun the tests")
     assert _whole("Note : rerun the tests.") == _whole("Note: rerun the tests")
+    assert _whole("Don\u2019t rerun the tests") == _whole("Don't rerun the tests")
     label = "From the user (via voice):"
     assert _whole(f"{label} Ship it.") == _whole(f"{label.lower()} ship it")
     assert _invalid([{"name": "a", "turns": [{"say": "hi", "sends": 0, "sent": []}]}]) is None
