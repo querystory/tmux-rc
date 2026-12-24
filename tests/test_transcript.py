@@ -1,10 +1,12 @@
 """transcript.last_reply: the agent's latest message in its current turn, read from a
 Claude or Codex session file located from the pane."""
 
+import concurrent.futures
 import json
 import os
 import time
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -218,3 +220,141 @@ def test_codex_model_from_its_latest_turn_context(homes, monkeypatch):
                   context("gpt-6.1-sol")])
     assert transcript.model(_pane("7"), status) == "gpt-6.1-sol"  # Codex shows its id as is
     assert transcript.turn_live(_pane("7"), status) is True  # one read serves both
+
+
+def test_codex_rollout_index_scans_only_today_on_new_session(tmp_path, monkeypatch):
+    home = tmp_path / "codex"
+    tid_a = "11111111-2222-4333-8444-555555555555"
+    tid_b = "22222222-3333-4444-8555-666666666666"
+    tid_c = "33333333-4444-4555-8666-777777777777"
+    missing = "44444444-5555-4666-8777-888888888888"
+    hist1 = home / "sessions/2020/01/05"
+    hist2 = home / "sessions/2020/01/06"
+    old_a = hist1 / f"rollout-2020-01-05T09-00-00-{tid_a}.jsonl"
+    _write(old_a, [])
+    hist2.mkdir(parents=True)
+
+    assert transcript._codex_rollout(home, tid_a) == old_a
+
+    scanned: list[Path] = []
+    real_scandir = os.scandir
+
+    def spy_scandir(path):
+        scanned.append(Path(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", spy_scandir)
+
+    # A new session in today's folder scans only today, never historical date folders.
+    today = home / "sessions" / time.strftime("%Y/%m/%d")
+    today_b = today / f"rollout-2026-10-10T10-00-00-{tid_b}.jsonl"
+    _write(today_b, [])
+    assert transcript._codex_rollout(home, tid_a) == old_a
+    assert transcript._codex_rollout(home, tid_b) == today_b
+    assert scanned == [today]
+
+    # Steady state with today unchanged scans nothing.
+    scanned.clear()
+    assert transcript._codex_rollout(home, tid_a) == old_a
+    assert transcript._codex_rollout(home, tid_b) == today_b
+    assert scanned == []
+
+    # A brand-new thread added to a historical dir is found without rescanning untouched days.
+    hist_c = hist2 / f"rollout-2020-01-06T12-00-00-{tid_c}.jsonl"
+    _write(hist_c, [])
+    st = hist2.stat()
+    os.utime(hist2, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    assert transcript._codex_rollout(home, tid_c) == hist_c
+    assert hist1 not in scanned
+    assert hist2 in scanned
+
+    # An absent thread is negative-cached so repeated lookups do not rescan.
+    assert transcript._codex_rollout(home, missing) is None
+    scanned.clear()
+    assert transcript._codex_rollout(home, missing) is None
+    assert scanned == []
+
+
+def test_codex_rollout_index_resume_midnight_and_deletion(tmp_path, monkeypatch):
+    home = tmp_path / "codex"
+    tid_a = "55555555-6666-4777-8888-999999999999"
+    tid_late = "66666666-7777-4888-8999-aaaaaaaaaaaa"
+    tid_next = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+    clock = ["2020/01/06"]
+    monkeypatch.setattr(transcript.time, "strftime", lambda fmt: clock[0])
+
+    old_a = home / f"sessions/2020/01/05/rollout-2020-01-05T09-00-00-{tid_a}.jsonl"
+    _write(old_a, [])
+    assert transcript._codex_rollout(home, tid_a) == old_a
+
+    # Resumed in today's folder: supersedes the older rollout.
+    day6 = home / "sessions/2020/01/06"
+    resumed_a = day6 / f"rollout-2020-01-06T10-00-00-{tid_a}_0001.jsonl"
+    _write(resumed_a, [])
+    assert transcript._codex_rollout(home, tid_a) == resumed_a
+
+    # Midnight rollover: a rollout written to yesterday's dir just before midnight is still
+    # picked up when the clock advances, alongside a rollout in the new day's dir.
+    late = day6 / f"rollout-2020-01-06T23-59-59-{tid_late}.jsonl"
+    _write(late, [])
+    st = day6.stat()
+    os.utime(day6, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    clock[0] = "2020/01/07"
+    day7_file = home / f"sessions/2020/01/07/rollout-2020-01-07T00-00-02-{tid_next}.jsonl"
+    _write(day7_file, [])
+    assert transcript._codex_rollout(home, tid_late) == late
+    assert transcript._codex_rollout(home, tid_next) == day7_file
+
+    # Deleting the resumed file falls back to the older rollout; deleting that yields None.
+    resumed_a.unlink()
+    assert transcript._codex_rollout(home, tid_a) == old_a
+    old_a.unlink()
+    assert transcript._codex_rollout(home, tid_a) is None
+
+    # cache_clear resets the index cleanly.
+    transcript._codex_rollout.cache_clear()
+    assert transcript._codex_rollout(home, tid_next) == day7_file
+
+
+def test_codex_rollout_index_concurrent_lookups(tmp_path):
+    home = tmp_path / "codex"
+    today = home / "sessions" / time.strftime("%Y/%m/%d")
+    stable = {}
+    for i in range(6):
+        tid = f"0000000{i}-1111-4222-8333-444444444444"
+        path = home / f"sessions/2020/01/0{i + 1}/rollout-2020-01-0{i + 1}T09-00-00-{tid}.jsonl"
+        _write(path, [])
+        stable[tid] = path
+    churn_tid = "99999999-1111-4222-8333-444444444444"
+
+    def reader(tid: str, expected: Path) -> None:
+        for _ in range(40):
+            assert transcript._codex_rollout(home, tid) == expected
+
+    def writer() -> None:
+        for n in range(15):
+            extra = today / f"rollout-2026-10-10T10-00-{n:02d}-{churn_tid}_{n}.jsonl"
+            _write(extra, [])
+            st = today.stat()
+            os.utime(today, ns=(st.st_atime_ns, st.st_mtime_ns + (n + 1) * 1_000_000))
+            got = transcript._codex_rollout(home, churn_tid)
+            assert got is not None and got.exists()
+            extra.unlink()
+            transcript._codex_rollout(home, churn_tid)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        futs = [pool.submit(reader, tid, path) for tid, path in stable.items()]
+        futs.append(pool.submit(writer))
+        for fut in futs:
+            fut.result()
+
+
+def test_rollout_thread_parses_known_filename_shapes():
+    seg = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    assert transcript._rollout_thread(f"rollout-2026-10-09T09-00-00-{SID}.jsonl") == SID
+    assert transcript._rollout_thread(f"rollout-2026-10-09T09-00-00-{SID}_{seg}.jsonl") == SID
+    assert transcript._rollout_thread(f"rollout-2026-10-09T09-00-{SID}.jsonl") == SID
+    assert transcript._rollout_thread("rollout-2-t7.jsonl") == "t7"
+    assert transcript._rollout_thread("rollout-2026-01-01T09-00-00-t1_1.jsonl") == "t1"
+    assert transcript._rollout_thread("rollout-x.jsonl") is None
+    assert transcript._rollout_thread("other-2026-10-09T09-00-00-t1.jsonl") is None
