@@ -212,6 +212,10 @@ export function besideHeld(rows, held, below, wraps) {
 const blankRow = (markup) => /^(?:<[^>]*>)*$/.test(markup);
 export const keptRows = (lines) => lines.flatMap((line, i) => blankRow(line) && i && blankRow(lines[i - 1]) ? [] : [i]);
 
+// A frame row as plain text, escapes gone (openbus.tmux._ANSI, the same pattern): what a tap
+// says was under the finger, which tmux.click compares with the screen's row.
+export const plainRow = (raw) => raw.replace(/\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g, "");
+
 // Linkify PROSE (card text: events, headlines, summaries). Same anchor treatment the
 // terminal gets — markdown [label](url) and bare URLs — but with wrap-joining OFF, because
 // that heuristic reads equal line lengths as evidence of a fixed-width grid. In prose the
