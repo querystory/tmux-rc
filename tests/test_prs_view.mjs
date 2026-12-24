@@ -231,7 +231,7 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
   try {
     const held = [], sent = [];
     let release, gates = [];
-    const saved = {}; // the board: readings held open across the saves, then one that has them
+    const saved = { 388: { kind: "held", reason: "Rename it first", until: null, at: 1 } }; // the board: an older Not yet, readings held open across the saves, then one that has them
     const delivered = new Promise((done) => { release = done; }); // a session slow to take the task
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
       p.on("request", (r) => r.url().endsWith("/compose") && sent.push(r.postData()));
@@ -241,7 +241,7 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
         await gates.shift()?.promise;
         try {
           const response = await route.fetch(), data = await response.json();
-          for (const p of data.prs) if (has[p.number]) p.held = has[p.number];
+          for (const p of data.prs) if (p.number in has) p.held = has[p.number];
           await route.fulfill({ response, json: data });
         } catch { /* the page dropped it, or closed */ }
       });
@@ -289,6 +289,7 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     // hold then, and the first keeps its own.
     const other = page.locator(".prs-view article", { hasText: "#388" });
     await other.locator("[data-pr-open]").click();
+    assert.equal(await other.locator(".pr-held").textContent(), "Held: Rename it first");
     await other.getByRole("button", { name: "Later" }).click();
     await other.locator("input[name=when]").fill("in 5m");
     await other.locator(".pr-hold [type=submit]").click();
@@ -296,7 +297,7 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     await page.getByRole("searchbox", { name: "Find a pull request" }).dispatchEvent("input"); // redrawn
     assert.equal(await shown(), await want());
     await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 600000);
-    delete saved[388]; // over: the board reads no hold on it now
+    saved[388] = null; // over: the board reads no hold on it now, nor the one it replaced
     const asks = page.waitForRequest((r) => r.url().endsWith("/api/prs"));
     late.resolve(); // the reading from before the saves, drawn once the next is asked for
     await asks;
