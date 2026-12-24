@@ -12,6 +12,7 @@ const MIN_LEVEL = 0.0002; // -74 dBFS: below it is a dead mic, not a quiet room
 const STOP_S = 0.25; // talking on this long stops Live; a cough or a word less only ducks it
 const GAP_S = 0.1; // a pause this short is still the same burst
 const QUIET_S = 0.3; // this long without speech, the user has stopped
+const LONGEST_S = 10; // "speech" this long with no pause in it is the room, however it varies
 
 export function bargeIn() {
   let floor = null, echo = 0.25, speech = 0, gap = 0, idle = 0, state = "idle";
@@ -36,6 +37,7 @@ export function bargeIn() {
       gap = 0;
       if (!armed && state === "idle") return undefined;
       speech += seconds;
+      if (state === "stopped" && speech > LONGEST_S) floor = Math.max(floor, mean);
       if (state === "idle") { state = "ducked"; return "duck"; }
       if (state === "ducked" && speech >= STOP_S && armed) { state = "stopped"; return "stop"; }
       return undefined;

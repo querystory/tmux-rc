@@ -103,3 +103,15 @@ test("talking on more softly after loud syllables keeps the interruption", () =>
   }
   assert.deepEqual(acts, ["duck", "stop"]);
 });
+
+test("a fluctuating noise that outlasts any speech becomes the room", () => {
+  const r = noise(3), heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push([act, i]); }
+  for (let i = 0; i < 1000; i++) {  // twenty seconds of a noise varying by a quarter
+    const act = heard(0.02 * (0.75 + 0.5 * r()), 0, FRAME_S, false);
+    if (act) acts.push([act, 20 + i]);
+  }
+  assert.deepEqual(acts.map(([act]) => act), ["duck", "stop", "ended"]);
+  assert.ok(acts[2][1] * FRAME_S < 12, `ended at ${acts[2][1] * FRAME_S} s`);
+});

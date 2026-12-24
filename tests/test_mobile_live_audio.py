@@ -1236,8 +1236,11 @@ say(3000); assert.equal(ctx.sources.length, count, 'nor its next words');
 await document.getElementById('voice-mute').onclick();
 mic(0.001, 400);
 // A short pause in the cut reply, then the user stops: the answer after it plays.
-ctx.currentTime = 38; for (let i = 0; i < 5; i++) say(3000); playNow(5);
-mic(0.2, 300); say(0); mic(0.001, 400);
+ctx.currentTime += 20; count = ctx.sources.length;
+for (let i = 0; i < 5; i++) say(3000); playNow(5);
+assert.equal(ctx.sources.length, count + 5, 'the reply to cut is queued');
+mic(0.2, 300); assert.ok(ctx.sources.slice(-5).every((s) => s.stopped), 'and cut');
+say(0); mic(0.001, 400);
 count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'after a short pause too');
 mic(0.001, 400);
