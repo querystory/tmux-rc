@@ -42,22 +42,31 @@ def _repo(cwd: str) -> tuple[str, str, set[str]] | None:
 
 @functools.cache  # per folder: a thousand gone batch folders share one surviving parent
 def _checkout(folder: Path) -> tuple[str, str, set[str]] | None:
-    """Named once per repository, from its shared origin, else its main worktree's folder,
-    so every worktree shows one name whatever remote it fetches from. Its origins are every
-    URL origin has, shared and this worktree's own, as written and as insteadOf rewrites
-    them: each a host/owner/name a PR link can match."""
+    """Named once per repository, from its origin, else its main worktree's folder, so every
+    worktree shows one name whatever remote it fetches from. Its origins are every URL
+    origin has, shared and this worktree's own, as written and as insteadOf rewrites them:
+    each a host/owner/name a PR link can match."""
     common = _git("-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
         return None
-    common = common.strip()
-    shared = _remote((_git("--git-dir", common, "remote", "get-url", "origin") or "").strip())
-    urls = [_git(*where, *ask) or "" for where in (("--git-dir", common), ("-C", str(folder)))
-            for ask in (("remote", "get-url", "--all", "origin"),
-                        ("config", "--get-all", "remote.origin.url"))]
+    name, shared = _shared(common.strip())
+    own = _git("-C", str(folder), "config", "--get-all", "remote.origin.url") or ""
+    return common.strip(), name, shared | _aliases(own)
+
+
+@functools.cache  # per repository: its worktrees share these
+def _shared(common: str) -> tuple[str, set[str]]:
+    first = _remote((_git("--git-dir", common, "remote", "get-url", "origin") or "").strip())
     listing = _git("--git-dir", common, "worktree", "list", "--porcelain") or ""
     main = listing.partition("\n")[0].removeprefix("worktree ") or common
-    name = shared[2] if shared else Path(main).name.removesuffix(".git")
-    return common, name, {_alias(r) for u in "\n".join(urls).split() if (r := _remote(u))}
+    urls = [_git("--git-dir", common, *ask) or "" for ask in (
+        ("remote", "get-url", "--all", "origin"), ("config", "--get-all", "remote.origin.url"))]
+    return first[2] if first else Path(main).name.removesuffix(".git"), _aliases(*urls)
+
+
+def _aliases(*outputs: str) -> set[str]:
+    """The aliases of the remote URLs in git's outputs, one URL a line."""
+    return {_alias(r) for u in "\n".join(outputs).split() if (r := _remote(u))}
 
 
 def _remote(url: str, pr: bool = False) -> tuple[str, str, str] | None:
