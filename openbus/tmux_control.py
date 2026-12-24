@@ -167,9 +167,10 @@ class Client:
         if self._proc is not None and (self._proc.poll() is not None or sock != self._socket):
             self._drop(self._proc)
         if self._proc is None and time.monotonic() >= self._retry:
-            self._retry = time.monotonic() + RETRY_SECONDS
-            self._start(sock)
-            self._retry = time.monotonic() + RETRY_SECONDS
+            try:
+                self._start(sock)
+            finally:  # counted from the attempt's end, a timed-out one too
+                self._retry = time.monotonic() + RETRY_SECONDS
         return self._proc
 
     def _start(self, sock: str | None) -> None:
@@ -206,7 +207,10 @@ class Client:
         # is either shutdown setting turning on (a subscription).
         check = self._send(proc, ["refresh-client", "-B", f"guard::{_ENDS}", ";",
                                   "list-clients", "-t", session, "-F", "#{client_control_mode}"])
-        if not check.done.wait(10) or check.gone or check.cut or b"0\n" not in check.out:
+        if not check.done.wait(10):  # it stopped answering: this read times out too
+            self._drop(proc)
+            raise subprocess.CalledProcessError(124, ["tmux", "list-clients"])
+        if check.gone or check.cut or b"0\n" not in check.out:
             self._drop(proc)
 
     def _drop(self, proc: subprocess.Popen) -> None:

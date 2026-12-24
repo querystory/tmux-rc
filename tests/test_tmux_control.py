@@ -238,14 +238,16 @@ def test_moved_off_the_persons_session_it_leaves(server, monkeypatch):
 def test_a_wedged_server_times_the_read_out_once(server, monkeypatch):
     _, client, _ = server
     monkeypatch.setenv("TMUXRC_TMUX_CONTROL", "1")
-    monkeypatch.setattr(tmux_control, "RETRY_SECONDS", 60)
-    started = []
+    monkeypatch.setattr(tmux_control, "RETRY_SECONDS", 5.0)
+    clock, started = [100.0], []
 
     def wedged(args, **_):
         started.append(args)
+        clock[0] += 10  # the probe takes its whole timeout
         raise subprocess.TimeoutExpired(args, 10)
     with monkeypatch.context() as m:  # undone before the fixture's cleanup runs tmux
         m.setattr(tmux_control.subprocess, "run", wedged)
+        m.setattr(tmux_control.time, "monotonic", lambda: clock[0])
         with pytest.raises(subprocess.CalledProcessError) as e:
             client.run(["list-sessions"])
         assert e.value.returncode == 124 and len(started) == 1
