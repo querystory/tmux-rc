@@ -8,6 +8,7 @@ const TONES = { call: "call", ready: "ok", fix: "bad", wait: "wait", merging: "w
 const FILES = 8; // listed at once, the rest a tap away
 const KEPT_MS = 60000, FIRST_MS = 5000; // between two asks about a PR outside its page
 const ASK_MAX = 64; // links in one ask: GET /api/prs refuses more
+const ASK_MS = 30000; // an ask's wait: a loaded machine answers past the usual 8s, and the tunnel cuts at 60s
 
 export const span = (s) => s < 3600 ? `${Math.max(1, Math.floor(s / 60))} min` : s < 172800 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} d`;
 const lines = ([added, removed]) => `<b class="pr-add">+${added}</b> <b class="pr-del">−${removed}</b>`;
@@ -125,15 +126,15 @@ export function setupPrEntries({ request, html, text, repaint }) {
   }
   async function ask(links) {
     if (links === asking) asking = null;
-    const data = await request(`/api/prs?${links.map((l) => `of=${encodeURIComponent(l)}`).join("&")}`).catch(() => null);
+    const data = await request(`/api/prs?${links.map((l) => `of=${encodeURIComponent(l)}`).join("&")}`, {}, ASK_MS).catch(() => null);
     if (data) words = data.states;
     const found = new Map((data?.prs || []).map((p) => [p.url.toLowerCase(), p]));
     for (const key of links) {
       const p = found.get(key), full = p && Object.keys(p.size).length ? p : null;
-      known.set(key, { p: full || (data?.complete ? null : known.get(key).p ?? (data ? undefined : null)), until: Date.now() + (!data || data.complete ? KEPT_MS : FIRST_MS) });
+      known.set(key, { p: full || (data?.complete ? null : known.get(key).p ?? (data ? undefined : null)), until: Date.now() + (data?.complete ? KEPT_MS : FIRST_MS) }); // one that failed, soon again
     }
     repaint();
-    if (data && !data.complete) setTimeout(repaint, FIRST_MS);
+    if (!data?.complete) setTimeout(repaint, FIRST_MS);
   }
   // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
   const forget = () => { for (const had of known.values()) had.until = 0; repaint(); };

@@ -33,7 +33,8 @@ _SIZE = "#{window_width}x#{window_height}"
 # panes (all of them redraw when it is resized).
 _FMT = "\t".join(["#{window_panes}", "#{window_zoomed_flag}", "#{pane_active}",
                   "#{window_linked_sessions_list}",
-                  "#{L:#{client_activity} #{client_session},}", "#{alternate_on}", _SIZE,
+                  "#{L:#{client_activity} #{client_name} #{client_session},}", "#{alternate_on}",
+                  _SIZE,
                   f"#{{{MARK}}}", "#{P:#{pane_id} }"])
 
 _REFLOWED = re.compile(r"[\s\u2500-\u259f]+")  # whitespace, box drawing, block elements
@@ -140,10 +141,12 @@ def answer_key(rows: str) -> str:
 
 
 def _in_use(clients: str) -> set[str]:
-    """The sessions a recently active client is attached to, from the client loop in _FMT."""
-    since = time.time() - ACTIVE_CLIENT_SECONDS
-    return {session for activity, _, session in (c.partition(" ") for c in clients.split(","))
-            if session and activity.isdigit() and int(activity) >= since}
+    """The sessions a recently active client is attached to, from the client loop in _FMT;
+    never the daemon's own control client."""
+    since, own = time.time() - ACTIVE_CLIENT_SECONDS, tmux.tmux_control.client.own()[0]
+    rows = (c.split(" ", 2) for c in clients.split(","))
+    return {row[2] for row in rows if len(row) == 3 and row[2] and row[1] != own
+            and row[0].isdigit() and int(row[0]) >= since}
 
 
 def view(pane_id: str, cols: int, force: bool = False, mode: str = "width",
