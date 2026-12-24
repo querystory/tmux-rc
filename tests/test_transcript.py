@@ -907,3 +907,101 @@ def test_plan_usage_agent_short_circuits_on_first_match(monkeypatch):
     assert plan_usage._agent("10", "claude") == "11"
     assert walked == ["10", "11"]  # stopped before descendant 12
     assert programs == ["10"]  # skipped cmdline read once comm matched "claude"
+
+
+def test_said_at_decodes_each_file_once_until_it_changes(tmp_path, monkeypatch):
+    def write(path, at):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(at))
+        path.write_text(json.dumps({"type": "assistant", "timestamp": stamp}) + "\n")
+    now = 2_000_000_000
+    main = tmp_path / "s.jsonl"
+    write(main, now - 100)
+    for i in range(1100):  # more subagents than the 1,024-entry cache this replaced held
+        write(tmp_path / f"s/subagents/a-{i}.jsonl", now - 10_000 - i)
+    (tmp_path / "s/subagents/a-0.jsonl").write_text("not json\n")  # unreadable: unknown
+    monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
+    transcript._entries.cache_clear()
+    decoded = []
+    real = transcript._read_entries
+    monkeypatch.setattr(transcript, "_read_entries",
+                        lambda f, *a: decoded.append(f.name) or real(f, *a))
+    assert transcript.said_at(main) is None  # one unknown file keeps the answer unknown
+    assert len(decoded) == 1101
+    assert transcript.said_at(main) is None and len(decoded) == 1101  # nothing decoded again
+    write(tmp_path / "s/subagents/a-0.jsonl", now - 5)  # it changed: read again, alone
+    assert transcript.said_at(main) == pytest.approx(now - 5) and len(decoded) == 1102
+
+
+def test_said_at_tries_a_failed_read_again(tmp_path, monkeypatch):
+    path = tmp_path / "s.jsonl"
+    path.write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00Z"}) + "\n")
+    monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
+    transcript._entries.cache_clear()
+    opened = Path.open
+
+    def broken(self, *a, **k):
+        if self == path:
+            raise OSError("for now")
+        return opened(self, *a, **k)
+    monkeypatch.setattr(Path, "open", broken)
+    stamp = transcript._stamp(path)
+    assert transcript._entries(path, stamp) == ()  # another caller's read fails: empty, uncached
+    assert transcript.said_at(path) is None
+    monkeypatch.setattr(Path, "open", opened)  # the same file, the same stamp, readable again
+    assert transcript.said_at(path) is not None
+    assert transcript._entries(path, stamp)  # and the shared reader sees it too
+
+
+def test_said_at_keeps_an_unreadably_long_record_unknown(tmp_path, monkeypatch):
+    path = tmp_path / "s.jsonl"
+    path.write_text(json.dumps({"type": "assistant", "content": "x" * transcript._TAIL}) + "\n")
+    monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
+    reads = []
+    real = transcript._read_entries
+    monkeypatch.setattr(transcript, "_read_entries", lambda *a: reads.append(1) or real(*a))
+    transcript._entries.cache_clear()
+    assert transcript.said_at(path) is None
+    transcript._entries.cache_clear()  # the shared reader evicted it meanwhile
+    assert transcript.said_at(path) is None
+    assert len(reads) == 1  # read once, kept unknown until the file changes
+
+
+def test_said_at_tries_a_read_that_fails_after_opening_again(tmp_path, monkeypatch):
+    path = tmp_path / "s.jsonl"
+    path.write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00Z"}) + "\n")
+    monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
+    transcript._entries.cache_clear()
+    opened = Path.open
+
+    class Failing:  # opens, then its read fails
+        def __init__(self, f):
+            self.f = f
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            self.f.close()
+        def seek(self, *a):
+            return self.f.seek(*a)
+        def read(self, *a):
+            raise OSError("read failed")
+    monkeypatch.setattr(Path, "open", lambda self, *a, **k: Failing(opened(self, *a, **k))
+                        if self == path else opened(self, *a, **k))
+    assert transcript.said_at(path) is None
+    monkeypatch.setattr(Path, "open", opened)
+    assert transcript.said_at(path) is not None  # same stamp: nothing failed was kept
+    assert transcript._entries(path, transcript._stamp(path))  # nor in the shared reader
+
+
+def test_said_at_and_the_reply_share_one_read(tmp_path, monkeypatch):
+    path = tmp_path / "s.jsonl"
+    path.write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00Z",
+                                "message": {"content": [{"type": "text", "text": "hi"}]}}) + "\n")
+    monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
+    transcript._entries.cache_clear()
+    reads = []
+    real = transcript._read_entries
+    monkeypatch.setattr(transcript, "_read_entries", lambda *a: reads.append(1) or real(*a))
+    transcript.said_at(path)
+    transcript._entries(path, transcript._stamp(path))  # what the reply and turn readers use
+    assert len(reads) == 1

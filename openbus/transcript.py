@@ -60,15 +60,35 @@ UNREADABLE = "unreadable"  # a transcript line that isn't a JSON object
 
 
 # A pane's reply, turn and model each read the same tail as its file stands: one decode.
-@lru_cache(maxsize=8)
 def _entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
     try:
-        with path.open("rb") as f:
-            size = f.seek(0, os.SEEK_END)
-            f.seek(max(0, size - tail))
-            lines = f.read().splitlines()[size > tail:]  # a cut-short first line goes
+        return _cached_entries(path, _stat, tail)
+    except OSError:  # never cached: the next look reads again
+        return ()
+
+
+@lru_cache(maxsize=8)
+def _cached_entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
+    return _read_entries(path, tail)
+
+
+def _uncached_entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
+    try:
+        return _read_entries(path, tail)
     except OSError:
         return ()
+
+
+_entries.__wrapped__ = _uncached_entries  # a read past the cache (turns' longer one)
+_entries.cache_clear = _cached_entries.cache_clear
+
+
+def _read_entries(path: Path, tail: int = _TAIL) -> tuple[dict, ...]:
+    """The records in the file's last `tail` bytes; OSError when it can't be read."""
+    with path.open("rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - tail))
+        lines = f.read().splitlines()[size > tail:]  # a cut-short first line goes
     entries = []
     for line in lines:
         try:
@@ -556,9 +576,36 @@ def said_at(path: Path) -> float | None:
     return None if None in times else max(times)
 
 
-@lru_cache(maxsize=1024)
-def _said_at(path: Path, _stat: tuple) -> float | None:
-    for e in reversed(_entries(path, _stat)):
+# path -> (its stamp, its newest message's time or None): every file said_at has read, kept
+# until it changes, the least recently asked dropped past _SAID_KEPT. A fleet's sessions
+# hold thousands of subagent transcripts, more than an LRU of 1,024 held, so each pass
+# decoded them all again; a stamp is a stat.
+_said: OrderedDict[str, tuple[tuple, float | None]] = OrderedDict()
+_said_lock = threading.Lock()
+_SAID_KEPT = 50_000
+
+
+def _said_at(path: Path, stamp: tuple) -> float | None:
+    key = str(path)
+    with _said_lock:
+        if (hit := _said.get(key)) is not None and hit[0] == stamp:
+            _said.move_to_end(key)
+            return hit[1]
+    try:  # the shared reader, which keeps a read but never a failure
+        entries = _cached_entries(path, stamp, _TAIL)  # the same key as _entries uses
+    except OSError:  # can't be read now: tried again next time, never kept
+        return None
+    said = _newest_said(entries)
+    with _said_lock:  # a record too big to read stays unknown until the file changes
+        _said[key] = stamp, said
+        _said.move_to_end(key)
+        while len(_said) > _SAID_KEPT:
+            _said.popitem(last=False)
+    return said
+
+
+def _newest_said(entries: tuple[dict, ...]) -> float | None:
+    for e in reversed(entries):
         if e.get("type") == UNREADABLE:
             return None  # maybe a message, its time unknown: never an older one's
         if e.get("type") in ("user", "assistant", "response_item"):  # the last is Codex's
