@@ -2898,7 +2898,8 @@ const launchMode = () => {
 const launchMachine = () => $("launch-session").value ? machineOf($("launch-session").value) : $("launch-machine").value;
 let launchOn = null; // the machine the sheet's launchers came from
 const relaunch = () => { if (launchMachine() !== launchOn) loadLaunch(++launchLoad); };
-$("launch-session").onchange = () => { launchMode(); relaunch(); };
+// New session… hides Teleport, so a teleport's account step goes with it (a launcher's stays).
+$("launch-session").onchange = () => { launchMode(); relaunch(); if (!$("launch-session").value) launchPick?.back(teleport); };
 $("launch-machine").onchange = relaunch;
 // The name defaults to the directory's basename, shown as the placeholder so typing a
 // name of your own simply overrides it.
