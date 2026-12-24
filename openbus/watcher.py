@@ -268,7 +268,7 @@ def _turn(said: str | None, text: str) -> str:
         fit.reflow_key(text.replace(tmux.VISIBLE_SCREEN, ""), " ").encode()).hexdigest()
 
 
-def _stamp_identity(s: dict, p: tmux.Pane, *, check_secret: bool = True) -> None:
+def _stamp_identity(s: dict, p: tmux.Pane) -> None:
     """Copy the pane's NAMES, NUMBERS and per-session focus onto a state dict. These
     live outside the captured text — an agent renames the title, tmux rename-window/
     -session changes the label, moving or closing windows renumbers the index, focus
@@ -296,10 +296,7 @@ def _stamp_identity(s: dict, p: tmux.Pane, *, check_secret: bool = True) -> None
     s["window_name"] = p.window_name
     s["name"] = getattr(p, "name", "")  # the user's own name for it, which `title` already is
     s["session_active"] = p.session_active
-    if check_secret or "secret" in getattr(p, "__dict__", ()):
-        s["secret"] = getattr(p, "secret", False)  # at a password prompt: see Pane.secret
-    else:
-        s.setdefault("secret", False)
+    s["secret"] = getattr(p, "secret", False)  # at a password prompt: see Pane.secret
 
 
 def _append_events(log: list[dict], events: list[dict], ts: float) -> None:
@@ -1041,10 +1038,7 @@ class Watcher:
                                          {"tool": _host_tool(p) or "unknown", "activity": "unknown",
                                           "prs": [], "last_activity_at": _activity_ts(p)})}
                 s["tmux_active"] = p.id == focused
-                # Prior cards keep their last secret flag until _tick_pane captures (avoiding
-                # serial subprocesses across the fleet); fresh panes check right away so an
-                # already-waiting password prompt stays masked while capture/parse runs.
-                _stamp_identity(s, p, check_secret=prior is None)
+                _stamp_identity(s, p)
                 states.append(s)
             self._publish_states(states, record_history=False)
         # Drain the forced-reparse requests for THIS pass in one atomic swap, so a
@@ -2192,9 +2186,10 @@ class Watcher:
                 self._tool.pop(pane.id, None)  # agent is genuinely gone; forget it
 
         # The pane's display name, window number as shown in tmux's status bar, and
-        # per-session focus — see _stamp_identity. Recheck echo after the slow parse
-        # so a prompt answered mid-classify does not publish stale secret=True.
-        tmux.refresh_secret(pane)
+        # per-session focus — see _stamp_identity. Drop the pre-classify secret cache
+        # on this slow parse path so a prompt answered or opened mid-classify is rechecked.
+        if isinstance(pane, tmux.Pane):
+            pane.__dict__.pop("secret", None)
         _stamp_identity(state, pane)
         if ran:
             state["model"] = ran

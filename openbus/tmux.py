@@ -142,17 +142,6 @@ def _password_prompt(pane_id: str, tty: str, shell_pid: str) -> bool:
     return _prompt_line(line) and _quiet_reader(tty, shell_pid)
 
 
-def refresh_secret(pane: Pane) -> None:
-    """Drop a cached secret=True when echo has returned (e.g. prompt answered during a
-    slow classify() call). Pure local tty check: zero tmux subprocesses."""
-    if isinstance(pane, Pane) and pane.__dict__.get("secret"):
-        try:
-            if not _quiet_reader(pane.tty, pane.pid):
-                pane.__dict__["secret"] = False
-        except _UNREADABLE:
-            pane.__dict__["secret"] = False
-
-
 @dataclass(frozen=True)
 class Pane:
     """Identity of a tmux pane. `id` (e.g. "%3") is the stable target for tmux commands."""
@@ -998,6 +987,7 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
                 ";", "display-message", "-p", "-t", pane_id,
                 "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"]
     prompt_nonce = ""
+    cache_not_secret = False
     if isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__:
         try:
             quiet = _quiet_reader(pane.tty, pane.pid)
@@ -1008,9 +998,11 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
             args = [*args, ";", "display-message", "-p", prompt_nonce,
                     ";", *_prompt_capture_args(pane_id)]
         else:
-            pane.__dict__["secret"] = False
+            cache_not_secret = True
     out = _run(args)
-    if prompt_nonce:
+    if cache_not_secret:
+        pane.__dict__["secret"] = False
+    elif prompt_nonce:
         head, sep, prompt_out = out.rpartition(f"{prompt_nonce}\n")
         if sep:
             out = head

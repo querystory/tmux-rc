@@ -311,10 +311,11 @@ refused every send. That group check keeps sudo on a raw tty (its own job) and `
 shell" alone was rejected as the rule: it would miss `read -s`, and an agent TUI is never
 the shell anyway. Asking the classifier instead would cost a model call, and a misread would put a
 password field over an agent's prompt, or leave a plain composer echoing a password onto
-the screen. The check is one ioctl, plus that group read, plus two tmux calls only when
-echo is off. `ps` runs only when the first two lookups cannot say, so the watcher can
-still run it every tick, and the send path runs the same helper again under the pane's
-send lock.
+the screen. The check is one ioctl, plus that group read, plus one tmux call only when
+echo is off (`capture-pane -E #{cursor_y}`), which steady-state watcher reads piggyback
+onto the existing screen capture so ticking adds zero extra tmux subprocesses. `ps` runs
+only when the first two lookups cannot say, and the send path runs the same helper fresh
+under the pane's send lock (with a separate pane lookup for its tty and pid).
 
 **The secret takes its own narrow path.** Ordinary text goes through `send-keys`, whose
 argv any local `ps` can read, and the audit line carries typed keys by default. The
