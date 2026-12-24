@@ -404,13 +404,14 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // on the server's side of the wire). mic_ms places it on mic.wav's clock (not the server's
   // t_ms): the PCM sent on this socket up to the triggering frame. A marker without it has no
   // place in the saved audio: its frame was never sent (mute, backpressure), or none caused it.
-  function logTalkOver(current, act) {
+  function logTalkOver(current, act, fromMic = true) {
     // Held with the batch its triggering block is in, and told once that batch is sent.
     const mic_ms = Math.round((current.micSent + current.micPending) * 1000 / CAPTURE_RATE);
     // late_ms: how long after its triggering sample was captured the phone acted (the block
     // can wait behind a busy page), so the act itself sits at mic_ms + late_ms.
     const late_ms = Math.max(0, Math.round((current.capture.currentTime - current.capturedUntil) * 1000));
-    (current.marks ||= []).push({ act, mic_ms, late_ms });
+    // A change no mic block caused (a mute, a stall's reset) has no place and no delay.
+    (current.marks ||= []).push(fromMic ? { act, mic_ms, late_ms } : { act });
   }
   // The held markers, with their place in mic.wav once their batch went out (`sent`), or
   // without it when the batch was discarded (mute, backpressure, a closing socket).
@@ -419,8 +420,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (current.ws?.readyState !== WebSocket.OPEN) return;
     const saved = Math.floor(current.micSent * 1000 / CAPTURE_RATE);  // never past mic.wav's end
     for (const { act, mic_ms, late_ms } of marks) {
-      const at = Math.min(mic_ms, saved);
-      try { current.ws.send(JSON.stringify({ action: "talk_over", act, late_ms, ...(sent ? { mic_ms: at } : {}) })); } catch {}
+      const timing = mic_ms === undefined ? {} : { late_ms, ...(sent ? { mic_ms: Math.min(mic_ms, saved) } : {}) };
+      try { current.ws.send(JSON.stringify({ action: "talk_over", act, ...timing })); } catch {}
     }
   }
   // Back from a stall of the mic (capture suspended): what was held, paused or heard before it
@@ -433,7 +434,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   }
   function unduck(current) {  // full volume, said so if it was lowered
     if (!current.duck) return;
-    if (current.duck.gain.value < 1) logTalkOver(current, "release");
+    if (current.duck.gain.value < 1) logTalkOver(current, "release", false);
     volume(current, 1);
   }
   // The user has finished (or muted): drop the cut reply only until its voice falls silent,
@@ -654,13 +655,13 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       tellMarks(current, false);  // their batch is gone
     };
     current.clearPending();
-    tap.port.onmessage = ({ data }) => {
+    tap.port.onmessage = ({ data: message }) => {
+      // The worklet stamps each block with when it was captured (a bare block, from an older
+      // worklet or a test, counts as captured just now).
+      const data = message.samples ?? message;
+      current.capturedUntil = message.at ?? current.capture?.currentTime ?? 0;
       // Where this block will sit in what is sent: the triggering block counts (micPending).
       current.micPending = Math.round((pending.length + data.length) * CAPTURE_RATE / rate);
-      // When this block's last sample was captured, on the capture clock: blocks arrive in
-      // order and whole, so the first one sets the start and the count does the rest.
-      current.captureStart ??= (current.capture?.currentTime ?? 0) - data.length / rate;
-      current.capturedUntil = current.captureStart + (current.captured = (current.captured || 0) + data.length) / rate;
       // A track the browser muted sends zeros, which are not the user falling quiet.
       const heard = !current.stream?.getAudioTracks().some((track) => track.muted);
       if (run === current && current.listening && !current.muted && current.talkOver && heard) {

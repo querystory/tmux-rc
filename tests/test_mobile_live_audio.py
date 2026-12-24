@@ -1393,14 +1393,17 @@ const tone = Buffer.from(new Int16Array(1600).fill(3000).buffer).toString('base6
 ctx.currentTime = 0;
 for (let i = 0; i < 20; i++) sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: tone, sample_rate: 16000})});  // two seconds of Live
-const block = (level) => tap.port.onmessage({data: new Float32Array(128).fill(level)});
+let cap = 0;  // the capture clock: each block stamped with when its last sample was captured
+const block = (level) => tap.port.onmessage(
+  {data: {samples: new Float32Array(128).fill(level), at: (cap += 128 / 16000)}});
 for (let i = 0; i < 15; i++) block(0.001);  // 120 ms of quiet: three batches sent
 for (let i = 0; i < 6; i++) block(0.3);  // speech, until its batch is sent
 let duck = sockets[0].sent.map((m) => JSON.parse(m)).find((m) => m.action === 'talk_over');
 assert.deepEqual(duck, {action: 'talk_over', act: 'duck', mic_ms: 144, late_ms: 0});
+// (the page here keeps up: ctx.currentTime stays at 0, before every stamp)
 // The same, with the page busy: the blocks are processed 300 ms after they were captured.
 for (let i = 0; i < 40; i++) block(0.001);
-ctx.currentTime = 0.3 + 61 * 128 / 16000;  // the capture clock runs on while the page is stuck
+ctx.currentTime = cap + 3 * 128 / 16000 + 0.3;  // the page handles its next blocks 300 ms late
 for (let i = 0; i < 6; i++) block(0.3);
 duck = sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over').at(-1);
 assert.ok(duck.act === 'duck' && Math.abs(duck.late_ms - 300) <= 10, `late by ${duck.late_ms}`);
