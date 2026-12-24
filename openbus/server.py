@@ -3473,7 +3473,7 @@ if _scratch_dir:
                 return {"done": done}
             # deleted, a published folder's copy goes too, unless a live one of its name has it
             gone = {n for n in body.names if body.action == "delete" and scratch_publish.hosted(
-                n) and not (scratch.named(root, n) or {}).get("publish")}
+                n) and not (scratch.named(root, n, fresh=True) or {}).get("publish")}
             done = scratch.act(root, body.action, body.names)
             scratch_sidecars.forget(done)
             for name in gone.intersection(done):

@@ -43,6 +43,18 @@ async def _forward_stop(src: asyncio.Event, dst: asyncio.Event) -> None:
     dst.set()
 
 
+def _is_exportable(folder: Path, sub: list[str]) -> bool:
+    """Whether `folder / sub` is a real non-hidden file copied by `scratch.export()`."""
+    if not sub or sub == ["meta.json"] or any(p.startswith(".") for p in sub):
+        return False
+    cur = folder
+    for part in sub:
+        cur = cur / part
+        if cur.is_symlink():
+            return False
+    return cur.is_file()
+
+
 class ScratchIndex:
     """Live, fail-safe index of top-level folders in a scratch directory."""
 
@@ -248,11 +260,12 @@ class ScratchIndex:
             return True
 
     def _path_target(self, raw_path: str) -> tuple[str, bool] | None:
-        """`(folder_name, visible_content)` for `raw_path` under `self.root`, or None.
+        """`(folder_name, exportable_file)` for `raw_path` under `self.root`, or None.
 
         Top-level dot entries (`.archive`, `.git`, `.staging`) are ignored. Nested dot
         paths inside a visible folder still trigger a re-read (a page may symlink to one),
-        but only events on visible non-sidecar paths force a revision bump when mtimes match.
+        but only real exportable files (including top-level `thumb.webp`, excluding
+        `meta.json` and symlinks) force a revision bump when mtimes match.
         """
         for prefix in self._prefixes:
             if raw_path.startswith(prefix):
@@ -263,10 +276,7 @@ class ScratchIndex:
         parts = [p for p in rel.split(os.sep) if p]
         if not parts or parts[0].startswith("."):
             return None
-        sub = parts[1:]
-        visible = (bool(sub) and not any(p.startswith(".") for p in sub)
-                   and sub not in (["meta.json"], ["thumb.webp"]))
-        return parts[0], visible
+        return parts[0], _is_exportable(self.root / parts[0], parts[1:])
 
     def _handle_changes(self, changes: set[tuple[watchfiles.Change, str]]) -> bool:
         """Apply one debounced batch from watchfiles. Returns False if root was replaced/gone."""

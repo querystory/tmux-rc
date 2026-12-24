@@ -756,12 +756,92 @@ def test_visible_file_replaced_with_same_mtime_bumps_revision_and_republishes(tm
             assert settled == ["site"]
             rev_before = index.revisions()["site"]
 
-            # Replace app.js with new contents while preserving its exact mtime.
-            script.write_text("console.log('v2');")
-            os.utime(script, (1000, 1000))
+            # Atomically replace app.js from a staged file preserving the exact original mtime.
+            staged = tmp_path / "app.js.staged"
+            staged.write_text("console.log('v2');")
+            os.utime(staged, (1000, 1000))
+            os.replace(staged, script)
             await _wait_until(lambda: index.revisions()["site"] > rev_before)
             service.landed()
             assert settled == ["site", "site"]
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_replaced_thumb_with_same_mtime_bumps_revision_and_republishes(tmp_path):
+    root = tmp_path / "scratch"
+    page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
+    thumb = page / "thumb.webp"
+    thumb.write_bytes(b"RIFF1")
+    os.utime(thumb, (1000, 1000))
+
+    async def scenario():
+        index = ScratchIndex(root, debounce=30)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            clock, watcher = [100.0], Watcher()
+            service, _sender = manager(tmp_path, watcher, clock)
+            service.scratch, service.scratch_index = root, index
+            settled: list[str] = []
+            service.settled = lambda item: settled.append(item["name"])
+
+            service.landed()
+            assert settled == ["site"]
+            rev_before = index.revisions()["site"]
+
+            staged = tmp_path / "thumb.webp.staged"
+            staged.write_bytes(b"RIFF2")
+            os.utime(staged, (1000, 1000))
+            os.replace(staged, thumb)
+            await _wait_until(lambda: index.revisions()["site"] > rev_before)
+            service.landed()
+            assert settled == ["site", "site"]
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_ignored_external_symlink_does_not_bump_revision_or_republish(tmp_path):
+    root = tmp_path / "scratch"
+    page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
+    assets = page / "assets"
+    assets.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside")
+
+    async def scenario():
+        index = ScratchIndex(root, debounce=30)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            clock, watcher = [100.0], Watcher()
+            service, _sender = manager(tmp_path, watcher, clock)
+            service.scratch, service.scratch_index = root, index
+            settled: list[str] = []
+            service.settled = lambda item: settled.append(item["name"])
+
+            service.landed()
+            assert settled == ["site"]
+            rev_before = index.revisions()["site"]
+
+            # Create, recreate, and remove a symlink pointing outside the page folder.
+            link = assets / "escape.txt"
+            link.symlink_to(outside)
+            assert index._handle_changes({
+                (watchfiles.Change.added, str(link)),
+                (watchfiles.Change.modified, str(assets)),
+            })
+            link.unlink()
+            link.symlink_to(outside)
+            _folder(root, "sentinel", 2000, {"title": "Sentinel"})
+            await _wait_until(lambda: index.get("sentinel") is not None)
+            assert index.revisions()["site"] == rev_before
+            service.landed()
+            assert settled == ["site", "sentinel"]
         finally:
             await index.stop()
 
