@@ -1160,34 +1160,48 @@ assert.ok(ctx.sources.every((s) => !s.stopped));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-def test_a_late_frame_cuts_nothing_that_has_ended_and_a_stale_one_is_skipped():
-    """Speech captured over a reply's last moments, handed over once it has ended, does not
-    drop the next answer; and echo handed over later than what played is kept for (a stall)
-    is skipped rather than matched with whatever plays now."""
+def test_a_late_frame_cuts_the_reply_it_was_spoken_over_and_a_stale_one_is_skipped():
+    """Speech captured over a reply's last moments, handed over once a new answer plays, cuts
+    nothing; handed over in a short pause of the same reply, it stops it. Speech handed over
+    later than what played is kept for still reaches Live but stops nothing."""
     _run_live(r"""
 await document.getElementById('voice-start').onclick();
 sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
                                             talk_over: 'phone'})});
-const ctx = contexts[0], duck = ctx.gains[0], tap = worklets[0];
+const ctx = contexts[0], tap = worklets[0];
 const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
 const say = (level) => sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: tone(level), sample_rate: 16000})});
 const mic = (level, from, ms) => { for (let i = 1; i <= ms * 16 / 128; i++) tap.port.onmessage(
   {data: {samples: new Float32Array(128).fill(level), at: from + i * 128 / 16000}}); };
-ctx.currentTime = 0.4; mic(0.001, 0, 400);  // a quiet room, nothing playing
+const quiet = (to) => { ctx.currentTime = to; mic(0.001, to - 0.4, 400); };
+quiet(0.4);  // a quiet room, nothing playing
 ctx.currentTime = 1; for (let i = 0; i < 3; i++) say(3000);  // a reply, 1.0 to 1.3
-ctx.currentTime = 2; mic(0.3, 1, 288);  // the user over its end, handled once it has ended
-let count = ctx.sources.length;
-ctx.currentTime = 2.1; say(3000);  // the next answer
-assert.equal(ctx.sources.length, count + 1, 'the next answer plays');
-// A loud tenth of a second, then a long quiet stretch; its echo handed over 3.3 s late.
-ctx.currentTime = 4; mic(0.001, 3.6, 400);
-ctx.currentTime = 5; say(10000);
-for (let i = 0; i < 40; i++) say(300);
-count = ctx.sources.length;
-ctx.currentTime = 8.3; mic(0.05, 5, 288);
-assert.equal(duck.gain.value, 1);
-assert.ok(ctx.sources.slice(-41).every((s) => !s.stopped), 'nothing stopped');
+ctx.currentTime = 1.85; say(3000);  // a new answer
+const answer = ctx.sources.at(-1);
+ctx.currentTime = 1.95; mic(0.3, 1, 288);  // the user over the first reply's end
+assert.ok(!answer.stopped, 'the new answer plays on');
+// A long reply, playing when the user spoke and still when the page, stalled, hands their
+// speech over more than two seconds late: it reaches Live, and the reply plays on.
+quiet(4); sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening',
+                                                        frame_ms: 40, talk_over: 'phone'})});
+ctx.currentTime = 5;  // 5 to 11, in seconds-long chunks: what played at 5.3 is still kept
+const second = Buffer.from(new Int16Array(16000).fill(3000).buffer).toString('base64');
+for (let i = 0; i < 6; i++) sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: second, sample_rate: 16000})});
+const audio = () => sockets[0].sent.filter((m) => JSON.parse(m).action === 'audio').length;
+const before = audio();
+ctx.currentTime = 7.7; mic(0.3, 5.3, 288);
+assert.ok(audio() > before, 'the speech is sent');
+assert.ok(!ctx.sources.at(-1).stopped, 'the reply plays on');
+// Another reply with a 0.1 s pause, its second part already queued; the user's speech over
+// its first part is handed over in the pause.
+quiet(12); sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening',
+                                                       frame_ms: 40, talk_over: 'phone'})});
+ctx.currentTime = 13; for (let i = 0; i < 3; i++) say(3000);
+say(0); for (let i = 0; i < 3; i++) say(3000);  // 13.3 to 13.4 silent, then more of it
+ctx.currentTime = 13.35; mic(0.3, 13, 288);
+assert.ok(ctx.sources.at(-1).stopped, 'the reply spoken over stops');
 """)
 
 

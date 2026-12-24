@@ -383,11 +383,18 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const now = current.play.currentTime, then = now - late(current);
     // What came back into the mic: the voice heard then, each piece at the volume it played at
     // (recent(): kept past its end for the echo and for a frame handled late).
-    const pieces = recent(current), talking = (t) => pieces.some((s) => s.voiced && s.at <= t && t < s.end);
+    const pieces = recent(current);
     const played = Math.max(0, ...pieces.filter((s) => s.at <= then && then <= s.end + ECHO_TAIL_S).map((s) => s.level));
-    // Talked over: Live was talking when the frame was captured, and still is, so there is
-    // something to duck or stop (a reply that has ended since is not cut by a late frame).
-    const voiced = talking(then) && talking(now);
+    // Talked over: Live was talking when the frame was captured, and that same stretch of
+    // voice (its pauses shorter than PAUSE_GAP_S) runs on past now, so there is something to
+    // duck or stop; a reply that ended since, or a new answer after it, is not cut.
+    let until = -Infinity;  // where the stretch playing at `then` has got to
+    for (const s of pieces) {  // in the order they play
+      if (!s.voiced || s.end <= then) continue;
+      if (s.at > (until === -Infinity ? then : until + PAUSE_GAP_S)) break;
+      until = Math.max(until, s.end);
+    }
+    const voiced = now < until;
     current.heardAt = Date.now(); current.holdOff = false;
     if (current.discard) current.cutFor += seconds;  // time since the stop, heard by the mic
     const act = current.bargeIn(level, played, seconds, voiced);
