@@ -61,7 +61,13 @@ well above both the room's noise floor and the share of Live's own voice that co
 through the speaker. The echo share is learned while the user is silent; the floor too, and
 also from a level that stays steady, or that has held Live stopped for 10 s while swinging
 far less than speech does from syllable to pause, so a fan that starts mid-call becomes the
-room. A fixed loudness bar was tried and
+room. Each mic block is compared with what is playing as the page handles it, so a block a
+busy page hands over more than the 0.15 s echo tail late is sent to GPT-Live but skipped by
+the detector: matched against later playback, an old echo could pass for the user, and a
+stop would cut the wrong reply. Matching each block to the playback of its capture time was
+tried and dropped: every case it fixed (a new answer queued since, a pause in the reply)
+opened another, while a user who keeps talking is heard as soon as the page catches up.
+A fixed loudness bar was tried and
 dropped: it never heard a quiet speaker. The first such frame ducks Live; a quarter second
 more stops everything playing. The reply that was cut keeps streaming in, because GPT-Live
 never stops sending and marks no end of a response, so it is dropped for as long as the user

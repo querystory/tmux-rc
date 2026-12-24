@@ -29,7 +29,7 @@ const current = { muted: false, listening: true, frameMs: 40,
 const tap = {port: {}};
 vm.runInNewContext(source.slice(start, end), {
   current, run: current, tap, rate, CAPTURE_RATE: 16000, downsampler, bargeIn: () => null,
-  tellMarks: () => {}, late: () => 0, HOLD_MAX_S: 2,
+  tellMarks: () => {}, late: () => 0, HOLD_MAX_S: 2, ECHO_TAIL_S: 0.15,
   MIN_FRAME_SAMPLES: 4096, MAX_SOCKET_BACKLOG: 65536, CHAR_CHUNK: 0x8000,
   WebSocket: {OPEN: 1}, btoa: (s) => Buffer.from(s, "binary").toString("base64"),
 });
@@ -1138,9 +1138,10 @@ assert.ok(ctx.sources.every((s) => !s.stopped));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-def test_echo_handled_late_is_matched_with_what_played_when_it_was_captured():
+def test_echo_handed_over_late_is_not_matched_with_what_plays_now():
     """A busy page hands over the loud chunk's echo half a second late, once a quiet one plays:
-    it is still that chunk's echo, and neither ducks nor stops the quiet one."""
+    compared with the quiet one it would sound like the user; it is skipped, and neither ducks
+    nor stops it."""
     _run_live(r"""
 await document.getElementById('voice-start').onclick();
 sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
@@ -1162,65 +1163,32 @@ assert.ok(ctx.sources.every((s) => !s.stopped));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-def test_a_late_frame_cuts_the_reply_it_was_spoken_over_and_a_stale_one_is_skipped():
-    """Speech captured over a reply's last moments, handed over once a new answer plays, cuts
-    nothing; handed over in a short pause of the same reply, it stops it. Speech handed over
-    later than what played is kept for still reaches Live but stops nothing."""
+def test_speech_the_page_hands_over_late_reaches_live_but_stops_nothing():
+    """A block handed over later than what played is kept for cannot be matched with it: a
+    stalled page's speech reaches Live whole, and the reply plays on."""
     _run_live(r"""
 await document.getElementById('voice-start').onclick();
 sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
                                             talk_over: 'phone'})});
 const ctx = contexts[0], tap = worklets[0];
 const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
-const say = (level) => sockets[0].onmessage({data: JSON.stringify(
-  {type: 'audio', data: tone(level), sample_rate: 16000})});
 const mic = (level, from, ms) => { for (let i = 1; i <= ms * 16 / 128; i++) tap.port.onmessage(
   {data: {samples: new Float32Array(128).fill(level), at: from + i * 128 / 16000}}); };
-const quiet = (to) => { ctx.currentTime = to; mic(0.001, to - 0.4, 400); };
-quiet(0.4);  // a quiet room, nothing playing
-ctx.currentTime = 1; for (let i = 0; i < 3; i++) say(3000);  // a reply, 1.0 to 1.3
-ctx.currentTime = 1.85; say(3000);  // a new answer
-const answer = ctx.sources.at(-1);
-ctx.currentTime = 1.95; mic(0.3, 1, 288);  // the user over the first reply's end
-assert.ok(!answer.stopped, 'the new answer plays on');
-// A long reply, playing when the user spoke and still when the page, stalled, hands their
-// speech over more than two seconds late: it reaches Live, and the reply plays on.
-quiet(4); sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening',
-                                                        frame_ms: 40, talk_over: 'phone'})});
-ctx.currentTime = 5;  // 5 to 11, in seconds-long chunks: what played at 5.3 is still kept
-const second = Buffer.from(new Int16Array(16000).fill(3000).buffer).toString('base64');
-for (let i = 0; i < 6; i++) sockets[0].onmessage({data: JSON.stringify(
-  {type: 'audio', data: second, sample_rate: 16000})});
+ctx.currentTime = 0.4; mic(0.001, 0, 400);  // a quiet room, nothing playing
+ctx.currentTime = 1;  // a reply, 1 to 7
+for (let i = 0; i < 60; i++) sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(3000), sample_rate: 16000})});
 const audio = () => sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'audio');
 const before = audio().length;
-ctx.currentTime = 7.7; mic(0.3, 5.3, 288); mic(0.001, 5.588, 40);  // the room's sound flushes it
+ctx.currentTime = 1.6; mic(0.3, 1.1, 288); mic(0.001, 1.388, 40);  // the room's sound flushes it
 const pcm = audio().slice(before).flatMap((m) => [...new Int16Array(
   Uint8Array.from(Buffer.from(m.data, 'base64')).buffer)]);
 const speech = pcm.filter((v) => v === 9830).length;  // 0.3 as PCM; the rest is the room's
 const first = pcm.indexOf(9830);
 assert.ok(speech === 288 * 16 && pcm.slice(first, first + speech).every((v) => v === 9830) &&
           pcm.every((v) => v === 9830 || v === 32), `the speech is sent whole: ${speech}`);
-assert.ok(!ctx.sources.at(-1).stopped, 'the reply plays on');
-// Another reply with a 0.1 s pause, its second part already queued; the user's speech over
-// its first part is handed over in the pause.
-quiet(12); sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening',
-                                                       frame_ms: 40, talk_over: 'phone'})});
-ctx.currentTime = 13; for (let i = 0; i < 3; i++) say(3000);
-say(0); for (let i = 0; i < 5; i++) say(3000);  // 13.3 to 13.4 silent, then more, to 13.9
-ctx.currentTime = 13.7;  // the user has finished: half a second of silence, then the answer
-for (let i = 0; i < 5; i++) say(0);
-say(5000); const queued = ctx.sources.at(-1);
-const count = ctx.sources.length;
-const busy = (level, from, to) => {  // handed over at 13.75
-  ctx.currentTime = 13.75; mic(level, from, (to - from) * 1000);
-};
-busy(0.3, 13, 13.288); busy(0.001, 13.288, 13.75);  // all handed over at 13.75, in a pause
-assert.ok(ctx.sources.slice(-12, -6).every((s) => s.stopped), 'the reply spoken over stops');
-// The answer it found queued was held, and played once they stopped, then what streams on.
-quiet(14.2); say(6000);
-const played = ctx.sources.slice(count).map((s) => Math.round(s.level * 32768));
-assert.ok(queued.stopped && played.includes(5000) && played.includes(6000) &&
-          played.indexOf(5000) < played.indexOf(6000), `held and played in order: ${played}`);
+assert.ok(ctx.sources.every((s) => !s.stopped) && contexts[0].gains[0].gain.value === 1,
+          'the reply plays on');
 """)
 
 
@@ -1492,12 +1460,12 @@ for (let i = 0; i < 6; i++) block(0.3);  // speech, until its batch is sent
 let duck = sockets[0].sent.map((m) => JSON.parse(m)).find((m) => m.action === 'talk_over');
 assert.deepEqual(duck, {action: 'talk_over', act: 'duck', mic_ms: 144, late_ms: 0});
 // (the page here keeps up: ctx.currentTime stays at 0, before every stamp)
-// The same, with the page busy: the blocks are processed 300 ms after they were captured.
+// The same, with the page busy: the blocks are processed 100 ms after they were captured.
 for (let i = 0; i < 40; i++) block(0.001);
-ctx.currentTime = cap + 3 * 128 / 16000 + 0.3;  // the page handles its next blocks 300 ms late
+ctx.currentTime = cap + 3 * 128 / 16000 + 0.1;  // the page handles its next blocks 100 ms late
 for (let i = 0; i < 6; i++) block(0.3);
 duck = sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over').at(-1);
-assert.ok(duck.act === 'duck' && Math.abs(duck.late_ms - 300) <= 10, `late by ${duck.late_ms}`);
+assert.ok(duck.act === 'duck' && Math.abs(duck.late_ms - 100) <= 10, `late by ${duck.late_ms}`);
 // A partial frame of speech before a quick mute and unmute is not heard after it.
 for (let i = 0; i < 40; i++) block(0.001);
 await document.getElementById('voice-mute').onclick();  // a mute and unmute: frames start over
@@ -1514,7 +1482,7 @@ assert.ok(!sockets[0].sent.slice(before).some((m) => JSON.parse(m).act === 'duck
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_the_real_worklet_stamps_capture_time_and_a_late_page_shows_its_delay():
-    """lm-tap-at.js itself, on a render clock the test controls, its blocks handled 250 ms late
+    """lm-tap-at.js itself, on a render clock the test controls, its blocks handled 100 ms late
     from the first one on: the duck it causes says so."""
     worklet = (Path(__file__).resolve().parents[1] / "web" / "lm-tap-at.js").read_text()
     _run_live(r"""
@@ -1540,11 +1508,11 @@ for (let i = 0; i < 20; i++) sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: tone, sample_rate: 16000})});
 for (let i = 0; i < 15; i++) render(0.001);
 for (let i = 0; i < 6; i++) render(0.3);
-posted.forEach((m, i) => {  // the page handles every block 250 ms after its capture
-  ctx.currentTime = ends[i] + 0.25; tap.port.onmessage({data: m});
+posted.forEach((m, i) => {  // the page handles every block 100 ms after its capture
+  ctx.currentTime = ends[i] + 0.1; tap.port.onmessage({data: m});
 });
 const duck = sockets[0].sent.map((m) => JSON.parse(m)).find((m) => m.action === 'talk_over');
-assert.ok(duck.act === 'duck' && Math.abs(duck.late_ms - 250) <= 1, `late by ${duck.late_ms}`);
+assert.ok(duck.act === 'duck' && Math.abs(duck.late_ms - 100) <= 1, `late by ${duck.late_ms}`);
 assert.equal(duck.mic_ms, 144);
 """)
 

@@ -378,43 +378,25 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // has finished and the voice has fallen silent between sentences, or DISCARD_MAX_S passes.
   // Only playing voice is talked over: a question put to a quiet Live drops nothing.
   function talkedOver(current, level, seconds) {
-    // The frame is compared with what played when it was captured, not when the page got to
-    // it: a busy page can hand it over after a loud piece has ended and a quiet one begun.
-    const now = current.play.currentTime, then = now - late(current);
-    // What came back into the mic: the voice heard then, each piece at the volume it played at
-    // (recent(): kept past its end for the echo and for a frame handled late).
-    const pieces = recent(current);
-    const played = Math.max(0, ...pieces.filter((s) => s.at <= then && then <= s.end + ECHO_TAIL_S).map((s) => s.level));
-    // Talked over: Live was talking when the frame was captured, and that same stretch of
-    // voice (its pauses shorter than PAUSE_GAP_S) runs on past now, so there is something to
-    // duck or stop; a reply that ended since, or a new answer after it, is not cut.
-    let until = -Infinity;  // where the stretch playing at `then` has got to
-    for (const s of pieces) {  // in the order they play
-      if (!s.voiced || s.end <= then) continue;
-      if (s.at > (until === -Infinity ? then : until + PAUSE_GAP_S)) break;
-      until = Math.max(until, s.end);
-    }
-    const voiced = now < until;
+    const now = current.play.currentTime;
+    // What comes back into the mic: the voice heard just now, each piece at the volume it
+    // played at (recent(): kept past its end for the echo).
+    const heard = recent(current).filter((s) => s.at <= now);
+    const played = Math.max(0, ...heard.map((s) => s.level));
+    const voiced = heard.some((s) => s.voiced && now < s.end);  // Live talking this moment
     current.heardAt = Date.now(); current.holdOff = false;
     if (current.discard) current.cutFor += seconds;  // time since the stop, heard by the mic
     const act = current.bargeIn(level, played, seconds, voiced);
-    // Voice that came while the user still talks is the cut reply going on, not an answer (by
-    // when this frame was captured: speech handed over late may predate the voice held).
-    if (current.opening?.length && current.bargeIn.talking() && then >= current.opening[0][2]) {
-      current.opening = []; current.openingS = 0; current.paused = 0;
-    }
+    // Voice that came while the user still talks is the cut reply going on, not an answer.
+    if (current.opening?.length && current.bargeIn.talking()) { current.opening = []; current.openingS = 0; current.paused = 0; }
     if (act) logTalkOver(current, act);
     if (act === "duck") volume(current, DUCK_GAIN);
     else if (act === "release") volume(current, 1);
     else if (act === "stop") {
       volume(current, 1);
       if (voiced) {
-        // What is queued past the stretch spoken over (a frame handled late can find the next
-        // answer already there) is held like voice after a pause, and plays once they stop.
-        const after = [...current.queued].filter((q) => q.at >= until).sort((x, y) => x.at - y.at);
-        silence(current); current.discard = Infinity; current.cutFor = 0;
-        current.opening = after.map((q) => q.chunk); current.paused = after.length ? 1 : 0;
-        current.openingS = after.reduce((sum, q) => sum + q.buffer.duration, 0);
+        silence(current); current.discard = Infinity; current.paused = 0; current.opening = []; current.openingS = 0;
+        current.cutFor = 0;
       }
     } else if (act === "ended") reopen(current);
   }
@@ -476,12 +458,11 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       : [{ ...s, end: now }, { ...s, at: now, level: s.level * gain / was }]);
     current.duck.gain.value = gain;
   }
-  // How long ago the mic block now being handled was captured (what played is kept for
-  // HOLD_MAX_S past its echo: a block later than that is skipped).
+  // How long ago the mic block now being handled was captured.
   const late = (current) => Math.max(0, (current.capture?.currentTime ?? 0) - (current.capturedUntil ?? Infinity));
   function recent(current) {
     const now = current.play?.currentTime;
-    return (current.rendered = current.rendered.filter((s) => now <= s.end + ECHO_TAIL_S + HOLD_MAX_S));
+    return (current.rendered = current.rendered.filter((s) => now <= s.end + ECHO_TAIL_S));
   }
   // Muted, or on a new connection, nobody is talking over Live: nothing stays ducked or
   // dropped, and what the detector learned of the room stays.
@@ -632,7 +613,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         // has stopped (within QUIET_S), and then plays whole; heard over their speech, it is
         // the old reply going on, and dropped (talkedOver).
         if (current.opening.length || (!silent && current.paused && !current.holdOff)) {
-          current.opening.push([data, sampleRate, current.play.currentTime]);
+          current.opening.push([data, sampleRate]);
           // More than a burst's worth, or longer than one, with no word from the mic (its
           // capture stalled): not an answer to wait for, and nothing more is held until the mic
           // is heard again (talkedOver).
@@ -651,7 +632,6 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 0x8000;
     const source = current.play.createBufferSource(); source.buffer = buffer;
-    source.chunk = [data, sampleRate, current.play.currentTime];  // what it was, and when it came
     source.level = Math.sqrt(channel.reduce((sum, v) => sum + v * v, 0) / (channel.length || 1));
     source.connect(current.duck || current.destination); current.queued.add(source);
     source.onended = () => current.queued.delete(source);
@@ -689,9 +669,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       current.micPending = Math.round((pending.length + data.length) * CAPTURE_RATE / rate);
       // A track the browser muted sends zeros, which are not the user falling quiet.
       const heard = !current.stream?.getAudioTracks().some((track) => track.muted);
-      // A block older than what played is kept for has nothing to be matched with: skipped,
-      // and the frame it would have joined starts over.
-      const stale = late(current) > HOLD_MAX_S;
+      // A block the page got to later than what played is kept for (ECHO_TAIL_S) has nothing
+      // to be matched with: it is sent, but skipped here, and the frame it would have joined
+      // starts over. The user talking on is heard as soon as the page catches up.
+      const stale = late(current) > ECHO_TAIL_S;
       if (run === current && current.listening && !current.muted && current.talkOver && heard && !stale) {
         if (Date.now() - (current.heardAt ?? Date.now()) > HOLD_MAX_S * 1000) {
           resumed(current); energy = counted = 0;  // a frame begun before the stall is not this
