@@ -91,13 +91,13 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   const holding = new Map(); // url -> the open hold form: its kind, "held" (Not yet) or "later", the head it holds and what is typed
   const sending = new Set(); // the urls whose hold is on its way
   const kept = new Map(); // url -> the hold just saved, drawn until a reading of the board has it (one begun before the save does not)
-  // Each reading of the board, and the one on screen as a hold saves, with those holds on it until a
-  // reading has them, while its head stands: a Later over by then, like the board, shows no hold.
-  function keep(d) {
+  // Each reading of the board (`fresh`), and the one on screen as a hold saves, with those holds on it
+  // until a reading has them, while its head stands: a Later over by then, like the board, shows none.
+  function keep(d, fresh = true) {
     for (const p of d?.prs || []) {
       const h = kept.get(p.url);
-      if (h && (h.head !== p.head || p.held?.at >= h.at)) kept.delete(p.url);
-      else if (h) p.held = (h.until ?? Infinity) * 1000 > Date.now() ? h : null;
+      if (h && fresh && (h.head !== p.head || p.held?.at >= h.at)) kept.delete(p.url);
+      else if (h?.head === p.head) p.held = (h.until ?? Infinity) * 1000 > Date.now() ? h : null;
     }
     return d;
   }
@@ -129,7 +129,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
     sending.add(p.url); render(); // its fields locked, in every redraw: what is sent is what was typed
     let saved = false;
-    try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until })); keep(data); saved = true; }
+    try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until })); keep(data, false); saved = true; }
     catch (error) { notice(`Couldn't hold it: ${error.detail || error.message}`); }
     finally {
       sending.delete(p.url);

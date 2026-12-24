@@ -230,24 +230,25 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
   const demo = await browser.startDemo();
   try {
     const held = [], sent = [];
-    let release, stall, saved; // the board: a reading held open across the save, then one that has it
+    let release, gates = [];
+    const saved = {}; // the board: readings held open across the saves, then one that has them
     const delivered = new Promise((done) => { release = done; }); // a session slow to take the task
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
       p.on("request", (r) => r.url().endsWith("/compose") && sent.push(r.postData()));
       await p.route("**/compose", async (route) => { await delivered; await route.continue(); });
       await p.route("**/api/prs", async (route) => {
-        const has = saved, wait = stall?.promise;
-        stall = null; await wait;
+        const has = { ...saved };
+        await gates.shift()?.promise;
         try {
           const response = await route.fetch(), data = await response.json();
-          if (has) data.prs.find((x) => x.number === 412).held = has;
+          for (const p of data.prs) if (has[p.number]) p.held = has[p.number];
           await route.fulfill({ response, json: data });
         } catch { /* the page dropped it, or closed */ }
       });
       await p.route("**/api/prs/hold", async (route) => {
         const body = route.request().postDataJSON();
-        saved = { ...body, kind: body.until ? "later" : "held", at: Date.now() / 1000 }; // as the route answers
-        held.push(body); await route.fulfill({ json: saved });
+        saved[body.number] = { ...body, kind: body.until ? "later" : "held", at: Date.now() / 1000 }; // as the route answers
+        held.push(body); await route.fulfill({ json: saved[body.number] });
       });
     });
     const line = page.locator(".prs-view article", { hasText: "#412" });
@@ -276,26 +277,39 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     assert.equal(await line.locator("textarea").inputValue(), "\u{1F600}".repeat(2001));
     const again = `${" again".repeat(330)}${"\u{1F600}".repeat(6)}`; // 2,000 characters in all
     await line.locator("textarea").fill(`Split it.\nThen${again}`);
-    stall = Promise.withResolvers();
-    const late = stall, asked = page.waitForRequest((r) => r.url().endsWith("/api/prs"));
+    gates = [Promise.withResolvers(), Promise.withResolvers()];
+    const [late, next] = gates, asked = page.waitForRequest((r) => r.url().endsWith("/api/prs"));
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // a reading begun before the save
     await asked;
     await line.locator(".pr-hold [type=submit]").click();
     const until = () => held[0].until, shown = async () => line.locator(".pr-held").textContent(), want = async () => `Later: after ${await page.evaluate((u) => new Date(u * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), until())}: Split it.\nThen${again}`;
     await line.locator(".pr-held", { hasText: "Later: after" }).waitFor({ timeout: 5000 }); // over the demo's own hold: shown while the task waits, and after the board is read again
     assert.equal(await shown(), await want());
+    // A second, short Later on another line, over by the time the old reading lands: it shows no
+    // hold then, and the first keeps its own.
+    const other = page.locator(".prs-view article", { hasText: "#388" });
+    await other.locator("[data-pr-open]").click();
+    await other.getByRole("button", { name: "Later" }).click();
+    await other.locator("input[name=when]").fill("in 5m");
+    await other.locator(".pr-hold [type=submit]").click();
+    await other.locator(".pr-held", { hasText: "Later: after" }).waitFor({ timeout: 5000 });
     await page.getByRole("searchbox", { name: "Find a pull request" }).dispatchEvent("input"); // redrawn
     assert.equal(await shown(), await want());
-    const read = () => page.waitForResponse((r) => r.url().endsWith("/api/prs")).then(() => page.waitForTimeout(300)); // and drawn
-    for (const reading of [() => late.resolve(), () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))]) { // the reading from before the save, then one after that has it
-      const drawn = read();
-      reading();
-      await drawn;
-      assert.equal(await shown(), await want());
-    }
+    await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 600000);
+    delete saved[388]; // over: the board reads no hold on it now
+    const asks = page.waitForRequest((r) => r.url().endsWith("/api/prs"));
+    late.resolve(); // the reading from before the saves, drawn once the next is asked for
+    await asks;
+    assert.equal(await shown(), await want());
+    assert.equal(await other.locator(".pr-held").count(), 0);
+    const drawn = page.waitForResponse((r) => r.url().endsWith("/api/prs")).then(() => page.waitForTimeout(300));
+    next.resolve(); // then one that has them
+    await drawn;
+    assert.equal(await shown(), await want());
+    assert.equal(await other.locator(".pr-held").count(), 0);
     release();
     await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Sent to"));
-    assert.equal(held.length, 1);
+    assert.equal(held.length, 2);
     assert.deepEqual([held[0].number, held[0].head, held[0].reason], [412, (412).toString(16).padStart(40, "0"), `Split it.\nThen${again}`]);
     assert.ok(sent.length === 1 && sent[0].includes(`: Split it. Then${again}. If that reason`));
     assert.equal(new Date(held[0].until * 1000).getUTCHours(), 22); // tonight, in the browser's UTC
