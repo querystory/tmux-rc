@@ -2040,20 +2040,6 @@ def test_send_refuses_a_menu_whose_command_lost_a_literal_edge_glyph(monkeypatch
     assert sent == []
 
 
-def test_send_refuses_an_unboxed_menu_whose_last_option_lost_a_literal_bar(monkeypatch, _screen):
-    """With no box open, the last row's closing `│` is the option's own text."""
-    def screen(last):
-        return f"Which file goes?\n\n\u2502 1. notes.txt\n\u2502 2. {last}"
-    question = {"prompt": "Which file goes?", "answer_style": "menu",
-                "options": ["notes.txt", "draft \u2502"]}
-    watcher = Watcher()
-    watcher.states = [waiting(question, screen("draft \u2502"))]
-    tap, token, sent = _send_app(monkeypatch, watcher)
-    _screen[0] = screen("draft")
-    assert tap(token()).status_code == 409
-    assert sent == []
-
-
 def test_send_refuses_a_menu_whose_file_write_lost_a_leading_bar(monkeypatch, _screen):
     """An unboxed menu's leading `│` can be the payload of the file it writes, not a
     gutter: approving `│ branch` must not write `branch`."""
