@@ -5,7 +5,9 @@
 Reads the capture TMUXRC_LLM_CAPTURE names (README, "Replaying calls"). `--prompt` is an
 edited copy of one openbus/*.txt prompt or fragment: its text replaces that file's (`--base`,
 by default the file of the same name in this checkout) inside each captured system prompt.
-New costs are priced at TMUXRC_IN_PER_M / TMUXRC_OUT_PER_M, so set them for another model.
+Old and new costs are both today's price of the tokens, each at its own model's rates:
+TMUXRC_IN_PER_M / TMUXRC_OUT_PER_M are the configured model's, and `--rates IN OUT` gives
+`--model`'s. A call on a model of unknown rates shows no cost.
 """
 
 from __future__ import annotations
@@ -25,6 +27,21 @@ from dotenv import load_dotenv
 from openbus.config import dotenv_path
 
 
+def _amount(value) -> bool:
+    return type(value) in (int, float) and 0 <= value < 1e15  # not NaN, not infinite
+
+
+def is_call(rec) -> bool:
+    """Whole and well typed: a bad field found later would be found after paying for a call."""
+    return (
+        isinstance(rec, dict) and "output" in rec and _amount(rec.get("ts"))
+        and all(isinstance(rec.get(k), str) for k in ("kind", "dest", "model", "text"))
+        and all(k in rec and isinstance(rec[k], str | None) for k in ("prompt", "thinking"))
+        and isinstance(usage := rec.get("usage"), list) and len(usage) == 4
+        and all(map(_amount, usage))
+    )
+
+
 def load(path: str, kind: str) -> tuple[list[dict], float | None, int]:
     """Every captured call of `kind`, oldest first, with its system prompt; how many such
     calls a day the longest unbroken file holds (None under an hour); and how many calls
@@ -38,19 +55,22 @@ def load(path: str, kind: str) -> tuple[list[dict], float | None, int]:
             for line in f:
                 try:
                     rec = json.loads(line)
-                    if "system" in rec:
+                except ValueError:
+                    continue  # cut off by a crash mid-write
+                if isinstance(rec, dict) and "system" in rec:
+                    if isinstance(rec["system"], str) and isinstance(rec.get("prompt"), str):
                         prompts[rec["prompt"]] = rec["system"]
-                        continue
-                    seen.append(float(rec["ts"]))
-                    if rec["kind"] != kind:
-                        continue
-                    made += 1  # one that lost its prompt still happened
-                    if rec["prompt"] is not None and rec["prompt"] not in prompts:
-                        lost += 1
-                        continue
-                    mine.append({**rec, "system": prompts.get(rec["prompt"])})
-                except (ValueError, TypeError, KeyError):
-                    continue  # cut off by a crash mid-write, or not a capture line
+                    continue
+                if not is_call(rec):
+                    continue
+                seen.append(rec["ts"])
+                if rec["kind"] != kind:
+                    continue
+                made += 1  # one that lost its prompt still happened
+                if rec["prompt"] is not None and rec["prompt"] not in prompts:
+                    lost += 1
+                    continue
+                mine.append({**rec, "system": prompts.get(rec["prompt"])})
         span = max(seen) - min(seen) if seen else 0  # the gap between files is unknown
         rates.append((span, made / (span / 86400) if span >= 3600 else None))
         calls += mine
@@ -58,8 +78,37 @@ def load(path: str, kind: str) -> tuple[list[dict], float | None, int]:
 
 
 def lines(output) -> list[str]:
-    """For the diff, with control characters escaped: an answer can echo a terminal's."""
-    return json.dumps(output, indent=1, sort_keys=True, ensure_ascii=False).splitlines()
+    """For the diff, with every nonprinting character escaped: an answer can echo a terminal's,
+    and an invisible difference is still one. The only raw newlines are json.dumps's own."""
+    text = json.dumps(output, indent=1, sort_keys=True, ensure_ascii=False)
+    return "".join(c if c == "\n" or c.isprintable() else json.dumps(c)[1:-1]
+                   for c in text).split("\n")
+
+
+def pricer(llm, endpoint, named: str | None, given: list[float] | None):
+    """cost(model, usage) in USD, or None where the model's rates aren't known."""
+    configured = endpoint.model if endpoint else llm._MODEL  # noqa: SLF001
+    is_set = all(os.environ.get(f"TMUXRC_{way}_PER_M") for way in ("IN", "OUT"))
+
+    def rates(model: str):
+        if given and model == named:
+            return given
+        if model == configured and (is_set or (not endpoint and model == llm.DEFAULT_MODEL)):
+            return (llm._COMPAT_IN_PER_M, llm._COMPAT_OUT_PER_M) if endpoint else (  # noqa: SLF001
+                llm.rates())
+        if endpoint:
+            return None
+        if model in llm._RATES:  # noqa: SLF001
+            return llm.rates(model)
+        return llm.DEFAULT_RATES if model == llm.DEFAULT_MODEL else None
+
+    def cost(model: str, usage) -> float | None:
+        if (per_m := rates(model)) is None:
+            return None
+        in_tok, cached, out_tok, _ = usage
+        # As the daemon does: a compatible endpoint's cached input has no known discount.
+        return llm.gemini_cost(in_tok, 0 if endpoint else cached, out_tok, per_m)
+    return cost
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -69,10 +118,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--prompt", type=Path, help="candidate prompt file")
     ap.add_argument("--base", type=Path, help="the prompt file it replaces")
     ap.add_argument("--model", help="candidate model (default: each call's own), same endpoint")
+    ap.add_argument("--rates", type=float, nargs=2, metavar=("IN", "OUT"),
+                    help="--model's USD per 1M tokens")
     ap.add_argument("--capture", help="capture file (default: TMUXRC_LLM_CAPTURE)")
     a = ap.parse_args(argv)
     if a.n < 1:
         ap.error("-n must be at least 1")
+    if a.rates and not (a.model and all(map(_amount, a.rates))):
+        ap.error("--rates needs --model, and two prices")
     load_dotenv(dotenv_path())  # the daemon's configuration and credentials, before llm reads them
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")
     from openbus import classify, llm, llm_compatible  # they read their environment at import
@@ -80,12 +133,16 @@ def main(argv: list[str] | None = None) -> int:
     path = a.capture or os.environ.get("TMUXRC_LLM_CAPTURE")
     if not path:
         sys.exit("No capture: set TMUXRC_LLM_CAPTURE (README, Replaying calls) or pass --capture")
-    calls, per_day, lost = load(path, a.kind)
+    try:
+        calls, per_day, lost = load(path, a.kind)
+    except OSError as e:
+        sys.exit(f"Capture not read: {e}")
     if not calls:
         sys.exit(f"No {a.kind} calls in {path}")
     llm._TRACE_LOG = ""  # the replay is not traffic  # noqa: SLF001
     endpoint = llm_compatible.classifier_endpoint()
     dest = llm.destination(endpoint)
+    cost = pricer(llm, endpoint, a.model, a.rates)
 
     def composed(text: str) -> str:  # a parser template with its fragments filled in
         return classify.compose_prompt(lambda name: text if name == "parser_prompt.txt" else
@@ -98,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
         if not base.strip():
             sys.exit(f"{a.base or a.prompt.name}: nothing to replace")
     old = new = 0.0
-    done = changed = failed = 0
+    done = priced = changed = failed = 0
     skipped = Counter()
     for c in calls[-a.n:]:
         system = c["system"]
@@ -119,12 +176,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{c['ts']:.0f}  error: {e!r}")
             continue
         done += 1
-        old += c["usage"][3]
-        new += usage[3]
+        was, now = cost(c["model"], c["usage"]), cost(llm._MODEL, usage)  # noqa: SLF001
+        price = "cost unknown"
+        if was is not None and now is not None:
+            priced += 1
+            old += was
+            new += now
+            price = f"${was:.6f} -> ${now:.6f}"
         diff = list(difflib.unified_diff(lines(c["output"]), lines(out), "old", "new", lineterm=""))
         changed += bool(diff)
         verdict = "changed" if diff else "same"
-        print(f"{c['ts']:.0f}  ${c['usage'][3]:.6f} -> ${usage[3]:.6f}  {verdict}")
+        print(f"{c['ts']:.0f}  {price}  {verdict}")
         if diff:
             print("\n".join(diff[2:]))  # without the ---/+++ header
     if lost:
@@ -132,11 +194,15 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\n{done} replayed, {changed} changed, {failed} failed")
     for why, n in skipped.items():
         print(f"{n} skipped: {why}")
-    if done:
-        print(f"total ${old:.4f} -> ${new:.4f}, per call ${old / done:.6f} -> ${new / done:.6f}")
-    if done and per_day:
+    if priced < done:
+        print(f"{done - priced} left out of the costs: a model's rates aren't known "
+              "(--rates, TMUXRC_IN_PER_M / TMUXRC_OUT_PER_M)")
+    if priced:
+        print(f"total ${old:.4f} -> ${new:.4f}, "
+              f"per call ${old / priced:.6f} -> ${new / priced:.6f}")
+    if priced and per_day:
         print(f"a month at {per_day:.3g} {a.kind} calls/day: "
-              f"${old / done * per_day * 30:.2f} -> ${new / done * per_day * 30:.2f}")
+              f"${old / priced * per_day * 30:.2f} -> ${new / priced * per_day * 30:.2f}")
     return 0 if done else 1
 
 

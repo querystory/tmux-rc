@@ -529,11 +529,15 @@ thought to write down, not the mix your fleet actually sends. Setting
 `TMUXRC_LLM_CAPTURE` in the daemon's environment keeps each classifier and summary call
 that returned an answer whole: the full system prompt (each distinct one written once),
 the full input (pane text, but also transcript excerpts for session reports and page
-text for scratch descriptions), the thinking level, the answer and its tokens. The trace
+text for scratch descriptions), the thinking level sent, the answer and its tokens. A
+one-line summary is kept, and compared, as the app shows it: its first 200 characters. The trace
 log can't serve here, since it keeps only a screen's tail and never the prompt. `make
 llm-replay ARGS="--kind parse -n 50 --prompt FILE"` (or `--model M`) reruns the latest
 calls of one kind under the candidate and prints each call's old and new cost, the
-answers that changed, and a monthly projection from how often that kind answered. A
+answers that changed, and a monthly projection from how often that kind answered. Both
+costs are today's price of the tokens at each call's own model's rates; give a candidate
+model's with `--rates IN OUT` (USD per 1M tokens), or a model tmux-rc has no rates for
+shows no cost. A
 replay goes only to the endpoint (URL, or Vertex project and region) and model the call
 was captured on, unless `--model` names another model there. Failed calls, screenshot
 calls, the digest and Live Mode are not captured. The capture holds private text like
