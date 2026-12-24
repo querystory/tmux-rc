@@ -2817,7 +2817,10 @@ def expunge_preview(pane_id: str, birth: str):
         if isinstance(e.__cause__, expunge.Empty):
             return {"nothing": True}
         raise
-    return {"harness": s.harness, "session_id": s.session_id,
+    size = None  # the transcript's, for Move's consent; unreadable just goes unnamed
+    with suppress(OSError, ValueError):
+        size = sum(p.stat().st_size for p in handoff.transcript_paths(s))
+    return {"harness": s.harness, "session_id": s.session_id, "size": size,
             "files": [p.name for p in own], "shared": [p.name for p in shared]}
 
 
