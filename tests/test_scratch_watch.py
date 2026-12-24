@@ -88,12 +88,10 @@ def test_incremental_create_modify_and_delete_skip_untouched_folders(tmp_path, m
             await _wait_until(lambda: bool((index.get("ridge") or {}).get("thumb")))
             assert set(read_names) == {"ridge"}
 
-            # Hidden files (.git, .meta.json.tmp, .archive) never trigger re-reads of live cards.
+            # Top-level dot dirs (.archive, .hidden) and loose files never touch live cards.
             read_names.clear()
-            (tmp_path / "harbor" / ".git").mkdir()
-            (tmp_path / "harbor" / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
-            (tmp_path / "harbor" / ".meta.json.tmp").write_text("{}")
             _folder(tmp_path / ".archive", "archived", 4000, {"title": "Archived"})
+            _folder(tmp_path / ".hidden", "secret", 4000, {"title": "Hidden"})
             (tmp_path / "loose.html").write_text("loose")
             await asyncio.sleep(0.15)
             assert "harbor" not in read_names and "meadow" not in read_names
@@ -170,24 +168,37 @@ def test_pending_folder_transitions_after_sixty_seconds_without_fs_event(tmp_pat
     asyncio.run(scenario())
 
 
-def test_eager_refresh_reflects_archive_and_unarchive_immediately(tmp_path):
+def test_archive_and_restore_update_index_without_watcher_events(tmp_path, monkeypatch):
     _folder(tmp_path, "alpha", 1000, {"title": "Alpha"})
     _folder(tmp_path, "beta", 2000, {"title": "Beta"})
+    gate = asyncio.Event()
+
+    async def quiet_watch(*_a, stop_event=None, **_kw):
+        waiters = [asyncio.create_task(gate.wait())]
+        if stop_event is not None:
+            waiters.append(asyncio.create_task(stop_event.wait()))
+        try:
+            await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in waiters:
+                task.cancel()
+        if False:
+            yield set()  # pragma: no cover
+
+    monkeypatch.setattr(watchfiles, "awatch", quiet_watch)
 
     async def scenario():
-        # Huge debounce proves refresh() updates before watchfiles delivers anything.
-        index = ScratchIndex(tmp_path, debounce=5000)
+        index = ScratchIndex(tmp_path)
         index.start()
         try:
             assert await asyncio.wait_for(index.wait_ready(), 5.0)
             assert [i["name"] for i in index.listing()] == ["beta", "alpha"]
+            # No manual index.refresh() and no watcher events: act() refreshes eagerly.
             assert scratch.act(tmp_path, "archive", ["alpha"]) == ["alpha"]
-            index.refresh(["alpha"])
             assert [i["name"] for i in index.listing()] == ["beta"]
             assert [i["name"] for i in index.listing(archived=True)] == ["alpha"]
 
             assert scratch.act(tmp_path, "unarchive", ["alpha"]) == ["alpha"]
-            index.refresh(["alpha"])
             assert [i["name"] for i in index.listing()] == ["beta", "alpha"]
         finally:
             await index.stop()
@@ -332,7 +343,13 @@ def test_push_manager_landed_uses_scratch_index_without_scandir(tmp_path, monkey
             service.store.upsert(subscription())
 
             real_scandir = push.os.scandir
-            monkeypatch.setattr(push.os, "scandir", lambda *_: pytest.fail("unexpected scandir"))
+
+            def no_root_scandir(path="."):
+                if Path(path) == root:
+                    pytest.fail("unexpected scandir of scratch root")
+                return real_scandir(path)
+
+            monkeypatch.setattr(push.os, "scandir", no_root_scandir)
 
             service.landed()
             assert sender.payloads == [] and settled == ["old"]
@@ -443,5 +460,236 @@ def test_single_folder_reads_and_mutations_use_active_index_without_find(tmp_pat
         assert scratch._active_index(tmp_path) is None
         assert scratch.named(tmp_path, "meadow")["title"] == "Meadow"
         assert len(find_calls) == 1
+
+    asyncio.run(scenario())
+
+
+def test_opened_and_changes_fallback_do_not_deadlock_while_registered(tmp_path):
+    _folder(tmp_path, "harbor", 1000, {"title": "Harbor"})
+    index = ScratchIndex(tmp_path)
+    # Simulate the window where index is registered in scratch._INDEXES while inactive.
+    scratch.register_index(index._root_paths, index)
+    try:
+        assert index.changes() == scratch.changes(tmp_path)
+        assert [r["title"] for r in index.opened([], 5)] == ["Harbor"]
+    finally:
+        scratch.unregister_index(index._root_paths, index)
+
+
+def test_hidden_symlink_target_edit_refreshes_visible_folder(tmp_path):
+    page = tmp_path / "linked"
+    page.mkdir()
+    target = page / ".source.html"
+    target.write_text("<title>Draft One</title>")
+    (page / "index.html").symlink_to(".source.html")
+
+    async def scenario():
+        index = ScratchIndex(tmp_path, debounce=30)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            assert index.get("linked")["title"] == "Draft One"
+            target.write_text("<title>Draft Two</title>")
+            await _wait_until(lambda: (index.get("linked") or {}).get("title") == "Draft Two")
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_recent_ordering_tracks_asset_directory_deletions(tmp_path):
+    now = int(time.time())
+    older = _folder(tmp_path, "older", now - 3600, page="<title>Older</title>")
+    assets = older / "assets"
+    assets.mkdir()
+    img = assets / "chart.png"
+    img.write_bytes(b"png")
+    for p in (older, assets, img, older / "index.html"):
+        os.utime(p, (now - 3600, now - 3600))
+    _folder(tmp_path, "newer", now - 100, page="<title>Newer</title>")
+
+    async def scenario():
+        index = ScratchIndex(tmp_path, debounce=30)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            assert [r["href"] for r in index.opened([], 5)] == ["newer/", "older/"]
+            # Deleting an image inside assets/ bumps assets/ dir mtime without touching index.html.
+            img.unlink()
+            await _wait_until(lambda: index.changes()["older"] > now - 100)
+            assert index.changes() == scratch.changes(tmp_path)
+            assert [r["href"] for r in index.opened([], 5)] == ["older/", "newer/"]
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_unreadable_draft_keeps_push_waiting_until_finished(tmp_path, monkeypatch):
+    root = tmp_path / "scratch"
+    page = _folder(root, "draft", 1000, {"title": "Draft", "pane": "%1"})
+    monkeypatch.setattr(push.scratch, "made_in", lambda *_: True)
+
+    async def scenario():
+        index = ScratchIndex(root, debounce=30)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            clock, watcher = [100.0], Watcher()
+            service, sender = manager(tmp_path, watcher, clock)
+            service.scratch, service.scratch_index = root, index
+            service.shoot = lambda _item: None
+            service.store.upsert(subscription())
+
+            service.landed()
+            (page / "meta.json").write_text('{"title": "Draft", "updating": "v2"}')
+            await _wait_until(lambda: (index.get("draft") or {}).get("revising") == "v2")
+            service.landed()
+            assert {name for name, _ in service._waiting} == {"draft"}
+
+            # Mid-rewrite: page removed and meta.json half-written -> scratch.read returns None,
+            # but the folder still exists on disk so PushManager must keep it in _waiting.
+            (page / "index.html").unlink()
+            (page / "meta.json").write_text('{"title": "Dr')
+            await _wait_until(lambda: index.get("draft") is None)
+            assert "draft" in index.revisions()
+            service.landed()
+            assert {name for name, _ in service._waiting} == {"draft"}
+
+            # Finishing the rewrite triggers the Updated notification.
+            (page / "index.html").write_text("<title>Draft v2</title>")
+            (page / "meta.json").write_text('{"title": "Draft"}')
+            await _wait_until(lambda: (index.get("draft") or {}).get("read"))
+            service.landed()
+            assert [p["title"] for p in sender.payloads] == ["Updated: Draft"]
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_push_manager_checks_pending_pages_across_scan_mode_switch(tmp_path, monkeypatch):
+    root = tmp_path / "scratch"
+    _folder(root, "wip", meta={"title": "Wip", "pane": "%1"}, page=None)
+    monkeypatch.setattr(push.scratch, "made_in", lambda *_: True)
+
+    async def scenario():
+        clock, watcher = [100.0], Watcher()
+        watcher.states = [{"pane_id": "%1", "activity": "running", "tool": "claude",
+                           "session": "dev", "window_name": "ui", "birth": "1"}]
+        index = ScratchIndex(root, debounce=30)
+        service, sender = manager(tmp_path, watcher, clock)
+        service.scratch, service.scratch_index = root, index
+        settled: list[str] = []
+        service.shoot = lambda _item: None
+        service.settled = lambda item: settled.append(item["name"])
+        service.store.upsert(subscription())
+
+        # First scan runs in fallback disk mode while index is inactive: wip is pending.
+        service.landed()
+        assert {name for name, _ in service._waiting} == {"wip"}
+
+        # Page lands before the index becomes active; next tick switches disk -> index mode.
+        (root / "wip" / "index.html").write_text("<title>Wip</title>")
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            service.landed()
+            assert [p["title"] for p in sender.payloads] == ["Ready: Wip"]
+            assert settled == ["wip"]
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_root_replacement_recovers_and_rewatches_new_directory(tmp_path):
+    root = tmp_path / "scratch"
+    _folder(root, "before", 1000, {"title": "Before"})
+
+    async def scenario():
+        index = ScratchIndex(root, debounce=30)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            assert [i["name"] for i in index.listing()] == ["before"]
+
+            # Replace the scratch directory with a brand-new inode.
+            root.rename(tmp_path / "scratch-old")
+            _folder(root, "after", 2000, {"title": "After"})
+
+            # Immediately reflects the replacement directory without serving stale cards.
+            assert [i["name"] for i in index.listing()] == ["after"]
+
+            # Watcher restarts on the new inode and picks up further incremental edits.
+            await _wait_until(lambda: index.active)
+            _folder(root, "newer", 3000, {"title": "Newer"})
+            await _wait_until(lambda: index.get("newer") is not None)
+            assert [i["name"] for i in index.listing()] == ["newer", "after"]
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_act_reports_completed_move_even_if_index_refresh_fails(tmp_path, monkeypatch):
+    _folder(tmp_path, "alpha", 1000, {"title": "Alpha"})
+    _folder(tmp_path, "beta", 2000, {"title": "Beta"})
+
+    async def scenario():
+        index = ScratchIndex(tmp_path, debounce=5000)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            monkeypatch.setattr(index, "refresh", lambda _names: (_ for _ in ()).throw(
+                RuntimeError("boom")))
+            assert scratch.act(tmp_path, "archive", ["alpha"]) == ["alpha"]
+            assert not index.active
+            assert [i["name"] for i in scratch.listing(tmp_path)] == ["beta"]
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_publish_sync_rechecks_disk_under_lock_despite_stale_cache(tmp_path, monkeypatch):
+    from openbus import scratch_publish
+
+    root = tmp_path / "scratch"
+    page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
+    monkeypatch.setenv("TMUXRC_SCRATCH_PUBLISH", "gs://bucket/prefix")
+    monkeypatch.setenv("TMUXRC_SCRATCH_PUBLISH_URL", "https://pub.example")
+    (tmp_path / "state").mkdir()
+    monkeypatch.setattr(scratch_publish, "store", lambda: tmp_path / "state" / "publish.json")
+    gate = asyncio.Event()
+
+    async def quiet_watch(*_a, stop_event=None, **_kw):
+        waiters = [asyncio.create_task(gate.wait())]
+        if stop_event is not None:
+            waiters.append(asyncio.create_task(stop_event.wait()))
+        try:
+            await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in waiters:
+                task.cancel()
+        if False:
+            yield set()  # pragma: no cover
+
+    monkeypatch.setattr(watchfiles, "awatch", quiet_watch)
+
+    async def scenario():
+        index = ScratchIndex(root)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            # External writer starts revising the folder while watcher hasn't delivered yet.
+            (page / "meta.json").write_text(
+                '{"title": "Site", "publish": "https://pub.example/site/", "updating": "v2"}'
+            )
+            # Cached read is still stale, but _sync must check disk fresh and skip uploading.
+            assert not scratch.named(root, "site")["revising"]
+            assert scratch_publish._sync(root, "site", tmp_path) is False
+        finally:
+            await index.stop()
 
     asyncio.run(scenario())

@@ -183,6 +183,19 @@ def _active_index(root: Path):
         return _INDEXES.get(real)
 
 
+def _notify_index(root: Path, names) -> None:
+    """Eagerly refresh `names` on an active index; drop the index if refresh raises so a
+    committed disk mutation still reports success and callers fall back to disk."""
+    if (idx := _active_index(root)) is None:
+        return
+    try:
+        idx.refresh(names)
+    except Exception:
+        logger.warning("scratch: index refresh failed; falling back to on-disk scans",
+                       exc_info=True)
+        idx.invalidate()
+
+
 def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
     """{name: [(mtime, path)]} of every file in the folders of scratch under `top` (scratch
     or one folder), never descending into a hidden directory (.git) nor following a
@@ -367,8 +380,8 @@ def act(root: Path, action: str, names: list[str]) -> list[str]:
     archive_dir = scratch_markdown.ARCHIVE
     with _ACT:  # overlapping batches (a Delete and a Restore) never share a folder midway
         done = _act(root, action, names, archive_dir)
-    if action != "delete" and done and (idx := _active_index(root)) is not None:
-        idx.refresh(done)
+    if action != "delete" and done:
+        _notify_index(root, done)
     return done
 
 
@@ -504,8 +517,16 @@ def _newest(folder: str | Path) -> float | None:
     return max(times, default=None)
 
 
+def folder_newest(folder: str | Path) -> float:
+    """Newest non-hidden, non-thumbnail entry mtime in `folder` (`0.0` if empty/gone)."""
+    with suppress(OSError):
+        return _newest(folder) or 0.0
+    return 0.0
+
+
 def opened(root: Path, visits: list[tuple[str, float]], n: int,
-           states: list[dict] = (), *, cached: dict[str, dict] | None = None) -> list[dict]:
+           states: list[dict] = (), *, cached: dict[str, dict] | None = None,
+           newest: dict[str, float] | None = None) -> list[dict]:
     """The first `n` folders of scratch by when each was last opened (`visits`, (name,
     when)) or changed (changes): the title and link the gallery gives each, whether its page
     is still in progress or being updated (not stopped), and that time."""
@@ -515,8 +536,10 @@ def opened(root: Path, visits: list[tuple[str, float]], n: int,
         found = list(islice(((item, t) for name, t in sorted(at.items(), key=lambda a: -a[1])
                              if (item := read(root, root / name))), n))
     else:
-        at = {name: max(i["updated"], i["named"], seen.get(name, 0))
-              for name, i in cached.items()}
+        when_of = newest if newest is not None else {
+            name: max(i["updated"], i["named"]) for name, i in cached.items()
+        }
+        at = {name: max(when_of.get(name, 0.0), seen.get(name, 0)) for name in cached}
         found = [(dict(cached[name]), t)
                  for name, t in sorted(at.items(), key=lambda a: -a[1])[:n]]
     _progress([i for i, _ in found], states)
@@ -531,10 +554,10 @@ def _link(i: dict, at: float) -> dict:
             "pending": i["pending"] and live, "updating": i["revising"] if live else ""}
 
 
-def named(root: Path, name: str) -> dict | None:
+def named(root: Path, name: str, *, fresh: bool = False) -> dict | None:
     """The card of the folder of scratch called `name`, None for any name that is not one
     folder directly in it (a path, absolute or climbing out)."""
-    return read(root, root / name) if name and Path(name).name == name else None
+    return read(root, root / name, fresh=fresh) if name and Path(name).name == name else None
 
 
 def maker(root: Path, name: str, states: list[dict],
@@ -705,8 +728,8 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
             replace(meta, root, write, exclusive=fresh)
     except (OSError, ValueError):
         return False
-    if meta.parent.parent == root and (idx := _active_index(root)) is not None:
-        idx.refresh((meta.parent.name,))
+    if meta.parent.parent == root:
+        _notify_index(root, (meta.parent.name,))
     return True
 
 
