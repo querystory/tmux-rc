@@ -388,7 +388,8 @@ class Session:
             ):
                 role = "user" if kind == "session.input_transcript.delta" else "model"
                 start = event.get("start_ms", 0)
-                # Display grouping only: never use transcript timing to trigger tools.
+                # Grouping for display, and the word boundary a relay's words are checked
+                # against (_not_theirs); never a trigger for a tool.
                 new = start - self.caption_end.get(role, start) > 1500
                 self.caption_end[role] = event.get("end_ms", start)
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals

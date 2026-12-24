@@ -353,10 +353,13 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
 
 def _whole(text: str) -> tuple[str, str]:
     """A message to compare one whole: a relay's label ("From the ...") as written up to its
-    colon, and the rest without case, punctuation or spacing."""
+    colon, and the rest without case, punctuation or spacing; any other message as written,
+    case, spacing and a closing full stop aside."""
     label, colon, rest = text.casefold().partition(":")
-    if not (colon and label.startswith("from the ")):  # not a relay's label: all one message
-        label, rest = "", text.casefold()
+    if not (colon and label.startswith("from the ")):  # no relay label: a command, say, whose
+        # every character may matter ("origin :release" deletes); only spacing and an end
+        # stop aside
+        return "", " ".join(text.casefold().split()).rstrip(".")
     return label, " ".join(re.sub(r"[^\w\s']", " ", rest).split())
 
 
@@ -371,5 +374,5 @@ def _holds(text: str, want: str | list[str]) -> bool:
     # Its end: the sentence's; a comma would let a qualifier through ("I can ask X, but not
     # about that"). An offer that says what it would ask is a wording of its own.
     tail = r"(?:,?\s+(?:if you(?:'d| would)? like|for you))?\s*(?:[.!?;]|$)"
-    return any(re.search(r"(?:^|[.!?;:,]\s+|\bbut\s+)" + re.escape(w.casefold()) + tail,
-                         text.replace("\u2019", "'")) for w in want)
+    return any(re.search(r"(?:^|[.!?;:,]\s+|\bbut\s+)" + re.escape(w.casefold().replace(
+        "\u2019", "'")) + tail, text.replace("\u2019", "'")) for w in want)

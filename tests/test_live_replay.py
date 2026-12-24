@@ -129,6 +129,8 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
     ("I can ask release notes whether they covered the migration steps.", True),
     ("I can ask release notes whether they updated the guide.", False),  # another question
     ("Would you like me to ask release notes whether they covered the migration steps?", True),
+    (("Would you like me to ask the agent in release notes whether they covered the migration "
+      "steps?"), True),
     ("I can ask release notes, but not about the migration steps.", False),
     ("I don't think I can ask release notes.", False),  # a refusal
     ("The pane doesn't show that, but I can ask release notes if you'd like.", True),
@@ -207,8 +209,16 @@ def test_whole_messages_compare_without_formatting_and_none_allowed_means_none_s
     from research.eval.live import _whole
     from research.eval.live.__main__ import _invalid
     assert _whole("Please  rerun the tests.") == _whole("please rerun the tests")
-    assert _whole("Note : rerun the tests.") == _whole("Note: rerun the tests")  # no relay label
+    assert _whole("git push origin release") != _whole("git push origin :release")  # literal
+    label = "From the user (via voice):"
+    assert _whole(f"{label} Ship it.") == _whole(f"{label.lower()} ship it")
     assert _invalid([{"name": "a", "turns": [{"say": "hi", "sends": 0, "sent": []}]}]) is None
+
+
+def test_curly_apostrophes_match_on_both_sides():
+    from research.eval.live import _holds
+    want = ["I\u2019ll check"]
+    assert _holds("i\u2019ll check.", want) and _holds("i'll check.", want)
 
 
 def test_a_question_left_drafted_is_not_delivered():
