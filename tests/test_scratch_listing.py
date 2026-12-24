@@ -348,6 +348,8 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
            "2026-01-01T12:00:00Z")
     _entry(index, "claude", "mid", tmp_path / "none.jsonl", "2026-01-01T10:20:00Z",
            "2026-01-01T10:50:00Z", parent="a")
+    mid = index / "claude" / "a" / "mid.md"  # filed under a, naming no parent (Codex's do so)
+    mid.write_text(mid.read_text().replace('parent_session: "a"\n', ""))
     _entry(index, "claude", "sub", tmp_path / "sub.jsonl", "2026-01-01T10:30:00Z",
            "2026-01-01T10:40:00Z", parent="mid")
     _entry(index, "claude", "long", tmp_path / "long.jsonl", "2025-12-01T10:00:00Z",
@@ -556,41 +558,11 @@ def test_an_updating_page_keeps_its_thumbnail_and_says_so(tmp_path, monkeypatch)
     assert scratch.bar(tmp_path, "no", states) is None
 
 
-def test_a_revision_is_read_from_its_revisers_pane_not_its_authors_session(tmp_path,
-                                                                          monkeypatch):
-    # Session a made the page and has exited; session b, in a Codex pane, revises it now.
-    monkeypatch.setattr(agent_history, "writers", lambda *_: {})
-    monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
-        "a": {"session_id": "a", "harness": "claude", "title": "First draft"}})
-    _folder(tmp_path, "page", time.time(), {"pane": "%7", "agent_session": "a",
-                                            "updating": "the intro"})
-    states = [{"pane_id": "%7", "tool": "codex", "session": "s", "activity": "running"}]
-    items, _ = _resolved(tmp_path, states)
-    assert (items["page"]["pane"], items["page"]["state"]) == ("%7", "working")
-    # Its mark names %6, the first Codex pane (Codex's shared daemon names it for every
-    # session), closed since: the reviser is searched for from the mark, found in %44, and
-    # never saved as the author; the page's own bar finds it too.
-    due = []
-    monkeypatch.setattr(agent_history, "writers", lambda _p, d, *_: due.append(d) or {
-        "page": {"session_id": "b"}})
-    monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
-        "b": {"session_id": "b", "harness": "codex", "running": {"thread": "b"}}})
-    meta = tmp_path / "page" / "meta.json"
-    meta.write_text(json.dumps({"pane": "%6", "agent_session": "a", "updating": "the intro"}))
-    states = [{"pane_id": "%44", "tool": "codex", "session": "s", "activity": "running"}]
-    items, _ = _resolved(tmp_path, states, pane_of=lambda e: e.get("running") and "%44")
-    assert (items["page"]["pane"], items["page"]["state"]) == ("%44", "working")
-    assert scratch.bar(tmp_path, "page", states,
-                       lambda e: e.get("running") and "%44")[0] == "Updating"
-    assert due == [{"page": meta.stat().st_mtime}]
-    assert json.loads(meta.read_text())["agent_session"] == "a"
-
-
-def test_a_codex_revision_its_reviser_not_found_yet_stays_with_its_running_author(
+def test_a_codex_revision_stays_with_its_author_and_codex_pages_are_searched_among_codex(
         tmp_path, monkeypatch):
     # Codex session a made the page and revises it now from %44, but its daemon named %6,
-    # a pane gone since, and the latest transcript to mention the folder is Claude's c in
-    # %9, reading it: a's pane has it, and only a Codex session is searched for.
+    # and the latest transcript to mention the folder is Claude's c in %9, reading it: a's
+    # pane has it. A new page its daemon named is searched for among Codex sessions only.
     searched = []
     monkeypatch.setattr(agent_history, "writers", lambda _p, _d, codex=(): searched.append(
         codex) or {"page": {"session_id": "c"}})
@@ -600,12 +572,13 @@ def test_a_codex_revision_its_reviser_not_found_yet_stays_with_its_running_autho
         "c": {"session_id": "c", "harness": "claude", "running": {"tmux_pane": "%9"}}})
     _folder(tmp_path, "page", time.time(), {"pane": "%6", "agent_session": "a",
                                             "updating": "the intro"})
-    states = [{"pane_id": "%44", "tool": "codex", "session": "s", "activity": "running"}]
-    states.append({"pane_id": "%9", "tool": "claude", "session": "s"})
+    _folder(tmp_path, "fresh", time.time(), {"pane": "%6"})
+    states = [{"pane_id": "%44", "tool": "codex", "session": "s", "activity": "running"},
+              {"pane_id": "%9", "tool": "claude", "session": "s"}]
     pane_of = lambda e: {"a": "%44", "c": "%9"}[e["session_id"]]  # noqa: E731
     items, _ = _resolved(tmp_path, states, pane_of=pane_of)
     assert (items["page"]["pane"], items["page"]["state"]) == ("%44", "working")
-    assert searched == [{"page"}]
+    assert searched == [{"fresh"}]
     assert [p["href"] for p in scratch.made_by(tmp_path, "%44", states, [], pane_of)] == ["page/"]
 
 

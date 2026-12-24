@@ -285,8 +285,9 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history) which
   session was active when the folder appeared and mentioned its path, and writes the
   answer into `meta.json` as `"agent_session"`, marked generated, so each folder is
-  searched once. For a page being updated, the session asked for is the reviser's, active
-  when the `updating` mark was written; the author stays the page's owner after. The pane
+  searched once. A page being updated stays its author's, wherever that session runs: a
+  search for its reviser would take whoever last mentioned the folder, and an agent that
+  maps everyone's work mentions every folder. The pane
   named in `meta.json` stands only until the session is found, or when nobody can say
   where it runs (no agent-history), and never for Codex: its shared app server stamps
   every session's `meta.json` with its first pane, and a running app-server daemon's
@@ -297,10 +298,8 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   its own `$TMUX_PANE`, since the subagent runs in that pane; a worker in another pane
   rewrites it with its own when it starts. A folder only Codex's daemon could have named
   is searched for among Codex sessions, never a Claude session that merely read or
-  discussed it. A page being updated stays in the pane its `meta.json` names when that is
-  the agent's own (not Codex's), else with its author while that session runs in a pane:
-  the search takes whoever last mentioned the folder, and an agent that maps everyone's
-  work mentions every folder.
+  discussed it. A subagent's session counts as the session it is filed under in
+  agent-history's index, whether or not its entry names that parent.
 
 The reasoning behind the gallery, the sandbox, the sidecars and the archive is in the
 [design note](design/scratch-previews.md).
