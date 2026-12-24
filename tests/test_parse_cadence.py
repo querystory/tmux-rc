@@ -876,13 +876,16 @@ def test_a_tick_reads_the_batched_screen_unless_it_is_stale(monkeypatch):
     w._looked.clear()  # nothing newer read: only its age tells
     w._waves = Waves(time.monotonic() - 3, time.monotonic() - 2)  # waited too long
     w._tick_pane(pane)
+    w._looked.clear()
+    w._waves = Waves(time.monotonic() - 1.5, time.monotonic())  # a slow batch, just done
+    w._tick_pane(pane)
     w._waves = Waves(time.monotonic(), time.monotonic())
     with monkeypatch.context() as m:  # a resize of ours not yet settled
         m.setattr(W.fit, "resize_pending", lambda _pane_id: True)
         w._tick_pane(pane)
     w._waves = Waves(time.monotonic(), time.monotonic())
     w._tick_pane(pane, since=2.0)  # an input-driven read looks afresh
-    assert seen == [pane.id] * 4
+    assert seen == [pane.id] * 5
 
 
 def test_a_pass_reads_its_screens_in_one_batch_and_publishes_every_card(monkeypatch):
@@ -901,7 +904,11 @@ def test_a_pass_reads_its_screens_in_one_batch_and_publishes_every_card(monkeypa
     monkeypatch.setattr(W.tmux, "capture_panes", capture_panes)
     monkeypatch.setattr(W.tmux, "capture_pane",
                         lambda pid, mark_dim=False: alone.append(pid) or f"$ alone {pid}")
+    monkeypatch.setattr(W, "classify", lambda pane, text, **_kw: {
+        "activity": "idle", "events": [], "tool": "shell", "pane_id": pane.id})
     w._tick()
     assert batches == [["%0", "%1"]] and alone == ["%1"]
-    assert len(w.states) == 2  # both cards published this pass
-    assert [w.snapshots[p][-1]["text"] for p in ("%0", "%1")] == ["$ batched 0", "$ alone %1"]
+    for pane, screen in zip(panes, ("$ batched 0", "$ alone %1"), strict=True):
+        card = next(s for s in w.states if s.get("pane_id") == pane.id)
+        shot = next(h for h in w.snapshots[pane.id] if h["id"] == card["snapshot_id"])
+        assert card["activity"] == "idle" and shot["text"] == screen  # parsed, from it
