@@ -552,13 +552,12 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
                        if meter.text and fc.name in _CONSENT else (True, None))
             act = _act(websocket, session, call, watcher, meter, rec, ok, pid)
             result = await (_focusing(session, watcher, rec, act) if meter.text else act)
-            # one the window turned away (a picker up) holds keys like a refusal
-            _pending(meter, request, call, refused=result["status"] != "sent")
             if result["status"] == "sent":  # input went in: the window is in the conversation
                 meter.used.add(rec["pane_id"])
                 meter.reached.setdefault(request, rec["pane_id"])
                 meter.held.pop((_what(call), rec["pane_id"]), None)  # a key frees none
                 meter.asked.pop(rec["pane_id"], None)
+                _pending(meter, request, call)
                 if len(meter.reached) > REQUESTS_KEPT:
                     del meter.reached[next(iter(meter.reached))]
     finally:
@@ -606,27 +605,29 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
 
 
 def _said(meter: _Meter, fc) -> tuple | None:
-    """What a refusal holds a send by: what it sends (_what) and its pane; for a key, a send
+    """What a refusal holds a send by: what it sends (_what) and its pane; for a key, a text
     held for that pane, as a key acts on whatever is at its prompt."""
     what, pane = _what(fc), _pane_arg(fc)
     if fc.name == "press_key":
-        return next((k for k in meter.held if k[1] == pane), None)
+        return next((k for k in meter.held if k[1] == pane and isinstance(k[0], str)), None)
     return (what, pane) if what is not None else None
 
 
-def _what(fc) -> str | None:
-    """A send's content, exactly: a text's words, or an image's number and caption."""
+def _what(fc) -> str | tuple | None:
+    """A send's content, exactly: a text's words, or an image's (pinned) number and caption
+    as delivered."""
     if fc.name == "send_image_to_pane":
-        return f"image {_arg(fc, 'image_number')!r} {_arg(fc, 'caption')!r}"
+        return "image", repr(_arg(fc, "image_number")), repr(_arg(fc, "caption") or "")
     text = _arg(fc, "text")
     return text if isinstance(text, str) else None
 
 
 def _pending(meter: _Meter, request, call, *, refused: bool = False) -> None:
-    """The sends a request had refused at a pane, or turned away there, which its separate
-    keys wait behind (_other_pane): a refusal adds one, its delivery takes it away. A relay
-    refused for its wording (_honest) stays: its correction types and submits in one call,
-    and no delivery could be told apart as that correction rather than another draft."""
+    """The sends a request had refused at a pane, which its separate keys wait behind
+    (_other_pane): a refusal adds one, its delivery takes it away. A relay refused for its
+    wording (_honest) stays: its correction types and submits in one call, and no delivery
+    could be told apart as that correction rather than another draft. One the window turns
+    away (a picker up) is no refusal: the keys that answer the picker must still go."""
     what = _what(call)
     if what is not None:
         pending = meter.retried.setdefault((request, _pane_arg(call)), set())
