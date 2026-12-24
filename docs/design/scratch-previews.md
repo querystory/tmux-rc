@@ -42,7 +42,10 @@ since on a busy machine it held a blank gallery for a minute to label a few card
 then a pane that may not be the writer's (Codex's shared daemon names one) is not shown
 as if it were. What
 cannot take a partial answer still waits: the viewer's message box (a message sent to the
-wrong agent costs more), a pane's Links (kept a minute) and Live (told once a connection).
+wrong agent costs more) and Live (told once a connection). A pane's Links does not wait:
+matching every folder took longer than the app waits for an answer, so the last match
+answers at once and says it is pending while a newer one is made or an author is searched
+for, and the app asks again in two seconds.
 The page stays under the scratch sandbox like every other `/scratch/` response: one policy
 for the whole prefix is easier to trust than an exception for one path. That costs it the
 app's saved theme (no `localStorage` in an opaque origin), so it follows the system's, and
