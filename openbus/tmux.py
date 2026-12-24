@@ -7,6 +7,7 @@ to the session, so a human can stay attached at the same time.
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import logging
 import math
@@ -1216,8 +1217,36 @@ def send_transaction(pane_id: str):
         yield identity
 
 
+# One pass over the fleet (a watcher tick, a usage poll) asks after the same processes from
+# several places: each pane's tree is walked for Claude, for Codex, for the account's
+# environment, about four reads for every distinct one. Inside proc_pass() a process's
+# command line, name, environment and children are read once; stat is always read afresh,
+# since its foreground group is what tells an answered password prompt.
+_pass: contextvars.ContextVar[dict | None] = contextvars.ContextVar("proc_pass", default=None)
+_STEADY = ("cmdline", "comm", "environ", "task/")
+
+
+@contextmanager
+def proc_pass():
+    """Share proc_read's steady reads for the rest of this block, in this context and in
+    any copied from it (contextvars.copy_context) for a pool thread."""
+    token = _pass.set({})
+    try:
+        yield
+    finally:
+        _pass.reset(token)
+
+
 def proc_read(pid: int | str, name: str) -> str:
     """/proc/<pid>/<name>, or "" if the process is gone, unreadable, or there's no /proc."""
+    if (seen := _pass.get()) is not None and name.startswith(_STEADY):
+        if (key := (str(pid), name)) not in seen:
+            seen[key] = _proc_read(pid, name)
+        return seen[key]
+    return _proc_read(pid, name)
+
+
+def _proc_read(pid: int | str, name: str) -> str:
     try:
         with open(f"/proc/{pid}/{name}", encoding="utf-8", errors="replace") as f:
             return f.read()
