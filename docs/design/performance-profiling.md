@@ -118,10 +118,14 @@ timestamps, so it cannot tell which blocker ran during a specific stall interval
 match *individual* non-GC stalls directly to the probe's `time.monotonic()` clock, run a
 background watchdog thread that snapshots `sys._current_frames()` alongside
 `time.monotonic()` *while* the loop is overdue (as the `openbus/stall.py` watchdog on
-snapshot `2fce04486` does). Use `uvx py-spy record --format speedscope` to examine
-chronological sample sequence and relative durations across a recording (not exact
-`time.monotonic()` alignment, since `uvx` startup and attach overhead shift when sampling
-actually starts). Note that `gc.get_stats()`
+snapshot `2fce04486` does). Because a Python watchdog thread must acquire the GIL to run,
+it cannot sample while native code (a C extension, a long regex, a big encode, or GC)
+holds the GIL — its first sample arrives only after the GIL is released; for stalls the
+Python watchdog misses, use an out-of-process sampler such as `uvx py-spy record --native`
+or `perf`. Use `uvx py-spy record --format speedscope` to examine chronological sample
+sequence and relative durations across a recording (not exact `time.monotonic()`
+alignment, since `uvx` startup and attach overhead shift when sampling actually starts).
+Note that `gc.get_stats()`
 only reports collection *counts*, not pause *duration*, so it cannot by itself distinguish
 frequent short collections from multi-hundred-millisecond stalls. Keep process RSS
 separate from GC pause duration: large `str` payloads raise RSS without adding objects to
