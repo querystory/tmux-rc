@@ -381,6 +381,8 @@ def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
     block = doc.split("## The agent snippet\n\n", 1)[1].split("\n\n", 1)[0]
     shown = re.search(r"<pre>(.*?)</pre>", page, re.DOTALL).group(1)
     assert unescape(shown) == " ".join(line.strip() for line in block.splitlines())  # unwrapped
+    assert all(f"$TMUXRC_SCRATCH_URL/{t}-template/" in shown
+               for t in ("page", "pr-status", "diagram"))
     _folder(tmp_path, "one", 1000)
     assert '<section id="empty" hidden>' in scratch.page(tmp_path, [], [], STYLE)
 
