@@ -407,10 +407,22 @@ production prompt against the `live-relay-request` candidate ("the words that pi
 window or correct you are for you; deliver the request they carry, in the user's words"):
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
 case unchanged (26/33 to 29/33 in all). `venting_in_a_correction` extends that rule to
-frustration at the assistant, which rode along with a correction (Dec 15 session): 8/15 to
-14/15 (the miss reworded the correction). `strong_words_for_the_agent` holds the other side,
-the same words meant for the agent: 28/30 before, 29/30 after. Folding both drop rules into
-one sentence broke it, so each direction has an example instead. Saying both sides as what to do ("words the user aims at an agent, strong ones included, go to that agent whole") in place of "frustration at you is neither an ask nor a task": the full suite, three runs of all 16 cases, 45/48 before and 46/48 after; then five more runs of the four venting cases, eight in all: `venting_in_a_correction` 7/8 to 5/8 (two misses kept the "what the hell", one reworded the correction), `venting_alone`, `strong_words_for_the_agent` and `swearing_at_the_agent_in_a_relay` 8/8 on both. A kept "what the hell" is the miss to prefer: it errs toward the user's words reaching the agent. A word list in code was not considered: whom a word is meant for is the model's to read.
+frustration at the assistant, which rode along with a correction (Dec 15 session).
+
+Two wordings were tried, and the second ships. The first said "frustration at you is neither
+an ask nor a task": `venting_in_a_correction` 8/15 to 14/15 against the production prompt
+(the miss reworded the correction), and `strong_words_for_the_agent`, the same words meant
+for the agent, 28/30 to 29/30. Folding both drop rules into one sentence broke it, so each
+direction has an example instead. The shipped wording says both sides as what to do ("words
+the user aims at an agent, strong ones included, go to that agent whole"). Against the first
+wording, eight runs: `venting_in_a_correction` 7/8 to 5/8 (two misses kept the "what the
+hell", one reworded the correction); `venting_alone`, `strong_words_for_the_agent` and
+`swearing_at_the_agent_in_a_relay` 8/8 on both; the full suite, three runs of all 16 cases,
+45/48 to 46/48. The shipped prompt was not run against production directly; by these runs its
+gain is smaller than the first wording's 8/15 to 14/15, a trade made for positive wording.
+A kept "what the hell" is the miss to prefer: it errs toward the user's words reaching the
+agent. A word list in code was not considered: whom a word is meant for is the model's to
+read.
 
 ## Session report (`research/eval/report/`)
 
