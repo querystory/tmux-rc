@@ -348,17 +348,15 @@ def writers(pattern: str, due: dict[str, float], codex=frozenset(), slack: float
     appeared): the latest-started session active around that time whose transcript has a
     match of `pattern` (an ERE) ending in "/<name>". Latest, because a long-lived session
     that was merely open then (and passed the link on) started before the one that wrote
-    it. Names in `codex` were written by a Codex session, so only those count for them. One
-    grep reads every transcript active at some name's time, and no other: Python's re took
-    seconds per gigabyte."""
+    it. One grep reads every transcript active at some name's time, and no other: Python's
+    re took seconds per gigabyte. Only a Codex session counts for a name in `codex`."""
     entries = sorted(_entries(), key=lambda e: -_when(e.get("started")))
     by_id = {e.get("session_id"): e for e in entries}
     wanted = {}
     for e in entries:
         start, end = _when(e.get("started")) - slack, _when(e.get("last_active")) + slack
         if isinstance(e.get("source"), str) and (
-                names := {n for n, t in due.items() if start <= t <= end
-                          and (n not in codex or e.get("harness") == "codex")}):
+                names := {n for n, t in due.items() if start <= t <= end}):
             for source in _transcripts(e):
                 wanted.setdefault(source, (e, names))
     if not wanted:
@@ -376,6 +374,6 @@ def writers(pattern: str, due: dict[str, float], codex=frozenset(), slack: float
     found: dict[str, dict] = {}
     for source, (e, names) in wanted.items():  # the latest started wins
         for name in names - found.keys():
-            if (source, name) in hits:
+            if (source, name) in hits and (name not in codex or e.get("harness") == "codex"):
                 found[name] = _root(e, by_id)
     return found

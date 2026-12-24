@@ -217,7 +217,6 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "icon": meta.get("icon"),  # a Lucide name, drawn only if the app ships it
             # an update's writer is its reviser, searched for from its mark, never the author
             "session_id": None if updating else meta.get("agent_session"), "folder": folder,
-            "author": meta.get("agent_session"),  # the reviser's stand-in, where no pane is sure
             "href": quote(page.relative_to(root).as_posix() if page != index and not pending
                           else folder.name + "/"),
             "created": created, "updated": max(files)[0], "updating": updating,
@@ -228,6 +227,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "page": page, "pending": pending, "files": len(files),
             "listing": hash(frozenset(files)),  # its files and their mtimes: any one's change
             "revising": meta.get("updating", ""),  # its mark, pending a moment or not
+            "author": meta.get("agent_session"),  # a reviser's stand-in where no pane is sure
             "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet

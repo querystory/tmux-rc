@@ -858,3 +858,4 @@ def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
     _entry(index, "freehand", "garden", source, "2026-12-01T10:00:00Z", "2026-12-01T10:30:00Z")
     found = agent_history.writers(scratch._MENTION, {"garden-chart": at})
     assert found["garden-chart"]["session_id"] == "garden"
+    assert agent_history.writers(scratch._MENTION, {"garden-chart": at}, {"garden-chart"}) == {}

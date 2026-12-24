@@ -286,11 +286,7 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   session was active when the folder appeared and mentioned its path, and writes the
   answer into `meta.json` as `"agent_session"`, marked generated, so each folder is
   searched once. For a page being updated, the session asked for is the reviser's, active
-  when the `updating` mark was written; the author stays the page's owner after. Until
-  the reviser is found, a Codex page, or one whose named pane is gone, stays with its
-  author's pane while that session runs: the search runs in the background, and one that
-  misses is retried only minutes later, so the page would otherwise sit under no pane for
-  the whole update. The pane
+  when the `updating` mark was written; the author stays the page's owner after. The pane
   named in `meta.json` stands only until the session is found, or when nobody can say
   where it runs (no agent-history), and never for Codex: its shared app server stamps
   every session's `meta.json` with its first pane, and a running app-server daemon's
@@ -299,7 +295,10 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   its program restarts (a respawn, a resume); a page from another machine names some other
   server. An orchestrator that hands out a subagent's link writes `meta.json` with
   its own `$TMUX_PANE`, since the subagent runs in that pane; a worker in another pane
-  rewrites it with its own when it starts.
+  rewrites it with its own when it starts. A folder only Codex's daemon could have named
+  is searched for among Codex sessions, never a Claude session that merely read or
+  discussed it; and while such a page is being updated, it stays with its author's pane
+  as long as that session runs, rather than wait on the search for a reviser.
 
 The reasoning behind the gallery, the sandbox, the sidecars and the archive is in the
 [design note](design/scratch-previews.md).
