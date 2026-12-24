@@ -43,26 +43,26 @@ def _repo(cwd: str) -> tuple[str, str, set[str]] | None:
 @functools.cache  # per folder: a thousand gone batch folders share one surviving parent
 def _checkout(folder: Path) -> tuple[str, str, set[str]] | None:
     """Named once per repository, from its shared origin, else its main worktree's folder,
-    so every worktree shows one name whatever remote it fetches from. Its origins are the
-    shared one, as written and as insteadOf rewrites it, and this worktree's own: each a
-    host/owner/name a PR link can match."""
+    so every worktree shows one name whatever remote it fetches from. Its origins are every
+    URL origin has, shared and this worktree's own, as written and as insteadOf rewrites
+    them: each a host/owner/name a PR link can match."""
     common = _git("-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
         return None
     common = common.strip()
-    shared = _remote(_git("--git-dir", common, "remote", "get-url", "origin") or "")
-    written = _remote(_git("--git-dir", common, "config", "remote.origin.url") or "")
-    here = _remote(_git("-C", str(folder), "remote", "get-url", "origin") or "")
+    shared = _remote((_git("--git-dir", common, "remote", "get-url", "origin") or "").strip())
+    urls = [_git(*where, *ask) or "" for where in (("--git-dir", common), ("-C", str(folder)))
+            for ask in (("remote", "get-url", "--all", "origin"),
+                        ("config", "--get-all", "remote.origin.url"))]
     listing = _git("--git-dir", common, "worktree", "list", "--porcelain") or ""
     main = listing.partition("\n")[0].removeprefix("worktree ") or common
     name = shared[2] if shared else Path(main).name.removesuffix(".git")
-    return common, name, {_alias(r) for r in (shared, written, here) if r}
+    return common, name, {_alias(r) for u in "\n".join(urls).split() if (r := _remote(u))}
 
 
-def _remote(url: str) -> tuple[str, str, str] | None:
-    """(host, owner or group path, name) of a remote or PR URL (https, ssh or scp form);
-    None if it names no repository."""
-    url = url.strip()
+def _remote(url: str, pr: bool = False) -> tuple[str, str, str] | None:
+    """(host, owner or group path, name) of a remote URL (https, ssh or scp form), or with
+    `pr` of a PR link; None if it names no repository."""
     if "://" in url:
         try:
             host, path = urlsplit(url).hostname or "", urlsplit(url).path
@@ -72,7 +72,7 @@ def _remote(url: str) -> tuple[str, str, str] | None:
         host, _, path = url.partition(":")
         host = host.rpartition("@")[2]
     head, pull, number = path.rstrip("/").rpartition("/pull/")
-    path = head if pull and number.isdigit() else path  # a PR link's repository
+    path = head if pr and pull and number.isdigit() else path
     parts = path.strip("/").removesuffix(".git").split("/")
     host = "github.com" if host.lower() == "ssh.github.com" else host  # GitHub's SSH over 443
     return (host, "/".join(parts[:-1]), parts[-1]) if host and len(parts) > 1 else None
@@ -122,12 +122,12 @@ def _place(e: dict, known: dict) -> tuple[str, str, list[str], list[str]]:
     finds that repository's checkout when exactly one has that origin."""
     prs, cwd = e.get("prs") or [], e.get("cwd") or ""
     found = _repo(cwd) if cwd else None
-    named = {_alias(r) for p in prs if (r := _remote(p))}
+    named = {_alias(r) for p in prs if (r := _remote(p, pr=True))}
     if not found and len(named) == 1 and not (cwd and Path(cwd).is_dir()):
         origin = named.pop()
         matches = known.get(origin, set())  # two clones of it: the PR can't say which
         found = next(iter(matches)) if len(matches) == 1 else (
-            origin, next(r[2] for p in prs if (r := _remote(p))))
+            origin, next(r[2] for p in prs if (r := _remote(p, pr=True))))
     if not found:  # Antigravity may know no folder at all
         name = "temp folders" if _throwaway(cwd) else Path(cwd).name or cwd or "no folder"
         found = (name, name)

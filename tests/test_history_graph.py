@@ -249,6 +249,8 @@ def test_a_removed_worktree_finds_a_checkout_only_its_fork_worktree_uses(tmp_pat
     git("-C", main, "worktree", "add", "-q", "--orphan", "-b", "z", fork)
     git("-C", fork, "config", "--worktree", "remote.origin.url",
         "https://gitlab.example/me/lib.git")
+    git("-C", main, "config", "url.https://mirror.example/.insteadOf", "https://gitlab.example/")
+    assert git("-C", main, "remote", "get-url", "origin").startswith("https://mirror.example/")
     assert git("-C", fork, "remote", "get-url", "origin") != git("-C", main, "remote",
                                                                    "get-url", "origin")
     entry(tmp_path, "claude", "fork", cwd=str(fork), typed=1, branches=["z"])
