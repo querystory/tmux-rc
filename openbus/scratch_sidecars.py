@@ -364,11 +364,14 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
 
                 def layout():  # every element's place, two frames on (a resize drawn), from
                     # the top: the clip starts at the window's, wherever a #fragment scrolled
-                    # it and the panels around its anchor (at once, even where CSS says smooth)
+                    # it and the panels around its anchor, slotted or not (at once, even where
+                    # CSS says smooth or snaps)
                     return call("Runtime.evaluate", tab, awaitPromise=True, returnByValue=True,
                                 expression="for (let e = document.querySelector(':target') || "
-                                "document.scrollingElement; e; e = e.parentElement) e.scrollTo("
-                                "{top: 0, left: 0, behavior: 'instant'}); new Promise(r => "
+                                "document.scrollingElement; e; e = e.assignedSlot || "
+                                "e.parentElement || e.getRootNode().host) e.style.scrollSnapType ="
+                                " 'none', Element.prototype.scrollTo.call(e, {top: 0, left: 0, "
+                                "behavior: 'instant'}); new Promise(r => "
                                 "requestAnimationFrame(() => requestAnimationFrame(() => r("
                                 "JSON.stringify([...document.querySelectorAll('*')].map(e => "
                                 "e.getBoundingClientRect()))))))"
