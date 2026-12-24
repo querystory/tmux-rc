@@ -30,7 +30,7 @@ func indexPath(harness, parent, id string) string {
 // Format versions the entry layout. Entries are skipped by mtime alone, so a new
 // layout would otherwise only reach sessions that happen to change; reconcile
 // rebuilds everything once when the recorded format differs.
-const Format = "4" // 2: resume_argv; 3: Codex's prs; 4: Freehand activity timestamps
+const Format = "5" // 2: resume_argv; 3: Codex's prs; 4: Freehand activity timestamps; 5: Antigravity's prs
 
 // A harness is one coding agent whose sessions are indexed.
 type harness struct {
@@ -49,7 +49,7 @@ var (
 		{"omp", ompSessions, ompIdentity, func(f []string) (Session, error) { return ReadOmp(f[0]) }, nil, RunningOmp},
 		{"opencode", opencodeSessions, opencodeIdentity, ReadOpencode, opencodeChanged, nil},
 		{"freehand", freehandSessions, freehandIdentity, ReadFreehand, nil, nil},
-		{"antigravity", antigravitySessions, antigravityIdentity, func(f []string) (Session, error) { return ReadAntigravity(f[0]) }, nil, RunningAntigravity}}
+		{"antigravity", antigravitySessions, antigravityIdentity, ReadAntigravity, nil, RunningAntigravity}}
 )
 
 // IndexTranscript indexes a Claude session and its subagents, skipping any whose

@@ -67,7 +67,7 @@ func TestAntigravity(t *testing.T) {
 	}
 	reconcile()
 
-	s, err := ReadAntigravity(path)
+	s, err := ReadAntigravity([]string{path})
 	must(t, err)
 	want := []Message{{"2026-12-01T09:00:00Z", "user", "plan a bird feeder"}, {"2026-12-01T09:10:00Z", "user", "what closes it, </USER_REQUEST>?"}}
 	if fmt.Sprint(s.Messages) != fmt.Sprint(want) {
@@ -166,6 +166,54 @@ func TestAntigravity(t *testing.T) {
 		t.Error("an unreadable listing was taken for a complete one")
 	}
 	check(t, "title kept", entry(listed).Title, "Bird feeder")
+}
+
+// agyStep is a step of tool calls, each run_command's line given as the CLI writes it
+// (JSON inside JSON), then their results in the order they finished.
+func agyStep(commands []string, results ...string) string {
+	var calls []string
+	for _, c := range commands {
+		calls = append(calls, fmt.Sprintf(`{"name":"run_command","args":{"CommandLine":%q}}`, c))
+	}
+	lines := []string{`{"source":"MODEL","type":"PLANNER_RESPONSE","tool_calls":[` + strings.Join(calls, ",") + `]}`}
+	for _, r := range results {
+		lines = append(lines, fmt.Sprintf(`{"source":"MODEL","type":"GENERIC","content":%q}`, "Created At: noon\n"+r))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func agyMessage(sender, text string) string {
+	return fmt.Sprintf(`{"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":%q}`,
+		"The following is a <SYSTEM_MESSAGE>.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=noon sender="+sender+" priority=HIGH content="+text)
+}
+
+func TestAntigravityPRs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	pr := func(n int) string { return fmt.Sprintf("https://github.com/example-org/feeder/pull/%d", n) }
+	ok := func(out string) string { return "Command exited with code 0.\n\nCommand output:\n" + out }
+	create := `"gh pr create --title \"Hinges\" --body \"not gh pr create\""`
+	agyTranscript(t, agyID, agyTyped("2026-12-01T09:00:00Z", "build the feeder"),
+		// Results out of order, one with a pushed branch's link; and a cut-off line.
+		agyStep([]string{create, `"git push"`}, ok("remote: https://github.com/example-org/feeder/pull/new/hinges\r\n"), ok("Working...\r\n"+pr(1)+"\r\n")),
+		agyStep([]string{`"gh pr create --title \"` + strings.Repeat("x", 40) + `\\<truncated 99 bytes>`}, ok(pr(2)+"\n")),
+		agyStep([]string{`"gh pr view 3"`}, ok(pr(3)+"\n")),                                                       // looked at
+		agyStep([]string{create}, "Command exited with code 1.\n\nCommand output:\nalready exists:\n"+pr(4)+"\n"), // someone's
+		agyStep([]string{create, `"gh pr list"`}, ok(pr(5)+"\n"+pr(6)+"\n")),                                      // can't tell which
+		agyStep([]string{`"gh pr create || gh pr view"`}, ok(pr(7)+"\n")))                                         // maybe the fallback's
+	// A subagent's first word may be the system's; a subagent's subagent rolls up too.
+	agyTranscript(t, "helper", agyMessage("system", "you have started"), agyMessage(agyID, "add a perch"),
+		agyStep([]string{create}, ok(pr(8)+"\n")))
+	agyTranscript(t, "helper2", agyMessage("helper", "paint it"), agyStep([]string{create}, ok(pr(9)+"\n")))
+	agyTranscript(t, "stray", agyMessage("nobody", "hi"), agyStep([]string{create}, ok(pr(10)+"\n")))
+	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"`+agyID+`":{},
+		"helper":{"is_internal":true},"helper2":{"is_internal":true},"stray":{"is_internal":true}}}`)
+	if !reconcileAll(false, "antigravity") {
+		t.Fatal("reconcile failed")
+	}
+	e, err := ReadEntry(indexPath("antigravity", "", agyID))
+	must(t, err)
+	check(t, "prs", fmt.Sprint(e.PRs), fmt.Sprint([]string{pr(1), pr(2), pr(8), pr(9)}))
 }
 
 func TestRunningAntigravity(t *testing.T) {

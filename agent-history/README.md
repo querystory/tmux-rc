@@ -100,9 +100,12 @@ latest conversation it is; with none of these, or where the one that decides nam
 several, it has no `cwd`. `agy` can resume it from any
 directory, so reboot restore does, in its pane's own; Live Mode, with no pane to go by,
 declines rather than open an agent in a guessed one. Its SQLite files hold
-more (a subagent's parent, above all) and are not read, for opencode's reason, so
-subagents are left out, and a `-p` run is not told from a person's conversation: nothing
-on disk marks one. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
+more and are not read, for opencode's reason, so a `-p` run is not told from a person's
+conversation: nothing on disk marks one. Subagents get no entry of their own (nobody typed
+in them), but the PRs they open go on the conversation that set them going, the first one
+to message them, so a restarted `agy` keeps its subagents' PRs. Its `prs` are read off
+`gh pr create` as Codex's are, but per step: a step's tool calls run at once and their
+results come back in any order, so its creates are weighed against all the URLs they printed. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
 its undocumented `--gemini_dir` flag gives one; docs/design/agent-accounts.md), indexed the
 same way from its own files, and a conversation copied to two is indexed from the copy
 written last, as a Claude session in two accounts is. Other folders are not followed.

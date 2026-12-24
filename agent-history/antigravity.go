@@ -3,9 +3,12 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -19,33 +22,72 @@ type antigravityNote struct {
 // antigravityNotes are those of the last listing, by app folder and conversation ID.
 var antigravityNotes map[string]map[string]antigravityNote
 
-// ReadAntigravity parses a conversation's transcript. What the person typed is wrapped
-// in a USER_REQUEST tag, followed by context the CLI adds for the model.
-func ReadAntigravity(path string) (Session, error) {
+// ReadAntigravity parses a conversation's transcript, then those of the subagents it set
+// going, for the PRs they opened. What the person typed is wrapped in a USER_REQUEST
+// tag, followed by context the CLI adds for the model.
+func ReadAntigravity(files []string) (Session, error) {
+	path := files[0]
 	s := Session{Harness: "antigravity", Source: path}
 	s.ID, _ = antigravityIdentity(path)
-	err := scanLines(path, func(line []byte) error {
-		var r struct {
-			Type, Source, Content string
-			At                    string `json:"created_at"`
-		}
-		if json.Unmarshal(line, &r) != nil {
-			return nil // a line cut short by a crash
-		}
-		s.seen(r.At, "", "")
-		if r.Type == "USER_INPUT" && r.Source == "USER_EXPLICIT" {
-			text := r.Content
-			if i := strings.LastIndex(text, "</USER_REQUEST>"); i >= 0 { // the last: a prompt may quote it
-				text = strings.TrimPrefix(text[:i], "<USER_REQUEST>")
+	for i, f := range files {
+		// A step's tool calls run at once and their results come back in any order, so
+		// Codex's rule is applied to the step: its creates against the URLs they printed.
+		made, urls := 0, []string(nil)
+		step := func() {
+			if len(urls) <= made {
+				for _, url := range urls {
+					s.opened(url)
+				}
 			}
-			if text = strings.TrimSpace(text); text != "" {
-				s.Messages = append(s.Messages, Message{r.At, "user", text})
-			}
+			made, urls = 0, nil
 		}
-		return nil
-	})
-	if err != nil && !errors.Is(err, os.ErrNotExist) { // deleted, its folder left
-		return Session{}, err
+		err := scanLines(f, func(line []byte) error {
+			var r struct {
+				Type, Source, Content string
+				At                    string                                        `json:"created_at"`
+				Calls                 []struct{ Args struct{ CommandLine string } } `json:"tool_calls"`
+			}
+			if json.Unmarshal(line, &r) != nil {
+				return nil // a line cut short by a crash
+			}
+			switch {
+			case r.Type == "PLANNER_RESPONSE":
+				step()
+				var commands []string
+				for _, c := range r.Calls {
+					cmd := agyArg(c.Args.CommandLine)
+					made += len(prCreate.FindAllString(quoted.ReplaceAllString(cmd, ""), -1))
+					commands = append(commands, cmd)
+				}
+				if strings.Contains(strings.Join(commands, "\n"), "||") {
+					made = 0
+				}
+			case r.Type == "GENERIC" && made > 0 && strings.Contains(r.Content, "\nCommand exited with code 0.\n"):
+				for _, url := range prURL.FindAllString(r.Content, -1) {
+					if url = strings.TrimSpace(url); !slices.Contains(urls, url) {
+						urls = append(urls, url)
+					}
+				}
+			}
+			if i > 0 { // a subagent's
+				return nil
+			}
+			s.seen(r.At, "", "")
+			if r.Type == "USER_INPUT" && r.Source == "USER_EXPLICIT" {
+				text := r.Content
+				if end := strings.LastIndex(text, "</USER_REQUEST>"); end >= 0 { // the last: a prompt may quote it
+					text = strings.TrimPrefix(text[:end], "<USER_REQUEST>")
+				}
+				if text = strings.TrimSpace(text); text != "" {
+					s.Messages = append(s.Messages, Message{r.At, "user", text})
+				}
+			}
+			return nil
+		})
+		step()
+		if err != nil && !errors.Is(err, os.ErrNotExist) { // deleted, its folder left
+			return Session{}, err
+		}
 	}
 	if len(s.Messages) == 0 { // or a subagent the CLI has not listed as one yet
 		return Session{}, errNotIndexed
@@ -55,6 +97,44 @@ func ReadAntigravity(path string) (Session, error) {
 	// Even with no directory known: agy opens a conversation from any.
 	s.ResumeArgv = antigravityResume(s.ID)
 	return s, nil
+}
+
+// agyArg decodes a tool call's argument, JSON the transcript cuts after 2KB with a
+// "<truncated n bytes>" note, possibly inside an escape.
+func agyArg(v string) (s string) {
+	if json.Unmarshal([]byte(v), &s) == nil {
+		return s
+	}
+	v, _, _ = strings.Cut(v, "<truncated ")
+	for end := len(v); end > max(len(v)-6, 0); end-- {
+		if json.Unmarshal([]byte(v[:end]+`"`), &s) == nil {
+			return s
+		}
+	}
+	return ""
+}
+
+// agySender names who sent a message the CLI hands a conversation.
+var agySender = regexp.MustCompile(`^\[Message\] timestamp=\S+ sender=([\w-]+)`)
+
+// antigravityParent is the conversation that set a subagent going: the first
+// conversation to message it, before it acts. Its first message may be from the system.
+func antigravityParent(transcript string, notes map[string]antigravityNote) (parent string) {
+	scanLines(transcript, func(line []byte) error {
+		var r struct{ Type, Content string }
+		if json.Unmarshal(line, &r) != nil || r.Type == "PLANNER_RESPONSE" {
+			return io.EOF
+		}
+		_, body, _ := strings.Cut(r.Content, "<SYSTEM_MESSAGE>\n")
+		if m := agySender.FindStringSubmatch(body); m != nil {
+			if _, ok := notes[m[1]]; ok {
+				parent = m[1]
+				return io.EOF
+			}
+		}
+		return nil
+	})
+	return parent
 }
 
 func antigravityResume(id string) []string { return []string{"agy", "--conversation", id} }
@@ -81,8 +161,10 @@ func antigravitySessions() ([][]string, error) {
 	return out, errors.Join(errs...)
 }
 
-// antigravityConversations leaves subagents out: which conversation started one is only
-// in the CLI's SQLite files, and they hold nothing a person typed.
+// antigravityConversations lists each conversation with its subagents' transcripts
+// after its own, so a PR a subagent opens lands on the conversation a person typed in,
+// and its entry is rebuilt when one changes. Which conversation started a subagent is
+// otherwise only in the CLI's SQLite files.
 func antigravityConversations(dir string) ([][]string, error) {
 	notes, err := readAntigravityNotes(dir)
 	if err != nil {
@@ -96,10 +178,32 @@ func antigravityConversations(dir string) ([][]string, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
+	files, parents := map[string][]string{}, map[string]string{}
+	for _, c := range conversations {
+		if id := c.Name(); c.IsDir() {
+			files[id] = []string{filepath.Join(brain, id, ".system_generated", "logs", "transcript.jsonl")}
+			if notes[id].internal {
+				parents[id] = antigravityParent(files[id][0], notes)
+			}
+		}
+	}
 	var out [][]string
 	for _, c := range conversations {
-		if c.IsDir() && !notes[c.Name()].internal {
-			out = append(out, []string{filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")})
+		id := c.Name()
+		if !notes[id].internal || files[id] == nil {
+			continue
+		}
+		root := id
+		for hops := 0; notes[root].internal && hops <= len(parents); hops++ { // a subagent's subagent
+			root = parents[root]
+		}
+		if !notes[root].internal && files[root] != nil {
+			files[root] = append(files[root], files[id][0])
+		}
+	}
+	for _, c := range conversations {
+		if f := files[c.Name()]; f != nil && !notes[c.Name()].internal {
+			out = append(out, f)
 		}
 	}
 	return out, err
