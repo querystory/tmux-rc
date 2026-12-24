@@ -399,6 +399,33 @@ def test_readline_to_canonical_prompt_mid_capture_masks_unchanged_screen(monkeyp
         os.close(master)
 
 
+def test_canonical_job_handoff_mid_capture_rechecks(monkeypatch):
+    """If a canonical password prompt (ECHO off, ICANON on) hands off to another
+    canonical -echo foreground job during capture_pane, the pgrp change leaves secret
+    uncached instead of caching stale True from the batched Password: row."""
+    pgrp = [11111]
+    _install(monkeypatch, tcget=MISS, proc=MISS, ps=AssertionError("ps"))
+    monkeypatch.setattr(
+        tmux, "proc_stat", lambda pid: _stat(pgrp[0]).rpartition(")")[2].split(),
+    )
+    with _tty(icanon=True) as tty:
+        pane = tmux.Pane("work", "0", "work", "0", "%9", "sudo", "t", pid=SHELL, tty=tty)
+        calls = []
+
+        def fake_run(args):
+            calls.append(list(args))
+            if args[0] == "capture-pane":
+                return TUI
+            pgrp[0] = 22222  # different canonical -echo job takes over mid-capture
+            return _marked_capture(args, PASSWORD, PASSWORD)
+
+        monkeypatch.setattr(tmux, "_run", fake_run)
+        tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
+        assert "secret" not in pane.__dict__
+        assert pane.secret is False
+        assert len(calls) == 2
+
+
 def test_canonical_prompt_to_fullscreen_app_mid_capture_rechecks(monkeypatch):
     """If a canonical password prompt (ECHO off, ICANON on) is answered and replaced by
     a raw full-screen app (ECHO off, ICANON off) during capture_pane, the mode change

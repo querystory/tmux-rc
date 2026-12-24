@@ -84,16 +84,23 @@ tty.setraw(0); sys.stdin.read(1)'""")
     assert _until(lambda: tmux.capture_pane(shell).rstrip().endswith("Password:"))
     assert not pane(shell).secret
 
-    # Piggybacked capture_pane(mark_dim=True, pane=p) reads secret in the same single
-    # tmux call so _stamp_identity spawns zero extra tmux subprocesses per pane.
+    # Piggybacked capture_pane(mark_dim=True, pane=p) reads secret accurately on the
+    # first read (priming the macOS fallback's foreground-job cache) and reuses the
+    # single batched tmux call on steady reads with zero extra subprocesses.
     for pane_id, expected in ((prompt, True), (canonical, True), (echoing, False),
                               (raw, False), (shell, False)):
-        fresh = pane(pane_id)
+        first = pane(pane_id)
+        tmux.capture_pane(first.id, mark_dim=True, pane=first)
+        stamped = {}
+        watcher._stamp_identity(stamped, first)
+        assert stamped["secret"] is expected
+
+        steady = pane(pane_id)
         private_tmux.argvs.clear()
-        tmux.capture_pane(fresh.id, mark_dim=True, pane=fresh)
+        tmux.capture_pane(steady.id, mark_dim=True, pane=steady)
         assert len(private_tmux.argvs) == 1
         stamped = {}
-        watcher._stamp_identity(stamped, fresh)
+        watcher._stamp_identity(stamped, steady)
         assert stamped["secret"] is expected
         assert len(private_tmux.argvs) == 1
 
