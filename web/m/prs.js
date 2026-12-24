@@ -53,7 +53,7 @@ export function later(said, now = new Date()) {
     if (c && (c[2] || c[3]) && !t && (c[3] ? +c[1] >= 1 && +c[1] <= 12 : +c[1] < 24) && +(c[2] || 0) < 60) t = c;
     else if (d >= 0 && day < 0) day = d; else known &&= FILLER.has(w); // a second day contradicts the first
   }
-  const vague = !known || joins || (day >= 0 && s.includes("tomorrow")), tomorrow = !vague && s.includes("tomorrow"); // one day, said once
+  const vague = !known || joins || (day >= 0 && /\b(tonight|tomorrow)\b/.test(s)), tomorrow = !vague && s.includes("tomorrow"); // one day, said once
   if (vague) [day, t] = [-1, null];
   let h = t ? +t[1] : day >= 0 || tomorrow ? 9 : 22;
   if (t?.[3] === "pm" && h < 12) h += 12; else if (t?.[3] === "am" && h === 12) h = 0;
