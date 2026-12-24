@@ -123,6 +123,27 @@ export const since = (p, nowMs = Date.now()) => {
   const s = Math.max(0, nowMs / 1000 - t);
   return s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
 };
+// A Recent scratch row (GET /api/recent): a page still being made, or being updated, spins
+// in place of its glyph, and its update's words are its tooltip.
+export const scratchRow = (s, glyph) => `<a href="/scratch/${esc(s.href)}" title="${esc(s.updating ? `${s.title}: ${s.updating}` : s.title)}">${s.pending || s.updating ? '<span class="pane-icon pending"></span>' : glyph}<span>${esc(s.title)}</span><time>${since({ state_since: s.at })}</time></a>`;
+// Keeps Recent scratch up with the version /api/state names (push.py recent_rev): `seen`
+// reads it again each time the state names one not yet read whole, one read per version at
+// a time, so a failed read goes again on the next state. Only the latest read paints: an
+// older answer may predate an edit.
+export function liveRecent(read, paint) {
+  let latest = 0, done, asking;
+  const load = (rev) => {
+    const ask = ++latest; asking = rev;
+    return read().then((r) => { if (ask === latest) { done = rev ?? done; paint(r); } }, () => {})
+      .finally(() => { if (ask === latest) asking = undefined; });
+  };
+  return { load: () => load(), seen: (rev) => {
+    if (rev === undefined || rev === asking) return null;
+    if (rev !== done) return load(rev);
+    if (asking !== undefined) { latest++; asking = undefined; } // back to what is shown: a read for another version is stale
+    return null;
+  } };
+}
 export const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
 // A stale pane's age is how long nothing has used it, and beside it what keeping it costs.
 export const age = (p, nowMs) => isRunning(p) ? "now" : [since(p, nowMs), p.stale && bytes(p.stale.rss)].filter(Boolean).join(" · ");
@@ -257,7 +278,7 @@ export function paneName(pane) {
 // then the host, the order a narrow tab keeps them in as it cuts from the right. Dialogs
 // (Settings, Chat) sit over a view and leave its title alone, but for the scratch viewer
 // (`viewing`): its page is the subject, by its title and its meta.json icon.
-const PAGE_TITLES = { heat: "Running by hour", usage: "Plan usage", restore: "Restore", stale: "Stale sessions", compare: "Side by side", scratch: "Scratch", graph: "Graph" };
+const PAGE_TITLES = { heat: "Running by hour", usage: "Plan usage", restore: "Restore", stale: "Stale sessions", compare: "Side by side", scratch: "Scratch", graph: "Graph", prs: "Pull requests" };
 export function tabTitle({ pane, page, dashboard, filter, viewing }, panes, count, host) {
   const open = pane && panes.find((p) => p.pane_id === pane);
   const subject = viewing?.title || (pane ? (open ? paneName(open) : "Loading pane") : PAGE_TITLES[page] || (dashboard ? "Dashboard" : String(filter) === "attention" ? "Needs you" : "Sessions"));
@@ -267,7 +288,7 @@ export function tabTitle({ pane, page, dashboard, filter, viewing }, panes, coun
 // app's own mark for the sessions home), and the state of the tab's own subject. A pane shows
 // its own, "done" while it finished with the tab hidden (`away`); the home a dot while anything
 // needs you; a view of the fleet none, the title's count covers it.
-const PAGE_GLYPHS = { heat: "activity", usage: "gauge", restore: "history", scratch: "files", graph: "network" };
+const PAGE_GLYPHS = { heat: "activity", usage: "gauge", restore: "history", scratch: "files", graph: "network", prs: "pullRequest" };
 export function tabIconKey({ pane, page, dashboard, viewing }, panes, asks, away) {
   const open = pane && panes.find((p) => p.pane_id === pane);
   if (viewing) return `${viewing.glyph}:`;

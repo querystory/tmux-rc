@@ -57,6 +57,7 @@ packages = ["openbus"]
 "openbus/stale_prompt.txt" = "openbus/stale_prompt.txt"
 "openbus/report_prompt.txt" = "openbus/report_prompt.txt"
 "openbus/replaced_prompt.txt" = "openbus/replaced_prompt.txt"
+"openbus/handoff_prompt.txt" = "openbus/handoff_prompt.txt"
 "openbus/quick_read_prompt.txt" = "openbus/quick_read_prompt.txt"
 "openbus/agent_antigravity.txt" = "openbus/agent_antigravity.txt"
 "openbus/agent_freehand.txt" = "openbus/agent_freehand.txt"
