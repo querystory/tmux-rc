@@ -284,7 +284,7 @@ export function setupSidebar(ctx) {
       if (o.part === "text") return text(el, o.offer);
       if (o.link) { text(el.firstChild, `${o.link.text || "Open link"} ↗`); el.firstChild.title = o.link.href; return; }
       const label = o.reply ? "Reply" : o.snooze ? "Snooze" : o.wake ? "Wake" : o.part === "send" ? "Send it" : o.part === "copy" ? "Copy" : o.option;
-      el.classList.toggle("quiet", !!(o.reply || o.snooze || o.wake)); // not answers: quiet text
+      el.classList.toggle("quiet", !!(o.reply || o.snooze || o.wake) || o.part === "copy"); // they send nothing: quiet text
       if (o.snooze) ctx.html(el, `${licon("clock", 13)}<span>Snooze</span>`);
       else text(el, label);
       el.title = o.reply || o.snooze || o.wake ? "" : label;

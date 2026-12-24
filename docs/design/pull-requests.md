@@ -61,9 +61,10 @@ that matters:
 ## Where it opens
 
 The same entry (`pr-entry.js`) is on this page, in a pane's overview among its pull requests, and
-on the question of a session that asks about one, above the answers, in its pane and on its Needs
-you card. A question is where the decision is made, and a link to GitHub there was all it had to
-go on. There it is text, never a shape: on a card a shape is an answer that gets sent, and drawn
+on the Needs you card of a session that asks about one, above the answers. A question is where the
+decision is made, and a link to GitHub there was all it had to go on. In the pane's own overview the
+question's pull requests are not repeated inside its card: they lead its Pull requests, right
+under it, every one the question names (see needs-you-answers.md). There it is text, never a shape: on a card a shape is an answer that gets sent, and drawn
 as one the line read as an action. The question keeps its own answers: a second Merge beside them would be two ways to say
 one thing. In a pane's overview a ready one has Merge, which asks the pane you are in, as any
 message typed there would go. A question is about the pull request it links and any of the pane's it names by number.

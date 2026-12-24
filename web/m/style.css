@@ -326,6 +326,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .link-state.pending { color: var(--amber); background: var(--amber-bg); }
 /* The link a question asks you to open leads its card: a neutral row that reads "open this", not an answer. */
 #ask-link .link-row { margin-top: 14px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; color: var(--fg); }
+#ask-link .link-state:not([hidden]) + svg { display: none; } /* one slot: the page's state, else the chevron */
 .pane-table + .pane-table { margin-top: 20px; }
 .pane-table h2 { margin-bottom: 8px; }
 .table-scroll { overflow: auto; max-width: 100%; max-height: 60dvh; overscroll-behavior: contain; }

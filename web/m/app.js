@@ -1432,20 +1432,17 @@ function render() {
     const button = document.createElement("button");
     button.onclick = () => answer(active, button._option.option, button._option.index, !!button._option.offer);
     return button;
-  }, (button, option, i) => {
+  }, (button, option) => { // numbered as the terminal's menu rows; an offer has none
     button._option = option; block(button, answered?.note || sendBlock({ sending }));
-    html(button, `<span class="ny-n">${i + 1}</span><span class="ny-t">${esc(option.option)}</span>${licon("arrowRight", 18)}`);
+    html(button, `${option.index >= 0 ? `<span class="ny-n">${option.index + 1}</span>` : ""}<span class="ny-t">${esc(option.option)}</span>${licon("arrowRight", 18)}`);
     button.classList.toggle("picked", picked(pane, option));
   });
-  // Chips that wrap to a second row drop their numbers, if that fits them back on one.
-  const wraps = () => !tiles && [...box.children].some((b) => b.offsetTop !== box.firstChild.offsetTop);
-  box.classList.remove("bare");
-  if (wraps()) { box.classList.add("bare"); box.classList.toggle("bare", !wraps()); }
+  fitChips();
   // A command offer: its exact text once, folded to a row (a tap unfolds it), then Send it and Copy.
   reconcile($("offers"), offers, (o) => `${active}:${o}`, () => {
     const node = document.createElement("div"); node.className = "offer";
     node.innerHTML = `<button type="button" class="offer-text" aria-expanded="false"><code></code>${licon("chevronDown", 16)}</button>
-      <div class="offer-choices"><button type="button">${licon("up", 18)}Send it</button><button type="button">${licon("clipboard", 18)}Copy</button></div>`;
+      <div class="offer-choices"><button type="button">${licon("up", 18)}Send it</button><button type="button" class="quiet">${licon("clipboard", 18)}Copy</button></div>`;
     const [fold, send, copy] = node.querySelectorAll("button");
     fold.onclick = () => fold.setAttribute("aria-expanded", fold.getAttribute("aria-expanded") === "false");
     send.onclick = () => answer(active, node._offer, -1, true);
@@ -1464,6 +1461,15 @@ function render() {
   if (pane && linked) { offerDraft(active, linked); linked = null; }
   if (pane && overviewVisible()) loadEvents(pane);
 }
+
+// Chips that wrap to a second row drop their numbers, if that fits them back on one; again
+// whenever the card's width changes (a dragged divider, a turned phone).
+function fitChips() {
+  const box = $("options"), wraps = () => !box.classList.contains("tiles") && [...box.children].some((b) => b.offsetTop !== box.firstChild.offsetTop);
+  box.classList.remove("bare");
+  if (wraps()) { box.classList.add("bare"); box.classList.toggle("bare", !wraps()); }
+}
+new ResizeObserver(fitChips).observe($("options"));
 
 // A card's link chip: a real <a>, so a long press offers the system's own link menu, and a
 // Copy link button beside it, so a link (a sign-in, say) can be opened in another browser
@@ -1544,18 +1550,20 @@ function renderRichContent(pane) {
   // The link the question asks you to open leads its card instead of waiting in Links.
   const asks = pane?.question && rawNeedsYou(pane), ask = asks ? askLink(pane) : null, about = asks ? askPrs(pane) : [];
   const asked = (link) => about.some((pr) => pr.href === link.href);
-  const all = linkGroups(pane, pageLinks(pane)), [links, pages] = [all.screen, all.pages].map((list) => list.filter((link) => link.href !== ask?.href));
+  const isAsk = (link) => !!ask && link.href.replace(/\/$/, "") === ask.href.replace(/\/$/, ""); // as linkGroups keys them
+  const all = linkGroups(pane, pageLinks(pane)), [links, pages] = [all.screen, all.pages].map((list) => list.filter((link) => !isAsk(link)));
   const prs = all.prs.toSorted((a, b) => asked(b) - asked(a)); // what the question is about first, so it is in view
-  renderLinks($("ask-link"), ask && !asked(ask) ? [all.pages.find((page) => page.href === ask.href) || ask] : [], true);
+  renderLinks($("ask-link"), ask && !asked(ask) ? [all.pages.find(isAsk) || ask] : [], true);
   show("link-section", !!(links.length || prs.length || pages.length));
   for (const [id, list] of [["screen-group", links], ["pr-group", prs], ["page-group", pages]]) { show(id, !!list.length); text($(id).querySelector(".count"), list.length); }
-  // Three of each kind; the header unfolds the rest of the PRs, or opens all the pages.
+  // Three of each kind (every PR the question names); the header unfolds the rest of the PRs, or opens all the pages.
   renderLinks($("links"), links);
   // Only for a PR that is open and nothing more is known of: no export, or one newer than it.
   const changes = prs.some((pr) => ["Open", "Draft"].includes(pr.state) && prEntries.at(pr.href) === null) ? prChanges(pane) : {};
-  renderLinks($("pr-links"), prs.slice(0, 3), false, changes);
-  renderLinks($("pr-more"), prs.slice(3), false, changes);
-  show("more-prs", prs.length > 3); text($("more-prs").firstChild, `${prs.length - 3} more`);
+  const shown = Math.max(3, about.length);
+  renderLinks($("pr-links"), prs.slice(0, shown), false, changes);
+  renderLinks($("pr-more"), prs.slice(shown), false, changes);
+  show("more-prs", prs.length > shown); text($("more-prs").firstChild, `${prs.length - shown} more`);
   renderLinks($("page-links"), pages.slice(0, 3));
   text($("more-pages").firstChild, `See all ${all.pages.length}`); // the question's page too
   const tables = (Array.isArray(pane?.tables) ? pane.tables : []).filter((table) => table && Array.isArray(table.rows));

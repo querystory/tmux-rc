@@ -21,22 +21,26 @@ Every answer is a raised white button of equal weight: a firm border, a bold lab
 shadow, and a pressed look when tapped. Short answers stretch across one row as chips; if
 any answer runs past about 22 characters (or there are more than four), the whole set
 turns into stacked tiles with an arrow, because a half-chip, half-tile set reads as two
-different kinds of thing. Each answer carries a small grey number, the order the agent
-listed it in, so "the second one" on the phone is the second one in the terminal. When
+different kinds of thing. Each answer carries a small grey number, its row in the agent's
+menu, so "the second one" on the phone is the second one in the terminal; a reply the agent
+merely offered has no row and no number. When
 chips wrap to a second row and dropping the numbers would fit them back on one, the
 numbers go: one row beats the numbers there. When dropping them would not help, they stay.
 
-Things that are not answers are quiet text: Snooze, Reply, Change and Wake. Only what
+Things that are not answers are quiet text: Snooze, Reply, Change, Wake, and Copy beside a
+command's Send it. Only what
 sends something gets a button's shape, so the eye lands on the answers.
 
-A permission prompt shows the command's folder and arguments in full under the question
-instead of folding them behind "Details": a Yes approves exactly that text, so it has to
-be on screen when the thumb is over Yes. A question that points at a page leads with that
+A permission prompt shows the rows the pane read off the agent's prompt (the command, its
+folder and arguments, as far as the capture holds them) under the question instead of
+folding them behind "Details": what a Yes approves should be on screen when the thumb is
+over Yes, not a tap away. A question that points at a page leads with that
 page's row, with its thumbnail when the session made it, in a neutral frame that reads
 "open this" rather than as another answer. A free-text question says where the answer
 goes ("Type your answer in the message box below") instead of looking unfinished. The
 PR rows a merge question names are not repeated inside the card: they sit right below
-under Pull requests, with their line counts.
+under Pull requests, first and all of them, with their line counts. The list's Needs-you
+card still shows them above its answers: it has no Pull requests section to send them to.
 
 ## Alternatives rejected
 
