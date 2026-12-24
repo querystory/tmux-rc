@@ -159,3 +159,14 @@ def test_the_record_drops_only_superseded_holds(tmp_path, monkeypatch):
     assert [p["held"]["reason"] for p in prs] == ["no 1", "again 4", "no 3", "no 4"]
     holds = merge_nudge.load(nudge.store, {})["holds"]
     assert [h["reason"] for h in holds] == ["no 1", "no 3", "no 4", "again 2", "again 3", "again 4"]
+
+
+def test_a_later_in_more_is_told_when_over_and_only_then(tmp_path):
+    now = [20 * H]
+    nudge, sent = _nudge(tmp_path, now)
+    nudge.hold("example-org/shop", 1, "a", "", 23 * H)
+    _look(nudge, _pr(1, group="more"), _pr(2, group="more"))
+    assert sent == []
+    now[0] = 23 * H
+    _look(nudge, _pr(1, group="more"), _pr(2, group="more"))
+    assert [m["body"] for m in sent] == ["#1 Change 1"]

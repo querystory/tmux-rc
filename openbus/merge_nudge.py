@@ -12,8 +12,9 @@ silent for the same set (restarts re-notifying old asks was a standing complaint
 A hold is the user's "not yet" on one PR, kept while its head stays put: "held" with a reason
 (its session was sent the reason to fix, and to turn into a rule), or "later" until a time. A
 held PR leaves the batch; a later one joins it when its time comes, however new its review, which
-re-tells, since the batch grew. The holds are also the record of every no, newest last, so the
-view can show it."""
+re-tells, since the batch grew. The store keeps each PR's latest hold, which the view shows while
+it stands, and the last KEEP superseded ones as a short record of the user's past noes, newest
+last; older ones are dropped."""
 from __future__ import annotations
 
 import logging
@@ -115,9 +116,11 @@ class Nudge:
 
     def _check(self, report: dict) -> None:
         now, data = self.clock(), load(self.store, {})
-        # Not held, yet with a hold on its head: a Later that is over, due when it said.
-        due = [p for p in report["prs"] if p["group"] == p["state"] == "ready" and not p["held"]
-               and (now - p["since"] >= HOURS * 3600 or _last(data.get("holds", []), p))]
+        # Not held, yet with a hold on its head: a Later that is over, due when it said, from
+        # any group (More offers Later too). Unasked, only the Ready list's PRs are told.
+        due = [p for p in report["prs"] if p["state"] == "ready" and not p["held"]
+               and ((p["group"] == "ready" and now - p["since"] >= HOURS * 3600)
+                    or _last(data.get("holds", []), p))]
         batch = sorted(f"{_key(p)}@{p['head']}" for p in due)
         self._show(due)
         if batch == data.get("told"):

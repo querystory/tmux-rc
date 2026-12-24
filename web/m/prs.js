@@ -51,7 +51,7 @@ export function later(said, now = new Date()) {
     joins = JOINS.has(w);
     const c = w.match(/^(\d{1,2})(?::(\d\d))?(am|pm)?$/), d = DAYS.findIndex((x) => w === x || (w.startsWith(x) && w.endsWith("day")));
     if (c && (c[2] || c[3]) && !t && (c[3] ? +c[1] >= 1 && +c[1] <= 12 : +c[1] < 24) && +(c[2] || 0) < 60) t = c;
-    else if (d >= 0) day = d; else known &&= FILLER.has(w);
+    else if (d >= 0 && day < 0) day = d; else known &&= FILLER.has(w); // a second day contradicts the first
   }
   const vague = !known || joins || (day >= 0 && s.includes("tomorrow")), tomorrow = !vague && s.includes("tomorrow"); // one day, said once
   if (vague) [day, t] = [-1, null];

@@ -229,30 +229,41 @@ test("a question's pull request opens where it is asked, and reads a file's chan
 test("Not yet and Later open a form on a Ready line, and Later holds it until the time typed", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await browser.startDemo();
   try {
-    const held = [];
-    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.route("**/api/prs/hold", async (route) => {
+    const held = [], sent = [];
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => { p.on("request", (r) => r.url().endsWith("/compose") && sent.push(r.postData())); return p.route("**/api/prs/hold", async (route) => {
       held.push(route.request().postDataJSON()); await route.fulfill({ json: {} });
-    }));
+    }); });
     const line = page.locator(".prs-view article", { hasText: "#412" });
     await line.locator("[data-pr-open]").click();
     await line.getByRole("button", { name: "Not yet" }).click();
     assert.ok(await line.locator("textarea").evaluate((t) => t === document.activeElement));
+    // Cancel at the screen's foot, where the tab bar comes back once the typing ends: it waits
+    // for the press to lift, a frame after the field let go, so the release is Cancel's.
     const cancel = line.getByRole("button", { name: "Cancel" });
-    await cancel.evaluate((b) => b.scrollIntoView({ block: "end" })); // at the screen's foot, where the tab bar comes back once the typing ends
-    await cancel.click();
+    await cancel.evaluate((b) => b.scrollIntoView({ block: "end" }));
+    const at = await cancel.boundingBox();
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height - 4);
+    await page.mouse.down();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.ok(await line.locator("textarea").evaluate((t) => t !== document.activeElement));
+    assert.equal(await page.isVisible("#list-nav"), false);
+    await page.mouse.up();
     assert.equal(await line.locator(".pr-hold").count(), 0);
     await line.getByRole("button", { name: "Later" }).click();
     await line.locator("input[name=when]").fill("tonight");
+    const again = " again".repeat(330); // its reason, however long, reaches the PR's session on one line
+    await line.locator("textarea").fill(`Split it.\nThen${again}`);
     await line.locator(".pr-hold [type=submit]").click();
-    await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Held until"));
+    await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Sent to"));
     assert.equal(held.length, 1);
-    assert.deepEqual([held[0].number, held[0].head, held[0].reason], [412, (412).toString(16).padStart(40, "0"), ""]);
+    assert.deepEqual([held[0].number, held[0].head, held[0].reason], [412, (412).toString(16).padStart(40, "0"), `Split it.\nThen${again}`]);
+    assert.ok(sent.length === 1 && sent[0].includes(`: Split it. Then${again}. If that reason`));
     assert.equal(new Date(held[0].until * 1000).getUTCHours(), 22); // tonight, in the browser's UTC
   } finally { await demo.close(); }
 });
 
 test("the folded sidebar shows the merge nudge as an icon that fits, with its words as the label", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
-  const demo = await browser.startDemo();
+  const demo = await browser.startDemo(undefined, { TMUXRC_MERGE_NUDGE_HOURS: "12" }); // the demo's PRs are older than that, whatever this shell sets
   try {
     const page = await demo.open(browser.WIDE, "light", "#pane=%259"), nudge = page.locator("#nudge");
     await nudge.locator("b").waitFor();
