@@ -53,7 +53,7 @@ STALE_AFTER_SECONDS = 2 * _DEADLINE_S + 5 * POLL_SECONDS
 # a ~1.5s tick plus the parse would otherwise hold that flash on the card (and push it).
 CONFIRM_SECONDS = 1.2
 MAX_PRS_PER_PANE = 64  # retain recent evidence, bound state/Live payloads
-REPOSITORY_REFRESH_SECONDS = 60.0
+REPOSITORY_REFRESH_SECONDS = 300.0  # origin rarely changes; cd to a new cwd resolves at once
 MAX_KNOWN_REPOSITORIES = 20  # each is a few words in every parse's context line
 # Between full ticks, re-check ONLY the focused pane id this often (one cheap tmux call,
 # no capture/LLM) so a pane switch reflects on the phone near-instantly (see _loop). 0.1s
@@ -1067,7 +1067,7 @@ class Watcher:
             for old_cwd in list(self._repo_by_cwd):
                 if old_cwd not in first_by_cwd:
                     self._repo_by_cwd.pop(old_cwd, None)
-            # One lookup per distinct cwd concurrently (each git fallback may take 2s),
+            # One lookup per distinct cwd concurrently (each git call may take 2s),
             # then remaining panes sharing those cwds hit the warm cwd cache synchronously.
             list(self._pool.map(self._repository_for, first_by_cwd.values()))
             for p in panes:

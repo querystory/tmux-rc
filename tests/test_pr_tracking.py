@@ -193,29 +193,48 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
         "github_repository",
         lambda cwd: calls.append(cwd) or f"example-org/{cwd.rsplit('/', 1)[-1]}",
     )
-    w = Watcher(None)
+    w = Watcher(None, use_llm=True)
     panes = []
     for i, cwd in enumerate(["/repo/alpha", "/repo/alpha", "/repo/alpha", "/repo/beta"]):
         p = _Pane()
-        p.id, p.cwd = f"%{i}", cwd
+        p.id, p.pid, p.cwd = f"%{i}", str(100 + i), cwd
         panes.append(p)
-    assert [w._repository_for(p) for p in panes] == [
-        "example-org/alpha",
-        "example-org/alpha",
-        "example-org/alpha",
-        "example-org/beta",
-    ]
-    assert calls == ["/repo/alpha", "/repo/beta"]
+    live = list(panes)
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: list(live))
+    monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%0")
+    monkeypatch.setattr(W.fit, "release_attached", lambda rows: None)
+    monkeypatch.setattr(w, "_maybe_bootstrap", lambda ps: None)
+    monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+    monkeypatch.setattr(
+        w, "_tick_pane", lambda pane, *_: {"pane_id": pane.id, "repo": w._repository_for(pane)}
+    )
+
+    # Cold tick: one lookup per distinct cwd, shared across all panes in that directory.
+    w._tick()
+    assert sorted(calls) == ["/repo/alpha", "/repo/beta"]
     assert w._known_repositories() == ("example-org/alpha", "example-org/beta")
-    # Expiry refreshes once per distinct cwd, not once per pane.
-    now[0] += W.REPOSITORY_REFRESH_SECONDS
-    assert [w._repository_for(p) for p in panes] == [
-        "example-org/alpha",
-        "example-org/alpha",
-        "example-org/alpha",
-        "example-org/beta",
-    ]
-    assert calls == ["/repo/alpha", "/repo/beta", "/repo/alpha", "/repo/beta"]
+
+    # Warm tick before TTL expiry: zero additional lookups.
+    calls.clear()
+    now[0] += W.REPOSITORY_REFRESH_SECONDS - 1
+    w._tick()
+    assert calls == []
+
+    # Expired tick: still only one refresh per distinct cwd, not one per pane.
+    now[0] += 1
+    w._tick()
+    assert sorted(calls) == ["/repo/alpha", "/repo/beta"]
+
+    # Closing the only pane in /repo/beta drops it from known repos and the cwd cache.
+    calls.clear()
+    live.pop()
+    w._tick()
+    assert calls == []
+    assert w._known_repositories() == ("example-org/alpha",)
+    assert "/repo/beta" not in w._repo_by_cwd
 
 
 def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
