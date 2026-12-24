@@ -96,6 +96,10 @@ def _valid_subscription(subscription) -> bool:
     )
 
 
+def _apple(subscription: dict) -> bool:
+    return urlparse(subscription["endpoint"]).hostname == "web.push.apple.com"
+
+
 def _declarative(payload: dict, subscription: dict) -> dict:
     """The payload as Declarative Web Push for an Apple relay's device whose app origin is known.
     An iOS home-screen app often never runs the worker's notificationclick for a tap (WebKit bug
@@ -105,8 +109,7 @@ def _declarative(payload: dict, subscription: dict) -> dict:
     shows no actions, so answering from the notification loses nothing there. A chat tap stays
     the worker's: a navigation would reload away the chat that lives in the open page."""
     origin = subscription.get("origin")
-    apple = urlparse(subscription["endpoint"]).hostname == "web.push.apple.com"
-    if not origin or not apple or payload.get("chat"):
+    if not origin or not _apple(subscription) or payload.get("chat"):
         return payload
     return {"web_push": 8030, "notification": {
         "title": payload["title"], "body": payload["body"], "tag": payload["tag"],
@@ -340,6 +343,10 @@ class PushSender:
                             payload.get("tag"), payload.get("title"))
 
     def _deliver(self, subscription: dict, payload: dict, private: str) -> bool:
+        # A quiet re-send only refreshes a held ask's buttons. Safari shows none, and iOS
+        # shows every push as a new banner, so on an Apple device it is the same ask again.
+        if payload.get("silent") and _apple(subscription):
+            return False
         try:
             _post(subscription, payload, private)
             if payload.get("url") and "chat" not in payload:  # a chat's tap is the worker's (sw.js)
@@ -416,7 +423,10 @@ def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
         "items": question.get("items") if question else None,
         "subject": question.get("subject") if question else None,
         # The body is the restatement: one that arrives late (a retried call) re-notifies.
-        "ask": question.get("ask") if question else None,
+        # An ask that only repeats the prompt is the same body, and the model drops and
+        # restores such an ask between reads: hashed as itself, each read was a new ask.
+        "ask": question.get("ask") if question and question.get("ask") != question.get(
+            "prompt") else None,
     }
     # A key notice's keys, like its labels: a remap is a new ask. Only when set, so no
     # other question's digest moves.
