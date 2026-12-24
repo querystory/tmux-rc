@@ -1,9 +1,8 @@
 """Thin wrappers over the tmux CLI.
 
 We observe panes with `capture-pane` (non-disruptive, works from an unrelated
-process) and inject input with `send-keys`. Nothing here holds a pty; the one
-attachment, tmux_control's read-only client for reads, takes no size and no output,
-so a human can stay attached at the same time.
+process) and inject input with `send-keys`. Nothing here holds a pty or attaches
+to the session, so a human can stay attached at the same time.
 """
 
 from __future__ import annotations
@@ -28,10 +27,9 @@ import weakref
 from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import cached_property, lru_cache, wraps
 
-from . import tmux_control
 from .agents import PROCESS_TOOLS
 
 logger = logging.getLogger(__name__)
@@ -515,12 +513,7 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
     thread forever and silently freeze all cards (the 'stale, no error' failure). A
     timeout is re-raised as CalledProcessError so it flows through the SAME error paths
     callers already handle (server_running/prefix_key/active_pane_id catch only that) —
-    otherwise a raw TimeoutExpired would leak past them and fail a tick unexpectedly.
-
-    A read goes over the one control-mode client instead when it can (tmux_control)."""
-    if stdin is None and prefix is None and env is None and (
-            out := tmux_control.client.run(args)) is not None:
-        return out
+    otherwise a raw TimeoutExpired would leak past them and fail a tick unexpectedly."""
     try:
         sock = os.environ.get("TMUXRC_TMUX_SOCKET")
         path_env = os.environ.get("PATH") if env is None else env.get("PATH", "")
@@ -726,41 +719,14 @@ def prefix_key() -> str:
     return key
 
 
-_tie: tuple[tuple, float, str | None] = ((), 0.0, None)  # tied sessions, when, tmux's pick
-
-
 def active_pane_id() -> str | None:
     """The pane id tmux currently has focused (active window's active pane), so the
-    phone can default its selection to the pane the user is actually on.
-
-    Asked of no client, tmux answers with the session last used (cmd_find_from_nothing).
-    The listing names it without a fork when one session is ahead by a whole second, the
-    finest grain tmux prints. Sessions tied in that second ask tmux at most once a second;
-    run inside a pane ($TMUX), tmux is always asked. A listing that timed out asks nothing
-    more of a wedged server."""
-    global _tie  # noqa: PLW0603 - the one answer kept between calls
-    tied = ()
-    if not (os.environ.get("TMUX") or os.environ.get("TMUX_PANE")):
-        try:
-            out = _run(["list-sessions", "-F", "#{session_activity} #{pane_id}"])
-        except subprocess.CalledProcessError as e:
-            if e.returncode == 124:  # a wedged server: asking again would wait as long
-                return None
-            out = ""
-        if out:
-            rows = [r.split(" ", 1) for r in out.splitlines() if " " in r]
-            latest = max((int(t) for t, _ in rows if t.isdigit()), default=None)
-            tied = tuple(sorted(p for t, p in rows if t == str(latest)))
-            if len(tied) == 1:
-                return tied[0]
-            if tied and tied == _tie[0] and time.monotonic() - _tie[1] < 1:
-                return _tie[2]
+    phone can default its selection to the pane the user is actually on."""
     try:
-        focused = _run(["display-message", "-p", "#{pane_id}"]).strip() or None
+        out = _run(["display-message", "-p", "#{pane_id}"]).strip()
+        return out or None
     except subprocess.CalledProcessError:
         return None
-    _tie = (tied, time.monotonic(), focused)
-    return focused
 
 
 def list_panes() -> list[Pane]:
@@ -786,10 +752,7 @@ def list_panes() -> list[Pane]:
         if len(parts) != _PANE_FMT.count("\t") + 1:
             continue
         panes.append(Pane(*parts))
-    name, session = tmux_control.client.own()
-    return [replace(p, session_attached=str(max(0, int(p.session_attached) - 1)))
-            if name and p.session == session and p.session_attached.isdigit() else p
-            for p in panes]  # the control client is attached, but it is no person
+    return panes
 
 
 def run(*args: str) -> str:
