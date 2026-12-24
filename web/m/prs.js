@@ -271,6 +271,9 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   });
   card.addEventListener("input", (e) => { const form = e.target.closest(".pr-hold"); if (form) Object.assign(holding.get(form.closest("article")._pr.url) || {}, { [e.target.name]: e.target.value }); });
   card.addEventListener("submit", (e) => { e.preventDefault(); holdPr(e.target.closest("article")._pr, e.target); });
+  // A tap on the form's buttons leaves the focus in its box: the typing ending mid-tap brings the
+  // tab bar back over the screen's foot, under the finger, and the release would land on it.
+  card.addEventListener("mousedown", (e) => { if (e.target.closest(".pr-hold button")) e.preventDefault(); });
   // `merge` is the button on a ready one wherever else it is shown, and `ask` what a tap on it does.
   return { card, render, refresh, ask, merge: (p) => p.state === "ready" ? button(p) : "" };
 }
