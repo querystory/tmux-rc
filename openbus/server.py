@@ -104,6 +104,8 @@ from . import (  # noqa: E402
     google_quota,
     handoff,
     help_session,
+    llm,
+    llm_compatible,
     mentions,
     plan_usage,
     pr_export,
@@ -671,6 +673,14 @@ async def lifespan(app: FastAPI):
     except (OSError, sqlite3.Error, ValueError):
         logger.warning("Pane history unavailable; recording disabled", exc_info=True)
         app.state.history = None
+    if use_llm and not llm_compatible.classifier_configured():
+        with suppress(Exception):  # broken, the first parse says so and falls back
+            await asyncio.to_thread(llm.genai_types)  # the parse client's library, to freeze
+    # What is here before any work starts (code, mostly: with that library some 150,000
+    # objects) stays for good, and every full collection, which stops every thread, walks
+    # all that is not frozen: on a large fleet a 0.1-0.5s pause every few seconds.
+    gc.collect()
+    gc.freeze()
     # A server the daemon starts (after a reboot) has it from its first pane on.
     tmux.SERVER_EXTRA.update({k: v for k, v in (_scratch_env() or {}).items() if v})
     app.state.watcher = Watcher(target=target, use_llm=use_llm, history=app.state.history,
