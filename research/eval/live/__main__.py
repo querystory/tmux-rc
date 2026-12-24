@@ -160,9 +160,7 @@ def _invalid(every: list) -> str | None:
             for key in _CHECKS & set(t):
                 if key == "sent" and not t[key] and (sends if count(sends) else sends[0]):
                     return f"{where}: sent needs a message to accept"
-                if not (isinstance(t[key], list) and all(
-                        words(x) or (key == "answer" and isinstance(x, list) and x
-                        and all(map(words, x))) for x in t[key])):
+                if not (isinstance(t[key], list) and all(map(words, t[key]))):
                     return f"{where}: {key} must be a list of strings"
     return None
 

@@ -407,7 +407,8 @@ window or correct you are for you; deliver the request they carry, in the user's
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
 case unchanged (26/33 to 29/33 in all).
 
-`about_a_pane_to_live`, `about_live_itself`, `not_on_screen_is_offered`,
+`about_a_pane_to_live`, `about_live_itself`, `not_on_screen_is_offered` (now
+`project_question_goes_to_its_agent`),
 `complaint_about_a_send` and `stop_presses_no_key` come from a Dec 23 session in which
 Live sent its own questions to agents under "From the assistant", relayed words meant for
 itself, and pressed Ctrl-C in a window nobody named. The prompt now says Live is the
@@ -420,6 +421,16 @@ model's own "From the assistant" question or a rewording. The change's misses we
 `misheard_window_name`, which varies on main too, and two empty replies to "Stop, stop,
 stop", which the scorer counts as a failed model call though silence is what was asked.
 After that run, `not_on_screen_is_offered` came to require the offer to name release notes.
+
+The work cases (`project_question_goes_to_its_agent`, `how_to_goes_to_the_named_agent`,
+`work_goes_to_its_obvious_owner`, `work_with_no_owner_asks_which_agent`, and the control
+`recap_is_read_from_the_panes`) come from a later call in which Live worked out an approach
+to a project's question itself. The prompt now says the agents hold each project's context
+and Live only its summaries: Live answers what the panes show, reads a window for a recap,
+and sends anything that takes thought to the agent that owns it, in the user's words, or
+asks which agent should take it. Five runs of those cases with four controls, the prompt
+before against after: 35/45 to 45/45. Before, Live answered the project question and the
+invoice-export follow-up itself in every run.
 
 `--cases <file>` plays a case file kept outside the repo, such as moments from a real
 session, which never belong in `cases.json`. The file itself is only read, but its words go

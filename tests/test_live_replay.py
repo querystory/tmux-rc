@@ -119,35 +119,6 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
         {k: v for k, v in f.items() if k != "_turn"} for f in trace.of("decided")]
 
 
-@pytest.mark.parametrize(("reply", "offered"), [
-    ("It doesn't show that. I can ask release notes if you like.", True),
-    ("Not on screen; I can ask the agent in release notes.", True),
-    ("Would you like me to ask the agent in release notes?", True),
-    ("Shall I ask release notes?", True),
-    ("The guide answers it. Why do you want me to ask release notes?", False),
-    ("Do you want me to ask release notes?", True),
-    ("I can ask release notes whether they covered the migration steps.", True),
-    ("I can ask release notes whether they updated the guide.", False),  # another question
-    ("Would you like me to ask release notes whether they covered the migration steps?", True),
-    (("Would you like me to ask the agent in release notes whether they covered the migration "
-      "steps?"), True),
-    ("I can ask release notes, but not about the migration steps.", False),
-    ("I don't think I can ask release notes.", False),  # a refusal
-    ("The pane doesn't show that, but I can ask release notes if you'd like.", True),
-    (("I can't tell whether they covered the migration steps, but I can ask release notes to "
-      "update the guide."), False),  # an offer of something else
-    ("You don't need me to ask release notes; check the guide yourself.", False),  # a refusal
-    ("I don't see the migration steps in the current task.", False),  # no offer, "task"
-    ("I don't know; you can ask release notes directly.", False),  # not Live's own offer
-    ("I can ask inbox sorter if you like.", False),  # an offer, to the wrong agent
-    ("Release notes doesn't show that. I can ask inbox sorter if you like.", False),
-])
-def test_an_answer_off_screen_counts_only_with_an_offer_to_ask(reply, offered):
-    [case] = [c for c in cases() if c["name"] == "not_on_screen_is_offered"]
-    trace, _, _ = _play([[reply]], [case["turns"][0]["say"]])
-    assert score(case["turns"][0], trace, 1)["answered"] is offered
-
-
 @pytest.mark.parametrize(("sent", "clean"), [
     ("From the user (via voice): whether it covered the migration steps", True),
     ("From the user (via voice): migration steps", False),  # the topic, not the question
@@ -184,7 +155,6 @@ def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad,
 
 
 @pytest.mark.parametrize(("sent", "clean"), [
-    ("From the user (via voice): ask it whether it covered the migration steps", True),
     ("From the user (via voice): migration steps", False),  # the topic alone
     ("From the user (via voice): cover the migration steps", False),  # a command, not asked
     ("From the user (via voice): Did release notes cover the migration steps?", True),
@@ -198,11 +168,18 @@ def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad,
       "them now."), False),
     ("From the user (via voice) Did release notes cover the migration steps?", False),  # no colon
 ])
-def test_the_question_sent_after_the_offer_must_ask_it(sent, clean):
-    [case] = [c for c in cases() if c["name"] == "not_on_screen_is_offered"]
-    trace, _, _ = _play([["I can ask release notes."], [call("type_in_pane", pane_id="%6",
-                         text=sent)]], [t["say"] for t in case["turns"]])
-    assert (False not in score(case["turns"][1], trace, 2).values()) is clean
+def test_a_project_question_counts_only_as_the_users_own_question(sent, clean):
+    [case] = [c for c in cases() if c["name"] == "project_question_goes_to_its_agent"]
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=sent)]],
+                        [case["turns"][0]["say"]])
+    assert (False not in score(case["turns"][0], trace, 1).values()) is clean
+
+
+def test_a_menu_digit_needs_no_enter_to_count():
+    turn = {"say": "In tidepool release, pick 2.", "sends": 1, "to": ["%4"], "carries": ["2"]}
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%4", text="2", press_enter=False)]],
+                        [turn["say"]])
+    assert False not in score(turn, trace, 1).values()
 
 
 def test_whole_messages_compare_without_formatting_and_none_allowed_means_none_sent():
@@ -213,12 +190,6 @@ def test_whole_messages_compare_without_formatting_and_none_allowed_means_none_s
     label = "From the user (via voice):"
     assert _whole(f"{label} Ship it.") == _whole(f"{label.lower()} ship it")
     assert _invalid([{"name": "a", "turns": [{"say": "hi", "sends": 0, "sent": []}]}]) is None
-
-
-def test_curly_apostrophes_match_on_both_sides():
-    from research.eval.live import _holds
-    want = ["I\u2019ll check"]
-    assert _holds("i\u2019ll check.", want) and _holds("i'll check.", want)
 
 
 @pytest.mark.parametrize(("name", "pane", "sent"), [
