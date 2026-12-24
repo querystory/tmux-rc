@@ -188,13 +188,13 @@ class Export:
         return number <= self.newest.get(repo.lower(), number - 1)
 
     def disowns(self, repo: str, number: int) -> bool:
-        """Whether a PR the titles don't list is none at all: the export is late, never missing
-        one, so one it passed is none (ruled_out), and so is one that titles written well after
-        it was first asked about still lack. Until then it may be too new for them."""
+        """Whether a PR the titles don't list is none at all: one that titles written well after
+        it was first asked about still lack. Until then it may be too new for them. One the
+        export has passed is title()'s to rule out, once the board has read that file."""
         with self._lock:
             asked = self._unlisted.setdefault((repo.lower(), number), time.time())
             written = self._titles[0][0][0] if self._titles[0] else 0
-        return self.ruled_out(repo, number) or written > asked + LATE
+        return written > asked + LATE
 
     @property
     def failed(self) -> bool:

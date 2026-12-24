@@ -222,7 +222,8 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     assert [to(n) for n in ("rye", "salt", "salt-2", "oats", "rolls")] == [
         claude["pane"], codex["pane"], None, None, None]
     # The pane's own list of pages has the same pages its viewer sends from there.
-    mine = scratch.made_by(scratch_dir, codex["pane"], states, [], owner=sbs.owners(states))
+    mine = scratch.made_by(scratch_dir, codex["pane"], states, [],
+                           owner=sbs.owners(states))["pages"]
     assert [m["href"] for m in mine] == ["salt-2/", "salt/"]
     assert to("rye", []) is None  # its pane closed: the chooser
     sbs.change(run["id"], lambda r: r["entries"][1].update(pane="%5", birth="7"))  # resumed

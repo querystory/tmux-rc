@@ -278,6 +278,7 @@ def test_a_pr_the_export_rules_out_is_missing_once_the_board_has_read_it(bucket,
     """A bare #N put on the pane's repository though it was another's (Export.ruled_out): the
     export has passed its number, yet lists no such PR."""
     monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
+    bucket.now = 1767225660.0  # a minute after the file's write time: not yet late (disowns)
     assert pr_titles.fetch_pr("example-org/garden", 1)["title"] == "Bed"
     assert pr_titles.fetch_pr("example-org/garden", 2) is None  # not read by the board yet
     bucket.export.look_up(REFS)

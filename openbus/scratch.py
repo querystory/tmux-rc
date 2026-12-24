@@ -1085,6 +1085,10 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict],
     moved = {n for n, p in bound(states).items() if p == pane}
     names = moved | {c["name"] for c in claims if c["pane"] == pane or c["updating"]
                      or not c["session"] or c["session"] in mine}
+    # and a page a side-by-side run made there, where no pane runs its writer (owner)
+    names |= {c["name"] for c in claims if c["session"] and (owner(
+        {"name": c["name"], "session_id": c["session"], "inode": c["inode"]}) or {}).get(
+        "pane_id") == pane}
     if names and _active_index(root) is not None:
         listed = sorted(filter(None, (read(root, root / n) for n in names)),
                         key=lambda i: (-i["updated"], i["name"]))
