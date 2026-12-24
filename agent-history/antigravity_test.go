@@ -208,6 +208,7 @@ func TestAntigravityPRs(t *testing.T) {
 		agyStep([]string{`"gh pr create --body-file - <<'PR-BODY' && echo done\nkeep a || b, don't run\ngh auth status || gh auth login\nPR-BODY"`}, ok(pr(14)+"\ndone\n")),
 		agyStep([]string{`"gh pr create --body-file - <<PR-BODY > out\nhi\nPR-BODY\ngh pr view 18"`}, ok(pr(18)+"\n")),
 		agyStep([]string{`"gh pr create || cat url.txt"`}, ok(pr(15)+"\n")),
+		agyStep([]string{`"gh pr create --body-file - <<< \"$b\" > out\ngh pr view 19"`}, ok(pr(19)+"\n")),
 		agyStep([]string{`"gh pr create > out"`, `"GH_REPO=a/b gh pr view 16"`}, ok(""), ok(pr(16)+"\n")),
 		agyStep([]string{`"gh pr create --body 'After ` + pr(3) + `'"`}, ok(pr(17)+"\n"))) // the view's
 	// A subagent's first word may be the system's; a subagent's subagent rolls up too, as
@@ -237,7 +238,9 @@ func TestAntigravityPRs(t *testing.T) {
 	// One listed later, its transcript older than its parent's, still counts.
 	listing(`,"late":{"is_internal":true}`)
 	check(t, "prs", fmt.Sprint(reconcile()), fmt.Sprint([]string{pr(1), pr(14), pr(17), pr(8), pr(9), pr(12)}))
-	// Another account's copy, resumed there, is the one indexed, though a subagent here is newer.
+	// A conversation moved to another account and resumed there is indexed from that
+	// copy, though a subagent here is newer, and keeps the PRs of the subagents it left.
+	want := fmt.Sprint([]string{pr(1), pr(14), pr(17), pr(8), pr(9), pr(12)})
 	main := filepath.Join(antigravityDirs()[0], "brain", agyID, ".system_generated/logs/transcript.jsonl")
 	data, err := os.ReadFile(main)
 	must(t, err)
@@ -246,45 +249,22 @@ func TestAntigravityPRs(t *testing.T) {
 	must(t, os.WriteFile(work, data, 0o600))
 	must(t, os.Chtimes(main, old, old))
 	must(t, os.Chtimes(work, old.Add(time.Hour), old.Add(time.Hour)))
-	reconcile()
+	check(t, "prs", fmt.Sprint(reconcile()), want)
 	e, err := ReadEntry(indexPath("antigravity", "", agyID))
 	must(t, err)
 	check(t, "copy", e.Source, work)
-	must(t, os.RemoveAll(filepath.Join(os.Getenv("HOME"), ".gemini-work")))
-	want := fmt.Sprint([]string{pr(1), pr(14), pr(17), pr(8), pr(9), pr(12)})
-	check(t, "prs", fmt.Sprint(reconcile()), want)
-	// A subagent that can't be read fails the run rather than lose its PRs.
+	// A subagent that can't be read, its parent unknown, fails the run, and the entries
+	// stand as they are.
 	helper := filepath.Join(antigravityDirs()[0], "brain/helper/.system_generated/logs/transcript.jsonl")
 	must(t, os.Remove(helper))
 	must(t, os.Mkdir(helper, 0o700)) // a read error even as root
-	// Nor does a copy in another account replace it while its own account is unread.
-	must(t, os.MkdirAll(filepath.Dir(work), 0o700))
-	must(t, os.WriteFile(work, data, 0o600))
-	// But a conversation only the other account holds is indexed.
-	solo := filepath.Join(os.Getenv("HOME"), ".gemini-work/antigravity-cli/brain/solo/.system_generated/logs/transcript.jsonl")
-	must(t, os.MkdirAll(filepath.Dir(solo), 0o700))
-	must(t, os.WriteFile(solo, []byte(agyTyped("2026-12-02T09:00:00Z", "sand the lid")+"\n"), 0o600))
+	must(t, os.Chtimes(work, old.Add(2*time.Hour), old.Add(2*time.Hour)))
 	if reconcileAll(false, "antigravity") {
 		t.Error("an unreadable subagent was taken for none")
 	}
 	e, err = ReadEntry(indexPath("antigravity", "", agyID))
 	must(t, err)
 	check(t, "prs kept", fmt.Sprint(e.PRs), want)
-	check(t, "copy kept", e.Source, main)
-	if _, err := ReadEntry(indexPath("antigravity", "", "solo")); err != nil {
-		t.Errorf("the other account's own conversation was not indexed: %v", err)
-	}
-	// An account whose folder can't even be listed may hold a copy of anything.
-	bad := filepath.Join(os.Getenv("HOME"), ".gemini-bad/antigravity-cli/brain")
-	must(t, os.MkdirAll(filepath.Dir(bad), 0o700))
-	must(t, os.WriteFile(bad, nil, 0o600))
-	must(t, os.Remove(indexPath("antigravity", "", "solo")))
-	if reconcileAll(false, "antigravity") {
-		t.Error("an account that can't be listed was taken for an empty one")
-	}
-	if _, err := os.Stat(indexPath("antigravity", "", "solo")); !os.IsNotExist(err) {
-		t.Errorf("a conversation it may hold a copy of was indexed: %v", err)
-	}
 }
 
 func TestRunningAntigravity(t *testing.T) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -112,7 +113,7 @@ func ReadAntigravity(files []string) (Session, error) {
 var agyGh = regexp.MustCompile(`(?:^|[;&|(\n]|\s-l?c)\s*(?:\w+=\S*\s+|(?:command|env|exec|sudo|time|xargs)\s+)*gh\s`)
 
 // agyHeredoc opens a heredoc, whose body runs to a line holding only its delimiter.
-var agyHeredoc = regexp.MustCompile(`<<-?\s*['"]?([^\s'"<>;&|()]+)['"]?`)
+var agyHeredoc = regexp.MustCompile(`(?:^|[^<])<<-?\s*['"]?([^\s'"<>;&|()]+)['"]?`) // not <<<, a here-string
 
 // agyCommands is a command line without the text it passes: heredoc bodies, then
 // quoted strings (an apostrophe in a body would open one).
@@ -140,7 +141,7 @@ var agySender = regexp.MustCompile(`^\[Message\] timestamp=\S+ sender=([\w-]+)`)
 
 // antigravityParent is the conversation that set a subagent going: the first of
 // `conversations` to message it, before it acts. Its first message may be the system's.
-func antigravityParent(transcript string, conversations map[string][]string) (parent string, err error) {
+func antigravityParent(transcript string, conversations map[string]bool) (parent string, err error) {
 	err = scanLines(transcript, func(line []byte) error {
 		var r struct{ Type, Content string }
 		if json.Unmarshal(line, &r) != nil || r.Type == "PLANNER_RESPONSE" {
@@ -148,7 +149,7 @@ func antigravityParent(transcript string, conversations map[string][]string) (pa
 		}
 		_, body, _ := strings.Cut(r.Content, "<SYSTEM_MESSAGE>\n")
 		if m := agySender.FindStringSubmatch(body); m != nil {
-			if conversations[m[1]] != nil {
+			if conversations[m[1]] {
 				parent = m[1]
 				return io.EOF
 			}
@@ -173,36 +174,66 @@ func antigravityRoot(path string) string {
 	return filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path)))))
 }
 
-// antigravitySessions lists every account's conversations, as claudeSessions does.
+// antigravitySessions lists every account's conversations, each with the transcripts of
+// the subagents it set going after its own, so a PR a subagent opens lands on the
+// conversation a person typed in, and its entry is rebuilt when one changes. Subagents
+// are matched across accounts: moving a conversation (openbus/accounts.py) copies its
+// folder, not theirs. Which conversation started one is otherwise only in the CLI's
+// SQLite files. So anything unread may change any entry, and leaves them all as they are.
 func antigravitySessions() ([][]string, error) {
 	antigravityNotes = map[string]map[string]antigravityNote{}
-	var out [][]string
-	var errs []error
-	var unread []os.DirEntry // the conversations of accounts that can't be listed
+	var copies []agyCopy
 	for _, dir := range antigravityDirs() {
 		found, err := antigravityConversations(dir)
 		if err != nil {
-			held, listed := os.ReadDir(filepath.Join(dir, "brain"))
-			if listed != nil && !errors.Is(listed, os.ErrNotExist) {
-				return nil, errors.Join(err, listed) // which copies it holds is unknown too
-			}
-			unread = append(unread, held...)
+			return nil, err
 		}
-		out, errs = append(out, found...), append(errs, err)
+		copies = append(copies, found...)
 	}
-	// Such an account may hold a conversation's copy written last, so its other copies
-	// keep the entries they have.
-	return slices.DeleteFunc(out, func(files []string) bool {
-		id, _ := antigravityIdentity(files[0])
-		return slices.ContainsFunc(unread, func(c os.DirEntry) bool { return c.Name() == id })
-	}), errors.Join(errs...)
+	known, parents := map[string]bool{}, map[string]string{}
+	for _, c := range copies {
+		known[c.id] = true
+	}
+	for _, c := range copies {
+		if c.internal {
+			parent, err := antigravityParent(c.transcript, known)
+			if err != nil {
+				return nil, err
+			}
+			parents[c.id] = cmp.Or(parents[c.id], parent)
+		}
+	}
+	isSub := func(id string) bool { _, ok := parents[id]; return ok }
+	subagents := map[string][]string{}
+	for _, c := range copies {
+		if !c.internal {
+			continue
+		}
+		root := c.id
+		for hops := 0; isSub(root) && hops <= len(parents); hops++ { // a subagent's subagent
+			root = parents[root]
+		}
+		if root != "" && !isSub(root) {
+			subagents[root] = append(subagents[root], c.transcript)
+		}
+	}
+	var out [][]string
+	for _, c := range copies {
+		if !c.internal {
+			out = append(out, append([]string{c.transcript}, subagents[c.id]...))
+		}
+	}
+	return out, nil
 }
 
-// antigravityConversations lists each conversation with its subagents' transcripts
-// after its own, so a PR a subagent opens lands on the conversation a person typed in,
-// and its entry is rebuilt when one changes. Which conversation started a subagent is
-// otherwise only in the CLI's SQLite files.
-func antigravityConversations(dir string) ([][]string, error) {
+// An agyCopy is one account's copy of a conversation.
+type agyCopy struct {
+	id, transcript string
+	internal       bool // a subagent's
+}
+
+// antigravityConversations lists an account's conversations.
+func antigravityConversations(dir string) ([]agyCopy, error) {
 	notes, err := readAntigravityNotes(dir)
 	if err != nil {
 		return nil, err
@@ -215,38 +246,10 @@ func antigravityConversations(dir string) ([][]string, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	files, parents := map[string][]string{}, map[string]string{}
+	var out []agyCopy
 	for _, c := range conversations {
 		if c.IsDir() {
-			files[c.Name()] = []string{filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")}
-		}
-	}
-	for id, f := range files {
-		if notes[id].internal {
-			parent, err := antigravityParent(f[0], files)
-			if err != nil {
-				return nil, err // whose it is is unknown, and so which entry it would change
-			}
-			parents[id] = parent
-		}
-	}
-	var out [][]string
-	for _, c := range conversations {
-		id := c.Name()
-		if !notes[id].internal || files[id] == nil {
-			continue
-		}
-		root := id
-		for hops := 0; notes[root].internal && hops <= len(parents); hops++ { // a subagent's subagent
-			root = parents[root]
-		}
-		if !notes[root].internal && files[root] != nil {
-			files[root] = append(files[root], files[id][0])
-		}
-	}
-	for _, c := range conversations {
-		if f := files[c.Name()]; f != nil && !notes[c.Name()].internal {
-			out = append(out, f)
+			out = append(out, agyCopy{c.Name(), filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl"), notes[c.Name()].internal})
 		}
 	}
 	return out, err
