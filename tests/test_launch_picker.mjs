@@ -32,8 +32,8 @@ test("another session keeps a launcher's account step and the account tapped", {
   try {
     const page = await api.open(demo.WIDE, "dark");
     await page.evaluate(() => document.getElementById("new-window").click());
-    await page.waitForSelector("#launch-dialog .acct-picker", { state: "attached" });
-    await page.click('#launch-choices button[data-provider="claude"]');
+    await page.click('#launch-choices button[data-provider="claude"]'); // the account step is drawn on the tap
+    await page.waitForSelector("#launch-dialog .acct-pick");
     const other = page.locator('#launch-dialog .acct-pick button[aria-pressed="false"]').first();
     const dir = await other.getAttribute("data-dir");
     await other.click();
