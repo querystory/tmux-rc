@@ -552,7 +552,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       // seconds of theirs: whatever it sends once the mic has listened DISCARD_CAP_S past the
       // stop is new, played even if the mic still hears something (a noise it cannot tell from
       // speech). Time the mic was stalled does not count: the stall rules cover that.
-      if (current.cutFor > DISCARD_CAP_S) {  // the window too
+      const heard = Date.now() - current.heardAt <= HOLD_MAX_S * 1000;  // else the stall rules
+      if (heard && current.cutFor > DISCARD_CAP_S) {  // the window too
         const opening = current.opening.splice(0);
         current.discard = 0; current.openingS = 0;
         for (const [d, r] of opening) { try { playAudio(current, d, r); } catch {} }  // in order
