@@ -414,8 +414,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function tellMarks(current, sent) {
     const marks = (current.marks || []).splice(0);
     if (current.ws?.readyState !== WebSocket.OPEN) return;
+    const saved = Math.floor(current.micSent * 1000 / CAPTURE_RATE);  // never past mic.wav's end
     for (const { act, mic_ms } of marks) {
-      try { current.ws.send(JSON.stringify({ action: "talk_over", act, ...(sent ? { mic_ms } : {}) })); } catch {}
+      const at = Math.min(mic_ms, saved);
+      try { current.ws.send(JSON.stringify({ action: "talk_over", act, ...(sent ? { mic_ms: at } : {}) })); } catch {}
     }
   }
   // Back from a stall of the mic (capture suspended): what was held, paused or heard before it

@@ -1381,6 +1381,31 @@ assert.deepEqual(end.map((m) => m.act || m.action), ['duck', 'stop'], 'told befo
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_a_reconnect_at_48khz_carries_no_old_speech_through_the_resampler():
+    """At 48 kHz the mic is downsampled, and the filter keeps a little history: a new socket
+    starts it afresh, so the new call's first quiet batch holds none of the old speech."""
+    _run_live(r"""
+Object.defineProperty(Context.prototype, 'sampleRate',
+                      {get() { return 48000; }, set() {}, configurable: true});
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
+const tap = worklets[0];
+const block = (level) => tap.port.onmessage({data: new Float32Array(128).fill(level)});
+for (let i = 0; i < 40; i++) block(0.3);  // speech, sent in batches, the last partly gathered
+sockets[0].onclose({code: 1006}); [...timers].forEach((fn) => fn());
+sockets.at(-1).onmessage({data: JSON.stringify({type: 'status', status: 'listening',
+                                                frame_ms: 40, talk_over: 'phone'})});
+for (let i = 0; i < 30; i++) block(0);  // quiet
+const first = sockets.at(-1).sent.map((m) => JSON.parse(m)).find((m) => m.action === 'audio');
+const pcm = Buffer.from(first.data, 'base64');
+let loudest = 0;
+for (let i = 0; i < pcm.length; i += 2) loudest = Math.max(loudest, Math.abs(pcm.readInt16LE(i)));
+assert.ok(loudest < 100, `old speech in the new call's first batch (${loudest})`);
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_what_is_held_across_a_mic_stall_is_not_replayed():
     """The phone stops capturing (suspended) while GPT-Live's audio keeps arriving. What was
     held for the user to finish is stale when the mic comes back: neither a long backlog nor
