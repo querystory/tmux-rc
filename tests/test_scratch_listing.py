@@ -885,32 +885,67 @@ def test_item_cache_invalidates_on_meta_folder_thumb_page_and_symlink_changes(tm
     assert by_name()["orchard"]["thumb"]
     thumb.unlink()
     assert not by_name()["orchard"]["thumb"]
-    # Editing Markdown or HTML pages (even with preserved mtime) invalidates title extraction.
-    md_mtime = (meadow / "index.md").stat().st_mtime
+    # Editing Markdown or HTML pages (even with preserved exact mtime) invalidates title extraction.
+    md_st = (meadow / "index.md").stat()
     (meadow / "index.md").write_text("# Evening mist over hills\n")
-    os.utime(meadow / "index.md", (md_mtime, md_mtime))
-    html_mtime = (brook / "index.html").stat().st_mtime
+    os.utime(meadow / "index.md", ns=(md_st.st_atime_ns, md_st.st_mtime_ns))
+    assert (meadow / "index.md").stat().st_mtime_ns == md_st.st_mtime_ns
+    html_st = (brook / "index.html").stat()
     (brook / "index.html").write_text("<title>Autumn harvest</title>")
-    os.utime(brook / "index.html", (html_mtime, html_mtime))
+    os.utime(brook / "index.html", ns=(html_st.st_atime_ns, html_st.st_mtime_ns))
+    assert (brook / "index.html").stat().st_mtime_ns == html_st.st_mtime_ns
     items = by_name()
     assert (items["meadow"]["title"], items["brook"]["title"]) == ("Evening mist over hills",
                                                                    "Autumn harvest")
-    # Replacing a folder with a new directory under the same name (new inode) invalidates.
+    # Replacing a folder with a new directory holding the original files (new dir inode only).
     old_inode = items["orchard"]["inode"]
     staged = tmp_path / "staged"
     staged.mkdir()
-    (staged / "index.html").write_text("<title>Rebuilt</title>")
-    (staged / "meta.json").write_text(json.dumps({"title": "Rebuilt orchard"}))
-    for path in staged.iterdir():
-        os.utime(path, (1000, 1000))
-    shutil.rmtree(orchard)
+    for child in list(orchard.iterdir()):
+        child.rename(staged / child.name)
+    orchard.rmdir()
     staged.rename(orchard)
     rebuilt = by_name()["orchard"]
-    assert rebuilt["inode"] != old_inode and rebuilt["title"] == "Rebuilt orchard"
+    assert rebuilt["inode"] != old_inode and rebuilt["title"] == "Orchard v2"
+    # Edits behind an unchanged in-folder symlink to meta.json are never served stale.
+    linked = _folder(root, "linked", 1000, None, page="<title>Fallback</title>")
+    nested = linked / "nested"
+    nested.mkdir()
+    target = nested / "meta.json"
+    target.write_text(json.dumps({"title": "Link v1"}))
+    (linked / "meta.json").symlink_to(Path("nested/meta.json"))
+    assert by_name()["linked"]["title"] == "Link v1"
+    target_st = target.stat()
+    target.write_text(json.dumps({"title": "Link v2"}))
+    os.utime(target, ns=(target_st.st_atime_ns, target_st.st_mtime_ns))
+    assert target.stat().st_mtime_ns == target_st.st_mtime_ns
+    assert by_name()["linked"]["title"] == "Link v2"
     # Swapping meta.json for a symlink outside scratch never serves cached or outside data.
     (orchard / "meta.json").unlink()
     (orchard / "meta.json").symlink_to(outside / "meta.json")
-    assert by_name()["orchard"]["title"] == "Rebuilt"
+    assert by_name()["orchard"]["title"] == "Its own title"
+    # Deleting a folder prunes its cache entry on the next listing.
+    shutil.rmtree(brook)
+    by_name()
+    assert (str(root), str(brook)) not in scratch._item_cache
+
+
+def test_item_cache_skips_storing_folder_modified_mid_read(tmp_path, monkeypatch):
+    orchard = _folder(tmp_path, "orchard", 1000, {"title": "Before"})
+    real_meta = scratch._meta
+
+    def mutating_meta(folder):
+        got = real_meta(folder)
+        if folder == orchard and got and got.get("title") == "Before":
+            (folder / "meta.json").write_text(json.dumps({"title": "Changed mid-read"}))
+        return got
+
+    monkeypatch.setattr(scratch, "_meta", mutating_meta)
+    first, = scratch.items(tmp_path)
+    assert first["title"] == "Before"
+    assert (str(tmp_path), str(orchard)) not in scratch._item_cache
+    second, = scratch.items(tmp_path)
+    assert second["title"] == "Changed mid-read"
 
 
 def test_pending_folder_is_not_cached_across_60s_transition(tmp_path, monkeypatch):

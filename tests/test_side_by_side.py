@@ -1407,33 +1407,53 @@ def test_runs_cache_returns_fresh_copies_and_invalidates_on_store_change(tmp_pat
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path / "scratch"))
     (tmp_path / "scratch").mkdir()
-    loads = []
-    real_load = sbs.scratch.load
-    monkeypatch.setattr(sbs.scratch, "load", lambda path, empty: loads.append(path)
-                        or real_load(path, empty))
+    parses = []
+    real_loads = sbs.json.loads
+    monkeypatch.setattr(sbs.json, "loads", lambda text: parses.append(len(text))
+                        or real_loads(text))
     # Missing store never reads disk.
     assert sbs.runs() == []
     assert sbs.stamp()
-    assert loads == []
-    # Populating runs.json reads once, then serves cached data for runs() and stamp().
+    assert parses == []
+    # Populating runs.json parses once, then serves cached data for runs() and stamp().
     initial = [{"id": "r1", "prompt": "Bake rye",
                 "entries": [{"branch": "side-by-side-r1-1-claude", "made": {"loaf": 1}}]}]
     sbs.scratch.save(sbs.store(), initial)
     first = sbs.runs()
-    assert first == initial and len(loads) == 1
+    assert first == initial and len(parses) == 1
     first.append({"id": "extra"})
     first[0]["prompt"] = "Mutated"
     first[0]["entries"][0]["made"]["loaf"] = 999
     assert sbs.runs() == initial
     assert sbs.stamp()
-    assert len(loads) == 1
+    assert len(parses) == 1
     # Modifying via change() invalidates immediately.
     sbs.change("r1", lambda r: r.update(pick=0))
     updated = sbs.runs()
-    assert updated[0]["pick"] == 0 and len(loads) == 2
-    assert sbs.runs()[0]["pick"] == 0 and len(loads) == 2
-    # Replacing or removing runs.json externally invalidates immediately.
+    assert updated[0]["pick"] == 0 and len(parses) == 2
+    assert sbs.runs()[0]["pick"] == 0 and len(parses) == 2
+    # Transient read errors (even with unchanged stat) are never cached, and writers refuse clobber.
     sbs.store().write_text(json.dumps([{**initial[0], "prompt": "Bake sourdough"}]))
-    assert sbs.runs()[0]["prompt"] == "Bake sourdough" and len(loads) == 3
+    real_read_text = Path.read_text
+    calls = [0]
+
+    def flaky_read(self, *a, **k):
+        if self == sbs.store() and calls[0] == 0:
+            calls[0] += 1
+            raise OSError("transient read failure")
+        return real_read_text(self, *a, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "read_text", flaky_read)
+        assert sbs.runs() == []
+    assert sbs.runs()[0]["prompt"] == "Bake sourdough" and len(parses) == 3
+    sbs.store().chmod(0)
+    try:
+        assert sbs.runs() == []
+        with pytest.raises(OSError):
+            sbs._update(lambda listed: listed.append({"id": "r2"}))
+    finally:
+        sbs.store().chmod(0o600)
+    assert sbs.runs()[0]["prompt"] == "Bake sourdough" and len(parses) == 4
     sbs.store().unlink()
-    assert sbs.runs() == [] and len(loads) == 3
+    assert sbs.runs() == [] and len(parses) == 4

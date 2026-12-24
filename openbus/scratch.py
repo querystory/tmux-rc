@@ -16,6 +16,7 @@ import ctypes
 import errno
 import fcntl
 import functools
+import hashlib
 import json
 import logging
 import os
@@ -192,6 +193,27 @@ def _stat_key(st: os.stat_result | None) -> tuple | None:
     return st and (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
+def _files_digest(files: list[tuple[float, str]]) -> bytes:
+    h = hashlib.sha256()
+    for at, path in sorted(files):
+        h.update(f"{at!r}\0{path}\0".encode("utf-8", "surrogateescape"))
+    return h.digest()
+
+
+def _fingerprint(folder: Path, page: Path | None, files_hash: bytes,
+                 folder_st: os.stat_result | None = None) -> tuple[os.stat_result, tuple | None]:
+    """Stat fingerprint for `folder`, `meta.json`, `thumb.webp`, `page` and `files_hash`.
+    Returns `(folder_st, None)` if any of them is a symlink (never cached)."""
+    folder_st = folder_st or os.lstat(folder)
+    meta_st, thumb_st = _lstat(folder / "meta.json"), _lstat(folder / "thumb.webp")
+    page_st = _lstat(page) if page is not None else None
+    if any(st is not None and stat.S_ISLNK(st.st_mode)
+           for st in (folder_st, meta_st, thumb_st, page_st)):
+        return folder_st, None
+    return folder_st, (_stat_key(folder_st), _stat_key(meta_st), _stat_key(thumb_st),
+                       _stat_key(page_st), files_hash)
+
+
 def _item(root: Path, folder: Path, files: list[tuple[float, str]],
           folder_st: os.stat_result | None = None) -> dict | None:
     """One card's data; None for a folder with nothing to open. Its sidecars and anything
@@ -208,16 +230,9 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]],
     index = next((i for i in (folder / "index.html", folder / "index.md") if str(i) in names),
                  None)
     page = index or (Path(max(files)[1]) if files else None)
-    folder_st = folder_st or os.lstat(folder)
-    meta_st, thumb_st = _lstat(folder / "meta.json"), _lstat(folder / "thumb.webp")
-    page_st = _lstat(page) if page is not None else None
-    # Symlinks are never cached: their targets can change independently or escape the folder.
-    cacheable = not any(st is not None and stat.S_ISLNK(st.st_mode)
-                        for st in (folder_st, meta_st, thumb_st, page_st))
+    files_hash = _files_digest(files)
+    folder_st, fp = _fingerprint(folder, page, files_hash, folder_st)
     cache_key = (str(root), str(folder))
-    fp = (folder_st.st_dev, folder_st.st_ino,
-          _stat_key(meta_st), _stat_key(thumb_st), _stat_key(page_st),
-          frozenset(files)) if cacheable else None
     if fp is not None:
         with _ITEM_LOCK:
             if (hit := _item_cache.get(cache_key)) is not None and hit[0] == fp:
@@ -265,8 +280,13 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]],
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet
             "thumb": inside(thumb, folder) and thumb.is_file() and thumb.stat().st_mtime}
+    # Re-stat after reading so a folder modified mid-read is never cached under a stale key.
+    post = None
+    if fp is not None and not pending and read:
+        with suppress(OSError):
+            _, post = _fingerprint(folder, page, files_hash)
     with _ITEM_LOCK:
-        if fp is not None and not pending and read:
+        if post is not None and post == fp:
             _item_cache[cache_key] = (fp, item)
             _item_cache.move_to_end(cache_key)
             while len(_item_cache) > _ITEM_CACHE_MAX:
@@ -473,6 +493,10 @@ def items(root: Path) -> list[dict]:
     files = _files(root, root)
     listed = sorted(filter(None, (read(root, f, files[f.name]) for f in root.iterdir())),
                     key=lambda i: -i["updated"])
+    live, root_key = {(str(root), str(i["folder"])) for i in listed}, str(root)
+    with _ITEM_LOCK:
+        for key in [k for k in _item_cache if k[0] == root_key and k not in live]:
+            del _item_cache[key]
     _due(listed)  # the authors found, for tag
     return listed
 

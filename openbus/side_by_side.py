@@ -81,22 +81,50 @@ def store() -> Path:
     return root() / "runs.json"
 
 
-def _runs_cached() -> list[dict]:
+def _store_stat(path: Path) -> tuple:
+    st = path.stat()
+    return (str(path), st.st_dev, st.st_ino, st.st_mode,
+            st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _runs_cached(*, strict: bool = False) -> list[dict]:
     """The parsed runs.json, re-read only when its file's stat changes. Read-only: callers
-    that mutate must use runs()."""
+    that mutate must use runs(). Transient read errors are never cached; `strict` raises
+    instead of returning [] so writers never clobber an unreadable store."""
     path = store()
     try:
-        st = path.stat()
-        key: tuple | None = (str(path), st.st_dev, st.st_ino, st.st_mode,
-                             st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-    except OSError:
+        key: tuple | None = _store_stat(path)
+    except FileNotFoundError:
         key = None
+    except OSError:
+        if strict:
+            raise
+        return []
     with _RUNS_LOCK:
         if _runs_cache[0] == key:
             return _runs_cache[1]
-    data = [] if key is None else scratch.load(path, [])
-    with _RUNS_LOCK:
-        _runs_cache[:] = [key, data]
+    if key is None:
+        with _RUNS_LOCK:
+            _runs_cache[:] = [None, []]
+        return []
+    try:
+        data = json.loads(path.read_text())
+        post = _store_stat(path)
+    except FileNotFoundError:
+        with _RUNS_LOCK:
+            _runs_cache[:] = [None, []]
+        return []
+    except (OSError, ValueError) as e:
+        if strict:
+            raise OSError(f"cannot read {path}") from e
+        return []
+    if not isinstance(data, list):
+        if strict:
+            raise OSError(f"invalid runs store: {path}")
+        return []
+    if post == key:
+        with _RUNS_LOCK:
+            _runs_cache[:] = [key, data]
     return data
 
 
@@ -593,14 +621,14 @@ def _save(listed: list[dict]) -> None:
 
 def _update(edit) -> None:
     with _LOCK:
-        listed = runs()
+        listed = copy.deepcopy(_runs_cached(strict=True))
         edit(listed)
         _save(listed)
 
 
 def change(run_id: str, edit) -> dict:
     with _LOCK:
-        listed = runs()
+        listed = copy.deepcopy(_runs_cached(strict=True))
         run = _find(listed, run_id)
         edit(run)
         _save(listed)
