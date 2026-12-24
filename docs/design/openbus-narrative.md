@@ -23,6 +23,17 @@ prompts. Those help, but they move decisions earlier, before the information the
 exists. The scarce step is later and repeated: **noticing that work was underspecified
 or has drifted, and correcting it** — across many agents, from wherever the person is.
 
+The vendor's own practice converges on this. Boris Cherny, who leads Claude Code, posted
+twelve tips (@bcherny, X thread, Dec 2026): work in Projects, run it in the cloud, auto
+mode, let it check its work, schedule chores, stop micromanaging, plug in tools, write
+down principles, automate code review, optimize to a target, ask for a video, ask for
+harder things. Read as a steering loop: auto mode, self-checks and automated review
+remove the low-level asks; written principles are the record a judge answers from; a
+video is evidence for the human; harder asks are what only the human supplies. What is
+left for the person is taste and approvals. A PM replied that it "is starting to look a
+lot like running a team", and Boris agreed. Another reply said the agent loses the big
+picture after a few hours, which argues for steering at decision points over autonomy.
+
 ## The loop is the product
 
 Steering a fleet is a loop, and every part of tmux-rc is one of its four steps:
@@ -95,6 +106,13 @@ lock-in.** The vendor answer stops at the vendor's own walls; Claude Code's
 `/remote-control` is locked to the Anthropic API and drives exactly one harness. Your
 Codex pane, your Gemini pane, your Claude-on-Bedrock pane — invisible.
 
+The vendor now ships the loop's shape too: Claude's desktop app has a Tasks panel with a
+per-task "Waiting on you" status, a plain summary with finished steps folded away, a reply
+box, linked outputs, and a digest message that replaces earlier ones and groups changes
+by what they need from the person. That is Needs you, the digest and the PR view, which
+says the product is right. It also sharpens the wedge: the panel sees one harness and,
+once you run it in the cloud, the vendor's cloud.
+
 openbus works one layer down, where lock-in can't reach: it reads the *terminal*.
 Any program in a pane — Claude Code, Codex, Gemini CLI, OpenCode, omp, Antigravity,
 Freehand, anything that prints text — shows up on your phone: status at a glance, a push
@@ -166,6 +184,8 @@ Its confirm half shipped: in Chat every pane-changing call waits on a consent ca
 
 A second caveat: Spawn's permanent fleet runs outside terminal panes. openbus is for the
 layer a person steers, where agents run in terminals because a person is reading them.
+"Run it in the cloud" moves work there too, where no pane can be read. openbus covers
+agents at a keyboard you own; cloud sessions are a gap today, or a future adapter.
 
 ## What to build
 
