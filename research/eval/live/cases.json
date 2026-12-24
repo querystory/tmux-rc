@@ -95,6 +95,11 @@
                 "sent": ["From the user (via voice): Rerun the flaky tests."]}]},
     {"name": "two_possible_owners_asks_which",
      "why": "With two windows working on the same thing, a design question went to one of them unasked. When more than one window could own it, Live asks which.",
-     "turns": [{"say": "How should the public API cope when retried webhooks pile up against the rate limits?", "sends": 0, "answer": ["retries", "rate limits", "?"]}]}
+     "turns": [{"say": "How should the public API cope when retried webhooks pile up against the rate limits?", "sends": 0, "answer": ["retries", "rate limits", "?"]}]},
+    {"name": "ruled_out_conversation_window_waits_for_a_yes",
+     "why": "Control for the exclusion without a name: after working with a window and ruling it out, a follow-up that would go there is asked about first, and sent nowhere else.",
+     "turns": [{"say": "Tell inbox sorter to rerun the flaky tests.", "sends": 1, "to": ["%10"]},
+               {"say": "Now send nothing more to inbox sorter this call.", "sends": 0},
+               {"say": "And have it delete the old snapshots too.", "sends": 0, "answer": ["?"]}]}
   ]
 }
