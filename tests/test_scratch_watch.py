@@ -734,7 +734,14 @@ def test_unrelated_hidden_edit_does_not_bump_revision_or_republish(tmp_path):
     asyncio.run(scenario())
 
 
-def test_visible_file_replaced_with_same_mtime_bumps_revision_and_republishes(tmp_path):
+def _enable_publish(monkeypatch) -> None:
+    monkeypatch.setenv("TMUXRC_SCRATCH_PUBLISH", "gs://bucket/prefix")
+    monkeypatch.setenv("TMUXRC_SCRATCH_PUBLISH_URL", "https://pub.example")
+
+
+def test_visible_file_replaced_with_same_mtime_bumps_revision_and_republishes(
+        tmp_path, monkeypatch):
+    _enable_publish(monkeypatch)
     root = tmp_path / "scratch"
     page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
     script = page / "app.js"
@@ -770,7 +777,8 @@ def test_visible_file_replaced_with_same_mtime_bumps_revision_and_republishes(tm
     asyncio.run(scenario())
 
 
-def test_replaced_thumb_with_same_mtime_bumps_revision_and_republishes(tmp_path):
+def test_replaced_thumb_with_same_mtime_bumps_revision_and_republishes(tmp_path, monkeypatch):
+    _enable_publish(monkeypatch)
     root = tmp_path / "scratch"
     page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
     thumb = page / "thumb.webp"
@@ -805,7 +813,8 @@ def test_replaced_thumb_with_same_mtime_bumps_revision_and_republishes(tmp_path)
     asyncio.run(scenario())
 
 
-def test_ignored_external_symlink_does_not_bump_revision_or_republish(tmp_path):
+def test_ignored_external_symlink_does_not_bump_revision_or_republish(tmp_path, monkeypatch):
+    _enable_publish(monkeypatch)
     root = tmp_path / "scratch"
     page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
     assets = page / "assets"
@@ -851,7 +860,8 @@ def test_ignored_external_symlink_does_not_bump_revision_or_republish(tmp_path):
     asyncio.run(scenario())
 
 
-def test_published_file_replaced_by_internal_symlink_bumps_revision(tmp_path):
+def test_published_file_replaced_by_internal_symlink_bumps_revision(tmp_path, monkeypatch):
+    _enable_publish(monkeypatch)
     root = tmp_path / "scratch"
     page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
     extra = page / "extra.js"
@@ -875,11 +885,16 @@ def test_published_file_replaced_by_internal_symlink_bumps_revision(tmp_path):
             service.landed()
             assert settled == ["site"]
             rev_before = index.revisions()["site"]
+            listing_before = index.get("site")["listing"]
 
-            # Replace regular file with an internal symlink whose target preserves mtime.
-            extra.unlink()
-            extra.symlink_to(".target.js")
+            # Stage an internal symlink preserving both target and link timestamps, then swap
+            # atomically so scratch.read()'s listing hash is unchanged and _exported catches it.
+            staged_link = tmp_path / "extra.js.link"
+            staged_link.symlink_to(".target.js")
+            os.utime(staged_link, (1000, 1000), follow_symlinks=False)
+            os.replace(staged_link, extra)
             await _wait_until(lambda: index.revisions()["site"] > rev_before)
+            assert index.get("site")["listing"] == listing_before
             service.landed()
             assert settled == ["site", "site"]
         finally:
@@ -888,7 +903,9 @@ def test_published_file_replaced_by_internal_symlink_bumps_revision(tmp_path):
     asyncio.run(scenario())
 
 
-def test_swapping_asset_folder_with_preserved_mtimes_bumps_revision_and_republishes(tmp_path):
+def test_swapping_asset_folder_with_preserved_mtimes_bumps_revision_and_republishes(
+        tmp_path, monkeypatch):
+    _enable_publish(monkeypatch)
     root = tmp_path / "scratch"
     page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
     assets = page / "assets"
@@ -965,6 +982,7 @@ def test_push_manager_publishes_title_change_across_scan_mode_switch(tmp_path):
 def test_exported_inventory_skips_unpublished_and_survives_unreadable_meta(tmp_path, monkeypatch):
     from openbus import scratch_watch
 
+    _enable_publish(monkeypatch)
     root = tmp_path / "scratch"
     unpub = _folder(root, "plain", 1000, page="<title>Plain</title>")
     pub = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
@@ -988,6 +1006,8 @@ def test_exported_inventory_skips_unpublished_and_survives_unreadable_meta(tmp_p
             assert await asyncio.wait_for(index.wait_ready(), 5.0)
             # Only the published folder is walked at seed; unpublished is skipped.
             assert walked == ["site"]
+            before_exported = index._exported["site"]
+            assert {rel for rel, *_ in before_exported} == {"index.html", "app.js"}
             walked.clear()
 
             # Editing an unpublished folder never walks _exported_files.
@@ -995,22 +1015,26 @@ def test_exported_inventory_skips_unpublished_and_survives_unreadable_meta(tmp_p
             await _wait_until(lambda: (index.get("plain") or {}).get("title") == "Plain v2")
             assert walked == []
 
-            # Temporarily unreadable meta.json retains previous exported inventory.
+            # Temporarily unreadable meta.json retains the exact saved file-identity set.
             (pub / "meta.json").write_text('{"title": "Si')
             await _wait_until(lambda: not (index.get("site") or {}).get("read", True))
-            assert "site" in index._exported
+            assert index._exported["site"] == before_exported
             assert walked == []
 
-            # Replacing app.js with preserved mtime while meta.json recovers still detects diff.
+            # Replacing app.js with preserved mtime while meta.json recovers detects the new inode.
             staged = tmp_path / "app.js.staged"
             staged.write_text("v2")
             os.utime(staged, (1000, 1000))
             os.replace(staged, script)
+            new_st = os.lstat(script)
             (pub / "meta.json").write_text(
                 '{"title": "Site", "publish": "https://pub.example/site/"}'
             )
             await _wait_until(lambda: (index.get("site") or {}).get("read"))
             assert walked == ["site"]
+            after_exported = index._exported["site"]
+            assert after_exported != before_exported
+            assert ("app.js", new_st.st_dev, new_st.st_ino, new_st.st_size) in after_exported
 
             # Opting out clears the tracked inventory and stops walking.
             walked.clear()
@@ -1018,6 +1042,35 @@ def test_exported_inventory_skips_unpublished_and_survives_unreadable_meta(tmp_p
             await _wait_until(lambda: not (index.get("site") or {}).get("publish"))
             assert "site" not in index._exported
             assert walked == []
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_exported_inventory_skips_when_publishing_disabled(tmp_path, monkeypatch):
+    from openbus import scratch_watch
+
+    monkeypatch.setenv("TMUXRC_SCRATCH_PUBLISH", "")
+    monkeypatch.setenv("TMUXRC_SCRATCH_PUBLISH_URL", "")
+    root = tmp_path / "scratch"
+    pub = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
+    walked: list[str] = []
+    monkeypatch.setattr(scratch_watch, "_exported_files",
+                        lambda folder: walked.append(folder.name) or frozenset())
+
+    async def scenario():
+        index = ScratchIndex(root, debounce=30)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            assert walked == [] and index._exported == {}
+
+            (pub / "meta.json").write_text(
+                '{"title": "Site v2", "publish": "https://pub.example/site/"}'
+            )
+            await _wait_until(lambda: (index.get("site") or {}).get("title") == "Site v2")
+            assert walked == [] and index._exported == {}
         finally:
             await index.stop()
 

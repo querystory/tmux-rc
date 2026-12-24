@@ -750,8 +750,10 @@ class PushManager:
         # below its top, changes neither its folder's mtime nor its meta.json.
         waiting = {name for (name, _), verb in self._waiting.items() if verb == "Updated"}
         # On a scan-mode switch (disk <-> index), recheck every existing folder once so a
-        # brand-new or half-written page that finished across the switch is never missed,
-        # while _done and _published still prevent duplicate alerts or republishes.
+        # brand-new or half-written page that finished across the switch is never missed.
+        # _done still deduplicates push alerts, while opted-in non-updating pages are
+        # deliberately re-checked once via settled() so any atomic same-mtime replacement
+        # made before the watcher attached is still synced.
         for name in [n for n, at in self._mtimes.items()
                      if switched or seen is None or seen.get(n) != at
                      or n in waiting or n in self._published]:

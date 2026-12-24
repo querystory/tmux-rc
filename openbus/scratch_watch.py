@@ -18,7 +18,7 @@ from pathlib import Path
 
 import watchfiles
 
-from . import scratch
+from . import scratch, scratch_publish
 
 logger = logging.getLogger(__name__)
 DEBOUNCE_MS = 150
@@ -274,10 +274,11 @@ class ScratchIndex:
                 return False
             listed = scratch.items(self.root, fresh=True)
             newest = scratch.changes(self.root)
-            exported = {
-                i["name"]: _exported_files(self.root / i["name"])
-                for i in listed if i["publish"]
-            }
+            exported = (
+                {i["name"]: _exported_files(self.root / i["name"])
+                 for i in listed if i["publish"]}
+                if scratch_publish.configured() else {}
+            )
             if closed.is_set() or _stat_id(self.root) != root_id:
                 return False
             with self._lock:
@@ -357,6 +358,7 @@ class ScratchIndex:
         with self._update_lock:
             if not self._check_root():
                 return
+            publishing = scratch_publish.configured()
             updates: dict[
                 str, tuple[dict | None, bool, float, frozenset[tuple[str, int, int, int]] | None]
             ] = {}
@@ -366,7 +368,8 @@ class ScratchIndex:
                 present = item is not None or (not folder.is_symlink() and folder.is_dir())
                 newest = scratch.folder_newest(folder) if present else 0.0
                 exported = (
-                    _exported_files(folder) if present and item is not None and item["publish"]
+                    _exported_files(folder)
+                    if publishing and present and item is not None and item["publish"]
                     else None
                 )
                 updates[name] = (item, present, newest, exported)
@@ -390,7 +393,9 @@ class ScratchIndex:
                         exported_changed = False
                         dir_swapped = False
                         file_forced = False
-                        if exported is not None:
+                        if not publishing:
+                            self._exported.pop(name, None)
+                        elif exported is not None:
                             self._exported[name] = exported
                             exported_changed = (
                                 old_exported is not None and exported != old_exported
