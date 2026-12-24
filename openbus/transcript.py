@@ -433,26 +433,29 @@ def _resolved(pane: Pane, text: str) -> tuple[Path | None, Path | None]:
     """The pane's Claude and Codex transcripts. Working out which session and thread they
     are (process walks, config dirs, registries, the thread on the screen or in the title)
     is done again only when something it read changed, or REUSE_SECONDS passed: an agent
-    starting, ending, resuming or clearing redraws the screen. Nothing found is not kept (a
-    transcript may be written any moment), and a Codex thread's rollout is looked up each
-    time (resumed, it moves to a new file). The files' contents are read through their
+    starting, ending, resuming or clearing redraws the screen. Each part is kept only while
+    found (a transcript may be written any moment) and a Claude transcript only while its
+    file is there (moved, it is found again); a Codex thread's rollout is looked up each time
+    (resumed, it moves to a new file). The files' contents are read through their
     stamps on every call."""
     now = time.monotonic()
     key = (pane.pid, getattr(pane, "title", None), getattr(pane, "current_command", None),
            hash(text))
     with _last_lock:
         last = _last.get(pane.id)
-    if last and last[0] == key and now - last[1] < REUSE_SECONDS:
-        claude, thread = last[2], last[3]
-    else:
-        claude, thread = _claude_file(pane), codex_session(pane, text)
-        with _last_lock:
-            if len(_last) > 4096:  # panes long closed: those still open come back
-                _last.clear()
-            if claude or thread:
-                _last[pane.id] = (key, now, claude, thread)
-            else:
-                _last.pop(pane.id, None)
+    if not (last and last[0] == key and now - last[1] < REUSE_SECONDS):
+        last = (key, now, None, None)
+    # each part kept only while found, and a transcript only while it is still there (moved,
+    # _claude_transcript finds it again)
+    claude = last[2] if last[2] and last[2].exists() else _claude_file(pane)
+    thread = last[3] or codex_session(pane, text)
+    with _last_lock:
+        if len(_last) > 4096:  # panes long closed: those still open come back
+            _last.clear()
+        if claude or thread:
+            _last[pane.id] = (key, last[1], claude, thread)
+        else:
+            _last.pop(pane.id, None)
     return claude, _codex_path(thread)
 
 

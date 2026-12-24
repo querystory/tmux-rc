@@ -937,7 +937,7 @@ def test_a_silent_screen_reuses_its_transcripts_until_screen_process_or_time_mov
     assert W.transcript.read_pane(pane, "$ same").reply == "first"
     say("first", "second")  # a reply lands; the screen has not moved
     assert W.transcript.read_pane(pane, "$ same").reply == "second"
-    assert looked == ["claude", "codex"]  # worked out once; the file still read afresh
+    assert looked.count("claude") == 1  # found once (Codex, never found, is looked for again)
     W.transcript.read_pane(pane, "$ moved")
     pane.pid = "11"
     W.transcript.read_pane(pane, "$ moved")
@@ -945,7 +945,7 @@ def test_a_silent_screen_reuses_its_transcripts_until_screen_process_or_time_mov
     W.transcript.read_pane(pane, "$ moved")
     clock[0] += W.transcript.REUSE_SECONDS
     W.transcript.read_pane(pane, "$ moved")
-    assert looked == ["claude", "codex"] * 5  # screen, process, title, time: each looks again
+    assert looked.count("claude") == 5  # screen, process, title, time: each looks again
 
 
 def test_nothing_found_is_looked_for_again_next_time(monkeypatch):

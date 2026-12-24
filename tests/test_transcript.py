@@ -476,3 +476,25 @@ def test_plan_usage_agent_short_circuits_on_first_match(monkeypatch):
     assert plan_usage._agent("10", "claude") == "11"
     assert walked == ["10", "11"]  # stopped before descendant 12
     assert programs == ["10"]  # skipped cmdline read once comm matched "claude"
+
+
+def test_read_pane_follows_a_resumed_codex_thread_on_an_unchanged_screen(homes, monkeypatch):
+    found = []
+    real = transcript.codex_session
+    monkeypatch.setattr(transcript, "codex_session",
+                        lambda pane, text: found.append(1) or real(pane, text))
+    monkeypatch.setattr(transcript, "_programs", lambda pid: {"codex"})
+    monkeypatch.setattr(transcript, "_last", {})
+    item = lambda kind, text=None: {"type": "event_msg", "payload": {  # noqa: E731
+        "type": "item_completed", "item": {"type": kind, "content": [
+            {"type": "Text", "text": text}] if text else []}}}
+    _write(homes / f"codex/sessions/2026/10/09/rollout-2026-10-09T09-00-00-{SID}.jsonl",
+           [item("UserMessage"), item("AgentMessage", "before")])
+    status = f"› Ask Codex to do anything\n  {SID} · gpt-6-sol medium · ~/src/app · Ready"
+    assert transcript.read_pane(_pane("7"), status).reply == "before"
+    today = time.strftime("%Y/%m/%d")  # resumed: a new rollout, the screen as it was
+    _write(homes / f"codex/sessions/{today}/rollout-2026-10-10T09-00-00-{SID}_seg.jsonl",
+           [{"type": "event_msg", "payload": {"type": "user_message", "message": "go on"}},
+            {"type": "event_msg", "payload": {"type": "agent_message", "message": "after"}}])
+    assert transcript.read_pane(_pane("7"), status).reply == "after"
+    assert found == [1]  # the thread found once; its rollout looked up each time
