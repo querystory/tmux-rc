@@ -863,13 +863,19 @@ def stopped(i: dict, states: list[dict]) -> bool:
 
 
 def makers(root: Path) -> list[dict]:
-    """Every folder with what its meta.json says made it, each read again only once rewritten:
-    for a look at all of them as often as a pane's state changes."""
+    """Every folder with what its meta.json says made it (nothing, with none), each read again
+    only once rewritten: for a look at all of them as often as a pane's state changes."""
     found = []
     for d in os.scandir(root):
         with suppress(OSError):
-            meta = os.stat(f"{d.path}/meta.json")
-            found.append(_claims(d.path, meta.st_mtime_ns, meta.st_ino) | {"inode": d.inode()})
+            try:
+                meta = os.stat(f"{d.path}/meta.json")
+                key = meta.st_mtime_ns, meta.st_ino
+            except FileNotFoundError:  # a page with no meta.json claims nothing (made_by)
+                if d.name.startswith(".") or not d.is_dir(follow_symlinks=False):
+                    continue
+                key = 0, 0
+            found.append(_claims(d.path, *key) | {"inode": d.inode()})
     return found
 
 

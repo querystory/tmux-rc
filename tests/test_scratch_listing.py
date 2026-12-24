@@ -834,6 +834,7 @@ def test_a_panes_pages_never_wait_for_the_author_search(tmp_path, monkeypatch):
         "s1": {"session_id": "s1", "running": {"tmux_pane": "%9"}}} if "s1" in ids else {})
     _folder(tmp_path, "mine", time.time() - 60, {"pane": "%9"})
     late = _folder(tmp_path, "late", time.time() - 30, {"pane": "%4"})  # its writer runs in %9
+    _folder(tmp_path, "bare", time.time() - 90)  # no meta.json: read, its author searched for
     old = time.time() - 3 * 86400  # its meta.json days older than its page, its first search missed
     os.utime(late / "meta.json", (old, old))
     scratch._missed[("late", late.stat().st_ino, "")] = time.time() - 2 * scratch._RETRY
@@ -852,6 +853,7 @@ def test_a_panes_pages_never_wait_for_the_author_search(tmp_path, monkeypatch):
     found.set()
     _searched()
     assert links() == ["late/", "mine/"]
+    assert "bare" in read
     assert {c["name"]: c["session"] for c in scratch.makers(tmp_path)}["late"] == "s1"  # saved
     assert "theirs" not in read  # another session's, in another pane
 
