@@ -25,6 +25,8 @@ from pathlib import Path
 MORE = ".gemini-*"  # other accounts' dirs in HOME
 DATA = "antigravity-cli"  # agy's own folder in each
 TOKEN = f"{DATA}/antigravity-oauth-token"  # its login there, unless in the keyring
+TOKENS = (f"{TOKEN}-unified", TOKEN)  # 1.6.3 signs in to the first, older builds the second
+PRESENCE = f"{DATA}/presence"  # where agy holds <id>.lock for the conversation it shows
 FLAG = "--gemini_dir"
 REMOTE = "SSH_TTY=1"
 
@@ -35,21 +37,15 @@ def default() -> Path:
 
 
 def flag(argv: list[str]) -> str | None:
-    """The dir an agy command line names, `--gemini_dir=<dir>` or `--gemini_dir <dir>`
-    with one dash or two, as Go's flag package reads it; None when it names none."""
-    for i, arg in enumerate(argv):
-        name, eq, value = arg.partition("=")
-        if name in (FLAG, FLAG[1:]):
-            return value if eq else next(iter(argv[i + 1:i + 2]), None)
-    return None
+    """The dir an agy command line names with `--gemini_dir=<dir>`, as command() writes it."""
+    return next((a.partition("=")[2] for a in argv if a.startswith(f"{FLAG}=")), None)
 
 
 def command(config: str | None, cmd: str | list[str]) -> list[str]:
     """`cmd`, an agy command line, on the account at `config`, or on the default one (None),
     with SSH_TTY unset there, as one inherited from tmux would leave the keyring unread.
-    An argv gets the flag after its program; a string (a launcher's, run by sh whatever its
-    form: `exec agy`, `~/bin/agy`, `VAR=x agy`) gets it last, as side-by-side adds its
-    arguments, and Go's flag package reads a flag after other flags alike."""
+    An argv gets the flag after its program; a launcher's string (pinnable), run by sh, gets
+    it last, as side-by-side adds its arguments."""
     if isinstance(cmd, str):
         run = ["sh", "-c", f'{cmd} "$@"', "sh", f"{FLAG}={config}"] if config else ["sh", "-c", cmd]
     else:
@@ -58,18 +54,9 @@ def command(config: str | None, cmd: str | list[str]) -> list[str]:
 
 
 def pinnable(cmd: str) -> bool:
-    """Whether a launcher's agy can be put on an account, by the flag added last: one simple
-    command that runs agy itself (past any VAR=value, and `exec` or `command`), not a wrapper
-    that could drop the flag (`sh -c`, `env`, a pipe or comment), with nothing the shell
-    expands (`$`), naming no dir flag and no `--` of its own, setting no SSH_TTY (which picks
-    the login), and not on gcloud ADC, which bills a project rather than a plan."""
+    """Whether a launcher runs agy itself, so the flag added last reaches it: its first word
+    is agy (a wrapper, or `AGY_ADC_AUTH=true agy` on gcloud, keeps the account it names)."""
     try:
-        words = shlex.split(cmd)
-    except ValueError:  # a quote left open
+        return Path(shlex.split(cmd)[0]).name == "agy"
+    except (ValueError, IndexError):  # a quote left open, or nothing
         return False
-    at = next((i for i, w in enumerate(words)
-               if "=" not in w or not w.partition("=")[0].isidentifier()), len(words))
-    lead, run = words[:at], words[at + (words[at:at + 1] in (["exec"], ["command"])):]
-    return (not set(cmd) & set("|&;<>()#`$\n") and Path(next(iter(run), "")).name == "agy"
-            and not any(w == "--" or w.partition("=")[0] in (FLAG, FLAG[1:]) for w in run)
-            and not any(w.startswith(("AGY_ADC_AUTH=", "SSH_TTY=")) for w in lead))

@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -98,35 +97,12 @@ func antigravityConversations(dir string) ([][]string, error) {
 		return nil, nil
 	}
 	var out [][]string
-	errs := []error{err}
 	for _, c := range conversations {
-		if !c.IsDir() {
-			continue
+		if c.IsDir() && !notes[c.Name()].internal {
+			out = append(out, []string{filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")})
 		}
-		transcript := filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")
-		if notes[c.Name()].internal { // and if indexed from this copy before the listing said so, no longer
-			entry := indexPath("antigravity", "", c.Name())
-			if e, err := ReadEntry(entry); err == nil && sameFolder(e.Source, transcript) {
-				errs = append(errs, os.Remove(entry))
-			}
-			continue
-		}
-		out = append(out, []string{transcript})
 	}
-	return out, errors.Join(errs...)
-}
-
-// sameFolder says two transcripts are of one conversation folder, however the home is
-// spelled. The folder, unlike the file, outlives a deleted transcript.
-func sameFolder(a, b string) bool {
-	folder := func(transcript string) string {
-		dir := filepath.Dir(filepath.Dir(filepath.Dir(transcript)))
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			return resolved
-		}
-		return dir
-	}
-	return folder(a) == folder(b)
+	return out, err
 }
 
 // antigravityStale says a conversation's entry is not of this transcript, or does not
@@ -136,7 +112,7 @@ func antigravityStale(transcript string) bool {
 	id, _ := antigravityIdentity(transcript)
 	note := antigravityNotes[antigravityRoot(transcript)][id]
 	e, err := ReadEntry(indexPath("antigravity", "", id))
-	return err != nil || e.Harness != "antigravity" || e.ID != id || e.Source != transcript || e.Cwd != note.cwd || e.Title != note.title || !slices.Equal(e.ResumeArgv, antigravityResume(id))
+	return err != nil || e.Source != transcript || e.Cwd != note.cwd || e.Title != note.title
 }
 
 // readAntigravityNotes merges three files, the surest word on the directory last: the

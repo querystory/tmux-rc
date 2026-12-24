@@ -95,8 +95,12 @@ from . import (  # noqa: E402
     expunge,
     fit,
     google_quota,
+    handoff,
     mentions,
     plan_usage,
+    pr_export,
+    pull_requests,
+    push,
     quick_read,
     report,
     restore,
@@ -112,7 +116,7 @@ from . import (  # noqa: E402
 )
 from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
-from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
+from .classify import _host_tool, picker_digest, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
@@ -280,11 +284,32 @@ class StaleBody(BaseModel):
     session_id: str
 
 
+class HandoffBody(BaseModel):  # bound to the pane incarnation, agent, session and account shown
+    birth: str
+    agent: Literal[handoff.TARGETS]  # the agent to carry it to
+    dir: str = ""  # its profile's config dir, for one that has accounts
+    agent_token: str
+    session_id: str = ""  # none when the source is the pane's screen
+    source_account: str = ""
+
+
+class HandoffPreviewBody(HandoffBody):
+    expected_evidence: Literal["transcript", "screen"]
+    daemon_vendor: str = ""  # who the sheet said the daemon's model sends to; none to paste
+    paste: bool = False  # the conversation itself, word for word, instead of a brief: no model
+
+
+class HandoffLaunchBody(HandoffBody):
+    brief: str = Field(max_length=20_000)
+
+
 class MoveBody(ExpungeBody):  # bound to the pane incarnation and session, likewise
     dir: str  # the target profile's config dir
     replace: bool = False  # the account has an older copy of the session: copy over it
     resume_existing: bool = False  # ...or resume that copy as it is
     agent: Literal["claude", "codex"] | None = None  # the agent to carry it to; None: its own
+    agent_token: str = ""  # the handoff sheet's agent process and account, when it sent them
+    source_account: str = ""
 
 
 class NewWindowBody(BaseModel):
@@ -606,11 +631,14 @@ async def lifespan(app: FastAPI):
     _advertise_scratch()
     app.state.push = PushManager(app.state.watcher, scratch=_scratch_dir and Path(_scratch_dir),
                                  shoot=lambda item: _sidecars([item]),
-                                 settled=lambda item: _republish(item))  # defined below
+                                 settled=lambda item: _republish(item),  # defined below
+                                 recent=_recent_scratch)
     app.state.push.start()
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota(hidden=accounts.hidden))
     app.state.worktrees = Worktrees()
+    app.state.pr_board = pull_requests.Board(
+        accounts.store_path().with_name("pr-tracked.json"), _REPO_ROOT, pr_export.shared())
     app.state.pr_lines = PrLines()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
@@ -630,6 +658,7 @@ async def lifespan(app: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+        app.state.pr_board.close()
         await app.state.push.stop()
         await app.state.watcher.stop()
         if app.state.fleet:
@@ -984,6 +1013,48 @@ def _adc_launcher(command: str) -> bool:
     return google_quota.adc("antigravity", env) and Path((rest or [""])[0]).name == "agy"
 
 
+@app.get("/api/prs")
+def get_prs(of: Annotated[list[str] | None, Query(max_length=64)] = None):
+    """The Pull requests page (pull_requests.py): the PRs that come from the panes. Answers at
+    once with what was last read; asking is what keeps it fresh. `of`, links to a few of them,
+    is for a pane that shows those: it has them looked up again far less often."""
+    states, held = app.state.watcher.states, getattr(app.state, "worktrees", None)
+    read = app.state.pr_board.read(states, held.rows if held and held.scanned else None, *(
+        [pull_requests.INDEX] if of else []))
+    return pull_requests.report(
+        read, states, {key for link in of if (key := pull_requests.key_of(link))} if of else None)
+
+
+@app.get("/api/prs/diff")
+def get_pr_diff(repo: str, number: int, at: str, path: str):
+    """The changed lines of one file of a PR the page has, out of local git."""
+    diff = app.state.pr_board.diff(repo, number, at, path)
+    if diff is None:
+        raise HTTPException(404, "no such file in a pull request here")
+    return diff
+
+
+@app.get("/api/prs/shot")
+def get_pr_shot(repo: str, number: int, side: str, name: str, wide: bool = False):
+    """A screenshot CI took of a PR, out of local git: before (base), after (head) or diff."""
+    shot = app.state.pr_board.clones.shot(repo.lower(), number, side, name, 900 if wide else 120)
+    if shot is None:
+        raise HTTPException(404, "no such screenshot here")
+    return Response(shot, media_type="image/webp")
+
+
+@app.post("/api/prs/resume")
+async def resume_pr_session(body: StaleBody, request: Request):
+    """Resume the closed session a PR came from, in a new window, as Chat does."""
+    rec: dict = {}
+    result = await live.resume(body.session_id, app.state.watcher, rec)
+    detail = f"session={body.session_id[:64]}"
+    if not result.get("pane_id"):
+        _refuse(request, "pr_resume", detail, 409, result["reason"])
+    _audit(request, "pr_resume", result["pane_id"], detail)
+    return _opened(result["pane_id"])
+
+
 @app.get("/api/state")
 async def get_state(v: int | None = None, bg: int | None = None):
     """Deck state for the phone. With `?v=<version>` this LONG-POLLS: it holds until the
@@ -1047,6 +1118,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
         "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
+        "scratch_rev": push.recent_rev if push else "",  # Recent scratch's: changed, read it again
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
@@ -1314,12 +1386,41 @@ def _pane_input(pane_id: str, *, invalidate: bool = True, watcher=None, reply: b
                       invalidate=invalidate, reply=reply)
 
 
-def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: bool = False):
+def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: bool = False,
+                   typed: bool = False, stop: threading.Event | None = None):
     """deliver(*args) inside _pane_input, synchronously: run it in a worker thread whole.
     Cancelling an await does not stop the thread behind it, so a context held around
-    `await asyncio.to_thread(...)` would reparse while the delivery is still typing."""
-    with _pane_input(pane_id, watcher=watcher, reply=reply):
-        return deliver(*args)
+    `await asyncio.to_thread(...)` would reparse while the delivery is still typing.
+    `typed`, a message and its Enter: push.Held, and nothing sent, if the pane shows choices
+    (push.typed_held), checked under the send lock its keys then go in under, so no other
+    sender of ours lands in between; ahead of pane_input, as a hold sends nothing. A set
+    `stop` (_attempt) sends nothing either."""
+    def stopped() -> None:  # its caller gave up while it waited
+        if stop is not None and stop.is_set():
+            raise asyncio.CancelledError
+
+    watcher = watcher or getattr(app.state, "watcher", None)
+    with tmux._pane_lock(pane_id):  # noqa: SLF001 - reentrant; the delivery retakes it
+        stopped()
+        if typed and (why := push.typed_held(watcher, pane_id)):
+            raise push.Held(why)
+        stopped()
+        with _pane_input(pane_id, watcher=watcher, reply=reply):
+            return deliver(*args)
+
+
+async def _attempt(attempt: Callable, *args, **kwargs):
+    """attempt(*args, **kwargs) (_input_attempt, _draft_attempt) in a worker thread, stopped
+    if the await is cancelled (Live Chat ending) before its keys start; once they have, they
+    finish. Shielded, so a worker still queued behind a busy executor runs anyway, sees `stop`
+    and drops what it staged; its late outcome is consumed."""
+    stop = threading.Event()
+    work = asyncio.ensure_future(asyncio.to_thread(partial(attempt, *args, stop=stop, **kwargs)))
+    work.add_done_callback(lambda t: t.cancelled() or t.exception())
+    try:
+        return await asyncio.shield(work)
+    finally:
+        stop.set()
 
 
 @app.post("/api/panes/{pane_id}/send")
@@ -1359,9 +1460,8 @@ def send(pane_id: str, body: SendBody, request: Request):
 
     def same_picker() -> None:
         # The whole guard on a cursor walk, under the send lock: the picker, from its
-        # dialog's top edge down (the command a generic "Proceed?" approves included), must
-        # hash exactly as in the frame the step was computed from. That frame's highlight
-        # was read off the screen (classify), so the step is right for that screen and
+        # screen (the command a generic "Proceed?" approves included), must hash exactly as
+        # in the frame the step was computed from, so the step is right for that screen and
         # for no other: a replaced or redrawn picker, a moved highlight, another pane under
         # a recycled id all change it. A screen that hashes the same takes the key as the
         # walk meant it, which is why nothing about the key, row or pane is checked apart.
@@ -1439,35 +1539,31 @@ def _is_reply(w, pane_id: str, body: SendBody) -> bool:
 
 
 def _picker_after(pane_id: str, body: SendBody) -> dict:
-    """The screen a walk's key made, read off a capture as soon as it redraws (or a second
-    on, for a key that moved nothing): the digest the next step is held to and the row
-    now highlighted. The walk plans its next step off this at once instead of waiting
-    seconds for the model's parse; null where the picker can no longer be found."""
-    read = None
+    """The digest of the screen a walk's key made, read off a capture as soon as it redraws
+    (or a second on, for a key that moved nothing): the next step is held to it, and an
+    unchanged one says the key moved nothing. Null where the picker can no longer be found."""
+    digest = None
     for _ in range(PICKER_SETTLE_POLLS):
         time.sleep(PICKER_SETTLE_S)
         try:
             screen = tmux.capture_pane(pane_id, mark_dim=True)
         except subprocess.CalledProcessError:  # the pane closed: nothing to read
-            return {"picker": None, "row": None}
-        read = picker_read(screen, body.prompt)
-        if not read or read.digest != body.picker:  # redrawn, or the picker is gone
+            return {"picker": None}
+        digest = picker_digest(screen, body.prompt)
+        if digest != body.picker:  # redrawn, or the picker is gone
             break
     # Answered and erased: the card leaves Needs you now, not a model parse later. Gone
     # from two frames apart, so a repaint caught blank in between does not count.
-    if not read and prompt_gone(screen, body.prompt):
+    if not digest and prompt_gone(screen, body.prompt):
         time.sleep(PICKER_SETTLE_S * 3)
         try:
             screen = tmux.capture_pane(pane_id, mark_dim=True)
         except subprocess.CalledProcessError:  # closed: its card is going anyway
-            return {"picker": None, "row": None}
-        read = picker_read(screen, body.prompt)  # repainted: the walk goes on from this
-        if not read and prompt_gone(screen, body.prompt):
+            return {"picker": None}
+        digest = picker_digest(screen, body.prompt)  # repainted: the walk goes on from this
+        if not digest and prompt_gone(screen, body.prompt):
             app.state.watcher.drop_question(pane_id, body.prompt)
-    result = {"picker": read and read.digest, "row": read and read.row}
-    if read and read.position:
-        result.update(layout=read.position.layout, line=read.position.line)
-    return result
+    return {"picker": digest}
 
 
 @app.post("/api/panes/{pane_id}/click")
@@ -1550,16 +1646,15 @@ def launchers():
     # installer, which Try another agent offers when the programs it needs are found.
     # Single-pane mode installs nothing.
     out = []
-    path = tmux.server_path()  # once: the same answer for every entry
-    ipath = _install_path(path)
-    missing = [name for name in AGENTS if agents.install(name) and _missing(name, ipath)]
-    more = [] if os.environ.get("TMUXRC_TARGET") else _more_agents(missing, ipath)
-    stock = not os.environ.get("TMUXRC_LAUNCHERS")
-    # With no server, a window runs on the login PATH alone, as create_session checks.
-    booted = path is not None or ipath is None
+    server = tmux.server_path()  # once: the same answer for every entry
+    path = _install_path(server)
+    missing = [n for n, a in AGENTS.items()
+               if agents.install(n) and _absent(a["commands"], path) == a["commands"]]
+    more = [] if os.environ.get("TMUXRC_TARGET") else _more_agents(missing, path)
     for e in _launchers():
-        why = _unavailable(e["command"], path if booted else ipath, daemon_path=booted)
-        if why and e.get("auto") and (not stock or e["icon"] in missing):
+        # With no server, a window runs on the login PATH alone, as create_session checks.
+        why = _unavailable(e["command"], path, daemon_path=server is not None or path is None)
+        if why and e.get("auto") and (os.environ.get("TMUXRC_LAUNCHERS") or e["icon"] in missing):
             continue
         item = {"label": e["label"], "icon": e["icon"], "provider": e.get("provider", "")}
         if why:
@@ -1570,10 +1665,10 @@ def launchers():
     return {"launchers": out, "more": more}
 
 
-def _missing(name: str, path: str | None) -> bool:
-    """Whether none of the agent's commands is on `path`, the PATH its pane would get; not
-    when that can't be told."""
-    return all(_unavailable(c, path, daemon_path=False) for c in AGENTS[name]["commands"])
+def _absent(programs: list | tuple, path: str | None) -> list:
+    """Those of `programs` not on `path`, the PATH a pane of ours would get; none when that
+    can't be told."""
+    return [p for p in programs if _unavailable(p, path, daemon_path=False)]
 
 
 def _more_agents(names: list[str], path: str | None) -> list[dict]:
@@ -1585,7 +1680,7 @@ def _more_agents(names: list[str], path: str | None) -> list[dict]:
              "source": source, "command": line, "login": bool(a.get("login"))}
             for name in names
             for a, (source, tools, line) in [(AGENTS[name], agents.install(name))]
-            if not (_busy(name, panes) or _needs(tools, path))]
+            if not (_busy(name, panes) or _absent(tools, path))]
 
 
 def _panes() -> list:
@@ -1614,12 +1709,6 @@ def _install_path(path: str | None) -> str | None:
         return None
 
 
-def _needs(tools: tuple[str, ...], path: str | None) -> str | None:
-    """Why an install can't run: a program it needs is not where the pane will look."""
-    missing = [t for t in tools if _unavailable(t, path, daemon_path=False)]
-    return f"Needs {' and '.join(missing)}, which tmux can't find on its PATH." if missing else None
-
-
 @app.post("/api/agents/{name}/install")
 def install_agent(name: str, request: Request):
     """Install a known agent in a tmux session of its own, so the user watches it, sees any
@@ -1632,12 +1721,12 @@ def install_agent(name: str, request: Request):
     if not (how := agents.install(name)):
         refuse(404, "unknown agent")
     path, panes = _install_path(tmux.server_path()), _panes()
-    if path is not None and not _missing(name, path):
+    if path is not None and _absent(AGENTS[name]["commands"], path) != AGENTS[name]["commands"]:
         refuse(409, f"{AGENTS[name]['label']} is already installed.")
     if why := _busy(name, panes):
         refuse(409, why)
-    if why := _needs(how[1], path):
-        refuse(400, why)
+    if lack := _absent(how[1], path):
+        refuse(400, f"Needs {' and '.join(lack)}, which tmux can't find on its PATH.")
     taken = {p.session for p in panes}
     session = next(s for n in itertools.count(1)
                    if (s := f"install-{name}" + (f"-{n}" if n > 1 else "")) not in taken)
@@ -1675,7 +1764,7 @@ def new_window(body: NewWindowBody, request: Request):
     if why:
         _audit(request, "new_window", "-", detail, outcome="rejected: command not found")
         raise HTTPException(400, why)
-    command = _on_account(entry, body.account, body.session)
+    command = _on_account(entry, body.account)
     if command is None:
         _audit(request, "new_window", "-", detail, outcome="rejected: unknown account")
         raise HTTPException(404, "unknown account")
@@ -1705,27 +1794,13 @@ def new_window(body: NewWindowBody, request: Request):
     return _opened(pane_id)
 
 
-ADC_ACCOUNT = ("This tmux session runs Antigravity on gcloud (AGY_ADC_AUTH), which bills the "
-               "project, not an account.")
-
-
-def _agy_adc(session: str | None) -> bool:
-    """Whether agy in a new window of `session` runs on gcloud ADC (tmux's environment)."""
-    return google_quota.adc("antigravity", {**tmux.show_env(),
-                                            **(tmux.show_env(session) if session else {})})
-
-
-def _on_account(entry: dict, account: str | None, session: str | None = None
-                ) -> str | list[str] | None:
+def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
     """The launcher's command, pinned to `account` (a listed profile's dir) if one is
     asked for; None when that is no account of the launcher's provider. agy, with no session
     default to fall back on, goes on its one signed-in account when it has one and that is
-    not ~/.gemini; but in a tmux session on gcloud ADC, which bills the project, on none."""
+    not ~/.gemini."""
     provider = entry.get("provider")
-    adc = provider == "antigravity" and _agy_adc(session)
-    if adc and account:
-        raise HTTPException(409, ADC_ACCOUNT)
-    if account is None and provider == "antigravity" and not adc:
+    if account is None and provider == "antigravity":
         lone = [p for p in accounts.profiles() if p["provider"] == provider and p["signed_in"]]
         account = lone[0]["dir"] if len(lone) == 1 and not lone[0]["default"] else None
     if account is None:
@@ -2457,9 +2532,7 @@ def expunge_preview(pane_id: str, birth: str):
             return {"nothing": True}
         raise
     return {"harness": s.harness, "session_id": s.session_id,
-            "files": [p.name for p in own], "shared": [p.name for p in shared],
-            # the transcript's size, for Move to another agent to say what it would send
-            "size": sum(p.stat().st_size for p in own if p.suffix == ".jsonl" and p.is_file())}
+            "files": [p.name for p in own], "shared": [p.name for p in shared]}
 
 
 @app.get("/api/panes/{pane_id}/report")
@@ -2562,6 +2635,8 @@ def move_session(pane_id: str, body: MoveBody, request: Request):
 def _move(pane_id: str, body: MoveBody, request: Request):
     detail = f"dir={body.dir[:120]!r} agent={body.agent}"
     try:
+        if body.agent_token:  # from the handoff sheet: the agent it showed, still in front
+            _handoff_source(pane_id, body.birth, body)
         pane, s, _ = _pane_session(pane_id, body.birth, body.session_id)
         cwd = os.readlink(f"/proc/{s.pid}/cwd")
     except HTTPException as e:
@@ -2578,12 +2653,9 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, 409, "the session is already on that account")
     if body.replace and body.resume_existing:
         _refuse(request, "move_session", detail, 400, "replace or resume, not both")
-    if to == "antigravity" and _agy_adc(pane.session):  # it would start on gcloud, not there
-        _refuse(request, "move_session", detail, 409, ADC_ACCOUNT)
     # Before copying anything, and on the PATH the window inherits: its session's own, if
     # it sets one, else the tmux server's.
-    env = tmux.show_env(pane.session)
-    path = env["PATH"] if "PATH" in env else tmux.server_path()
+    path = _session_path(pane.session)
     if path is not None and not shutil.which(agent, path=path):
         _refuse(request, "move_session", detail, 400,
                 f"{agent} is not on the tmux session's PATH, so no window could start it")
@@ -2609,13 +2681,11 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                 resumable=accounts.resumable(accounts.files(s, target)))
     except (LookupError, ValueError, TimeoutError) as e:
         _refuse(request, "move_session", detail, 409, str(e))
-    except accounts.Kept as e:  # says where the older copy is: to the user, not the audit
-        _audit(request, "move_session", pane_id, detail, outcome="error: stopped partway")
-        raise HTTPException(500, str(e)) from e
     except (OSError, subprocess.SubprocessError) as e:  # only the type: it may hold a path
         _audit(request, "move_session", pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise HTTPException(500, "the session could not be copied: nothing was kept") from e
-    argv = [*accounts.RESUME[to], moved.session_id]
+    argv = [*accounts.RESUME[to], moved.session_id,
+            *([agent_move.note(s, cwd, path)] if to != s.harness else [])]  # its first message
     try:  # the copy stays: the session can still be resumed there by hand
         new = tmux.new_window(pane.session, f"{agent} on {profile['name']}"[:40],
                               accounts.command(to, profile["dir"], argv), cwd=cwd)
@@ -2629,7 +2699,184 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                outcome="error: copied, agent did not start")
         raise HTTPException(500, "the session was copied, but its agent did not start")
     _audit(request, "move_session", new, f"from={pane.id} {detail}")
+    if watcher := getattr(app.state, "watcher", None):
+        watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
     return {**_opened(new), "copied": copied}
+
+
+def _handoff_started(pane_id: str, to: str) -> str:
+    """Whether the launched agent "started" (one process stayed up for half a second),
+    "exited", or is "pending": still booting in a live pane after MOVE_START_S."""
+    seen, since = None, 0.0
+    deadline = time.monotonic() + MOVE_START_S
+    while time.monotonic() < deadline:
+        pane = tmux.find_pane(pane_id)
+        if pane is None or tmux.pane_dead(pane_id):
+            return "exited"
+        live, now = handoff.live_agent(pane), time.monotonic()
+        token = live.token if live and live.tool == to else None
+        if token != seen:
+            seen, since = token, now
+        elif token and now - since >= 0.5:
+            return "started"
+        time.sleep(0.05)
+    return "pending"
+
+
+def _handoff_source(pane_id: str, birth: str, expected: HandoffBody | None = None):
+    """The pane (at its agent's own cwd), its live agent, the Claude or Codex session it is
+    running (None: read the screen) and that session's account, resolved through any link;
+    refused if they are not the ones `expected` names, or in single-pane mode."""
+    _single_pane(partial(_require, None), "a handoff's new window")
+    pane = tmux.find_pane(pane_id)
+    if pane is None:
+        raise HTTPException(404, "pane not found")
+    live = handoff.live_agent(pane) if pane.pid == birth else None
+    if live is None:
+        raise HTTPException(409, "this pane changed, or no agent is in front in it")
+    session = None
+    if live.tool in ("claude", "codex"):
+        # Refused: which conversation it is can't be told, so the screen is all that is known.
+        with suppress(expunge.Refused, OSError, subprocess.CalledProcessError):
+            found = expunge.identify(pane.pid, tmux.capture_pane(pane.id), None, pane.title)
+            if (found.harness, found.pid, found.start) == (live.tool, live.pid, live.start):
+                session = replace(found, root=found.root.resolve())
+    account = str(session.root) if session else ""
+    if expected and (live.token, session.session_id if session else "", account) != (
+            expected.agent_token, expected.session_id, expected.source_account):
+        raise HTTPException(409, "the agent, conversation or account in this pane changed "
+                                 "since the menu opened: open Move again")
+    with suppress(OSError):
+        pane = replace(pane, cwd=os.readlink(f"/proc/{live.pid}/cwd"))
+    return pane, live, session, account
+
+
+def _pane_title(pane) -> str:
+    """The pane's card title, from this incarnation's snapshot only: tmux reuses ids."""
+    return next((s.get("title") for s in app.state.watcher.states
+                 if (s.get("pane_id"), s.get("birth")) == (pane.id, pane.pid)), None) or pane.title
+
+
+def _handoff_extract(pane, live, session) -> handoff.Source:
+    watcher = app.state.watcher
+    # Only PRs known to be this conversation's: an untagged one may be the pane's last one's.
+    prs = [f"{p['repo']}#{p['number']}" for p in watcher.session_prs(pane.id, session.session_id)
+           if p.get("session") and p.get("repo") and p.get("number")] if session else []
+    return handoff.extract_source(pane, live.tool, _pane_title(pane), session, prs)
+
+
+def _handoff_profile(body: HandoffBody) -> dict | None:
+    """The signed-in account a target with accounts starts on; None for one without."""
+    if body.agent not in accounts.PROVIDERS:
+        return None
+    profile = accounts.find(body.dir, body.agent)
+    if not (profile and profile["signed_in"]):
+        raise HTTPException(404, "not a signed-in account")
+    return profile
+
+
+def _require(ok: object, status: int, why: str) -> None:
+    if not ok:
+        raise HTTPException(status, why)
+
+
+def _session_path(session: str) -> str | None:
+    """The PATH a window in `session` inherits: the session's own, if it sets one, else the
+    tmux server's; None if unknown."""
+    env = tmux.show_env(session)
+    return env["PATH"] if "PATH" in env else tmux.server_path()
+
+
+def _on_path(agent: str, path: str | None) -> bool:
+    return path is None or shutil.which(AGENTS[agent]["commands"][0], path=path) is not None
+
+
+@app.get("/api/panes/{pane_id}/handoff/options")
+def handoff_options(pane_id: str, birth: str):
+    """The agents this pane's work can move to, and what would be read from it."""
+    pane, live, session, account = _handoff_source(pane_id, birth)
+    try:  # its type only: it may hold a path
+        size = sum(p.stat().st_size for p in handoff.transcript_paths(session))
+        kind = handoff.evidence_kind(session)
+    except (OSError, ValueError) as e:
+        raise HTTPException(409, f"the transcript can't be read ({type(e).__name__})") from e
+    vendor, path = None, _session_path(pane.session)
+    with suppress(ValueError, RuntimeError):  # a misconfigured endpoint: Full transcript stays
+        vendor = handoff.daemon_vendor()
+    return {
+        "source_label": handoff.label(live.tool),
+        "agent_token": live.token,
+        "session_id": session.session_id if session else "",
+        "source_account": account,
+        "evidence_kind": kind,
+        "size": size,
+        "native_targets": [{"claude": "codex", "codex": "claude"}[live.tool]]
+        if kind == "transcript" else [],
+        "daemon_vendor": vendor,
+        "targets": [{
+            "key": key, "label": handoff.label(key), "vendor": handoff.vendor(key),
+            "binary": AGENTS[key]["commands"][0], "available": _on_path(key, path),
+            "profiled": key in accounts.PROVIDERS,
+        } for key in handoff.TARGETS if key != live.tool],
+    }
+
+
+@app.post("/api/panes/{pane_id}/handoff/preview")
+def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
+    """Write the brief, or paste the conversation, for the person to review; nothing is
+    launched."""
+    detail = f"agent={body.agent}{' paste' if body.paste else ''}"
+    try:
+        _handoff_profile(body)
+        pane, live, session, _ = _handoff_source(pane_id, body.birth, body)
+        source = _handoff_extract(pane, live, session)
+        _handoff_source(pane_id, body.birth, body)  # still the one read, before it is sent
+        _require(source.evidence_kind == body.expected_evidence, 409,
+                 "what would be sent changed since it was shown: open Move again")
+        _require(body.paste or body.daemon_vendor == handoff.daemon_vendor(), 409,
+                 "who would read it changed since it was shown: open Move again")
+        preview = handoff.build_preview(source, body.paste)
+    except HTTPException as e:
+        _refuse(request, "handoff_preview", detail, e.status_code, e.detail)
+    except RuntimeError as e:  # the model's failure, which carries no transcript text
+        _audit(request, "handoff_preview", pane_id, detail, outcome="error: model")
+        raise HTTPException(502, f"the brief could not be written: {e}") from e
+    except (OSError, ValueError, subprocess.SubprocessError) as e:  # its type: it may hold a path
+        _audit(request, "handoff_preview", pane_id, detail, outcome=f"error: {type(e).__name__}")
+        raise HTTPException(409, f"the source can't be read ({type(e).__name__})") from e
+    _audit(request, "handoff_preview", pane.id, detail)
+    return preview
+
+
+@app.post("/api/panes/{pane_id}/handoff")
+def handoff_launch(pane_id: str, body: HandoffLaunchBody, request: Request):
+    """Start the target agent on the reviewed brief, in a new window of the same session and
+    cwd. The source pane is left as it is."""
+    detail, name = f"agent={body.agent}", handoff.label(body.agent)
+    try:
+        profile = _handoff_profile(body)
+        argv = handoff.launch_argv(body.agent, body.brief, profile and profile["dir"])
+        with _MOVES:
+            pane, *_ = _handoff_source(pane_id, body.birth, body)
+            _require(_on_path(body.agent, _session_path(pane.session)), 400,
+                     f"{AGENTS[body.agent]['commands'][0]} is not on the tmux session's PATH, "
+                     "so no window could start it")
+            _require(os.path.isdir(pane.cwd), 409, "the agent's working directory no longer exists")
+            title = handoff.window_title(_pane_title(pane), body.agent)
+            new = tmux.new_window(pane.session, title, argv, cwd=pane.cwd)
+            status = _handoff_started(new, body.agent)
+    except HTTPException as e:
+        _refuse(request, "handoff", detail, e.status_code, e.detail)
+    except ValueError as e:
+        _refuse(request, "handoff", detail, 400, str(e))
+    except (subprocess.CalledProcessError, OSError) as e:
+        _audit(request, "handoff", pane_id, detail, outcome="error: no window")
+        raise HTTPException(500, "the handoff window could not be opened") from e
+    if status == "exited":
+        _audit(request, "handoff", new, f"from={pane.id} {detail}", outcome="error: agent exited")
+        raise HTTPException(500, f"{name} exited immediately and did not start")
+    _audit(request, "handoff", new, f"from={pane.id} {detail} status={status}")
+    return {**_opened(new), "started": status == "started"}
 
 
 @app.post("/api/panes/{pane_id}/exit")
@@ -2767,7 +3014,8 @@ async def client_error(request: Request):
 @app.post("/api/panes/{pane_id}/image")
 async def send_image(pane_id: str, file: UploadFile, request: Request):
     """Attach an image to the pane: clipboard + Ctrl-V so the agent embeds it INLINE,
-    falling back to typing the staged file's path when no clipboard tool works.
+    falling back to typing the staged file's path when no clipboard tool works. A
+    Freehand pane always gets the path, as a paste (see _deliver_image_locked).
 
     The clipboard offer is ALWAYS normalized to PNG — paste handlers ask the clipboard
     for image/png, so an offer in the upload's own mime (a phone JPEG) reads as empty
@@ -2815,22 +3063,23 @@ async def send_image(pane_id: str, file: UploadFile, request: Request):
 
 
 async def attach_image(
-    pane_id: str, expected_pid: str, data: bytes, mime: str, caption: str | None = None
+    pane_id: str, expected_pid: str, data: bytes, mime: str, caption: str | None = None,
+    watcher=None,
 ) -> tuple[str, str]:
     """Stage an already-validated image and deliver it to the pane, bound to the process
     the caller saw there (PaneChangedError if it changed). Returns (path, mode). The one
     delivery path for the pane composer's endpoint and Live Chat's send_image_to_pane.
     With a caption (even ""), the image, the caption and the submitting Enter go in as one
-    composer draft under a single pane lock, so no other sender can land between them."""
+    composer draft under a single pane lock, so no other sender can land between them.
+    Live Chat passes its `watcher`: under `python -m`, this module's app is not the one
+    serving."""
     path = _stage_file(data, mime)
     # Delivery blocks (Pillow/subprocess waits), so run it outside the event loop.
     if caption is None:
         return path, await asyncio.to_thread(
             _input_attempt, pane_id, _deliver_image, pane_id, data, path, expected_pid)
     segments = [(data, path), *([caption] if caption else [])]
-    return path, await asyncio.to_thread(
-        partial(_input_attempt, reply=True),
-        pane_id, _deliver_composer, pane_id, expected_pid, segments)
+    return path, await _attempt(_draft_attempt, pane_id, expected_pid, segments, watcher=watcher)
 
 
 def _stage_file(data: bytes, mime: str, filename: str | None = None) -> str:
@@ -2924,6 +3173,7 @@ async def _compose(pane_id: str, request: Request):
     if pane is None:
         raise HTTPException(404, "pane not found")
     segments, secret, birth, page, shot, view, head = [], None, None, None, None, "", b""
+    anyway = False
     # Multipart parsing finishes before delivery. Limits also bound the time a single
     # draft can occupy the pane lock; no client round trips happen inside that lock.
     async with request.form(max_files=16, max_fields=128, max_part_size=UPLOAD_MAX_BYTES) as form:
@@ -2960,6 +3210,8 @@ async def _compose(pane_id: str, request: Request):
                 shot = re.fullmatch(r"(\d{2,4})x(\d{2,4})@([1-3])( dark)?", value)  # WxH@dpr
             elif kind == "view" and isinstance(value, str):  # its path and query in the folder
                 view = value
+            elif kind == "anyway" and value == "1":  # the user saw it held, and sends it
+                anyway = True
             elif kind == "secret" and isinstance(value, str) and secret is None:
                 if len(value.encode()) > 4095:  # the tty's line, less its newline
                     raise HTTPException(413, "password too long")
@@ -2987,12 +3239,39 @@ async def _compose(pane_id: str, request: Request):
         png, height, full = drawn or (None, 0, 0)
         cut = [f" (screenshot cut at {height} of {full} px) "] if full > height else []
         segments[:0] = [line, *([(png, _stage_file(png, "image/png")), *cut] if png else [])]
-    deliver = ((tmux.send_secret, pane, secret) if secret else
-               (_deliver_composer, pane.id, birth or pane.pid, segments))
-    await asyncio.to_thread(partial(_input_attempt, reply=True), pane.id, *deliver)
+    # A message and its Enter at a picker answer it (push.typed_held): held (a rendered
+    # screenshot too: checked after it, as the screen may change meanwhile), and the phone
+    # says why and offers to send it anyway, into the pane it checked. A password is the
+    # answer its prompt asks for.
+    run, *args = ((partial(_input_attempt, reply=True), tmux.send_secret, pane, secret) if secret
+                  else (partial(_draft_attempt, typed=not anyway), birth or pane.pid, segments))
+    try:
+        await _attempt(run, pane.id, *args)
+    except push.Held as held:
+        raise HTTPException(409, {"message": str(held), "held": True, "birth": pane.pid}) from None
+    if len(segments) == 1 and isinstance(segments[0], str) and hasattr(app.state, "pr_board"):
+        app.state.pr_board.merging(segments[0])  # from any button or typed: shown as Merging
     _audit(request, "compose", pane_id,
            detail="secret" if secret else f"{len(segments)} segments")
     return {"ok": True}
+
+
+def _draft_attempt(pane_id: str, expected_pid: str, segments: list, *, typed: bool = True,
+                   **kwargs):
+    """A composer draft and its Enter as one `typed` _input_attempt (its `watcher`, `stop`).
+    Its staged files are dropped if it ends before its keys start: held, stopped, or its
+    check failed."""
+    started = []
+    def deliver() -> str | None:
+        started.append(True)
+        return _deliver_composer(pane_id, expected_pid, segments)
+    try:
+        return _input_attempt(pane_id, deliver, reply=True, typed=typed, **kwargs)
+    except BaseException:
+        for staged in () if started else segments:
+            if isinstance(staged, tuple):
+                Path(staged[1]).unlink(missing_ok=True)
+        raise
 
 
 def _deliver_composer(pane_id: str, expected_pid: str, segments: list) -> str | None:
@@ -3030,11 +3309,18 @@ def _deliver_image_locked(pane_id: str, data: bytes, path: str, identity: str) -
     Clipboard-first: normalize to PNG and Ctrl-V for the inline embed. But a LOCKED
     session means the pane's app cannot read the clipboard (GNOME blocks unfocused
     reads) and the Ctrl-V would silently paste nothing — exactly the remote/phone
-    case — so deliver by typed path instead; inline embeds are a desk luxury."""
+    case — so deliver by typed path instead; inline embeds are a desk luxury.
+
+    Freehand reads the clipboard only through the display its own environment names
+    (wl-paste when WAYLAND_DISPLAY is set, else xclip on DISPLAY), and an agent started
+    in a tmux server launched outside the desktop has neither, so its Ctrl-V finds no
+    image. It attaches an image file pasted as its path, so it gets the path, pasted."""
     tools: list[str] = []
+    pane = tmux.find_pane(pane_id)
+    by_path = pane is not None and _host_tool(pane) == "freehand"
     # Only a known image's bytes arrive here (compose keeps no others): anything else is
     # the agent's to open by path, and never goes through Pillow.
-    if data and not tmux.session_locked():
+    if data and not by_path and not tmux.session_locked():
         try:
             png = data if data[:8] == b"\x89PNG\r\n\x1a\n" else _to_png(data)
             tools = tmux.set_clipboard_image(png)
@@ -3052,7 +3338,7 @@ def _deliver_image_locked(pane_id: str, data: bytes, path: str, identity: str) -
     else:
         # Spaces both sides: the client may have just typed draft text into the
         # pane, and the path must not concatenate onto it (agents trim the space).
-        tmux.send_keys(pane_id, f" {path} ", enter=False, literal=True)
+        tmux.send_keys(pane_id, f" {path} ", enter=False, literal=True, paste=by_path)
     return f"clipboard:{'+'.join(tools)}" if tools else "path"
 
 
@@ -3129,6 +3415,8 @@ if _scratch_dir:
     @app.get("/api/panes/{pane_id}/scratch")
     def pane_scratch(pane_id: str) -> list[dict]:
         """The scratch pages this pane's session made, for its overview's Links."""
+        if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
+            raise HTTPException(503, "the daemon is starting; try again")
         states, profiles, _style, pane_of = _who()
         return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
 
@@ -3265,19 +3553,28 @@ def _visited(kind: str, key: str) -> None:
         history.visit(kind, key)
 
 
+RECENT = 5  # rows in the ☰ drawer's Recent, and its scratch
+
+
+def _recent_scratch(n: int = RECENT) -> list[dict]:
+    """The scratch pages last opened or changed, newest first (scratch.opened)."""
+    history = getattr(app.state, "history", None)
+    seen = history.visits("scratch") if history else []
+    return scratch.opened(Path(_scratch_dir), seen, n,
+                          app.state.watcher.states) if _scratch_dir else []
+
+
 @app.get("/api/recent")
-def recent(n: Annotated[int, Query(ge=1, le=50)] = 5) -> dict:
-    """The ☰ drawer's Recent: the panes and scratch pages last opened, newest first, those
-    still there. Read only as the drawer opens."""
+def recent(n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
+    """The ☰ drawer's Recent: the panes last opened and the scratch pages last opened or
+    changed, newest first, those still there. Read again as /api/state's scratch_rev moves."""
     history = getattr(app.state, "history", None)
     seen = history.visits if history else lambda _kind: []
     watcher, server = app.state.watcher, tmux.server_uid()
     alive = {pane_key(server, s["pane_id"], watcher.pane_birth(s["pane_id"])): s["pane_id"]
              for s in watcher.states}
-    pages = scratch.opened(Path(_scratch_dir), seen("scratch"), n,
-                           watcher.states) if _scratch_dir else []
     panes = [{"pane_id": alive[k], "at": at} for k, at in seen("pane") if k in alive]
-    return {"panes": panes[:n], "scratch": pages}
+    return {"panes": panes[:n], "scratch": _recent_scratch(n)}
 
 
 def _bind() -> tuple[str, int]:

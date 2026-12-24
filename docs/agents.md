@@ -10,34 +10,31 @@ depends on the agent. Support comes in four levels, each building on the one bef
 4. **Accounts, usage and moves.** Several accounts, plan usage shown, and conversations
    moved between accounts.
 
-A level marked "with the PR" takes effect when that pull request merges; until then the
-agent is not at that level. Extras from a higher level, such as plan usage, are listed
-under what works.
+Extras from a higher level, such as plan usage, are listed under what works.
 
-| Agent | Level | What works | What doesn't yet | Pending PR |
-|---|---|---|---|---|
-| Claude Code | 4 of 4 | Everything | | |
-| Codex | 4 of 4 | Everything | | |
-| omp | 3 of 4 | History, resume after a reboot; its use counts toward a matching Claude plan's usage | Several accounts, moves | |
-| Freehand | 2 of 4 | Its past conversations are indexed, and side by side resumes one | Back after a reboot: tmux-rc can't yet tell which conversation a pane runs | |
-| Antigravity | 3 of 4 | Plan usage, history, resume after a reboot | Several accounts, moves | |
-| OpenCode | 2 of 4 | Its past conversations are indexed; Resume opens its own picker | Back after a reboot | |
-| Gemini CLI | 2 of 4 | Plan usage; Resume opens its own picker | Indexed history, back after a reboot. Google ended it for consumer plans in June 2026, so no new work is planned | |
-| GitHub Copilot CLI | 2 of 4 | Name and icon; Yes and "don't ask again" land | A tapped No may only move the highlight: check it, then press Enter in the Keys row. Side by side misnames it | |
-| Qwen Code | 2 of 4 | Name and icon; permission and multiple-choice taps land | An error can show as a question | |
-| pi | 1 of 4 with the PR | Its state and questions; Yes and No land | The card calls it omp | [#912](https://github.com/querystory/tmux-rc/pull/912) |
-| Goose | 1 of 4 with the PR | Permission taps land | Not named; the card leaves out the command it asks about | [#912](https://github.com/querystory/tmux-rc/pull/912) |
-| Cline | 1 of 4 | Permission taps land while its spinner moves | Many permission boxes show no buttons; not named | |
-| Mistral Vibe | 1 of 4 | Permission taps land while its spinner moves | Multiple choice lands about half the time; not named | |
-| Hermes Agent | 1 of 4 | Permission taps land while its spinner moves | Multiple choice shows but can't be tapped; not named | |
-| Grok Build | 2 of 4 | Name, icon and a place in the **+** menu; installs with x.ai's unified installer | That installer also adds `agent` and `cursor-agent`, so tmux-rc names Grok only by `grok` or `gork` | |
-| Devin, Amp, Droid, Kiro, Auggie | Named, untested | Name, icon and a place in the **+** menu, from each vendor's docs | Never run here: each needs a vendor account, so no level is claimed | |
+| Agent | Level | What works | What doesn't yet |
+|---|---|---|---|
+| Claude Code | 4 of 4 | Everything | |
+| Codex | 4 of 4 | Everything | |
+| omp | 3 of 4 | History, resume after a reboot; its use counts toward a matching Claude plan's usage | Several accounts, moves |
+| Freehand | 2 of 4 | Its past conversations are indexed, and side by side resumes one | Back after a reboot: tmux-rc can't yet tell which conversation a pane runs |
+| Antigravity | 4 of 4 | Several accounts, plan usage, history, resume after a reboot, moves | Its accounts ride two undocumented switches (`--gemini_dir`, `SSH_TTY`), so an agy update may open the usual account instead. A gcloud (ADC) launcher stays outside the account picker |
+| OpenCode | 2 of 4 | Its past conversations are indexed; Resume opens its own picker | Back after a reboot |
+| Gemini CLI | 2 of 4 | Plan usage; Resume opens its own picker | Indexed history, back after a reboot. Google ended it for consumer plans in June 2026, so no new work is planned |
+| GitHub Copilot CLI | 2 of 4 | Name and icon; Yes and "don't ask again" land | A tapped No may only move the highlight: check it, then press Enter in the Keys row. Side by side misnames it |
+| Qwen Code | 2 of 4 | Name and icon; permission and multiple-choice taps land | An error can show as a question |
+| pi | 1 of 4 | Its state and questions; Yes and No land | The card calls it omp |
+| Goose | 1 of 4 | Permission taps land | Not named; the card leaves out the command it asks about |
+| Cline | 1 of 4 | Permission taps land while its spinner moves | Many permission boxes show no buttons; not named |
+| Mistral Vibe | 1 of 4 | Permission taps land while its spinner moves | Multiple choice lands about half the time; not named |
+| Hermes Agent | 1 of 4 | Permission taps land while its spinner moves | Multiple choice shows but can't be tapped; not named |
+| Grok Build | 2 of 4 | Name, icon and a place in the **+** menu; installs with x.ai's unified installer | That installer also adds `agent` and `cursor-agent`, so tmux-rc names Grok only by `grok` or `gork` |
+| Devin, Amp, Droid, Kiro, Auggie | Named, untested | Name, icon and a place in the **+** menu, from each vendor's docs | Never run here: each needs a vendor account, so no level is claimed |
 
 **Tap, don't type, to answer a permission box.** In most agents the box ignores typed
 words, and the Enter after them accepts the highlighted answer, usually Yes. Claude Code is
-the exception. Today nothing stops such an Enter; once
-[#911](https://github.com/querystory/tmux-rc/pull/911) merges, tmux-rc holds a typed message
-while it sees a pick list open, which needs its model reads on.
+the exception. tmux-rc holds a typed message while it sees a pick list open, which needs its
+model reads on.
 
 Levels 1 and 2 are where a new agent starts, because they need only the screen and one
 entry in the shared agent list (`web/m/agents.js`). Level 3 is added only where an agent
@@ -55,7 +52,7 @@ Each of these was tried on the real program unless noted.
   the option check does not know.
 - **Kilo:** the highlight is only a colour, as in Crush, and it is usually read as
   OpenCode, which it is built on.
-- **OpenClaw:** its questions show with #909, but its highlight is not recognised, so taps
+- **OpenClaw:** its questions show, but its highlight is not recognised, so taps
   do not land.
 - **OpenHands:** left out. Its own docs say it is no longer actively maintained, and its
   documented install crashes at start.
