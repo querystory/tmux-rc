@@ -1806,6 +1806,12 @@ class Watcher:
         the menu or a fit-width resize redrawing its rules and wraps must not make it look stale."""
         rows = question_rows(question, text) if isinstance(question, dict) else ""
         key = fit.answer_key(rows) if rows else _fingerprint(text)
+        # A last option ending in a bar of its own can't be told from its box's border once
+        # the padding goes: keep the rows verbatim, at the cost of a reparse on a resize.
+        options = question.get("options") if rows else None  # unvalidated model output
+        if isinstance(options, list) and options and str(options[-1]).rstrip().endswith(
+                fit._GUTTERS):  # noqa: SLF001
+            key = rows
         return hashlib.sha256(key.encode()).hexdigest()
 
     @property
