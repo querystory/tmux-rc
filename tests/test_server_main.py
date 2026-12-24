@@ -26,17 +26,18 @@ ctypes.CDLL(None).malloc_stats()
 
 
 @pytest.mark.skipif(platform.libc_ver()[0] != "glibc", reason="glibc only")
-@pytest.mark.parametrize(("cap", "most"), [(True, 2), (False, 16)])
-def test_sixteen_threads_share_two_arenas(tmp_path, cap, most):
+@pytest.mark.parametrize("cap", [True, False])
+def test_sixteen_threads_share_two_arenas(tmp_path, cap):
     """In a fresh process (malloc_stats lists each arena), so the suite's allocator is left
     alone, with no .env or allocator settings of the developer's. Uncapped, the same threads
     take more than two: the probe tells the cap from no cap."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("MALLOC_", "GLIBC_"))}
+    env.update(HOME=str(tmp_path), PYTHON_DOTENV_DISABLED="1")
     probe = _PROBE if cap else _PROBE.replace("server._cap_arenas()", "")
-    run = subprocess.run([sys.executable, "-c", probe], env={**env, "HOME": str(tmp_path)},
+    run = subprocess.run([sys.executable, "-c", probe], env=env,
                          cwd=tmp_path, timeout=60, capture_output=True, text=True, check=True)
     arenas = run.stderr.count("Arena ")
-    assert 1 <= arenas <= most and (cap or arenas > 2)
+    assert 1 <= arenas <= 2 if cap else arenas > 2
 
 
 def test_the_cap_comes_before_the_watcher(monkeypatch, tmp_path):
