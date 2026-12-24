@@ -10,10 +10,11 @@ over piling new caches onto them.
 ## The short version
 
 On a 200+ pane integration fleet, the daemon and its child processes can saturate more
-than **1.0 CPU core** continuously — in a simultaneous 20-second live window, ~0.59 core
-in Python itself plus ~0.43 core in reaped child subprocesses (`tmux`, `git`, `find`),
-while driving another ~0.36 core inside the `tmux` server over that exact same window —
-and hit periodic stop-the-world garbage collection pauses on a ~1+ GB heap.
+than **1.0 CPU core** — averaging ~0.74 core in Python itself plus ~0.40 core in reaped
+child subprocesses (`tmux`, `git`, `find`) over a 2h26m cumulative window, and in a
+simultaneous 20-second live window showing ~0.59 core daemon self CPU, ~0.43 core of
+child CPU reaped during that window, and ~0.36 core inside the `tmux` server — while
+hitting periodic stop-the-world garbage collection pauses on a ~1+ GB heap.
 
 **Almost none of that load is Python compute.** A large share runs outside Python in
 short-lived subprocesses and inside `tmux`, and most of the in-process CPU is O(N × M)
@@ -54,10 +55,12 @@ Sample `/proc/$PID/stat` twice over a 10–30 second window, divide each tick de
 `os.sysconf("SC_CLK_TCK")` (`getconf CLK_TCK`) to convert clock ticks into CPU-seconds,
 and divide by elapsed wall-clock seconds to put every measurement in the same unit
 (**CPU-seconds per wall-clock second**, i.e. fraction of a core): `utime + stime` (time
-inside the daemon process itself) versus `cutime + cstime` (time spent in reaped child
-processes). Sample the `tmux` server's `/proc/<tmux-pid>/stat` over the same window.
-Putting all three on one common core-fraction scale answers the most important question
-first: is the load inside Python, in child forks, or in `tmux`?
+inside the daemon process itself) versus `cutime + cstime` (lifetime CPU of child
+processes credited at the moment the parent reaps them — accurate over long windows for
+short-lived children, though spiky on short windows if a long-lived child exits). Sample
+the `tmux` server's `/proc/<tmux-pid>/stat` over the same window. Putting all three on one
+common core-fraction scale answers the most important question first: is the load inside
+Python, in child forks, or in `tmux`?
 
 In the same window, sample `/proc/$PID/task/*/stat` to attribute self CPU to individual
 OS thread IDs (TIDs). Note that Linux `/proc/$PID/task/*/comm` only reflects Python's
@@ -109,10 +112,14 @@ generation) paired with an `asyncio.sleep` wakeup-drift probe on the event loop 
 timestamped on the **same `time.monotonic()` clock**. Comparing those intervals shows
 which event-loop stalls actually overlap a stop-the-world GC collection. Because an
 `asyncio.sleep` probe only detects a stall *after* the event loop resumes, dumping stacks
-on wakeup can miss the synchronous blocker that just finished; for stalls that do **not**
-overlap GC, either sample timestamped stacks continuously during the probe window
-(`uvx py-spy record`) or run a background watchdog thread that snapshots
-`sys._current_frames()` *while* the loop is overdue (as the `openbus/stall.py` watchdog on
+on wakeup can miss the synchronous blocker that just finished. Note also that
+`uvx py-spy record --format raw` aggregates folded stack counts and discards sample
+timestamps, so it cannot tell which blocker ran during a specific stall interval. For
+stalls that do **not** overlap GC, either record with
+`uvx py-spy record --format speedscope` (preserving chronological sample order and timing
+relative to recording start so samples align with monotonic-clock stall windows) or run a
+background watchdog thread that snapshots `sys._current_frames()` alongside
+`time.monotonic()` *while* the loop is overdue (as the `openbus/stall.py` watchdog on
 snapshot `2fce04486` does). Note that `gc.get_stats()`
 only reports collection *counts*, not pause *duration*, so it cannot by itself distinguish
 frequent short collections from multi-hundred-millisecond stalls. Keep process RSS
@@ -162,18 +169,21 @@ stack up:
   calls (invoked from `scratch`, `side_by_side`, and `push` when `files=None`); uncached
   `tmux` metadata helpers (`tmux.server_uid()`, `tmux.prefix_key()`, `tmux.show_env()`)
   spawn additional short-lived `tmux` processes; when LLM classification is enabled
-  (`self.use_llm`, skipped under `TMUXRC_NO_LLM=1`), `Watcher._tick()` runs
-  `_repository_for()` per `pane.id`, shelling out to `git -C <cwd> remote get-url origin`
-  for panes with a non-empty `cwd` on first sight, `cwd` change, or every
-  `REPOSITORY_REFRESH_SECONDS` (60s); and passing bare command names (`tmux`, `find`,
-  `git`) repeats `PATH` resolution on every spawn.
+  (`self.use_llm`, skipped under `TMUXRC_NO_LLM=1`), `_repository_for()` (invoked during
+  `Watcher._tick()` as well as classification and bootstrap reads) caches per `pane.id`
+  with a 60-second TTL (`REPOSITORY_REFRESH_SECONDS`), shelling out to
+  `git -C <cwd> remote get-url origin` only on cache miss, `cwd` change, or after that
+  60-second TTL expires for a pane with a non-empty `cwd` — not on a fixed recurring
+  timer; and passing bare command names (`tmux`, `find`, `git`) repeats `PATH` resolution
+  on every spawn.
 
 Combined on the measured 200+ pane integration fleet, call-site counts and short-window
 `/proc` child polling put the sustained launch rate at an estimated **~70–100 `fork+exec`
 calls per second** (a lower bound, since very short-lived children can exit between polls).
-Over the same simultaneous 20-second live window, child subprocesses consumed ~0.43 CPU
-core and the `tmux` server consumed ~0.36 core alongside the daemon, while amplifying OS
-fork/exec overhead and any host-level kernel exec/audit hooks across the machine.
+Over a simultaneous 20-second live window, child CPU reaped during that window amounted to
+~0.43 CPU core and the `tmux` server consumed ~0.36 core alongside the daemon, while
+amplifying OS fork/exec overhead and any host-level kernel exec/audit hooks across the
+machine.
 
 **Why did the daemon accumulate so many subprocesses in the first place?** A vicious
 cycle of local workarounds compounded the baseline `tmux` polling:
@@ -281,19 +291,29 @@ empirical facts make a Go rewrite the wrong lever here:
    workload of 200+ panes, ~700 scratch folders, and ~6,600 Codex rollout files), keep
    simultaneous and cumulative windows strictly separate:
    - **Simultaneous 20-second live window** (all three measured over the exact same 20s
-     interval via `/proc` tick deltas): **58.5%** of a core in daemon Python self CPU plus
-     **42.7%** in reaped child subprocesses (**101.2%** combined), and **35.9%** of a core
-     in the `tmux` server alongside it.
+     interval via `/proc` tick deltas): **58.5%** of a core in daemon Python self CPU,
+     **42.7%** in child CPU credited/reaped during that 20-second window, and **35.9%** of
+     a core in the `tmux` server alongside it. Because `/proc/$PID/stat`'s `cutime +
+     cstime` credits a child's lifetime CPU when the parent reaps it (not necessarily when
+     the child ran), treat the short-window `42.7%` figure as reaped-in-window attribution
+     rather than guaranteed continuous load within those 20 seconds.
    - **Separate cumulative averages** (different lifetimes, not directly additive): over
-     2h26m of daemon uptime, the daemon averaged **73.5%** self and **40.4%** reaped
+     2h26m of daemon uptime — long enough for reap timing to average out across
+     short-lived children — the daemon averaged **73.5%** self and **40.4%** reaped
      children, while `tmux` had a **20.6%** lifetime average.
    - **Estimated subprocess launch rate:** per-tick call-site counts and short-window
      `/proc` child-process polling give an estimate / lower bound of ~70–100 `fork+exec`
      calls/sec (short-lived children can exit between polls, and `/proc/$PID/stat` CPU
      counters and `py-spy` measure CPU time rather than launch counts). For exact launch
-     counts, use kernel tracing such as
-     `perf trace -e sched:sched_process_fork,sched:sched_process_exec` or `bpftrace`
-     filtered to the daemon PID (or instrument `subprocess.Popen`).
+     counts, use either:
+     - *In-process (portable across Linux and macOS, no root):* a Python
+       `sys.addaudithook` callback counting `"subprocess.Popen"` events (exact per-launch
+       count and `argv`).
+     - *Kernel-level (`bpftrace` / `perf`):* match `sched:sched_process_fork` on the
+       daemon's thread-group ID (`pid` in `bpftrace` is TGID) to record child PIDs, then
+       match `sched:sched_process_exec` on those recorded child PIDs (since `exec` fires
+       under the child PID, not the daemon's PID) and delete entries on `exec`/exit so
+       each `exec` is counted once.
 
    Because disposable integration snapshots move as PRs land, treat those numbers as a
    point-in-time baseline for that build and re-run the four-step playbook above on your
