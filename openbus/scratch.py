@@ -50,7 +50,7 @@ _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches
 _ACT = threading.Lock()  # one Archive, Restore or Delete batch at a time
 _BIND = threading.Lock()  # one bind() read-merge-replace at a time
 _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors, descriptions)
-_missed: dict[tuple, float] = {}  # when each (name, inode, update mark) was last not found
+_missed: dict[tuple, float] = {}  # when each _key was last not found
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
 _found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
 _reconciled = [0.0]
@@ -519,7 +519,9 @@ def about(root: Path, name: str) -> str | None:
 
 
 def _key(i: dict) -> tuple:
-    return i["name"], i["inode"], i["updating"] and i["since"]
+    """The writing an author is searched for: a page made again in its folder (Catch up, a
+    fresh conversation each run) is dated anew, and has a writer of its own."""
+    return i["name"], i["inode"], i["stamped"], i["updating"] and i["since"]
 
 
 def _due(todo: list[dict]) -> list[dict]:

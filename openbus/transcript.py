@@ -188,7 +188,8 @@ def _said_at(path: Path, _stat: tuple) -> float | None:
     for e in reversed(_entries(path, _stat)):
         if e.get("type") == UNREADABLE:
             return None  # maybe a message, its time unknown: never an older one's
-        if e.get("type") in ("user", "assistant", "response_item"):  # the last is Codex's
+        # The last two are Codex's: its items, and messages it writes as events alone.
+        if e.get("type") in ("user", "assistant", "response_item") or _spoken(e)[0]:
             try:
                 return datetime.fromisoformat(e["timestamp"]).timestamp()
             except (KeyError, TypeError, ValueError):

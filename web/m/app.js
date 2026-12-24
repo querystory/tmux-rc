@@ -548,7 +548,7 @@ async function tapHelp() {
   if (s.state !== "idle") { catchRun = null; paintHelp(); return s.state === "asks" ? pane[1]() : notice(s.why, 8000, pane); }
   const run = catchRun = { t: Date.now(), at: Date.now() }; paintHelp();
   try { // `at` from now on is when its run was asked for, by the daemon's clock, as states and news are
-    const { pane: id, birth, ready, asked } = await post("/api/help");
+    const { pane: id, birth, ready, asked } = await post("/api/help", undefined, NO_TIMEOUT); // aborting it would not stop the launch
     if (catchRun === run) catchRun = { t: run.t, at: asked * 1000, asked, pane: id, birth, ready: ready || run.landed?.includes(asked) }; // its page may land before this reply
   } catch (err) { catchRun = { error: `It could not start: ${err.detail || err.message}` }; } // the button says so, a tap says why
   paintHelp();

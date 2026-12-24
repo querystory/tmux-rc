@@ -5,6 +5,7 @@ import json
 import os
 import time
 from dataclasses import replace
+from datetime import UTC, datetime
 
 import pytest
 
@@ -101,6 +102,19 @@ def test_claude_new_user_message_clears_the_reply(homes):
         _say("user", [{"type": "text", "text": "next"}], promptSource="sdk"),
     ])
     assert transcript.last_reply(_pane(str(os.getppid())), "") is None
+
+
+@pytest.mark.parametrize("message", [
+    {"type": "agent_message", "message": "done"},
+    {"type": "item_completed", "item": {"type": "UserMessage", "content": []}}])
+def test_codex_messages_written_as_events_date_the_conversation(tmp_path, message):
+    path = tmp_path / "rollout.jsonl"
+    _write(path, [
+        {"type": "response_item", "timestamp": "2026-10-09T09:00:00Z", "payload": {}},
+        {"type": "event_msg", "timestamp": "2026-10-09T10:00:00Z", "payload": message},
+        {"type": "event_msg", "timestamp": "2026-10-09T11:00:00Z",
+         "payload": {"type": "token_count"}}])
+    assert transcript.said_at(path) == datetime(2026, 10, 9, 10, tzinfo=UTC).timestamp()
 
 
 def test_codex_reply_from_the_thread_named_in_the_status_bar(homes, monkeypatch):

@@ -690,7 +690,8 @@ def note(folder: Path, pane: str | None = None, *, held: bool = False, **fields:
         meta = scratch.load(folder / "meta.json", {})  # a pane joins only a page it marked
         if meta.get("made_by") != "help" and (meta or (pane and any(folder.iterdir()))):
             raise ValueError(f"{folder} holds a page that Catch up did not make")
-        if pane and pane != meta.get("pane"):  # what scratch worked out of the last writer
+        # A new writer, or a new run in the same pane: drop what scratch worked out of the last.
+        if "created" in fields or (pane and pane != meta.get("pane")):
             meta = {k: v for k, v in meta.items()
                     if k not in ("server", "generated", "agent_session", "agent_pane")}
         meta = {"title": TITLE, "created": datetime.now().astimezone().isoformat("T", "seconds"),

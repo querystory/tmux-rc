@@ -364,6 +364,23 @@ def test_a_pane_joins_no_page_without_its_mark(tmp_path):
     assert not (tmp_path / "meta.json").exists()
 
 
+def test_a_new_run_in_the_same_pane_has_a_writer_of_its_own(tmp_path):
+    """The conversation a restart closed is not the new page's author, on disk or remembered."""
+    folder = tmp_path / help_session.PAGE
+    folder.mkdir()
+    help_session.help_page.note(folder, "%1", made_by="help")
+    (folder / "index.html").write_text("the last run's")
+    first = scratch.named(tmp_path, help_session.PAGE)
+    scratch.annotate(folder / "meta.json", tmp_path, "agent_session", "closed")
+    help_session._anew(folder, tmp_path / "help.json", "%1")
+    help_session.help_page.note(folder, updating="")
+    (folder / "index.html").write_text("this run's")
+    again = scratch.named(tmp_path, help_session.PAGE)
+    assert (again["pane"], again["session_id"]) == ("%1", None)
+    assert again["inode"] == first["inode"]
+    assert scratch._key(again) != scratch._key(first)
+
+
 def test_a_runs_page_is_told_once_and_not_again_after_a_restart(tmp_path):
     """The button and the push both hear of the page from scratch's news (push.py landed)."""
     root = tmp_path / "scratch"
