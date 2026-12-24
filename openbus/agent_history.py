@@ -221,7 +221,7 @@ def live(claude_home: str | None = None) -> dict | None:
 
 
 _ENTRIES = "*/**/*.md"  # every entry under the index, subagents' under their parent's
-_WALKED: dict[Path, dict[str, list[Path]]] = {}  # the index's entries by session id (_paths)
+_WALKED: dict[Path, tuple] = {}  # the index's harness dirs as walked, its entries by id (_paths)
 
 
 def _entries(root: Path | None = None, only: set[str] | None = None):
@@ -249,16 +249,26 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
 
 def _paths(index: Path, only: set[str]) -> list[Path]:
     """The index entries of the sessions `only` names, by the last walk's map while it still
-    holds every one of them where it was: the gallery asks for the same few on every load,
+    holds every one of them where it was and no harness dir has changed since (a new session
+    or a copy's new parent dir changes one): the gallery asks for the same few on every load,
     and a walk opens thousands of folders. A copied session's subagents share their ids."""
-    known = _WALKED.get(index, {})
-    if not (only <= known.keys() and all(os.path.isfile(p) for s in only for p in known[s])):
+    stamp, known = _WALKED.get(index, (None, {}))
+    now = _stamp(index)
+    if not (now == stamp and only <= known.keys()
+            and all(os.path.isfile(p) for s in only for p in known[s])):
         known = {}  # whole before it is shared: another load may be reading the last one
         for path in index.glob(_ENTRIES):
             known.setdefault(path.stem, []).append(path)
         _WALKED.clear()
-        _WALKED[index] = known
+        _WALKED[index] = (now, known)
     return [p for s in only for p in known.get(s, ())]
+
+
+def _stamp(index: Path) -> list | None:
+    """When each harness dir of the index last gained or lost an entry; None for no index."""
+    with suppress(OSError):
+        return sorted((e.name, e.stat().st_mtime_ns) for e in os.scandir(index))
+    return None
 
 
 def family(session_id: str, root: Path) -> list[dict]:

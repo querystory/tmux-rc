@@ -336,7 +336,7 @@ def test_indexed_opens_only_the_entries_asked_for(tmp_path, monkeypatch):
 
 def test_indexed_walks_the_index_again_only_for_an_entry_not_where_it_was(tmp_path, monkeypatch):
     # The gallery asks for the same few entries on every load: one walk of thousands answers
-    # them until one is new, or has moved (a copied session's subagent under another parent).
+    # them until one is new, has moved, or was copied (a subagent under another parent).
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
     index, when = tmp_path / "index", "2026-01-01T10:00:00Z"
     _entry(index, "claude", "a", "/none", when, when)
@@ -352,6 +352,11 @@ def test_indexed_walks_the_index_again_only_for_an_entry_not_where_it_was(tmp_pa
     (index / "codex" / "b" / "sub.md").rename(index / "codex" / "c" / "sub.md")
     assert agent_history.indexed(["sub"])["sub"]["entry"] == str(index / "codex/c/sub.md")
     assert len(walks) == 3
+    assert agent_history.indexed(["sub"])["sub"]["entry"] == str(index / "codex/c/sub.md")
+    assert len(walks) == 3
+    _entry(index, "codex", "sub", "/copy", when, when, parent="d")  # a copy, under a new parent
+    assert {e["source"] for e in agent_history._entries(only={"sub"})} == {"/none", "/copy"}
+    assert len(walks) == 4
 
 
 def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
