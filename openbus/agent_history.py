@@ -343,20 +343,22 @@ def opened() -> dict[str, tuple[str, float]]:
     return first
 
 
-def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:
+def writers(pattern: str, due: dict[str, float], codex=frozenset(), slack: float = 600) -> dict:
     """{name: the top-level session that wrote it} for each name in `due` (name -> when it
     appeared): the latest-started session active around that time whose transcript has a
     match of `pattern` (an ERE) ending in "/<name>". Latest, because a long-lived session
     that was merely open then (and passed the link on) started before the one that wrote
-    it. One grep reads every transcript active at some name's time, and no other: Python's
-    re took seconds per gigabyte."""
+    it. Names in `codex` were written by a Codex session, so only those count for them. One
+    grep reads every transcript active at some name's time, and no other: Python's re took
+    seconds per gigabyte."""
     entries = sorted(_entries(), key=lambda e: -_when(e.get("started")))
     by_id = {e.get("session_id"): e for e in entries}
     wanted = {}
     for e in entries:
         start, end = _when(e.get("started")) - slack, _when(e.get("last_active")) + slack
         if isinstance(e.get("source"), str) and (
-                names := {n for n, t in due.items() if start <= t <= end}):
+                names := {n for n, t in due.items() if start <= t <= end
+                          and (n not in codex or e.get("harness") == "codex")}):
             for source in _transcripts(e):
                 wanted.setdefault(source, (e, names))
     if not wanted:
