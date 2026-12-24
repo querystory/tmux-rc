@@ -238,21 +238,23 @@ func antigravityConversations(dir string) ([]agyCopy, error) {
 	// made there, whole dependency trees included.
 	brain := filepath.Join(dir, "brain")
 	conversations, err := os.ReadDir(brain)
-	if errors.Is(err, os.ErrNotExist) { // none, so nothing its notes say matters
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	conversations = slices.DeleteFunc(conversations, func(c os.DirEntry) bool { return !c.IsDir() })
+	if len(conversations) == 0 { // so nothing its notes say matters
 		return nil, nil
 	}
-	notes, err2 := readAntigravityNotes(dir)
-	if err = errors.Join(err, err2); err != nil {
+	notes, err := readAntigravityNotes(dir)
+	if err != nil {
 		return nil, err
 	}
 	antigravityNotes[dir] = notes
 	var out []agyCopy
 	for _, c := range conversations {
-		if c.IsDir() {
-			out = append(out, agyCopy{c.Name(), filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl"), notes[c.Name()].internal})
-		}
+		out = append(out, agyCopy{c.Name(), filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl"), notes[c.Name()].internal})
 	}
-	return out, err
+	return out, nil
 }
 
 // antigravityStale says a conversation's entry is not of this transcript, or does not

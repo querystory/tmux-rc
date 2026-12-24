@@ -270,12 +270,15 @@ func TestAntigravityPRs(t *testing.T) {
 	must(t, os.Remove(helper))
 	must(t, os.WriteFile(helper, kept, 0o600))
 	check(t, "prs", fmt.Sprint(reconcile()), want)
-	// So does an account whose folder can't be listed, which may hold a newer copy; one
-	// with no folder holds none, whatever its notes.
+	// An account with no conversations is skipped, whatever its notes; one whose folder
+	// can't be listed may hold a newer copy, so the entries stand.
 	bad := filepath.Join(os.Getenv("HOME"), ".gemini-bad/antigravity-cli")
 	must(t, os.MkdirAll(filepath.Join(bad, "cache"), 0o700))
 	must(t, os.WriteFile(filepath.Join(bad, "cache/conversation_metadata.json"), []byte("{"), 0o600))
+	must(t, os.Mkdir(filepath.Join(bad, "brain"), 0o700))
 	check(t, "prs", fmt.Sprint(reconcile()), want)
+	must(t, os.Remove(filepath.Join(bad, "brain")))
+	must(t, os.WriteFile(filepath.Join(bad, "cache/conversation_metadata.json"), []byte("{}"), 0o600))
 	must(t, os.WriteFile(filepath.Join(bad, "brain"), nil, 0o600))
 	must(t, os.Chtimes(main, old.Add(3*time.Hour), old.Add(3*time.Hour)))
 	if reconcileAll(false, "antigravity") {
