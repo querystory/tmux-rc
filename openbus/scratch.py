@@ -50,6 +50,9 @@ _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches
 _ACT = threading.Lock()  # one Archive, Restore or Delete batch at a time
 _BIND = threading.Lock()  # one bind() read-merge-replace at a time
 _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors, descriptions)
+_INDEX_LOCK = threading.Lock()
+_INDEXES: dict[str, object] = {}  # scratch root path -> active ScratchIndex
+_FIND = shutil.which("find") or "find"  # resolved once: avoid PATH execve probes per call
 _missed: dict[tuple, float] = {}  # when each (name, inode, update mark) was last not found
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
 _found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
@@ -151,6 +154,35 @@ def _when(stamp: str | None) -> float | None:
         return None
 
 
+def register_index(roots, index) -> None:
+    """Register a live ScratchIndex for `roots` so read/items hit memory instead of find."""
+    with _INDEX_LOCK:
+        for key in roots:
+            _INDEXES[key] = index
+
+
+def unregister_index(roots, index) -> None:
+    """Remove `index` from the active ScratchIndex registry on stop or failure."""
+    with _INDEX_LOCK:
+        for key in roots:
+            if _INDEXES.get(key) is index:
+                del _INDEXES[key]
+
+
+def _active_index(root: Path):
+    if not _INDEXES:
+        return None
+    key = str(root).rstrip(os.sep)
+    with _INDEX_LOCK:
+        if idx := _INDEXES.get(key):
+            return idx
+    real = os.path.realpath(root).rstrip(os.sep)
+    if real == key:
+        return None
+    with _INDEX_LOCK:
+        return _INDEXES.get(real)
+
+
 def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
     """{name: [(mtime, path)]} of every file in the folders of scratch under `top` (scratch
     or one folder), never descending into a hidden directory (.git) nor following a
@@ -161,7 +193,7 @@ def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
     out: dict[str, list[tuple[float, str]]] = defaultdict(list)
     try:
         listed = subprocess.run(
-            ["find", str(top), "-mindepth", "1", "-name", ".*", "-prune", "-o", "(",
+            [_FIND, str(top), "-mindepth", "1", "-name", ".*", "-prune", "-o", "(",
              "-type", "f", "-o", "-type", "l", ")", "-printf", r"%y %T@ %p\0"],
             capture_output=True, check=False).stdout
     except OSError as e:  # no find: an empty gallery, not a 500
@@ -233,9 +265,14 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "thumb": inside(thumb, folder) and thumb.is_file() and thumb.stat().st_mtime}
 
 
-def read(root: Path, folder: Path, files: list | None = None) -> dict | None:
+def read(root: Path, folder: Path, files: list | None = None, *,
+         fresh: bool = False) -> dict | None:
     """A folder's card, None for one hidden, a symlink, gone (deleted or rebuilt mid-scan,
     which leaves it out, not the whole gallery) or named in bytes no link can carry."""
+    if (files is None and not fresh and folder.parent == root and folder_name(folder.name)
+            and (idx := _active_index(root)) is not None
+            and (hit := idx.lookup(folder.name)) is not None):
+        return hit[0]
     try:
         if not (folder.name.startswith(".") or folder.is_symlink()) and folder.is_dir():
             return _item(root, folder, _files(root, folder)[folder.name]
@@ -329,7 +366,10 @@ def act(root: Path, action: str, names: list[str]) -> list[str]:
         raise ValueError("a name is one folder of scratch")
     archive_dir = scratch_markdown.ARCHIVE
     with _ACT:  # overlapping batches (a Delete and a Restore) never share a folder midway
-        return _act(root, action, names, archive_dir)
+        done = _act(root, action, names, archive_dir)
+    if action != "delete" and done and (idx := _active_index(root)) is not None:
+        idx.refresh(done)
+    return done
 
 
 def _act(root: Path, action: str, names: list[str], archive_dir: str) -> list[str]:
@@ -430,8 +470,11 @@ def prepare(listed: list[dict]) -> list[dict]:
     return listed
 
 
-def items(root: Path) -> list[dict]:
+def items(root: Path, *, fresh: bool = False) -> list[dict]:
     """Every folder of scratch, most recently updated first."""
+    if (not fresh and (idx := _active_index(root)) is not None
+            and (listed := idx.try_listing()) is not None):
+        return listed
     if not root.is_dir():  # an archive not made yet
         return []
     files = _files(root, root)
@@ -662,6 +705,8 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
             replace(meta, root, write, exclusive=fresh)
     except (OSError, ValueError):
         return False
+    if meta.parent.parent == root and (idx := _active_index(root)) is not None:
+        idx.refresh((meta.parent.name,))
     return True
 
 

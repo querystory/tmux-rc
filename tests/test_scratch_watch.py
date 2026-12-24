@@ -62,12 +62,13 @@ def test_incremental_create_modify_and_delete_skip_untouched_folders(tmp_path, m
             read_names: list[str] = []
             real_read = scratch.read
 
-            def spy_read(root, folder, files=None):
+            def spy_read(root, folder, files=None, *, fresh=False):
                 read_names.append(folder.name)
-                return real_read(root, folder, files)
+                return real_read(root, folder, files, fresh=fresh)
 
             monkeypatch.setattr(scratch, "read", spy_read)
-            monkeypatch.setattr(scratch, "items", lambda *_: pytest.fail("unexpected full scan"))
+            monkeypatch.setattr(scratch, "items",
+                                lambda *_, **__: pytest.fail("unexpected full scan"))
 
             # Repeated listing() uses memory only.
             assert [i["name"] for i in index.listing()] == ["meadow", "harbor"]
@@ -137,7 +138,9 @@ def test_pending_folder_transitions_after_sixty_seconds_without_fs_event(tmp_pat
             real_read = scratch.read
             monkeypatch.setattr(
                 scratch, "read",
-                lambda r, f, files=None: read_names.append(f.name) or real_read(r, f, files),
+                lambda r, f, files=None, *, fresh=False: (
+                    read_names.append(f.name) or real_read(r, f, files, fresh=fresh)
+                ),
             )
 
             # Still inside the 60s window: zero reads.
@@ -268,7 +271,7 @@ def test_copy_isolation_protects_cached_items(tmp_path):
             assert fresh[0]["pane"] == "%1"
             assert "extra" not in fresh[0]
             # tag() requires `missed` populated by prepare() / _due().
-            assert scratch.tag(fresh) == scratch.tag(scratch.items(tmp_path))
+            assert scratch.tag(fresh) == scratch.tag(scratch.items(tmp_path, fresh=True))
         finally:
             await index.stop()
 
@@ -372,5 +375,73 @@ def test_server_recent_scratch_uses_active_index(tmp_path, monkeypatch):
         finally:
             monkeypatch.setitem(server.app.state._state, "scratch_index", None)
             await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_find_binary_path_is_resolved_once(tmp_path, monkeypatch):
+    _folder(tmp_path, "harbor", 1000, {"title": "Harbor"})
+    assert os.path.isabs(scratch._FIND)
+    cmds: list[list[str]] = []
+    real_run = scratch.subprocess.run
+    monkeypatch.setattr(
+        scratch.subprocess, "run",
+        lambda cmd, **kw: cmds.append(cmd) or real_run(cmd, **kw),
+    )
+    assert [i["name"] for i in scratch.items(tmp_path)] == ["harbor"]
+    assert cmds and cmds[0][0] == scratch._FIND
+
+
+def test_single_folder_reads_and_mutations_use_active_index_without_find(tmp_path, monkeypatch):
+    _folder(tmp_path, "harbor", 1000, {"title": "Harbor"})
+    _folder(tmp_path, "meadow", 2000, {"title": "Meadow"})
+
+    async def scenario():
+        # Huge debounce proves scratch.act() and scratch.rewrite() refresh eagerly.
+        index = ScratchIndex(tmp_path, debounce=5000)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+
+            real_run = scratch.subprocess.run
+            find_calls: list[list[str]] = []
+
+            def spy_run(cmd, **kw):
+                find_calls.append(cmd)
+                return real_run(cmd, **kw)
+
+            monkeypatch.setattr(scratch.subprocess, "run", spy_run)
+
+            # Single-folder reads (side_by_side, named, version, items) spawn ZERO find calls.
+            card = scratch.read(tmp_path, tmp_path / "harbor")
+            assert card and card["title"] == "Harbor"
+            card["title"] = "Mutated"
+            assert scratch.named(tmp_path, "harbor")["title"] == "Harbor"
+            assert scratch.named(tmp_path, "missing") is None
+            assert [i["name"] for i in scratch.items(tmp_path)] == ["meadow", "harbor"]
+            assert scratch.version(tmp_path, "harbor") is not None
+            assert find_calls == []
+
+            # rewrite() / annotate() eagerly refreshes just that folder so named() sees it at once.
+            assert scratch.annotate(
+                tmp_path / "harbor" / "meta.json", tmp_path, "description", "Live desc",
+            )
+            assert len(find_calls) == 1 and find_calls[0][1] == str(tmp_path / "harbor")
+            find_calls.clear()
+            assert scratch.named(tmp_path, "harbor")["description"] == "Live desc"
+            assert find_calls == []
+
+            # act() eagerly refreshes archived/restored folders without an explicit refresh() call.
+            assert scratch.act(tmp_path, "archive", ["harbor"]) == ["harbor"]
+            assert scratch.named(tmp_path, "harbor") is None
+            assert [i["name"] for i in scratch.items(tmp_path)] == ["meadow"]
+            assert find_calls == []
+        finally:
+            await index.stop()
+
+        # Once stopped, the registry is cleared and reads transparently fall back to disk.
+        assert scratch._active_index(tmp_path) is None
+        assert scratch.named(tmp_path, "meadow")["title"] == "Meadow"
+        assert len(find_calls) == 1
 
     asyncio.run(scenario())

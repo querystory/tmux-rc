@@ -3469,16 +3469,12 @@ if _scratch_dir:
             if publishing:
                 done = scratch_publish.act(root, body.action, body.names, WEB_DIR,
                                            app.state.push.sender.send)
-                if idx := _scratch_index():
-                    idx.refresh(done)
                 _audit(request, f"scratch_{body.action}", "-", ",".join(done))
                 return {"done": done}
             # deleted, a published folder's copy goes too, unless a live one of its name has it
             gone = {n for n in body.names if body.action == "delete" and scratch_publish.hosted(
                 n) and not (scratch.named(root, n) or {}).get("publish")}
             done = scratch.act(root, body.action, body.names)
-            if body.action != "delete" and (idx := _scratch_index()):
-                idx.refresh(done)
             scratch_sidecars.forget(done)
             for name in gone.intersection(done):
                 scratch_publish.later(lambda n=name: scratch_publish.unpublish(root, n), name,

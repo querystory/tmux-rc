@@ -121,6 +121,7 @@ class ScratchIndex:
             with self._lock:
                 closed.set()
                 self._active = False
+            scratch.unregister_index(self._root_paths, self)
             self._ready.set()
             if first is not None:
                 if not first.done():
@@ -134,7 +135,7 @@ class ScratchIndex:
         with self._update_lock:
             if closed.is_set():
                 return
-            listed = scratch.items(self.root)
+            listed = scratch.items(self.root, fresh=True)
             with self._lock:
                 if closed.is_set():
                     return
@@ -143,6 +144,9 @@ class ScratchIndex:
                 self._rev += 1
                 self._revs = dict.fromkeys(self._items, self._rev)
                 self._active = True
+            scratch.register_index(self._root_paths, self)
+            if closed.is_set():
+                scratch.unregister_index(self._root_paths, self)
 
     def _folder_for(self, raw_path: str) -> str | None:
         """Top-level non-hidden folder name under `self.root` touched by `raw_path`, or None."""
@@ -181,7 +185,9 @@ class ScratchIndex:
         with self._update_lock:
             if not self.active:
                 return
-            updates = {name: scratch.read(self.root, self.root / name) for name in valid}
+            updates = {
+                name: scratch.read(self.root, self.root / name, fresh=True) for name in valid
+            }
             with self._lock:
                 if not self._active:
                     return
@@ -216,16 +222,22 @@ class ScratchIndex:
         if stale:
             self.refresh(stale)
 
+    def try_listing(self) -> list[dict] | None:
+        """Gallery items (fresh shallow copies) while active, else None for caller fallback."""
+        self._refresh_stale_pending()
+        with self._lock:
+            if not self._active:
+                return None
+            listed = [dict(i) for i in self._items.values()]
+        return scratch.prepare(listed)
+
     def listing(self, *, archived: bool = False) -> list[dict]:
         """Gallery items (fresh shallow copies); archive and inactive fallback read disk."""
         if archived:
             return scratch.listing(self.root, archived=True)
-        self._refresh_stale_pending()
-        with self._lock:
-            if not self._active:
-                return scratch.items(self.root)
-            listed = [dict(i) for i in self._items.values()]
-        return scratch.prepare(listed)
+        if (listed := self.try_listing()) is not None:
+            return listed
+        return scratch.items(self.root, fresh=True)
 
     def changes(self) -> dict[str, float]:
         """{name: newest_mtime} for live folders, from memory while watching."""
@@ -250,11 +262,18 @@ class ScratchIndex:
         with self._lock:
             return dict(self._revs) if self._active else None
 
-    def get(self, name: str) -> dict | None:
-        """One folder's card (fresh shallow copy), from memory while watching."""
+    def lookup(self, name: str) -> tuple[dict | None] | None:
+        """`(copy_or_None,)` while watching, else None (caller falls back to disk)."""
         self._refresh_stale_pending(only=name)
         with self._lock:
             if not self._active:
-                return scratch.named(self.root, name)
+                return None
             item = self._items.get(name)
-            return dict(item) if item is not None else None
+            return (dict(item) if item is not None else None,)
+
+    def get(self, name: str) -> dict | None:
+        """One folder's card (fresh shallow copy), from memory while watching."""
+        if (hit := self.lookup(name)) is not None:
+            return hit[0]
+        return scratch.read(self.root, self.root / name, fresh=True) if scratch.folder_name(
+            name) else None
