@@ -84,28 +84,21 @@ tty.setraw(0); sys.stdin.read(1)'""")
     assert _until(lambda: tmux.capture_pane(shell).rstrip().endswith("Password:"))
     assert not pane(shell).secret
 
-    # Piggybacked capture_pane(mark_dim=True, pane=p) reads secret accurately on the
-    # first read (priming the macOS fallback's foreground-job cache) and reuses the
-    # single batched tmux call on steady reads with zero extra subprocesses.
+    # Piggybacked capture_pane(mark_dim=True, pane=p) reads secret in the same single
+    # tmux call on Linux (/proc) for every pane, and on macOS for echoing and idle-shell
+    # panes; non-shell echo-off panes without a pre-capture foreground sample fall back
+    # to a fresh Pane.secret check.
+    has_proc = os.path.exists("/proc/self/stat")
     for pane_id, expected in ((prompt, True), (canonical, True), (echoing, False),
                               (raw, False), (shell, False)):
-        first = pane(pane_id)
-        tmux.capture_pane(first.id, mark_dim=True, pane=first)
-        stamped = {}
-        watcher._stamp_identity(stamped, first)
-        assert stamped["secret"] is expected
-
-        steady = pane(pane_id)
+        fresh = pane(pane_id)
         private_tmux.argvs.clear()
-        tmux.capture_pane(steady.id, mark_dim=True, pane=steady)
+        tmux.capture_pane(fresh.id, mark_dim=True, pane=fresh)
         assert len(private_tmux.argvs) == 1
         stamped = {}
-        watcher._stamp_identity(stamped, steady)
+        watcher._stamp_identity(stamped, fresh)
         assert stamped["secret"] is expected
-        # On Linux (/proc), every steady pane stays at 1 tmux call; on macOS (ps fallback
-        # without a pre-capture pgrp), positive prompt matches recheck fresh while
-        # non-prompt panes (echoing, raw TUI, idle shell) stay at 1 call.
-        if not expected or os.path.exists("/proc/self/stat"):
+        if has_proc or pane_id in (echoing, shell):
             assert len(private_tmux.argvs) == 1
         else:
             assert len(private_tmux.argvs) <= 2

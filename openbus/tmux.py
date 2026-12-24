@@ -126,23 +126,6 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
         os.close(fd)
 
 
-_last_pgrp: dict[tuple[str, str], int] = {}
-_last_pgrp_lock = threading.Lock()
-_LAST_PGRP_MAX = 512
-
-
-def _pgrp_changed(pane: Pane, pgrp: int) -> bool:
-    """Record `pane`'s observed raw-mode foreground pgrp (macOS fallback where the
-    pre-capture read skipped `ps`); True when it differs from the prior read."""
-    key = (pane.id, pane.pid)
-    with _last_pgrp_lock:
-        prev = _last_pgrp.pop(key, None)
-        _last_pgrp[key] = pgrp
-        if len(_last_pgrp) > _LAST_PGRP_MAX:
-            _last_pgrp.pop(next(iter(_last_pgrp)))
-    return prev != pgrp
-
-
 def _tty_state(tty: str, shell_pid: str, *,
                allow_ps: bool) -> tuple[bool, bool, int | None] | None:
     """(echo_off, icanon, fg_pgrp) of `tty`, or None when unreadable. `fg_pgrp` is
@@ -237,7 +220,7 @@ class Pane:
     fit: str = ""  # the width tmux-rc fitted the window to (openbus/fit.py), if it did
     name: str = ""  # the user's own name for the pane (rename), if they gave one
 
-    @cached_property  # once per listing, i.e. per watcher tick; the send path rereads
+    @cached_property  # cached per Pane until invalidated; the send path always rereads
     def secret(self) -> bool:
         """Is the pane at a password prompt? Two deterministic signals, both required.
         The tty's ECHO is off — sudo, ssh, getpass and `read -s` all turn it off, but so
@@ -245,10 +228,12 @@ class Pane:
         idle shell is ruled out outright (see _quiet_reader). And
         the row the cursor sits on ends in a password prompt. ICANON is not a signal:
         sudo keeps whatever mode it finds, and a tty a crashed app left raw (-icanon)
-        is common in the field. Read once per pane listing: an ioctl on a pts the
-        daemon's own user owns, plus one tmux call only when echo is off (piggybacked on
-        capture_pane during watcher ticks). Unknown reads as no: this only picks the
-        composer, and the send path decides for itself."""
+        is common in the field. Cached on the `Pane` until invalidated (the watcher
+        clears it before publishing slow-classified updates): `capture_pane(..., pane=p)`
+        pre-populates the cache from a single batched tmux call when a pre-capture
+        foreground sample stays unchanged (or when post-capture checks rule out a prompt),
+        and otherwise leaves it uncached for a fresh check here. Unknown reads as no:
+        this only picks the composer, and the send path decides for itself."""
         try:
             return _password_prompt(self.id, self.tty, self.pid)
         except _UNREADABLE:
@@ -1051,9 +1036,10 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
     before: tuple[bool, bool, int | None] | None = None
     check_secret = isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__
     if check_secret:
-        # Never spawn `ps` before _run(): on macOS only the post-capture read uses `ps`.
+        # Never spawn `ps` before _run(): piggyback the cursor-row capture only when a
+        # cheap pre-capture foreground sample is available (tcgetpgrp or Linux /proc).
         before = _tty_state(pane.tty, pane.pid, allow_ps=False)
-        if before and before[0]:
+        if before and before[0] and before[2] is not None:
             prompt_nonce = os.urandom(16).hex()
             args = [*args, ";", "display-message", "-p", prompt_nonce,
                     ";", *_prompt_capture_args(pane_id)]
@@ -1065,24 +1051,11 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
             if sep:
                 out, prompt_out = head, tail_out
         after = _tty_state(pane.tty, pane.pid, allow_ps=True)
-        if not after or not after[0]:
-            with _last_pgrp_lock:
-                _last_pgrp.pop((pane.id, pane.pid), None)
+        if not after or not after[0] or (not after[1] and after[2] == int(pane.pid)):
             pane.__dict__["secret"] = False
         elif (prompt_out is not None and before is not None
-              and after[:2] == before[:2] and (pgrp := after[2]) is not None):
-            # Verify fg pgrp didn't change mid-capture (macOS compares against the
-            # prior read) and, in raw mode, isn't the idle shell itself. Never cache a
-            # positive prompt match without an actual pre-capture pgrp sample (macOS
-            # skips pre-capture `ps`, so A -> B -> A could otherwise cache stale True).
-            changed = (_pgrp_changed(pane, pgrp) if before[2] is None
-                       else pgrp != before[2])
-            if not after[1] and pgrp == int(pane.pid):
-                pane.__dict__["secret"] = False
-            elif not changed:
-                matched = _prompt_line(prompt_out)
-                if not matched or before[2] is not None:
-                    pane.__dict__["secret"] = matched
+              and before[2] is not None and after == before):
+            pane.__dict__["secret"] = _prompt_line(prompt_out)
     if mark_dim:
         size, _, out = out.partition("\n")
         out = out if size != "0" else out[out.find(nonce):]

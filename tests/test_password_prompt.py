@@ -510,32 +510,28 @@ def test_raw_reader_handoff_mid_capture_masks_unchanged_screen(monkeypatch, mode
         assert len(calls) == 2
 
 
-def test_macos_positive_match_rechecks_when_previous_job_returns(monkeypatch):
-    """On macOS (no pre-capture pgrp sample), a positive batched Password: row is never
-    cached from _last_pgrp alone: if job A -> job B (Password:) -> job A happened during
-    capture, secret stays uncached so Pane.secret checks the current row fresh."""
+@pytest.mark.parametrize(("fresh_row", "want"), [(TUI, False), (PASSWORD, True)])
+def test_macos_non_shell_echo_off_leaves_secret_uncached_for_fresh_check(
+    monkeypatch, fresh_row, want,
+):
+    """On macOS (no /proc, tcgetpgrp ENOTTY), a non-shell echo-off pane has no cheap
+    pre-capture foreground sample, so capture_pane leaves secret uncached whether a
+    previous job resumed to a TUI or a paused password reader resumed mid-capture."""
     _install(monkeypatch, tcget=MISS, proc=MISS, ps="  99999\n")
     with _tty(icanon=False) as tty:
-        # Warm _last_pgrp with job A (99999) on a prior non-prompt tick.
-        first = tmux.Pane("work", "0", "tui", "0", "%9", "node", "t", pid=SHELL, tty=tty)
-        monkeypatch.setattr(tmux, "_run", lambda args: _marked_capture(args, TUI, TUI))
-        tmux.capture_pane(first.id, mark_dim=True, pane=first)
-
-        # Next tick: job B briefly prints Password: (batched), then job A (99999) resumes
-        # before post-capture ps runs; the fresh cursor row is back to TUI.
         pane = tmux.Pane("work", "0", "tui", "0", "%9", "node", "t", pid=SHELL, tty=tty)
         calls = []
 
         def fake_run(args):
             calls.append(list(args))
             if args[0] == "capture-pane":
-                return TUI
-            return _marked_capture(args, PASSWORD, PASSWORD)
+                return fresh_row
+            return _marked_capture(args, TUI)
 
         monkeypatch.setattr(tmux, "_run", fake_run)
         tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
         assert "secret" not in pane.__dict__
-        assert pane.secret is False
+        assert pane.secret is want
         assert len(calls) == 2
 
 
@@ -562,9 +558,10 @@ def test_echo_restored_during_ps_lookup_caches_false(monkeypatch):
         calls = []
         monkeypatch.setattr(
             tmux, "_run",
-            lambda args: calls.append(list(args)) or _marked_capture(args, PASSWORD, PASSWORD),
+            lambda args: calls.append(list(args)) or _marked_capture(args, PASSWORD),
         )
         tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
+        assert "secret" in pane.__dict__ and pane.__dict__["secret"] is False
         assert pane.secret is False
         assert len(calls) == 1
     finally:

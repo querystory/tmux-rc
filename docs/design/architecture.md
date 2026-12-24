@@ -313,20 +313,21 @@ the shell anyway. Asking the classifier instead would cost a model call, and a m
 password field over an agent's prompt, or leave a plain composer echoing a password onto
 the screen. The check reads the tty's termios flags with a local ioctl before and after the screen
 capture (plus the foreground process group whenever echo is off, re-reading the flags
-afterward and invoking `ps` at most once inside the batched capture when `tcgetpgrp` and
+afterward and invoking `ps` at most once inside `capture_pane` when `tcgetpgrp` and
 `/proc` cannot say), and one tmux call when echo is off (`capture-pane -E #{cursor_y}`).
 Steady-state watcher reads piggyback that cursor-row capture onto the existing screen
-capture whenever echo is off beforehand, avoiding an extra tmux subprocess on an
-unchanged screen when the tty mode and foreground job stay put; a mid-capture tty or
-foreground-job transition or a cold macOS foreground-job cache leaves `secret` uncached
-only when post-capture checks cannot already rule out a prompt (echo returning, or
-post-capture `ps` identifying the idle shell in raw mode, still caches `False` without a
-second tmux capture), and a positive prompt match on macOS without a pre-capture
-foreground sample always leaves `secret` uncached for a fresh standalone read (which may
-invoke `ps` before and after its capture on macOS). A changed screen that runs slow
-classification also rechecks password mode fresh before publishing. The send path runs
-the same standalone helper fresh under the pane's send lock (with a separate pane lookup
-for its tty and pid, re-reading the tty after a matching cursor row).
+capture whenever echo is off and a cheap pre-capture foreground sample is available
+(`tcgetpgrp` or Linux `/proc`), avoiding an extra tmux subprocess on an unchanged screen
+when the tty mode and foreground job stay put. When post-capture checks rule out a prompt
+on their own (echo returning, or post-capture `ps` identifying the idle shell in raw
+mode), `capture_pane` still caches `False` without a second tmux capture; any mid-capture
+tty or foreground-job transition, or a non-shell echo-off pane on macOS without a
+pre-capture foreground sample, leaves `secret` uncached for a fresh standalone
+`Pane.secret` read (which may invoke `ps` before and after its capture on macOS). A
+changed screen that runs slow classification also rechecks password mode fresh before
+publishing. The send path runs the same standalone helper fresh under the pane's send lock
+(with a separate pane lookup for its tty and pid, re-reading the tty after a matching
+cursor row).
 
 **The secret takes its own narrow path.** Ordinary text goes through `send-keys`, whose
 argv any local `ps` can read, and the audit line carries typed keys by default. The
