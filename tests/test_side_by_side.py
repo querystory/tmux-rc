@@ -391,6 +391,28 @@ def test_a_default_account_changed_since_it_was_shown_is_refused_once(client, re
     assert go(None, shown | {"claude": "/session-2", "CLAUDE_CONFIG_DIR": "/session-2"}).is_success
 
 
+def test_a_default_changed_outside_tmux_rc_is_refused_past_cache(client, repo, logins):
+    """Side-by-side launch checks must read live tmux defaults (fresh=True), catching an
+    account change made directly in tmux even while show_env's cache is warm."""
+    T.server_uid(strict=True)  # enable verified-server caching for show_env
+    shown = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()["accounts"]
+    assert T.show_env("bakery")["CLAUDE_CONFIG_DIR"] == "/session"
+
+    # Mutate tmux directly without calling T.set_env(), leaving show_env's cache warm.
+    subprocess.run(
+        ["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "set-environment",
+         "-t", "=bakery", "CLAUDE_CONFIG_DIR", "/external-2"],
+        check=True,
+    )
+    assert T.show_env("bakery")["CLAUDE_CONFIG_DIR"] == "/session"  # cache is indeed stale
+
+    refused = client.post("/api/side-by-side", json={
+        "cwd": str(repo), "prompt": "Add salt", "usual": shown, "entries": [
+            {"launcher": "Claude"}, {"launcher": "Codex"}]})
+    assert refused.json()["detail"].startswith("The default account changed")
+    assert sbs.runs() == []
+
+
 def test_the_standard_folder_named_since_it_was_shown_is_refused(client, repo, logins):
     # The same dir, but set rather than unset: Claude reads another login then.
     T.set_env("CLAUDE_CONFIG_DIR", "", "bakery")

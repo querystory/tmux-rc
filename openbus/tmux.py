@@ -268,7 +268,8 @@ def _tmux_bin(path_env: str | None) -> str:
 
 
 _SocketKey = tuple[str | None, str | None, str | None]
-_ServerIdentity = tuple[str, str, str]  # (uid, pid, birth_ticks)
+# Live server identity: uid, pid, birth_ticks, socket_path, sock_dev, sock_ino.
+_ServerIdentity = tuple[str, str, str, str, int, int]
 
 
 def _socket_key() -> _SocketKey:
@@ -288,8 +289,8 @@ _meta_lock = threading.Lock()
 _meta_gen = [0]  # bumped on invalidation so an in-flight read cannot store stale data
 _boot_id_cache: list[str] = []
 _server_uid: str | None = None
-# socket_key -> (uid, pid, birth_ticks, cached_at); birth_ticks=None forces re-query
-_server_uid_cache: dict[_SocketKey, tuple[str, str, str | None, float]] = {}
+# socket_key -> (uid, verified_identity_or_None, cached_at); identity=None forces re-query
+_server_uid_cache: dict[_SocketKey, tuple[str, _ServerIdentity | None, float]] = {}
 _prefix_cache: dict[_SocketKey, tuple[str, float, _ServerIdentity]] = {}
 _env_cache: dict[tuple[_SocketKey, str | None],
                  tuple[dict[str, str], float, _ServerIdentity]] = {}
@@ -319,6 +320,17 @@ def _tmux_server_birth(pid: str) -> str | None:
     return fields[19] if len(fields) > 19 and fields[0] not in ("Z", "X") else None
 
 
+def _sock_stat(path: str) -> tuple[int, int] | None:
+    """(st_dev, st_ino) of a tmux socket path, or None if missing/unreadable."""
+    if not path:
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
 def _drop_env_for_socket(skey: _SocketKey) -> None:
     for k in [k for k in _env_cache if k[0] == skey]:
         del _env_cache[k]
@@ -340,18 +352,20 @@ def _invalidate_server(skey: _SocketKey) -> None:
         _prefix_cache.pop(skey, None)
         _drop_env_for_socket(skey)
         if entry := _server_uid_cache.get(skey):
-            _server_uid_cache[skey] = (entry[0], entry[1], None, 0.0)
+            _server_uid_cache[skey] = (entry[0], None, 0.0)
 
 
 def _verified_server(skey: _SocketKey) -> _ServerIdentity | None:
-    """The live `(uid, pid, birth_ticks)` for `skey` when `/proc/<pid>/stat` still confirms
-    the cached tmux server process is alive, else None (invalidating stale entries)."""
+    """The live `(uid, pid, birth_ticks, socket_path, dev, ino)` for `skey` when both
+    `/proc/<pid>/stat` and `os.stat(socket_path)` still confirm the same tmux server owns
+    that socket path, else None (invalidating stale entries)."""
     with _meta_lock:
         entry = _server_uid_cache.get(skey)
-    if entry is None or entry[2] is None:
+    if entry is None or entry[1] is None:
         return None
-    if _tmux_server_birth(entry[1]) == entry[2]:
-        return (entry[0], entry[1], entry[2])
+    ident = entry[1]
+    if _tmux_server_birth(ident[1]) == ident[2] and _sock_stat(ident[3]) == (ident[4], ident[5]):
+        return ident
     _invalidate_server(skey)
     return None
 
@@ -390,7 +404,8 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
     try:
         sock = os.environ.get("TMUXRC_TMUX_SOCKET")
         path_env = os.environ.get("PATH") if env is None else env.get("PATH", "")
-        binary = _tmux_bin(path_env)
+        # Wrapper launches (systemd-run --scope) resolve tmux themselves against env PATH.
+        binary = "tmux" if prefix else _tmux_bin(path_env)
         cmd = [*(prefix or []), binary, *(["-L", sock] if sock else []), *args]
         try:
             return subprocess.run(
@@ -433,7 +448,7 @@ def set_env(name: str, value: str | None, session: str | None = None) -> None:
 def show_env(session: str | None = None, *, fresh: bool = False) -> dict[str, str]:
     """A session's own environment, else the global one; a variable tmux marks removed
     ("-NAME") reads as empty. {} when tmux can't say. Cached briefly per verified live
-    server for display reads; pass fresh=True before mutations or launches."""
+    server for display reads; pass fresh=True before mutations, launches, or snapshots."""
     session = session or None
     skey = _socket_key()
     live = _verified_server(skey)
@@ -474,12 +489,12 @@ def server_uid(*, strict: bool = False) -> str:
     breaking if a read fails: an unreadable boot_id becomes the literal 'nobootid', and
     an unreachable tmux yields the last good uid (or '<boot>:0' if we never had one).
 
-    SUCCESS is cached for non-strict calls while `/proc/<pid>/stat` confirms the same tmux
-    server process is still alive (within _SERVER_UID_TTL); `strict=True` always queries
-    the socket directly and refreshes the cache. Failure is never cached: started at boot
-    by a systemd unit, the daemon can outlive several tmux servers and — the case that bit
-    us — start before any exists. A pid CHANGE also re-derives: one tmux server is one
-    identity."""
+    SUCCESS is cached for non-strict calls while `/proc/<pid>/stat` and the socket inode
+    confirm the same tmux server still owns the socket (within _SERVER_UID_TTL);
+    `strict=True` always queries the socket directly and refreshes the cache. Failure is
+    never cached: started at boot by a systemd unit, the daemon can outlive several tmux
+    servers and — the case that bit us — start before any exists. A pid CHANGE also
+    re-derives: one tmux server is one identity."""
     global _server_uid  # noqa: PLW0603 - the documented cache this function exists to fill
     boot = _boot_id(strict=strict)
     skey = _socket_key()
@@ -492,14 +507,16 @@ def server_uid(*, strict: bool = False) -> str:
         not strict
         and fallback is not None
         and entry is not None
-        and entry[2] is not None
-        and entry[0] == f"{boot}:{entry[1]}"
-        and now - entry[3] < _SERVER_UID_TTL
-        and _tmux_server_birth(entry[1]) == entry[2]
+        and entry[1] is not None
+        and entry[0] == f"{boot}:{entry[1][1]}"
+        and now - entry[2] < _SERVER_UID_TTL
+        and _verified_server(skey) == entry[1]
     ):
         return entry[0]
     try:
-        pid = _run(["display-message", "-p", "#{pid}"]).strip()
+        pid, _, sock_path = _run(
+            ["display-message", "-p", "#{pid}\t#{socket_path}"],
+        ).strip().partition("\t")
     except (OSError, subprocess.CalledProcessError):
         _invalidate_server(skey)
         if strict:
@@ -511,11 +528,13 @@ def server_uid(*, strict: bool = False) -> str:
         return f"{boot}:0"
     uid = f"{boot}:{pid}"
     birth = _tmux_server_birth(pid)
+    sock_id = _sock_stat(sock_path) if birth is not None else None
+    ident = (uid, pid, birth, sock_path, *sock_id) if birth and sock_id else None
     with _meta_lock:
         prev = _server_uid_cache.get(skey)
         _server_uid = uid
-        _server_uid_cache[skey] = (uid, pid, birth, time.monotonic())
-        if prev is not None and prev[0] != uid:
+        _server_uid_cache[skey] = (uid, ident, time.monotonic())
+        if prev is not None and (prev[0] != uid or prev[1] != ident):
             _meta_gen[0] += 1
             _prefix_cache.pop(skey, None)
             _drop_env_for_socket(skey)
@@ -547,15 +566,14 @@ def server_running() -> bool:
         raise
 
 
-def prefix_key(*, fresh: bool = False) -> str:
-    """The tmux prefix key (e.g. 'C-a'), auto-detected so the phone's prefix button
-    matches the user's config instead of assuming the C-b default. Falls back to C-b.
-    Cached per verified live server for state display; pass fresh=True before sending."""
+def prefix_key() -> str:
+    """The tmux prefix key (e.g. 'C-a'), auto-detected for state display and legacy
+    clients (tapping Prefix uses send_prefix instead). Falls back to C-b."""
     skey = _socket_key()
     live = _verified_server(skey)
     now = time.monotonic()
     with _meta_lock:
-        if not fresh and live is not None:
+        if live is not None:
             hit = _prefix_cache.get(skey)
             if hit is not None and hit[2] == live and now - hit[1] < _PREFIX_TTL:
                 return hit[0]
@@ -1659,6 +1677,23 @@ def send_keys(
             if expected_pid is not None:
                 check_pane(pane_id, expected_pid)
             _run(["send-keys", "-t", pane_id, "Enter"])
+
+
+def send_prefix(
+    pane_id: str, *, expected_pid: str | None = None, guard: Callable[[], None] | None = None,
+) -> None:
+    """Send the target pane's current tmux prefix (`send-prefix -t`), respecting per-session
+    prefix overrides and never guessing a C-b fallback when options cannot be read."""
+    with _pane_lock(pane_id):
+        if expected_pid is not None:
+            check_pane(pane_id, expected_pid)
+        if at_password_prompt(pane_id):
+            raise PasswordPromptError(AT_PASSWORD)
+        if guard is not None:
+            guard()
+        if expected_pid is not None:
+            check_pane(pane_id, expected_pid)
+        _run(["send-prefix", "-t", pane_id])
 
 
 def send_secret(pane: Pane, secret: str) -> None:

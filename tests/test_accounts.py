@@ -90,6 +90,45 @@ def test_a_label_names_the_account_and_forgetting_only_hides_it(home, monkeypatc
         accounts.edit(str(home / ".claude"), forget=True)
 
 
+def test_forgetting_preserves_a_newly_selected_account_past_cache(home, tmp_path, monkeypatch):
+    """Forgetting an account must read live tmux defaults (fresh=True), not a warm cache:
+    if a session switched to another account outside tmux-rc, forgetting the old one must
+    not clear the new selection."""
+    sock = tmp_path / "tmux.sock"
+    sock.touch()
+    personal = str(home / ".claude-personal")
+    team = str(home / ".claude-team")
+    env_by_scope = {None: "", "work": f"CLAUDE_CONFIG_DIR={personal}\n"}
+    set_calls = []
+
+    def fake_run(argv):
+        if argv[0] == "display-message":
+            return f"4242\t{sock}\n"
+        if argv[0] == "show-environment":
+            scope = argv[2].lstrip("=") if argv[1] == "-t" else None
+            return env_by_scope[scope]
+        if argv[0] == "set-environment":
+            set_calls.append(argv)
+            return ""
+        raise AssertionError(f"unexpected tmux call: {argv}")
+
+    stat_line = f"4242 (tmux: server) S {' '.join(['0'] * 18)} 9001 0\n"
+    monkeypatch.setattr(T, "proc_read", lambda pid, name: stat_line
+                        if (pid, name) == ("4242", "stat") else "")
+    monkeypatch.setattr(T, "_run", fake_run)
+    monkeypatch.setattr(T, "list_panes", lambda: [T.Pane("work", "1", "w", "0", "%9", "bash", "t")])
+
+    # Establish verified server and warm show_env cache with `personal` on "work".
+    T.server_uid(strict=True)
+    assert accounts.session_defaults(["work"])["work"]["claude"] == personal
+    # Switch "work" externally (bypassing T.set_env so the cache stays warm with `personal`).
+    env_by_scope["work"] = f"CLAUDE_CONFIG_DIR={team}\n"
+    assert T.show_env("work") == {"CLAUDE_CONFIG_DIR": personal}  # cache is indeed stale
+
+    accounts.edit(personal, forget=True)
+    assert set_calls == []  # `team` stayed selected; `personal` was not cleared on "work"
+
+
 def test_adding_creates_a_private_dir_and_links_only_shared_files(home):
     (home / ".claude" / "CLAUDE.md").write_text("instructions")
     (home / ".claude" / "skills").mkdir()
