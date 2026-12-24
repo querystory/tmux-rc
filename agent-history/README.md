@@ -109,8 +109,12 @@ results come back in any order, naming none, so its creates are weighed against 
 URLs its commands printed. They are nobody's when something else in the step could have
 printed one: gh run for more than its creates (a lookup), a fallback (`||`) on a create, or a
 command the transcript cut off, since what was cut may be anything. Text a command passes,
-quoted or in a heredoc, is not read as commands. An account that can't be listed keeps the
-entries of every conversation it holds a copy of. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
+quoted or in a heredoc, is not read as commands. This is a reading of shell text, not a
+parse, so some constructs are misread. It errs toward linking nothing, and a misread link
+is bounded where it is used: tmux-rc takes a PR's opener to be the earliest-started
+session that lists it, and only one that began before the PR was opened. An account that
+can't be listed keeps the entries of every conversation it holds a copy of (all of them,
+when even its folder can't be listed). Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
 its undocumented `--gemini_dir` flag gives one; docs/design/agent-accounts.md), indexed the
 same way from its own files, and a conversation copied to two is indexed from the copy
 written last, as a Claude session in two accounts is. Other folders are not followed.

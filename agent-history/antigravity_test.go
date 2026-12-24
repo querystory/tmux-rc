@@ -205,7 +205,8 @@ func TestAntigravityPRs(t *testing.T) {
 		agyStep([]string{`"gh pr create --title Kay\\'s || gh pr view --jq '.url'"`}, ok(pr(7)+"\n")),                              // the fallback's, maybe
 		agyStep([]string{`"gh pr create > out"`, `"gh pr view 11 --json url"`}, ok(""), ok(pr(11)+"\n")),
 		agyStep([]string{`"gh pr create > out; gh pr view 13"`}, ok(pr(13)+"\n")),
-		agyStep([]string{`"gh pr create --body-file - <<'EOF' && echo done\nkeep a || b, don't run\ngh auth status || gh auth login\nEOF"`}, ok(pr(14)+"\ndone\n")),
+		agyStep([]string{`"gh pr create --body-file - <<'PR-BODY' && echo done\nkeep a || b, don't run\ngh auth status || gh auth login\nPR-BODY"`}, ok(pr(14)+"\ndone\n")),
+		agyStep([]string{`"gh pr create --body-file - <<PR-BODY > out\nhi\nPR-BODY\ngh pr view 18"`}, ok(pr(18)+"\n")),
 		agyStep([]string{`"gh pr create || cat url.txt"`}, ok(pr(15)+"\n")),
 		agyStep([]string{`"gh pr create > out"`, `"GH_REPO=a/b gh pr view 16"`}, ok(""), ok(pr(16)+"\n")),
 		agyStep([]string{`"gh pr create --body 'After ` + pr(3) + `'"`}, ok(pr(17)+"\n"))) // the view's
@@ -272,6 +273,17 @@ func TestAntigravityPRs(t *testing.T) {
 	check(t, "copy kept", e.Source, main)
 	if _, err := ReadEntry(indexPath("antigravity", "", "solo")); err != nil {
 		t.Errorf("the other account's own conversation was not indexed: %v", err)
+	}
+	// An account whose folder can't even be listed may hold a copy of anything.
+	bad := filepath.Join(os.Getenv("HOME"), ".gemini-bad/antigravity-cli/brain")
+	must(t, os.MkdirAll(filepath.Dir(bad), 0o700))
+	must(t, os.WriteFile(bad, nil, 0o600))
+	must(t, os.Remove(indexPath("antigravity", "", "solo")))
+	if reconcileAll(false, "antigravity") {
+		t.Error("an account that can't be listed was taken for an empty one")
+	}
+	if _, err := os.Stat(indexPath("antigravity", "", "solo")); !os.IsNotExist(err) {
+		t.Errorf("a conversation it may hold a copy of was indexed: %v", err)
 	}
 }
 

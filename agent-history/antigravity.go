@@ -112,7 +112,7 @@ func ReadAntigravity(files []string) (Session, error) {
 var agyGh = regexp.MustCompile(`(?:^|[;&|(\n]|\s-l?c)\s*(?:\w+=\S*\s+|(?:command|env|exec|sudo|time|xargs)\s+)*gh\s`)
 
 // agyHeredoc opens a heredoc, whose body runs to a line holding only its delimiter.
-var agyHeredoc = regexp.MustCompile(`<<-?\s*['"]?(\w+)['"]?`)
+var agyHeredoc = regexp.MustCompile(`<<-?\s*['"]?([^\s'"<>;&|()]+)['"]?`)
 
 // agyCommands is a command line without the text it passes: heredoc bodies, then
 // quoted strings (an apostrophe in a body would open one).
@@ -182,7 +182,10 @@ func antigravitySessions() ([][]string, error) {
 	for _, dir := range antigravityDirs() {
 		found, err := antigravityConversations(dir)
 		if err != nil {
-			held, _ := os.ReadDir(filepath.Join(dir, "brain"))
+			held, listed := os.ReadDir(filepath.Join(dir, "brain"))
+			if listed != nil && !errors.Is(listed, os.ErrNotExist) {
+				return nil, errors.Join(err, listed) // which copies it holds is unknown too
+			}
 			unread = append(unread, held...)
 		}
 		out, errs = append(out, found...), append(errs, err)
