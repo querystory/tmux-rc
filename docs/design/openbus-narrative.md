@@ -213,10 +213,10 @@ the rest.
 5. **Cost and cadence.** Built where it bit ([parse cadence](parse-cadence.md),
    [LLM caching](llm-caching.md)); load-bearing as fleets grow.
 6. **Surviving the box.** Built ([reboot restore](reboot-restore.md)); several machines
-   in one fleet is in review.
+   in one fleet shipped in #751 ([multi-machine](multi-machine.md)).
 7. **Progress pages as a convention for every harness.** Agents keep a scratch page of
-   their progress today only because the user's own AGENTS.md tells them to. openbus
-   should offer that instruction to every agent it launches, so See works without a
+   their progress because the user's own AGENTS.md tells them to, and side-by-side runs
+   ask each agent for a report. openbus should offer that to every agent it launches, so See works without a
    hand-written prompt.
 8. **Measure the loop.** Ask-to-answer latency, agent-minutes idle waiting on a person,
    the share of asks resolved without the person, and a sampled check that the judge's
