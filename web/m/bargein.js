@@ -19,7 +19,7 @@ export function bargeIn() {
   let mean = 0, wobble = 0;  // the mic level's recent average, and how far it strays from it
   let stopped = 0;  // seconds Live has been held stopped for the user
   let low = 0;  // seconds the mic has been below the room's floor
-  let skip = 0;  // seconds of mic skipped since the last frame judged
+  let heard = 0;  // seconds of quiet heard in a row, with no skipped audio between
   // `level` is the RMS of one frame of mic, `seconds` long; `played`, of the voice Live
   // played just then; `armed`, whether Live is talking, so there is anything to talk over
   // (unarmed, it learns the room and follows an interruption to its end, and starts none).
@@ -27,7 +27,6 @@ export function bargeIn() {
   // nothing.
   // frame.quiet(): back to idle (a mute), keeping what it learned of the room and the echo.
   const frame = (level, played, seconds = FRAME_S, armed = true) => {
-    skip = 0;
     floor ??= Math.max(level, MIN_LEVEL / OVER_FLOOR);
     // Stopped this long by a level that varies only so much (speech swings from syllable to
     // pause to syllable): it is the room.
@@ -45,7 +44,7 @@ export function bargeIn() {
       // A noise that lasts (a fan) becomes the room, over some seconds. Mid-interruption only a
       // steady one does: speech rises and falls from syllable to syllable, a fan does not.
       if (quietLive && (state === "idle" || wobble < 0.15 * mean)) floor += 0.001 * (level - floor);
-      gap = 0;
+      gap = heard = 0;
       if (!armed && state === "idle") return undefined;
       speech += seconds;
       if (state === "idle") { state = "ducked"; return "duck"; }
@@ -62,21 +61,21 @@ export function bargeIn() {
     if (state === "idle" && played > MIN_LEVEL) {
       echo += 0.05 * (Math.min(Math.max(level - floor, 0) / played, 1) - echo);
     }
-    gap += seconds;
+    gap += seconds; heard += seconds;
     if (state === "ducked" && gap > GAP_S) { state = "idle"; speech = 0; return "release"; }
-    if (state === "stopped" && gap >= QUIET_S) { state = "idle"; speech = 0; return "ended"; }
+    if (state === "stopped" && heard >= QUIET_S) { state = "idle"; speech = 0; return "ended"; }
     if (state === "idle") speech = 0;
     return undefined;
   };
   // keepStopped: a stall, after which quiet from the mic still ends what was stopped.
   frame.quiet = (keepStopped = false) => {
     state = keepStopped && state === "stopped" ? "stopped" : "idle";
-    speech = gap = idle = stopped = low = 0;
+    speech = gap = heard = idle = stopped = low = 0;
   };
   frame.talking = () => state !== "idle" && gap === 0;  // the user audible this very frame
-  // frame.skipped(): audio the caller could not judge (handed over too late). It parts two
-  // bursts, so their speech is not added up toward a stop, but proves nothing about the user
-  // stopping: nothing is released or ended by it.
-  frame.skipped = (seconds) => { if ((skip += seconds) > GAP_S) speech = 0; };
+  // frame.skipped(): audio the caller could not judge (handed over too late). Nothing that
+  // needs the mic heard throughout spans it: a burst toward a stop, quiet toward the end of an
+  // interruption, a dip toward a lower room all start over. Nothing is released or ended by it.
+  frame.skipped = () => { speech = heard = low = 0; };
   return frame;
 }

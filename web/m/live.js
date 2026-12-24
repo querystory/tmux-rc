@@ -684,7 +684,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         }
       } else {
         energy = counted = 0;
-        if (stale) current.bargeIn?.skipped(data.length / rate);
+        if (stale) current.bargeIn?.skipped();
       }
       const live = run === current && current.listening && !(current.muted && !current.frameMs);
       if (!live || current.ws?.readyState !== WebSocket.OPEN || current.ws.bufferedAmount > MAX_SOCKET_BACKLOG) {

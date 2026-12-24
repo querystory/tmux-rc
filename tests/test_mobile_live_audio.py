@@ -1188,7 +1188,8 @@ const first = pcm.indexOf(9830);
 assert.ok(speech === 288 * 16 && pcm.slice(first, first + speech).every((v) => v === 9830) &&
           pcm.every((v) => v === 9830 || v === 32), `the speech is sent whole: ${speech}`);
 assert.ok(ctx.sources.every((s) => !s.stopped) && contexts[0].gains[0].gain.value === 1,
-          'the reply plays on');// Two short bursts with late audio between them are not one long enough to stop it.
+          'the reply plays on');
+// Two short bursts with late audio between them are not one long enough to stop it.
 const onTime = (level, from, ms) => {  // each block handled as it is captured
   for (let i = 1; i <= ms * 16 / 128; i++) {
     ctx.currentTime = from + i * 128 / 16000;

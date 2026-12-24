@@ -230,3 +230,25 @@ test("separate short dips in the room under Live's voice do not add up", () => {
   for (let i = 0; i < 50; i++) { const act = heard(0.01, 0.02); if (act) acts.push(act); }
   assert.ok(!acts.includes("duck") && !acts.includes("stop"), acts.join());  // a release at most
 });
+
+test("audio skipped as too late splits what must be heard throughout", () => {
+  const frames = (heard, level, played, n) => {
+    const acts = [];
+    for (let i = 0; i < n; i++) { const act = heard(level, played); if (act) acts.push(act); }
+    return acts;
+  };
+  // A burst, quiet, skipped audio, quiet and a burst: no two-part stop.
+  let heard = bargeIn();
+  frames(heard, 0.001, 0, 100);
+  assert.deepEqual([...frames(heard, 0.1, 0.01, 8), ...frames(heard, 0.001, 0.01, 3)], ["duck"]);
+  heard.skipped();
+  assert.deepEqual([...frames(heard, 0.001, 0.01, 1), ...frames(heard, 0.1, 0.01, 5)], []);
+  // Stopped: quiet before and after a skip is not the continuous quiet that ends it.
+  heard = bargeIn();
+  frames(heard, 0.001, 0, 100);
+  assert.ok(frames(heard, 0.1, 0.01, 15).includes("stop"));
+  assert.deepEqual(frames(heard, 0.001, 0.01, 12), []);  // 240 ms
+  heard.skipped();
+  assert.deepEqual(frames(heard, 0.001, 0.01, 4), []);  // 80 ms more: not yet
+  assert.deepEqual(frames(heard, 0.001, 0.01, 12), ["ended"]);
+});
