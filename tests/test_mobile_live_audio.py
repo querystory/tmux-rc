@@ -1134,10 +1134,10 @@ assert.ok(ctx.sources.every((s) => !s.stopped));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-def test_a_caption_trim_and_a_volume_change_keep_the_echo_reference_true():
-    """What a caption's trim keeps playing still counts as playing, and only what it
-    cancelled is forgotten; a volume change mid-chunk splits it, so the restored voice's own
-    echo does not duck it again."""
+def test_late_captions_are_left_to_the_detector_and_the_echo_follows_the_volume():
+    """With the phone's detector on, a late caption trims nothing; and the echo reference
+    follows the volume the voice plays at, so a change mid-chunk does not make the restored
+    voice duck itself. Along the way: openings held after a pause, and the 4 s cutoff."""
     _run_live(r"""
 await document.getElementById('voice-start').onclick();
 sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
@@ -1303,7 +1303,10 @@ assert.deepEqual(last.slice(-2).map((m) => m.act), ['duck', 'release']);
 // mic_ms is mic.wav's clock: the audio that reached the server (none of what was dropped
 // under backpressure) plus the batch still being gathered, and a new socket starts from zero.
 frames(0.001, 20); ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
-sockets[0].bufferedAmount = 1e9; frames(0.001, 20); sockets[0].bufferedAmount = 0;
+sockets[0].bufferedAmount = 1e9; frames(0.001, 20); frames(0.2, 2); frames(0.001, 8);
+const blocked = sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over');
+assert.ok(blocked.slice(-2).every((m) => !('mic_ms' in m)), 'no clock for audio never sent');
+frames(0.001, 20); sockets[0].bufferedAmount = 0;
 const sentBefore = sockets[0].sent.filter((m) => JSON.parse(m).action === 'audio').length;
 frames(0.001, 5); frames(0.2, 2);
 const dropped = sockets[0].sent.map((m) => JSON.parse(m));
@@ -1325,6 +1328,15 @@ const fresh = sockets.at(-1); for (let i = 0; i < 5; i++) fresh.onmessage({data:
 frames(0.001, 10); frames(0.2, 2);
 const first = fresh.sent.map((m) => JSON.parse(m)).find((m) => m.action === 'talk_over');
 assert.ok(first && first.mic_ms < 1000, `a new socket's mic clock starts over (${first?.mic_ms})`);
+// Stopped, the mic stalls, the user mutes: a delayed chunk of the old reply stays dropped.
+frames(0.001, 20); ctx.currentTime += 10;
+for (let i = 0; i < 5; i++) fresh.onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(3000), sample_rate: 16000})});
+playNow(5); frames(0.2, 12); wall += 3000;
+await document.getElementById('voice-mute').onclick();
+count = ctx.sources.length; fresh.onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(3000), sample_rate: 16000})});
+assert.equal(ctx.sources.length, count, 'a mute after a stall reopens nothing old');
 """)
 
 

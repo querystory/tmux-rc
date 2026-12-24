@@ -18,6 +18,7 @@ export function bargeIn() {
   let floor = null, echo = 0.25, speech = 0, gap = 0, idle = 0, state = "idle";
   let mean = 0, wobble = 0;  // the mic level's recent average, and how far it strays from it
   let stopped = 0;  // seconds Live has been held stopped for the user
+  let low = 0;  // seconds the mic has been below the room's floor
   // `level` is the RMS of one frame of mic, `seconds` long; `played`, of the voice Live
   // played just then; `armed`, whether Live is talking, so there is anything to talk over
   // (unarmed, it learns the room and follows an interruption to its end, and starts none).
@@ -49,7 +50,10 @@ export function bargeIn() {
       return undefined;
     }
     // The room is learned between bursts: during one, the quieter syllables are still speech.
-    if (level < floor || (quietLive && state === "idle")) {  // down always; up only, Live quiet
+    low = level < floor ? low + seconds : 0;
+    // Down when the room goes quiet (under Live's voice, only once it stays so: a dip is not
+    // a change), up only while Live is quiet.
+    if ((level < floor && (quietLive || low > 0.5)) || (quietLive && state === "idle")) {
       floor += (level < floor ? 0.3 : 0.02) * (level - floor);
     }
     // The echo is what the mic hears over the room while Live plays, not the room itself.

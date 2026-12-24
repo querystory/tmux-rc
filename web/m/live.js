@@ -406,8 +406,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // arrived; a frame dropped under backpressure is off by what was dropped).
   function logTalkOver(current, act) {
     if (current.ws?.readyState !== WebSocket.OPEN) return;
+    // Left out when the block that triggered it will not reach the recording (backpressure).
+    const kept = !(current.ws.bufferedAmount > MAX_SOCKET_BACKLOG);
     const mic_ms = Math.round((current.micSent + current.micPending) * 1000 / CAPTURE_RATE);
-    try { current.ws.send(JSON.stringify({ action: "talk_over", act, mic_ms })); } catch {}
+    try { current.ws.send(JSON.stringify({ action: "talk_over", act, ...(kept ? { mic_ms } : {}) })); } catch {}
   }
   // Back from a stall of the mic (capture suspended): what was held, paused or heard before it
   // is stale, and a hold can be trusted again; what was stopped stays so until the mic, heard
@@ -427,7 +429,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function reopen(current) {
     if (current.discard !== Infinity) return;
     if (Date.now() - current.heardAt > HOLD_MAX_S * 1000) {  // from before a stall of the mic
-      current.opening = []; current.openingS = 0; current.paused = 0;
+      current.opening = []; current.openingS = 0; current.paused = 0; current.lastChunk = null;
     }
     // The voice gone quiet since before the user finished is a pause (it may stop sending
     // rather than send silence); a gap that starts later may be the network, and is not.
@@ -631,6 +633,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     current.clearPending = () => { pending = new Float32Array(0); resample = rate !== CAPTURE_RATE && downsampler(rate, CAPTURE_RATE); };
     current.clearPending();
     tap.port.onmessage = ({ data }) => {
+      // Where this block will sit in what is sent: the triggering block counts (micPending).
+      current.micPending = Math.round((pending.length + data.length) * CAPTURE_RATE / rate);
       // A track the browser muted sends zeros, which are not the user falling quiet.
       const heard = !current.stream?.getAudioTracks().some((track) => track.muted);
       if (run === current && current.listening && !current.muted && current.talkOver && heard) {
