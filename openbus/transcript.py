@@ -83,19 +83,19 @@ def _started(pid: int) -> str | None:
 
 
 @lru_cache(maxsize=4096)  # more than an account leaves behind: a look goes through them all
-def _registration_cached(path: str, _stat: tuple) -> tuple[dict, int, frozenset[int]] | None:
-    """Claude registers each running process in sessions/<pid>.json: one registration, its
-    pid and the processes above it. All as the file stands, since the next Claude to get
-    that pid, under another pane, writes it anew."""
+def _registration_cached(path: str, _stat: tuple) -> tuple[dict, int] | None:
+    """Claude registers each running process in sessions/<pid>.json: decoded registration and
+    its pid. Ancestry is never cached here, so a transient /proc read failure recovers on the
+    next scan without waiting for the file to change."""
     try:  # OSError escapes so transient read failures retry; malformed bytes/JSON cache None
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         pid, sid = int(data["pid"]), str(data["sessionId"])
-        return (data, pid, frozenset(tmux.ancestors(pid))) if _UUID_RE.fullmatch(sid) else None
+        return (data, pid) if _UUID_RE.fullmatch(sid) else None
     except (ValueError, KeyError, TypeError):
         return None
 
 
-def _registration(path: str, stat: tuple) -> tuple[dict, int, frozenset[int]] | None:
+def _registration(path: str, stat: tuple) -> tuple[dict, int] | None:
     try:
         return _registration_cached(path, stat)
     except OSError:
@@ -133,10 +133,12 @@ def _iter_registrations(claude: Path):
 
 
 def _scan_sessions(claude: Path) -> dict[int, tuple[tuple[dict, int], ...]]:
-    """Index every valid Claude registration under `claude/sessions` by each ancestor pid."""
+    """Index every live Claude registration under `claude/sessions` by each ancestor pid."""
     by_ancestor: dict[int, list[tuple[dict, int]]] = {}
-    for reg, pid, above in _iter_registrations(claude):
-        for ancestor in above:
+    for reg, pid in _iter_registrations(claude):
+        if _started(pid) != str(reg.get("procStart")):
+            continue
+        for ancestor in set(tmux.ancestors(pid)):
             by_ancestor.setdefault(ancestor, []).append((reg, pid))
     return {k: tuple(v) for k, v in by_ancestor.items()}
 
@@ -183,13 +185,6 @@ def session_scan():
         yield
     finally:
         _scan_scope.reset(token)
-
-
-def _candidates(claude: Path, under: int) -> tuple[tuple[dict, int], ...]:
-    if (scope := _scan_scope.get()) is not None:
-        return scope.get(claude).get(under, ())
-    return tuple((reg, pid) for reg, pid, above in _iter_registrations(claude)
-                 if under in above)
 
 
 @lru_cache(maxsize=256)
@@ -257,9 +252,12 @@ def claude_session(pane: Pane) -> dict | None:
         return None
     claude = _home(pane, "claude")
     # Checked afresh: a crashed process leaves its file behind and its pid gets reused, and
-    # its launcher may have exited since the registration was cached. With several still
-    # running under the pane (one suspended behind another), which is on screen is unknown.
-    live = [reg for reg, pid in _candidates(claude, under)
+    # its launcher may have exited since the tick's scan. With several still running under
+    # the pane (one suspended behind another), which is on screen is unknown.
+    scope = _scan_scope.get()
+    candidates = (scope.get(claude).get(under, ()) if scope is not None
+                  else _iter_registrations(claude))
+    live = [reg for reg, pid in candidates
             if _started(pid) == str(reg.get("procStart"))
             and under in tmux.ancestors(pid)]
     if len(live) != 1:

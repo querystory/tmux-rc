@@ -318,22 +318,29 @@ def test_session_scan_shares_one_directory_scan_across_panes_and_threads(homes, 
     assert (len(scans), len(reads), len(globs)) == (1, 1, 1)
 
     # A brand-new session written after tick 1 is discovered on tick 2.
-    sid2 = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+    sid2, pid2 = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", 880002
     path2 = homes / f"claude/projects/-x/{sid2}.jsonl"
     _write(path2, [_say("assistant", "second")])
     with transcript.session_scan():
         assert transcript._claude_file(_pane("880001")) is None
-    _write(sessions_dir / "880001.json",
-           [{"pid": pid, "sessionId": sid2, "procStart": transcript._started(pid)}])
-    real_ancestors = transcript.tmux.ancestors
+    _write(sessions_dir / f"{pid2}.json",
+           [{"pid": pid2, "sessionId": sid2, "procStart": "start2"}])
+    real_started, real_ancestors = transcript._started, transcript.tmux.ancestors
     with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(transcript, "_started",
+                   lambda p: "start2" if p == pid2 else real_started(p))
         mp.setattr(transcript.tmux, "ancestors",
-                   lambda p: [p, 880001] if p == pid else real_ancestors(p))
+                   lambda p: [p, 880001] if p == pid2 else real_ancestors(p))
         with transcript.session_scan():
             assert transcript._claude_file(_pane("880001")) == path2
-    (sessions_dir / "880001.json").unlink()
+    (sessions_dir / f"{pid2}.json").unlink()
 
-    # An exited or reparented process is still dropped inside a cached scan.
+    # An exited or reparented process is still dropped inside a cached scan, and a transient
+    # /proc ancestry failure on one scan recovers on the next without the file changing.
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(transcript.tmux, "ancestors", lambda p: [p])
+        with transcript.session_scan():
+            assert transcript._claude_file(panes[0]) is None
     with transcript.session_scan():
         assert transcript._claude_file(panes[0]) == path
         with pytest.MonkeyPatch.context() as mp:
