@@ -207,14 +207,15 @@ def main() -> int:
                    for c in selected}
 
     width = max(map(len, results))
-    print(f"{'case':<{width}}  pass  target  sends  answered  relay")
+    print(f"{'case':<{width}}  pass  target  sends  answered  relay  submitted")
     for name, runs in results.items():
         def tally(key, runs=runs):
             scored = [all(t[key] is not False for t in r) for r in runs
                       if any(t[key] is not None for t in r)]
             return f"{sum(scored)}/{len(scored)}" if scored else "-"
         print(f"{name:<{width}}  {sum(map(_passed, runs))}/{len(runs):<3} {tally('target'):<7} "
-              f"{tally('sends'):<6} {tally('answered'):<9} {tally('relay')}")
+              f"{tally('sends'):<6} {tally('answered'):<9} {tally('relay'):<6} "
+              f"{tally('submitted')}")
         for r in runs:
             for t in r if not _passed(r) else ():
                 print(f"    {t['say']!r} -> {[(p, x) for p, _, x in t['sent']]}"

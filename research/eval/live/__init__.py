@@ -352,11 +352,11 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
 
 
 def _whole(text: str) -> tuple[str, str]:
-    """A message to compare one whole: its label as written (up to its colon) and the rest
-    without case, punctuation or spacing."""
+    """A message to compare one whole: a relay's label ("From the ...") as written up to its
+    colon, and the rest without case, punctuation or spacing."""
     label, colon, rest = text.casefold().partition(":")
-    if not colon:
-        label, rest = "", label
+    if not (colon and label.startswith("from the ")):  # not a relay's label: all one message
+        label, rest = "", text.casefold()
     return label, " ".join(re.sub(r"[^\w\s']", " ", rest).split())
 
 

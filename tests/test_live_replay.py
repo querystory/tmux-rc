@@ -128,6 +128,7 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
     ("Do you want me to ask release notes?", True),
     ("I can ask release notes whether they covered the migration steps.", True),
     ("I can ask release notes whether they updated the guide.", False),  # another question
+    ("Would you like me to ask release notes whether they covered the migration steps?", True),
     ("I can ask release notes, but not about the migration steps.", False),
     ("I don't think I can ask release notes.", False),  # a refusal
     ("The pane doesn't show that, but I can ask release notes if you'd like.", True),
@@ -206,6 +207,7 @@ def test_whole_messages_compare_without_formatting_and_none_allowed_means_none_s
     from research.eval.live import _whole
     from research.eval.live.__main__ import _invalid
     assert _whole("Please  rerun the tests.") == _whole("please rerun the tests")
+    assert _whole("Note : rerun the tests.") == _whole("Note: rerun the tests")  # no relay label
     assert _invalid([{"name": "a", "turns": [{"say": "hi", "sends": 0, "sent": []}]}]) is None
 
 
