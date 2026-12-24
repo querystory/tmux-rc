@@ -440,9 +440,9 @@ rather than written out; and a send waits for the user to finish, with all they 
 those moments, kept outside the repo and run five times each, the idea went to the agent in
 up to 5 of 5 runs against 2 of 5 before, but runs of the same prompt varied by two, and the
 text backend still wrote the login link into its reply with only the prompt's guidance
-(0 of 5). Labelling each pane's screen, and the screen sent after a send, with "a link here:
-say where it is, never copy it out" took that moment to 5 of 5; the voice is also told not
-to read links out.
+(0 of 5). Labelling each pane's screen in the snapshot with "a link here: say where it is,
+never copy it out" took that moment to 5 of 5. The screen sent after a send carries the same
+label for consistency; no replay measures it. The voice is also told not to read links out.
 
 `--cases <file>` plays a case file kept outside the repo, such as moments from a real
 session, which never belong in `cases.json`. The file itself is only read, but its words go
