@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import agent_history
-from .worktrees import _git, repo_name
+from .worktrees import _git
 
 W, PAD, TOP, BOX_H, GAP = 1500, 60, 150, 60, 4
 CAP = 12  # a key more sessions share links each only to the biggest, or it draws a hairball
@@ -43,22 +43,30 @@ def _repo(cwd: str) -> tuple[str, str, str] | None:
 
 @functools.cache  # per folder: a thousand gone batch folders share one surviving parent
 def _checkout(folder: Path) -> tuple[str, str, str] | None:
+    """Named by its common dir's folder, so every worktree of one repository shows one name
+    whatever remote each fetches from."""
     common = _git("-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
         return None
     origin = _git("-C", str(folder), "remote", "get-url", "origin") or ""
-    return common.strip(), repo_name(str(folder), Path(common.strip())), _remote(origin.strip())
+    top = Path(common.strip())
+    name = (top.parent if top.name == ".git" else top).name.removesuffix(".git")
+    return common.strip(), name, _remote(origin.strip())
 
 
 def _remote(url: str) -> str:
     """host/owner/name, lowercased, of a remote or PR URL (https, ssh or scp form); "" if
     it names no repository."""
     if "://" in url:
-        host, path = urlsplit(url).hostname or "", urlsplit(url).path
+        try:
+            host, path = urlsplit(url).hostname or "", urlsplit(url).path
+        except ValueError:  # a malformed remote is no alias
+            return ""
     else:
         host, _, path = url.partition(":")
         host = host.rpartition("@")[2]
     parts = path.strip("/").removesuffix(".git").split("/")
+    host = "github.com" if host == "ssh.github.com" else host  # GitHub's SSH over 443
     return f"{host}/{parts[0]}/{parts[1]}".lower() if host and len(parts) > 1 else ""
 
 
@@ -105,7 +113,9 @@ def _place(e: dict, known: dict) -> tuple[str, str, list[str], list[str]]:
     named = {_remote(p) for p in prs} - {""}
     if not found and len(named) == 1 and not (cwd and Path(cwd).is_dir()):
         origin = named.pop()
-        found = known.get(origin) or (origin, next(p.split("/")[4] for p in prs if _remote(p)))
+        matches = known.get(origin, set())  # two clones of it: the PR can't say which
+        found = next(iter(matches)) if len(matches) == 1 else (
+            origin, next(p.split("/")[4] for p in prs if _remote(p)))
     if not found:  # Antigravity may know no folder at all
         name = "temp folders" if _throwaway(cwd) else Path(cwd).name or cwd or "no folder"
         found = (name, name)
@@ -132,6 +142,15 @@ def _nid(e: dict) -> str:
     return f"{e.get('harness')}:{e.get('parent_session') or ''}/{e['session_id']}"
 
 
+def _root(e: dict, by_sid: dict) -> dict:
+    """The top of an entry's family (subagents nest), or {} where the index lost a parent."""
+    root, seen = e, set()
+    while root.get("parent_session") and id(root) not in seen:
+        seen.add(id(root))
+        root = by_sid.get((root.get("harness"), root["parent_session"]), {})
+    return root
+
+
 def sessions(days: int) -> list[dict]:
     """A circle per session active in the last `days`, from the index, except that headless
     runs (Codex's exec, Claude's -p) and their subagents fold into one circle per repository
@@ -143,14 +162,14 @@ def sessions(days: int) -> list[dict]:
     by_sid = {(e.get("harness"), e.get("session_id")): e for e in entries}
     when = agent_history._when  # noqa: SLF001
     recent = [e for e in entries if when(e.get("last_active")) >= since]
-    known = {found[2]: found[:2] for e in recent if e.get("cwd")
-             if (found := _repo(e["cwd"])) and found[2]}
+    roots = {id(e): _root(e, by_sid) for e in recent}
+    known = collections.defaultdict(set)  # {origin: {(common dir, name)}} of every checkout
+    for e in [*recent, *roots.values()]:
+        if e.get("cwd") and (found := _repo(e["cwd"])) and found[2]:
+            known[found[2]].add(found[:2])
     out, loops = [], {}
     for e in recent:
-        root, seen = e, set()  # the top of its family: subagents nest
-        while root.get("parent_session") and id(root) not in seen:
-            seen.add(id(root))
-            root = by_sid.get((root.get("harness"), root["parent_session"]), {})
+        root = roots[id(e)]
         (key, repo, branches, prs), parent = _place(e, known), e.get("parent_session")
         up = by_sid.get((e.get("harness"), parent))
         n = {"id": _nid(e), "repo": repo, "size": _size(e), "parent": up and _nid(up), "runs": 1,

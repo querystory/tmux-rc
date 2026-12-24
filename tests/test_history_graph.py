@@ -193,10 +193,21 @@ def test_repositories_are_told_apart_by_identity_not_name(tmp_path, monkeypatch)
         subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin",
                         f"https://github.com/{org}/web.git"], check=True)
         entry(tmp_path, "claude", org, cwd=str(checkout), typed=1, branches=["idea"])
+    # A worktree of org-a's checkout that fetches from a fork is still org-a's repository.
+    fork = tmp_path / "org-a" / "web-fork"
+    subprocess.run(["git", "-C", str(tmp_path / "org-a" / "web"), "worktree", "add", "-q",
+                    "--orphan", "-b", "fork", str(fork)], check=True)
+    subprocess.run(["git", "-C", str(fork), "config", "extensions.worktreeConfig", "true"],
+                   check=True)
+    subprocess.run(["git", "-C", str(fork), "config", "--worktree", "remote.origin.url",
+                    "https://github.com/someone/web-fork.git"], check=True)
+    entry(tmp_path, "claude", "forked", cwd=str(fork), typed=1, branches=["idea"])
     # A removed worktree's session finds its checkout through its PR.
     entry(tmp_path, "claude", "gone", cwd="/srv/removed/wt-1", typed=1, branches=["idea"],
           prs=["https://github.com/Org-A/web/pull/5"])
     entry(tmp_path, "antigravity", "nowhere", typed=1)  # Antigravity may know no folder
     nodes = history_graph.sessions(7)
-    assert sorted(n["repo"] for n in nodes) == ["no folder", "web", "web", "web"]
-    assert set(history_graph._edges(nodes)) == {("claude:/gone", "claude:/org-a")}
+    assert sorted(n["repo"] for n in nodes) == ["no folder", "web", "web", "web", "web"]
+    assert set(history_graph._edges(nodes)) == {  # org-b's "idea" is another repository's
+        ("claude:/forked", "claude:/gone"), ("claude:/forked", "claude:/org-a"),
+        ("claude:/gone", "claude:/org-a")}
