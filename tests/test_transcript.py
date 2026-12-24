@@ -228,16 +228,27 @@ def test_said_at_decodes_each_file_once_until_it_changes(tmp_path, monkeypatch):
     now = 2_000_000_000
     main = tmp_path / "s.jsonl"
     write(main, now - 100)
-    for i in range(60):  # more subagents than any fixed cache size would care about
+    for i in range(1100):  # more subagents than the 1,024-entry cache this replaced held
         write(tmp_path / f"s/subagents/a-{i}.jsonl", now - 10_000 - i)
     (tmp_path / "s/subagents/a-0.jsonl").write_text("not json\n")  # unreadable: unknown
-    monkeypatch.setattr(transcript, "_said", {})
+    monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
     decoded = []
-    real = transcript._newest_said
-    monkeypatch.setattr(transcript, "_newest_said",
-                        lambda f, st: decoded.append(f.name) or real(f, st))
+    real = transcript._entries
+    monkeypatch.setattr(transcript, "_entries",
+                        lambda f, st, *a: decoded.append(f.name) or real(f, st, *a))
     assert transcript.said_at(main) is None  # one unknown file keeps the answer unknown
-    assert len(decoded) == 61
-    assert transcript.said_at(main) is None and len(decoded) == 61  # nothing decoded again
+    assert len(decoded) == 1101
+    assert transcript.said_at(main) is None and len(decoded) == 1101  # nothing decoded again
     write(tmp_path / "s/subagents/a-0.jsonl", now - 5)  # it changed: read again, alone
-    assert transcript.said_at(main) == pytest.approx(now - 5) and len(decoded) == 62
+    assert transcript.said_at(main) == pytest.approx(now - 5) and len(decoded) == 1102
+
+
+def test_said_at_tries_a_failed_read_again(tmp_path, monkeypatch):
+    path = tmp_path / "s.jsonl"
+    path.write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00Z"}) + "\n")
+    monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
+    real = transcript._entries
+    monkeypatch.setattr(transcript, "_entries", lambda f, st, *a: ())  # unreadable for now
+    assert transcript.said_at(path) is None
+    monkeypatch.setattr(transcript, "_entries", real)
+    assert transcript.said_at(path) is not None  # same stamp, read again: no failure kept

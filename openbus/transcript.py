@@ -14,7 +14,9 @@ import json
 import os
 import re
 import sys
+import threading
 import time
+from collections import OrderedDict
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -184,25 +186,35 @@ def said_at(path: Path) -> float | None:
 
 
 # path -> (its stamp, its newest message's time or None): every file said_at has read, kept
-# until it changes. A fleet's sessions hold thousands of subagent transcripts, more than an
-# LRU of a fixed size held, so each pass decoded them all again; a stamp is a stat.
-_said: dict[str, tuple[tuple, float | None]] = {}
+# until it changes, the least recently asked dropped past _SAID_KEPT. A fleet's sessions
+# hold thousands of subagent transcripts, more than an LRU of 1,024 held, so each pass
+# decoded them all again; a stamp is a stat.
+_said: OrderedDict[str, tuple[tuple, float | None]] = OrderedDict()
+_said_lock = threading.Lock()
 _SAID_KEPT = 50_000
 
 
 def _said_at(path: Path, stamp: tuple) -> float | None:
     key = str(path)
-    if (hit := _said.get(key)) is not None and hit[0] == stamp:
-        return hit[1]
-    said = _newest_said(path, stamp)
-    if len(_said) >= _SAID_KEPT:  # sessions long gone: those still asked about come back
-        _said.clear()
-    _said[key] = stamp, said
+    with _said_lock:
+        if (hit := _said.get(key)) is not None and hit[0] == stamp:
+            _said.move_to_end(key)
+            return hit[1]
+    entries = _entries(path, stamp)
+    if not entries and stamp[1]:  # a failed read the LRU above kept: once more, past it
+        entries = getattr(_entries, "__wrapped__", _entries)(path, stamp)
+    said = _newest_said(entries)
+    if entries or said is not None:  # a read that failed (or found nothing) is tried again
+        with _said_lock:
+            _said[key] = stamp, said
+            _said.move_to_end(key)
+            while len(_said) > _SAID_KEPT:
+                _said.popitem(last=False)
     return said
 
 
-def _newest_said(path: Path, stamp: tuple) -> float | None:
-    for e in reversed(_entries(path, stamp)):
+def _newest_said(entries: tuple[dict, ...]) -> float | None:
+    for e in reversed(entries):
         if e.get("type") == UNREADABLE:
             return None  # maybe a message, its time unknown: never an older one's
         if e.get("type") in ("user", "assistant"):
