@@ -171,7 +171,9 @@ def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
     monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
     assert pr_titles.fetch_pr("Example-Org/garden", 1) == {
         "title": "Bed", "state": "OPEN", "draft": False}
-    assert pr_titles.fetch_pr("example-org/garden", 2) is None  # not listed: unknown, not missing
+    # Not listed in titles written long after it was first asked about (this clock's 1000):
+    # no PR at all.
+    assert pr_titles.fetch_pr("example-org/garden", 2) == {"title": None, "state": "MISSING"}
     with pytest.raises(AssertionError, match="asked GitHub"):  # a repository it has nothing of
         pr_titles.fetch_pr("elsewhere/shed", 1)
     assert bucket.copied == ["github_prs.csv"]  # the other file, twice its size, is not needed
@@ -218,9 +220,11 @@ def test_a_pr_the_export_still_lacks_once_rewritten_is_missing(monkeypatch, tmp_
     monkeypatch.setenv("TMUXRC_PR_EXPORT", str(folder))
     export = Export(tmp_path / "copy")
     monkeypatch.setattr(pr_export, "shared", lambda: export)
+    now = time.time()
+    monkeypatch.setattr(pr_export.time, "time", lambda: now)
     assert pr_titles.fetch_pr("example-org/garden", 4210) is None  # maybe too new for it
-    later = time.time() + pr_export.LATE + 1
-    os.utime(prs, (later, later))
+    now += pr_export.LATE + 1
+    os.utime(prs, (now, now))
     assert pr_titles.fetch_pr("example-org/garden", 4210) == {"title": None, "state": "MISSING"}
     assert pr_titles.fetch_pr("example-org/garden", 4211) is None  # first asked now
     assert pr_titles.fetch_pr("example-org/garden", 1)["state"] == "OPEN"
