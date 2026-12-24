@@ -617,8 +617,21 @@ def _audit(
     telemetry.audit(action, pane_id, telemetry.actor(request, via=True), detail, keys, outcome)
 
 
+def _cap_arenas() -> bool:
+    """Two malloc arenas, unless the operator chose a limit. glibc gives threads their own,
+    up to 8 per core, and each keeps what its threads freed: with the daemon's dozens of
+    worker threads its memory crept up for hours. On a 236-pane fleet over 15 minutes:
+    297 -> 308MB by default, 221 -> 226MB with two."""
+    if "MALLOC_ARENA_MAX" in os.environ or "arena_max" in os.environ.get("GLIBC_TUNABLES", ""):
+        return False
+    with suppress(AttributeError):  # not glibc (macOS, musl): nothing to cap
+        return ctypes.CDLL(None).mallopt(-8, 2) == 1  # M_ARENA_MAX
+    return False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _cap_arenas()  # in the serving process (reload's is not main's), before its threads
     target = os.environ.get("TMUXRC_TARGET")
     use_llm = os.environ.get("TMUXRC_NO_LLM") != "1"
     try:
@@ -3685,11 +3698,6 @@ def main() -> None:
     # so at Python's 5ms a page that reads thousands of small files took a minute whenever
     # two threads were busy, and every request waited its turn at each read.
     sys.setswitchinterval(0.0005)
-    # glibc gives threads their own malloc arenas, up to 8 per core, and each keeps what its
-    # threads freed: with the daemon's dozens of worker threads its memory crept up for hours.
-    # Two arenas: on a 236-pane fleet, 308MB -> 226MB 15 minutes in, a third of the growth.
-    with suppress(OSError, AttributeError):  # not glibc (macOS, musl): nothing to cap
-        ctypes.CDLL("libc.so.6").mallopt(-8, 2)  # M_ARENA_MAX, before uvicorn's threads
     uvicorn.run(
         "openbus.server:app" if reload else app,
         proxy_headers=False,
