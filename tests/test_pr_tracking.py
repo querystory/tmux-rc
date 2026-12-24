@@ -552,8 +552,7 @@ def test_slow_reparse_does_not_overwrite_newer_tick_directory(monkeypatch):
         real_submit = w._pool.submit
 
         def spy_submit(fn, *args, **kwargs):
-            target = args[0] if args else None
-            if fn == w._tick_pane or getattr(target, "func", target) == w._tick_pane:
+            if any(getattr(a, "func", a) == w._tick_pane for a in (fn, *args)):
                 tick_recorded.set()
             return real_submit(fn, *args, **kwargs)
 

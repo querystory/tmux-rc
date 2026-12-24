@@ -434,7 +434,8 @@ class PlanUsage:
 
     def poll(self, panes: list[dict], birth, now: float | None = None) -> None:
         now = time.time() if now is None else now
-        accounts = self.discover(panes, birth)
+        with tmux.proc_pass():
+            accounts = self.discover(panes, birth)
         rows = []
         for (tool, key), account in accounts.items():
             # The last fetch's verdict outlives the account's absence from one poll.

@@ -1219,8 +1219,8 @@ class Watcher:
                 tick_pane = (partial(self._tick_pane, listed_at=listed_at)
                              if getattr(self._tick_pane, "__func__", None) is Watcher._tick_pane
                              else self._tick_pane)
-                ticks = {self._pool.submit(ctx().run, tick_pane, p): (i, p)
-                         for i, p in enumerate(panes)}
+                ticks = {self._pool.submit(ctx().run, tmux.in_proc_pass, tick_pane, p): (i, p)
+                         for i, p in enumerate(panes)}  # each pane's look reads a process once
                 for future in as_completed(ticks):
                     index, p = ticks[future]
                     try:
