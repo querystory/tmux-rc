@@ -870,12 +870,14 @@ def makers(root: Path) -> list[dict]:
         with suppress(OSError):
             try:
                 meta = os.stat(f"{d.path}/meta.json")
-                key = meta.st_mtime_ns, meta.st_ino
             except FileNotFoundError:  # a page with no meta.json claims nothing (made_by)
                 if d.name.startswith(".") or not d.is_dir(follow_symlinks=False):
                     continue
-                key = 0, 0
-            found.append(_claims(d.path, *key) | {"inode": d.inode()})
+                # Uncached: one written since the stat is not kept for the folder rebuilt bare.
+                claims = _claims.__wrapped__(d.path, 0, 0)
+            else:
+                claims = _claims(d.path, meta.st_mtime_ns, meta.st_ino)
+            found.append(claims | {"inode": d.inode()})
     return found
 
 

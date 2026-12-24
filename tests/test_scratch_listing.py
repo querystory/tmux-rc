@@ -857,6 +857,18 @@ def test_a_panes_pages_never_wait_for_the_author_search(tmp_path, monkeypatch):
     assert "theirs" not in read  # another session's, in another pane
 
 
+def test_makers_never_keeps_a_claim_read_without_a_meta_json(tmp_path, monkeypatch):
+    """One written between its stat and its read is not kept for the folder rebuilt bare."""
+    folder = _folder(tmp_path, "page", time.time(), {"agent_session": "s1"})
+    real = os.stat
+    monkeypatch.setattr(scratch.os, "stat", lambda p, *a, **k: (_ for _ in ()).throw(
+        FileNotFoundError(p)) if str(p).endswith("meta.json") else real(p, *a, **k))
+    scratch.makers(tmp_path)  # meta.json "written" after the stat found none
+    monkeypatch.setattr(scratch.os, "stat", real)
+    (folder / "meta.json").unlink()
+    assert [c["session"] for c in scratch.makers(tmp_path)] == [None]
+
+
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
     source = tmp_path / "session.json"
