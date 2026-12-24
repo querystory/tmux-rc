@@ -2992,8 +2992,8 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                outcome="error: copied, agent did not start")
         raise HTTPException(500, "the session was copied, but its agent did not start")
     _audit(request, "move_session", new, f"from={pane.id} {detail}")
-    if watcher := getattr(app.state, "watcher", None):
-        watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
+    if carry := getattr(getattr(app.state, "watcher", None), "carry_prs", None):
+        carry(pane.id, s.session_id, new, moved.session_id)
     return {**_opened(new), "copied": copied}
 
 

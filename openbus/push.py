@@ -657,7 +657,7 @@ def _stamp(log: deque, entry: dict) -> None:
 
 
 class PushManager:
-    def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
+    def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,  # noqa: PLR0913
                  wall_clock=time.time, sender=None, scratch: Path | None = None,
                  scratch_index=None, shoot=lambda _item: None,
                  settled=lambda _item: None, fleet=None, recent=list):
@@ -845,9 +845,10 @@ class PushManager:
         # _done still deduplicates push alerts, while opted-in non-updating pages are
         # deliberately re-checked once via settled() so any atomic same-mtime replacement
         # made before the watcher attached is still synced.
-        for name in [n for n, at in self._mtimes.items()
-                     if switched or seen is None or seen.get(n) != at
-                     or n in waiting or n in self._published]:
+        checked = [n for n, at in self._mtimes.items()
+                   if switched or seen is None or seen.get(n) != at
+                   or n in waiting or n in self._published]
+        for name in checked:
             item = (self.scratch_index.get(name) if indexed
                     else scratch.read(self.scratch, self.scratch / name))
             if item:
@@ -895,7 +896,7 @@ class PushManager:
                 else:  # a full queue: the next scan tries again, however old it is by then
                     self._waiting[key] = verb
                     self._mtimes.pop(name)
-        for name in self._unrecorded - set(changed):
+        for name in self._unrecorded - set(checked):
             self._record(name)
 
     def _record(self, name: str, item: dict | None = None) -> None:

@@ -54,7 +54,7 @@ def _harness(monkeypatch, frame_holder, *, clock=None, quiet=None, secret=None):
     secret_val = secret if secret is not None else [False]
     counts = {"capture": 0, "parse": 0, "quiet": 0, "password_check": 0}
 
-    def fake_capture(pid, mark_dim=False):
+    def fake_capture(pid, mark_dim=False, **_kw):
         counts["capture"] += 1
         return frame_holder[0]
 
@@ -336,7 +336,7 @@ def test_active_pane_probes_quiet_reader_at_most_once_per_tick(monkeypatch):
         raise AssertionError(f"unexpected tmux call: {args}")
 
     monkeypatch.setattr(W.time, "time", lambda: now[0])
-    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False: frame[0])
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False, **_kw: frame[0])
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: f"srv:1:{pane.id}")
     monkeypatch.setattr(W.tmux, "_quiet_reader", fake_quiet_reader)
     monkeypatch.setattr(W.tmux, "_run", fake_run)
