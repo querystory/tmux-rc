@@ -677,6 +677,7 @@ def test_echo_turning_off_mid_capture_masks_unchanged_screen(monkeypatch):
 
     monkeypatch.setattr(tmux, "_run", fake_run)
     monkeypatch.setattr(tmux, "server_running", lambda: True)
+    monkeypatch.setattr(tmux, "server_uid", lambda **_kw: "srv:1")
     monkeypatch.setattr(
         tmux, "list_panes",
         lambda: [tmux.Pane("work", "0", "sh", "0", "%1", "bash", "t", pid=SHELL, tty="/dev/pts/1")],
@@ -838,6 +839,7 @@ def test_prepublish_masks_existing_and_fresh_panes_and_failed_capture_rechecks(m
 
     monkeypatch.setattr(tmux, "_run", fake_run)
     monkeypatch.setattr(tmux, "server_running", lambda: True)
+    monkeypatch.setattr(tmux, "server_uid", lambda **_kw: "srv:1")
     monkeypatch.setattr(tmux, "list_panes", make_panes)
     monkeypatch.setattr(tmux, "active_pane_id", lambda: "%1")
     monkeypatch.setattr(tmux, "pane_uid", lambda p: f"srv:1:{p.id}")

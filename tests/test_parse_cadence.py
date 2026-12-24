@@ -914,7 +914,11 @@ def test_accumulate_prs_sees_claude_session_started_mid_tick(monkeypatch, tmp_pa
     w, _calls = _harness(monkeypatch, ["$ idle"])
     sessions_dir = tmp_path / "claude/sessions"
     sessions_dir.mkdir(parents=True)
+    projects_dir = tmp_path / "claude/projects/-x"
+    projects_dir.mkdir(parents=True)
     sid, pid = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a", 920002
+    msg = {"type": "assistant", "message": {"content": [{"type": "text", "text": "PR #42"}]}}
+    (projects_dir / f"{sid}.jsonl").write_text(json.dumps(msg) + "\n", encoding="utf-8")
     pane = _Pane(pid="%1", label="w0")
     pane.pid = "920001"
     monkeypatch.setattr(W.transcript, "_started", lambda p: "start9" if p == pid else None)
@@ -930,6 +934,8 @@ def test_accumulate_prs_sees_claude_session_started_mid_tick(monkeypatch, tmp_pa
             w._accumulate_prs(pane.id, [{"repo": "example-org/app", "number": 42}], pane, "")
             # The outer tick scan stays intact for subsequent lookups.
             assert W.transcript.claude_session(pane) is None
-        assert w._prs[pane.id] == [{"repo": "example-org/app", "number": 42, "session": sid}]
+        assert w._prs[pane.id] == [
+            {"repo": "example-org/app", "number": 42, "session": sid, "said": True},
+        ]
     finally:
         w._pool.shutdown(wait=True)

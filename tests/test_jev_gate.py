@@ -64,7 +64,7 @@ def _enable_jev(monkeypatch):
 
 def _watcher_harness(monkeypatch, frame_holder, *, activity="running", question=None, use_llm=True):
     calls = {"classify": 0}
-    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False: frame_holder[0])
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False, **_kw: frame_holder[0])
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "srv:1:%1")
     monkeypatch.setattr(W, "summarize_events", lambda *a, **kw: None)
 

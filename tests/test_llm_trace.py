@@ -229,7 +229,7 @@ def test_a_pane_read_dates_its_text_from_before_the_capture(log, tmp_path, monke
     monkeypatch.setattr(llm, "_generate", lambda **_: SimpleNamespace(text="{}"))
     w = watcher.Watcher(target=None)
 
-    def read(pane, since):
+    def read(pane, since, **_kw):
         llm.classify_text("system", "shed colours")
         llm.clear_trace()
         llm.classify_text("system", "shed colours")  # a grounding retry
