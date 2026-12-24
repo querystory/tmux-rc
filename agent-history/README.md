@@ -106,9 +106,9 @@ in them), but the PRs they open go on the conversation that set them going, the 
 to message them, so a restarted `agy` keeps its subagents' PRs. Its `prs` are read off
 `gh pr create` as Codex's are, but per step: a step's tool calls run at once and their
 results come back in any order, naming none, so its creates are weighed against all the
-URLs its commands printed. They are nobody's when another command in the step could have
-printed one (it names gh or GitHub) or the transcript cut a command off, since what was cut
-may be a fallback. Of the 43 PRs agy had opened here, that rule cost none. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
+URLs its commands printed. They are nobody's when something else in the step could have
+printed one: gh run for more than its creates (a fallback, a lookup), a PR's or GitHub's API
+address, or a command the transcript cut off, since what was cut may be anything. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
 its undocumented `--gemini_dir` flag gives one; docs/design/agent-accounts.md), indexed the
 same way from its own files, and a conversation copied to two is indexed from the copy
 written last, as a Claude session in two accounts is. Other folders are not followed.

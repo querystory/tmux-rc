@@ -32,8 +32,9 @@ func ReadAntigravity(files []string) (Session, error) {
 	for i, f := range files {
 		// A step's commands run at once and their results come back in any order, naming
 		// none, so Codex's rule is applied to the step: its creates against the URLs its
-		// commands printed. Its URLs are nobody's if another command could have printed
-		// one (it names gh or GitHub), or was cut off, as what was cut may be anything.
+		// commands printed. Its URLs are nobody's if anything else could have printed one:
+		// gh run for more than its creates (a fallback, a lookup), a PR's or GitHub's API
+		// address, or a command cut off, as what was cut may be anything.
 		var made int
 		var urls []string
 		unsure := false
@@ -66,7 +67,8 @@ func ReadAntigravity(files []string) (Session, error) {
 					bare := quoted.ReplaceAllString(cmd, "")
 					n := len(prCreate.FindAllString(bare, -1))
 					made += n
-					unsure = unsure || !whole || n > 0 && strings.Contains(bare, "||") || n == 0 && agyLookup.MatchString(cmd)
+					unsure = unsure || !whole || len(agyGh.FindAllString(bare, -1)) > n ||
+						strings.Contains(cmd, "/pull/") || strings.Contains(cmd, "api.github.com")
 				}
 			case r.Type == "GENERIC" && made > 0 && strings.Contains(r.Content, "\nCommand exited with code 0.\n"):
 				for _, url := range prURL.FindAllString(r.Content, -1) {
@@ -106,8 +108,8 @@ func ReadAntigravity(files []string) (Session, error) {
 	return s, nil
 }
 
-// agyLookup is a command that may print a PR's URL.
-var agyLookup = regexp.MustCompile(`(?i)\bgh\b|github`)
+// agyGh is gh run, where prCreate looks for it.
+var agyGh = regexp.MustCompile(`(?:^|[;&|(\n]|\s-l?c)\s*gh\s`)
 
 // agySender names who sent a message the CLI hands a conversation.
 var agySender = regexp.MustCompile(`^\[Message\] timestamp=\S+ sender=([\w-]+)`)
@@ -156,7 +158,10 @@ func antigravitySessions() ([][]string, error) {
 		found, err := antigravityConversations(dir)
 		out, errs = append(out, found...), append(errs, err)
 	}
-	return out, errors.Join(errs...)
+	if err := errors.Join(errs...); err != nil {
+		return nil, err // one account unread may hold the copy written last
+	}
+	return out, nil
 }
 
 // antigravityConversations lists each conversation with its subagents' transcripts
