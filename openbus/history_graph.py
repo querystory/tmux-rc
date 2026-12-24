@@ -12,12 +12,12 @@ import html
 import itertools
 import json
 import math
+import os
 import random
 import shutil
 import string
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -30,21 +30,21 @@ GREEN, SLATE, GREY, OTHER = "#1f5c3a", "#46536a", "#6b6b6b", "#bab0ac"
 COLOURS = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b07aa1",
            "#ff9da7", "#9c755f")
 TRUNK = {"main", "master", "HEAD"}  # every session shares these: not a link
-TEMP = {"/tmp", "/var/tmp", tempfile.gettempdir()}
+TEMP = {"/tmp", "/var/tmp", os.environ.get("TMPDIR", "/tmp").rstrip("/") or "/tmp"}
 
 
 @functools.cache
 def _repo(cwd: str) -> str | None:
     """The repository a session ran in, a worktree folded into its own; a folder that is
-    gone asks its nearest surviving parent, unless it was a temp folder: none of those is.
-    None outside any repository."""
+    gone asks its nearest surviving parent, unless it was a temp folder (its parent is a
+    temp root: thousands of git calls for nothing). None outside any repository."""
     if _throwaway(cwd) and not Path(cwd).is_dir():
-        return "temp folders"
+        return None
     near = next((p for p in (Path(cwd), *Path(cwd).parents) if p.is_dir()), Path("/"))
     common = _git("-C", str(near), "rev-parse", "--path-format=absolute", "--git-common-dir")
     if common:
         return repo_name(str(near), Path(common.strip()))
-    return "temp folders" if _throwaway(cwd) else None
+    return None
 
 
 def _throwaway(cwd: str) -> bool:
@@ -78,7 +78,8 @@ def _place(e: dict) -> tuple[str, list[str], list[str]]:
     # A removed sibling worktree has no checkout above it; PRs all on one repository still
     # name it.
     named = {p.split("/")[4] for p in prs if len(p.split("/")) > 4}
-    repo = _repo(cwd) or (named.pop() if len(named) == 1 else Path(cwd).name or "/")
+    repo = _repo(cwd) or (named.pop() if len(named) == 1 and not Path(cwd).is_dir() else
+                          "temp folders" if _throwaway(cwd) else Path(cwd).name or "/")
     return repo, [b for b in e.get("branches") or [] if b not in TRUNK], prs
 
 
@@ -372,6 +373,7 @@ def cli(argv: list[str]) -> None:
     sys.stdout.write(f"{a.out}\n")
     if shutil.which("rsvg-convert"):
         png = a.out.with_suffix(".png")
-        if subprocess.run(["rsvg-convert", "-o", str(png), str(a.out)], check=False).returncode:
+        paths = [str(png.absolute()), str(a.out.absolute())]  # a leading "-" is no option
+        if subprocess.run(["rsvg-convert", "-o", *paths], check=False).returncode:
             sys.exit(f"rsvg-convert failed: only the SVG was written; {png} is not this chart")
         sys.stdout.write(f"{png}\n")
