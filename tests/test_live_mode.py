@@ -1876,6 +1876,7 @@ def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(
     assert [L._stamp(x) for x in ("2026-01-02T03:04:05", "2026-01-02", 1e400, "x")] == [
         "unknown"] * 4  # no time of day, no offset, or not a date: unknown, its text kept
     assert L._stamp("2026-01-02 03:04:05+00:00") == "2026-01-02 03:04:05+00:00"
+    assert L._stamp("2026-01-02\ud80003:04:05+00:00") == "unknown"  # a lone surrogate
     assert L._read_pane({"pane_id": "%2"}, _Watcher(), {})["conversation"] == []
     monkeypatch.setattr(L.transcript, "turns", lambda *_a, **_k: (_ for _ in ()).throw(TypeError))
     assert L._read_pane({"pane_id": "%1"}, _Watcher(), {})["conversation"] == []  # damaged

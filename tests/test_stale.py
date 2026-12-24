@@ -638,6 +638,10 @@ def test_the_reader_reads_back_past_a_large_tool_result_for_earlier_turns(tmp_pa
     assert transcript.turns(path, 3) == [("assistant", "Second.")]  # the verdict's tail alone
     assert transcript.turns(path, 3, dated=True) == [  # Live's read_pane reads back too
         ("user", "First.", None), ("assistant", "Second.", None)]
+    damaged = tmp_path / "d.jsonl"  # an older record the reader can't take keeps the newer
+    _write(damaged, [{"type": "event_msg", "payload": {"type": [1]}},  # unhashable: TypeError
+                     big, {"type": "assistant", "message": {"content": "Second."}}])
+    assert transcript.turns(damaged, 3, dated=True)[-1] == ("assistant", "Second.", None)
     assert transcript.turns(path, 1, chars=3, reader=True) == [("assistant", "...\nnd.")]
 
 

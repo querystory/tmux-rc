@@ -79,6 +79,9 @@ def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(
     _run(L._handle_tool_call(_WS(), session, _FC("read_scratch", []), _W(), _METER))
     assert session.responses[0][1]["status"] == "rejected"
     assert _read({"folder": None})["status"] == "rejected"
+    session = _Session()  # arguments left out altogether (Gemini's None): the list
+    _run(L._handle_tool_call(_WS(), session, _FC("read_scratch", None), _W(), _METER))
+    assert session.responses[0][1]["status"] == "ok"
 
 
 def test_without_scratch_there_is_no_list_and_no_tool(monkeypatch, tmp_path):
@@ -150,7 +153,10 @@ def test_pages_refreshed_since_cannot_crowd_a_new_page_out_of_the_lookup(root):
 
 def test_a_page_dated_past_what_a_date_holds_reads_as_unknown(root):
     _folder(root, "far", "index.md", "# Far", {"created": "9999-12-31T23:59:59.999999Z"})
-    assert "created unknown" in L._system_prompt(_W())
+    _folder(root, "epoch", "index.md", "# Epoch", {"created": "1970-01-01T00:00:00Z"})
+    prompt = L._system_prompt(_W())
+    assert '"far"' in prompt and "created unknown" in prompt
+    assert "created 1970-01-01T00:00:00.000000+00:00 (" in prompt  # a stamp of 0 is a stamp
 
 
 def test_an_edit_seconds_after_publishing_shows_and_an_earlier_file_time_does_not(root):

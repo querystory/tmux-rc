@@ -465,7 +465,7 @@ def _scratch_index(watcher, *, fresh: bool = False) -> str:
         return ""
     listed = scratch.items(Path(root))
     if fresh:
-        listed.sort(key=lambda i: -(i.get("stamped") or i["created"]))
+        listed.sort(key=lambda i: -(i["created"] if i.get("stamped") is None else i["stamped"]))
     listed = listed[:SCRATCH_INDEX]
     scratch.resolve(listed, list(watcher.states), [], lambda e: running_pane(e, watcher),
                     wait=not fresh)  # read once a connection, so never half known
@@ -483,9 +483,9 @@ def _scratch_index(watcher, *, fresh: bool = False) -> str:
         # Created is the page's own stamp; without one a rewrite moves its file times, so
         # only when it was last written is known.
         made = i.get("stamped")
-        when = (f"created {_iso(made)} ({_fmt_age(time.time() - made)} ago)" if made
-                else "created unknown")
-        later = not made or (i["updated"] > made and _iso(i["updated"]) != _iso(made))
+        when = ("created unknown" if made is None
+                else f"created {_iso(made)} ({_fmt_age(time.time() - made)} ago)")
+        later = made is None or (i["updated"] > made and _iso(i["updated"]) != _iso(made))
         when += ((f", updated {_iso(i['updated'])}" if later else "")
                  + (", still being made" if (i.get("pending") or i.get("updating"))
                     and i.get("state") != "stopped" else ""))
@@ -981,7 +981,8 @@ async def _dispatch(
     if fc.name == "read_pane":
         return await asyncio.to_thread(_read_pane, args, watcher, rec)
     if fc.name == "read_scratch":
-        if not isinstance(fc.args, dict):  # not even an object: never read as "no folder"
+        # Not an object is never "no folder"; arguments left out (Gemini's None) are none.
+        if fc.args is not None and not isinstance(fc.args, dict):
             return {"status": "rejected", "reason": "malformed call"}
         return await asyncio.to_thread(_read_scratch, args, watcher, rec)
 
@@ -1263,7 +1264,8 @@ def _stamp(at) -> str:
     """A transcript's timestamp as written, if it reads as a date; else "unknown" (a damaged
     record may hold anything, an infinity among them)."""
     try:  # a time of day and an offset, or it can't be set against a cutoff
-        if isinstance(at, str) and len(at) <= 40 and datetime.fromisoformat(at).tzinfo:
+        if isinstance(at, str) and len(at) <= 40 and at.isascii() and \
+                datetime.fromisoformat(at).tzinfo:
             return at
     except ValueError:
         pass

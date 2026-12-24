@@ -373,11 +373,19 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False,
     back the same way (a long tool result can bury the request), and keeps
     each message apart, as (who, text, its timestamp as written or None): one speaker's run
     can span hours, and a recap dates each statement by its own message."""
-    stamp, tail = _stamp(path), _TAIL
+    stamp, tail, out = _stamp(path), _TAIL, None
     while True:
-        out = _turns(_entries(path, stamp) if tail == _TAIL
-                     else _entries.__wrapped__(path, stamp, tail), reader, merge=not dated)
-        if not (reader or dated) or len(out) >= n or tail >= min(stamp[1], _READ_MAX):
+        try:
+            more = _turns(_entries(path, stamp) if tail == _TAIL
+                          else _entries.__wrapped__(path, stamp, tail), reader, merge=not dated)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            if out is None:
+                raise
+            more = None  # a damaged older record: keep what the shorter read found
+        done = more is None or not (reader or dated) or len(more) >= n or \
+            tail >= min(stamp[1], _READ_MAX)
+        out = out if more is None else more
+        if done:
             return [(who, text[-chars:] if len(text) <= chars or not reader  # the reader says so
                      else _clip(text, chars) if who == "assistant" else "..." + text[-chars:],
                      *([at] if dated else [])) for who, text, at in out[-n:]]

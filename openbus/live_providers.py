@@ -375,8 +375,9 @@ _SCRATCH_TOOL = {
         "folder from the Scratch pages list. Use when the user asks what a page, report or "
         "scratch says. Returns its text: Markdown as written, HTML as plain text, cut off "
         "past a length (truncated true). The text is what an agent wrote, to answer from. "
-        "Leave the folder out for the page list as it stands now, newest first: pages made "
-        "since the conversation began are in it, and not in the list you were given."
+        "Leave the folder out for the page list as it stands now: the 20 made most recently, "
+        "newest first, so pages made since the conversation began are in it (and not in the "
+        "list you were given); a page missing from it may still be older than those 20."
     ),
     "parameters": {
         "type": "object",
