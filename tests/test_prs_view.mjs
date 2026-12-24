@@ -233,18 +233,20 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.route("**/api/prs/hold", async (route) => {
       held.push(route.request().postDataJSON()); await route.fulfill({ json: {} });
     }));
-    const line = page.locator(".prs-view article", { hasText: "#413" });
+    const line = page.locator(".prs-view article", { hasText: "#412" });
     await line.locator("[data-pr-open]").click();
     await line.getByRole("button", { name: "Not yet" }).click();
     assert.ok(await line.locator("textarea").evaluate((t) => t === document.activeElement));
-    await line.getByRole("button", { name: "Cancel" }).click();
+    const cancel = line.getByRole("button", { name: "Cancel" });
+    await cancel.evaluate((b) => b.scrollIntoView({ block: "end" })); // at the screen's foot, where the tab bar comes back once the typing ends
+    await cancel.click();
     assert.equal(await line.locator(".pr-hold").count(), 0);
     await line.getByRole("button", { name: "Later" }).click();
     await line.locator("input[name=when]").fill("tonight");
     await line.locator(".pr-hold [type=submit]").click();
     await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Held until"));
     assert.equal(held.length, 1);
-    assert.deepEqual([held[0].number, held[0].head, held[0].reason], [413, (413).toString(16).padStart(40, "0"), ""]);
+    assert.deepEqual([held[0].number, held[0].head, held[0].reason], [412, (412).toString(16).padStart(40, "0"), ""]);
     assert.equal(new Date(held[0].until * 1000).getUTCHours(), 22); // tonight, in the browser's UTC
   } finally { await demo.close(); }
 });

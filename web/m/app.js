@@ -3118,6 +3118,7 @@ $("teleport-id").oninput = syncTeleportButton;
 $("teleport-id").onkeydown = (e) => { if (e.key === "Enter") $("teleport-go").click(); };
 
 const standalone = () => navigator.standalone || matchMedia("(display-mode: standalone)").matches; // installed, not a browser tab
+let pressing = false;
 function fitViewport() {
   const viewport = window.visualViewport, root = document.documentElement;
   const focused = document.activeElement;
@@ -3125,6 +3126,9 @@ function fitViewport() {
     && ["text", "search", "email", "url", "tel", "number", "password"].includes(focused.type);
   const editing = focused?.isContentEditable
     || ((textInput || focused?.tagName === "TEXTAREA") && !focused.readOnly && !focused.disabled);
+  // A press that ends the typing waits to lift before the tab bar comes back: shown at once,
+  // it moves in under the finger and takes the release meant for a button at the screen's foot.
+  if (pressing && !editing) return;
   // Installed mode lets iOS reserve the status bar outside the app. Fill that
   // available viewport while browsing; editors still follow the keyboard.
   root.classList.toggle("standalone-fill", !!standalone() && !editing);
@@ -3143,6 +3147,8 @@ window.visualViewport?.addEventListener("scroll", fitViewport);
 window.addEventListener("resize", fitViewport);
 document.addEventListener("focusin", fitViewport);
 document.addEventListener("focusout", () => requestAnimationFrame(fitViewport));
+document.addEventListener("pointerdown", () => { pressing = true; }, true);
+for (const type of ["pointerup", "pointercancel"]) document.addEventListener(type, () => { pressing = false; requestAnimationFrame(fitViewport); }, true);
 // Crossing the breakpoint changes which elements are hidden, and only render() knows
 // that. Without this, widening the window leaves the list hidden until the next poll
 // repaints — and narrowing it leaves a sidebar with no room, which is the worse half.
