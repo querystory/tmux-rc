@@ -532,7 +532,7 @@ def test_lead_cannot_outgrow_the_bucket_budget(tmp_path):
 def test_query_eliminates_n_plus_1_and_matches_reference(tmp_path):
     import sqlite3
 
-    from openbus.history import COVERAGE, grouped
+    from openbus.history import COVERAGE, _payload_hash, grouped
 
     h = History(tmp_path / "h.db")
     # Pre-live log observations (some expiring mid-range, some outliving live_start).
@@ -544,10 +544,8 @@ def test_query_eliminates_n_plus_1_and_matches_reference(tmp_path):
     v1_panes = json.dumps([{"uid": "s:%1:1", "session": "legacy", "tool": "claude", "state": 1}])
     with h.connect() as db:
         for raw, start_t, end_t in ((v1_panes, 3000, 3300), ("[]", 3600, 3660)):
-            db.execute("INSERT OR IGNORE INTO inventory_payloads(panes) VALUES (?)", (raw,))
-            pid = db.execute(
-                "SELECT id FROM inventory_payloads WHERE panes=?", (raw,),
-            ).fetchone()[0]
+            pid = db.execute("INSERT INTO inventory_payloads(sha256, panes) VALUES (?, ?)",
+                             (_payload_hash(raw), raw)).lastrowid
             db.execute("INSERT INTO snapshot_intervals VALUES (?, ?, ?)", (start_t, end_t, pid))
     # Version 2 snapshots spanning 8 days so 24h+7d hits ~2,300+ buckets with anchor interval.
     base = 10_000
@@ -660,8 +658,8 @@ def test_query_eliminates_n_plus_1_and_matches_reference(tmp_path):
                                               "state": 1, "foreground": [0, 1, 0, 0, 0, 0, 0],
                                               "background": [0] * 7}]})
     with dense.connect() as db:
-        db.execute("INSERT INTO inventory_payloads(panes) VALUES (?)", (p1,))
-        pid = db.execute("SELECT id FROM inventory_payloads").fetchone()[0]
+        pid = db.execute("INSERT INTO inventory_payloads(sha256, panes) VALUES (?, ?)",
+                         (_payload_hash(p1), p1)).lastrowid
         # 20,000 distinct intervals spanning 200 days (one every ~14 minutes, full coverage).
         db.executemany(
             "INSERT INTO snapshot_intervals VALUES (?, ?, ?)",
