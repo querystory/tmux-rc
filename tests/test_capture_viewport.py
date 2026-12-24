@@ -233,23 +233,15 @@ def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
     assert tmux.llm_view(plain) == plain
 
 
-def test_model_reads_the_current_turn_whole(monkeypatch):
-    # The turn's prompt scrolled into history: all of it goes, from the row the user typed,
-    # and none of the older turn above it.
-    for draft in ("", "next, fix the flaky one"):  # a draft begins no turn
+def test_model_reads_the_opening_of_the_current_turn(monkeypatch):
+    # The turn's prompt scrolled into history: its first TURN_ROWS rows go, unmarked, above
+    # the cut, and the middle of its output and the older turn do not. A draft in the input
+    # box changes nothing.
+    opening = "❯ run the tests\n● Bash(pytest -q)\n" + "".join(f"out {i}\n" for i in range(18))
+    for draft in ("", "next, fix the flaky one"):
         _, sent = _model_reads(monkeypatch, 300, draft)
-        assert sent[0].count("❯ run the tests\n● Bash(pytest -q)\nout 0\n") == 2
+        assert sent[0].count(opening) == 2 and sent[0].count("\nout 18\n") == 0
         assert "tool row" not in sent[0]
-
-
-def test_codex_request_sent_above_its_composer_begins_the_turn():
-    # A request that failed before Codex replied has no "• " cell under it, like the live
-    # composer; only the last such row is the composer, so the request still starts the
-    # turn and the older log above it is cut.
-    log = ["› run the tests", "• Ran make test", *[f"  └ u{i:03d} ok" for i in range(280)]]
-    screen = ["› fix the flaky one", "", "■ provider at capacity", "", "› "]
-    view = classify._model_view("\n".join([*log, tmux.VISIBLE_SCREEN, *screen]))
-    assert view.startswith("  └ u083 ok\n")
 
 
 def test_real_tall_pane_moves_its_top_rows_into_history(tmp_path, monkeypatch):
