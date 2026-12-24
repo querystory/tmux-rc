@@ -1,7 +1,7 @@
 // The usage view (#view=usage): every meter as a sawtooth over time, one chart per window
 // (5-hour, Weekly), each account's quota a series in its chip's colour, its quotas by line pattern
-// in order (DASHES; the plain one first, where there is one, so solid; a model's own, "Fable" or
-// an Antigravity family, after it), and a tap on a row picks one out. Past
+// (DASHES: its primary solid, the others patterned and their rows tucked under it), and a tap on
+// a row picks one out. Past
 // windows are the earlier teeth, muted; the current one is bold, dashed on to its reset at
 // the fitted pace. One range control over all of them, and they zoom and pan together.
 // See docs/design/plan-usage.md.
@@ -47,7 +47,11 @@ const nameOf = a => a.acct?.name || who({ ...a, family: null }) || a.provider;
 // A window's chart and quota: a model's own quota is a row's family (an Antigravity pool) or
 // the model after a window's length ("7d Fable", plan_usage.claude_samples); the plain one is ''.
 const quotaOf = (a, w) => { const [span, ...model] = w.window.split(' '); return [span, a.family || model.join(' ')]; };
-// An account's quotas by line, in their order ('' first): solid, dotted, dash-dot, long dashes,
+// An account's primary quota, solid and its rows' head: the plain one, or a Google login's own
+// Gemini pool (google_quota.AGY_POOLS). The rest are a model's own ("Fable", Antigravity's
+// "Claude & GPT"); where none is primary (Gemini CLI's Pro and Flash), the first is solid.
+const byQuota = (a, b) => (a && a !== 'Gemini') - (b && b !== 'Gemini') || a.localeCompare(b);
+// An account's quotas by line, primary first (byQuota): solid, dotted, dash-dot, long dashes,
 // dash-dot-dot (a sixth repeats the first); each one's
 // forecast the same pattern opened out, so it is still told apart, and still reads as a forecast.
 const DASHES = [['solid', [6, 5]], [[2, 3], [2, 7]], [[8, 3, 2, 3], [8, 6, 2, 6]], [[14, 4], [14, 9]], [[6, 2, 1, 2, 1, 2], [6, 5, 1, 5, 1, 5]]];
@@ -130,7 +134,7 @@ function readout(m, now, type) {
   const reset = live ? `resets ${countdown(w.resets_at - now)}<span class="uv-at">, ${clock(w.resets_at, now)}</span>` : w.resets_at ? 'reset since this reading' : 'not started';
   const tip = [live && `resets ${stamp(w.resets_at)}`, m.as_of && `as of ${countdown(now - m.as_of)} ago`].filter(Boolean).join(' · ');
   // The row's key, its line then its chip (and a quota beside an account's name), picks that series out (on a phone, anywhere on its row).
-  return `<span class="uv-read" title="${esc(tip)}"><button type="button" class="uv-pick" data-type="${esc(type)}" data-id="${esc(m.id)}" aria-pressed="false" aria-label="Pick out ${esc(m.name)} (${esc([NAMES[m.provider], m.dirs].filter(Boolean).join(', '))})">${swatch(m)}${m.chip}${m.who && m.quota ? `<span class="uv-q"> · ${esc(m.quota)}</span>` : ''}</button><b class="${level}">${Math.round(w.pct)}%</b>`
+  return `<span class="uv-read${m.sub ? ' uv-sub' : ''}" title="${esc(tip)}"><button type="button" class="uv-pick" data-type="${esc(type)}" data-id="${esc(m.id)}" aria-pressed="false" aria-label="Pick out ${esc(m.name)} (${esc([NAMES[m.provider], m.dirs].filter(Boolean).join(', '))})">${swatch(m)}${m.sub ? '' : m.chip}${(m.who || m.sub) && m.quota ? `<span class="uv-q"> · ${esc(m.quota)}</span>` : ''}</button><b class="${level}">${Math.round(w.pct)}%</b>`
     + `<span class="uv-status">${w.limit_at > now && live ? `<span class="out">full ${at(w.limit_at)}</span> · ` : ''}${reset}</span></span>`;
 }
 
@@ -248,11 +252,15 @@ export function renderUsageView(root, all, options) {
     return { span, w, as_of: a.as_of, provider: a.provider, acct: idOf(a), id: JSON.stringify([idOf(a), quota]), quota, dirs: (a.dirs || []).join(', '), who: shown, name,
       chip: shown ? a.chip : badge({ color: colorOf(a), name, tilde: nameOf(a) }, '', logo(a.provider, true)), color: css.getPropertyValue(`--acct-${colorOf(a)}`).trim(), ...teeth(w, now) };
   }));
+  const accts = [...new Set(meters.map(m => m.acct))];
   for (const m of meters) {
-    const mine = [...new Set(meters.filter(x => x.acct === m.acct).map(x => x.quota))].sort(); // one line per quota, the same in every chart
-    const [dash, fcDash] = DASHES[mine.indexOf(m.quota) % DASHES.length];
-    (byType[m.span] ||= []).push({ ...m, dash, fcDash });
+    const mine = [...new Set(meters.filter(x => x.acct === m.acct).map(x => x.quota))].sort(byQuota); // one line per quota, the same in every chart
+    const line = mine.indexOf(m.quota), [dash, fcDash] = DASHES[line % DASHES.length];
+    (byType[m.span] ||= []).push({ ...m, line, dash, fcDash });
   }
+  // An account's rows together, its primary first; the rest under it (`sub`) without its chip again.
+  for (const ms of Object.values(byType)) ms.sort((a, b) => accts.indexOf(a.acct) - accts.indexOf(b.acct) || a.line - b.line)
+    .forEach((m, i) => { m.sub = ms[i - 1]?.acct === m.acct; });
   // Every window of every account, picked or not, so a chart the pick empties says so.
   const types = [...new Set([...all.flatMap(a => (a.windows || []).map(w => quotaOf(a, w)[0])), ...Object.keys(byType)])].sort((a, b) => order(a) - order(b) || a.localeCompare(b));
   if (types.join() !== view.types.join()) build(types);
@@ -269,7 +277,8 @@ export function renderUsageView(root, all, options) {
     if (card.meters.length) // the fullest shown now, as readings change; a pick (pickBy) overrides it
       focusBy[card.type] = card.meters.reduce((a, b) => b.w.pct > a.w.pct ? b : a).id; // by its dirs: names need not be unique
     if (!isolated(card)) delete pickBy[card.type]; // a pick the account filter hid
-    const head = `<h3>${esc(title(card.type))} <small>${esc(card.type)}</small></h3>${card.meters.map(m => readout(m, now, card.type)).join('')
+    // An account's rows as one group (`uv-acct`), so a wrapping legend never parts a quota from its account.
+    const head = `<h3>${esc(title(card.type))} <small>${esc(card.type)}</small></h3>${card.meters.map((m, i, ms) => `${m.sub ? '' : '<span class="uv-acct">'}${readout(m, now, card.type)}${ms[i + 1]?.sub ? '' : '</span>'}`).join('')
       || '<span class="uv-none">Not reported for the accounts selected</span>'}`;
     if (card.head !== head) { // against what was written: the DOM re-spells entities, and a rewrite drops focus, so it is put back
       const was = card.headEl.contains(document.activeElement) && document.activeElement.dataset.id;
