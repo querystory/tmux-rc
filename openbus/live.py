@@ -1038,27 +1038,28 @@ async def _honest(meter: _Meter, fc) -> dict | None:
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
     if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
         return None
-    deadline, seen, theirs = time.monotonic() + HEARD_WAIT_SECONDS, None, True
-    while True:
-        foreign = _foreign(text)
-        # Off the event loop (a long relay against a long transcript takes a while), and
-        # only again once more of the user's words have come in.
-        if not foreign and seen != meter.heard_count:
-            # A snapshot taken here: fragments keep arriving while the worker matches.
-            seen, theirs = meter.heard_count, not await asyncio.to_thread(
-                _not_theirs, meter, text, list(meter.heard))
-        if not foreign and theirs:
-            return None
-        # Past the deadline, words that came in during the last match get one look.
-        if foreign or (time.monotonic() >= deadline and seen == meter.heard_count) or (
-                time.monotonic() >= deadline + HEARD_WAIT_SECONDS):
-            said = " ".join("".join(meter.heard).split())[-300:]
-            return {"status": "rejected", "reason": (
-                "not the user's words as transcribed; what they said ends "
-                f"{json.dumps(said, ensure_ascii=False)}. If they were talking to you, answer "
-                "them and send nothing; a send carries only what they said for that pane, "
-                'after "From the user (via voice):"')}
+    deadline, seen, last = time.monotonic() + HEARD_WAIT_SECONDS, None, False
+    foreign = _foreign(text)
+    while not foreign:
+        # Off the event loop (a long relay against a long transcript takes a while), on a
+        # snapshot (fragments keep arriving meanwhile), and only again once more of the
+        # user's words are in; past the deadline, words that came during a match get one look.
+        if seen != meter.heard_count:
+            seen = meter.heard_count
+            if not await asyncio.to_thread(_not_theirs, meter, text, list(meter.heard)):
+                return None
+        if time.monotonic() >= deadline:
+            if last or seen == meter.heard_count:
+                break
+            last = True
+            continue
         await asyncio.sleep(0.1)
+    said = " ".join("".join(meter.heard).split())[-300:]
+    return {"status": "rejected", "reason": (
+        "not the user's words as transcribed; what they said ends "
+        f"{json.dumps(said, ensure_ascii=False)}. If they were talking to you, answer "
+        "them and send nothing; a send carries only what they said for that pane, "
+        'after "From the user (via voice):"')}
 
 
 def _labelled(text: str) -> tuple[str, str] | None:
@@ -1102,8 +1103,10 @@ def _not_theirs(meter: _Meter, text: str, heard: list[str] | None = None) -> boo
     # Against the most recent words only: a relay is of what the user just said, and the
     # match costs heard x words.
     heard = list(meter.heard) if heard is None else heard  # `heard`: a snapshot of them
-    return not words or max(_in_order(_words(joined)[-HEARD_WORDS:], words) for joined in (
-        "".join(heard), " ".join(heard))) < HEARD_SHARE * len(words)
+    need = HEARD_SHARE * len(words)
+    return not words or need > HEARD_WORDS or all(  # too long to match, or no join does
+        _in_order(_words(joined)[-HEARD_WORDS:], words) < need
+        for joined in ("".join(heard), " ".join(heard)))
 
 
 def _in_order(heard: list[str], words: list[str]) -> int:

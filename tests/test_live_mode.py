@@ -5,6 +5,7 @@ must be pinned in tests is everything that decides WHAT the model sees and WHETH
 tool call may touch a real terminal — the context builder and the reject paths."""
 
 import asyncio
+import contextlib
 import dataclasses
 import logging
 import subprocess
@@ -1632,17 +1633,46 @@ def test_a_confirmation_after_a_split_word_keeps_the_request_matching():
     assert not L._not_theirs(meter, "From the user (via voice): rerun tests")
 
 
-def test_a_gemini_utterance_boundary_reaches_the_matcher():
-    """Gemini marks where a user's transcription finished; the receiver carries that boundary,
-    so a separate "yes" after a split word leaves the request matching."""
-    class Gemini:
-        async def events(self):
-            for text, new in [("tell release notes to re", True), ("run tests", False),
-                              ("yes", True)]:
-                yield P.Event("transcript", role="user", text=text, new_segment=new)
+@pytest.mark.parametrize("end", ["run tests", ""])  # the end marker on the text, or alone
+def test_a_gemini_utterance_boundary_reaches_the_matcher(end):
+    """Gemini marks where a user's transcription finished; the session and the receiver carry
+    that boundary, so a separate "yes" after a split word leaves the request matching."""
+    def said(text, finished=False):
+        return SimpleNamespace(usage_metadata=None, tool_call=None, data=None, server_content=
+                               SimpleNamespace(input_transcription=SimpleNamespace(
+                                   text=text, finished=finished), output_transcription=None,
+                                   interrupted=False, turn_complete=False))
+    class SDK:
+        def __init__(self):
+            self.rounds = [[said("tell release notes to re"),
+                            *([said("run tests")] if end == "" else []), said(end, finished=True),
+                            said("yes")]]
+        async def receive(self):
+            if not self.rounds:
+                raise asyncio.CancelledError
+            for r in self.rounds.pop():
+                yield r
     meter = L._Meter("s", "a", P._DEFAULT[0])
-    _run(L._receiver(_WS(), Gemini(), _Watcher(), meter))
+    with contextlib.suppress(asyncio.CancelledError):
+        _run(L._receiver(_WS(), P._GeminiSession(SDK(), images=False), _Watcher(), meter))
     assert not L._not_theirs(meter, "From the user (via voice): rerun tests")
+
+
+def test_past_the_deadline_late_words_get_one_look_and_no_more(monkeypatch):
+    """Words that arrive during a match get one more comparison past the deadline; words that
+    keep arriving after that do not hold the reply up."""
+    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0)
+    meter = L._Meter("s1", "tester", P._DEFAULT[0])
+    looks = []
+    def match(meter_, text, heard):
+        looks.append(len(heard))
+        meter.heard.append(" more"); meter.heard_count += 1  # noqa: E702 - words keep coming
+        return True
+    monkeypatch.setattr(L, "_not_theirs", match)
+    got = _run(L._honest(meter, _FC(args={"pane_id": "%1",
+                                          "text": "From the user (via voice): rerun tests"})))
+    assert got["status"] == "rejected"
+    assert looks == [0, 1]  # the first match, and one look at what came during it
 
 
 def test_a_title_like_a_note_is_not_a_note():

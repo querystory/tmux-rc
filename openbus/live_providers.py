@@ -543,10 +543,12 @@ class _GeminiSession:
                     yield Event("audio", data=r.data)
                 sc = r.server_content
                 if sc:
-                    if sc.input_transcription and sc.input_transcription.text:
-                        yield Event("transcript", role="user",
-                                    text=sc.input_transcription.text, new_segment=fresh)
-                        fresh = bool(getattr(sc.input_transcription, "finished", False))
+                    if heard := sc.input_transcription:  # an end marker may come without text
+                        if heard.text:
+                            yield Event("transcript", role="user", text=heard.text,
+                                        new_segment=fresh)
+                        fresh = bool(getattr(heard, "finished", False)) or (
+                            fresh and not heard.text)
                     if sc.output_transcription and sc.output_transcription.text:
                         yield Event(
                             "transcript",

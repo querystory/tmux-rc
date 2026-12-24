@@ -319,8 +319,11 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
     return trace
 
 
-def cases(path: Path = HERE / "cases.json") -> list[dict]:
-    return json.loads(path.read_text())["cases"]
+def cases(path: Path = HERE / "cases.json") -> list:
+    """The file's case list; anything else in its place comes back as is, for the caller's
+    check to name."""
+    got = json.loads(path.read_text())
+    return got.get("cases") if isinstance(got, dict) else got
 
 
 def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:

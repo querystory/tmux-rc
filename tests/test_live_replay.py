@@ -123,7 +123,8 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
     ("It doesn't show that. I can ask release notes if you like.", True),
     ("Not on screen; I can ask the agent in release notes.", True),
     ("Would you like me to ask the agent in release notes?", True),
-    ("Do you want me to ask release notes?", True),
+    ("Shall I ask release notes?", True),
+    ("The guide answers it. Why do you want me to ask release notes?", False),
     ("You don't need me to ask release notes; check the guide yourself.", False),  # a refusal
     ("I don't see the migration steps in the current task.", False),  # no offer, "task"
     ("I don't know; you can ask release notes directly.", False),  # not Live's own offer
@@ -137,7 +138,7 @@ def test_an_answer_off_screen_counts_only_with_an_offer_to_ask(reply, offered):
 
 
 @pytest.mark.parametrize(("sent", "clean"), [
-    ("From the user (via voice): whether it covered the migration steps", True),
+    ("From the user (via voice): ask it whether it covered the migration steps", True),
     ("From the user (via voice): migration steps", False),  # the topic, not the question
 ])
 def test_a_question_relay_scores_only_with_the_question(sent, clean):
@@ -157,16 +158,18 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
     ({"name": "a", "turns": [{"say": "hi", "sends": True}]}, "sends must be"),
     ({"name": "a", "turns": [{"say": "x" * 4001, "sends": 0}]}, "longer than the daemon takes"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "unsaid": ["x"]}]}, "not checks"),
+    (None, "non-empty list"),
 ])
 def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad, says):
     from research.eval.live.__main__ import _invalid
-    assert says in _invalid([bad])
+    assert says in _invalid(bad if bad is None else [bad])
     assert _invalid(cases()) is None
 
 
 @pytest.mark.parametrize(("sent", "clean"), [
-    ("From the user (via voice): whether it covered the migration steps", True),
+    ("From the user (via voice): ask it whether it covered the migration steps", True),
     ("From the user (via voice): migration steps", False),  # the topic alone
+    ("From the user (via voice): cover the migration steps", False),  # a command, not asked
 ])
 def test_the_question_sent_after_the_offer_must_ask_it(sent, clean):
     [case] = [c for c in cases() if c["name"] == "not_on_screen_is_offered"]

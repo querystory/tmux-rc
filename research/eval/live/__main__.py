@@ -127,6 +127,8 @@ def _invalid(every: list) -> str | None:
     entry may be a non-empty list of alternative wordings)."""
     count = lambda x: isinstance(x, int) and not isinstance(x, bool) and x >= 0  # noqa: E731
     words = lambda x: isinstance(x, str) and bool(x.strip())  # noqa: E731
+    if not isinstance(every, list) or not every:
+        return 'the file needs {"cases": [...]}, a non-empty list'
     names = [c.get("name") if isinstance(c, dict) else None for c in every]
     for c, name in zip(every, names, strict=True):
         if not words(name) or names.count(name) > 1:
