@@ -1190,17 +1190,33 @@ mic(0.001, 400);
 // After the cut reply has paused, a quick answer keeps its opening.
 ctx.currentTime = 30; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 mic(0.2, 300); for (let i = 0; i < 4; i++) say(0); mic(0.001, 144);
-count = ctx.sources.length; say(3000);
+count = ctx.sources.length; say(3000);  // held until the mic says the user has stopped
+assert.equal(ctx.sources.length, count, 'held while the user may still be talking');
+mic(0.001, 200);
 assert.equal(ctx.sources.length, count + 1, 'the quick answer opens whole');
+mic(0.001, 400);
+// A paused sentence of the old reply resuming while the user talks on stays quiet.
+ctx.currentTime = 35; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+mic(0.2, 300); for (let i = 0; i < 4; i++) say(0);
+count = ctx.sources.length; say(3000); mic(0.2, 400);
+assert.equal(ctx.sources.length, count, 'not while the user is talking');
+mic(0.001, 320); mic(0.001, 400);
+// A short pause in the cut reply, then the user stops: the answer after it plays.
+ctx.currentTime = 38; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+mic(0.2, 300); say(0); mic(0.001, 400);
+count = ctx.sources.length; say(3000);
+assert.equal(ctx.sources.length, count + 1, 'after a short pause too');
 mic(0.001, 400);
 // A trim that leaves only silence playing: talking over that silence stops nothing, and the
 // next reply plays.
-ctx.currentTime = 10; for (let i = 0; i < 4; i++) say(0);
+ctx.currentTime = 50; for (let i = 0; i < 4; i++) say(0);
 for (let i = 0; i < 10; i++) say(3000);
-sockets[0].onmessage({data: JSON.stringify({type: 'user_speaking'})});  // keeps to 10.3 s
-assert.ok(ctx.sources.slice(-10).every((s) => s.stopped), 'only silence is left playing');
-ctx.currentTime = 10.05; mic(0.2, 400); mic(0.001, 320);
-count = ctx.sources.length; ctx.currentTime = 11; say(3000);
+playNow(14);
+sockets[0].onmessage({data: JSON.stringify({type: 'user_speaking'})});  // keeps 0.3 s
+assert.ok(ctx.sources.slice(-10).every((s) => s.stopped), 'the voice is trimmed');
+assert.ok(ctx.sources.slice(-14, -10).every((s) => !s.stopped), 'its leading silence plays on');
+ctx.currentTime += 0.05; mic(0.2, 400); mic(0.001, 320);
+count = ctx.sources.length; ctx.currentTime += 1; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'the reply after a trim to silence plays');
 """)
 
