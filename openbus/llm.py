@@ -68,8 +68,10 @@ _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 _metrics = logging.getLogger("openbus.llm.metrics")
 if not _metrics.handlers:
     _mpath = Path(metrics_log())
-    try:  # private, as History requires of the folder it shares, and so is the file
-        _mpath.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:  # private, as History requires of the folder it shares (or of one made here on the
+        # way to it, which may be its own), and so is the file; a folder already there is left
+        for _d in reversed([d for d in _mpath.parents if not d.exists()]):
+            _d.mkdir(mode=0o700, exist_ok=True)
         os.close(os.open(_mpath, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
         _mh = logging.FileHandler(_mpath)
     except OSError as e:  # an unwritable ledger must not stop the daemon starting

@@ -797,3 +797,20 @@ def test_a_login_linked_from_scratch_is_not_kept_in_it(home):
     (new / ".local/share/tmux-rc/scratch/auth.json").symlink_to(new / ".codex/auth.json")
     export.restore(io.BytesIO(out.getvalue()))
     assert not os.path.lexists(new / ".local/share/tmux-rc/scratch/auth.json")
+
+
+def test_the_ledger_hard_linked_under_another_name_stays_out(home, monkeypatch):
+    """The cost ledger is this host's own under any name, in any part, secrets included."""
+    old = home("old")
+    monkeypatch.delenv("TMUXRC_METRICS_LOG")
+    write(Path(config.metrics_log()), "ledger")
+    for alias in ("pages/costs.jsonl", ".config/tmux-rc/costs.jsonl", ".claude/costs.jsonl"):
+        (old / alias).parent.mkdir(parents=True, exist_ok=True)
+        (old / alias).hardlink_to(config.metrics_log())
+    write(old / "pages/demo/index.html")
+    monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(old / "pages"))
+    out = io.BytesIO()
+    export.export(out, list(export.PARTS))
+    with tarfile.open(fileobj=io.BytesIO(out.getvalue())) as tar:
+        assert "scratch/demo/index.html" in tar.getnames()
+        assert not [m for m in tar if m.isfile() and tar.extractfile(m).read() == b"ledger"]
