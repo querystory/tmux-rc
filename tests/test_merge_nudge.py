@@ -1,13 +1,21 @@
 """The merge nudge (openbus/merge_nudge.py): one ask for the Ready batch, told again only when
 it grows, never on a restart; a hold takes a PR out until its head moves or its time comes."""
+import pytest
+
+from openbus import merge_nudge
 from openbus.merge_nudge import Nudge
 
 H = 3600
 
 
-def _pr(n, since=0, group="ready", head="a"):
+@pytest.fixture(autouse=True)
+def _twelve_hours(monkeypatch):
+    monkeypatch.setattr(merge_nudge, "HOURS", 12)
+
+
+def _pr(n, since=0, group="ready", head="a", state="ready"):
     return {"repo": "Example-Org/shop", "number": n, "title": f"Change {n}", "group": group,
-            "since": since, "head": head}
+            "since": since, "head": head, "state": state}
 
 
 def _nudge(tmp_path, now):
@@ -17,7 +25,8 @@ def _nudge(tmp_path, now):
 
 
 def _look(nudge, *prs, complete=True):
-    nudge.check(nudge.annotate({"prs": [dict(p) for p in prs], "complete": complete}))
+    nudge.check(nudge.annotate({"prs": [dict(p) for p in prs], "complete": complete,
+                                "failed": ""}))
 
 
 def test_tells_once_per_batch_and_not_after_a_restart(tmp_path):
@@ -25,7 +34,7 @@ def test_tells_once_per_batch_and_not_after_a_restart(tmp_path):
     nudge, sent = _nudge(tmp_path, now)
     _look(nudge, _pr(1), _pr(2, since=19 * H), _pr(3, group="more"), complete=False)
     assert sent == []  # half read: nothing
-    _look(nudge, _pr(1), _pr(2, since=19 * H), _pr(3, group="more"))
+    _look(nudge, _pr(1), _pr(2, since=19 * H), _pr(3, group="more"), _pr(4, state="merging"))
     assert [m["title"] for m in sent] == ["1 PR is ready: merge or say why not"]
     assert sent[0]["url"] == "/m#view=prs" and nudge.shown["titles"] == ["#1 Change 1"]
     _look(nudge, _pr(1), _pr(2, since=19 * H))
@@ -53,3 +62,11 @@ def test_a_hold_stands_while_its_head_does_and_a_later_until_its_time(tmp_path):
     now[0] = 26 * H  # the Later's time came: it rejoins, and that is news
     _look(nudge, _pr(1, head="b"), _pr(2))
     assert sent[-1]["body"] == "#1 Change 1\n#2 Change 2"
+    nudge.hold("example-org/shop", 2, "a", "", 26 * H + 60)  # a short Later, between two looks
+    now[0] = 27 * H
+    _look(nudge, _pr(1, head="b"), _pr(2))
+    assert len(sent) == 3  # back: news again
+    nudge.hold("example-org/shop", 1, "b", "no", None)  # Not yet, then Later: the Later stands
+    nudge.hold("example-org/shop", 1, "b", "", 28 * H)
+    now[0] = 29 * H
+    assert nudge.annotate({"prs": [_pr(1, head="b")]})["prs"][0]["held"] is None

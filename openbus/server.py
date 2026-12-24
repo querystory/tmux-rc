@@ -1023,6 +1023,8 @@ async def _nudging() -> None:
     """The merge nudge's look at the Ready list (merge_nudge.py): reading it keeps it fresh."""
     while True:
         await asyncio.sleep(merge_nudge.EVERY)
+        if not app.state.pr_board.export.source:  # no export: no PR is ever Ready
+            continue
         try:
             await asyncio.to_thread(lambda: app.state.nudge.check(get_prs()))
         except Exception:

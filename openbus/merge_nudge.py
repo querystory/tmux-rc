@@ -10,17 +10,37 @@ silent for the same set (restarts re-notifying old asks was a standing complaint
 A hold is the user's "not yet" on one PR, kept while its head stays put: "held" with a reason
 (its session was sent the reason to fix, and to turn into a rule), or "later" until a time. A
 held PR leaves the batch; a later one rejoins it when its time comes, which re-tells, since the
-batch grew. The holds are also the record of every no, newest last, so the view can show it."""
+batch grew. The holds are also the record of every no, newest last, so the view can show it.
+
+How long a PR has waited counts from its last commit or review (the PR view's `since`), not from
+the moment it turned Ready: the export dates those, and nothing dates a thread resolved."""
 from __future__ import annotations
 
+import logging
+import math
 import os
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlencode
 
 from .scratch import load, save
 
-HOURS = float(os.environ.get("TMUXRC_MERGE_NUDGE_HOURS") or 12)
+logger = logging.getLogger(__name__)
+
+
+def _hours(said: str) -> float:
+    try:
+        hours = float(said)
+    except ValueError:
+        hours = math.nan
+    if not math.isfinite(hours) or hours < 0:
+        logger.warning("TMUXRC_MERGE_NUDGE_HOURS=%r is no number of hours: 12 it is", said)
+        return 12
+    return hours
+
+
+HOURS = _hours(os.environ.get("TMUXRC_MERGE_NUDGE_HOURS") or "12")
 EVERY = 300  # seconds between two looks
 KEEP = 500  # holds kept in the record
 
@@ -33,30 +53,40 @@ class Nudge:
     def __init__(self, store: Path, send, wake, clock=time.time):
         self.store, self.send, self.wake, self.clock = store, send, wake, clock
         self.shown: dict | None = None  # what /api/state carries: the batch, while there is one
+        self._lock = threading.Lock()  # each change to the store reads and writes it whole
+
+    def _change(self, change) -> None:
+        with self._lock:
+            save(self.store, change(load(self.store, {})))
 
     def hold(self, repo: str, number: int, head: str, reason: str, until: float | None) -> dict:
         """Record the user's hold on a PR at `head`: "later" until `until`, else "held"."""
-        data = load(self.store, {})
-        held = {"pr": f"{repo.lower()}#{number}", "head": head, "reason": reason.strip(),
+        pr = f"{repo.lower()}#{number}"
+        held = {"pr": pr, "head": head, "reason": reason.strip(),
                 "at": self.clock(), "until": until, "kind": "later" if until else "held"}
-        save(self.store, {**data, "holds": [*data.get("holds", []), held][-KEEP:]})
+        # Out of what was told, too: back, however soon, it is news again.
+        self._change(lambda data: {**data, "holds": [*data.get("holds", []), held][-KEEP:],
+                                   "told": [t for t in data.get("told", [])
+                                            if t.partition("@")[0] != pr]})
         return held
 
     def annotate(self, report: dict) -> dict:
         """Each PR of GET /api/prs with the hold that stands on it, if one does: the latest made
-        on its head whose time has not come."""
+        on its head, until its time comes."""
         now, holds = self.clock(), load(self.store, {}).get("holds", [])
         for p in report["prs"]:
-            p["held"] = next((h for h in reversed(holds) if h["pr"] == _key(p)
-                              and h["head"] == p["head"] and (h["until"] or now + 1) > now), None)
+            h = next((h for h in reversed(holds) if h["pr"] == _key(p) and h["head"] == p["head"]),
+                     None)
+            p["held"] = h if h and (h["until"] or now + 1) > now else None
         return report
 
     def check(self, report: dict) -> None:
         """Tell the user of the Ready batch, if it grew since last told (annotate()d `report`)."""
-        if not report["complete"]:  # a half-read list would shrink the batch, then regrow it
+        # A half-read list would shrink the batch, then regrow it; one that failed may be old.
+        if not report["complete"] or report["failed"]:
             return
         now, data = self.clock(), load(self.store, {})
-        due = [p for p in report["prs"] if p["group"] == "ready" and not p["held"]
+        due = [p for p in report["prs"] if p["group"] == p["state"] == "ready" and not p["held"]
                and now - p["since"] >= HOURS * 3600]
         batch = sorted(f"{_key(p)}@{p['head']}" for p in due)
         are = f"{len(due)} PRs are" if len(due) > 1 else "1 PR is"
@@ -72,4 +102,4 @@ class Nudge:
                 "tag": "merge-nudge",
                 "url": "/m#" + urlencode({"view": "prs"}), "actions": []}):
             return  # no device, or a full queue: told on the next look
-        save(self.store, {**data, "told": batch})
+        self._change(lambda data: {**data, "told": batch})

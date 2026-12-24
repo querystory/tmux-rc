@@ -225,3 +225,26 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     assert.equal(asked.filter((url) => url.includes("413")).length, 1); // a minute's answer, however often it is opened
   } finally { await demo.close(); }
 });
+
+test("Not yet and Later open a form on a Ready line, and Later holds it until the time typed", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const held = [];
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.route("**/api/prs/hold", async (route) => {
+      held.push(route.request().postDataJSON()); await route.fulfill({ json: {} });
+    }));
+    const line = page.locator(".prs-view article", { hasText: "#413" });
+    await line.locator("[data-pr-open]").click();
+    await line.getByRole("button", { name: "Not yet" }).click();
+    assert.ok(await line.locator("textarea").evaluate((t) => t === document.activeElement));
+    await line.getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await line.locator(".pr-hold").count(), 0);
+    await line.getByRole("button", { name: "Later" }).click();
+    await line.locator("input[name=when]").fill("tonight");
+    await line.locator(".pr-hold [type=submit]").click();
+    await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Held until"));
+    assert.equal(held.length, 1);
+    assert.deepEqual([held[0].number, held[0].head, held[0].reason], [413, (413).toString(16).padStart(40, "0"), ""]);
+    assert.equal(new Date(held[0].until * 1000).getUTCHours(), 22); // tonight, in the browser's UTC
+  } finally { await demo.close(); }
+});
