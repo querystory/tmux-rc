@@ -157,8 +157,8 @@ def _invalid(every: list) -> str | None:
             if extra := set(t) - _CHECKS - {"say", "sends"}:
                 return f"{where}: {sorted(extra)} are not checks the scorer reads"
             for key in _CHECKS & set(t):
-                if key == "sent" and not t[key] and (sends if count(sends) else sends[0]):
-                    return f"{where}: sent needs a message to accept"
+                if key in ("sent", "to") and not t[key] and (sends if count(sends) else sends[0]):
+                    return f"{where}: {key} needs an entry when the turn must send"
                 if not (isinstance(t[key], list) and all(map(words, t[key]))):
                     return f"{where}: {key} must be a list of strings"
     return None

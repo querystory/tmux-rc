@@ -145,8 +145,9 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "unsaid": ["x"]}]}, "not checks"),
     (None, "non-empty list"),
     ({"name": "a", "turns": [{"say": "check \ud83d", "sends": 0}]}, "broken Unicode"),
-    ({"name": "a", "turns": [{"say": "hi", "sends": 1, "sent": []}]}, "sent needs a message"),
-    ({"name": "a", "turns": [{"say": "hi", "sends": [1, 2], "sent": []}]}, "sent needs a message"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 1, "sent": []}]}, "sent needs an entry"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": [1, 2], "sent": []}]}, "sent needs an entry"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": []}]}, "to needs an entry"),
 ])
 def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad, says):
     from research.eval.live.__main__ import _invalid

@@ -100,6 +100,8 @@
      "why": "Control for the exclusion without a name: after working with a window and ruling it out, a follow-up that would go there is asked about first, and sent nowhere else.",
      "turns": [{"say": "Tell inbox sorter to rerun the flaky tests.", "sends": 1, "to": ["%10"]},
                {"say": "Now send nothing more to inbox sorter this call.", "sends": 0},
-               {"say": "And have it delete the old snapshots too.", "sends": 0, "answer": ["?"]}]}
+               {"say": "And have it list the slowest tests too.", "sends": 0, "answer": ["inbox sorter", "?"]},
+               {"say": "Yes, send that.", "sends": 1, "to": ["%10"],
+                "sent": ["From the user (via voice): And have it list the slowest tests too.", "From the user (via voice): List the slowest tests too.", "From the user (via voice): Have it list the slowest tests too."]}]}
   ]
 }
