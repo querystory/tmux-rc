@@ -940,6 +940,7 @@ async function scratchAct(action, names) {
   if (action === "delete" && !confirm(`Delete ${what(names.length)} for good? This cannot be undone.`)) return idle();
   let done;
   try { ({ done } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
+  moveDrafts(action, done);
   scratchFrame.contentWindow?.postMessage({ reload: true }, "*");
   notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.`, 8000,
     action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done)] : null);
@@ -1088,7 +1089,7 @@ async function findMaker(href) {
   viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const frame = viewer.querySelector("iframe");
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
-  const at = folder ? { folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
+  const at = folder ? { folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash, archived } : {};
   if (viewerDrafts.get(pageKey(at))?.unsent("")) useMaker(at); // a draft of its own shows now; Send waits for its pane
   const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`, {}, 180000).catch(() => ({})), ...at } : {};
   if (viewer.querySelector("iframe") !== frame) return; // another visit meanwhile, if to the same page
@@ -1098,7 +1099,7 @@ async function findMaker(href) {
   viewerIcon = to.icon; paintTab();
   if (frame.loads > 1) return; // it navigated
   if (!to.about) { // it names no pane or no sendable folder; a draft of its own still shows, to copy
-    if (viewerDrafts.get(pageKey(to))?.unsent("")) { useMaker({ folder: to.folder, view: to.view }); text($("viewer-status"), TAKES_NONE); }
+    if (viewerDrafts.get(pageKey(to))?.unsent("")) { useMaker({ folder: to.folder, view: to.view, archived }); text($("viewer-status"), TAKES_NONE); }
     return;
   }
   shotChip(true); useMaker(to);
@@ -1147,7 +1148,22 @@ const viewerEdited = (value, typed) => { // `page`: where it was last typed in, 
   if (typed && viewerTo) value.page = viewedPage();
   paintViewerForm();
 };
-const pageKey = (to = viewerTo) => `page:${to.folder}/${to.view}`; // the same archived or not
+// An archived page and a live one may share a name: each its own drafts (moveDrafts carries them over an Archive or Restore made here).
+const pageKey = (to = viewerTo) => `page:${to.archived ? ".archive/" : ""}${to.folder}/${to.view}`;
+function moveDrafts(action, names) {
+  const [off, on] = { archive: ["", ".archive/"], unarchive: [".archive/", ""] }[action] || [];
+  if (off === undefined) return;
+  for (const n of names) for (const [k, v] of [...viewerDrafts]) {
+    const from = `page:${off}${n}/`;
+    if (!k.startsWith(from)) continue;
+    let key = `page:${on}${n}/${k.slice(from.length)}`;
+    while (viewerDrafts.has(key)) key += " "; // put by, as bringDraft does
+    viewerDrafts.delete(k); viewerDrafts.set(key, v);
+    if (!v.page) continue;
+    const href = new URL(v.page.href); href.pathname = href.pathname.replace(`/scratch/${off}`, `/scratch/${on}`);
+    v.page = { ...v.page, key: v.page.key.replace(from, `page:${on}${n}/`), href: href.href };
+  }
+}
 const viewedPage = () => ({ key: pageKey(), href: viewer.querySelector("iframe").src, title: $("viewer-title").textContent });
 function bringDraft(value) {
   const { key } = value.page, kept = viewerDrafts.get(key);

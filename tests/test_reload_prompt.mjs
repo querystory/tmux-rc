@@ -434,3 +434,31 @@ test("a shared link waiting for a pane, until its notice is cancelled", opts, as
   await page.locator("#notice button").click();
   assert.equal(await reload(page), "");
 });
+
+test("an archived page and a live one of its name keep their own drafts; an Archive here takes its along", opts, async () => {
+  const archived = "/scratch/.archive/checkout-variants/";
+  const page = await open(`#view=scratch&open=${VARIANTS}`, { prepare: (p) => p.route("**/api/scratch", (route) => route.request().method() === "POST"
+    ? route.fulfill({ json: { done: JSON.parse(route.request().postData()).names } }) : route.fallback()) });
+  await typeUnder(page, "use the second");
+  await reload(page); await tap(page, DRAFT); // the page's own draft from now on
+  await says(page, "#viewer-reply", "use the second");
+  await closeViewer(page);
+  const gallery = () => page.frames().find((f) => new URL(f.url()).pathname === "/scratch/");
+  const view = async (href) => {
+    const asked = page.waitForResponse((r) => r.url().includes("/api/scratch/checkout-variants/pane"));
+    await gallery().evaluate((open) => parent.postMessage({ open }, "*"), href);
+    await asked;
+  };
+  await view(archived); // the archived page of that name: none of the live one's draft
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator("#viewer-reply").isVisible(), false);
+  await closeViewer(page);
+  await gallery().evaluate(() => parent.postMessage({ scratch: "archive", names: ["checkout-variants"] }, "*"));
+  await page.waitForFunction(() => document.getElementById("notice").textContent.startsWith("Archived 1 page."));
+  await view(archived);
+  await says(page, "#viewer-reply", "use the second");
+  await closeViewer(page);
+  await view(VARIANTS); // a new live page of its name starts empty
+  await page.locator("#viewer-reply").waitFor();
+  assert.equal((await page.locator("#viewer-reply").textContent()).replace(/​/g, ""), "");
+});
