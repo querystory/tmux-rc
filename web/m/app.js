@@ -1191,9 +1191,11 @@ $("viewer-form").onsubmit = async (event) => {
   moving = null;
   if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
-  const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
+  const value = viewerDrafts.get(viewerKey(p));
+  if (value.loading) return text($("viewer-status"), "Loading pasted image…");
+  const sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // Only on the visit it was sent from, and "Sent" not over a next draft typed meanwhile.
-  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent ? KEPT : value.segments().length ? "" : "Sent");
+  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent ? KEPT : value.segments().length || value.loading ? "" : "Sent");
 };
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
@@ -2305,9 +2307,11 @@ const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal be
 // `fields`: from the scratch viewer, `scratch` (the folder, which the server names at the
 // message's start) and `shot` and `view` (the size, theme and page to attach a screenshot of).
 async function compose(id, value, birth, fields = {}) {
+  const secret = value === $("secret");
+  if (!secret && value.loading) { notice("Loading pasted image…", 4000); return false; }
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && rawNeedsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
-  const secret = value === $("secret"), sent = secret ? value.value : value.segments();
+  const sent = secret ? value.value : value.segments();
   if (secret) value.value = "";
   else value.replace([]);
   sending = true;
@@ -2323,7 +2327,7 @@ async function compose(id, value, birth, fields = {}) {
       return request(paneUrl(id, "compose"), { method: "POST", body: form }, 45000);
     });
     // Not over a next draft typed while this one went: that one is unsent.
-    if (active === id && !(secret ? value.value : draft(id).segments().length)) text($("draft-status"), "Sent");
+    if (active === id && !(secret ? value.value : draft(id).segments().length || draft(id).loading)) text($("draft-status"), "Sent");
     settle(true); startState();
     return true;
   } catch (error) {
@@ -2331,8 +2335,9 @@ async function compose(id, value, birth, fields = {}) {
     // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
     // The viewer's composer keeps its own.
     const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
+    const wasLoading = !secret && owner.loading;
     if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
-    else owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
+    else owner.prepend(sent);
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
     // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
     // into the composer it came from (not a scratch message, whose page and screenshot can
@@ -2340,7 +2345,7 @@ async function compose(id, value, birth, fields = {}) {
     // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
     if (!error?.held) notice(KEPT);
     else {
-      const offer = owner === value && !typed.length && !fields.scratch;
+      const offer = owner === value && !typed.length && !wasLoading && !fields.scratch;
       if (active === id) text($("draft-status"), "Held");
       notice(`Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
     }

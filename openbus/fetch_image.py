@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import io
 import socket
-import time
 from ipaddress import ip_address
 from urllib.parse import urljoin, urlsplit
 
@@ -28,6 +27,7 @@ _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 _OCTET_MIMES = frozenset({"", "application/octet-stream", "binary/octet-stream"})
 _HEADERS = {
     "Accept": "image/png,image/jpeg,image/webp,image/gif,*/*;q=0.5",
+    "Accept-Encoding": "identity",
     "User-Agent": "Mozilla/5.0 (compatible; tmux-rc)",
 }
 
@@ -67,7 +67,18 @@ def _is_public(raw: str) -> bool:
     except ValueError:
         return False
     ip = getattr(ip, "ipv4_mapped", None) or ip
-    return ip.is_global and not ip.is_multicast
+    if getattr(ip, "sixtofour", None) or getattr(ip, "teredo", None):
+        return False
+    return (
+        ip.is_global
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not ip.is_unspecified
+        and not getattr(ip, "is_site_local", False)
+    )
 
 
 async def _resolve_public(host: str, port: int, resolve=socket.getaddrinfo) -> list[str]:
@@ -83,6 +94,10 @@ async def _resolve_public(host: str, port: int, resolve=socket.getaddrinfo) -> l
     return ips
 
 
+def _too_big_dimensions() -> tuple[bytes, str, int, int]:
+    raise FetchImageError(413, "image dimensions too large")
+
+
 def _validate_image(data: bytes, max_bytes: int) -> tuple[bytes, str, int, int]:
     try:
         with Image.open(io.BytesIO(data)) as im:
@@ -90,8 +105,10 @@ def _validate_image(data: bytes, max_bytes: int) -> tuple[bytes, str, int, int]:
             if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
                 return _too_big_dimensions()
             fmt = im.format
+            im.verify()
+        with Image.open(io.BytesIO(data)) as im:
+            im.load()
             if fmt in _MIMES:
-                im.verify()
                 return data, _MIMES[fmt], width, height
             out = io.BytesIO()
             png_im = im if im.mode in ("RGB", "RGBA", "L", "LA", "P", "1") else im.convert("RGBA")
@@ -99,37 +116,34 @@ def _validate_image(data: bytes, max_bytes: int) -> tuple[bytes, str, int, int]:
             png = out.getvalue()
     except Image.DecompressionBombError:
         raise FetchImageError(413, "image dimensions too large") from None
-    except (UnidentifiedImageError, OSError, ValueError):
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError):
         raise FetchImageError(415, "response is not a supported image") from None
     if len(png) > max_bytes:
         raise FetchImageError(413, "image too large")
     return png, "image/png", width, height
 
 
-def _too_big_dimensions() -> tuple[bytes, str, int, int]:
-    raise FetchImageError(413, "image dimensions too large")
-
-
-def _check_content_type(header: str) -> None:
-    mime = header.split(";", 1)[0].strip().lower()
+def _check_headers(resp: httpx.Response, max_bytes: int) -> None:
+    raw_len = resp.headers.get("content-length")
+    if raw_len and raw_len.isdigit() and int(raw_len) > max_bytes:
+        raise FetchImageError(413, "image too large")
+    encoding = (resp.headers.get("content-encoding") or "").strip().lower()
+    if encoding and encoding != "identity":
+        raise FetchImageError(415, f"compressed image encoding not supported ({encoding})")
+    mime = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
     if mime in _OCTET_MIMES:
         return
     if not mime.startswith("image/") or mime == "image/svg+xml":
         raise FetchImageError(415, f"URL is not a raster image ({mime})")
 
 
-async def _read_bounded(resp: httpx.Response, max_bytes: int, deadline: float) -> bytes:
-    raw_len = resp.headers.get("content-length")
-    if raw_len and raw_len.isdigit() and int(raw_len) > max_bytes:
-        raise FetchImageError(413, "image too large")
-    _check_content_type(resp.headers.get("content-type", ""))
+async def _read_bounded(resp: httpx.Response, max_bytes: int) -> bytes:
+    _check_headers(resp, max_bytes)
     buf = bytearray()
     async for chunk in resp.aiter_bytes():
-        if time.monotonic() > deadline:
-            raise FetchImageError(504, "timed out fetching image")
-        buf += chunk
-        if len(buf) > max_bytes:
+        if len(buf) + len(chunk) > max_bytes:
             raise FetchImageError(413, "image too large")
+        buf += chunk
     if not buf:
         raise FetchImageError(415, "empty image response")
     return bytes(buf)
@@ -145,12 +159,26 @@ async def fetch(
 ) -> tuple[bytes, str, int, int]:
     """Fetch a public http(s) image with DNS pinning, redirect validation and size cap."""
     cap = min(max_bytes, MAX_FETCH_BYTES)
-    deadline = time.monotonic() + budget
+    try:
+        async with asyncio.timeout(budget):
+            return await _fetch_inner(url, cap, budget, resolve, transport)
+    except TimeoutError:
+        raise FetchImageError(504, "timed out fetching image") from None
+
+
+async def _fetch_inner(
+    url: str,
+    cap: int,
+    budget: float,
+    resolve,
+    transport: httpx.AsyncBaseTransport | None,
+) -> tuple[bytes, str, int, int]:
     current = url
     async with httpx.AsyncClient(
         follow_redirects=False, trust_env=False, transport=transport,
     ) as client:
         for hops in range(MAX_REDIRECTS + 1):
+            client.cookies.clear()
             scheme, host, port, path, query = _parse_url(current)
             ips = await _resolve_public(host, port, resolve=resolve)
             default_port = 443 if scheme == "https" else 80
@@ -162,16 +190,12 @@ async def fetch(
             data: bytes | None = None
             last_connect_err: Exception | None = None
             for ip in ips[:2]:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise FetchImageError(504, "timed out fetching image")
                 ip_host = f"[{ip}]" if ":" in ip else ip
                 authority = ip_host if port == default_port else f"{ip_host}:{port}"
                 target = f"{scheme}://{authority}{path}" + (f"?{query}" if query else "")
                 try:
                     async with client.stream(
-                        "GET", target, headers=headers, extensions=extensions,
-                        timeout=min(remaining, budget),
+                        "GET", target, headers=headers, extensions=extensions, timeout=budget,
                     ) as resp:
                         if resp.status_code in _REDIRECTS:
                             location = (resp.headers.get("location") or "").strip()
@@ -184,7 +208,7 @@ async def fetch(
                             raise FetchImageError(
                                 502, f"image host returned HTTP {resp.status_code}")
                         else:
-                            data = await _read_bounded(resp, cap, deadline)
+                            data = await _read_bounded(resp, cap)
                         last_connect_err = None
                         break
                 except (httpx.ConnectError, httpx.ConnectTimeout) as exc:

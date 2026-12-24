@@ -213,17 +213,17 @@ export function setupSidebar(ctx) {
   function addAnswers(node) {
     node.insertAdjacentHTML("beforeend", `<div class="sb-prs pr-in"></div><div class="sb-replies"></div><form class="sb-compose" hidden><button type="button" class="sb-icon" aria-label="Cancel" title="Cancel">${licon("x", 15)}</button><button type="submit" class="sb-icon primary" aria-label="Send message" title="Send message">${licon("up", 15)}</button></form>`);
     const form = node.querySelector("form");
-    // Pasted images are object URLs: release them with the draft, as pruneDrafts does.
-    const done = (id) => { drafts.get(id)?.files.forEach((_, chip) => URL.revokeObjectURL(chip.src)); drafts.delete(id); if (replyTo === id) replyTo = null; repaint(); };
+    // Pasted images are object URLs (and in-flight fetches): release them with the draft.
+    const done = (id) => { drafts.get(id)?.replace([]); drafts.delete(id); if (replyTo === id) replyTo = null; repaint(); };
     form.querySelector("[type=button]").onclick = () => { ctx.notice(); done(node._p.pane_id); }; // the draft, and any offer to send it anyway
     enterSubmits(form, (target) => !!draft()?.editor.contains(target));
     form.onsubmit = async (event) => {
       event.preventDefault();
       const id = node._p.pane_id, value = drafts.get(id);
-      // Sent: close the Reply, unless more was typed while it went (compose clears as it sends).
+      // Sent: close the Reply, unless more was typed (or is loading) while it went.
       const why = sendBlock({ sending: ctx.sending(), loading: !!value?.loading, empty: !value?.segments().length });
       if (why) ctx.notice(why, 4000);
-      else if (await ctx.compose(id, value) && !value.segments().length) done(id);
+      else if (await ctx.compose(id, value) && !value.segments().length && !value.loading) done(id);
     };
   }
   function updateRow(node, { p, g, card }) {
