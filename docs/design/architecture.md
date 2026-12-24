@@ -132,11 +132,14 @@ feed the LLM economically, not to drive the eyes (that's live mode's job, below)
 
 ```mermaid
 flowchart TD
-  tick["every tick"] --> cap["poll pane metadata<br/>capture-pane (active panes + periodic idle reconcile)"]
+  tick["every tick: poll pane metadata"] --> idle{"settled silent pane<br/>within reconcile window?"}
+  idle -->|yes| skip["reuse cached capture<br/>(skip capture-pane)"]
+  idle -->|no: activity, resize/mode,<br/>tty change, input, or 30s reconcile| cap["capture-pane"]
   cap --> fp["fingerprint:<br/>strip volatile churn<br/>(timers, spinners, token counts)"]
-  fp --> changed{"changed vs<br/>last fingerprint?"}
-  changed -->|no, and no heartbeat due| reuse["reuse cached card<br/>(just tick idle timer)"]
-  changed -->|yes, or heartbeat| parse["LLM parse<br/>→ structured card"]
+  skip --> trigger
+  fp --> trigger{"screen fingerprint changed,<br/>transcript updated,<br/>or forced by input?"}
+  trigger -->|no| reuse["reuse cached card<br/>(tick idle timer + identity)"]
+  trigger -->|yes| parse["LLM parse<br/>→ structured card"]
   parse --> store["update per-pane state<br/>+ append to events log<br/>+ ring-buffer snapshot"]
   reuse --> serve
   store --> serve["/api/state serves the cards"]

@@ -388,6 +388,9 @@ class Watcher:
         # pane_id -> (capture_key, cap_wall_time, quiet_reader, secret_ok, text) from the
         # last real capture_pane, used to skip capture on silent panes.
         self._captured: dict[str, tuple] = {}
+        # pane_id -> capture wall time of the screen last parsed (distinguishes a
+        # skipped-capture transcript parse from a parse of a post-input screen).
+        self._parsed_capture_at: dict[str, float] = {}
         self._listed_at: float | None = None  # monotonic ts of current tick's list_panes
         self._collection_failed = False
         # Last tick's answer to "is a tmux server running at all?" — lets the UI tell a
@@ -1585,6 +1588,7 @@ class Watcher:
             self._parsed_turn,
             self._seen_fp,
             self._captured,
+            self._parsed_capture_at,
             self._parse_fails,
             self._parse_valid,
             self._unchanged_since,
@@ -1873,8 +1877,8 @@ class Watcher:
         - Inventory row is fresh (`captured - _listed_at < POLL_SECONDS`, not delayed
           behind slow LLM parses on other panes).
         - We hold a valid, confirmed, parsed card with a frame and snapshot.
-        - No forced reparse (`_forced_this_tick` / `since` newer than last REAL capture
-          or `parsed_at`) and no pending fit resize.
+        - No forced reparse (`_forced_this_tick` / `since` newer than the capture that
+          was actually parsed) and no pending fit resize.
         - `window_activity`, geometry (`width`, `height`), `in_mode` and `dead` all match.
         - Both `now > activity + 2` and `prev_cap_at > activity + 1`, plus
           `0 <= now - prev_cap_at < IDLE_RECAPTURE_SECONDS`: tmux tracks `window_activity`
@@ -1884,7 +1888,7 @@ class Watcher:
         - Previously confirmed not at a password prompt (`prev_secret_ok`, so a failed
           check retries), and the tty's `quiet` state is readable (when `tty` is set) and
           unchanged — probed only after cheap in-memory checks pass so active panes are
-          never probed twice."""
+          never probed twice, with listing age rechecked after the probe."""
         if (
             cap_key is None
             or pane.id in self._forced_this_tick
@@ -1902,7 +1906,7 @@ class Watcher:
             or "frame" not in cached
             or not self._parse_valid.get(pane.id, False)
             or not self.snapshots.get(pane.id)
-            or (cached.get("parsed_at") or 0) < since
+            or self._parsed_capture_at.get(pane.id, 0.0) < since
             or fit.just_resized(pane.id, captured, consume=False)
         ):
             return None
@@ -1912,7 +1916,6 @@ class Watcher:
             cap_key != prev_key
             or not prev_secret_ok
             or cached.get("secret")
-            or prev_cap_at < since
             or not (
                 0 <= now - prev_cap_at < IDLE_RECAPTURE_SECONDS
                 and now > act_ts + 2.0
@@ -1923,7 +1926,11 @@ class Watcher:
         tty = getattr(pane, "tty", "")
         quiet = (pane.quiet if hasattr(pane, "quiet")
                  else tmux.quiet_reader(tty, getattr(pane, "pid", "") or ""))
-        if quiet != prev_quiet or (tty and quiet is None):
+        if (
+            quiet != prev_quiet
+            or (tty and quiet is None)
+            or (self._listed_at is not None and time.monotonic() - self._listed_at >= POLL_SECONDS)
+        ):
             return None
         # When `tty` is set, `quiet` is a verified bool matching `prev_quiet` and
         # `prev_secret_ok` confirmed no password prompt — skip Pane.secret's tmux calls.
@@ -1955,15 +1962,16 @@ class Watcher:
         generation = self.pane_input_generation(pane.id)  # read first: later input wins
         captured = time.monotonic()  # and what _confirmed's second capture waits out
         cap_key = _capture_key(pane)
-        prev_cap = self._captured.get(pane.id)
         reused = self._reuse_capture(pane, since, now, captured, cap_key)
         if reused is not None:
             text, cached_secret = reused
+            capture_at = self._captured[pane.id][1]
             fp = self._seen_fp[pane.id]
             row = None
             skipped, hold, moved = True, False, False
         else:
             skipped, cached_secret = False, None
+            capture_at = now
             text = tmux.capture_pane(pane.id, mark_dim=True)
             looked = time.monotonic()  # a resize begun before this may be in the capture
             fp = self.frame_fp(text)  # cheap to hold per pane; the checkpoint stores it too
@@ -2044,12 +2052,12 @@ class Watcher:
         # never re-parsed on a timer — that was pure duplicate cost (see the parse-cadence
         # note at the top of this module).
         cached = self._state.get(pane.id)
-        # A skipped-capture transcript parse bumps parsed_at without reading a new screen,
-        # so an input-driven read (`since > 0`) also requires a real capture at >= since.
+        # Key off the capture timestamp that was actually parsed: a skipped-capture
+        # transcript parse bumps parsed_at on old text, and an unchanged reconciliation
+        # capture updates _captured without parsing — neither satisfies phone input.
         forced = (
             pane.id in self._forced_this_tick
-            or ((cached or {}).get("parsed_at") or 0) < since
-            or (since > 0 and prev_cap is not None and prev_cap[1] < since)
+            or self._parsed_capture_at.get(pane.id, 0.0) < since
         )
         # A card checkpointed before frames were kept is read again: a frame taken off
         # today's screen would vouch for a question parsed from an older one.
@@ -2343,6 +2351,8 @@ class Watcher:
         # would promise a summary that never comes.
         if self._parse_valid[pane.id] or retired or "parsed_at" in state:
             state["parsed_at"] = now
+        if self._parse_valid[pane.id] or retired:
+            self._parsed_capture_at[pane.id] = capture_at
         # The input generation and frame this question was read from, on the state itself
         # so they publish with it: input since (a menu answer above all) or a screen that
         # has moved on leaves the question unanswerable from the app (server.send).

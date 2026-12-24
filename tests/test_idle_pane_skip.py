@@ -222,27 +222,37 @@ def test_forced_reparse_and_phone_input_after_transcript_parse_trigger_real_capt
     assert counts["capture"] == 1 and counts["parse"] == 1
 
     # Transcript change on a skipped capture advances parsed_at to 107.1 without taking a
-    # real capture: a phone input queued at since=107.0 must STILL force a fresh real capture!
+    # real capture, and a later reconciliation capture at 135.0 refreshes _captured without
+    # re-parsing an unchanged screen: a phone input queued at since=107.0 must STILL take
+    # a fresh real capture AND re-parse because _parsed_capture_at is still 105.0!
     reply[0] = "Done"
     now[0] = 107.1
     w._tick_pane(_pane(activity="100"))
     assert counts["capture"] == 1 and counts["parse"] == 2
     assert w._state["%1"]["parsed_at"] == 107.1
+    assert w._parsed_capture_at["%1"] == 105.0
 
-    now[0] = 107.3
-    w._tick_pane(_pane(activity="100"), since=107.0)
-    assert counts["capture"] == 2 and counts["parse"] == 3
+    # Reconciliation capture refreshes _captured[1] to 135.0 without parsing.
+    now[0] = 105.0 + W.IDLE_RECAPTURE_SECONDS
+    w._tick_pane(_pane(activity="100"))
+    assert counts["capture"] == 2 and counts["parse"] == 2
+    assert w._captured["%1"][1] == 135.0 and w._parsed_capture_at["%1"] == 105.0
 
-    # Once a real capture ran at >= since (107.3 >= 107.0), subsequent silent tick skips.
-    now[0] = 109.0
+    now[0] = 136.0
     w._tick_pane(_pane(activity="100"), since=107.0)
-    assert counts["capture"] == 2
+    assert counts["capture"] == 3 and counts["parse"] == 3
+    assert w._parsed_capture_at["%1"] == 136.0
+
+    # Once a real capture was parsed at >= since (136.0 >= 107.0), silent tick skips.
+    now[0] = 138.0
+    w._tick_pane(_pane(activity="100"), since=107.0)
+    assert counts["capture"] == 3
 
     # _forced_this_tick forces capture + parse.
-    now[0] = 110.0
+    now[0] = 140.0
     w._forced_this_tick = {"%1"}
     w._tick_pane(_pane(activity="100"))
-    assert counts["capture"] == 3 and counts["parse"] == 4
+    assert counts["capture"] == 4 and counts["parse"] == 4
 
 
 def test_delayed_inventory_row_forces_real_capture(monkeypatch):
@@ -264,17 +274,62 @@ def test_delayed_inventory_row_forces_real_capture(monkeypatch):
     w._tick_pane(_pane(activity="100"))
     assert counts["capture"] == 2
 
+    # A slow quiet probe that pushes listing age past POLL_SECONDS must also force capture.
+    mono = [1000.0]
+    monkeypatch.setattr(W.time, "monotonic", lambda: mono[0])
+    w._listed_at = 1000.0
+    real_quiet = W.tmux.quiet_reader
+
+    def slow_quiet(tty, pid):
+        mono[0] += W.POLL_SECONDS + 0.1  # simulate a slow macOS `ps` fallback
+        return real_quiet(tty, pid)
+
+    monkeypatch.setattr(W.tmux, "quiet_reader", slow_quiet)
+    now[0] = 111.0
+    w._tick_pane(_pane(activity="100"))
+    assert counts["capture"] == 3
+
 
 def test_active_pane_probes_quiet_reader_at_most_once_per_tick(monkeypatch):
+    """Exercise the real `_password_prompt` path (not mocked) and count `_quiet_reader`
+    calls directly, proving `Pane.secret_state` reuses `Pane.quiet` without a duplicate."""
     frame = ["tick 0"]
-    w, counts, now, _quiet, _secret = _harness(monkeypatch, frame, clock=[105.0], quiet=[True])
+    now = [105.0]
+    quiet_calls = 0
+
+    def fake_quiet_reader(tty, pid):
+        nonlocal quiet_calls
+        quiet_calls += 1
+        return True  # raw TUI: enters _password_prompt
+
+    def fake_run(args, **_kw):
+        if args[0] == "display-message":
+            return "0\n"
+        if args[0] == "capture-pane":
+            return "$ ready\n"  # non-password cursor row
+        raise AssertionError(f"unexpected tmux call: {args}")
+
+    monkeypatch.setattr(W.time, "time", lambda: now[0])
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False: frame[0])
+    monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: f"srv:1:{pane.id}")
+    monkeypatch.setattr(W.tmux, "_quiet_reader", fake_quiet_reader)
+    monkeypatch.setattr(W.tmux, "_run", fake_run)
+    monkeypatch.setattr(
+        W, "classify",
+        lambda p, text, **_kw: {
+            "pane_id": p.id, "activity": "idle", "events": [],
+            "label": p.label, "tool": "claude",
+        },
+    )
+    monkeypatch.setattr(fit, "_resized", {})
+    w = Watcher(target=None, use_llm=False)
     w._forced_this_tick = set()
     for i in range(4):
         frame[0] = f"tick {i}"
         now[0] = 105.0 + i * 2.0
-        w._tick_pane(_pane(activity=str(100 + i * 2)))
-    assert counts["capture"] == 4
-    assert counts["quiet"] == 4, "active pane must not probe quiet_reader twice in one tick"
+        state = w._tick_pane(_pane(activity=str(100 + i * 2)))
+        assert state["secret"] is False
+    assert quiet_calls == 4, "active pane must call _quiet_reader at most once per tick"
 
 
 def test_fit_just_resized_prevents_skip_without_consuming_settled_token(monkeypatch):
@@ -438,9 +493,9 @@ def test_forget_cleans_up_captured_store(monkeypatch):
     w, counts, now, _quiet, _secret = _harness(monkeypatch, frame, clock=[105.0])
     w._forced_this_tick = set()
     w._tick_pane(_pane(activity="100"))
-    assert "%1" in w._captured
+    assert "%1" in w._captured and "%1" in w._parsed_capture_at
     w._forget("%1")
-    assert "%1" not in w._captured
+    assert "%1" not in w._captured and "%1" not in w._parsed_capture_at
     now[0] = 108.0
     w._tick_pane(_pane(activity="100"))
     assert counts["capture"] == 2
