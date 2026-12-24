@@ -26,3 +26,25 @@ test("another session cancels a pending account step", { skip: !demo && "no Play
     assert.deepEqual(await shown(), { agents: true, step: false });
   } finally { await api.close(); }
 });
+
+test("another session keeps a launcher's account step and the account tapped", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
+  try {
+    const page = await api.open(demo.WIDE, "dark");
+    await page.evaluate(() => document.getElementById("new-window").click());
+    await page.waitForSelector("#launch-dialog .acct-picker", { state: "attached" });
+    await page.click('#launch-choices button[data-provider="claude"]');
+    const other = page.locator('#launch-dialog .acct-pick button[aria-pressed="false"]').first();
+    const dir = await other.getAttribute("data-dir");
+    await other.click();
+    const shown = () => page.evaluate(() => ({ agents: !document.getElementById("launch-choices").hidden,
+      step: !document.querySelector("#launch-dialog .acct-picker").hidden,
+      pick: document.querySelector('#launch-dialog .acct-pick [aria-pressed="true"]')?.dataset.dir }));
+    const want = { agents: false, step: true, pick: dir };
+    assert.deepEqual(await shown(), want);
+    for (const session of await page.$$eval("#launch-session option", (o) => o.map((x) => x.value))) {
+      await page.selectOption("#launch-session", session);
+      assert.deepEqual(await shown(), want, `session ${session || "New session…"}`);
+    }
+  } finally { await api.close(); }
+});
