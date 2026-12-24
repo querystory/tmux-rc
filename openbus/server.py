@@ -1048,7 +1048,7 @@ class HoldBody(BaseModel):
     number: int
     head: str = Field(max_length=80)
     reason: str = Field("", max_length=2000)
-    until: float | None = None  # a "Later": when it may ask again
+    until: float | None = Field(None, allow_inf_nan=False)  # a "Later": when it may ask again
 
 
 @app.post("/api/prs/hold")

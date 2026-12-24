@@ -45,7 +45,7 @@ export function later(said, now = new Date()) {
   const s = said.toLowerCase().trim(), wait = s.match(/^in (\d+) ?(m|mins?|minutes?|h|hrs?|hours?|d|days?)$/), at = new Date(now);
   if (wait) return now / 1000 + wait[1] * { m: 60, h: 3600, d: 86400 }[wait[2][0]];
   // A clock time is one with am/pm or minutes, a real one: a bare number may be anything.
-  const day = DAYS.indexOf(s.match(/\b(sun|mon|tue|wed|thu|fri|sat)(?:[a-z]*day)?\b/)?.[1]), m = s.match(/(?:^|\s)(\d{1,2})(?::(\d\d))?\s*(am|pm)\b/) || s.match(/(?:^|\s)(\d{1,2}):(\d\d)(?![:\d])/);
+  const day = DAYS.indexOf(s.match(/\b(sun|mon|tue|wed|thu|fri|sat)(?:[a-z]*day)?\b/)?.[1]), m = s.match(/(?:^|\s)(\d{1,2})(?::(\d\d))?\s*(am|pm)\b/) || s.match(/(?:^|\s)(\d{1,2}):(\d\d)(?![:\w])/);
   const t = m && (m[3] ? +m[1] >= 1 && +m[1] <= 12 : +m[1] < 24) && +(m[2] || 0) < 60 ? m : null;
   let h = t ? +t[1] : day >= 0 || s.includes("tomorrow") ? 9 : 22;
   if (t?.[3] === "pm" && h < 12) h += 12; else if (t?.[3] === "am" && h === 12) h = 0;
@@ -99,7 +99,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   }
   // The reason goes only to the session on the PR itself, never to a pane that merely listed it.
   async function holdPr(p, form) {
-    const reason = form.reason.value.trim(), until = form.when ? later(form.when.value) : null, { head } = holding.get(p.url) || {};
+    const reason = form.reason.value.trim(), until = form.when ? later(form.when.value) : null, draft = holding.get(p.url), { head } = draft || {};
     const live = !p.listed && pane(p.pane), go = form.querySelector("[type=submit]");
     if (!until && !reason) return notice("Say why not, so its session can fix it.", 4000);
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
@@ -108,7 +108,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     try { await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until }); }
     catch (error) { go.disabled = false; return notice(`Couldn't hold it: ${error.detail || error.message}`); }
     finally { sending.delete(p.url); }
-    holding.delete(p.url);
+    if (holding.get(p.url) === draft) holding.delete(p.url); // not one opened anew meanwhile
     if (live && reason) await deliver(live, task(p, reason, until)); else { notice(until ? `Held until ${when(until)}.` : "Held. No session of its own is open to fix it.", 6000); refresh(); }
   }
   // What was typed in a hold form, put back after a redraw replaced it.
@@ -232,7 +232,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (button?.dataset.act === "send") ask(p, pane(p.pane));
     if (["held", "later", "unhold"].includes(button?.dataset.act)) {
       const line = button.closest("article"); // before render() replaces the button
-      if (button.dataset.act === "unhold") holding.delete(p.url); else holding.set(p.url, { kind: button.dataset.act, head: p.head });
+      if (button.dataset.act === "unhold") holding.delete(p.url); else if (holding.get(p.url)?.kind !== button.dataset.act) holding.set(p.url, { kind: button.dataset.act, head: p.head });
       render(); line.querySelector(".pr-hold :is(input, textarea)")?.focus();
     }
     if (button?.dataset.act !== "resume" || button.disabled) return;

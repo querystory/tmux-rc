@@ -1,5 +1,7 @@
 """The merge nudge (openbus/merge_nudge.py): one ask for the Ready batch, told again only when
 it grows, never on a restart; a hold takes a PR out until its head moves or its time comes."""
+import threading
+
 import pytest
 
 from openbus import merge_nudge
@@ -70,3 +72,23 @@ def test_a_hold_stands_while_its_head_does_and_a_later_until_its_time(tmp_path):
     nudge.hold("example-org/shop", 1, "b", "", 28 * H)
     now[0] = 29 * H
     assert nudge.annotate({"prs": [_pr(1, head="b")]})["prs"][0]["held"] is None
+
+
+def test_a_hold_made_during_a_check_waits_for_it_and_counts(tmp_path):
+    now, sent, holding = [20 * H], [], []
+
+    def send(message):  # mid-check: a hold from the phone must wait, then still re-arm
+        t = threading.Thread(target=nudge.hold, args=("example-org/shop", 1, "a", "", 21 * H))
+        t.start()
+        t.join(0.2)
+        holding.append(t.is_alive())  # waiting on the check
+        sent.append(t)
+        return True
+
+    nudge = Nudge(tmp_path / "n.json", send, lambda: None, lambda: now[0])
+    _look(nudge, _pr(1))
+    sent[0].join()
+    assert holding == [True]
+    now[0] = 22 * H  # the Later is over: news again
+    _look(nudge, _pr(1))
+    assert len(sent) == 2
