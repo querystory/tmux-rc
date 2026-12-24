@@ -53,9 +53,11 @@ stay attached to the same session at the same time.
 - **tmux** — the system of record. Every pane is a running program (an AI agent, a
   shell). tmux-rc reads panes with `capture-pane` (non-disruptive, works from an
   unrelated process) and injects input with `send-keys`. Nothing here holds a pty.
-- **The watcher** — a background poll loop in the daemon. Each tick it captures the
-  target panes, decides whether anything meaningful changed, and (when it did) asks the
-  LLM to turn the raw screen into a structured card. See [the observation loop](#the-observation-loop).
+- **The watcher** — a background poll loop in the daemon. Each tick it polls pane
+  metadata, captures active panes (reusing the previous capture for settled silent panes
+  between periodic reconciliations), decides whether anything meaningful changed, and
+  (when it did) asks the LLM to turn the raw screen into a structured card. See
+  [the observation loop](#the-observation-loop).
 - **The parser LLM** — a small, cheap model given a context-cached prompt. It reads a
   screen of terminal text and returns JSON: a headline, an activity state
   (running / waiting / idle), a pending question with its options, a task list, links,
@@ -132,12 +134,19 @@ feed the LLM economically, not to drive the eyes (that's live mode's job, below)
 
 ```mermaid
 flowchart TD
-  tick["every tick"] --> cap["capture-pane (all panes)"]
+  tick["every tick: poll pane metadata"] --> idle{"settled silent pane<br/>within reconcile window?"}
+  idle -->|yes| skip["reuse cached capture<br/>(skip capture-pane)"]
+  idle -->|no: activity, resize/mode,<br/>tty change, input, or 30s reconcile| cap["capture-pane"]
   cap --> fp["fingerprint:<br/>strip volatile churn<br/>(timers, spinners, token counts)"]
-  fp --> changed{"changed vs<br/>last fingerprint?"}
-  changed -->|no, and no heartbeat due| reuse["reuse cached card<br/>(just tick idle timer)"]
-  changed -->|yes, or heartbeat| parse["LLM parse<br/>→ structured card"]
-  parse --> store["update per-pane state<br/>+ append to events log<br/>+ ring-buffer snapshot"]
+  fp --> moved{"screen moved?"}
+  moved -->|yes| snap["append ring-buffer snapshot"]
+  moved -->|no| trigger
+  snap --> trigger
+  skip --> trigger
+  trigger{"changed vs last parse,<br/>transcript updated,<br/>or forced by input?"}
+  trigger -->|no| reuse["reuse cached card<br/>(tick idle timer + identity)"]
+  trigger -->|yes| parse["LLM parse<br/>→ structured card"]
+  parse --> store["update per-pane state<br/>+ append to events log"]
   reuse --> serve
   store --> serve["/api/state serves the cards"]
 ```

@@ -71,6 +71,10 @@ _PANE_FMT = "\t".join(  # noqa: FLY002
         "#{pane_tty}",
         "#{@tmuxrc-fit}",
         "#{@tmuxrc-name}",  # NAME
+        "#{pane_width}",
+        "#{pane_height}",
+        "#{pane_in_mode}",
+        "#{pane_dead}",
     ]
 )
 # The row the cursor sits on asks for a secret: "[sudo] password for x:", "x@host's
@@ -159,6 +163,18 @@ def _tty_state(tty: str, shell_pid: str) -> tuple[bool, bool, int | None] | None
         return None
 
 
+def quiet_reader(tty: str, shell_pid: str) -> bool | None:
+    """Whether `tty` has a non-shell reader with ECHO off, or None if unreadable.
+    Uses a local termios ioctl plus tcgetpgrp or /proc/<pid>/stat on Linux (falling
+    back to `ps -o tpgid=` where /proc is absent, e.g. macOS), with no tmux calls."""
+    if not tty or not shell_pid:
+        return None
+    try:
+        return _quiet_reader(tty, shell_pid)
+    except _UNREADABLE:
+        return None
+
+
 def _prompt_capture_args(pane_id: str) -> list[str]:
     """tmux command capturing the cursor's whole joined line for _PASSWORD_PROMPT."""
     return ["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", "#{cursor_y}"]
@@ -168,11 +184,13 @@ def _prompt_line(text: str) -> bool:
     return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2]))
 
 
-def _password_prompt(pane_id: str, tty: str, shell_pid: str) -> bool:
+def _password_prompt(
+    pane_id: str, tty: str, shell_pid: str, *, quiet: bool | None = None,
+) -> bool:
     """A quiet reader (above) and the cursor's row ends in a password prompt (see
     Pane.secret). Raises one of _UNREADABLE when it can't tell; each caller picks its
     own default."""
-    if not _quiet_reader(tty, shell_pid):
+    if not (_quiet_reader(tty, shell_pid) if quiet is None else quiet):
         return False
     # The cursor's whole line: a narrow pane wraps a long prompt over several rows, which
     # -J joins. From the top of the screen and a few rows of history, so a prompt's start
@@ -217,6 +235,32 @@ class Pane:
     tty: str = ""  # the pane's pts, read for `secret`
     fit: str = ""  # the width tmux-rc fitted the window to (openbus/fit.py), if it did
     name: str = ""  # the user's own name for the pane (rename), if they gave one
+    # Screen-shape fields that can change capture-pane output without bumping
+    # #{window_activity} (external resize, copy-mode, remain-on-exit): watcher skips
+    # capture only when all of these match the last real capture.
+    width: str = ""
+    height: str = ""
+    in_mode: str = ""
+    dead: str = ""
+
+    @cached_property  # once per listing: shared by secret_state and watcher's skip guard
+    def quiet(self) -> bool | None:
+        return quiet_reader(self.tty, self.pid)
+
+    @cached_property  # cached per Pane until invalidated; the send path always rereads
+    def secret_state(self) -> bool | None:
+        """Password-prompt state for this pane, or None when the check could not be read
+        (unreadable tty or tmux timeout/error). `secret` collapses None to False for the
+        composer UI; the watcher requires `secret_state is False` before caching a
+        negative so a failed check retries on the next tick."""
+        if not self.tty or not self.pid or self.quiet is None:
+            return None
+        if not self.quiet:
+            return False
+        try:
+            return _password_prompt(self.id, self.tty, self.pid, quiet=True)
+        except _UNREADABLE:
+            return None
 
     @cached_property  # cached per Pane until invalidated; the send path always rereads
     def secret(self) -> bool:
@@ -232,10 +276,7 @@ class Pane:
         foreground sample stays unchanged across the batched capture, and otherwise
         leaves it uncached for a fresh check here. Unknown reads as no: this only picks
         the composer, and the send path decides for itself."""
-        try:
-            return _password_prompt(self.id, self.tty, self.pid)
-        except _UNREADABLE:
-            return False
+        return bool(self.secret_state)
 
     @property
     def display_title(self) -> str | None:
@@ -1112,11 +1153,17 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
             if sep:
                 out, prompt_out = head, tail_out
         after = _tty_state(pane.tty, pane.pid)
-        if not after or not after[0]:
+        if not after:
             pane.__dict__["secret"] = False
+            pane.__dict__["secret_state"] = None
+        elif not after[0]:
+            pane.__dict__["secret"] = False
+            pane.__dict__["secret_state"] = False
         elif prompt_out is not None and after == before:
             quiet = after[1] or after[2] != int(pane.pid)
-            pane.__dict__["secret"] = quiet and _prompt_line(prompt_out)
+            val = quiet and _prompt_line(prompt_out)
+            pane.__dict__["secret"] = val
+            pane.__dict__["secret_state"] = val
     if mark_dim:
         return _marked(out, nonce)
     return _ANSI.sub("", _materialize_links(out)).rstrip("\n")
