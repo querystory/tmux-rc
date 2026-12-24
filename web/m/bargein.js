@@ -15,22 +15,22 @@ const QUIET_S = 0.3; // this long without speech, the user has stopped
 
 export function bargeIn() {
   let floor = null, echo = 0.25, speech = 0, gap = 0, state = "idle";
-  // `level` is the RMS of one frame of mic; `played`, of the voice Live played just then.
-  // Returns "duck", "release" (it was nothing), "stop", "ended" (the user has finished), or
-  // nothing.
-  return function frame(level, played) {
+  // `level` is the RMS of one frame of mic, `seconds` long; `played`, of the voice Live
+  // played just then. Returns "duck", "release" (it was nothing), "stop", "ended" (the user
+  // has finished), or nothing.
+  return function frame(level, played, seconds = FRAME_S) {
     floor ??= Math.max(level, MIN_LEVEL / OVER_FLOOR);
     const loud = level > Math.max(MIN_LEVEL, floor * OVER_FLOOR, echo * played * OVER_ECHO);
     if (loud) {
       floor += 0.001 * (level - floor); // a noise that stays becomes the room, slowly
-      speech += FRAME_S; gap = 0;
+      speech += seconds; gap = 0;
       if (state === "idle") { state = "ducked"; return "duck"; }
       if (state === "ducked" && speech >= STOP_S) { state = "stopped"; return "stop"; }
       return undefined;
     }
     floor += (level < floor ? 0.3 : 0.02) * (level - floor);
     if (state === "idle" && played > MIN_LEVEL) echo += 0.05 * (Math.min(level / played, 1) - echo);
-    gap += FRAME_S;
+    gap += seconds;
     if (state === "ducked" && gap > GAP_S) { state = "idle"; speech = 0; return "release"; }
     if (state === "stopped" && gap >= QUIET_S) { state = "idle"; speech = 0; return "ended"; }
     if (state === "idle") speech = 0;

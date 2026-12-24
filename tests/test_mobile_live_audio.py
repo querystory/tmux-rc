@@ -223,7 +223,7 @@ class Context {
   }
   createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
   createGain() {
-    const gain = {gain: {value: 1}, connect() {}, disconnect() {}};
+    const gain = {gain: {value: 1}, connect(to) {this.to = to;}, disconnect() {}};
     (this.gains ||= []).push(gain); return gain;
   }
   // Playback: each source records when it was scheduled and whether it was stopped.
@@ -231,7 +231,7 @@ class Context {
     return {duration: length / rate, getChannelData: () => new Float32Array(length)};
   }
   createBufferSource() {
-    const source = {connect() {}, stop() { this.stopped = true; },
+    const source = {connect(to) {this.to = to;}, stop() { this.stopped = true; },
       start(at) { this.startedAt = at; }};  // not .at: the code under test must set that
     (this.sources ||= []).push(source); return source;
   }
@@ -1018,46 +1018,108 @@ def test_the_user_talking_over_live_ducks_then_stops_it_and_drops_the_rest_of_th
     """GPT-Live keeps streaming the reply the user talked over. The phone's mic ducks Live on
     the user's first loud frame, stops and flushes it a quarter second in, and drops what
     keeps arriving until the user has finished and the voice falls silent, or a moment
-    passes; then it plays again."""
+    passes; then it plays again. Mic audio comes in the worklet's 128-sample blocks."""
     _run_live(r"""
 await document.getElementById('voice-start').onclick();
-sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening'})});
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
 const ctx = contexts[0], duck = ctx.gains[0], tap = worklets[0];
 const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
 const say = (level) => sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: tone(level), sample_rate: 16000})});
-const mic = (level, frames) => { for (let i = 0; i < frames; i++) tap.port.onmessage(
-  {data: new Float32Array(320).fill(level)}); };
+const mic = (level, ms) => { for (let i = 0; i < ms * 16 / 128; i++) tap.port.onmessage(
+  {data: new Float32Array(128).fill(level)}); };
 ctx.currentTime = 0;
 for (let i = 0; i < 30; i++) say(3000);  // three seconds of Live queued
-mic(0.001, 25);  // half a second of a quiet room
+assert.ok(ctx.sources.every((s) => s.to === duck) && duck.to, 'playback goes through the duck');
+mic(0.001, 500);  // half a second of a quiet room
 assert.equal(duck.gain.value, 1);
-mic(0.05, 1);  // the user starts to talk: ducked at once, nothing stopped
+mic(0.05, 24);  // the user starts to talk: ducked at once, nothing stopped
 assert.equal(duck.gain.value, 0.2);
 assert.ok(ctx.sources.every((s) => !s.stopped));
-mic(0.05, 12);  // a quarter second on: everything playing is stopped
-assert.ok(ctx.sources.every((s) => s.stopped));
+mic(0.02, 260);  // quieter syllables, against the ducked voice, still count: a quarter second
+assert.ok(ctx.sources.every((s) => s.stopped));  // in, everything is stopped
 assert.equal(duck.gain.value, 1);
-const count = ctx.sources.length;
+let count = ctx.sources.length;
 for (let i = 0; i < 5; i++) say(3000);  // the cut reply keeps streaming: dropped
-mic(0.05, 20); mic(0.001, 16);  // the user finishes
+mic(0.05, 400); mic(0.001, 320);  // the user finishes
 say(3000);  // still that reply: dropped
 assert.equal(ctx.sources.length, count);
 say(0);  // the voice falls silent between sentences: playing resumes from here
 say(3000);
 assert.equal(ctx.sources.length, count + 2);
+// It fell silent while the user was still talking: the next words are the new reply.
+for (let i = 0; i < 10; i++) say(3000);
+mic(0.05, 320); say(0); mic(0.05, 100); mic(0.001, 320);
+count = ctx.sources.length; say(3000);
+assert.equal(ctx.sources.length, count + 1, 'the reply after a pause plays');
 // A cough ducks and comes back without stopping anything.
-mic(0.001, 10); mic(0.05, 3); mic(0.001, 10);
+mic(0.001, 200); mic(0.05, 60); mic(0.001, 200);
 assert.equal(duck.gain.value, 1);
-assert.ok(ctx.sources.slice(count).every((s) => !s.stopped));
+assert.ok(!ctx.sources.at(-1).stopped);
 // A voice that never falls silent plays again a moment after the user has finished.
-mic(0.05, 15); mic(0.001, 16);
+for (let i = 0; i < 10; i++) say(3000);
+mic(0.05, 300); mic(0.001, 320);
 const stopped = ctx.sources.length;
 say(3000); assert.equal(ctx.sources.length, stopped);
-ctx.currentTime += 2; say(3000); assert.equal(ctx.sources.length, stopped + 1);
-// Muted, the mic hears nothing of the user.
+ctx.currentTime += 2; say(3000); assert.equal(ctx.sources.length, stopped + 1, 'after the cap');
+// Muting mid-duck gives the voice back; muting mid-stop drops only for a moment.
+for (let i = 0; i < 10; i++) say(3000);
+mic(0.001, 200); mic(0.05, 40);
+assert.equal(duck.gain.value, 0.2);
 await document.getElementById('voice-mute').onclick();
-mic(0.05, 20);
 assert.equal(duck.gain.value, 1);
-assert.ok(ctx.sources.slice(stopped).every((s) => !s.stopped));
+mic(0.05, 400);  // muted: the mic hears nothing of the user
+assert.ok(!ctx.sources.at(-1).stopped);
+await document.getElementById('voice-mute').onclick();
+// A question put to a quiet Live drops nothing of the answer.
+ctx.currentTime += 10; mic(0.001, 400); mic(0.05, 600);
+count = ctx.sources.length; say(3000);
+assert.equal(ctx.sources.length, count + 1, 'a question to a quiet Live');
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_live_s_own_voice_echoing_past_its_last_chunk_is_not_the_user():
+    """A chunk that has finished playing still echoes for a moment, after onended took it
+    off the queue; that echo neither ducks nor stops anything."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
+const ctx = contexts[0], duck = ctx.gains[0], tap = worklets[0];
+const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
+const mic = (level, ms) => { for (let i = 0; i < ms * 16 / 128; i++) tap.port.onmessage(
+  {data: new Float32Array(128).fill(level)}); };
+const leak = 0.3 * 3000 / 0x8000;  // a poor echo canceller
+ctx.currentTime = 0;
+for (let i = 0; i < 10; i++) sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(3000), sample_rate: 16000})});
+let ducked = false;
+for (let t = 0; t < 1; t += 0.04) {
+  ctx.currentTime = t; mic(leak, 40); ducked ||= duck.gain.value < 1;
+}
+ctx.currentTime = 1.05; ctx.sources.forEach((s) => s.onended?.());  // all played; still echoing
+mic(leak, 80); ducked ||= duck.gain.value < 1;
+assert.ok(!ducked && ctx.sources.every((s) => !s.stopped));
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_a_voice_with_its_own_interruption_event_is_left_to_it():
+    """Gemini and OpenAI Realtime say when the user talks over them; the phone's own
+    detector stays off, so it never drops the opening of their next reply."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening'})});
+const ctx = contexts[0], tap = worklets[0];
+const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
+const say = (level) => sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(level), sample_rate: 24000})});
+for (let i = 0; i < 10; i++) say(3000);
+for (let i = 0; i < 100; i++) tap.port.onmessage({data: new Float32Array(128).fill(0.05)});
+assert.ok(ctx.sources.every((s) => !s.stopped));
+sockets[0].onmessage({data: JSON.stringify({type: 'interrupted'})});
+const count = ctx.sources.length; say(3000);
+assert.equal(ctx.sources.length, count + 1);
 """)
