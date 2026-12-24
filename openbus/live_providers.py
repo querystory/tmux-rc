@@ -702,6 +702,7 @@ class _OpenAISession:
         self._usage = [0] * len(Split._fields)  # per-response usage summed to totals
         self._active = False  # a response is streaming (response.created … done)
         self._pending = False  # a tool result is waiting for the turn to end
+        self._owed: set[str] = set()  # calls of this turn not answered yet
         self._asks = 0  # our response.create requests, numbered so an error can name one
         self._asked = None  # the request not yet answered by a response.created
 
@@ -805,8 +806,11 @@ class _OpenAISession:
             }
         )
         # Unlike Gemini, Realtime does not continue the turn on its own after a tool
-        # result: ask for the follow-up so the model confirms what it did.
-        await self._respond()
+        # result: ask for the follow-up so the model confirms what it did, once every call
+        # it made together is answered (a recap reads a window and the pages at once).
+        self._owed.discard(call.id)
+        if not self._owed:
+            await self._respond()
 
     async def _respond(self) -> None:
         """Ask for a response. If one is still streaming, asking now is an error
@@ -840,6 +844,7 @@ class _OpenAISession:
                 yield Event("transcript", role="user", text=ev.get("transcript") or "",
                             new_segment=True)  # one completed utterance each
             elif t == "response.function_call_arguments.done":
+                self._owed.add(ev["call_id"])
                 yield Event(
                     "tool_call",
                     call=ToolCall(

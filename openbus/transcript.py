@@ -506,7 +506,7 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False,
         try:
             more = _turns(_entries(path, stamp) if tail == _TAIL
                           else _entries.__wrapped__(path, stamp, tail), reader, merge=not dated)
-        except (AttributeError, KeyError, TypeError, ValueError):
+        except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
             if out is None:
                 raise
             more = None  # a damaged older record: keep what the shorter read found
