@@ -18,7 +18,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(self.registration.showNotification(data.title || "openbus", {
     body: data.body || "A session needs your attention",
     tag: data.tag || "tmux-rc",
-    renotify: true,
+    renotify: !data.silent,  // a quiet re-send (push.py) only refreshes its buttons
+    silent: !!data.silent,
     icon: "/apple-touch-icon.png",
     badge: "/apple-touch-icon.png",
     actions,
