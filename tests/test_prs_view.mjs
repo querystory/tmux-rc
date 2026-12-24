@@ -116,9 +116,10 @@ test("a merge sent shows its line as Merging at once, with no Merge and nothing 
     await press(377); // a Ready one starts it
     await line(414).locator(".pr-name").click(); // Merging: not picked
     assert.equal(await page.textContent(".pr-pick span"), "1 selected");
-    await page.evaluate(() => { document.querySelector(".pr-group[data-group=more]").open = true; return new Promise((done) => setTimeout(done)); }); // drawn on its toggle, a task later
+    await page.evaluate(() => { document.querySelector(".pr-group[data-group=more]").open = true; });
+    await page.locator(".pr-group[data-group=more] article").first().waitFor(); // drawn on its toggle, later
     await page.evaluate(() => { const l = document.querySelector("#landing"); l.scrollTop = l.scrollHeight; });
-    const [last, bar] = await page.evaluate(() => [[...document.querySelectorAll(".prs-view details[open] article")].at(-1), document.querySelector(".pr-pick")].map((n) => n.getBoundingClientRect().toJSON()));
+    const [last, bar] = await page.evaluate(() => [[...document.querySelectorAll(".pr-group[data-group=more] article")].at(-1), document.querySelector(".pr-pick")].map((n) => n.getBoundingClientRect().toJSON()));
     assert.ok(last.bottom <= bar.top, `${last.bottom} > ${bar.top}`);
   } finally { await demo.close(); }
 });
