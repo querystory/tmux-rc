@@ -406,9 +406,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     else if (act === "stop") {
       volume(current, 1);
       if (voiced) {
-        // Everything queued goes, an answer queued behind the cut reply too: what the voice
-        // says after the user stops comes back through the held opening (reopen), the one
-        // path for it, rather than half of it playing while the user still talks.
+        // Everything queued goes, after a pause too: it was sent while the user was talking
+        // (they were from `then`, before the stop), and GPT-Live does not answer over a
+        // speaking user, so it is the cut reply going on, as voice arriving now is
+        // (playAudio). Its answer comes after they stop, through the held opening (reopen).
         silence(current); current.discard = Infinity; current.paused = 0; current.opening = []; current.openingS = 0;
         current.cutFor = 0;
       }
