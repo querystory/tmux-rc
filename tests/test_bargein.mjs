@@ -90,3 +90,16 @@ test("a steady noise that starts during an interruption becomes the room within 
   assert.deepEqual(acts.map(([act]) => act), ["duck", "stop", "ended"]);
   assert.ok(acts[2][1] * FRAME_S < 8, `ended at ${acts[2][1] * FRAME_S} s`);
 });
+
+test("talking on more softly after loud syllables keeps the interruption", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push(act); }
+  for (let i = 0; i < 50; i++) {  // a second of louder syllables
+    const act = heard(Math.floor(i / 5) % 2 ? 0.03 : 0.08, 0, FRAME_S, false); if (act) acts.push(act);
+  }
+  for (let i = 0; i < 100; i++) {  // then two seconds of a softer phrase, still syllables
+    const act = heard(Math.floor(i / 5) % 2 ? 0.01 : 0.02, 0, FRAME_S, false); if (act) acts.push(act);
+  }
+  assert.deepEqual(acts, ["duck", "stop"]);
+});
