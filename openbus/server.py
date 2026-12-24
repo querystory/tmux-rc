@@ -98,6 +98,7 @@ from . import (  # noqa: E402
     antigravity,
     export,
     expunge,
+    fetch_image,
     fit,
     google_quota,
     handoff,
@@ -3290,6 +3291,33 @@ async def client_error(request: Request):
     except Exception:  # the report telemetry must never break the request
         logger.debug("client-error emit failed", exc_info=True)
     return {"ok": True}
+
+
+class FetchImageBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1, max_length=fetch_image.MAX_URL_LENGTH)
+
+
+@app.post("/api/fetch-image")
+async def fetch_remote_image(body: FetchImageBody, request: Request):
+    """Fetch a public http(s) image pasted from clipboard HTML, with SSRF protection."""
+    try:
+        data, mime, width, height = await fetch_image.fetch(
+            body.url, max_bytes=UPLOAD_MAX_BYTES)
+    except fetch_image.FetchImageError as error:
+        _audit(request, "fetch_image", "-", outcome=f"rejected: {error.detail}"[:80])
+        raise HTTPException(error.status, error.detail) from None
+    _audit(request, "fetch_image", "-", detail=f"{mime} {len(data)}B")
+    return Response(
+        data,
+        media_type=mime,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Image-Width": str(width),
+            "X-Image-Height": str(height),
+        },
+    )
 
 
 @app.post("/api/panes/{pane_id}/image")

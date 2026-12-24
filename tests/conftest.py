@@ -1,4 +1,6 @@
+import ctypes
 import os
+import sys
 
 # Before openbus.llm reads these at import: the suite's calls never land in the developer's
 # real metrics log, which `make llm-costs` prices, nor in their trace (empty turns it off),
@@ -10,6 +12,14 @@ os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = ""  # set, so a later .env load can'
 import pytest
 
 from openbus import google_quota, llm, push, session_pins, tmux, transcript, watcher
+
+# no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
+# libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
+if sys.platform == "linux":
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+    prctl.argtypes, prctl.restype = [ctypes.c_int, *[ctypes.c_ulong] * 4], ctypes.c_int
+    if prctl(38, 1, 0, 0, 0):  # PR_SET_NO_NEW_PRIVS
+        raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS")
 
 
 @pytest.fixture(scope="session", autouse=True)

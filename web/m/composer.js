@@ -19,15 +19,183 @@ export function tooBig(files, limit = uploads.limit) {
   const one = files.length === 1 ? files[0] : files.find((file) => file.size > limit);
   return `${one ? `${one.name || "That file"} is` : "These attachments total"} ${mb(one ? one.size : total)}; the limit is ${mb(limit)}.`;
 }
+const MAX_PASTE_IMAGES = 16;
+const PASTE_CONCURRENCY = 4;
+const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "META", "LINK", "TITLE"]);
+const PARA_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "PRE", "HR"]);
+const LINE_TAGS = new Set(["DIV", "LI", "TR", "TABLE", "SECTION", "ARTICLE", "HEADER", "FOOTER", "FIGURE", "FIGCAPTION", "DT", "DD", "UL", "OL"]);
+const MIME_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
+
+function parsePx(value) {
+  if (value == null) return null;
+  const match = String(value).trim().match(/^(\d+(?:\.\d+)?)(?:px)?(?:\s*!important)?$/i);
+  return match ? Number(match[1]) : null;
+}
+function isHidden(el) {
+  if (el.hasAttribute?.("hidden")) return true;
+  return /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(el.getAttribute?.("style") || "");
+}
+function isTinyImg(el) {
+  const style = el.getAttribute?.("style") || "";
+  const stylePx = (prop) => parsePx(style.match(new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, "i"))?.[1]);
+  const w = parsePx(el.getAttribute?.("width")) ?? stylePx("width");
+  const h = parsePx(el.getAttribute?.("height")) ?? stylePx("height");
+  return (w !== null && w <= 2) || (h !== null && h <= 2);
+}
+function usableImageSrc(src, origin) {
+  if (/^https?:\/\//i.test(src)) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif)(?:[;,]|$)/i.test(src)) return true;
+  return !!(origin && src.startsWith(`blob:${origin}/`));
+}
+// Extract ordered { text } and { src, alt } parts from clipboard HTML when it carries at
+// least one usable raster <img>. Returns null otherwise so plain-text pastes stay verbatim.
+export function extractHtmlParts(html, { origin = globalThis.location?.origin || "", parse } = {}) {
+  if (!html || !/<img\b/i.test(html)) return null;
+  const doc = parse ? parse(html) : new DOMParser().parseFromString(html, "text/html");
+  const parts = [];
+  let text = "", started = false, lineStart = true, pending = 0;
+  const flushBreaks = () => {
+    if (!started || !pending) return;
+    text = text.replace(/[ \t]+$/, "") + "\n".repeat(pending);
+    pending = 0; lineStart = true;
+  };
+  const flushText = () => {
+    if (text) { parts.push({ text }); text = ""; }
+  };
+  const emitInline = (chunk, pre) => {
+    const clean = chunk.replace(ZW, "").replace(/\r\n?/g, "\n");
+    if (!clean) return;
+    if (pre) { flushBreaks(); text += clean; started = true; lineStart = clean.endsWith("\n"); return; }
+    let collapsed = clean.replace(/[\t\n ]+/g, " ");
+    if (collapsed === " " && (lineStart || pending > 0 || text.endsWith(" "))) return;
+    flushBreaks();
+    if (lineStart || text.endsWith(" ")) collapsed = collapsed.replace(/^ /, "");
+    if (collapsed) { text += collapsed; started = true; lineStart = false; }
+  };
+  const walk = (node, pre) => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3) { emitInline(child.nodeValue || "", pre); continue; }
+      if (child.nodeType !== 1) continue;
+      const tag = child.nodeName.toUpperCase();
+      if (SKIP_TAGS.has(tag) || isHidden(child)) continue;
+      if (tag === "BR") { if (started) pending = Math.min(pending + 1, 2); continue; }
+      if (tag === "IMG") {
+        if (isTinyImg(child)) continue;
+        const src = (child.getAttribute("src") || "").trim();
+        const alt = (child.getAttribute("alt") || "").trim();
+        if (usableImageSrc(src, origin)) {
+          flushBreaks(); flushText();
+          parts.push({ src, alt }); started = true; lineStart = false;
+        } else if (alt) emitInline(alt, pre);
+        continue;
+      }
+      const isPara = PARA_TAGS.has(tag), isLine = LINE_TAGS.has(tag);
+      if (isPara && started) pending = Math.max(pending, 2);
+      else if (isLine && started) pending = Math.max(pending, 1);
+      if ((tag === "TD" || tag === "TH") && child.previousElementSibling && started && !pending) text += "\t";
+      walk(child, pre || tag === "PRE");
+      if (isPara && started) pending = Math.max(pending, 2);
+      else if (isLine && started) pending = Math.max(pending, 1);
+    }
+  };
+  walk(doc.body || doc, false);
+  text = text.replace(/[ \t]+$/, "");
+  flushText();
+  return parts.some((p) => p.src) ? parts : null;
+}
+function tinyRasterBytes(bytes, mime) {
+  if (mime === "image/gif" && bytes.length >= 10) {
+    const w = bytes[6] | (bytes[7] << 8), h = bytes[8] | (bytes[9] << 8);
+    return w <= 2 || h <= 2;
+  }
+  if (mime === "image/png" && bytes.length >= 24) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return view.getUint32(16) <= 2 || view.getUint32(20) <= 2;
+  }
+  return false;
+}
+export function decodeDataImage(src) {
+  const comma = src.indexOf(",");
+  if (!/^data:/i.test(src) || comma < 0) return null;
+  const meta = src.slice(5, comma).split(";").map((s) => s.trim().toLowerCase());
+  const rawMime = meta[0] === "image/jpg" ? "image/jpeg" : meta[0];
+  if (!MIME_EXT[rawMime]) return null;
+  const base64 = meta.slice(1).includes("base64");
+  const payload = src.slice(comma + 1);
+  let bytes;
+  try {
+    if (base64) {
+      const bin = atob(payload.replace(/\s+/g, ""));
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    } else {
+      const text = decodeURIComponent(payload);
+      bytes = new Uint8Array(text.length);
+      for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i) & 0xff;
+    }
+  } catch { return null; }
+  if (!bytes.length) return null;
+  if (tinyRasterBytes(bytes, rawMime)) return { skip: true };
+  return { file: new File([bytes], `pasted.${MIME_EXT[rawMime]}`, { type: rawMime }) };
+}
+function imageName(src, mime) {
+  try {
+    const seg = decodeURIComponent(new URL(src).pathname.split("/").pop() || "");
+    if (/^[\w.-]{1,80}$/.test(seg) && /\.[a-z0-9]{2,5}$/i.test(seg)) return seg;
+  } catch {}
+  return `pasted.${MIME_EXT[mime] || "png"}`;
+}
+export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin = globalThis.location?.origin || "" } = {}) {
+  if (/^data:/i.test(src)) {
+    const decoded = decodeDataImage(src);
+    if (!decoded) throw new Error("invalid data image");
+    return decoded;
+  }
+  let sameOrigin = false;
+  try {
+    sameOrigin = !!(origin && (src.startsWith(`blob:${origin}/`) || new URL(src).origin === origin));
+  } catch {}
+  const response = sameOrigin
+    ? await fetchImpl(src, { credentials: "same-origin", signal })
+    : await fetchImpl("/api/fetch-image", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: src.split("#", 1)[0] }),
+        signal,
+      });
+  if (!response.ok) {
+    const detail = await response.json().then((body) => body?.detail, () => null);
+    const error = new Error(detail || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  const w = Number(response.headers?.get?.("x-image-width") || 0);
+  const h = Number(response.headers?.get?.("x-image-height") || 0);
+  if ((w > 0 && w <= 2) || (h > 0 && h <= 2)) return { skip: true };
+  const blob = await response.blob();
+  const mime = (blob.type || response.headers?.get?.("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (!/^image\/(png|jpeg|webp|gif)$/.test(mime)) throw new Error("unsupported image type");
+  return { file: new File([blob], imageName(src, mime), { type: mime }) };
+}
+function clipboardImages(data) {
+  const direct = [...(data?.files || [])].filter((file) => file?.type?.startsWith("image/"));
+  if (direct.length) return direct;
+  return [...(data?.items || [])]
+    .filter((item) => item.kind === "file" && item.type?.startsWith("image/"))
+    .map((item) => item.getAsFile?.())
+    .filter(Boolean);
+}
 export class Composer {
   // The Live chat (/live-chat.js) reuses this editor under its own id and label.
-  constructor(changed, error, { id = "reply", label = "Message this pane", max = Infinity, images = false, limit = () => uploads.limit } = {}) {
+  constructor(changed, error, { id = "reply", label = "Message this pane", max = Infinity, images = false, limit = () => uploads.limit, fetchImage = fetchPastedImage } = {}) {
     this.changed = changed;
     this.limit = limit; // the upload cap of the machine this draft goes to
     this.error = error;
     this.max = max; // files one draft may hold (the chat turn limit); the pane composer has none
     this.images = images; // only images (the chat sends them to the model inline); a pane takes any file
+    this.fetchImage = fetchImage;
     this.files = new Map();
+    this.pending = new Map(); // loading placeholder chip -> AbortController
     this.editor = document.createElement("div");
     this.editor.id = id;
     this.editor.contentEditable = "true";
@@ -39,9 +207,7 @@ export class Composer {
     this.editor.onpaste = (event) => {
       event.preventDefault();
       if (this.editor.contentEditable !== "true") return;
-      const files = [...(event.clipboardData?.files || [])].filter((file) => file.type.startsWith("image/"));
-      if (files.length) this.attachMany(files);
-      else this.insert(document.createTextNode(event.clipboardData?.getData("text/plain") || ""));
+      this.paste(event.clipboardData);
     };
     this.editor.ondrop = this.editor.ondragover = (event) => event.preventDefault();
     // Backspace or Delete next to an image removes it and its spacer in one press: iOS spends
@@ -69,10 +235,13 @@ export class Composer {
     }
     const blank = (n) => n?.nodeType === Node.TEXT_NODE && !n.nodeValue.replace(ZW, "");
     while (blank(near)) near = back ? near.previousSibling : near.nextSibling;
-    return this.files.has(near) ? near : null;
+    return this.files.has(near) || this.pending.has(near) ? near : null;
   }
-  // Remove an image and the spacer after it.
+  get loading() { return this.pending.size > 0; }
+  // Remove an image (or loading placeholder) and the spacer after it.
   drop(chip) {
+    const ctl = this.pending.get(chip);
+    if (ctl) { ctl.abort(); this.pending.delete(chip); }
     const after = chip.nextSibling;
     if (after?.nodeType === Node.TEXT_NODE && after.nodeValue.startsWith("\u200B")) after.deleteData(0, 1);
     chip.remove(); this.edited();
@@ -86,7 +255,13 @@ export class Composer {
         chip.parentNode.append(document.createElement("br"));
       }
     }
-    if (!this.segments().length) this.editor.replaceChildren();
+    for (const [chip, ctl] of this.pending) {
+      if (!this.editor.contains(chip)) { ctl.abort(); this.pending.delete(chip); }
+      else if (this.block(chip.parentNode) && !chip.nextElementSibling && !chip.nextSibling?.nodeValue) {
+        chip.parentNode.append(document.createElement("br"));
+      }
+    }
+    if (!this.segments().length && !this.pending.size) this.editor.replaceChildren();
     this.changed(typed);
   }
   saveCaret() {
@@ -106,7 +281,7 @@ export class Composer {
     range.deleteContents(); range.insertNode(node);
     // iOS moves a caret at the boundary after a non-editable chip to before it, so the caret
     // goes inside a zero-width text node that follows the chip.
-    const holder = this.files.has(node) ? spacer() : null;
+    const holder = this.files.has(node) || this.pending.has(node) ? spacer() : null;
     holder && node.after(holder);
     this.edited(); // before the caret is placed, so a chip's filler <br> is already there
     if (!node.isConnected) return; // an empty paste into an empty box, which edited() cleared
@@ -118,18 +293,133 @@ export class Composer {
   // for the rest, rather than dropping them silently.
   attachMany(files) {
     for (const file of files) {
-      if (this.files.size >= this.max) { this.error(`At most ${this.max} images; the rest were not attached.`); return; }
+      if (this.files.size + (this.pending?.size || 0) >= this.max) { this.error(`At most ${this.max} images; the rest were not attached.`); return; }
       this.attach(file);
     }
   }
-  attach(file) {
-    if (!file || this.editor.contentEditable !== "true") return;
-    if (this.images && !/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { this.error("Choose a PNG, JPEG, WebP, or GIF."); return; }
+  validFile(file) {
+    if (!file || this.editor.contentEditable !== "true") return false;
+    if (this.images && !/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { this.error("Choose a PNG, JPEG, WebP, or GIF."); return false; }
     // Chat downscales its images before they go, so the pane's upload cap isn't its; it keeps
     // the original 50 MB guard on what the browser must decode.
     const big = tooBig([file], this.images ? 50 * 2 ** 20 : this.limit());
-    if (big) { this.error(`${big} Not attached.`); return; }
-    this.insert(this.chip(file));
+    if (big) { this.error(`${big} Not attached.`); return false; }
+    return true;
+  }
+  attach(file) {
+    if (this.validFile(file)) this.insert(this.chip(file));
+  }
+  loadingChip(ctl) {
+    const chip = document.createElement("span");
+    chip.className = "attach-chip file loading"; chip.contentEditable = "false"; chip.draggable = false;
+    chip.textContent = "Loading image…"; chip.tabIndex = 0; chip.setAttribute("role", "button");
+    chip.setAttribute("aria-label", "Cancel loading image"); chip.title = "Cancel loading image";
+    const remove = () => {
+      if (this.editor.contentEditable !== "true") return;
+      this.editor.focus({ preventScroll: true }); this.drop(chip);
+    };
+    chip.onclick = remove;
+    chip.onkeydown = (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); remove(); }
+    };
+    this.pending.set(chip, ctl);
+    return chip;
+  }
+  paste(data) {
+    if (!data) return;
+    const files = clipboardImages(data);
+    const html = data.getData?.("text/html") || "";
+    const plain = data.getData?.("text/plain") || "";
+    const parts = html ? extractHtmlParts(html) : null;
+    if (parts && (!files.length || parts.some((p) => p.text?.trim()))) {
+      const htmlImages = parts.filter((p) => p.src);
+      if (files.length && files.length === htmlImages.length) {
+        let index = 0;
+        for (const part of parts) {
+          if (part.text) this.insert(document.createTextNode(part.text));
+          else if (this.files.size + this.pending.size < this.max) this.attach(files[index++]);
+          else { this.error(`At most ${this.max} images; the rest were not attached.`); index++; }
+        }
+        return;
+      }
+      this.pasteHtmlParts(parts);
+      return;
+    }
+    if (files.length) {
+      if (plain.trim() && !(files.length === 1 && plain.trim() === files[0].name)) {
+        this.insert(document.createTextNode(plain));
+      }
+      this.attachMany(files);
+      return;
+    }
+    this.insert(document.createTextNode(plain));
+  }
+  pasteHtmlParts(parts) {
+    const budget = Math.max(0, Math.min(this.max - this.files.size - this.pending.size, MAX_PASTE_IMAGES));
+    const queue = [];
+    let taken = 0, capped = false, failed = 0;
+    for (const part of parts) {
+      if (part.text) { this.insert(document.createTextNode(part.text)); continue; }
+      if (taken >= budget) { capped = true; continue; }
+      if (/^data:/i.test(part.src)) {
+        const decoded = decodeDataImage(part.src);
+        if (decoded?.skip) continue;
+        if (decoded?.file) { if (this.validFile(decoded.file)) { this.insert(this.chip(decoded.file)); taken++; } }
+        else { if (part.alt) this.insert(document.createTextNode(part.alt)); failed++; }
+        continue;
+      }
+      const ctl = new AbortController();
+      const placeholder = this.loadingChip(ctl);
+      this.insert(placeholder);
+      queue.push({ placeholder, ctl, src: part.src, alt: part.alt });
+      taken++;
+    }
+    if (capped) {
+      this.error(this.max < Infinity
+        ? `At most ${this.max} images; the rest were not attached.`
+        : `At most ${MAX_PASTE_IMAGES} pasted images at once; the rest were not attached.`);
+    }
+    if (!queue.length) {
+      if (failed) this.reportPasteFailed(failed);
+      return;
+    }
+    let next = 0, tooLarge = 0;
+    const worker = async () => {
+      while (next < queue.length) {
+        const item = queue[next++];
+        if (!this.pending.has(item.placeholder) || !this.editor.contains(item.placeholder)) continue;
+        try {
+          const result = await this.fetchImage(item.src, { signal: item.ctl.signal });
+          if (!this.pending.has(item.placeholder) || !this.editor.contains(item.placeholder)) continue;
+          this.pending.delete(item.placeholder);
+          if (result?.skip) { this.drop(item.placeholder); continue; }
+          const file = result?.file;
+          if (!file) { this.failPlaceholder(item); failed++; continue; }
+          if (this.files.size >= this.max) { this.drop(item.placeholder); this.error(`At most ${this.max} images; the rest were not attached.`); continue; }
+          if (!this.validFile(file)) { this.drop(item.placeholder); continue; }
+          item.placeholder.replaceWith(this.chip(file));
+          this.edited();
+        } catch (error) {
+          if (item.ctl.signal.aborted || !this.pending.has(item.placeholder) || !this.editor.contains(item.placeholder)) continue;
+          this.pending.delete(item.placeholder);
+          this.failPlaceholder(item);
+          if (error?.status === 413) tooLarge++; else failed++;
+        }
+      }
+    };
+    Promise.all(Array.from({ length: Math.min(PASTE_CONCURRENCY, queue.length) }, worker)).then(() => {
+      if (tooLarge) this.error(tooLarge === 1 ? "A pasted image was too large; not attached." : `${tooLarge} pasted images were too large; not attached.`);
+      if (failed) this.reportPasteFailed(failed);
+    });
+  }
+  failPlaceholder({ placeholder, alt }) {
+    if (alt) placeholder.before(document.createTextNode(alt));
+    this.drop(placeholder);
+  }
+  reportPasteFailed(count) {
+    this.error(count === 1
+      ? "Could not load 1 pasted image (copy it directly if it needs sign-in)."
+      : `Could not load ${count} pasted images (copy them directly if they need sign-in).`);
   }
   // A chip owned by this composer: an image's thumbnail, or a file's name. Its remove
   // handlers update this draft.
@@ -173,6 +463,7 @@ export class Composer {
         const value = child.nodeType === Node.TEXT_NODE && child.nodeValue.replace(ZW, "");
         if (value) { content(); text += value; }
         else if (this.files.has(child)) { content(); flush(); segments.push({ file: this.files.get(child), chip: child }); }
+        else if (this.pending.has(child)) return;
         else if (child.nodeName === "BR") {
           const filler = this.block(node) && index === children.length - 1;
           if (started && !filler) pending++;
@@ -232,8 +523,9 @@ export function quoteOf(selected, max = 280) {
 // Why a Send can't go now, or "" when it can: one answer for both the greyed look and what
 // a tap on it says. A greyed Send with no reason left the user relaunching the app to learn
 // it was waiting on a send that would never finish.
-export function sendBlock({ sending, available = true, online = true, secret = false, empty, big = "" }) {
+export function sendBlock({ sending, loading = false, available = true, online = true, secret = false, empty, big = "" }) {
   if (sending) return "Still sending the last message…";
+  if (loading) return "Loading pasted image…";
   if (!available) return online ? "This pane is not available right now." : "Reconnecting to tmux-rc…";
   if (big) return big;
   return empty ? (secret ? "Type the password first." : "Nothing to send yet.") : "";
