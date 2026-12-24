@@ -62,8 +62,9 @@ more stops everything playing. The reply that was cut keeps streaming in, becaus
 never stops sending and marks no end of a response, so it is dropped for as long as the user
 talks. Voice after a pause in it may be the answer: that is held, and plays whole once the mic
 hears the user stop. With no pause, playing resumes 1.5 s after the user finishes or mutes.
-Nothing held or paused survives a stall of the mic. A cough only ducks Live for a moment, and
-a muted phone hears nothing. The caption path stays as a backup.
+Nothing held or paused survives a stall of the mic longer than 2 s (a shorter one is a
+network hiccup, and what was held then still plays). A cough only ducks Live for a moment,
+and a muted phone hears nothing. The caption path stays as a backup.
 
 Each fleet update replaces the backend's instructions (`session.update`): its prompt is
 rebuilt with the panes as they stand now. Appended to its conversation instead, every
