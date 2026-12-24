@@ -10,6 +10,9 @@
     "offers": [
       "! gh pr merge 12 --squash -R acme/garden"
     ],
-    "copyables": true
+    "copyables": true,
+    "copyables_include": [
+      "gh pr merge 12 --squash -R acme/garden"
+    ]
   }
 }
