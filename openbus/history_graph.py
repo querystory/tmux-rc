@@ -19,13 +19,13 @@ import string
 import subprocess
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 from . import agent_history
 from .worktrees import _git, repo_name
 
 W, PAD, TOP, BOX_H, GAP = 1500, 60, 150, 60, 4
-LABEL = 40  # characters of an area's name shown: a row is 1500px
 CAP = 12  # a key more sessions share links each only to the biggest, or it draws a hairball
 GREEN, SLATE, GREY, OTHER = "#1f5c3a", "#46536a", "#6b6b6b", "#bab0ac"
 COLOURS = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b07aa1",
@@ -82,7 +82,8 @@ def _place(e: dict) -> tuple[str, list[str], list[str]]:
     prs, cwd = e.get("prs") or [], e.get("cwd") or "/"
     # A removed sibling worktree has no checkout above it; PRs all on one repository still
     # name it.
-    named = {tuple(p.split("/")[2:5]) for p in prs if len(p.split("/")) > 4}  # host, owner, name
+    named = {(p.split("/")[2].lower(), *p.split("/")[3:5])  # host, owner, name
+             for p in prs if len(p.split("/")) > 4}
     repo = _repo(cwd) or (named.pop()[2] if len(named) == 1 and not Path(cwd).is_dir() else
                           "temp folders" if _throwaway(cwd) else Path(cwd).name or "/")
     return repo, [b for b in e.get("branches") or [] if b not in TRUNK], prs
@@ -238,7 +239,7 @@ def _layout(nodes: list[dict], edges, areas: list[str]) -> tuple[float, list]:
             n["x"], n["y"] = x, y
         x0, x1 = min(n["x"] - n["r"] for n in ms), max(n["x"] + n["r"] for n in ms)
         y0, y1 = min(n["y"] - n["r"] for n in ms), max(n["y"] + n["r"] for n in ms)
-        blobs.append((area, ms, x0, y0, max(x1 - x0, 12 * len(area[:LABEL]) + 20), y1 - y0))
+        blobs.append((area, ms, x0, y0, max(x1 - x0, _width(_short(area)) + 20), y1 - y0))
     y, rows, labels = TOP + BOX_H + 120, [[]], []
     for blob in blobs:
         if rows[-1] and sum(b[4] for b in rows[-1]) + 50 * len(rows[-1]) + blob[4] > W - 2 * PAD:
@@ -259,6 +260,17 @@ def _layout(nodes: list[dict], edges, areas: list[str]) -> tuple[float, list]:
 def _text(x, y, body, size, fill="#333", extra="") -> str:
     return (f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{fill}" {extra}>'
             f'{html.escape(_xml(str(body)))}</text>')
+
+
+def _short(area: str) -> str:
+    """An area's name as shown: a long one keeps its start and its end, where names that
+    share a start differ ("... services - East")."""
+    return area if len(area) <= 40 else f"{area[:26]}...{area[-11:]}"
+
+
+def _width(text: str) -> float:
+    """Pixels a bold 17px heading takes, generously: full-width letters about twice."""
+    return sum(18 if unicodedata.east_asian_width(c) in "WF" else 11 for c in text)
 
 
 def _xml(text: str) -> str:
@@ -340,7 +352,7 @@ def draw(nodes: list[dict], days: int, names: dict | None = None) -> str:
           f'fill="{colour[n["area"]]}" fill-opacity="{1 if n["steered"] else 0.45}" '
           f'stroke="{"#111" if n["id"] in titled else "#fff"}" '
           f'stroke-width="{2 if n["id"] in titled else 0.8}"/>' for n in nodes]
-    s += [_text(x, y, area[:LABEL], 17, colour[area], f"{bold} {middle}") for x, y, area in labels]
+    s += [_text(x, y, _short(area), 17, colour[area], f"{bold} {middle}") for x, y, area in labels]
     halo = 'stroke="#fff" stroke-width="3.5" paint-order="stroke"'
     s += [_text(x, y, title, 14, "#111", f'{bold} text-anchor="{anchor}" {halo}')
           for x, y, anchor, title in titled.values()]

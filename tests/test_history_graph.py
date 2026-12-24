@@ -152,3 +152,10 @@ def test_characters_xml_forbids_keep_the_svg_valid(graph, tmp_path):
     names = tmp_path / "names.json"
     names.write_text(json.dumps({"w": "Half\ud800 label"}))
     assert "Half label" in graph("--censor", str(names))[0]
+
+
+def test_long_area_names_stay_apart_and_fit():
+    east, west = (f"International order management services - {s}" for s in ("East", "West"))
+    assert history_graph._short(east) != history_graph._short(west)
+    assert len(history_graph._short(east)) <= 40
+    assert history_graph._width("受注" * 20) > history_graph._width("ab" * 20)
