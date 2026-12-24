@@ -154,8 +154,12 @@ def test_characters_xml_forbids_keep_the_svg_valid(graph, tmp_path):
     assert "Half label" in graph("--censor", str(names))[0]
 
 
-def test_long_area_names_stay_apart_and_fit():
-    east, west = (f"International order management services - {s}" for s in ("East", "West"))
-    assert history_graph._short(east) != history_graph._short(west)
-    assert len(history_graph._short(east)) <= 40
+def test_long_area_names_show_whole(graph, tmp_path):
+    names = {}
+    for repo in ("east", "west"):
+        entry(tmp_path, "claude", repo, cwd=f"/srv/example-org/{repo}", typed=1)
+        names[repo] = f"International procurement {repo.title()} delivery services"
+    (tmp_path / "names.json").write_text(json.dumps(names))
+    svg, _ = graph("--censor", str(tmp_path / "names.json"))
+    assert all(f">{name}</text>" in svg for name in names.values())
     assert history_graph._width("受注" * 20) > history_graph._width("ab" * 20)

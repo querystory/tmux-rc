@@ -263,14 +263,13 @@ def _text(x, y, body, size, fill="#333", extra="") -> str:
 
 
 def _short(area: str) -> str:
-    """An area's name as shown: a long one keeps its start and its end, where names that
-    share a start differ ("... services - East")."""
-    return area if len(area) <= 40 else f"{area[:26]}...{area[-11:]}"
+    """An area's name as shown: whole, unless it could not fit a row even alone."""
+    return area if len(area) <= 90 else area[:87] + "..."
 
 
 def _width(text: str) -> float:
-    """Pixels a bold 17px heading takes, generously: full-width letters about twice."""
-    return sum(18 if unicodedata.east_asian_width(c) in "WF" else 11 for c in text)
+    """Pixels a bold 17px heading takes, generously (a row of Ms): full-width letters more."""
+    return sum(18 if unicodedata.east_asian_width(c) in "WF" else 15 for c in text)
 
 
 def _xml(text: str) -> str:
