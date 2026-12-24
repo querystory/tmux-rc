@@ -87,8 +87,12 @@ def test_a_picker_digest_changes_with_anything_drawn_from_its_prompt_down():
     """What /send holds a walk's keys to: the parse's own record of the picker."""
     wait = "Delay?\n❯ Wait 30s\n  Now"
     assert picker_digest(wait, "Delay?") != picker_digest("old output\n" + wait, "Delay?")
-    # A spinner's mark above the picker is no change to it, its words are.
-    assert picker_digest("✻ Done\n" + wait, "Delay?") == picker_digest("✶ Done\n" + wait, "Delay?")
+    # A framed one is held from its top edge: the agent behind it may keep working above.
+    framed = "────\n" + wait
+    assert picker_digest("✻ Busy (59s)\n" + framed, "Delay?") == picker_digest(
+        "✶ Busy (1m 0s)\n" + framed, "Delay?")
+    assert picker_digest(framed, "Delay?") != picker_digest(
+        framed.replace("❯ Wait 30s\n  Now", "  Wait 30s\n❯ Now"), "Delay?")
     assert picker_digest(wait, "Delay?") != picker_digest(wait.replace("30s", "60s"), "Delay?")
     # A replacement drawn with a colour highlight (no glyph) below the old picker.
     assert picker_digest(wait, "Delay?") != picker_digest(wait + "\nNew?\n  Red", "Delay?")
@@ -100,10 +104,6 @@ def test_a_picker_digest_changes_with_anything_drawn_from_its_prompt_down():
     assert picker_digest(dialog, asked) != picker_digest(other, asked)
     long = dialog.replace("────────────────────", "────────────────────" + "\n echo step" * 20)
     assert picker_digest(long, asked) != picker_digest(long.replace("echo", "rm -rf"), asked)
-    # A box with none below ends the picker: a countdown may tick under it.
-    box = "╭────╮\n│ Delay? │\n│ ❯ Now │\n╰────╯\n"
-    ticks = {picker_digest(f"{box}Working ({n}s)", "Delay?") for n in (3, 4)}
-    assert len(ticks) == 1
 
 
 # Claude Code's /resume: a live count after the prompt that the model reads as chrome.
@@ -441,6 +441,14 @@ def test_a_models_index_on_a_marked_picker_lets_the_walk_send(monkeypatch, scree
 def test_a_marked_walk_is_held_to_the_command_above_its_prompt():
     prompt = "May the helper ring the bell?"
     assert picker_digest(RADIO, prompt) != picker_digest(RADIO.replace("touch", "rm"), prompt)
-    ruled = "$ preview chimes\n" + ARROW
+    ruled = ARROW.replace("\n", "\n $ preview chimes\n", 1)
+    footer = ARROW + "\nRing the bell? · Enter to select"  # its closing rule is no top edge
+    assert picker_digest(footer, "Ring the bell?") != picker_digest(
+        footer.replace("   Yes\n → No", " → Yes\n   No"), "Ring the bell?")
+    # The prompt on two rows: which heads the live dialog is unknown, so the whole screen
+    # counts, a timer above either edge included.
+    for twice in ("✻ Busy (59s)\n" + footer, "✻ Busy (59s)\n────\nRing the bell?\n" + ARROW):
+        assert picker_digest(twice, "Ring the bell?") != picker_digest(
+            twice.replace("59s", "1m 0s"), "Ring the bell?")
     assert picker_digest(ruled, "Ring the bell?") != picker_digest(
         ruled.replace("preview", "delete"), "Ring the bell?")

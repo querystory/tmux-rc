@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import queue
@@ -246,7 +247,7 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
         sender._deliver(item, payload, "test-key")
         sender._deliver(item, {**payload, "chat": "card"}, "test-key")
     declarative = {"web_push": 8030, "notification": {
-        "title": "Question", "body": "Ship it?", "tag": "block:%7",
+        "title": "Question", "body": "Ship it?", "tag": "block:%7", "silent": False,
         "navigate": "https://app.example.org/m#pane=%257"}}
     assert sent == [(subscription()["endpoint"], declarative),
                     (subscription()["endpoint"], {**payload, "chat": "card"})] + [
@@ -855,6 +856,29 @@ def test_only_a_menu_question_carries_an_answer_token(monkeypatch, _screen):
         token()
 
 
+def test_a_typed_question_holds_the_whole_screen():
+    """Reply buttons are no dialog: an approval opening below them must change the frame,
+    so a typed question (the default style) keeps the whole normalized screen."""
+    typed = {"prompt": "Which bed?", "options": ["Roses", "Herbs"]}
+    for question in (typed, {**typed, "answer_style": "text"}):
+        assert question_rows(question, f"{'─' * 40}\nWhich bed?\n\nRoses\nHerbs\n") == ""
+
+
+def test_a_prompt_ending_a_paragraph_frames_its_dialog():
+    """The model quotes the question out of the paragraph it ends: the dialog's rows hold,
+    so a timer ticking above its edge leaves the frame alone. With no edge, where the
+    paragraph starts is unknown, so the context before the question still counts."""
+    def screen(timer, done="Pruning", edge="─" * 40):
+        return (f"✻ Baking… ({timer})\n{edge}\n {done} is done. What should I do?\n\n"
+                " ❯ 1. Water the beds\n   2. Rest\n")
+
+    question = {"prompt": "What should I do?", "answer_style": "menu",
+                "options": ["Water the beds", "Rest"]}
+    assert question_rows(question, screen("1m 12s")) == question_rows(question, screen("1m 13s"))
+    assert question_rows(question, screen("1m", edge="")) != question_rows(
+        question, screen("1m", "Weeding", edge=""))
+
+
 def test_send_compares_a_menu_without_widget_rows_losslessly_too(monkeypatch, _screen):
     """A menu with no widget edge has no context, so its frame takes the viewport down to
     its last option verbatim: the command in the conversation above still counts."""
@@ -890,26 +914,12 @@ def test_send_ignores_output_streaming_above_the_menu_s_edge(monkeypatch, _scree
     watcher.states = [waiting(question, screen("Searching related issues"))]
     _screen[0] = screen("Reading related issue 4640")  # streamed on; reparse not landed
     tap, token, sent = _send_app(monkeypatch, watcher)
+    # A frame the screen no longer shows (a new menu drawn below) holds the whole screen.
+    _screen[0] = screen("Searching related issues") + " Switch model?\n"
+    assert tap(token()).status_code == 409
+    _screen[0] = screen("Reading related issue 4640")
     assert tap(token()).status_code == 200
     assert sent == ["1"]
-    menu = {"answer_style": "menu"}
-    codex = "  Run this?\n    cat > R <<EOF\n    ━━━━━━\n    EOF\n\n  1. Yes\n  2. No\n"
-    assert question_rows({**menu, "options": ["Yes", "No"]}, codex) == codex.rstrip("\n")
-    assert question_rows({"answer_style": "text", "options": ["Yes", "No"]}, codex) == ""
-    # The last option's own description is its meaning; the footer below is not.
-    claude = f"{'─' * 9}\n❯ 1. Stage\n     Resets\n  2. Prod\n     Waits 20s\n\nEsc to cancel\n"
-    assert question_rows({**menu, "options": ["Stage", "Prod"]}, claude).endswith(
-        "Prod\n     Waits 20s")
-    # A replacement menu with an extra option, or a new menu below the old one's rows,
-    # is a different screen even though the old question's own rows are all still there.
-    yes_no = {**menu, "options": ["Yes", "No"]}
-    more = codex + "  3. Always\n"
-    assert question_rows(yes_no, more) != question_rows(yes_no, codex)
-    # A rule under the options (AskUserQuestion's) is no edge: the question stays in.
-    ask = f"{'─' * 9}\n Pick one?\n❯ 1. A\n  2. B\n{'─' * 9}\n  3. Chat about this\n"
-    assert question_rows({**menu, "options": ["A", "B"]}, ask) == ask.rstrip("\n")
-    below = f"  1. A\n  2. B\n  3. C\n{codex}"
-    assert question_rows({**menu, "options": ["A", "B", "C"]}, below).endswith("2. No")
 
 
 def test_send_refuses_a_digit_once_the_next_ask_user_question_is_up(monkeypatch, _screen):
@@ -1060,6 +1070,46 @@ def test_a_pane_gone_at_the_claim_refuses_it_as_changed(tmp_path, monkeypatch):
     monkeypatch.setattr(push.tmux, "capture_pane", gone)
     with pytest.raises(ValueError, match="pane has changed"):
         service.answer(sender.payloads[0]["nonce"], 0)
+
+
+def test_a_change_in_recent_scratch_wakes_every_open_app_once(tmp_path):
+    watcher, listed = Watcher(), [{"href": "old/", "updating": ""}]
+    service, _sender = manager(tmp_path, watcher, [100.0])
+    service.scratch, service.recent = tmp_path, lambda: listed
+    service.reread()  # the first scan: a version for the apps to compare with, no wake
+    first = service.recent_rev
+    service.reread()
+    assert service.recent_rev == first
+    assert not hasattr(watcher, "nudged")  # unchanged: no wake
+    listed[0]["updating"] = "adding costs"  # marked updating, or edited, or its agent stopped
+    service.reread()
+    assert service.recent_rev not in ("", first)
+    assert watcher.nudged == 1
+
+
+def test_a_recent_read_held_up_delays_no_alert(tmp_path):
+    held, started, ran = threading.Event(), threading.Event(), []
+
+    def recent():  # held up on a folder's lock, say
+        started.set()
+        held.wait(10)
+        return []
+    service, _sender = manager(tmp_path, Watcher(), [100.0])
+    service.scratch, service.recent = tmp_path, recent
+    service.evaluate = lambda: ran.append("evaluate")
+    service.landed = lambda: ran.append("landed")
+
+    async def run():
+        service.start()
+        try:
+            await asyncio.sleep(2.5)
+            assert started.is_set()  # Recent is held...
+            assert ran.count("evaluate") >= 2  # ...and alerts and the Ready scan still ran
+            assert "landed" in ran
+        finally:
+            held.set()
+            await service.stop()
+    asyncio.run(run())
 
 
 def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
@@ -1340,9 +1390,8 @@ def test_a_turn_already_told_about_never_buzzes_again(tmp_path, monkeypatch):
     assert len(sender.payloads) == 1
     clock[0] += push.ASK_COOLDOWN_SECONDS
     settle(held(), "t1")
-    assert len(sender.payloads) == 2
-    settle(held(ask="Show the files?"), "t1")  # re-read in-run, reworded: the same ask
-    assert len(sender.payloads) == 2
+    settle(held(ask="Show the files?"), "t1")  # re-read in-run, reworded: its buttons anew
+    assert [p["silent"] for p in sender.payloads] == [False, False, True]
     for reworded in (held(), held(ask="Show the files?")):  # a restart, or a version bump
         service, sender = manager(tmp_path, watcher, clock)
         settle(reworded, "t1")
@@ -1365,6 +1414,148 @@ def test_a_turn_already_told_about_never_buzzes_again(tmp_path, monkeypatch):
     watcher.states = idle[:1]
     service.evaluate()
     assert json.loads(service.store.path.read_text())["turns"] == {"%2:123": "i"}
+
+
+def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(tmp_path):
+    """Each re-read may render a long question's prompt anew (a link spelled out, a first
+    line scrolled away) while the restatement the push shows stays put: the same push.
+    One with choices still goes again, since an answer is minted against those exact rows."""
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+
+    def settle(question, turn):
+        watcher.states = [{**waiting(question), "turn": turn}]
+        for _ in range(2):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+
+    def text(prompt, ask="Which shelf gets the new atlas?"):
+        return {"prompt": prompt, "answer_style": "text", "ask": ask}
+
+    settle(text("I sorted the maps. Which shelf gets the new atlas?"), "t0")
+    settle(text("I sorted the [maps](https://example.org/maps). Which shelf?"), "t1")
+    settle(text("Which shelf gets the new atlas?"), "t2")
+    assert [p["body"] for p in sender.payloads] == ["Which shelf gets the new atlas?"]
+    settle(text("Which shelf?", ask="Which shelf gets the old globe?"), "t3")
+    assert len(sender.payloads) == 2
+    clock[0] += push.RATE_WINDOW_SECONDS  # past the rate cap
+    settle(held(prompt="Proceed now?"), "t4")
+    settle(held(prompt="Proceed, then?"), "t5")
+    assert [len(p["actions"]) for p in sender.payloads[2:]] == [2, 2]
+    clock[0] += push.RATE_WINDOW_SECONDS  # two asks the phone cuts off at the same word
+    for tail in ("atlas", "globe"):
+        settle(text("Which shelf?", ask="Which shelf? " + "x" * push.PUSH_BODY_MAX + tail), tail)
+    assert len(sender.payloads) == 5
+    # a picker shows no buttons, yet its rows count
+    for rows in (["north", "south"], ["east", "west"]):
+        settle({"prompt": "Pick a wing", "answer_style": "cursor", "options": rows}, rows[0])
+    assert [p["body"] for p in sender.payloads[5:]] == ["Pick a wing", "Pick a wing"]
+    clock[0] += push.RATE_WINDOW_SECONDS  # rows with no buttons, under a reworded prompt
+    for turn, prompt in (("m0", "Proceed?"), ("m1", "Proceed now?")):
+        settle(held(prompt=prompt, context=None), turn)
+    assert len(sender.payloads) == 8
+    for command in ("ls", "rm"):  # unrestated approvals of two commands: two asks
+        settle(held(command, ask=None), command)
+    assert [p["actions"] for p in sender.payloads[8:]] == [[], []]
+
+
+def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
+        tmp_path, monkeypatch, _screen):
+    """The model rewords a held question's ask and labels on almost every read while its
+    prompt stays put: while the pane holds it unanswered, each change re-sends quietly
+    buttons that answer the ask as it reads now, past the rate cap, cooldown and told turn.
+    Asked again after an answer, a stretch of work or another push, it buzzes."""
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+    monkeypatch.setattr(push.tmux, "send_keys", lambda *a, **k: k["guard"]())
+
+    def settle(ask, turn, prompt="Shall I water the ferns?", scans=2, screen=box("ls"),
+               question=None):
+        question = question or {"prompt": prompt, "answer_style": "text", "ask": ask,
+                                "options": ["Yes", f"No, not {ask}"]}
+        watcher.states = [{**waiting(question, screen), "turn": turn,
+                           "screen": Watcher().frame_fp(screen)}]
+        for _ in range(scans):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+
+    for plant in ("moss", "ivy", "ferns"):  # three buzzes: the rate cap is reached
+        settle(plant, plant, prompt=f"Shall I water the {plant}?")
+    settle("the ferns", "t1")  # reworded: new turn
+    settle("all ferns", "t1")  # reworded: same turn
+    settle("the ferns", "t1")  # and back
+    settle("a fern", "t1", scans=1)  # a reading too brief to settle voids its buttons,
+    settle("the ferns", "t1")  # so they go again once it settles back
+    settle("the ferns", "t2", screen=box("du"))  # output scrolls by: nothing new
+    settle("", "t2", scans=1, screen=box("du"), question=held("du"))  # a brief misread of
+    settle("some ferns", "t2", screen=box("du"))  # the same screen, then new words
+    _screen[0] = box("du")
+    assert service.answer(sender.payloads[-1]["nonce"], 1) == ("%1", "No, not some ferns")
+    service.evaluate()  # sees the answer
+    clock[0] += push.RATE_WINDOW_SECONDS
+    settle("ferns again", "t2b")  # asked again once answered
+    watcher.states = [{**watcher.states[0], "activity": "working"}]
+    service.evaluate()
+    settle("ferns once more", "t3")  # and after a stretch of work
+    clock[0] += push.RATE_WINDOW_SECONDS
+    watcher.states = [{**waiting(), "turn": "t4"}]  # a push without buttons replaces it
+    for _ in range(2):
+        service.evaluate()
+        clock[0] += push.SETTLE_SECONDS
+    settle("ferns at last", "t5")
+    clock[0] += push.ASK_COOLDOWN_SECONDS
+    settle("ferns at last", "t5")  # unchanged on its turn: nothing to refresh
+    # answered at the keys before the transcript caught up
+    settle("moss", "t5", prompt="Shall I water the moss?", scans=1, screen=box("cd"))
+    settle("ferns anew", "t7")  # the same words, other choices: a new question
+    assert [p["silent"] for p in sender.payloads] == [False] * 3 + [True] * 5 + [False] * 5
+
+
+def test_another_command_between_two_alike_ends_the_button_hold(tmp_path):
+    """The normalized screen cannot tell "sleep 10s" from "sleep 20s"; the command can. One
+    answered at the keyboard in between makes the next "sleep 10s" a new ask."""
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+    for command, turn, scans, ask in (("sleep 10s", "t0", 2, "Wait?"), ("sleep 20s", "t0", 1,
+                                      "Wait?"), ("sleep 10s", "t1", 2, "Wait ten seconds?")):
+        watcher.states = [{**waiting(held(command, ask=ask), box(command)), "turn": turn,
+                           "screen": Watcher().frame_fp(box(command))}]
+        for _ in range(scans):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+    assert [p["silent"] for p in sender.payloads] == [False, False]
+
+
+def test_other_rows_under_a_generic_prompt_end_the_button_hold(tmp_path):
+    """"Do 1 now?" means what its row and heading say. Another row 1 is another question,
+    and so is a new screen whose heading differs from the held one, read or not. On one
+    screen a heading omitted or quoted at another length is still the held ask, and the
+    hold keeps the heading it knew."""
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+    for row, subject, ask, turn, screen in (
+            ("Paint the fence", None, "Do 1?", "t0", "front"),
+            ("Mow the lawn", "Front", "Do 1?", "t1", "front"),
+            ("Mow the lawn", None, "1 now?", "t1", "front"),
+            ("Mow the lawn", "Front garden", "Do 1 now?", "t1", "front"),
+            ("Mow the lawn", "Back", "Do 1 now?", "t2", "back"),
+            (None, None, None, "t3", None),  # past the rate cap
+            ("Mow the lawn", None, "Do 1 now?", "t3", "side"),
+            ("Mow the lawn", "Side", "1 now?", "t3", "side"),
+            ("Mow the lawn", None, "Do 1?", "t3", "side"),  # keeps the heading it knew
+            ("Mow the lawn", "Side", "1?", "t3", "side, scrolled")):
+        if row is None:
+            clock[0] += push.RATE_WINDOW_SECONDS
+            continue
+        question = {"prompt": "Do 1 now?", "answer_style": "text", "ask": ask,
+                    "items": ["1. " + row], "subject": subject, "options": ["Yes", "No"]}
+        watcher.states = [{**waiting(question, box(row + screen)), "turn": turn,
+                           "screen": Watcher().frame_fp(box(row + screen))}]
+        for _ in range(2):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+    assert [p["silent"] for p in sender.payloads] == [False, False, True, True, False,
+                                                      False, True, True, True]
 
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):

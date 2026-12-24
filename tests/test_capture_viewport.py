@@ -201,26 +201,35 @@ def test_blank_runs_reach_the_model_as_one_blank_row(monkeypatch):
     assert classify.claude_mode(classify._visible(text)) == "auto mode"
 
 
-def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
-    # A command streaming output into a tall window, its header long gone above the
-    # viewport: the viewport goes whole, history keeps its last HISTORY_ROWS rows, and a dim
-    # run the cut lands in is reopened. The output wraps, so the viewport's 150 rows are 50
-    # captured lines, and history is still counted in captured lines, not topped up.
+def _model_reads(monkeypatch, out: int, draft: str = "", wide: int = 0) -> tuple[str, list[str]]:
+    """A tall window's capture of a command streaming `out` rows, padded to `wide`
+    cells, under an older turn's dim tool output, with `draft` in the input box, and what
+    classify sends the model for it (with itself as prior)."""
     dim = [f"\x1b[2mtool row {i}" for i in range(400)]
-    rows = ["● Bash(pytest -q)", *dim[:-1], dim[-1] + "\x1b[0m",
-            *[f"out {i} ".ljust(200, "x") for i in range(49)], "", "❯ "]
+    rows = [*dim[:-1], dim[-1] + "\x1b[0m", "❯ run the tests", "● Bash(pytest -q)",
+            *[f"out {i}".ljust(wide, "x") for i in range(out)], "", "─" * 40, f"❯ {draft}"]
     monkeypatch.setattr(tmux, "_run", _prints("\n".join(rows) + "\n-1 80\n"))
     text = tmux.capture_pane("%1", mark_dim=True)
     sent = []
     pane = tmux.Pane("work", "0", "bash", "0", "%1", "claude", "t", "/home/x")
     classify.classify(pane, text, lambda system, user: sent.append(user) or {"activity": "idle"},
                       prior=[text])
+    return text, sent
+
+
+@pytest.mark.parametrize(("out", "wide", "first"), [(140, 0, 344), (48, 200, 348)])
+def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch, out, wide, first):
+    # The turn begun on the viewport: the viewport goes whole, history keeps its last
+    # HISTORY_ROWS rows, and a dim run the cut lands in is reopened. Output that wraps fills
+    # the viewport with fewer captured lines, and buys no more history.
+    text, sent = _model_reads(monkeypatch, out, wide=wide)
     view, (_, screen) = tmux.llm_view(text), text.split(tmux.VISIBLE_SCREEN)
     assert view.count(tmux.VISIBLE_SCREEN) == 1 and view.endswith(screen)
     history = view.split(tmux.VISIBLE_SCREEN)[0].split("\n")
     assert sum(map(bool, map(str.strip, history))) == tmux.HISTORY_ROWS
-    assert view.startswith(tmux.DIM_OPEN + "tool row 348\n")
-    assert sent[0].count("tool row 348\n") == 2 and "tool row 347" not in sent[0]  # prior too
+    assert view.startswith(tmux.DIM_OPEN + f"tool row {first}\n")
+    assert sent[0].count(f"tool row {first}\n") == 2  # prior too
+    assert f"tool row {first - 1}\n" not in sent[0]
     panel = f"{tmux.SIDE_PANEL}\nfiles\n{tmux.VISIBLE_SCREEN}"  # goes whole, like the screen
     assert panel in tmux.llm_view(text.replace(tmux.VISIBLE_SCREEN, panel))
     rows = [f"h{i}" for i in range(tmux.HISTORY_ROWS)]  # a marker-only row is not a row of ink
@@ -228,6 +237,34 @@ def test_model_reads_the_screen_and_only_the_history_that_fits(monkeypatch):
     assert tmux.llm_view(marked) == marked
     plain = tmux.strip_dim(text)[-2000:]  # no boundary: all of it is the screen
     assert tmux.llm_view(plain) == plain
+
+
+def test_model_reads_the_opening_of_the_current_turn(monkeypatch):
+    # The turn's prompt scrolled into history: its first TURN_ROWS rows go, unmarked, above
+    # the cut, and the middle of its output and the older turn do not. A draft in the input
+    # box changes nothing.
+    opening = "❯ run the tests\n● Bash(pytest -q)\n" + "".join(f"out {i}\n" for i in range(18))
+    for draft in ("", "next, fix the flaky one"):
+        _, sent = _model_reads(monkeypatch, 300, draft)
+        assert sent[0].count(opening) == 2 and sent[0].count("\nout 18\n") == 0
+        assert "tool row" not in sent[0]
+
+
+def test_turn_opening_keeps_its_marks_from_the_row_the_user_sent():
+    # A dim run that begins in the opening and goes on past it, its close on a blank screen
+    # row: the opening starts at the request, is closed where it is cut, and the rows after
+    # the gap are reopened. A slice wholly inside a run is opened in it too.
+    dim, undim = tmux.DIM_OPEN, tmux.DIM_CLOSE
+    head = ["❯ run the tests", f"{dim}queued: push it", *[f"out {i}" for i in range(300)]]
+    screen = [f"row {i}" for i in range(150)]
+    view = classify._model_view("\n".join([*head, tmux.VISIBLE_SCREEN, undim, *screen]))
+    assert view.startswith(f"❯ run the tests\n{dim}queued: push it\nout 0\n")
+    assert f"\nout 17{undim}\n{dim}out 250\n" in view  # the last HISTORY_ROWS
+    assert view.count(dim) == view.count(undim) == 2
+    assert tmux._balanced(f"{dim}a\n", "b") == f"{dim}b{undim}"
+    head[2:2] = [undim]  # a close alone on a history row is no ink either
+    view = classify._model_view("\n".join([*head, tmux.VISIBLE_SCREEN, *screen]))
+    assert view.startswith(f"❯ run the tests\n{dim}queued: push it\n{undim}\nout 0\n")
 
 
 def test_real_tall_pane_moves_its_top_rows_into_history(tmp_path, monkeypatch):

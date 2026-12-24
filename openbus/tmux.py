@@ -881,6 +881,19 @@ def _reopened(cut: str) -> str:
     return _OPENS[_CLOSES.index(first[1])] + cut if first and first[1] in _CLOSES else cut
 
 
+def _open_run(s: str) -> str:
+    """The open marker of the run marked text `s` ends inside, else ""."""
+    end, last = max((s.rfind(m), m) for m in _MARKERS)
+    return last if end >= 0 and last in _OPENS else ""
+
+
+def _balanced(before: str, cut: str) -> str:
+    """A slice of marked text that follows `before`, opened in the run `before` ends inside
+    and closed in the one it ends inside itself."""
+    cut = _open_run(before) + cut
+    return cut + _CLOSES[_OPENS.index(run)] if (run := _open_run(cut)) else cut
+
+
 def _mark_dim(text: str) -> str:
     """Wrap faint/gray runs in DIM markers: a state machine over SGR codes, leaving
     every escape byte in place for _ANSI to strip afterwards."""
@@ -948,21 +961,34 @@ VIEWPORT_ROWS = 150
 # window's 150-row viewport left. Rows are counted as captured, a wrapped line as one: the
 # cut is for cost, and agent TUIs hard-wrap their output.
 HISTORY_ROWS = 50
+# Past the cut, the current turn's first TURN_ROWS inked rows go too: the row the user sent
+# and the start of the reply, where an agent puts the ask or the PR it opened before a long
+# audit or test log. The log's middle is what the cut drops; the whole turn would keep a
+# running command's output whole, which is most of a tall pane's reads.
+TURN_ROWS = 20
 
 
-def llm_view(text: str) -> str:
+def llm_view(text: str, turn: int = 0) -> str:
     """A marked capture as the model reads it: the history above the VISIBLE_SCREEN
-    boundary cut to its last HISTORY_ROWS inked rows. A side panel above the screen goes
-    whole, uncounted, as does a capture without a boundary, which is all screen."""
+    boundary cut to its last HISTORY_ROWS inked rows, and above them the first TURN_ROWS of
+    a current turn begun `turn` inked rows above the boundary. A row is inked by its text,
+    not its style markers. A side panel above the screen goes whole, uncounted, as does a
+    capture without a boundary, which is all screen."""
     head, mark, screen = text.rpartition(VISIBLE_SCREEN)
     head, panel, side = head.rpartition(SIDE_PANEL)
     head, side = (head, side) if panel else (side, "")
     rows = head.split("\n")
-    inked = [i for i, row in enumerate(rows) if strip_dim(row).strip()]  # a lone marker is no ink
-    if len(inked) <= HISTORY_ROWS:
+    inked = [i for i, row in enumerate(rows) if strip_dim(row).strip()]
+    room, start, opening = HISTORY_ROWS, len(inked) - min(turn, len(inked)), ""
+    if start + TURN_ROWS >= len(inked) - room:  # the turn's opening reaches the cut: no gap
+        room = max(room, len(inked) - start)
+    else:
+        cut = rows[inked[start]:inked[start + TURN_ROWS - 1] + 1]
+        opening = _balanced("\n".join(rows[:inked[start]]), "\n".join(cut)) + "\n"
+    if len(inked) <= room:
         return text
-    kept = "\n".join(rows[inked[-HISTORY_ROWS]:])
-    return _reopened(kept + panel + side + mark + screen)
+    kept = "\n".join(rows[inked[-room]:])
+    return opening + _reopened(kept + panel + side + mark + screen)
 
 
 def _bottom_viewport(out: str, width: int) -> str:
