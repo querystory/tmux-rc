@@ -54,11 +54,11 @@ streams, which would be lower-latency and lower-overhead. We deferred it because
   glance-and-unblock tool, not a live terminal.
 
 Most polls no longer fork. At 200+ panes a forked `tmux` per capture (exec, client
-handshake, teardown) cost several times the capture itself, so by default reads that name
-their target go over one long-lived control-mode client (`openbus/tmux_control.py`): still
+handshake, teardown) cost several times the capture itself, so reads that name
+their target can go over one long-lived control-mode client (`openbus/tmux_control.py`): still
 polling, still `capture-pane`, with the `%output` stream switched off, so no terminal
 emulator. It is an attached client, which is what kept control mode out before, so it only
-ever sits beside a person: read-only, without a size or the session's update-environment,
+ever sits beside a person: without a size or the session's update-environment,
 on the session of the most recently active real terminal, and it leaves the moment any
 terminal detaches or switches session. It therefore never makes a session look attached
 that nobody is on, and `tmux attach`, `exit-unattached` and `destroy-unattached` behave as
@@ -69,7 +69,12 @@ stalled daemon must not keep a server or session alive; a subscription tells the
 either turns on), while the client reconnects, for anything that is
 not a targeted read, and for the focus check when sessions tie within a second (at most
 once a second). What stays visible: tmux lists the client among the session's, and a
-`client-attached` hook runs when it joins. `TMUXRC_TMUX_CONTROL=0` turns it off.
+`client-attached` hook runs when it joins, and tmux can pick it as the "current client" of
+a command run outside tmux (tmux has no way to exclude an attached client from that
+choice), so a `switch-client` or status-line message from a script lands on it while the
+person's terminal sits idle. It cannot be read-only either: tmux checks that flag on the
+chosen client, and every `send-keys` from the command line failed while it was. That cost
+is why it is opt-in (`TMUXRC_TMUX_CONTROL=1`).
 
 Control-mode is the natural post-PoC upgrade; nothing in the state model or the HTTP
 API changes when we swap the watcher's input source.

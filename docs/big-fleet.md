@@ -152,11 +152,12 @@ Why it works this way: [stale sessions](design/stale-sessions.md) and
 - **A digest of what got done.** With [Scratch](scratch.md) set up and [`gh` signed in](getting-started.md#github-cli-optional), `make install-digest`
   adds a daily and a weekly page there, and a card on the dashboard, that sort the
   fleet's changes by theme of work and say what needs you. [Design note](design/digest.md).
-- **Reading panes without a process each.** While a terminal of yours is attached to tmux
-  on its current session (the one you used last), tmux-rc reads panes through one tmux
-  client sitting read-only beside it instead of starting a `tmux` process for every look,
-  which on a few hundred panes is most of its load. It leaves when your terminal does, and
-  stays away while `exit-unattached` or `destroy-unattached` is on, since it must never keep
-  a server or session alive. tmux lists it among the session's clients; if
-  that gets in your way, `TMUXRC_TMUX_CONTROL=0` in `.env` goes back to a process per read.
+- **Reading panes without a process each (opt-in).** With `TMUXRC_TMUX_CONTROL=1` in
+  `.env`, while a terminal of yours is attached to tmux on its current session (the one you
+  used last), tmux-rc reads panes through one tmux client beside it instead of starting a
+  `tmux` process for every look, which on a few hundred panes is most of its load. It leaves
+  when your terminal does, and stays away while `exit-unattached` or `destroy-unattached` is
+  on. The cost: tmux lists it among the session's clients, and while your terminal sits idle
+  a tmux command run outside tmux that acts on "the current client" (`switch-client`, a
+  status-line message, `display-popup`) lands on it instead of your terminal.
   [Design note](design/overview.md#why-polling-rejected-tmux-control-mode-for-the-poc).

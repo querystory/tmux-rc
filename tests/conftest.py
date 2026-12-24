@@ -6,7 +6,8 @@ import pytest
 
 from openbus import google_quota, push, tmux, transcript, watcher
 
-# Commands fork as tests fake them; tests/test_tmux_control.py turns the control client on.
+# Commands fork as tests fake them, even where the developer turned the control client on;
+# tests/test_tmux_control.py turns it on for itself.
 os.environ["TMUXRC_TMUX_CONTROL"] = "0"
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of

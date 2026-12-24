@@ -196,3 +196,19 @@ def test_a_tie_asks_tmux_at_most_once_a_second(monkeypatch):
     clock[0] += 0.6
     assert T.active_pane_id() == "%2"  # a second on: asked again
     assert len(asked) == 2
+
+
+def test_commands_from_the_command_line_still_work_beside_it(server, monkeypatch):
+    """tmux may make the attached client the "current client" of a command run outside
+    tmux; such commands must still run (a read-only client made every send-keys fail)."""
+    pane, client, _ = server
+    monkeypatch.setenv("TMUXRC_TMUX_CONTROL", "1")
+    with person("a"):
+        T._run(["list-sessions"])
+        assert client.own()[1] == "a"
+        sock = os.environ["TMUXRC_TMUX_SOCKET"]
+        for args in (["send-keys", "-t", pane, ""], ["display-message", "-p", "x"],
+                     ["select-pane", "-t", pane], ["send-keys", "-t", pane, "-l", "y"]):
+            done = subprocess.run(["tmux", "-L", sock, *args], capture_output=True, text=True,
+                                  check=False)
+            assert done.returncode == 0, (args, done.stderr)

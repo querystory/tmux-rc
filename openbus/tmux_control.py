@@ -9,10 +9,18 @@ was most of the daemon's child CPU and much of the server's.
 What stays the same: only commands that read (READS) and either name their target or ask a
 server-wide question go this way, so the client's own session never stands in for the one
 tmux calls current. Everything else, and anything while the client is down, forks as before
-(tmux._run). TMUXRC_TMUX_CONTROL=0 turns it off.
+(tmux._run).
+
+Off unless TMUXRC_TMUX_CONTROL=1, because one cost cannot be designed away: tmux has no way
+to keep an attached client out of its choice of "current client". A command run outside
+tmux that needs a client (switch-client, a status-line message, display-popup) goes to the
+most recently active one, and an attached control client counts from the moment it
+attaches, so while the terminal beside it sits idle such a command lands on this client
+instead. It holds no read-only flag for the same reason: tmux checked that flag on the
+chosen client and refused every `send-keys` from the command line.
 
 A control client is an attached client, which kept control mode out before. This one only
-ever sits beside a person: it attaches, read-only, without a size, output or the session's
+ever sits beside a person: it attaches without a size, output or the session's
 update-environment, to the session of the most recently active real terminal, and leaves as
 soon as any terminal detaches or changes session (it comes back beside whoever is left).
 So it never makes a session look attached that no person is on: a plain `tmux attach`,
@@ -117,7 +125,7 @@ class Client:
 
     def run(self, args: list[str], timeout: float = 10.0) -> str | None:
         """The command's stdout, as a forked tmux prints it; None when it must fork."""
-        if os.environ.get("TMUXRC_TMUX_CONTROL") == "0" or not eligible(args):
+        if os.environ.get("TMUXRC_TMUX_CONTROL") != "1" or not eligible(args):
             return None
         with self._lock:
             if not (proc := self._attached()):
@@ -181,7 +189,7 @@ class Client:
             if session != out[-1] or set(ends) - {"0", "off"}:  # booleans print 0
                 return
             proc = subprocess.Popen(
-                [*base, "-C", "attach-session", "-E", "-f", "no-output,ignore-size,read-only",
+                [*base, "-C", "attach-session", "-E", "-f", "no-output,ignore-size",
                  "-t", session], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError):
