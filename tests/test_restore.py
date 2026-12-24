@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -704,22 +705,37 @@ def test_e2e_restored_agent_starts_on_its_recorded_account(server, tmp_path, mon
     assert audits == [("restore_resume", restored, "s1", "skipped: its account dir lacks it")]
 
 
-def test_ready_waits_out_an_external_wait_asks_one_read_and_ends_when_the_agent_leaves(
-        monkeypatch):
-    # Waiting on something external is busy, not the prompt; the watcher's own polling sees
-    # what follows one asked-for read; an agent that has left ends the wait at once.
-    slept, asked = [], []
+def test_ready_waits_out_an_external_wait_and_ends_when_the_agent_leaves(monkeypatch):
+    # Waiting on something external is busy, not the prompt; an agent that has left ends the
+    # wait at once.
+    slept = []
 
     async def sleep(_s):
         slept.append(1)
         if len(slept) == 3:
             watcher.states[0].pop("waiting_on")
     monkeypatch.setattr(R.asyncio, "sleep", sleep)
-    watcher = type("W", (), {"request_reparse": lambda self, pane: asked.append(pane)})()
+    watcher = type("W", (), {})()
     watcher.states = [{"pane_id": "%5", "tool": "claude", "activity": "waiting",
                        "waiting_on": "external"}]
     asyncio.run(R.ready(watcher, "%5"))
-    assert (len(slept), asked) == (3, ["%5"])
-    watcher.states = []
-    asyncio.run(R.ready(watcher, "%5", alive=lambda: False))
     assert len(slept) == 3
+    # An earlier occupant's snapshot, at its prompt, is not the agent launched since.
+    watcher.states = [{"pane_id": "%5", "birth": "1", "tool": "claude", "activity": "idle"}]
+    left = []
+    asyncio.run(R.ready(watcher, "%5", "2", alive=lambda: left.append(1)))
+    assert (len(slept), left) == (3, [1])
+
+
+def test_ready_is_a_minute_on_the_clock_however_slowly_tmux_answers(monkeypatch):
+    monkeypatch.setattr(R, "READY", 0.2)
+    watcher = type("W", (), {"states": []})()
+    release = threading.Event()
+
+    async def timed():
+        start = time.monotonic()
+        await R.ready(watcher, "%5", alive=lambda: release.wait(5))
+        took = time.monotonic() - start
+        release.set()
+        return took
+    assert asyncio.run(timed()) < 2
