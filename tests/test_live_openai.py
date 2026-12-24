@@ -268,6 +268,27 @@ def test_calls_made_together_get_one_follow_up_once_all_are_answered():
     assert asks() == ["response.create"]
 
 
+
+def test_a_call_announced_after_another_was_answered_still_holds_the_follow_up():
+    """The window read is answered while its response still streams; the page lookup is
+    announced after, and the response ends before that lookup is answered: one follow-up,
+    once both are in."""
+    ws = _WS([{"type": "response.created"}, {"type": "response.function_call_arguments.done",
+              "call_id": "c1", "name": "read_pane", "arguments": "{}"}])
+    s = P._OpenAISession(ws)
+    asks = lambda: [e["type"] for e in ws.sent if e["type"] == "response.create"]  # noqa: E731
+    (first,) = _run(_drain(s))
+    _run(s.send_tool_result(first.call, {"status": "ok"}))
+    ws.script += [json.dumps(e) for e in [
+        {"type": "response.function_call_arguments.done", "call_id": "c2",
+         "name": "read_scratch", "arguments": "{}"},
+        {"type": "response.done", "response": {"output": [{"type": "function_call"}]}}]]
+    second = _run(_drain(s))[0]
+    assert asks() == []  # the response ended with the page lookup unanswered
+    _run(s.send_tool_result(second.call, {"status": "ok"}))
+    assert asks() == ["response.create"]
+
+
 def test_unparseable_tool_arguments_pass_through_for_rejection():
     ws = _WS(
         [

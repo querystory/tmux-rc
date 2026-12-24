@@ -685,6 +685,10 @@ def test_the_reader_reads_back_past_a_large_tool_result_for_earlier_turns(tmp_pa
     _write(gone, [big, {"type": "assistant", "message": {"content": "Second."}}])
     with mock.patch.object(transcript._entries, "__wrapped__", lambda *_: ()):
         assert transcript.turns(gone, 3, dated=True) == [("assistant", "Second.", None)]
+    def deep(*_):
+        raise RecursionError  # a deeply nested older record, on the longer read only
+    with mock.patch.object(transcript._entries, "__wrapped__", deep):
+        assert transcript.turns(gone, 3, dated=True) == [("assistant", "Second.", None)]
     assert transcript.turns(path, 1, chars=3, reader=True) == [("assistant", "...\nnd.")]
 
 
