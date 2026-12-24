@@ -188,13 +188,12 @@ def git(*args):
                           text=True).stdout.strip()
 
 
-def checkout(path, origin=None):
-    """A git repository at `path`, its origin set for its main worktree only."""
+def checkout(path, origin, shared=False):
+    """A git repository at `path`, its origin shared by every worktree or its main one's."""
     path.mkdir(parents=True)
     git("init", "-q", path)
     git("-C", path, "config", "extensions.worktreeConfig", "true")
-    if origin:
-        git("-C", path, "config", "--worktree", "remote.origin.url", origin)
+    git("-C", path, "config", *() if shared else ("--worktree",), "remote.origin.url", origin)
     return path
 
 
@@ -202,11 +201,11 @@ def test_repositories_are_told_apart_by_identity_not_name(tmp_path, monkeypatch)
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
     monkeypatch.setattr(history_graph, "_temp", set)  # these checkouts sit under /tmp
     a = checkout(tmp_path / "org-a" / "web", "git@SSH.GITHUB.COM:org-a/web.git")
-    for org, origin in (("org-b", "org-b/web"), ("org-c", "org-b/web")):  # two clones of one
-        checkout(tmp_path / org / "web", f"https://github.com/{origin}.git")
-    for sid in ("org-a", "org-b", "org-c"):
-        entry(tmp_path, "claude", sid, cwd=str(tmp_path / sid / "web"), typed=1,
-              branches=["idea"])
+    b = checkout(tmp_path / "org-b" / "web", "https://github.com/org-b/web.git")
+    c = checkout(tmp_path / "org-c" / "web-copy", "https://github.com/org-b/web.git",
+                 shared=True)  # a second clone of org-b/web, named by its remote, not folder
+    for sid, path in (("org-a", a), ("org-b", b), ("org-c", c)):
+        entry(tmp_path, "claude", sid, cwd=str(path), typed=1, branches=["idea"])
     # A worktree of org-a's checkout that fetches from a fork is still org-a's repository.
     fork = tmp_path / "org-a" / "web-fork"
     git("-C", a, "worktree", "add", "-q", "--orphan", "-b", "fork", fork)
@@ -232,7 +231,7 @@ def test_a_removed_worktree_joins_a_job_whose_checkout_only_an_old_root_names(
         tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
     monkeypatch.setattr(history_graph, "_temp", set)
-    d = checkout(tmp_path / "org-d" / "web", "https://github.com/org-d/web.git")
+    d = checkout(tmp_path / "org-d" / "web", "https://github.com/org-d/web.git", shared=True)
     run = {"entrypoint": "exec", "branches": ["rv"], "ran": 1}
     entry(tmp_path, "codex", "old", cwd=str(d), age=24 * 30, **run)  # outside the window
     entry(tmp_path, "codex", "kid", parent="old", cwd="/srv/elsewhere")  # names no checkout

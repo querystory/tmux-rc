@@ -24,12 +24,6 @@ def _git(*args: str) -> str | None:
         return None
 
 
-def repo_name(path: str, common: Path) -> str:
-    """A checkout's repository name: GitHub's, else its git common dir's folder."""
-    return (github_repository(path) or "").rpartition("/")[2] or (
-        common.parent if common.name == ".git" else common).name.removesuffix(".git")
-
-
 def holding(worktrees: list[dict], cwd: str | None) -> dict | None:
     """The innermost worktree holding cwd."""
     hits = [w for w in worktrees if cwd and (cwd + "/").startswith(w["path"] + "/")]
@@ -61,7 +55,8 @@ def scan(cwds: list[str], stopping: Event, previous: list[dict] = ()) -> list[di
             path = fields.get("worktree")
             if not path or "bare" in fields or "prunable" in fields or not os.path.isdir(path):
                 continue
-            repo = repo or repo_name(path, common)
+            repo = repo or (github_repository(path) or "").rpartition("/")[2] or (
+                common.parent if common.name == ".git" else common).name.removesuffix(".git")
             out.append({"key": key, "repo": repo, "path": path,
                         "branch": fields.get("branch", "").removeprefix("refs/heads/")})
     return out

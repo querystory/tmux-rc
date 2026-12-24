@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import agent_history
-from .worktrees import _git, repo_name
+from .worktrees import _git
 
 W, PAD, TOP, BOX_H, GAP = 1500, 60, 150, 60, 4
 CAP = 12  # a key more sessions share links each only to the biggest, or it draws a hairball
@@ -34,40 +34,48 @@ COLOURS = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b
 TRUNK = {"main", "master", "HEAD"}  # every session shares these: not a link
 
 
-def _repo(cwd: str) -> tuple[str, str, str] | None:
-    """(git common dir, name, origin's host/owner/name) of the repository a session ran in,
-    a worktree folded into its own; a folder that is gone asks its nearest surviving parent.
-    None outside any."""
+def _repo(cwd: str) -> tuple[str, str, set[str]] | None:
+    """(git common dir, name, origins) of the repository a session ran in, a worktree folded
+    into its own; a folder that is gone asks its nearest surviving parent. None outside any."""
     return _checkout(next((p for p in (Path(cwd), *Path(cwd).parents) if p.is_dir()), Path("/")))
 
 
 @functools.cache  # per folder: a thousand gone batch folders share one surviving parent
-def _checkout(folder: Path) -> tuple[str, str, str] | None:
-    """Named once per repository, from its main checkout (GitHub's name, else the folder),
-    so every worktree shows one name whatever remote each fetches from."""
+def _checkout(folder: Path) -> tuple[str, str, set[str]] | None:
+    """Named once per repository, from its shared origin, else its main worktree's folder,
+    so every worktree shows one name whatever remote it fetches from. Its origins are the
+    shared one and this worktree's own, each a host/owner/name a PR link can match."""
     common = _git("-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
         return None
-    origin = _git("-C", str(folder), "remote", "get-url", "origin") or ""
-    top = Path(common.strip())
-    main = top.parent if top.name == ".git" else top
-    return common.strip(), repo_name(str(main), top), _remote(origin.strip())
+    common = common.strip()
+    shared = _remote(_git("--git-dir", common, "config", "remote.origin.url") or "")
+    here = _remote(_git("-C", str(folder), "remote", "get-url", "origin") or "")
+    listing = _git("--git-dir", common, "worktree", "list", "--porcelain") or ""
+    main = listing.partition("\n")[0].removeprefix("worktree ") or common
+    name = shared[2] if shared else Path(main).name.removesuffix(".git")
+    return common, name, {_alias(r) for r in (shared, here) if r}
 
 
-def _remote(url: str) -> str:
-    """host/owner/name, lowercased, of a remote or PR URL (https, ssh or scp form); "" if
-    it names no repository."""
+def _remote(url: str) -> tuple[str, str, str] | None:
+    """(host, owner, name) of a remote or PR URL (https, ssh or scp form); None if it names
+    no repository."""
+    url = url.strip()
     if "://" in url:
         try:
-            host, path = (urlsplit(url).hostname or "").lower(), urlsplit(url).path
+            host, path = urlsplit(url).hostname or "", urlsplit(url).path
         except ValueError:  # a malformed remote is no alias
-            return ""
+            return None
     else:
         host, _, path = url.partition(":")
-        host = host.rpartition("@")[2].lower()
+        host = host.rpartition("@")[2]
     parts = path.strip("/").removesuffix(".git").split("/")
-    host = "github.com" if host == "ssh.github.com" else host  # GitHub's SSH over 443
-    return f"{host}/{parts[0]}/{parts[1]}".lower() if host and len(parts) > 1 else ""
+    host = "github.com" if host.lower() == "ssh.github.com" else host  # GitHub's SSH over 443
+    return (host, parts[0], parts[1]) if host and len(parts) > 1 else None
+
+
+def _alias(remote: tuple[str, str, str]) -> str:
+    return "/".join(remote).lower()
 
 
 def _throwaway(cwd: str) -> bool:
@@ -110,12 +118,12 @@ def _place(e: dict, known: dict) -> tuple[str, str, list[str], list[str]]:
     finds that repository's checkout when exactly one has that origin."""
     prs, cwd = e.get("prs") or [], e.get("cwd") or ""
     found = _repo(cwd) if cwd else None
-    named = {_remote(p) for p in prs} - {""}
+    named = {_alias(r) for p in prs if (r := _remote(p))}
     if not found and len(named) == 1 and not (cwd and Path(cwd).is_dir()):
         origin = named.pop()
         matches = known.get(origin, set())  # two clones of it: the PR can't say which
         found = next(iter(matches)) if len(matches) == 1 else (
-            origin, next(p.split("/")[4] for p in prs if _remote(p)))
+            origin, next(r[2] for p in prs if (r := _remote(p))))
     if not found:  # Antigravity may know no folder at all
         name = "temp folders" if _throwaway(cwd) else Path(cwd).name or cwd or "no folder"
         found = (name, name)
@@ -165,8 +173,9 @@ def sessions(days: int) -> list[dict]:
     roots = {id(e): _root(e, by_sid) for e in recent}
     known = collections.defaultdict(set)  # {origin: {(common dir, name)}} of every checkout
     for e in [*recent, *roots.values()]:
-        if e.get("cwd") and (found := _repo(e["cwd"])) and found[2]:
-            known[found[2]].add(found[:2])
+        found = _repo(e["cwd"]) if e.get("cwd") else None
+        for alias in found[2] if found else ():
+            known[alias].add(found[:2])
     out, loops = [], {}
     for e in recent:
         root = roots[id(e)]
