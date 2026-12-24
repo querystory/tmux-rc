@@ -560,7 +560,9 @@ import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 
 const mobile = process.argv[2];
-const { block, sendBlock, draftForm, tooBig } = await import(new URL("composer.js", mobile));
+const {
+  block, sendBlock, draftForm, tooBig, tooManyFiles,
+} = await import(new URL("composer.js", mobile));
 const paneModel = await import(new URL("pane-model.js", mobile));
 const { STALE, UNTAKEN } = await import(new URL("../cursor-pick.js", mobile));
 const { inputQueue } = await import(new URL("keys.js", mobile));
@@ -627,6 +629,9 @@ function app({
   const draft = {
     segments: () => segments,
     replace: (value) => { segments = value; },
+    prepend: (value) => {
+      segments = [...value, ...segments.length ? [{ text: "\n" }] : [], ...segments];
+    },
     adopt: (value) => value,
   };
   const button = () => ({
@@ -650,7 +655,7 @@ function app({
   };
   const context = {
     ...paneBindings, active, panes, launched, stateStale, machines: [], STALE, UNTAKEN, inputQueue,
-    sending: false, block, sendBlock, draftForm, tooBig, uploadLimit: () => Infinity,
+    sending: false, block, sendBlock, draftForm, tooBig, tooManyFiles, uploadLimit: () => Infinity,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },

@@ -118,7 +118,7 @@ def test_a_terminal_nobody_has_used_lately_does_not_count(pane, monkeypatch):
 def test_in_use_counts_only_recent_clients(monkeypatch):
     monkeypatch.setattr(fit.time, "time", lambda: 10_000.0)
     recent, stale = 10_000 - 60, 10_000 - fit.ACTIVE_CLIENT_SECONDS - 1
-    assert fit._in_use(f"{recent} desk,{stale} old desk,") == {"desk"}
+    assert fit._in_use(f"{recent} /dev/pts/1 desk,{stale} /dev/pts/2 old desk,") == {"desk"}
     assert fit._in_use("") == set()
 
 

@@ -1,15 +1,18 @@
-"""SSRF and validation tests for remote pasted-image fetching (/api/fetch-image)."""
+"""SSRF, validation, timeout, and cancellation tests for /api/fetch-image."""
 
 from __future__ import annotations
 
 import asyncio
+import gzip
 import io
 import socket
+import time
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from starlette.requests import Request
 
 from openbus import fetch_image, server
 
@@ -59,6 +62,7 @@ def test_fetch_valid_raster_images_pins_ip_and_sni(fmt, mime):
     assert len(seen) == 1
     assert seen[0].url.host == PUBLIC_IP
     assert seen[0].headers["host"] == "images.example.com"
+    assert seen[0].headers["accept-encoding"] == "identity"
     assert seen[0].extensions["sni_hostname"] == "images.example.com"
 
 
@@ -85,6 +89,8 @@ def test_bmp_is_transcoded_to_png():
     ["192.168.1.10"],
     ["169.254.169.254"],
     ["fe80::1"],
+    ["fec0::1"],  # deprecated IPv6 site-local
+    ["2002:7f00:1::1"],  # 6to4 encapsulating loopback
     ["100.64.0.1"],
     ["224.0.0.1"],
     ["::ffff:127.0.0.1"],
@@ -124,19 +130,29 @@ def test_invalid_urls_are_rejected(bad_url):
     assert exc.value.status == 400
 
 
-def test_redirects_follow_public_and_block_private():
+def test_redirects_follow_public_block_private_and_drop_cookies_on_shared_ip():
     png = _img_bytes("PNG", (20, 20))
+    seen_cookies: dict[str, str | None] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.headers["host"] == "short.example.com":
-            return httpx.Response(302, headers={"location": "https://cdn.example.com/pic.png"})
-        if request.headers["host"] == "evil.example.com":
+        host = request.headers["host"]
+        seen_cookies[host] = request.headers.get("cookie")
+        if host == "short.example.com":
+            return httpx.Response(
+                302,
+                headers={
+                    "location": "https://cdn.example.com/pic.png",
+                    "set-cookie": "session=secret; Path=/",
+                },
+            )
+        if host == "evil.example.com":
             return httpx.Response(302, headers={"location": "http://169.254.169.254/latest/meta-data/"})
         return httpx.Response(200, content=png, headers={"content-type": "image/png"})
 
+    # Both short.example.com and cdn.example.com share PUBLIC_IP: cookies must never leak.
     resolver = _resolver({
         "short.example.com": [PUBLIC_IP],
-        "cdn.example.com": [PUBLIC_IP_V6],
+        "cdn.example.com": [PUBLIC_IP],
         "evil.example.com": [PUBLIC_IP],
         "169.254.169.254": ["169.254.169.254"],
     })
@@ -144,6 +160,7 @@ def test_redirects_follow_public_and_block_private():
         "https://short.example.com/go", resolve=resolver, transport=httpx.MockTransport(handler),
     ))
     assert (data, mime, w, h) == (png, "image/png", 20, 20)
+    assert seen_cookies["cdn.example.com"] is None
 
     with pytest.raises(fetch_image.FetchImageError) as exc:
         asyncio.run(fetch_image.fetch(
@@ -152,7 +169,7 @@ def test_redirects_follow_public_and_block_private():
     assert exc.value.status == 403
 
 
-def test_redirect_loop_is_capped():
+def test_redirect_loop_and_malformed_location_are_rejected():
     transport = httpx.MockTransport(
         lambda _req: httpx.Response(302, headers={"location": "/again"})
     )
@@ -164,28 +181,62 @@ def test_redirect_loop_is_capped():
         ))
     assert exc.value.status == 502
 
-
-@pytest.mark.parametrize(("ct", "body"), [
-    ("text/html; charset=utf-8", b"<html><body>Sign in</body></html>"),
-    ("image/svg+xml", b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
-    ("image/png", b"not actually a png"),
-    ("image/png", b""),
-])
-def test_non_raster_or_corrupt_responses_are_rejected(ct, body):
-    transport = httpx.MockTransport(
-        lambda _req: httpx.Response(200, content=body, headers={"content-type": ct})
+    bad_redirect = httpx.MockTransport(
+        lambda _req: httpx.Response(302, headers={"location": "https://foo[bar]/"})
     )
-    with pytest.raises(fetch_image.FetchImageError) as exc:
+    with pytest.raises(fetch_image.FetchImageError) as exc2:
         asyncio.run(fetch_image.fetch(
-            "https://images.example.com/doc",
-            resolve=_resolver({"images.example.com": [PUBLIC_IP]}),
-            transport=transport,
+            "https://loop.example.com/start",
+            resolve=_resolver({"loop.example.com": [PUBLIC_IP]}),
+            transport=bad_redirect,
         ))
-    assert exc.value.status == 415
+    assert exc2.value.status == 502
+    assert "invalid redirect location" in exc2.value.detail
 
 
-def test_oversized_response_is_rejected_by_header_and_stream():
-    png = _img_bytes("PNG", (64, 64))
+def test_corrupt_and_compressed_and_non_raster_responses_are_rejected():
+    # Build a textured 64x64 JPEG so truncating inside its scan data keeps the header intact:
+    # Pillow can open and verify() it, and only full pixel decode (load()) rejects it.
+    img = Image.new("RGB", (64, 64))
+    img.putdata([((x * 17 + y * 31) % 256, (x * 7) % 256, (y * 13) % 256)
+                 for y in range(64) for x in range(64)])
+    jpeg_buf = io.BytesIO()
+    img.save(jpeg_buf, "JPEG", quality=95)
+    valid_jpeg = jpeg_buf.getvalue()
+    truncated_jpeg = valid_jpeg[:-25]
+    with Image.open(io.BytesIO(truncated_jpeg)) as check:
+        check.verify()
+    with Image.open(io.BytesIO(truncated_jpeg)) as check, pytest.raises(OSError):
+        check.load()
+
+    valid_png = _img_bytes("PNG", (32, 32))
+    # Flip a byte inside the PNG IDAT data/CRC region to corrupt checksum/payload.
+    corrupt_png = bytearray(valid_png)
+    corrupt_png[-16] ^= 0xFF
+
+    cases = [
+        ({"content-type": "text/html; charset=utf-8"}, b"<html><body>Sign in</body></html>"),
+        ({"content-type": "image/svg+xml"}, b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+        ({"content-type": "image/png", "content-encoding": "gzip"}, gzip.compress(valid_png)),
+        ({"content-type": "image/png"}, b"not actually a png"),
+        ({"content-type": "image/png"}, b""),
+        ({"content-type": "image/jpeg"}, truncated_jpeg),
+        ({"content-type": "image/png"}, bytes(corrupt_png)),
+    ]
+    for headers, body in cases:
+        transport = httpx.MockTransport(
+            lambda _req, h=headers, b=body: httpx.Response(200, content=b, headers=h)
+        )
+        with pytest.raises(fetch_image.FetchImageError) as exc:
+            asyncio.run(fetch_image.fetch(
+                "https://images.example.com/doc",
+                resolve=_resolver({"images.example.com": [PUBLIC_IP]}),
+                transport=transport,
+            ))
+        assert exc.value.status == 415
+
+
+def test_oversized_response_is_rejected_by_header_and_chunked_stream():
     by_header = httpx.MockTransport(
         lambda _req: httpx.Response(
             200, content=b"x", headers={"content-type": "image/png", "content-length": "999999"}
@@ -200,17 +251,45 @@ def test_oversized_response_is_rejected_by_header_and_stream():
         ))
     assert exc.value.status == 413
 
+    # Real chunked stream with NO Content-Length: must abort early without reading all chunks.
+    yielded = 0
+
+    class ChunkedStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal yielded
+            for _ in range(10):
+                yielded += 1
+                yield b"a" * 40
+
     by_stream = httpx.MockTransport(
-        lambda _req: httpx.Response(200, content=png, headers={"content-type": "image/png"})
+        lambda _req: httpx.Response(
+            200, stream=ChunkedStream(), headers={"content-type": "image/png"}
+        )
     )
     with pytest.raises(fetch_image.FetchImageError) as exc2:
         asyncio.run(fetch_image.fetch(
             "https://images.example.com/stream.png",
-            max_bytes=len(png) - 1,
+            max_bytes=100,
             resolve=_resolver({"images.example.com": [PUBLIC_IP]}),
             transport=by_stream,
         ))
     assert exc2.value.status == 413
+    assert yielded == 3  # 40 + 40 + 40 = 120 > 100, stopped well before 10 chunks
+
+
+def test_overall_deadline_bounds_slow_dns():
+    def slow_resolve(_host, _port, _family=0, _socktype=0):
+        time.sleep(0.5)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_IP, 443))]
+
+    with pytest.raises(fetch_image.FetchImageError) as exc:
+        asyncio.run(fetch_image.fetch(
+            "https://slow.example.com/a.png",
+            budget=0.05,
+            resolve=slow_resolve,
+            transport=httpx.MockTransport(lambda _req: httpx.Response(200, content=_img_bytes())),
+        ))
+    assert exc.value.status == 504
 
 
 def test_server_route_returns_image_headers_and_enforces_origin(monkeypatch):
@@ -233,10 +312,40 @@ def test_server_route_returns_image_headers_and_enforces_origin(monkeypatch):
     assert res.headers["x-content-type-options"] == "nosniff"
     assert "no-store" in res.headers["cache-control"]
 
-    # Foreign browser origin is blocked before reaching the route.
     blocked = client.post(
         "/api/fetch-image",
         json={"url": "https://images.example.com/diagram.png"},
         headers={"Origin": "https://evil.example.com"},
     )
     assert blocked.status_code == 403
+
+
+def test_client_disconnect_cancels_in_progress_server_fetch(monkeypatch):
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def slow_fetch(_url: str, *, max_bytes: int):
+        started.set()
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setattr(fetch_image, "fetch", slow_fetch)
+
+    async def run():
+        queue: asyncio.Queue[dict] = asyncio.Queue()
+        req = Request({"type": "http", "method": "POST", "headers": []}, queue.get)
+        task = asyncio.create_task(
+            server.fetch_remote_image(
+                server.FetchImageBody(url="https://images.example.com/slow.png"), req
+            )
+        )
+        await started.wait()
+        await queue.put({"type": "http.disconnect"})
+        resp = await task
+        assert resp.status_code == 499
+        assert cancelled.is_set()
+
+    asyncio.run(run())
