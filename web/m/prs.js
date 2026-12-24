@@ -38,6 +38,27 @@ export function bySession(prs, to) {
   for (const p of prs) { const t = to(p) || null; groups.set(t, [...groups.get(t) || [], p]); }
   return [...groups].sort(([a], [b]) => !a - !b);
 }
+// When a Later ends, from what the user typed (merge_nudge.py keeps the hold), in seconds: "in 3h",
+// "tomorrow", a weekday, a time ("10pm", "after 22:30"), or, for anything else, the next 10pm.
+const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+export function later(said, now = new Date()) {
+  const s = said.toLowerCase(), wait = s.match(/\bin (\d+) ?(m|h|d)/), at = new Date(now);
+  if (wait) return now / 1000 + wait[1] * { m: 60, h: 3600, d: 86400 }[wait[2]];
+  const day = DAYS.indexOf(s.match(/\b(sun|mon|tue|wed|thu|fri|sat)/)?.[1]), t = s.match(/\b(\d{1,2})(?::(\d\d))?\s*(am|pm)?\b/);
+  let h = t ? +t[1] : day >= 0 || s.includes("tomorrow") ? 9 : 22;
+  if (t?.[3] === "pm" && h < 12) h += 12; else if (t?.[3] === "am" && h === 12) h = 0;
+  at.setHours(h, +(t?.[2] || 0), 0, 0);
+  if (s.includes("tomorrow")) at.setDate(at.getDate() + 1);
+  if (day >= 0) at.setDate(at.getDate() + ((day - at.getDay() + 7) % 7 || 7));
+  else if (at <= now) at.setDate(at.getDate() + 1);
+  return at / 1000;
+}
+const when = (until) => new Date(until * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+// What a hold sends the PR's session: every no fixes the PR and becomes a rule, so it doesn't recur.
+const RULE = "turn the reason into one general rule, worded as what to do (not what to avoid), with a one-line why, in the \"What the user says no to\" section of this repository's AGENTS.md, in its own small PR; if a rule there already covers it, sharpen that one instead. A lesson for every repository goes in that section of ~/.config/agents/AGENTS.md, edited in place.";
+export const task = (p, reason, until) => until
+  ? `The user wants ${p.url} left unmerged until ${when(until)}: ${reason}. If that reason is a general one (say, risky changes wait for a quiet hour), ${RULE}`
+  : `The user held ${p.url} (#${p.number}): ${reason}. Fix it, push, rerun qs-review. Then ${RULE}`;
 // `pane` gives a live agent pane by id; `send` opens the send sheet on one, `deliver` sends to one
 // as that sheet's Send does, `mergeTo` is who a repository's merges go to, `logo` draws a pane's icon.
 export function setupPrs({ licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, deliver, mergeTo, logo, opened }) {
@@ -55,6 +76,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   picker(sort)();
   let data = null, timer, asking = false, again = false, failed = false, folded = null; // what was open before a search
   let picking = false, held = false, hold; const picked = new Set(); // select mode: the urls picked to merge
+  const holding = new Map(); // url -> "held" (Not yet) or "later": the line whose hold form is open
 
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
   // Merge pins the commit the page judged, so a push since fails the merge instead of landing unread.
@@ -65,6 +87,21 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   // `here`: that one, with no other to choose. Only a merge names its repository: the session that
   // merges it may be a coordinator, where asking for a review goes to the PR's own.
   const ask = (p, to, here) => send(to, move(p)[1], p.state === "ready" ? p.repo : "", here);
+  // A Ready line's Not yet and Later, with the hold that stands on it and the form that makes one.
+  function holds(p) {
+    if (p.state !== "ready") return "";
+    const h = p.held, kind = holding.get(p.url), later = kind === "later";
+    return `${h ? `<p class="pr-held">${h.kind === "later" ? `Later: after ${esc(when(h.until))}` : "Held"}${h.reason ? `: ${esc(h.reason)}` : ""}</p>` : ""}<button type="button" data-act="held">Not yet</button><button type="button" data-act="later">Later</button>${kind
+      ? `<form class="pr-hold">${later ? '<input name="when" placeholder="When? Tonight, Saturday, after 10pm" aria-label="When">' : ""}<textarea name="reason" rows="2" aria-label="Why" placeholder="${later ? "Why (optional)" : "Why not? Its session gets this to fix"}"></textarea><div><button type="submit" class="primary">${later ? "Later" : "Hold"}</button><button type="button" data-act="unhold">Cancel</button></div></form>` : ""}`;
+  }
+  async function holdPr(p, form) {
+    const reason = form.reason.value.trim(), until = form.when ? later(form.when.value) : null, live = pane(p.pane);
+    if (!until && !reason) return notice("Say why not, so its session can fix it.", 4000);
+    try { await post("/api/prs/hold", { repo: p.repo, number: p.number, head: p.head, reason, until }); }
+    catch (error) { return notice(`Couldn't hold it: ${error.detail || error.message}`); }
+    holding.delete(p.url);
+    if (live && reason) await deliver(live, task(p, reason, until)); else { notice(until ? `Held until ${when(until)}.` : "Held. No session is open to fix it.", 6000); refresh(); }
+  }
   // The session's disc: a link to it, or the closed one's mark.
   const disc = (live) => live ? `<span class="pane-icon"><img alt="${esc(live.tool)}"></span>` : licon("history", 12);
   const press = (node) => node.querySelector(".pr-tick")?.setAttribute("aria-pressed", node.classList.contains("pr-picked")); // a redraw keeps the line's class
@@ -72,7 +109,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   function own(p) {
     const live = pane(p.pane), tag = live ? "a" : "span", at = live ? ` data-pane="${esc(p.pane)}" aria-label="Open ${esc(paneName(live))}"` : "";
     return { pill: p.state === "ready" ? `<${tag} class="pr-disc"${at}>${disc(live)}${licon("check", 13)}</${tag}><button type="button" class="pr-disc pr-tick" title="Select" aria-label="Select #${p.number}">${licon("check", 13)}</button>` : "",
-      acts: `<div class="pr-acts">${button(p)}${live ? `<a class="pr-go"${at}>${disc(live)}${p.listed ? "Listed in " : ""}${esc(paneName(live))}</a>` : p.session_id ? `<button type="button" data-act="resume">Resume ${p.listed ? "the session that listed it" : "its session"}</button>` : ""}</div>`,
+      acts: `<div class="pr-acts">${button(p)}${holds(p)}${live ? `<a class="pr-go"${at}>${disc(live)}${p.listed ? "Listed in " : ""}${esc(paneName(live))}</a>` : p.session_id ? `<button type="button" data-act="resume">Resume ${p.listed ? "the session that listed it" : "its session"}</button>` : ""}</div>`,
       after: (node) => { press(node); for (const a of node.querySelectorAll("a[data-pane]")) { paneLink(a, p.pane); logo(a.querySelector("img"), live); } } };
   }
   const to = (p) => mergeTo(p.repo) || pane(p.pane);
@@ -179,11 +216,16 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (act === "close") $("dialog").close();
     const button = e.target.closest("[data-act]"), p = button?.closest("article")._pr;
     if (button?.dataset.act === "send") ask(p, pane(p.pane));
+    if (["held", "later", "unhold"].includes(button?.dataset.act)) {
+      if (button.dataset.act === "unhold") holding.delete(p.url); else holding.set(p.url, button.dataset.act);
+      render(); button.closest("article").querySelector(".pr-hold :is(input, textarea)")?.focus();
+    }
     if (button?.dataset.act !== "resume" || button.disabled) return;
     button.disabled = true;
     try { opened((await post("/api/prs/resume", { session_id: p.session_id }, 30000)).pane_id); }
     catch (error) { button.disabled = false; notice(`Couldn't resume that session: ${error.detail || error.message}`); }
   });
+  card.addEventListener("submit", (e) => { e.preventDefault(); holdPr(e.target.closest("article")._pr, e.target); });
   // `merge` is the button on a ready one wherever else it is shown, and `ask` what a tap on it does.
   return { card, render, refresh, ask, merge: (p) => p.state === "ready" ? button(p) : "" };
 }

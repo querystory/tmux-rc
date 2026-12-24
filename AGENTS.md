@@ -94,6 +94,20 @@ settings, so ask first). When you document a new hook or per-host step, add it t
 `scripts/agent_hooks.py` so `doctor` checks it too. A rule that exists only in a doc on
 one machine is the failure this section is for.
 
+## What the user says no to
+
+Each rule here came from the user holding a PR (the PR view's Not yet): its session fixed the
+PR and wrote the reason down as a rule, so the same no does not come back. Add one as a single
+line of what to do, then its why; if a rule already covers the case, sharpen that one instead.
+
+- **A prompt says what to do.** A model follows a described task better than a pile of "don't"
+  patches, each of which only covers the one case that prompted it.
+- **A speed fix removes the slow work.** A cache, thread or extra state around slow work keeps
+  the cost and adds a way to be wrong; deleting the work is faster and smaller.
+- **The parser always gets everything on screen that could hold the user's question or the PR
+  the agent opened; a cost cut may drop only old history.** A question or PR cropped away is a
+  silent miss the user never sees, which costs far more than the tokens saved.
+
 ## Review before merge
 
 No PR merges with unaddressed review comments. Each Copilot review round is billed to the

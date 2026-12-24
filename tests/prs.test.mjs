@@ -7,7 +7,7 @@ const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
 const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`);"');
 const entry = inline(read("m/pr-entry.js"));
 const { span, footprint, chips, diffLines, total, setupPrEntries } = await import(entry);
-const { find, SORTS, stale, within, bySession } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
+const { find, SORTS, stale, within, bySession, later, task } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
 const { askPrs } = await import("../web/pr-links.js");
 
 test("the folded line counts what it holds, finished work first", () => {
@@ -83,4 +83,21 @@ test("a paint's PR links are asked 64 at a time, the most GET /api/prs takes", a
   for (let n = 1; n <= 130; n++) at(`https://github.com/example-org/shop-api/pull/${n}`);
   await new Promise((done) => setTimeout(done, 10));
   assert.deepEqual(asked, [64, 64, 2]);
+});
+
+test("a Later reads the simple times people type, and anything else as the next 10pm", () => {
+  const now = new Date(2026, 11, 24, 15, 0), at = (said) => new Date(later(said, now) * 1000), hm = (d) => [d.getDate(), d.getHours(), d.getMinutes()];
+  assert.deepEqual(hm(at("tonight")), [24, 22, 0]);
+  assert.deepEqual(hm(at("whenever it's quiet")), [24, 22, 0]);
+  assert.deepEqual(hm(at("after 10:30pm")), [24, 22, 30]);
+  assert.deepEqual(hm(at("9am")), [25, 9, 0]); // passed today: tomorrow's
+  assert.deepEqual(hm(at("tomorrow")), [25, 9, 0]);
+  assert.deepEqual(hm(at("Saturday")), [26, 9, 0]); // the 24th is a Thursday
+  assert.equal(later("in 3h", now), now / 1000 + 3 * 3600);
+});
+
+test("a hold's task fixes the PR and turns the reason into a rule", () => {
+  const p = { url: "https://github.com/example-org/shop/pull/7", number: 7 };
+  assert.match(task(p, "too big"), /^The user held .*#7\): too big\. Fix it, push, rerun qs-review\. Then turn the reason into one general rule/);
+  assert.match(task(p, "risky", 1798000000), /left unmerged until .*: risky\. If that reason is a general one/);
 });

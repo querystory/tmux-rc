@@ -499,6 +499,10 @@ PULLS = [
 ]
 
 
+# The one the user held, with why: the merge nudge leaves it out of its batch.
+PULL_HELD = ("example-org/shop-web", 412, f"{412:040x}", "Split the address step into its own PR")
+
+
 # What reviews say some of them do, (word, reason) in pr_export.IMPACT's order, and their shots.
 PULL_IMPACT = {
     398: [("same", "-"), ("none", "-"), ("none", "-"), ("none", "-")],
