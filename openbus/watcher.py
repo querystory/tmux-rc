@@ -460,7 +460,7 @@ class Watcher:
         # ticks `now - state_since` live, so idle/waiting durations stay honest even while
         # the pane doesn't re-parse (unlike idle_seconds, a frozen parse-time snapshot).
         self._state_since: dict[str, float] = {}  # pane_id -> ts state was entered
-        self._lifted: dict[str, tuple] = {}  # pane_id -> (screen change, reset): _lift_quota
+        self._lifted: dict[str, tuple] = {}  # pane_id -> ((screen change, birth), reset)
         self._state_key: dict[str, tuple] = {}  # pane_id -> (activity, question) at entry
         self._tool: dict[
             str, tuple[str, float]
@@ -2126,15 +2126,16 @@ class Watcher:
         restamps state_since but not that."""
         if state.get("activity") != "quota_blocked" or not self.quota_lifted:
             return
-        moved = state.get("last_activity_at") or now
+        moved, birth = state.get("last_activity_at") or now, self.pane_birth(pane_id)
         kept = self._lifted.get(pane_id)
         try:
-            at = kept[1] if kept and kept[0] == moved else self.quota_lifted(pane_id, moved, now)
+            at = kept[1] if kept and kept[0] == (moved, birth) else self.quota_lifted(
+                pane_id, birth, moved, now)
         except Exception:  # no meter reading is no evidence: the model's read stands
             logger.debug("quota meter unreadable", exc_info=True)
             return
         if at:
-            self._lifted[pane_id] = moved, at
+            self._lifted[pane_id] = (moved, birth), at
             state.pop("resets", None)
             state["activity"] = "idle"
             if isinstance(subs := state.get("subagents"), list):  # copies: a deck shares these
