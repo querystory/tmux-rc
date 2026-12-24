@@ -184,6 +184,40 @@ def test_known_repositories_are_the_fleets_checkouts(monkeypatch):
     assert w._known_repositories() == ("example-org/gears", "example-org/widgets")
 
 
+def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
+    now = [100.0]
+    calls = []
+    monkeypatch.setattr(W.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(
+        W,
+        "github_repository",
+        lambda cwd: calls.append(cwd) or f"example-org/{cwd.rsplit('/', 1)[-1]}",
+    )
+    w = Watcher(None)
+    panes = []
+    for i, cwd in enumerate(["/repo/alpha", "/repo/alpha", "/repo/alpha", "/repo/beta"]):
+        p = _Pane()
+        p.id, p.cwd = f"%{i}", cwd
+        panes.append(p)
+    assert [w._repository_for(p) for p in panes] == [
+        "example-org/alpha",
+        "example-org/alpha",
+        "example-org/alpha",
+        "example-org/beta",
+    ]
+    assert calls == ["/repo/alpha", "/repo/beta"]
+    assert w._known_repositories() == ("example-org/alpha", "example-org/beta")
+    # Expiry refreshes once per distinct cwd, not once per pane.
+    now[0] += W.REPOSITORY_REFRESH_SECONDS
+    assert [w._repository_for(p) for p in panes] == [
+        "example-org/alpha",
+        "example-org/alpha",
+        "example-org/alpha",
+        "example-org/beta",
+    ]
+    assert calls == ["/repo/alpha", "/repo/beta", "/repo/alpha", "/repo/beta"]
+
+
 def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
     monkeypatch.setattr(W, "backing_off", lambda: False)
     monkeypatch.setattr(W.tmux, "capture_pane", lambda *args, **kwargs: "scrollback")

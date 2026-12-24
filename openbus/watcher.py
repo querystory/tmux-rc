@@ -417,6 +417,9 @@ class Watcher:
         self._repositories: dict[
             str, tuple[str, str | None, float]
         ] = {}  # pane_id -> (cwd, GitHub owner/name, monotonic expiry)
+        self._repo_by_cwd: dict[
+            str, tuple[str | None, float]
+        ] = {}  # cwd -> (GitHub owner/name, monotonic expiry); dedupes panes sharing a cwd
         self._prs: dict[str, list[dict]] = {}  # pane_id -> accumulated semantic associations
         self._prs_lock = threading.Lock()  # short, so a move never waits on a pane's read
         self._link_seen: dict[str, dict[str, float]] = {}  # pane_id -> screen link -> first shown
@@ -1057,9 +1060,18 @@ class Watcher:
         if not prepublish:
             states = [None] * len(panes)
         if self.use_llm:  # every checkout is known, and current, before a pane is read
-            for gone in self._repositories.keys() - {p.id for p in panes}:  # closed since last tick
-                self._repositories.pop(gone, None)  # must not count toward the known-repo cap
-            list(self._pool.map(self._repository_for, panes))  # concurrently: each may take 2s
+            for gone in list(self._repositories):  # closed since last tick
+                if gone not in alive:
+                    self._repositories.pop(gone, None)  # must not count toward the known-repo cap
+            first_by_cwd = {getattr(p, "cwd", ""): p for p in panes}
+            for old_cwd in list(self._repo_by_cwd):
+                if old_cwd not in first_by_cwd:
+                    self._repo_by_cwd.pop(old_cwd, None)
+            # One lookup per distinct cwd concurrently (each git fallback may take 2s),
+            # then remaining panes sharing those cwds hit the warm cwd cache synchronously.
+            list(self._pool.map(self._repository_for, first_by_cwd.values()))
+            for p in panes:
+                self._repository_for(p)
         ticks = {self._pool.submit(self._tick_pane, p): (i, p) for i, p in enumerate(panes)}
         for future in as_completed(ticks):
             index, p = ticks[future]
@@ -1459,10 +1471,16 @@ class Watcher:
         cwd = getattr(pane, "cwd", "")
         cached = self._repositories.get(pane.id)
         now = time.monotonic()
-        if cached is None or cached[0] != cwd or now >= cached[2]:
-            cached = (cwd, github_repository(cwd), now + REPOSITORY_REFRESH_SECONDS)
-            self._repositories[pane.id] = cached
-        return cached[1]
+        if cached is not None and cached[0] == cwd and now < cached[2]:
+            return cached[1]
+        by_cwd = self._repo_by_cwd.get(cwd)
+        if by_cwd is not None and now < by_cwd[1]:
+            repo, expiry = by_cwd
+        else:
+            repo, expiry = github_repository(cwd), now + REPOSITORY_REFRESH_SECONDS
+            self._repo_by_cwd[cwd] = (repo, expiry)
+        self._repositories[pane.id] = (cwd, repo, expiry)
+        return repo
 
     def _known_repositories(self) -> tuple[str, ...]:
         """The GitHub repositories the fleet's panes sit in: the checkouts an agent can be
@@ -1627,6 +1645,8 @@ class Watcher:
         snapshot, not the GIL, is what makes the cross-thread read safe."""
         for pid in (self._held() if held is None else held) - alive:
             self._forget(pid)
+        if not alive:
+            self._repo_by_cwd.clear()
 
     def _maybe_summarize(self, pane_id: str, idle: int) -> dict | None:
         """Once a pane has been idle past the threshold, summarize its recent activity
