@@ -400,9 +400,12 @@ bulk of wasted work right away:
    contains no vertical bar glyph at all.
 5. **Tactical cache fixes (if landed before Tier 2's `watchfiles` observer).** Replacing
    `_codex_rollout()`'s full-archive glob with an incremental thread-ID index and keying
-   scratch/`side_by_side` reads on exact `(mtime_ns, ino, size)` stat signatures stops the
-   worst cache-miss storms immediately. Treat these as stopgaps if Tier 2's unified
-   `watchfiles` observer replaces them cleanly.
+   scratch/`side_by_side` reads on exact `(st_ino, st_mtime_ns, st_ctime_ns, st_size)`
+   stat signatures (retaining `st_ctime_ns`, as `side_by_side.stamp()` in
+   `openbus/side_by_side.py` already does, so same-size in-place rewrites that preserve
+   mtime — such as `shutil.copy2` — are still detected) stops the worst cache-miss storms
+   immediately. Treat these as stopgaps if Tier 2's unified `watchfiles` observer replaces
+   them cleanly.
 
 ### Tier 2 — Architectural simplifications that delete polling, caches, and workarounds
 
@@ -411,19 +414,25 @@ remove the underlying mechanisms:
 
 1. **One cross-platform `watchfiles` observer replacing four poll-and-cache systems.**
    Use `watchfiles` (backed by the Rust `notify` crate: native Linux `inotify` plus native
-   recursive macOS `FSEvents`, running completely GIL-free with a native `awatch` async
-   iterator) rather than hand-rolled Linux-only ctypes `inotify` with a degraded macOS
-   polling fallback. One filesystem observer replaces **four** separate directory-polling
-   systems at once:
+   recursive macOS `FSEvents`, with `awatch` running the blocking OS wait in Rust off the
+   GIL via `anyio.to_thread.run_sync` while batch preparation and Python filtering still
+   run on the event loop, so large bursts can briefly occupy the loop) rather than
+   hand-rolled Linux-only ctypes `inotify` with a degraded macOS polling fallback. One
+   filesystem observer replaces **four** separate directory-polling systems at once:
    - Scratch gallery and push notifications (deleting `scratch.py`'s `find` subprocesses
      and hundreds-of-folders directory scans),
    - Claude session metadata (`~/.claude/sessions/`),
    - Codex rollout trees (`~/.codex/sessions/YYYY/MM/DD`), and
-   - The `side_by_side` state directory (`runs.json` and `.exit` files).
+   - Bounded `side_by_side` metadata files/directories (`runs.json` and per-run `.exit`
+     files — not worktree contents).
 
-   Even with hundreds of scratch folders, total Linux watch count is only on the order of
-   ~700 watches — well under 0.1% of typical kernel watch limits (>800k) — while macOS
-   uses recursive `FSEvents` natively. Keep non-filesystem state transitions tracked
+   On Linux, `inotify` allocates one watch per *subdirectory* (not just per top-level
+   folder), and `watchfiles` applies Python filters only *after* watches are registered —
+   so recursively watching `side_by_side.root()` (which contains Git worktrees) would
+   consume far more watches than ~700 top-level scratch folders. Keep watch roots bounded
+   and non-worktree, and check the recursive subdirectory count against the host's
+   `fs.inotify.max_user_watches` limit before assuming headroom (macOS uses recursive
+   `FSEvents` natively). Keep non-filesystem state transitions tracked
    explicitly alongside the observer: `pending`'s 60-second clock deadline, `scratch.tag()`
    changes driven by pane state or pane closes, `side_by_side.stamp()`'s in-memory set of
    in-flight quick reads (`side_by_side.reading`, mutated by `openbus/quick_read.py` on
@@ -471,10 +480,14 @@ At **200+ panes**, the tradeoff shifts enough to keep control mode as Tier 3 —
 **hybrid dirty-set design** that avoids terminal emulation altogether:
 
 - Hold persistent `tmux -C` control connection(s) configured so they do not affect window
-  sizing. Because a `tmux -C` client receives `%output` notifications **only for windows
-  in its attached session**, covering a server-wide fleet (`list-panes -a`) requires
-  tracking and attaching across sessions (including newly created ones) or retaining
-  periodic reconciliation for unattached sessions.
+  sizing (`-f ignore-size`), and explicitly exclude daemon-owned control clients from
+  attachment and activity accounting (`fit._in_use()` in `openbus/fit.py`,
+  `Pane.is_attached`, and `release_attached()`): `-f ignore-size` alone does not prevent
+  `fit._in_use()` from treating an attached control client as a human terminal and
+  blocking or undoing phone fitting. Because a `tmux -C` client receives `%output`
+  notifications **only for windows in its attached session**, covering a server-wide fleet
+  (`list-panes -a`) requires tracking and attaching across sessions (including newly
+  created ones) or retaining periodic reconciliation for unattached sessions.
 - Treat `%output %id` events strictly as a per-pane dirty flag (`dirty.add(id)`), solving
   `#{window_activity}`'s noisy-sibling limitation, and track focus changes directly from
   control-mode notifications. Because `%output` misses non-output visual changes (such as
