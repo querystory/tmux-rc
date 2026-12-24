@@ -66,10 +66,10 @@ func ReadAntigravity(files []string) (Session, error) {
 						continue
 					}
 					whole := json.Unmarshal([]byte(c.Args.CommandLine), &cmd) == nil
-					bare := agyCommands(cmd)
+					bare, closed := agyCommands(cmd)
 					n := len(prCreate.FindAllString(bare, -1))
 					made += n
-					unsure = unsure || !whole || len(agyGh.FindAllString(bare, -1)) > n || n > 0 && strings.Contains(bare, "||")
+					unsure = unsure || !whole || !closed || len(agyGh.FindAllString(bare, -1)) > n || n > 0 && strings.Contains(bare, "||")
 				}
 			case r.Type == "GENERIC" && made > 0 && strings.Contains(r.Content, "\nCommand exited with code 0.\n"):
 				for _, url := range prURL.FindAllString(r.Content, -1) {
@@ -109,31 +109,35 @@ func ReadAntigravity(files []string) (Session, error) {
 	return s, nil
 }
 
-// agyGh is gh run, where prCreate looks for it, also after variables or a wrapper.
-var agyGh = regexp.MustCompile(`(?:^|[;&|(\n]|\s-l?c)\s*(?:\w+=\S*\s+|(?:command|env|exec|sudo|time|xargs)\s+)*gh\s`)
+// agyGh is the word gh, which a wrapper of any kind may run.
+var agyGh = regexp.MustCompile(`(?:^|[\s;&|(])gh\s`)
 
 // agyHeredoc opens a heredoc, whose body runs to a line holding only its delimiter.
 var agyHeredoc = regexp.MustCompile(`(?:^|[^<])<<-?\s*['"]?([^\s'"<>;&|()]+)['"]?`) // not <<<, a here-string
 
 // agyCommands is a command line without the text it passes: heredoc bodies, then
-// quoted strings (an apostrophe in a body would open one).
-func agyCommands(cmd string) string {
+// quoted strings (an apostrophe in a body would open one). A heredoc never closed
+// was likely no heredoc (a << inside quotes), so what follows it is unknown.
+func agyCommands(cmd string) (commands string, closed bool) {
 	var b strings.Builder
 	for m := agyHeredoc.FindStringSubmatchIndex(cmd); m != nil; m = agyHeredoc.FindStringSubmatchIndex(cmd) {
 		delim := cmd[m[2]:m[3]]
 		opening, body, _ := strings.Cut(cmd[m[1]:], "\n")
 		b.WriteString(cmd[:m[1]] + opening + "\n")
-		cmd = "" // a body never closed is text to the end
+		cmd, closed = "", false
 		for body != "" {
 			var line string
 			if line, body, _ = strings.Cut(body, "\n"); strings.TrimLeft(line, "\t") == delim {
-				cmd = body
+				cmd, closed = body, true
 				break
 			}
 		}
+		if !closed {
+			return quoted.ReplaceAllString(b.String(), ""), false
+		}
 	}
 	b.WriteString(cmd)
-	return quoted.ReplaceAllString(b.String(), "")
+	return quoted.ReplaceAllString(b.String(), ""), true
 }
 
 // agySender names who sent a message the CLI hands a conversation.
