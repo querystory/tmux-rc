@@ -210,7 +210,8 @@ func TestAntigravityPRs(t *testing.T) {
 		agyStep([]string{`"gh pr create || cat url.txt"`}, ok(pr(15)+"\n")),
 		agyStep([]string{`"gh pr create --body-file - <<< \"$b\" > out\ngh pr view 19"`}, ok(pr(19)+"\n")),
 		agyStep([]string{`"gh pr create > out"`, `"GH_REPO=a/b env -u X gh pr view 16"`}, ok(""), ok(pr(16)+"\n")),
-		agyStep([]string{`"gh pr create > out"`, `"echo pr view 22 | xargs gh"`}, ok(""), ok(pr(22)+"\n")),
+		agyStep([]string{`"gh pr create > out"`, `"echo pr view 22 | xargs gh;"`}, ok(""), ok(pr(22)+"\n")),
+		agyStep([]string{`"gh pr create > out"`, `"echo 23 | xargs -I type \\\ntype gh pr view type"`}, ok(""), ok(pr(23)+"\n")),
 		agyStep([]string{`"gh pr create --title 'fix <<EOF' > out\ngh pr view 20"`}, ok(pr(20)+"\n")),
 		agyStep([]string{`"gh pr create --body 'After ` + pr(3) + `'"`}, ok(pr(17)+"\n"))) // the view's
 	// A subagent's first word may be the system's; a subagent's subagent rolls up too, as

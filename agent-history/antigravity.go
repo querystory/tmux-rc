@@ -110,7 +110,7 @@ func ReadAntigravity(files []string) (Session, error) {
 }
 
 // agyGh is the word gh, which a wrapper of any kind may run.
-var agyGh = regexp.MustCompile(`(?:^|[\s;&|(])gh(?:\s|$)`)
+var agyGh = regexp.MustCompile(`(?:^|[\s;&|(])gh(?:[\s;&|()<>]|$)`)
 
 // agyHeredoc opens a heredoc, whose body runs to a line holding only its delimiter.
 var agyHeredoc = regexp.MustCompile(`(?:^|[^<])<<-?\s*['"]?([^\s'"<>;&|()]+)['"]?`) // not <<<, a here-string
