@@ -72,7 +72,7 @@ pane:
   meant..."), or vent at you are for you; deliver the request they carry, in the user's
   words: "the blue one, not the red one, you idiot" goes as "the blue one, not the red
   one", and "ask it what the hell broke" goes with its "what the hell". Write it as
-  running prose (as many sentences as the user spoke, no lists) so a stray line
+  running prose (as many sentences as the request took, no lists) so a stray line
   break folds into a space instead of sending half the message early. The label says
   who wrote the words after it: it goes only in front of the user's own words as you
   heard them, and anything you add follows them as "(assistant's note: ...)". A question
