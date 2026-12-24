@@ -159,8 +159,10 @@ def start(launcher: dict, root: Path, states: list[dict], app: str,
             _anew(folder, data, found and found[0])
             if found:  # a fresh conversation: the last one's history is only cost (help.md)
                 pane, how = found[0], "again"
-                if not tmux.respawn(found[0], command, cwd, found[1]):
-                    raise tmux.PaneChangedError(f"{found[0]} no longer runs {found[1]}")
+                # Still Catch up's: _anew may have waited while the user took the pane for theirs.
+                ours = f"#{{&&:#{{{MARK}}},#{{==:#{{session_name}},{live.INTERNAL}}}}}"
+                if not tmux.respawn(found[0], command, cwd, found[1], ours):
+                    raise tmux.PaneChangedError(f"{found[0]} is no longer Catch up's {found[1]}")
             else:
                 pane, _ = live.open_window(WINDOW, command, cwd, home=live.INTERNAL, outright=True)
                 tmux.run("set-option", "-p", "-t", pane, MARK, "1")

@@ -130,6 +130,21 @@ def test_it_restarts_only_the_process_it_found(tap):
     assert help_session.session()[1] == tmux.pane_pid(pane)
 
 
+@pytest.mark.parametrize("take", [
+    lambda pane: tmux.run("set-option", "-p", "-u", "-t", pane, help_session.MARK),
+    lambda pane: tmux.run("move-pane", "-d", "-s", pane, "-t", "library:"),
+], ids=["unmarked", "moved"])
+def test_a_pane_taken_while_the_tap_waits_is_not_restarted(tap, monkeypatch, take):
+    pane, _ = tap()
+    pid = tmux.pane_pid(pane)
+    help_session._asked = 0.0
+    anew = help_session._anew
+    monkeypatch.setattr(help_session, "_anew", lambda *a: (anew(*a), take(pane)))
+    with pytest.raises(tmux.PaneChangedError):
+        tap(activity="idle")
+    assert tmux.pane_pid(pane) == pid
+
+
 def old_page(tap):
     (tap.page / "index.html").write_text("a page")
     help_session.help_page.note(tap.page, created="2026-01-01T00:00:00+00:00")
