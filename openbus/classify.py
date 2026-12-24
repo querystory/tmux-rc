@@ -512,7 +512,7 @@ def _fold(text: str) -> tuple[str, list[tuple[str, int, str, str]], dict[int, in
         seen.append((c, i, url, gap))
         gap, link = "", url or link
         size = len(link) + 2
-        if (c == ")" and link and seen[-size - 1:][0][2] == link
+        if (c == ")" and link and len(seen) > size and seen[-size - 1][2] == link
                 and all(x[2] in ("", link) for x in seen[-size:])
                 and seen[-size][3].count("\n") < 2  # a blank row between: another paragraph
                 and "".join(x[3] * (x[3].count("\n") != 1) + x[0] for x in seen[-size:]).lstrip()

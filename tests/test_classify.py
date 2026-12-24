@@ -2556,3 +2556,4 @@ def test_a_links_repeated_address_is_left_out_per_link():
     screen = f"Resume session\n[ 1 of 2]({u}) (1 of 2)\n"
     assert found("Resume session", screen, row=True) == ["Resume session"]
     assert not found("Use café", "Use cafés?") and not found("Use item", "Use item_count?")
+    assert not found("[a](https://example.org/a))", "a)")  # a ")" right after a short label
