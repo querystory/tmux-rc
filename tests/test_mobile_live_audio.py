@@ -1326,13 +1326,17 @@ frames(0.001, 30);
 // that duck, nor a release for the reconnect, nor the old call's pending audio.
 ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 for (let i = 0; i < 3; i++) tap.port.onmessage({data: new Float32Array(128).fill(0.3)});
+tap.port.onmessage({data: new Float32Array(128).fill(0.3)});  // and part of a frame more
 sockets[0].onclose({code: 1006}); [...timers].forEach((fn) => fn());
 sockets.at(-1).onmessage({data: JSON.stringify({type: 'status', status: 'listening',
                                                 frame_ms: 40, talk_over: 'phone'})});
 const fresh = sockets.at(-1);
-frames(0.001, 4);  // a quiet first batch on the new socket
+for (let i = 0; i < 5; i++) fresh.onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(3000), sample_rate: 16000})}); playNow(5);
+frames(0.001, 4);  // a quiet first batch on the new socket, with Live playing
 const opening = fresh.sent.map((m) => JSON.parse(m));
-assert.ok(!opening.some((m) => m.action === 'talk_over'), 'no old marker, no reconnect release');
+assert.ok(!opening.some((m) => m.action === 'talk_over'),
+          'no old marker, no reconnect release, no duck from an old partial frame');
 const firstAudio = opening.find((m) => m.action === 'audio');
 assert.ok(Buffer.from(firstAudio.data, 'base64').every((b, i) => i % 2 || Math.abs(
   Buffer.from(firstAudio.data, 'base64').readInt16LE(i)) < 100), 'no old speech in it');
