@@ -114,13 +114,14 @@ which event-loop stalls actually overlap a stop-the-world GC collection. Because
 `asyncio.sleep` probe only detects a stall *after* the event loop resumes, dumping stacks
 on wakeup can miss the synchronous blocker that just finished. Note also that
 `uvx py-spy record --format raw` aggregates folded stack counts and discards sample
-timestamps, so it cannot tell which blocker ran during a specific stall interval. For
-stalls that do **not** overlap GC, either record with
-`uvx py-spy record --format speedscope` (preserving chronological sample order and timing
-relative to recording start so samples align with monotonic-clock stall windows) or run a
+timestamps, so it cannot tell which blocker ran during a specific stall interval. To
+match *individual* non-GC stalls directly to the probe's `time.monotonic()` clock, run a
 background watchdog thread that snapshots `sys._current_frames()` alongside
 `time.monotonic()` *while* the loop is overdue (as the `openbus/stall.py` watchdog on
-snapshot `2fce04486` does). Note that `gc.get_stats()`
+snapshot `2fce04486` does). Use `uvx py-spy record --format speedscope` to examine
+chronological sample sequence and relative durations across a recording (not exact
+`time.monotonic()` alignment, since `uvx` startup and attach overhead shift when sampling
+actually starts). Note that `gc.get_stats()`
 only reports collection *counts*, not pause *duration*, so it cannot by itself distinguish
 frequent short collections from multi-hundred-millisecond stalls. Keep process RSS
 separate from GC pause duration: large `str` payloads raise RSS without adding objects to
@@ -169,13 +170,14 @@ stack up:
   calls (invoked from `scratch`, `side_by_side`, and `push` when `files=None`); uncached
   `tmux` metadata helpers (`tmux.server_uid()`, `tmux.prefix_key()`, `tmux.show_env()`)
   spawn additional short-lived `tmux` processes; when LLM classification is enabled
-  (`self.use_llm`, skipped under `TMUXRC_NO_LLM=1`), `_repository_for()` (invoked during
-  `Watcher._tick()` as well as classification and bootstrap reads) caches per `pane.id`
-  with a 60-second TTL (`REPOSITORY_REFRESH_SECONDS`), shelling out to
-  `git -C <cwd> remote get-url origin` only on cache miss, `cwd` change, or after that
-  60-second TTL expires for a pane with a non-empty `cwd` — not on a fixed recurring
-  timer; and passing bare command names (`tmux`, `find`, `git`) repeats `PATH` resolution
-  on every spawn.
+  (`self.use_llm`, skipped under `TMUXRC_NO_LLM=1`), `Watcher._tick()` in
+  `openbus/watcher.py` maps `_repository_for()` across all panes to keep
+  `_known_repositories()` current before parsing (in addition to classification and
+  bootstrap reads), caching per `pane.id` with a 60-second TTL
+  (`REPOSITORY_REFRESH_SECONDS`) so `git -C <cwd> remote get-url origin` runs only on
+  cache miss, `cwd` change, or after that 60-second TTL expires for a pane with a
+  non-empty `cwd` — not on a fixed recurring timer; and passing bare command names
+  (`tmux`, `find`, `git`) repeats `PATH` resolution on every spawn.
 
 Combined on the measured 200+ pane integration fleet, call-site counts and short-window
 `/proc` child polling put the sustained launch rate at an estimated **~70–100 `fork+exec`
@@ -307,8 +309,10 @@ empirical facts make a Go rewrite the wrong lever here:
      counters and `py-spy` measure CPU time rather than launch counts). For exact launch
      counts, use either:
      - *In-process (portable across Linux and macOS, no root):* a Python
-       `sys.addaudithook` callback counting `"subprocess.Popen"` events (exact per-launch
-       count and `argv`).
+       `sys.addaudithook` callback on `"subprocess.Popen"` fires *before* execution, so it
+       counts exact **launch attempts** (including failed lookups such as
+       `FileNotFoundError`) and their `argv`; to count only *successful* launches in
+       Python, wrap `subprocess.Popen.__init__` and count after it returns successfully.
      - *Kernel-level (`bpftrace` / `perf`):* match `sched:sched_process_fork` on the
        daemon's thread-group ID (`pid` in `bpftrace` is TGID) to record child PIDs, then
        match `sched:sched_process_exec` on those recorded child PIDs (since `exec` fires
