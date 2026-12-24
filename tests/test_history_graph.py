@@ -15,8 +15,9 @@ TASKS = ("Fix the login form", "Add dark tiles", "Speed up search", "Write the i
          "Plan the spring release", "Tidy the settings page")
 
 
-def entry(root, harness, sid, size=10**5, parent=None, **meta):
-    """One index entry and a transcript of `size` bytes where its harness keeps one."""
+def entry(root, harness, sid, size=10**5, parent=None, typed=0, **meta):
+    """One index entry with `typed` messages a person typed, and a transcript of `size`
+    bytes where its harness keeps one."""
     sessions = root / "sessions" / "2026" / "12" / "01"  # Codex's layout, which it globs
     source = sessions / f"rollout-{sid}.jsonl" if harness == "codex" else root / f"{sid}.jsonl"
     source.parent.mkdir(parents=True, exist_ok=True)
@@ -27,7 +28,7 @@ def entry(root, harness, sid, size=10**5, parent=None, **meta):
     path = root / "index" / harness / (parent or "") / f"{sid}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("---\n" + "".join(f"{k}: {json.dumps(v)}\n" for k, v in meta.items())
-                    + "---\n")
+                    + "---\n" + f"\n## {when} · typed\n\nPlease look.\n" * typed)
 
 
 def fake_index(root, sessions=12, seed=3):
@@ -39,14 +40,13 @@ def fake_index(root, sessions=12, seed=3):
         common = {"cwd": f"/srv/example-org/{repo}", "branches": [f"feature-{i}"],
                   "prs": [f"https://github.com/example-org/{repo}/pull/{i + 1}"]}
         entry(root, "claude", f"s{i}x", rng.randint(10**4, 10**7), entrypoint="cli",
-              title=TASKS[i % len(TASKS)], messages=rng.randint(1, 30), **common)
-        entry(root, "claude", f"a{i}x", rng.randint(10**4, 10**6), f"s{i}x", messages=1, **common)
+              title=TASKS[i % len(TASKS)], typed=rng.randint(1, 30), **common)
+        entry(root, "claude", f"a{i}x", rng.randint(10**4, 10**6), f"s{i}x", **common)
         for run in [f"r{i}x"] + ["q0x"] * (i == 0):
-            entry(root, "codex", run, rng.randint(10**4, 10**6), entrypoint="exec", messages=1,
-                  **common)
-            entry(root, "codex", f"u{run}", 10**5, run, messages=1, **common)
+            entry(root, "codex", run, rng.randint(10**4, 10**6), entrypoint="exec", **common)
+            entry(root, "codex", f"u{run}", 10**5, run, cwd=common["cwd"])  # no branch of its own
     # A batch run in a fresh temp folder: an agent's, though it holds a typed message.
-    entry(root, "antigravity", "t1", 10**4, cwd="/var/tmp/batch/xk2", messages=1)
+    entry(root, "antigravity", "t1", 10**4, cwd="/var/tmp/batch/xk2", typed=1)
 
 
 @pytest.fixture
@@ -76,17 +76,34 @@ def test_every_session_is_a_circle_and_headless_runs_fold(graph, tmp_path):
     assert "Fix the login form" in svg
 
 
-def test_lines_join_sessions_sharing_a_pr_a_branch_or_a_parent(graph, tmp_path):
-    for sid, extra in (("p1", {"prs": ["https://github.com/example-org/w/pull/1"]}),
-                       ("p2", {"prs": ["https://github.com/example-org/w/pull/1"]}),
-                       ("b1", {"branches": ["idea"]}), ("b2", {"branches": ["idea"]}),
-                       ("lone", {"branches": ["main"]})):
-        entry(tmp_path, "claude", sid, cwd="/srv/example-org/w", entrypoint="cli", messages=2,
-              **extra)
-    entry(tmp_path, "claude", "kid", parent="lone", cwd="/srv/example-org/w", messages=1)
-    svg, circles = graph()
-    assert len(circles) == 6
-    assert svg.count('stroke="#6b6b6b"') == 3  # p1-p2, b1-b2, lone-kid; main joins nothing
+def test_lines_join_sessions_sharing_a_pr_a_branch_or_a_parent(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    pr = {"prs": ["https://github.com/example-org/w/pull/1"]}
+    for sid, extra in (("p1", pr), ("p2", pr), ("b1", {"branches": ["idea"]}),
+                       ("b2", {"branches": ["idea"]}), ("m1", {"branches": ["main"]}),
+                       ("m2", {"branches": ["main"]})):
+        entry(tmp_path, "claude", sid, cwd="/srv/example-org/w", typed=2, **extra)
+    entry(tmp_path, "claude", "kid", parent="m1", cwd="/srv/example-org/w")
+    entry(tmp_path, "claude", "grandkid", parent="kid", cwd="/srv/example-org/w")
+    nodes = history_graph.sessions(7)
+    assert set(history_graph._edges(nodes)) == {  # main joins nothing
+        ("claude:p1", "claude:p2"), ("claude:b1", "claude:b2"), ("claude:kid", "claude:m1"),
+        ("claude:grandkid", "claude:kid")}
+    assert sum(n["steered"] for n in nodes) == 6
+
+
+def test_a_headless_family_is_one_circle_and_a_resumed_thread_keeps_its_person(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    cwd = "/srv/example-org/w"
+    entry(tmp_path, "codex", "run", entrypoint="exec", cwd=cwd, branches=["review"])
+    entry(tmp_path, "codex", "child", parent="run", cwd=cwd)
+    entry(tmp_path, "codex", "grandchild", parent="child", cwd=cwd)
+    entry(tmp_path, "codex", "resumed", entrypoint="exec", cwd=cwd, typed=2)
+    nodes = {n["id"]: n for n in history_graph.sessions(7)}
+    assert nodes["loop:w:b:review"]["runs"] == 3
+    assert nodes["codex:resumed"]["steered"]
+    assert len(nodes) == 2
 
 
 def test_censor_hides_repositories_and_titles(graph, tmp_path):
@@ -119,9 +136,12 @@ def test_refuses_a_bad_map_or_output_before_writing(tmp_path, monkeypatch, args)
     assert not list(tmp_path.glob("*.svg")) and not (tmp_path / "graph.png").exists()
 
 
-def test_a_control_character_in_a_title_keeps_the_svg_valid(graph, tmp_path):
-    entry(tmp_path, "claude", "c1", cwd="/srv/example-org/w", entrypoint="cli", messages=3,
-          title="Odd\u001ftitle")
+def test_characters_xml_forbids_keep_the_svg_valid(graph, tmp_path):
+    entry(tmp_path, "claude", "c1", cwd="/srv/example-org/w", typed=3,
+          title="Odd\u001f\ufffetitle")
     svg, circles = graph()  # parses
     assert len(circles) == 1
     assert "Oddtitle" in svg
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps({"w": "Half\ud800 label"}))
+    assert "Half label" in graph("--censor", str(names))[0]

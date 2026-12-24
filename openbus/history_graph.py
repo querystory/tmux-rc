@@ -31,7 +31,6 @@ COLOURS = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b
            "#ff9da7", "#9c755f")
 TRUNK = {"main", "master", "HEAD"}  # every session shares these: not a link
 TEMP = {"/tmp", "/var/tmp", tempfile.gettempdir()}
-CONTROL = dict.fromkeys(c for c in range(32) if c not in (9, 10, 13))  # not allowed in XML
 
 
 @functools.cache
@@ -54,9 +53,27 @@ def _throwaway(cwd: str) -> bool:
     return any(cwd == t or cwd.startswith(t + "/") for t in TEMP)
 
 
+@functools.cache
+def _typed(path: str) -> int:
+    """How many messages a person typed into the session of this index entry."""
+    return len(agent_history.typed({"entry": path}))
+
+
 def _headless(e: dict) -> bool:
-    entry = str(e.get("entrypoint", ""))  # Claude's sdk-*, Codex's exec, Freehand's headless
-    return entry.startswith("sdk") or entry in ("exec", "headless") or _throwaway(e["cwd"])
+    """Nobody typed into it: every prompt came from a program (Claude's -p, Codex's exec,
+    an exec resume of a thread a person started keeps theirs), Freehand ran it headless, or
+    it sits in a temp folder."""
+    return (not _typed(e["entry"]) or e.get("entrypoint") == "headless"
+            or _throwaway(e.get("cwd") or "/"))
+
+
+def _place(e: dict) -> tuple[str, list[str], list[str]]:
+    """(repository, branches other than trunk, PRs) of an index entry."""
+    prs, cwd = e.get("prs") or [], e.get("cwd") or "/"
+    # A removed worktree's folder says nothing; PRs all on one repository still name it.
+    named = {p.split("/")[4] for p in prs if len(p.split("/")) > 4}
+    repo = named.pop() if len(named) == 1 and not Path(cwd).is_dir() else _repo(cwd)
+    return repo, [b for b in e.get("branches") or [] if b not in TRUNK], prs
 
 
 def _size(e: dict) -> int:
@@ -79,30 +96,32 @@ def sessions(days: int) -> list[dict]:
     and branch, else PR, else one for the rest: a loop of review passes is one job, as a CI
     chart folds one job's runs. Size is the transcripts' bytes, mostly tool output: the
     nearest thing on disk to work."""
-    since, entries = time.time() - days * 86400, list(agent_history._entries())  # noqa: SLF001
-    tops = {e.get("session_id"): e for e in entries if not e.get("parent_session")}
+    since = time.time() - days * 86400
+    entries = sorted(agent_history._entries(), key=lambda e: e["entry"])  # noqa: SLF001
+    by_sid = {(e.get("harness"), e.get("session_id")): e for e in entries}
     out, loops = [], {}
     for e in entries:
         if agent_history._when(e.get("last_active")) < since or not e.get("cwd"):  # noqa: SLF001
             continue
-        parent, prs, cwd = e.get("parent_session"), e.get("prs") or [], e["cwd"]
-        # A removed worktree's folder says nothing; its PR still names the repository.
-        gone = prs and not Path(cwd).is_dir() and len(prs[0].split("/")) > 4
-        repo = prs[0].split("/")[4] if gone else _repo(cwd)
-        branches = [b for b in e.get("branches") or [] if b not in TRUNK]
-        n = {"id": f"{parent}/{e['session_id']}" if parent else e["session_id"],
-             "parent": parent, "repo": repo, "size": _size(e), "runs": 1,
-             "title": e.get("title") or "", "messages": e.get("messages") or 0,
-             "steered": not parent and bool(e.get("messages")) and not _headless(e),
+        root, seen = e, set()  # the top of its family: subagents nest
+        while root.get("parent_session") and id(root) not in seen:
+            seen.add(id(root))
+            root = by_sid.get((root.get("harness"), root["parent_session"]), {})
+        (repo, branches, prs), parent = _place(e), e.get("parent_session")
+        n = {"id": f"{e.get('harness')}:{e['session_id']}", "repo": repo, "size": _size(e),
+             "parent": parent and f"{e.get('harness')}:{parent}", "runs": 1,
+             "title": e.get("title") or "", "messages": 0 if parent else _typed(e["entry"]),
              "keys": {("pr", p) for p in prs} | {("branch", repo, b) for b in branches}}
-        root, job = tops.get(parent) if parent else e, (branches or prs or ["trunk"])[0]
-        if not (root and root.get("cwd") and _headless(root)):
+        n["steered"] = bool(n["messages"]) and not _headless(e)
+        if not (root.get("cwd") and _headless(root)):
             out.append(n)
             continue
-        loop_id = f"loop:{repo}:{job}"
+        repo, branches, prs = _place(root)  # one circle per job: its root's branch, else PR
+        job = f":b:{branches[0]}" if branches else f":pr:{prs[0]}" if prs else ""
+        loop_id = f"loop:{repo}{job}"
         if loop_id not in loops:
             loops[loop_id] = {**n, "id": loop_id, "parent": None, "size": 0, "runs": 0,
-                              "keys": set(), "title": ""}
+                              "keys": set(), "title": "", "repo": repo}
             out.append(loops[loop_id])
         loop = loops[loop_id]
         loop["size"], loop["runs"] = loop["size"] + n["size"], loop["runs"] + 1
@@ -220,7 +239,13 @@ def _layout(nodes: list[dict], edges, areas: list[str]) -> tuple[float, list]:
 
 def _text(x, y, body, size, fill="#333", extra="") -> str:
     return (f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{fill}" {extra}>'
-            f'{html.escape(str(body).translate(CONTROL))}</text>')
+            f'{html.escape(_xml(str(body)))}</text>')
+
+
+def _xml(text: str) -> str:
+    """Only characters XML 1.0 allows: a title may hold any."""
+    return "".join(c for c in text if c in "\t\n\r" or " " <= c <= "\ud7ff"
+                   or "\ue000" <= c <= "\ufffd" or c >= "\U00010000")
 
 
 def _path(d, stroke, width, opacity) -> str:

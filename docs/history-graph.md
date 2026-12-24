@@ -10,7 +10,7 @@ more) as an SVG, and a PNG when `rsvg-convert` is installed. It is the chart for
 around for showing how one person runs many agents: you and your agents in boxes at the
 top, every session a circle below, and lines for who started what.
 
-![An invented week: 281 sessions in four repositories, the 70 the person typed into solid, the busiest of them ringed and titled, the rest pale, joined by green lines to "Me", slate lines to "My agents" and grey lines between sessions that share a pull request or branch](img/history-graph-example.png)
+![An invented week: 283 sessions in four repositories, the 70 the person typed into solid, the busiest of them ringed and titled, the rest pale, joined by green lines to "Me", slate lines to "My agents" and grey lines between sessions that share a pull request or branch](img/history-graph-example.png)
 
 *An invented week, drawn from the test fixture.*
 
