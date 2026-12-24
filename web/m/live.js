@@ -546,7 +546,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       // A mute can come with capture paused, and no block to say so: the detector's runs and
       // its partial frame start over, as for a muted block (nothing is ended by it).
       track.onmute = () => { current.clearFrame?.(); current.bargeIn?.skipped(); changed(); };
-      track.onunmute = changed;
+      // Blocks captured while it was muted can still be on their way: not judged (the tap).
+      track.onunmute = () => { current.unmutedAt = current.capture?.currentTime; changed(); };
       track.onended = () => { if (run === current) stop("Microphone disconnected. Start Live Mode again."); };
       if (track.readyState === "ended") { track.onended(); return; }
     }
@@ -675,7 +676,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       // capture is judged as if captured now, against what plays now (that much skew is
       // accepted); one handled later is sent but not judged, and the frame it would have
       // joined starts over. Nothing more is matched to past playback (live-mode.md).
-      const stale = late(current) > ECHO_TAIL_S;
+      const stale = late(current) > ECHO_TAIL_S || current.capturedUntil <= (current.unmutedAt ?? -Infinity);
       if (run === current && current.listening && !current.muted && current.talkOver && heard && !stale) {
         if (Date.now() - (current.heardAt ?? Date.now()) > HOLD_MAX_S * 1000) {
           resumed(current); energy = counted = 0;  // a frame begun before the stall is not this

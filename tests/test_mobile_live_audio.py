@@ -1090,8 +1090,9 @@ mic(0.001, 400); mic(0.05, 600);
 count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'a question to a quiet Live');
 const answer = ctx.sources.at(-1);
-ctx.currentTime = answer.at + 0.01; mic(0.05, 72);  // the last of the question over it
-assert.ok(ctx.currentTime > answer.at && !answer.stopped, 'its answer plays');
+ctx.currentTime = answer.startedAt + 0.01; mic(0.05, 72);  // the last of the question over it
+assert.ok(ctx.currentTime > answer.startedAt && ctx.currentTime < answer.startedAt + 0.1 &&
+          !answer.stopped, 'its answer is playing');
 assert.equal(duck.gain.value, 0.2, 'lowered under the last words');
 mic(0.001, 400);
 assert.equal(duck.gain.value, 1, 'lowered for a moment at most');
@@ -1212,6 +1213,7 @@ assert.equal(acts().at(-1), 'stop');
 onTime(0.001, 3.148, 240);
 const track = streams[0].getAudioTracks()[0];
 track.muted = true; track.onmute(); ctx.currentTime = 3.548; track.muted = false;  // no blocks
+track.onunmute(); onTime(0, 3.436, 112);  // muted zeros, handed over after the unmute
 onTime(0.001, 3.548, 136);  // with what it took to send: still under 300 ms since
 assert.equal(acts().at(-1), 'stop', 'not yet ended');
 onTime(0.001, 3.684, 300);
