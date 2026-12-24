@@ -25,9 +25,10 @@ import weakref
 from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 
+from . import tmux_control
 from .agents import PROCESS_TOOLS
 
 logger = logging.getLogger(__name__)
@@ -274,7 +275,12 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
     thread forever and silently freeze all cards (the 'stale, no error' failure). A
     timeout is re-raised as CalledProcessError so it flows through the SAME error paths
     callers already handle (server_running/prefix_key/active_pane_id catch only that) —
-    otherwise a raw TimeoutExpired would leak past them and fail a tick unexpectedly."""
+    otherwise a raw TimeoutExpired would leak past them and fail a tick unexpectedly.
+
+    A read goes over the one control-mode client instead when it can (tmux_control)."""
+    if stdin is None and prefix is None and env is None and (
+            out := tmux_control.client.run(args)) is not None:
+        return out
     try:
         sock = os.environ.get("TMUXRC_TMUX_SOCKET")
         return subprocess.run(
@@ -380,7 +386,18 @@ def prefix_key() -> str:
 
 def active_pane_id() -> str | None:
     """The pane id tmux currently has focused (active window's active pane), so the
-    phone can default its selection to the pane the user is actually on."""
+    phone can default its selection to the pane the user is actually on.
+
+    Asked of no client, tmux answers with the session last used (cmd_find_from_nothing).
+    The listing names it without a fork when one session is ahead by a whole second, the
+    finest grain tmux prints; a tie still asks tmux, run inside a pane too ($TMUX)."""
+    if not (os.environ.get("TMUX") or os.environ.get("TMUX_PANE")):
+        with suppress(subprocess.CalledProcessError):
+            out = _run(["list-sessions", "-F", "#{session_activity} #{pane_id}"])
+            last = sorted((int(t), p) for t, _, p in (r.partition(" ") for r in out.split("\n"))
+                          if t.isdigit())[-2:]
+            if last and (len(last) == 1 or last[0][0] < last[1][0]):
+                return last[-1][1]
     try:
         out = _run(["display-message", "-p", "#{pane_id}"]).strip()
         return out or None
@@ -405,7 +422,10 @@ def list_panes() -> list[Pane]:
         if len(parts) != _PANE_FMT.count("\t") + 1:
             continue
         panes.append(Pane(*parts))
-    return panes
+    name, session = tmux_control.client.own()
+    return [replace(p, session_attached=str(max(0, int(p.session_attached) - 1)))
+            if name and p.session == session and p.session_attached.isdigit() else p
+            for p in panes]  # the control client is attached, but it is no person
 
 
 def run(*args: str) -> str:
