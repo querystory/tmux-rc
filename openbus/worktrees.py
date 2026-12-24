@@ -70,6 +70,7 @@ class Worktrees:
 
     def __init__(self):
         self.rows, self.stopping = [], Event()  # set on shutdown, so a scan stops early
+        self.scanned = False  # until then, no rows says nothing
 
     async def run(self, watcher) -> None:
         while not watcher.booted():  # before the first tick there are no panes to place
@@ -83,6 +84,7 @@ class Worktrees:
                         self.rows = rows
                 except Exception:  # one bad scan must not end the loop
                     logger.warning("worktree scan failed", exc_info=True)
+                self.scanned = True
                 await asyncio.sleep(REFRESH)
         finally:  # cancelling the task cannot stop its thread; this lets the thread stop
             self.stopping.set()

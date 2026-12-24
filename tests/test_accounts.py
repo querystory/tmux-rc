@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +20,7 @@ from fastapi.testclient import TestClient
 import openbus.server as S
 import openbus.tmux as T
 from openbus import accounts, antigravity, expunge, google_quota, plan_usage
+from openbus.watcher import Watcher
 
 STARTED = S._started  # before the moving fixture stubs it
 CODEX_STATUS = accounts._codex_status  # before the home fixture stubs it
@@ -823,7 +825,8 @@ def test_a_session_moves_to_the_other_agent_in_a_new_window(client, home, moving
     assert [(a[1], a[2], a[3]) for a in carried] == [("codex", home / ".codex2", os.getcwd())]
     argv = next(a for a in client.calls if a[0] == "new-window")
     assert argv[argv.index("--") + 1:] == [
-        "env", f"CODEX_HOME={home}/.codex2", "codex", "resume", "thread-1"]
+        "env", f"CODEX_HOME={home}/.codex2", "codex", "resume", "thread-1",
+        S.agent_move.note(carried[0][0], os.getcwd(), T.server_path())]
     assert "kill" not in str(client.calls)  # the source pane is never touched
     assert moving(".claude-personal", agent="codex").status_code == 404  # not a Codex account
     monkeypatch.setattr(S.agent_move, "move", lambda *_: (_ for _ in ()).throw(
@@ -832,17 +835,38 @@ def test_a_session_moves_to_the_other_agent_in_a_new_window(client, home, moving
     assert r.status_code == 409 and "no transcript" in r.json()["detail"]
 
 
-def _agy(home, name, email):
+@pytest.mark.parametrize(("source", "account", "agent", "moved"), [
+    ("claude", ".claude-personal", None, SID), ("claude", ".codex2", "codex", "thread-1"),
+    ("codex", ".claude-personal", "claude", "thread-1")])
+def test_a_move_brings_the_sessions_prs_under_its_new_id(
+        home, moving, monkeypatch, source, account, agent, moved):
+    pane, session, files = S._pane_session("%9", "1", SID)
+    monkeypatch.setattr(S, "_pane_session", lambda *_: (
+        pane, replace(session, harness=source, root=home / f".{source}"), files))
+    monkeypatch.setattr(S.agent_move, "move", lambda *_: "thread-1")
+    w = Watcher(None, use_llm=False)
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+    monkeypatch.setitem(S.app.state._state, "watcher", w)
+    w._prs["%9"] = [{"repo": "example-org/garden", "number": 4, "session": SID}]
+    assert moving(account, **({"agent": agent} if agent else {})).status_code == 200
+    card = w._finish({"pane_id": "%42"}, T.Pane("work", "2", "w", "0", "%42", source, "t"))
+    assert [p["number"] for p in card["prs"]] == [4]
+    assert w.session_prs("%42", moved)[0]["session"] == moved
+
+
+def _agy(home, name, email, token=antigravity.TOKEN):
     """An agy account dir whose invented token file names its login (antigravity.py)."""
-    token = home / name / antigravity.TOKEN
-    token.parent.mkdir(parents=True)
+    token = home / name / token
+    token.parent.mkdir(parents=True, exist_ok=True)
     token.write_text(json.dumps({"id_token_email": email, "token": {
         "access_token": "fake", "expiry": "2099-01-01T00:00:00Z"}}))
     return home / name
 
 
 def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
-    work = str(_agy(home, ".gemini-work", "kay@example.org"))
+    work = str(_agy(home, ".gemini-work", "kay@example.org",
+                    "antigravity-cli/antigravity-oauth-token-unified"))
+    _agy(home, ".gemini-work", "old@example.org")  # an older build's, left behind: agy 1.6.3's wins
     (home / ".gemini-notes").mkdir()  # no antigravity-cli: Gemini CLI's, say
     found = _by_dir(home)
     assert (found["~/.gemini-work"]["provider"], found["~/.gemini-work"]["name"]) == (
