@@ -637,6 +637,7 @@ function app({
   const button = () => ({
     dataset: {},
     setAttribute(name, value) { this[name] = value; },
+    getAttribute(name) { return this[name] ?? null; },
   });
   const keyButtons = [button(), button()];
   const nodes = {

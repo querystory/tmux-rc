@@ -1354,15 +1354,17 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
 }
 /* A window being killed or expunged from here (markEnding): greyed, its label under a spinner.
    A tapped answer (button.picked) spins the same way while its send and the agent catch up,
-   and so does a card line the daemon has not summarized yet (markLine's .pending). */
+   and so does a card line the daemon has not summarized yet (markLine's .pending), and a Send
+   in flight (block's busy), in place of its arrow. */
 .ending { opacity: .55; }
 .ending .badge.running { position: static; width: auto; height: auto; clip-path: none; }
-:is(.ending :is(.badge, .sb-open .a, .m), button.picked, .pending)::before { content: ""; display: inline-block; width: .7em; height: .7em; margin-right: .35em; vertical-align: -.05em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
-@media (prefers-reduced-motion: no-preference) { :is(.ending :is(.badge, .sb-open .a, .m), button.picked, .pending)::before { animation: logo-spin .8s linear infinite; } }
+:is(.ending :is(.badge, .sb-open .a, .m), button.picked, .pending, button[aria-busy="true"])::before { content: ""; display: inline-block; width: .7em; height: .7em; margin-right: .35em; vertical-align: -.05em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) { :is(.ending :is(.badge, .sb-open .a, .m), button.picked, .pending, button[aria-busy="true"])::before { animation: logo-spin .8s linear infinite; } }
 /* On iOS this spinner sat unturned, a static "C", inside the list's line-clamped boxes (display:
    -webkit-box). "Summarizing…" is one line, so a waiting line drops the clamp. */
 :is(.row-status, .sb-open p, #side-hover .x).pending { display: block; }
-button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
+button.picked:is(:disabled, [aria-disabled="true"]), button[aria-busy="true"] { opacity: 1; }
+button[aria-busy="true"]::before { width: 1.1em; height: 1.1em; margin: 0; } button[aria-busy="true"] svg { display: none; }
 
 /* Agent accounts (accounts.js): drawn only for a provider with two or more. */
 .acct-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--a); }
@@ -1826,7 +1828,6 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 :is(#viewer-shot[aria-pressed="true"], #viewer-quote) { color: var(--accent); border-color: var(--accent); }
 #viewer-quote { flex-basis: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* its own row: what a tap will quote */
 #viewer-resume { flex: 1 1 calc(100% - 56px); min-height: 44px; border: 1px solid var(--accent); border-radius: 6px; color: var(--accent); } /* where the box will be */
-#viewer-send[aria-disabled="true"] { opacity: .45; }
 #scratch-viewer iframe { flex: 1; width: 100%; border: 0; background: #fff; } /* a page with no background of its own reads as in a tab */
 @media (max-width: 1099px) { #scratch-viewer::after { content: ""; position: absolute; inset: calc(48px + env(safe-area-inset-top)) auto 0 0; width: 16px; } }
 /* The Fleet graph (graph.js): its card spans the dashboard; its view fills the page, the canvas
