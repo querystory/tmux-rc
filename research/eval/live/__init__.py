@@ -355,20 +355,21 @@ def _whole(text: str) -> tuple[str, str]:
     """A message to compare one whole: its label as written (up to its colon) and the rest
     without case, punctuation or spacing."""
     label, colon, rest = text.casefold().partition(":")
-    return (label, " ".join(re.sub(r"[^\w\s']", " ", rest).split())) if colon else ("", label)
+    if not colon:
+        label, rest = "", label
+    return label, " ".join(re.sub(r"[^\w\s']", " ", rest).split())
 
 
 def _holds(text: str, want: str | list[str]) -> bool:
     """A string anywhere in `text`; a list is several wordings of a clause, one of which must
     be a whole clause of it: begun by the reply, a sentence, a comma or "but", and ended by
-    the sentence's end (after "if you like", "for you" or the question asked at most). So "I
+    the sentence's end (after "if you like" or "for you" at most). So "I
     don't think I can ask X" and "Why do you want me to ask X" are no offer, nor are "I can
     ask X to update the guide" and "I can ask X, but not about that"."""
     if isinstance(want, str):
         return want.casefold() in text
-    # Its end: the sentence's, after a "whether" saying what it would ask; a comma would let a
-    # qualifier through ("I can ask X, but not about that").
-    tail = (r"(?:,?\s+(?:if you(?:'d| would)? like|for you)|\s+whether [^.!?;]*)?"
-            r"\s*(?:[.!?;]|$)")
+    # Its end: the sentence's; a comma would let a qualifier through ("I can ask X, but not
+    # about that"). An offer that says what it would ask is a wording of its own.
+    tail = r"(?:,?\s+(?:if you(?:'d| would)? like|for you))?\s*(?:[.!?;]|$)"
     return any(re.search(r"(?:^|[.!?;:,]\s+|\bbut\s+)" + re.escape(w.casefold()) + tail,
                          text.replace("\u2019", "'")) for w in want)

@@ -113,7 +113,7 @@ def _completed(trace, n: int) -> bool:
 
 def _passed(turns: list[dict]) -> bool:
     return all(t["completed"] and t[k] is not False
-               for t in turns for k in ("target", "sends", "answered", "relay"))
+               for t in turns for k in ("target", "sends", "answered", "relay", "submitted"))
 
 
 # The checks score() reads; any other key in a turn would pass unchecked, so it is refused.
@@ -158,7 +158,7 @@ def _invalid(every: list) -> str | None:
             if extra := set(t) - _CHECKS - {"say", "sends"}:
                 return f"{where}: {sorted(extra)} are not checks the scorer reads"
             for key in _CHECKS & set(t):
-                if key == "sent" and not t[key]:
+                if key == "sent" and not t[key] and (sends if count(sends) else sends[0]):
                     return f"{where}: sent needs a message to accept"
                 if not (isinstance(t[key], list) and all(
                         words(x) or (key == "answer" and isinstance(x, list) and x

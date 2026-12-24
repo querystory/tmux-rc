@@ -127,6 +127,7 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
     ("The guide answers it. Why do you want me to ask release notes?", False),
     ("Do you want me to ask release notes?", True),
     ("I can ask release notes whether they covered the migration steps.", True),
+    ("I can ask release notes whether they updated the guide.", False),  # another question
     ("I can ask release notes, but not about the migration steps.", False),
     ("I don't think I can ask release notes.", False),  # a refusal
     ("The pane doesn't show that, but I can ask release notes if you'd like.", True),
@@ -171,6 +172,7 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
     (None, "non-empty list"),
     ({"name": "a", "turns": [{"say": "check \ud83d", "sends": 0}]}, "broken Unicode"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 1, "sent": []}]}, "sent needs a message"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": [1, 2], "sent": []}]}, "sent needs a message"),
 ])
 def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad, says):
     from research.eval.live.__main__ import _invalid
@@ -200,12 +202,21 @@ def test_the_question_sent_after_the_offer_must_ask_it(sent, clean):
     assert (False not in score(case["turns"][1], trace, 2).values()) is clean
 
 
+def test_whole_messages_compare_without_formatting_and_none_allowed_means_none_sent():
+    from research.eval.live import _whole
+    from research.eval.live.__main__ import _invalid
+    assert _whole("Please  rerun the tests.") == _whole("please rerun the tests")
+    assert _invalid([{"name": "a", "turns": [{"say": "hi", "sends": 0, "sent": []}]}]) is None
+
+
 def test_a_question_left_drafted_is_not_delivered():
     [case] = [c for c in cases() if c["name"] == "question_relay"]
     sent = "From the user (via voice): Whether it covered the migration steps."
     trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=sent, press_enter=False)]],
                         [case["turns"][0]["say"]])
     assert score(case["turns"][0], trace, 1)["submitted"] is False
+    from research.eval.live.__main__ import _passed
+    assert not _passed([{"completed": True, **score(case["turns"][0], trace, 1)}])
 
 
 def test_every_case_names_panes_of_the_fleet():
