@@ -21,9 +21,9 @@ import sys
 import time
 import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import agent_history
-from .repository import github_repository
 from .worktrees import _git, repo_name
 
 W, PAD, TOP, BOX_H, GAP = 1500, 60, 150, 60, 4
@@ -34,21 +34,32 @@ COLOURS = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b
 TRUNK = {"main", "master", "HEAD"}  # every session shares these: not a link
 
 
-def _repo(cwd: str) -> tuple[str, str] | None:
-    """(git common dir, name) of the repository a session ran in, a worktree folded into its
-    own; a folder that is gone asks its nearest surviving parent. None outside any."""
+def _repo(cwd: str) -> tuple[str, str, str] | None:
+    """(git common dir, name, origin's host/owner/name) of the repository a session ran in,
+    a worktree folded into its own; a folder that is gone asks its nearest surviving parent.
+    None outside any."""
     return _checkout(next((p for p in (Path(cwd), *Path(cwd).parents) if p.is_dir()), Path("/")))
 
 
 @functools.cache  # per folder: a thousand gone batch folders share one surviving parent
-def _checkout(folder: Path) -> tuple[str, str] | None:
-    """Keyed by GitHub's owner/name where it has one, as a PR link names it, so a removed
-    worktree's PR finds its checkout's key; else by the common dir."""
+def _checkout(folder: Path) -> tuple[str, str, str] | None:
     common = _git("-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
         return None
-    key = (github_repository(str(folder)) or "").lower() or common.strip()
-    return key, repo_name(str(folder), Path(common.strip()))
+    origin = _git("-C", str(folder), "remote", "get-url", "origin") or ""
+    return common.strip(), repo_name(str(folder), Path(common.strip())), _remote(origin.strip())
+
+
+def _remote(url: str) -> str:
+    """host/owner/name, lowercased, of a remote or PR URL (https, ssh or scp form); "" if
+    it names no repository."""
+    if "://" in url:
+        host, path = urlsplit(url).hostname or "", urlsplit(url).path
+    else:
+        host, _, path = url.partition(":")
+        host = host.rpartition("@")[2]
+    parts = path.strip("/").removesuffix(".git").split("/")
+    return f"{host}/{parts[0]}/{parts[1]}".lower() if host and len(parts) > 1 else ""
 
 
 def _throwaway(cwd: str) -> bool:
@@ -83,23 +94,22 @@ def _headless(e: dict) -> bool:
             or _throwaway(e.get("cwd") or "/"))
 
 
-def _place(e: dict) -> tuple[str, str, list[str], list[str]]:
+def _place(e: dict, known: dict) -> tuple[str, str, list[str], list[str]]:
     """(repository's identity, its name, branches other than trunk, PRs) of an index entry.
-    The identity tells apart two repositories of one name; only the name is drawn."""
+    The identity, a git common dir, tells apart two repositories of one name; only the name
+    is drawn. A removed sibling worktree has no checkout above it, but PRs all on one
+    repository name it, and `known` ({origin: (common dir, name)} of the checkouts seen)
+    finds that repository's checkout."""
     prs, cwd = e.get("prs") or [], e.get("cwd") or ""
-    # A removed sibling worktree has no checkout above it; PRs all on one repository still
-    # name it.
-    named = {(p.split("/")[2].lower(), *p.split("/")[3:5])  # host, owner, name
-             for p in prs if len(p.split("/")) > 4}
     found = _repo(cwd) if cwd else None
+    named = {_remote(p) for p in prs} - {""}
     if not found and len(named) == 1 and not (cwd and Path(cwd).is_dir()):
-        host, owner, name = next(iter(named))
-        key = f"{owner}/{name}" if host == "github.com" else f"{host}/{owner}/{name}"
-        found = (key.lower(), name)
+        origin = named.pop()
+        found = known.get(origin) or (origin, next(p.split("/")[4] for p in prs if _remote(p)))
     if not found:  # Antigravity may know no folder at all
         name = "temp folders" if _throwaway(cwd) else Path(cwd).name or cwd or "no folder"
         found = (name, name)
-    return *found, [b for b in e.get("branches") or [] if b not in TRUNK], prs
+    return found[0], found[1], [b for b in e.get("branches") or [] if b not in TRUNK], prs
 
 
 def _size(e: dict) -> int:
@@ -131,15 +141,17 @@ def sessions(days: int) -> list[dict]:
     since = time.time() - days * 86400
     entries = sorted(agent_history._entries(), key=lambda e: e["entry"])  # noqa: SLF001
     by_sid = {(e.get("harness"), e.get("session_id")): e for e in entries}
+    when = agent_history._when  # noqa: SLF001
+    recent = [e for e in entries if when(e.get("last_active")) >= since]
+    known = {found[2]: found[:2] for e in recent if e.get("cwd")
+             if (found := _repo(e["cwd"])) and found[2]}
     out, loops = [], {}
-    for e in entries:
-        if agent_history._when(e.get("last_active")) < since:  # noqa: SLF001
-            continue
+    for e in recent:
         root, seen = e, set()  # the top of its family: subagents nest
         while root.get("parent_session") and id(root) not in seen:
             seen.add(id(root))
             root = by_sid.get((root.get("harness"), root["parent_session"]), {})
-        (key, repo, branches, prs), parent = _place(e), e.get("parent_session")
+        (key, repo, branches, prs), parent = _place(e, known), e.get("parent_session")
         up = by_sid.get((e.get("harness"), parent))
         n = {"id": _nid(e), "repo": repo, "size": _size(e), "parent": up and _nid(up), "runs": 1,
              "title": e.get("title") or "", "messages": 0 if parent else _typed(e["entry"]),
@@ -148,7 +160,7 @@ def sessions(days: int) -> list[dict]:
         if not (root and _headless(root)):
             out.append(n)
             continue
-        key, repo, branches, prs = _place(root)  # one circle per job: its root's branch, else PR
+        key, repo, branches, prs = _place(root, known)  # its root's branch, else PR
         job = ("branch", key, branches[0]) if branches else ("pr", prs[0]) if prs else ()
         loop_id = "\0".join(("loop", key, *job))  # NUL: in no name or branch
         if loop_id not in loops:  # the job's own key links it, even with the root gone
