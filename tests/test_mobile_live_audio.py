@@ -1359,6 +1359,9 @@ for (const end of ['straddle', 'window']) {
     say(3000); frames(0.001, 3);  // held, and past 4 s of listening
     wall += 3000; say(3000);  // the mic has been silent 3 s
     assert.equal(ctx.sources.length, count, 'nothing held across the stall plays');
+    frames(0.3, 1); say(3000);  // the mic is back, the user talking: the old reply stays cut
+    assert.equal(ctx.sources.length, count, 'nor the next chunk once the mic returns');
+    frames(0.001, 20);
   } else {
     noise(150); frames(0.001, 15);  // the noise subsides at 3.6 s: a 1.5 s window opens
     frames(0.001, 2); say(3000);  // at 4.05 s

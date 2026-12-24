@@ -17,8 +17,8 @@ const DUCK_GAIN = 0.2; // Live's voice while the user may be starting to talk (-
 const ECHO_TAIL_S = 0.15; // How long Live's voice can still be coming back into the mic.
 const SILENT_PEAK = 100; // Of 32768: a chunk of a voice's own silence, between its sentences.
 const HOLD_MAX_S = 2; // The most held while waiting on the mic: a network burst, not a backlog.
-const DISCARD_MAX_S = 1.5;
-const DISCARD_CAP_S = 4; // The longest a cut reply is dropped while the mic still hears sound. // After the user stops, the longest a stopped reply is still dropped.
+const DISCARD_MAX_S = 1.5; // After the user stops, the longest a stopped reply is still dropped.
+const DISCARD_CAP_S = 4; // Mic time since the stop after which a cut reply is dropped no more.
 const MIN_FRAME_SAMPLES = 4096; // Batch mic samples so each WebSocket frame is worth its JSON overhead.
 const MAX_SOCKET_BACKLOG = 65536; // Drop mic audio once this much is unsent, instead of piling up latency.
 const CHAR_CHUNK = 0x8000; // fromCharCode argument-count bound.
@@ -386,7 +386,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // Back from a stall of the mic (capture suspended): what was held or paused meanwhile is
     // stale; from now, a hold can be trusted again.
     if (Date.now() - (current.heardAt ?? Date.now()) > HOLD_MAX_S * 1000) {
-      current.opening = []; current.openingS = 0; current.paused = 0;
+      current.opening = []; current.openingS = 0; current.paused = 0; current.cutFor = 0;
     }
     current.heardAt = Date.now(); current.holdOff = false;
     if (current.discard) current.cutFor += seconds;  // time since the stop, heard by the mic
