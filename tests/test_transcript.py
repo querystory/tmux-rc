@@ -5,6 +5,7 @@ import json
 import os
 import time
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -247,8 +248,29 @@ def test_said_at_tries_a_failed_read_again(tmp_path, monkeypatch):
     path = tmp_path / "s.jsonl"
     path.write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00Z"}) + "\n")
     monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
-    real = transcript._entries
-    monkeypatch.setattr(transcript, "_entries", lambda f, st, *a: ())  # unreadable for now
+    transcript._entries.cache_clear()
+    opened = Path.open
+
+    def broken(self, *a, **k):
+        if self == path:
+            raise OSError("for now")
+        return opened(self, *a, **k)
+    monkeypatch.setattr(Path, "open", broken)
+    stamp = transcript._stamp(path)
+    assert transcript._entries(path, stamp) == ()  # another caller's read, failed and kept
     assert transcript.said_at(path) is None
-    monkeypatch.setattr(transcript, "_entries", real)
-    assert transcript.said_at(path) is not None  # same stamp, read again: no failure kept
+    monkeypatch.setattr(Path, "open", opened)  # the same file, the same stamp, readable again
+    assert transcript.said_at(path) is not None
+    assert transcript._entries(path, stamp)  # and the shared reader sees it too
+
+
+def test_said_at_keeps_an_unreadably_long_record_unknown(tmp_path, monkeypatch):
+    path = tmp_path / "s.jsonl"
+    path.write_text(json.dumps({"type": "assistant", "content": "x" * transcript._TAIL}) + "\n")
+    monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
+    reads = []
+    real = transcript._entries.__wrapped__
+    monkeypatch.setattr(transcript._entries, "__wrapped__",
+                        lambda *a: reads.append(1) or real(*a))
+    assert transcript.said_at(path) is None and transcript.said_at(path) is None
+    assert len(reads) <= 1  # read once, kept unknown until the file changes

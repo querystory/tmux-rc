@@ -200,16 +200,22 @@ def _said_at(path: Path, stamp: tuple) -> float | None:
         if (hit := _said.get(key)) is not None and hit[0] == stamp:
             _said.move_to_end(key)
             return hit[1]
-    entries = _entries(path, stamp)
-    if not entries and stamp[1]:  # a failed read the LRU above kept: once more, past it
-        entries = getattr(_entries, "__wrapped__", _entries)(path, stamp)
+    try:  # a file that can't be read now is tried again next time, never kept
+        path.open("rb").close()
+    except OSError:
+        return None
+    # Empty from a non-empty file: a read that failed earlier, which _entries' LRU kept, or a
+    # last record bigger than its tail. Read once more past the LRU; if that finds records,
+    # the LRU was wrong for everyone, so it starts over.
+    if (not (entries := _entries(path, stamp)) and stamp[1]
+            and (entries := _entries.__wrapped__(path, stamp))):
+        _entries.cache_clear()
     said = _newest_said(entries)
-    if entries or said is not None:  # a read that failed (or found nothing) is tried again
-        with _said_lock:
-            _said[key] = stamp, said
-            _said.move_to_end(key)
-            while len(_said) > _SAID_KEPT:
-                _said.popitem(last=False)
+    with _said_lock:  # a record too big to read stays unknown until the file changes
+        _said[key] = stamp, said
+        _said.move_to_end(key)
+        while len(_said) > _SAID_KEPT:
+            _said.popitem(last=False)
     return said
 
 
