@@ -4,10 +4,10 @@ import sys
 
 import pytest
 
+from openbus import google_quota, push, tmux, transcript, watcher
+
 # Commands fork as tests fake them; tests/test_tmux_control.py turns the control client on.
 os.environ["TMUXRC_TMUX_CONTROL"] = "0"
-
-from openbus import google_quota, push, tmux, transcript, watcher
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
