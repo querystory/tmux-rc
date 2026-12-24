@@ -683,6 +683,27 @@ def test_failed_parse_drops_a_kept_question_the_agent_wrote_past(monkeypatch):
     assert state["question"] is None and state["waiting_on"] is None
 
 
+def test_failed_parse_keeps_a_question_missing_mid_repaint(monkeypatch):
+    """A dialog under the agent's unchanged last message vanishes for a frame: no newer
+    message holds the ask's place, so a failed parse keeps it for the retired-screen check."""
+    box = "\n" + "─" * 20 + "\n❯ \n" + "─" * 20 + "\n"
+    said = "I will run the kiln checks."
+    frame = [f"\x1e[visible screen]\x1f\n● {said}\n\n Allow the kiln to fire?\n" + box]
+    w, _calls = _harness(monkeypatch, frame)
+    monkeypatch.setattr(W.transcript, "last_reply", lambda pane, text: said)
+    ask = {"answer_style": "text", "prompt": "Allow the kiln to fire?"}
+    seq = [{"activity": "waiting", "waiting_on": "user", "tool": "claude", "events": [],
+            "question": ask},
+           {"activity": "waiting", "tool": "unknown", "events": [], "parse_ok": False}]
+    monkeypatch.setattr(W, "classify", lambda *_a, **_kw: dict(seq.pop(0)))
+    pane = _Pane(current_command="node")
+    w._forced_this_tick = set()
+    assert w._tick_pane(pane)["question"] == ask
+    frame[0] = frame[0].replace(" Allow the kiln to fire?\n", "")
+    w._forced_this_tick = set()
+    assert w._tick_pane(pane)["question"] == ask
+
+
 def test_failed_parse_keeps_an_open_codex_turn_running(monkeypatch):
     """Copilot, #585 round 3: a failed parse keeps the last card, which for a pane last
     read idle would undo the rollout's open turn and leave it idle once retries ran out.

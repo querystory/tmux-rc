@@ -596,35 +596,40 @@ def _opening_rows(view: str, said: str) -> list[int]:
             if (start := _letters(view[words:].split("\n", 1)[0])) and said.startswith(start)]
 
 
-def _reply_rows(text: str, reply: str) -> str | None:
-    """Claude's ask view from the ● row its last message (`reply`, from the transcript)
-    begins with, above the input box (a draft's or the agent list's bullets are not the
-    screen's), or None when no ● row, or more than one in the capture, history included,
-    reads as its start. Notices and housekeeping printed below that message are rows
-    after it, never its start. The whole message must read on from that row: a notice
-    whose words merely open the message (the message not drawn yet) is not it, nor are
-    several notices whose rows only read as it joined: it must end before the next ● row."""
+def _reply_rows(text: str, reply: str) -> tuple[str, str] | None:
+    """What the capture shows above, and Claude's ask view from, the ● row its last message
+    (`reply`, from the transcript) begins with, above the input box (a draft's or the
+    agent list's bullets are not the screen's), or None when no ● row, or more than one in
+    the capture, history included, reads as its start. Notices and housekeeping printed
+    below that message are rows after it, never its start. The whole message must read on
+    from that row: a notice whose words merely open the message (the message not drawn
+    yet) is not it, nor are several notices whose rows only read as it joined: it must end
+    before the next ● row."""
     view = _below_turn(_AGENT_LIST_RE.sub("", _ask_view(text)), 0)
     said = _letters(reply)
     starts = _opening_rows(view, said)
-    above = _opening_rows(_visible(text.rpartition(VISIBLE_SCREEN)[0]), said)
-    rows = view[starts[0]:] if len(starts) == 1 and not above else None
+    history = _visible(text.rpartition(VISIBLE_SCREEN)[0])
+    rows = view[starts[0]:] if len(starts) == 1 and not _opening_rows(history, said) else None
     own = rows and rows[:next(iter(_bullet_rows(rows)[1:]), (None,))[0]]
-    return rows if own and _letters(own).startswith(said) else None
+    return (f"{history}\n{view[:starts[0]]}", rows) if own and _letters(own).startswith(
+        said) else None
 
 
 def superseded_ask(card: dict, text: str, reply: str | None) -> str | None:
     """The rows a Claude card's question's re-read reads from when the agent has written
     past it, else None: its words are not in the agent's last message, and on screen they
-    are only above the row that message begins on. A background task's notice or idle
-    housekeeping printed under the ask is no message, so the ask is still the last
-    message's; a reply the agent wrote to such a notice is newer, so an ask above it is
-    history. A last message the screen does not show settles nothing."""
+    are above the row that message begins on, and only there (an ask missing altogether,
+    a dialog mid-repaint say, is the retired-screen check's to clear). A background
+    task's notice or idle housekeeping printed under the ask is no message, so the ask is
+    still the last message's; a reply the agent wrote to such a notice is newer, so an ask
+    above it is history. A last message the screen does not show settles nothing."""
     prompt = (card.get("tool") == "claude" and VISIBLE_SCREEN in text
               and _question_prompt(card.get("question")))
-    rows = (prompt and reply and f" {_plain(prompt)} " not in f" {_plain(reply)} "
-            and _reply_rows(text, reply))
-    return rows if rows and not _last_occurrence(prompt, rows) else None
+    split = (prompt and reply and f" {_plain(prompt)} " not in f" {_plain(reply)} "
+             and _reply_rows(text, reply))
+    above, rows = split or ("", "")
+    return rows if rows and _last_occurrence(prompt, above) and not _last_occurrence(
+        prompt, rows) else None
 
 
 def _supported_question(question, text: str, tool, pane: Pane) -> bool:
