@@ -25,6 +25,7 @@ from . import agent_history
 from .worktrees import _git, repo_name
 
 W, PAD, TOP, BOX_H, GAP = 1500, 60, 150, 60, 4
+LABEL = 40  # characters of an area's name shown: a row is 1500px
 CAP = 12  # a key more sessions share links each only to the biggest, or it draws a hairball
 GREEN, SLATE, GREY, OTHER = "#1f5c3a", "#46536a", "#6b6b6b", "#bab0ac"
 COLOURS = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b07aa1",
@@ -40,8 +41,6 @@ def _repo(cwd: str) -> str | None:
 
 @functools.cache  # per folder: a thousand gone batch folders share one surviving parent
 def _checkout(folder: Path) -> str | None:
-    if str(folder) in _temp():  # a temp root is no checkout
-        return None
     common = _git("-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
     return repo_name(str(folder), Path(common.strip())) if common else None
 
@@ -57,7 +56,7 @@ def _throwaway(cwd: str) -> bool:
 def _temp() -> set[str]:
     """The system temp roots, as tempfile would find them, without needing one writable."""
     found = (os.environ.get(k) for k in ("TMPDIR", "TEMP", "TMP"))
-    return {"/tmp", "/var/tmp", *(t.rstrip("/") for t in found if t and t.rstrip("/"))}
+    return {"/tmp", "/var/tmp", *(os.path.abspath(t) for t in found if t)}
 
 
 @functools.cache
@@ -83,8 +82,8 @@ def _place(e: dict) -> tuple[str, list[str], list[str]]:
     prs, cwd = e.get("prs") or [], e.get("cwd") or "/"
     # A removed sibling worktree has no checkout above it; PRs all on one repository still
     # name it.
-    named = {tuple(p.split("/")[3:5]) for p in prs if len(p.split("/")) > 4}  # owner, name
-    repo = _repo(cwd) or (named.pop()[1] if len(named) == 1 and not Path(cwd).is_dir() else
+    named = {tuple(p.split("/")[2:5]) for p in prs if len(p.split("/")) > 4}  # host, owner, name
+    repo = _repo(cwd) or (named.pop()[2] if len(named) == 1 and not Path(cwd).is_dir() else
                           "temp folders" if _throwaway(cwd) else Path(cwd).name or "/")
     return repo, [b for b in e.get("branches") or [] if b not in TRUNK], prs
 
@@ -157,7 +156,7 @@ def _areas(nodes: list[dict], names: dict | None) -> list[str]:
     taken = set((names or {}).values())  # a map may itself say "Project A"
     unnamed = (a for i in itertools.count() if (a := f"Project {string.ascii_uppercase[i]}"
                if i < 26 else f"Project {i + 1}") not in taken)
-    label = {r: (r if names is None else names.get(r) or next(unnamed))[:40]  # fits a row
+    label = {r: r if names is None else names.get(r) or next(unnamed)
              for r, _ in work.most_common()}
     area_work = collections.Counter()
     for r, w in work.items():
@@ -239,7 +238,7 @@ def _layout(nodes: list[dict], edges, areas: list[str]) -> tuple[float, list]:
             n["x"], n["y"] = x, y
         x0, x1 = min(n["x"] - n["r"] for n in ms), max(n["x"] + n["r"] for n in ms)
         y0, y1 = min(n["y"] - n["r"] for n in ms), max(n["y"] + n["r"] for n in ms)
-        blobs.append((area, ms, x0, y0, max(x1 - x0, 9 * len(area) + 20), y1 - y0))
+        blobs.append((area, ms, x0, y0, max(x1 - x0, 12 * len(area[:LABEL]) + 20), y1 - y0))
     y, rows, labels = TOP + BOX_H + 120, [[]], []
     for blob in blobs:
         if rows[-1] and sum(b[4] for b in rows[-1]) + 50 * len(rows[-1]) + blob[4] > W - 2 * PAD:
@@ -341,7 +340,7 @@ def draw(nodes: list[dict], days: int, names: dict | None = None) -> str:
           f'fill="{colour[n["area"]]}" fill-opacity="{1 if n["steered"] else 0.45}" '
           f'stroke="{"#111" if n["id"] in titled else "#fff"}" '
           f'stroke-width="{2 if n["id"] in titled else 0.8}"/>' for n in nodes]
-    s += [_text(x, y, area, 17, colour[area], f"{bold} {middle}") for x, y, area in labels]
+    s += [_text(x, y, area[:LABEL], 17, colour[area], f"{bold} {middle}") for x, y, area in labels]
     halo = 'stroke="#fff" stroke-width="3.5" paint-order="stroke"'
     s += [_text(x, y, title, 14, "#111", f'{bold} text-anchor="{anchor}" {halo}')
           for x, y, anchor, title in titled.values()]
