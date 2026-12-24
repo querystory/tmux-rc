@@ -60,8 +60,9 @@ decision stays in the semantic classifier that already reads the pane trajectory
 
 The watcher resolves the pane cwd's local `origin` with `git remote get-url origin` and
 passes an exact GitHub `owner/name` into the classifier. This uses no network access and
-is shared by working directory, refreshed when a pane's cwd changes or after 5 minutes
-(300 seconds). Failures expire too, so transient Git errors do not
+is cached by working directory for 5 minutes (300 seconds): changing directories switches
+the pane to the destination directory's cached result, and only a missing or expired entry
+runs `git`. Failures expire too, so transient Git errors do not
 disable tracking for the rest of a pane's lifetime. Repository
 lookup is skipped when LLM classification is disabled. The model
 uses that value for bare PR numbers; it may name another

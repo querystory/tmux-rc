@@ -208,12 +208,23 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
     monkeypatch.setattr(w, "_maybe_bootstrap", lambda ps: None)
     monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
     monkeypatch.setattr(w._pr_titles, "enrich", list)
+    mapped = []
+    real_map = w._pool.map
+
+    def spy_map(fn, items, *args, **kwargs):
+        batch = list(items)
+        mapped.append(batch)
+        return real_map(fn, batch, *args, **kwargs)
+
+    monkeypatch.setattr(w._pool, "map", spy_map)
     monkeypatch.setattr(
         w, "_tick_pane", lambda pane, *_: {"pane_id": pane.id, "repo": w._repository_for(pane)}
     )
 
-    # Cold tick: one lookup per distinct cwd, shared across all panes in that directory.
+    # Cold tick: only one representative per distinct cwd is submitted to the pool.
     w._tick()
+    assert len(mapped) == 1
+    assert sorted(p.cwd for p in mapped[0]) == ["/repo/alpha", "/repo/beta"]
     assert sorted(calls) == ["/repo/alpha", "/repo/beta"]
     assert w._known_repositories() == ("example-org/alpha", "example-org/beta")
 
@@ -223,9 +234,12 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
     w._tick()
     assert calls == []
 
-    # Expired tick: still only one refresh per distinct cwd, not one per pane.
+    # Expired tick: still only one representative per distinct cwd submitted and refreshed.
+    mapped.clear()
     now[0] += 1
     w._tick()
+    assert len(mapped) == 1
+    assert sorted(p.cwd for p in mapped[0]) == ["/repo/alpha", "/repo/beta"]
     assert sorted(calls) == ["/repo/alpha", "/repo/beta"]
 
     # Closing the only pane in /repo/beta drops it from known repos and the cwd cache.

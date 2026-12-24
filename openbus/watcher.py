@@ -1068,10 +1068,13 @@ class Watcher:
                 if old_cwd not in first_by_cwd:
                     self._repo_by_cwd.pop(old_cwd, None)
             # One lookup per distinct cwd concurrently (each git call may take 2s),
-            # then remaining panes sharing those cwds hit the warm cwd cache synchronously.
+            # then copy the verified per-cwd result onto remaining panes without running
+            # git synchronously on the watcher thread.
             list(self._pool.map(self._repository_for, first_by_cwd.values()))
             for p in panes:
-                self._repository_for(p)
+                cwd = getattr(p, "cwd", "")
+                if (entry := self._repo_by_cwd.get(cwd)) is not None:
+                    self._repositories[p.id] = (cwd, *entry)
         ticks = {self._pool.submit(self._tick_pane, p): (i, p) for i, p in enumerate(panes)}
         for future in as_completed(ticks):
             index, p = ticks[future]
