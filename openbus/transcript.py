@@ -423,8 +423,8 @@ _READERS = (last_reply, turn_live, turn, model)
 
 
 # pane id -> (what its resolution read: process, title, command, screen hash), when, and the
-# Claude transcript and Codex thread found then: _resolved.
-_last: dict[str, tuple[tuple, float, Path | None, tuple[Path, str] | None]] = {}
+# Claude registration and Codex thread found then: _resolved.
+_last: dict[str, tuple[tuple, float, dict | None, tuple[Path, str] | None]] = {}
 _last_lock = threading.Lock()
 REUSE_SECONDS = 30.0
 
@@ -445,18 +445,29 @@ def _resolved(pane: Pane, text: str) -> tuple[Path | None, Path | None]:
         last = _last.get(pane.id)
     if not (last and last[0] == key and now - last[1] < REUSE_SECONDS):
         last = (key, now, None, None)
-    # each part kept only while found, and a transcript only while it is still there (moved,
-    # _claude_transcript finds it again)
-    claude = last[2] if last[2] and last[2].exists() else _claude_file(pane)
+    # each part kept only while found, and Claude's only while its process still runs and
+    # its transcript is still there (moved, _claude_transcript finds it again)
+    reg = last[2] if _registered(last[2]) else claude_session(pane)
+    reg = reg if reg and reg.get("transcript") else None
     thread = last[3] or codex_session(pane, text)
     with _last_lock:
         if len(_last) > 4096:  # panes long closed: those still open come back
             _last.clear()
-        if claude or thread:
-            _last[pane.id] = (key, last[1], claude, thread)
+        if reg or thread:
+            _last[pane.id] = (key, last[1], reg, thread)
         else:
             _last.pop(pane.id, None)
-    return claude, _codex_path(thread)
+    return reg and reg["transcript"], _codex_path(thread)
+
+
+def _registered(reg: dict | None) -> bool:
+    """A Claude registration still true: its process the one that started then, its
+    transcript where it was."""
+    try:
+        return bool(reg) and _started(reg["pid"]) == str(reg.get("procStart")) \
+            and reg["transcript"].exists()
+    except (OSError, KeyError, TypeError):
+        return False
 
 
 def read_pane(pane: Pane, text: str) -> PaneTranscript:

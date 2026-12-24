@@ -915,18 +915,20 @@ def test_accumulate_prs_sees_claude_session_started_mid_tick(monkeypatch, tmp_pa
 def test_a_silent_screen_reuses_its_transcripts_until_screen_process_or_time_moves(
         monkeypatch, tmp_path):
     import json
+    import os
     looked = []
     transcript = tmp_path / "t.jsonl"
+    me = {"pid": os.getpid(), "procStart": W.transcript._started(os.getpid())}
 
-    def say(*texts):
-        transcript.write_text("".join(json.dumps(e) + "\n" for e in (
+    def say(path, *texts):
+        path.write_text("".join(json.dumps(e) + "\n" for e in (
             {"type": "user", "message": {"role": "user", "content": "go"},
              "origin": {"kind": "human"}},
             *({"type": "assistant", "message": {"role": "assistant", "content": [
                 {"type": "text", "text": t}]}} for t in texts))))
-    say("first")
-    monkeypatch.setattr(W.transcript, "_claude_file",
-                        lambda p: looked.append("claude") or transcript)
+    say(transcript, "first")
+    monkeypatch.setattr(W.transcript, "claude_session",
+                        lambda p: looked.append("claude") or {**me, "transcript": transcript})
     monkeypatch.setattr(W.transcript, "codex_session",
                         lambda p, text: looked.append("codex") or None)
     monkeypatch.setattr(W.transcript, "_last", {})
@@ -935,9 +937,15 @@ def test_a_silent_screen_reuses_its_transcripts_until_screen_process_or_time_mov
     pane = _Pane()
     pane.pid = "10"
     assert W.transcript.read_pane(pane, "$ same").reply == "first"
-    say("first", "second")  # a reply lands; the screen has not moved
+    say(transcript, "first", "second")  # a reply lands; the screen has not moved
     assert W.transcript.read_pane(pane, "$ same").reply == "second"
     assert looked.count("claude") == 1  # found once (Codex, never found, is looked for again)
+    moved = tmp_path / "elsewhere.jsonl"
+    transcript.rename(moved)  # moved to another project folder: found again at once
+    monkeypatch.setattr(W.transcript, "claude_session",
+                        lambda p: looked.append("claude") or {**me, "transcript": moved})
+    assert W.transcript.read_pane(pane, "$ same").reply == "second"
+    assert looked.count("claude") == 2
     W.transcript.read_pane(pane, "$ moved")
     pane.pid = "11"
     W.transcript.read_pane(pane, "$ moved")
@@ -945,12 +953,39 @@ def test_a_silent_screen_reuses_its_transcripts_until_screen_process_or_time_mov
     W.transcript.read_pane(pane, "$ moved")
     clock[0] += W.transcript.REUSE_SECONDS
     W.transcript.read_pane(pane, "$ moved")
-    assert looked.count("claude") == 5  # screen, process, title, time: each looks again
+    assert looked.count("claude") == 6  # screen, process, title, time: each looks again
+
+
+def test_a_claude_found_beside_codex_and_one_that_exited(monkeypatch, tmp_path):
+    import json
+    import os
+    looked = []
+    found = [None]
+    monkeypatch.setattr(W.transcript, "claude_session", lambda p: looked.append("claude")
+                        or found[0])
+    monkeypatch.setattr(W.transcript, "codex_session", lambda p, text: looked.append("codex")
+                        or (tmp_path, "thread"))
+    monkeypatch.setattr(W.transcript, "_codex_path", lambda thread: None)
+    monkeypatch.setattr(W.transcript, "_last", {})
+    pane = _Pane()
+    W.transcript.read_pane(pane, "$ same")  # only Codex
+    path = tmp_path / "t.jsonl"
+    path.write_text(json.dumps({"type": "assistant", "message": {"content": "hi"}}) + "\n")
+    found[0] = {"pid": os.getpid(), "procStart": W.transcript._started(os.getpid()),
+                "transcript": path}  # Claude registers and writes, the screen as it was
+    W.transcript.read_pane(pane, "$ same")
+    assert looked.count("claude") == 2 and looked.count("codex") == 1
+    W.transcript.read_pane(pane, "$ same")
+    assert looked.count("claude") == 2  # kept once found
+    found[0] = None
+    W.transcript._last[pane.id][2]["procStart"] = "0"  # that Claude exited (a new start)
+    W.transcript.read_pane(pane, "$ same")
+    assert looked.count("claude") == 3 and looked.count("codex") == 1
 
 
 def test_nothing_found_is_looked_for_again_next_time(monkeypatch):
     looked = []
-    monkeypatch.setattr(W.transcript, "_claude_file", lambda p: looked.append(1) or None)
+    monkeypatch.setattr(W.transcript, "claude_session", lambda p: looked.append(1) or None)
     monkeypatch.setattr(W.transcript, "codex_session", lambda p, text: None)
     monkeypatch.setattr(W.transcript, "_last", {})
     for _ in range(3):
