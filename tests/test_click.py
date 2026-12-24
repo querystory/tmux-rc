@@ -239,3 +239,13 @@ def test_endpoint_refuses_an_older_apps_tap_and_an_overlong_row(monkeypatch, bod
                                     json={"from_bottom": 0, "col": 1, **body})
     assert response.json() == {"sent": False}
     assert sent == []
+
+
+def test_a_link_row_matches_as_the_frame_carries_it(monkeypatch):
+    # The frame (and so the phone) has an OSC 8 link as Markdown, which the phone shows as
+    # its label alone: the row a tap names is the Markdown, never the shown label.
+    sent = fake_tmux(monkeypatch, "menu\nx \x1b]8;;https://example.org\x07Guide\x1b]8;;\x07")
+    assert not T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text="x Guide")
+    assert T.click("%1", from_bottom=0, col=1, expected_pid="1234",
+                   expected_text="x [Guide](https://example.org)")
+    assert report(sent[0]) == "\x1b[<0;1;2M\x1b[<0;1;2m"
