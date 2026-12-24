@@ -149,9 +149,10 @@ def test_server_uid_does_not_cache_when_socket_swaps_mid_call(monkeypatch, tmp_p
     assert len(calls) == 2
 
 
-def test_symlink_socket_retarget_invalidates_uid_prefix_and_env(monkeypatch, tmp_path):
-    """If $TMUX points to a symlink that is repointed from live server A to server B while
-    A stays alive, _verified_server() follows the symlink and invalidates uid, prefix, and env."""
+@pytest.mark.parametrize("first_call", ["server_uid", "prefix_key", "show_env"])
+def test_symlink_socket_retarget_invalidates_uid_prefix_and_env(monkeypatch, tmp_path, first_call):
+    """If $TMUX points to a symlink repointed from live server A to server B while A stays
+    alive, whichever cached lookup runs first immediately invalidates and returns B."""
     sock_a, sock_b = tmp_path / "a.sock", tmp_path / "b.sock"
     sock_a.touch()
     sock_b.touch()
@@ -167,8 +168,10 @@ def test_symlink_socket_retarget_invalidates_uid_prefix_and_env(monkeypatch, tmp
     monkeypatch.setattr(T, "proc_read", lambda pid, name: stats.get(pid, "")
                         if name == "stat" else "")
     active = ["a"]
+    calls = []
 
     def fake_run(argv):
+        calls.append(argv)
         if argv[0] == "display-message":
             return f"4100\t{sock_a}\n" if active[0] == "a" else f"4200\t{sock_b}\n"
         if argv[0] == "show-options":
@@ -184,12 +187,28 @@ def test_symlink_socket_retarget_invalidates_uid_prefix_and_env(monkeypatch, tmp
     assert T.prefix_key() == "C-a"
     assert T.show_env("demo") == {"DEMO": "from-A"}
 
+    lookups = {
+        "server_uid": (T.server_uid, uid_a, lambda v: v.endswith(":4200") and v != uid_a),
+        "prefix_key": (T.prefix_key, "C-a", lambda v: v == "C-x"),
+        "show_env": (lambda: T.show_env("demo"), {"DEMO": "from-A"},
+                     lambda v: v == {"DEMO": "from-B"}),
+    }
+
+    # Before retargeting, the selected lookup hits the warm cache with zero tmux calls.
+    calls.clear()
+    fn, expected_a, check_b = lookups[first_call]
+    assert fn() == expected_a
+    assert calls == []
+
     # Repoint the symlink to B while A's process and socket file remain untouched.
     repoint = tmp_path / "current-new.sock"
     repoint.symlink_to(sock_b)
     repoint.replace(link)
     active[0] = "b"
 
+    # Whichever lookup runs first immediately misses cache and returns B's value.
+    assert check_b(fn())
+    assert len(calls) == 1
     assert T.prefix_key() == "C-x"
     assert T.show_env("demo") == {"DEMO": "from-B"}
     uid_b = T.server_uid()
@@ -651,10 +670,12 @@ def test_real_isolated_tmux_unlinked_socket_replacement(monkeypatch, tmp_path):
         assert T.prefix_key() == "C-a"
         assert T.show_env("demo")["DEMO_VAR"] == "from-A"
 
-        # Rename A's socket beside itself on the same filesystem (avoiding EXDEV and
-        # keeping sun_path short) while leaving A alive and reachable for teardown.
-        sock_a_moved = f"{sock_path}.a"
-        os.rename(sock_path, sock_a_moved)
+        # Rename A's socket beside itself on the same filesystem with a shorter basename
+        # so os.rename never hits EXDEV and sun_path never grows past sock_path's length.
+        moved = os.path.join(os.path.dirname(sock_path), f"a{os.getpid()}")
+        assert len(moved) <= len(sock_path)
+        os.rename(sock_path, moved)
+        sock_a_moved = moved
         pane_b = _start_isolated_tmux(monkeypatch, sock, str(tmp_path))
         subprocess.run(["tmux", "-L", sock, "set-option", "-g", "prefix", "C-x"],
                        check=True, env=clean_env)
