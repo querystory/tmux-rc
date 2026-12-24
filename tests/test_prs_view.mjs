@@ -230,14 +230,24 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
   const demo = await browser.startDemo();
   try {
     const held = [], sent = [];
-    let release;
+    let release, stall, saved; // the board: a reading held open across the save, then one that has it
     const delivered = new Promise((done) => { release = done; }); // a session slow to take the task
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
       p.on("request", (r) => r.url().endsWith("/compose") && sent.push(r.postData()));
       await p.route("**/compose", async (route) => { await delivered; await route.continue(); });
+      await p.route("**/api/prs", async (route) => {
+        const has = saved, wait = stall?.promise;
+        stall = null; await wait;
+        try {
+          const response = await route.fetch(), data = await response.json();
+          if (has) data.prs.find((x) => x.number === 412).held = has;
+          await route.fulfill({ response, json: data });
+        } catch { /* the page dropped it, or closed */ }
+      });
       await p.route("**/api/prs/hold", async (route) => {
         const body = route.request().postDataJSON();
-        held.push(body); await route.fulfill({ json: { ...body, kind: body.until ? "later" : "held", at: Date.now() / 1000 } }); // as the route answers
+        saved = { ...body, kind: body.until ? "later" : "held", at: Date.now() / 1000 }; // as the route answers
+        held.push(body); await route.fulfill({ json: saved });
       });
     });
     const line = page.locator(".prs-view article", { hasText: "#412" });
@@ -266,16 +276,24 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     assert.equal(await line.locator("textarea").inputValue(), "\u{1F600}".repeat(2001));
     const again = `${" again".repeat(330)}${"\u{1F600}".repeat(6)}`; // 2,000 characters in all
     await line.locator("textarea").fill(`Split it.\nThen${again}`);
+    stall = Promise.withResolvers();
+    const late = stall, asked = page.waitForRequest((r) => r.url().endsWith("/api/prs"));
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // a reading begun before the save
+    await asked;
     await line.locator(".pr-hold [type=submit]").click();
     const until = () => held[0].until, shown = async () => line.locator(".pr-held").textContent(), want = async () => `Later: after ${await page.evaluate((u) => new Date(u * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), until())}: Split it.\nThen${again}`;
     await line.locator(".pr-held", { hasText: "Later: after" }).waitFor({ timeout: 5000 }); // over the demo's own hold: shown while the task waits, and after the board is read again
     assert.equal(await shown(), await want());
-    await page.getByRole("searchbox", { name: "Find a pull request" }).dispatchEvent("input"); // redrawn, and then a reading that predates the save
+    await page.getByRole("searchbox", { name: "Find a pull request" }).dispatchEvent("input"); // redrawn
     assert.equal(await shown(), await want());
-    const reread = page.waitForResponse((r) => r.url().endsWith("/api/prs"));
+    const read = () => page.waitForResponse((r) => r.url().endsWith("/api/prs")).then(() => page.waitForTimeout(300)); // and drawn
+    for (const reading of [() => late.resolve(), () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))]) { // the reading from before the save, then one after that has it
+      const drawn = read();
+      reading();
+      await drawn;
+      assert.equal(await shown(), await want());
+    }
     release();
-    await reread; await page.waitForTimeout(300); // and drawn
-    assert.equal(await shown(), await want());
     await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Sent to"));
     assert.equal(held.length, 1);
     assert.deepEqual([held[0].number, held[0].head, held[0].reason], [412, (412).toString(16).padStart(40, "0"), `Split it.\nThen${again}`]);

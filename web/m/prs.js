@@ -91,13 +91,13 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   const holding = new Map(); // url -> the open hold form: its kind, "held" (Not yet) or "later", the head it holds and what is typed
   const sending = new Set(); // the urls whose hold is on its way
   const kept = new Map(); // url -> the hold just saved, drawn until a reading of the board has it (one begun before the save does not)
-  // Each reading of the board, and the one on screen as a hold saves, with those holds on it: while
-  // its head stands, and a Later until its time, as the board would say.
+  // Each reading of the board, and the one on screen as a hold saves, with those holds on it until a
+  // reading has them, while its head stands: a Later over by then, like the board, shows no hold.
   function keep(d) {
     for (const p of d?.prs || []) {
       const h = kept.get(p.url);
-      if (h && (h.head !== p.head || p.held?.at >= h.at || (h.until ?? Infinity) * 1000 <= Date.now())) kept.delete(p.url);
-      else if (h) p.held = h;
+      if (h && (h.head !== p.head || p.held?.at >= h.at)) kept.delete(p.url);
+      else if (h) p.held = (h.until ?? Infinity) * 1000 > Date.now() ? h : null;
     }
     return d;
   }
