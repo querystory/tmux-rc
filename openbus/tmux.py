@@ -433,7 +433,7 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
             return subprocess.run(
                 cmd, input=stdin, capture_output=True, text=True, check=True, timeout=10, env=env,
             ).stdout
-        except (FileNotFoundError, PermissionError):
+        except (FileNotFoundError, PermissionError, NotADirectoryError):
             # Drop the cached path and retry once with bare "tmux" so OS PATH search
             # can skip a moved or broken earlier shim and reach a later installation.
             if prefix or binary == "tmux":

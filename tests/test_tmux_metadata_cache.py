@@ -9,6 +9,7 @@ supplied it, and never serve a dead or replaced server.
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 from types import SimpleNamespace
 
@@ -518,9 +519,16 @@ def test_tmux_bin_caches_expires_recovers_and_defers_for_prefix_wrappers(monkeyp
     clock[0] += T._TMUX_BIN_TTL + 0.1
     assert T._tmux_bin(combo) == str(preferred)
 
-    # If a cached executable disappears under the same PATH, _run re-resolves once.
+    # If a cached executable disappears under the same PATH and the next PATH entry is a
+    # broken executable shim, retrying with bare "tmux" skips the broken shim and succeeds
+    # via the third working installation in the same _run() call.
+    dir_broken = tmp_path / "broken"
+    dir_broken.mkdir()
+    broken = dir_broken / "tmux"
+    broken.write_text("#!/nonexistent/interp\n")
+    broken.chmod(0o755)
     monkeypatch.delenv("TMUXRC_TMUX_SOCKET", raising=False)
-    monkeypatch.setenv("PATH", f"{dir_a}{os.pathsep}{dir_b}")
+    monkeypatch.setenv("PATH", f"{dir_a}{os.pathsep}{dir_broken}{os.pathsep}{dir_b}")
     assert T._run(["-V"]).strip() == "from-a"
     (dir_a / "tmux").unlink()
     assert T._run(["-V"]).strip() == "from-b"
@@ -537,7 +545,7 @@ def test_tmux_bin_caches_expires_recovers_and_defers_for_prefix_wrappers(monkeyp
 
     monkeypatch.setattr(T.subprocess, "run", fake_subproc)
     assert T._run(["-V"]).strip() == "fallback-ok"
-    assert attempts == [str(dir_b / "tmux"), "tmux"]
+    assert attempts == [str(dir_broken / "tmux"), "tmux"]
 
     # Wrapper launches (e.g. systemd-run --scope) pass plain "tmux" so the wrapper resolves
     # PATH fresh instead of pinning a cached executable path.
@@ -670,11 +678,16 @@ def test_real_isolated_tmux_unlinked_socket_replacement(monkeypatch, tmp_path):
         assert T.prefix_key() == "C-a"
         assert T.show_env("demo")["DEMO_VAR"] == "from-A"
 
-        # Rename A's socket beside itself on the same filesystem with a shorter basename
-        # so os.rename never hits EXDEV and sun_path never grows past sock_path's length.
-        moved = os.path.join(os.path.dirname(sock_path), f"a{os.getpid()}")
-        assert len(moved) <= len(sock_path)
-        os.rename(sock_path, moved)
+        # Reserve a unique shorter basename in the same directory so os.rename never hits
+        # EXDEV, never collides, and keeps sun_path shorter than sock_path.
+        fd, moved = tempfile.mkstemp(dir=os.path.dirname(sock_path), prefix="t")
+        os.close(fd)
+        try:
+            assert len(moved) <= len(sock_path)
+            os.rename(sock_path, moved)
+        except Exception:
+            os.unlink(moved)
+            raise
         sock_a_moved = moved
         pane_b = _start_isolated_tmux(monkeypatch, sock, str(tmp_path))
         subprocess.run(["tmux", "-L", sock, "set-option", "-g", "prefix", "C-x"],
