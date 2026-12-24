@@ -110,8 +110,10 @@ def test_watcher_auto_wake_and_picker_identity(tmp_path: Path):
     future = time.time() + 3600
 
     # 1. Timer expiry wakes on next publish.
-    assert w.snooze_pane("%4", time.time() - 1)[0] == "ok"
-    w._publish_states([_waiting_state()], record_history=False)
+    assert w.snooze_pane("%4", future)[0] == "ok"
+    with pytest.MonkeyPatch.context() as later:
+        later.setattr(time, "time", lambda: future + 1)
+        w._publish_states([_waiting_state()], record_history=False)
     assert "snooze" not in w.states[0]
     assert w._write_snoozes()
     assert hist.load_snoozes() == {}
@@ -581,8 +583,9 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
 
     # Two panes in one request: both go, unlike typing, which holds a request to one window.
     forgot = []  # the push already sent for its ask is forgotten, as the phone's snooze does
-    monkeypatch.setattr(push_mgr, "forget_turn", lambda *a: forgot.append(a))
-    timed = call(pane_id="%4", hours=2)
+    with monkeypatch.context() as spy:
+        spy.setattr(push_mgr, "forget_turn", lambda *a: forgot.append(a))
+        timed = call(pane_id="%4", hours=2)
     assert forgot == [("%4", "100")]
     assert timed["status"] == "snoozed" and timed["question"] == "Approve deploy?"
     assert timed["until"] == "for 2 hours, or until its question changes if that is sooner"
@@ -592,8 +595,6 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     assert 7100 < w.states[0]["snooze"]["until"] - time.time() <= 7200
     # A push store that can't be written: the snooze is saved all the same, the record of the
     # push sent stays on disk, and the user is told it may not notify again.
-    monkeypatch.undo()  # the real forget_turn again
-    monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: pytest.fail("typed into a pane"))
     push_mgr.store.tell("%4:100", "t2")
     real_save = push_mgr.store._save
     monkeypatch.setattr(push_mgr.store, "_save", MagicMock(side_effect=OSError("disk full")))
@@ -650,7 +651,8 @@ def test_live_shows_a_snooze_only_until_it_ends():
     assert "snoozed" not in idle  # a snooze left on a pane that no longer asks is not shown
 
 
-def test_a_snooze_still_waiting_when_live_ends_never_lands(tmp_path: Path):
+@pytest.mark.parametrize("held", ["push", "watcher"])
+def test_a_snooze_still_waiting_when_live_ends_never_lands(tmp_path: Path, held: str):
     w, _ = _watcher(tmp_path)
     push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
     ws = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(watcher=w, push=push_mgr)))
@@ -659,8 +661,10 @@ def test_a_snooze_still_waiting_when_live_ends_never_lands(tmp_path: Path):
                          args={"pane_id": "%4", "ask_id": live._ask_token(d)})
     waiting = threading.Event()
 
-    class Lock:  # push.snooze_lock, saying when the worker has come to wait for it
-        real = push_mgr.snooze_lock
+    owner, name = {"push": (push_mgr, "snooze_lock"), "watcher": (w, "_publish_lock")}[held]
+
+    class Lock:  # the held lock, saying when the worker has come to wait for it
+        real = getattr(owner, name)
 
         def __enter__(self):
             waiting.set()
@@ -670,8 +674,8 @@ def test_a_snooze_still_waiting_when_live_ends_never_lands(tmp_path: Path):
             self.real.release()
 
     async def end_live() -> None:
-        with push_mgr.snooze_lock:
-            push_mgr.snooze_lock = Lock()
+        with Lock.real:
+            setattr(owner, name, Lock())
             call = asyncio.create_task(live._dispatch(ws, None, fc, w, {}))
             assert await asyncio.to_thread(waiting.wait, 5)
             call.cancel()
@@ -680,6 +684,28 @@ def test_a_snooze_still_waiting_when_live_ends_never_lands(tmp_path: Path):
 
     asyncio.run(end_live())  # returns once its worker threads have finished
     assert not w.is_snoozed("%4")
+
+
+def test_a_snooze_whose_deadline_passed_waiting_for_the_push_lock_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    w, hist = _watcher(tmp_path)
+    push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
+    push_mgr.store.tell("%4:100", "t1")
+    until = time.time() + 60
+
+    class Lock:  # a push delivery holds the lock past the deadline
+        def __enter__(self):
+            monkeypatch.setattr(time, "time", lambda: until + 1)
+
+        def __exit__(self, *_):
+            pass
+
+    push_mgr.snooze_lock = Lock()
+    assert server.snooze(w, push_mgr, "%4", until) == "invalid_until"
+    assert "snooze" not in w.states[0]
+    assert hist.load_snoozes() == {}
+    assert "%4:100" in json.loads((tmp_path / "push.json").read_text())["turns"]
 
 
 def test_a_snooze_forgets_the_push_of_the_process_it_snoozed(

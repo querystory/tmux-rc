@@ -905,10 +905,16 @@ class Watcher:
             return entry is not None and (entry[0] is None or entry[0] > now)
 
     def snooze_pane(self, pane_id: str, until: float | None, *,
-                    birth: str = "", ask_id: str = "") -> tuple[str, str | None]:
+                    birth: str = "", ask_id: str = "",
+                    stop: threading.Event | None = None) -> tuple[str, str | None]:
         """Suppress a Needs-you pane until `until` (epoch seconds) or the prompt changes.
-        With "ok", the birth it snoozed: tmux may give the id to a new pane while this saves."""
+        With "ok", the birth it snoozed: tmux may give the id to a new pane while this saves.
+        A deadline passed, or a `stop` set, while the caller waited for a lock snoozes nothing."""
         with self._publish_lock:
+            if stop is not None and stop.is_set():
+                raise asyncio.CancelledError
+            if until is not None and until <= time.time():
+                return "invalid_until", None
             shown = next((s for s in self.states if s.get("pane_id") == pane_id), None)
             if shown is None:
                 return "not_found", None

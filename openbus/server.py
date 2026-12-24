@@ -2436,15 +2436,14 @@ def snooze(watcher, push, pane_id: str, until: float | None, birth: str = "",
     sheet and Live share it,
     each passing the serving app's watcher and push manager: Live, imported from a daemon run
     as `python -m openbus.server`, would otherwise reach a second, empty copy of this app.
-    A `stop` (_attempt) set while this waited for the lock snoozes nothing."""
+    A `stop` (_attempt) set while this waited for a lock snoozes nothing."""
     now = time.time()
     if until is not None and (not math.isfinite(until) or until <= now
                               or until > now + MAX_SNOOZE_SECONDS):
         return "invalid_until"
     with push.snooze_lock if push is not None else nullcontext():
-        if stop is not None and stop.is_set():
-            raise asyncio.CancelledError
-        status, snoozed_birth = watcher.snooze_pane(pane_id, until, birth=birth, ask_id=ask_id)
+        status, snoozed_birth = watcher.snooze_pane(pane_id, until, birth=birth, ask_id=ask_id,
+                                                    stop=stop)
         if status == "ok" and push is not None:
             try:
                 push.forget_turn(pane_id, snoozed_birth)
