@@ -489,21 +489,22 @@ _FRAME = " \t│┃╎"  # a row's padding and the bars framing it
 
 
 @lru_cache(maxsize=4)  # one read of a pane checks its screen several times
-def _fold(text: str, quote: str = "") -> tuple[str, list[tuple[str, int, str, str]]]:
+def _fold(text: str) -> tuple[str, list[tuple[str, int, str, str]], dict[int, int]]:
     """`text` as it reads, lower case without spaces, and each character with where it
     stands, the target it links to and the gap before it (a frame's bars are gap). A link
-    ("[label](url)" in the capture) is its label; its own address written out after it
-    ("label (url)") says nothing new, so it is left out unless `quote` has it, however a narrow
-    pane wraps it (one row break inside it is no break)."""
+    ("[label](url)" in the capture) is its label. Its own address written out after it
+    ("label (url)") says nothing new, so a quote may leave it out, however a narrow pane
+    wraps it (one row break inside it is no break): those runs, by where each starts and
+    its length, come last."""
     where = list(range(len(text)))
     targets: list = [""] * len(text)  # None: link markup, which does not show
     for m in _LINK_TARGET_RE.finditer(text):
-        where[m.start(1)] = m.start()
+        where[min(m.start(1) + len(m[1]) - len(m[1].lstrip()), m.end(1))] = m.start()
         targets[m.start():m.end()] = [None] * len(m[0])
         targets[m.start(1):m.end(1)] = [text[m.end(1) + 2:m.end() - 1]] * len(m[1])
     unframed = "\n".join(row.strip(_FRAME).rjust(len(row.rstrip(_FRAME))).ljust(len(row))
                          for row in text.split("\n"))
-    seen, gap, link = [], "\n", ""
+    seen, gap, link, repeats = [], "\n", "", {}
     for i, c, url in zip(where, unframed, targets, strict=True):
         if c.isspace() or url is None:
             gap += c if url is not None else ""
@@ -513,12 +514,26 @@ def _fold(text: str, quote: str = "") -> tuple[str, list[tuple[str, int, str, st
         size = len(link) + 2
         if (c == ")" and link and seen[-size - 1:][0][2] == link
                 and all(x[2] in ("", link) for x in seen[-size:])
+                and seen[-size][3].count("\n") < 2  # a blank row between: another paragraph
                 and "".join(x[3] * (x[3].count("\n") != 1) + x[0] for x in seen[-size:]).lstrip()
-                == (address := f"({link})")
-                and address.lower() not in quote):
-            del seen[-size:]
+                == f"({link})"):
+            repeats[len(seen) - size] = size
     seen.append((" ", len(text), "", gap + "\n"))
-    return "".join(x[0].lower()[0] for x in seen), seen
+    return "".join(x[0].lower()[0] for x in seen), seen, repeats
+
+
+def _match(asked: str, screen: str, repeats: dict[int, int], at: int) -> list[int] | None:
+    """Where in `screen`, from `at`, each character of `asked` is, passing over a link's
+    repeated address (_fold) the quote does not have there; None where it reads otherwise."""
+    pos, i = [], at
+    for k, c in enumerate(asked):
+        if i in repeats and not asked.startswith(screen[i:i + repeats[i]], k):
+            i += repeats[i]
+        if screen[i:i + 1] != c:
+            return None
+        pos.append(i)
+        i += 1
+    return pos
 
 
 def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]:
@@ -529,8 +544,9 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
     deployment", "(production)") are another one, unless the prompt is a whole sentence: the
     model quotes the question out of a longer paragraph (Claude's trust dialog: "… one you
     trust? (Like your own code, …"), so the prompt's row runs on past it."""
-    asked, quote = _fold(prompt)
-    screen, seen = _fold(visible, asked := asked[:-1])
+    asked, quote, _ = _fold(prompt)
+    screen, seen, repeats = _fold(visible)
+    asked = asked[:-1]
     # A narrow pane hard-wraps a long token (a URL, a path, a long identifier) anywhere,
     # across rows and their bars: inside one, a single row break is no word break.
     words: list[list[int]] = [[]]
@@ -541,18 +557,23 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
     long = {k for word in words if len(word) >= 24 or any(quote[k][0] == "/" for k in word)
             for k in word}
     found = []
-    for at in [i for i in range(len(screen)) if asked and screen.startswith(asked, i)]:
-        end = at + len(asked)
-        # Part of a longer word or number ("Use 1" in "Use 12").
-        cut = any(not seen[i][3] and (x := screen[i - 1] + screen[i]).isascii() and x.isalnum()
+    for at in [i for i, c in enumerate(screen) if asked[:1] == c]:
+        if (pos := _match(asked, screen, repeats, at)) is None or pos[0] != at:
+            continue
+        end = pos[-1] + 1
+        while end in repeats:  # a repeated address right after the quote is part of it
+            end += repeats[end]
+        # Part of a longer word or number ("Use 1" in "Use 12", "café" in "cafés").
+        cut = any(not seen[i][3]
+                  and all(x.isalnum() or x == "_" for x in (screen[i - 1], screen[i]))
                   for i in (at, end))
         # Words break where the quote's do (a program may wrap one after its hyphen), and a
         # link it quotes is the one there.
         if cut or any(
-                url not in ("", seen[i][2]) or (i > at and bool(gap) != bool(seen[i][3])
-                and not ((screen[i - 1] == "-" or i - at in long)
+                url not in ("", seen[i][2]) or (k and bool(gap) != bool(seen[i][3])
+                and not ((screen[pos[k - 1]] == "-" or k in long)
                          and seen[i][3].count("\n") == 1))
-                for i, (*_, url, gap) in enumerate(quote[:-1], at)):
+                for k, ((*_, url, gap), i) in enumerate(zip(quote[:-1], pos, strict=True))):
             continue
         lo, (_, after, _, gap) = seen[at][1], seen[end]
         hi = lo + len(visible[lo:after].rstrip(_FRAME + gap))  # past a link's markup

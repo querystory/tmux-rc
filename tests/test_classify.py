@@ -2538,3 +2538,21 @@ def test_a_links_repeated_address_wrapped_across_rows_is_still_that_link(monkeyp
         assert ("question" in result) is kept, prompt
     rows = screen.replace("\n  [ing", "\n\n  [ing")  # a blank row between: two things
     assert not classify_mod._occurrences("Should I publish the brewing guide?", rows)
+
+
+def test_a_links_repeated_address_is_left_out_per_link():
+    """A quote may keep or drop each link's repeated address on its own, and only a repeat
+    right after its label (no blank row between) is one; a label opening on a space still
+    starts at its bracket; a word runs on through accents and underscores."""
+    def found(prompt, screen, **kw):
+        return [screen[m] for m in classify_mod._occurrences(prompt, screen, **kw)]
+    u = "https://example-org.github.io/notes"
+    both = f"Compare [draft]({u}) ({u}) with [guide]({u}) ({u})?"
+    for quote in (f"Compare draft ({u}) with guide?", f"Compare draft with guide ({u})?",
+                  "Compare draft with guide?", f"Compare draft ({u}) with guide ({u})?"):
+        assert found(quote, both) == [both], quote
+    assert not found("Publish the notes?", f"Publish the [notes]({u})\n\n({u})?")
+    assert found("Publish the notes?", f"Publish the [notes]({u})\n({u})?")
+    screen = f"Resume session\n[ 1 of 2]({u}) (1 of 2)\n"
+    assert found("Resume session", screen, row=True) == ["Resume session"]
+    assert not found("Use café", "Use cafés?") and not found("Use item", "Use item_count?")
