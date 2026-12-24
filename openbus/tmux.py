@@ -394,13 +394,19 @@ def active_pane_id() -> str | None:
 
     Asked of no client, tmux answers with the session last used (cmd_find_from_nothing).
     The listing names it without a fork when one session is ahead by a whole second, the
-    finest grain tmux prints. Sessions tied in that second ask
-    tmux at most once a second; run inside a pane ($TMUX), tmux is always asked."""
+    finest grain tmux prints. Sessions tied in that second ask tmux at most once a second;
+    run inside a pane ($TMUX), tmux is always asked. A listing that timed out asks nothing
+    more of a wedged server."""
     global _tie  # noqa: PLW0603 - the one answer kept between calls
     tied = ()
     if not (os.environ.get("TMUX") or os.environ.get("TMUX_PANE")):
-        with suppress(subprocess.CalledProcessError):
+        try:
             out = _run(["list-sessions", "-F", "#{session_activity} #{pane_id}"])
+        except subprocess.CalledProcessError as e:
+            if e.returncode == 124:  # a wedged server: asking again would wait as long
+                return None
+            out = ""
+        if out:
             rows = [r.split(" ", 1) for r in out.splitlines() if " " in r]
             latest = max((int(t) for t, _ in rows if t.isdigit()), default=None)
             tied = tuple(sorted(p for t, p in rows if t == str(latest)))
