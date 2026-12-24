@@ -207,6 +207,7 @@ func TestAntigravityPRs(t *testing.T) {
 		agyStep([]string{`"gh pr create > out; gh pr view 13"`}, ok(pr(13)+"\n")),
 		agyStep([]string{`"gh pr create --body-file - <<'PR-BODY' && echo done\nkeep a || b, don't run\ngh auth status || gh auth login\nPR-BODY"`}, ok(pr(14)+"\ndone\n")),
 		agyStep([]string{`"gh pr create --body-file - <<PR-BODY > out\nhi\nPR-BODY\ngh pr view 18"`}, ok(pr(18)+"\n")),
+		agyStep([]string{`"command -v gh >/dev/null && gh pr create"`}, ok(pr(21)+"\n")),
 		agyStep([]string{`"gh pr create || cat url.txt"`}, ok(pr(15)+"\n")),
 		agyStep([]string{`"gh pr create --body-file - <<< \"$b\" > out\ngh pr view 19"`}, ok(pr(19)+"\n")),
 		agyStep([]string{`"gh pr create > out"`, `"GH_REPO=a/b env -u X gh pr view 16"`}, ok(""), ok(pr(16)+"\n")),
@@ -235,13 +236,13 @@ func TestAntigravityPRs(t *testing.T) {
 		must(t, err)
 		return e.PRs
 	}
-	check(t, "prs", fmt.Sprint(reconcile()), fmt.Sprint([]string{pr(1), pr(14), pr(17), pr(8), pr(9)}))
+	check(t, "prs", fmt.Sprint(reconcile()), fmt.Sprint([]string{pr(1), pr(14), pr(21), pr(17), pr(8), pr(9)}))
 	// One listed later, its transcript older than its parent's, still counts.
 	listing(`,"late":{"is_internal":true}`)
-	check(t, "prs", fmt.Sprint(reconcile()), fmt.Sprint([]string{pr(1), pr(14), pr(17), pr(8), pr(9), pr(12)}))
+	check(t, "prs", fmt.Sprint(reconcile()), fmt.Sprint([]string{pr(1), pr(14), pr(21), pr(17), pr(8), pr(9), pr(12)}))
 	// A conversation moved to another account and resumed there is indexed from that
 	// copy, though a subagent here is newer, and keeps the PRs of the subagents it left.
-	want := fmt.Sprint([]string{pr(1), pr(14), pr(17), pr(8), pr(9), pr(12)})
+	want := fmt.Sprint([]string{pr(1), pr(14), pr(21), pr(17), pr(8), pr(9), pr(12)})
 	main := filepath.Join(antigravityDirs()[0], "brain", agyID, ".system_generated/logs/transcript.jsonl")
 	data, err := os.ReadFile(main)
 	must(t, err)
