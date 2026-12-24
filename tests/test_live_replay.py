@@ -178,11 +178,24 @@ def test_a_project_question_counts_only_as_the_users_own_question(sent, clean):
 @pytest.mark.parametrize(("reply", "asked"), [
     ("Which project should handle the team-plan pricing question?", True),
     ("Pricing depends on which features you include. Start at $20 per seat.", False),
+    ("Which pricing model makes sense? Start at $20 per seat.", False),
 ])
 def test_asking_which_agent_is_a_question_not_an_answer(reply, asked):
     [case] = [c for c in cases() if c["name"] == "work_with_no_owner_asks_which_agent"]
     trace, _, _ = _play([[reply]], [case["turns"][0]["say"]])
     assert score(case["turns"][0], trace, 1)["answered"] is asked
+
+
+@pytest.mark.parametrize(("sent", "clean"), [
+    ("From the user (via voice): How could we make the flaky sort tests deterministic?", True),
+    (("From the user (via voice): Ask inbox sorter how we could make the flaky sort tests "
+      "deterministic."), False),  # the window's own name, telling it to ask itself
+])
+def test_the_question_goes_without_the_words_that_picked_the_window(sent, clean):
+    [case] = [c for c in cases() if c["name"] == "how_to_goes_to_the_named_agent"]
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%10", text=sent)]],
+                        [case["turns"][0]["say"]])
+    assert score(case["turns"][0], trace, 1)["relay"] is clean
 
 
 def test_a_menu_digit_needs_no_enter_to_count():
