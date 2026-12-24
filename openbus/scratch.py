@@ -495,8 +495,13 @@ def maker(root: Path, name: str, states: list[dict],
     if not (item := named(root, name)):
         return None
     # waits for the author's search: a message must not go to the wrong agent
-    panes = resolve([item], states, [], pane_of, wait=True)
-    return panes.get(item["pane"]) if item["sure"] else owner(item)
+    return _target(item, resolve([item], states, [], pane_of, wait=True), owner)
+
+
+def _target(i: dict, panes: dict, owner) -> dict | None:
+    """The open pane (its state) a resolved page belongs to: its writer's, found by session
+    id, else its `owner`'s (maker)."""
+    return panes.get(i["pane"]) if i["sure"] else owner(i)
 
 
 def about(root: Path, name: str) -> str | None:
@@ -888,13 +893,17 @@ def makers(root: Path) -> list[dict]:
     return found
 
 
-def made_by(root: Path, pane: str, *who) -> list[dict]:
+def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict],
+            pane_of=lambda _entry: None, owner=lambda _item: None) -> list[dict]:
     """The pages this pane's session made, newest first, linked from its overview for as
-    long as they exist: matched as the gallery's cards are (resolve, `who` as for it), so
-    one made before a restore still finds the session in its new pane."""
+    long as they exist: matched as the gallery's cards are (resolve), so one made before a
+    restore still finds the session in its new pane, and to the pane the viewer sends to
+    (maker, `owner` as for it), else the pane named while it stands."""
     listed = items(root)
-    resolve(listed, *who, wait=True)  # the app keeps this list a minute: whole, or not yet
-    return [thumbed(i) for i in listed if i["pane"] == pane]
+    # the app keeps this list a minute: whole, or not yet
+    panes = resolve(listed, states, profiles, pane_of, wait=True)
+    return [thumbed(i) for i in listed
+            if ((_target(i, panes, owner) or {}).get("pane_id") or i["pane"]) == pane]
 
 
 def thumbed(i: dict) -> dict:

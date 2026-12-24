@@ -845,6 +845,13 @@ def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[s
             and any(f"/scratch/{name}/" in told for name in (p["name"], quote(p["name"])))}
 
 
+def owners(states: list[dict]):
+    """owner for the pages of one look at scratch: only a folder some run made is looked up,
+    as made_by asks for every page whose writer no pane runs."""
+    made = {n for r in runs() for e in everyone(r) for n in e.get("made") or {}}
+    return lambda page: owner(page, states) if page["name"] in made else None
+
+
 def owner(page: dict, states: list[dict]) -> dict | None:
     """The open pane (its state) of the one entry whose record says it made this folder of
     scratch, the same folder (`made`, by inode), for the viewer to reply to when no open pane
