@@ -149,6 +149,9 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
     ({"name": "a", "turns": [{"say": "hi", "sends": [1, 2], "sent": []}]}, "sent needs an entry"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": []}]}, "to needs an entry"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": ["%99"]}]}, "fleet lacks"),
+    ({"name": "a", "panes": [{"pane_id": "%99"}], "turns": [{"say": "hi", "sends": 1,
+                                                          "to": ["%99"]}]}, "fleet lacks"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": [{}]}]}, "to must be"),
 ])
 def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad, says):
     from research.eval.live.__main__ import _invalid
