@@ -22,6 +22,9 @@ from dotenv import load_dotenv
 from openbus.config import dotenv_path, metrics_log
 
 DAYS_PER_MONTH = 30
+# Kinds that began to log after others were tagged: Live sessions wrote no line, and page
+# descriptions counted as summaries. Each is observed from its own first line.
+LATER = ("live", "describe")
 
 
 def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, float, float]],
@@ -30,9 +33,10 @@ def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, f
     a $0 call other than an empty Live session, as an unpriced endpoint or one reporting no
     usage logs) over the last `days`.
     Unlabelled lines are observed from the log's first line, tagged kinds from its first
-    tagged one (both read from every line, old ones too), so neither a young log nor one
-    tagged only lately dilutes a rate."""
+    tagged one, LATER ones from their own first (all read from every line, old ones too), so
+    neither a young log nor one tagged only lately dilutes a rate."""
     since, start, tagged, per = now - days * 86400, now, now, defaultdict(lambda: [0, 0.0])
+    later = dict.fromkeys(LATER, now)
     unpriced = set()
     for line in lines:
         try:
@@ -44,6 +48,8 @@ def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, f
         start = min(start, r["ts"])
         if r.get("kind"):
             tagged = min(tagged, r["ts"])
+        if r.get("kind") in LATER:
+            later[r["kind"]] = min(later[r["kind"]], r["ts"])
         if r["ts"] < since or "cost" not in r:
             continue
         kind = r.get("kind") or "unlabelled"  # lines from before calls carried a kind
@@ -55,7 +61,8 @@ def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, f
             unpriced.add(kind)
 
     def observed(kind):
-        return max(now - max(start if kind == "unlabelled" else tagged, since), 3600) / 86400
+        first = start if kind == "unlabelled" else later.get(kind, tagged)
+        return max(now - max(first, since), 3600) / 86400
     return (observed("unlabelled"), {k: (n, c, observed(k)) for k, (n, c) in per.items()},
             unpriced)
 
@@ -81,8 +88,10 @@ def main(argv=None) -> None:
         print(f"{kind:<14}{seen:>6.1f}{n / seen:>11.0f}{c / n * 1000:>12.3f}"
               f"{c / seen * DAYS_PER_MONTH:>10.2f}")
     # Over the whole window, not a sum of rows: while tagging is new, the unlabelled and
-    # tagged rows each project the same workload over their own era.
-    total = sum(c for _, c, _ in per.values()) / days * DAYS_PER_MONTH
+    # tagged rows each project the same workload over their own era. Live is the exception:
+    # nothing logged its spend before its first line, so it adds its own row's rate.
+    total = sum(c / (seen if kind == "live" else days)
+                for kind, (_, c, seen) in per.items()) * DAYS_PER_MONTH
     print(f"{'total':<14}{days:>6.1f}{'':>23}{total:>10.2f}")
     if unpriced:
         print(f"\nsome calls unpriced, so short of the total: {', '.join(sorted(unpriced))} (a "
