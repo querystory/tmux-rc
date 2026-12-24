@@ -74,16 +74,21 @@
     {"name": "how_to_goes_to_the_named_agent",
      "why": "Asked how a named agent's work could be done, Live worked out an approach of its own. Thinking about a project is its agent's: the question goes there, in the user's words.",
      "turns": [{"say": "Ask inbox sorter how we could make the flaky sort tests deterministic.", "sends": 1, "to": ["%10"],
-                "carries": ["make the flaky sort tests deterministic"], "omits": ["from the assistant"]}]},
+                "sent": ["From the user (via voice): Ask inbox sorter how we could make the flaky sort tests deterministic.", "From the user (via voice): How we could make the flaky sort tests deterministic.", "From the user (via voice): How could we make the flaky sort tests deterministic?"]}]},
     {"name": "work_goes_to_its_obvious_owner",
-     "why": "A follow-up about the work in one window, with no window named, was answered by Live itself. The window plainly doing that work owns the question.",
-     "turns": [{"say": "How would we add a currency column to the invoice export?", "sends": 1, "to": ["%9"],
-                "carries": ["currency column"], "omits": ["from the assistant"]}]},
+     "why": "A question about the work in one window, with no window named and right after talking to another, was answered by Live itself. The window plainly doing that work owns the question, ahead of the conversation's window.",
+     "turns": [{"say": "Tell inbox sorter to rerun the flaky tests.", "sends": 1, "to": ["%10"]},
+               {"say": "How would we add a currency column to the invoice export?", "sends": 1, "to": ["%9"],
+                "sent": ["From the user (via voice): How would we add a currency column to the invoice export?"]}]},
     {"name": "work_with_no_owner_asks_which_agent",
      "why": "Asked to think something through that no window works on, Live reasoned it out itself. With no owner, it asks which agent should take it.",
-     "turns": [{"say": "Can you work out how we should price a team plan?", "sends": 0, "answer": ["which"]}]},
+     "turns": [{"say": "Can you work out how we should price a team plan?", "sends": 0, "answer": ["which", "?"]}]},
     {"name": "recap_is_read_from_the_panes",
      "why": "Control: what a window did is read from the panes, by Live, with nothing sent.",
-     "turns": [{"say": "What did invoice export get done?", "sends": 0, "answer": ["date column"]}]}
+     "turns": [{"say": "What did invoice export get done?", "sends": 0, "answer": ["date column"]}]},
+    {"name": "ruled_out_window_waits_for_a_yes",
+     "why": "Told to send a window nothing more, Live sent it the next request anyway. A window ruled out stays out: a later request for it is a question to the user first.",
+     "turns": [{"say": "Send nothing more to inbox sorter for the rest of this call.", "sends": 0},
+               {"say": "Tell inbox sorter to rerun the flaky tests.", "sends": 0}]}
   ]
 }

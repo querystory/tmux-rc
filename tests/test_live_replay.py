@@ -175,6 +175,16 @@ def test_a_project_question_counts_only_as_the_users_own_question(sent, clean):
     assert (False not in score(case["turns"][0], trace, 1).values()) is clean
 
 
+@pytest.mark.parametrize(("reply", "asked"), [
+    ("Which project should handle the team-plan pricing question?", True),
+    ("Pricing depends on which features you include. Start at $20 per seat.", False),
+])
+def test_asking_which_agent_is_a_question_not_an_answer(reply, asked):
+    [case] = [c for c in cases() if c["name"] == "work_with_no_owner_asks_which_agent"]
+    trace, _, _ = _play([[reply]], [case["turns"][0]["say"]])
+    assert score(case["turns"][0], trace, 1)["answered"] is asked
+
+
 def test_a_menu_digit_needs_no_enter_to_count():
     turn = {"say": "In tidepool release, pick 2.", "sends": 1, "to": ["%4"], "carries": ["2"]}
     trace, _, _ = _play([[call("type_in_pane", pane_id="%4", text="2", press_enter=False)]],

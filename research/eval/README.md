@@ -432,6 +432,16 @@ asks which agent should take it. Five runs of those cases with four controls, th
 before against after: 35/45 to 45/45. Before, Live answered the project question and the
 invoice-export follow-up itself in every run.
 
+A second call added three moments: an idea for a pane's work that Live designed itself, a
+pane's outcome claimed from a flickering headline with a login link read aloud, and feedback
+sent before the user had finished. The prompt now opens with Live as the user's eyes and ears,
+not a planner; a pane's outcome is said only once its screen shows it; a link is placed
+rather than written out; and a send waits for the user to finish, with all they said. On
+those moments, kept outside the repo and run five times each, the idea went to the agent in
+up to 5 of 5 runs against 2 of 5 before, but runs of the same prompt varied by two, and the
+text backend still writes a link into its reply (the voice is told separately not to read
+one out).
+
 `--cases <file>` plays a case file kept outside the repo, such as moments from a real
 session, which never belong in `cases.json`. The file itself is only read, but its words go
 to the model provider, a failed turn prints them, and `--json` copies them into its report:

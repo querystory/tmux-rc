@@ -131,8 +131,7 @@ def _utf8(text: str) -> bool:
 def _invalid(every: list) -> str | None:
     """What makes a case file unplayable or unscorable, or None: names unique, non-blank
     strings; turns a non-empty list, each with a say the daemon takes, sends a count or a
-    [min, max] pair, and only checks score() reads, each a list of strings (an answer's
-    entry may be a non-empty list of alternative wordings)."""
+    [min, max] pair, and only checks score() reads, each a list of strings."""
     count = lambda x: isinstance(x, int) and not isinstance(x, bool) and x >= 0  # noqa: E731
     words = lambda x: isinstance(x, str) and bool(x.strip())  # noqa: E731
     if not isinstance(every, list) or not every:
