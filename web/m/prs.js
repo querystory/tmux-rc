@@ -40,7 +40,7 @@ export function bySession(prs, to) {
 }
 // When a Later ends, from what the user typed (merge_nudge.py keeps the hold), in seconds: "in 3h",
 // "tomorrow", a weekday, a time ("10pm", "after 22:30"), or, for anything else, the next 10pm.
-const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"], JOINS = new Set(["after", "at", "by", "on", "until", "this", "next"]), FILLER = new Set([...JOINS, "tonight", "tomorrow"]);
+const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"], JOINS = new Set(["after", "at", "by", "on", "until", "this", "next"]), FILLER = new Set([...JOINS, "tonight", "tomorrow"]);
 export function later(said, now = new Date()) {
   const s = said.toLowerCase().replace(/[,;!?]|\.(?=\s|$)/g, " ").trim().replace(/\s+(am|pm)\b/g, "$1"), wait = s.match(/^in (\d+) ?(m|mins?|minutes?|h|hrs?|hours?|d|days?)$/);
   if (wait) return now / 1000 + wait[1] * { m: 60, h: 3600, d: 86400 }[wait[2][0]];
@@ -49,7 +49,7 @@ export function later(said, now = new Date()) {
   let day = -1, t = null, known = true, joins = false, named = 0; // a joining word ("at", "on") wants a word after it
   for (const w of s.split(/\s+/).filter(Boolean)) {
     joins = JOINS.has(w);
-    const c = w.match(/^(\d{1,2})(?::(\d\d))?(am|pm)?$/), d = DAYS.findIndex((x) => w === x || (w.startsWith(x) && w.endsWith("day")));
+    const c = w.match(/^(\d{1,2})(?::(\d\d))?(am|pm)?$/), d = DAYS.findIndex((x) => w === x || w === x.slice(0, 3));
     if (c && (c[2] || c[3]) && !t && (c[3] ? +c[1] >= 1 && +c[1] <= 12 : +c[1] < 24) && +(c[2] || 0) < 60) t = c;
     else if (d >= 0) day = d; else known &&= FILLER.has(w);
     named += d >= 0 || w === "tonight" || w === "tomorrow"; // a second day contradicts the first
@@ -105,13 +105,14 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (p.state !== "ready") return "";
     const h = p.held, kind = holding.get(p.url)?.kind, later = kind === "later";
     return `${h ? `<p class="pr-held">${h.kind === "later" ? `Later: after ${esc(when(h.until))}` : "Held"}${h.reason ? `: ${esc(h.reason)}` : ""}</p>` : ""}<button type="button" data-act="held">Not yet</button><button type="button" data-act="later">Later</button>${kind
-      ? `<form class="pr-hold"><fieldset${sending.has(p.url) ? " disabled" : ""}>${later ? '<input name="when" placeholder="When? Tonight, Saturday, after 10pm" aria-label="When">' : ""}<textarea name="reason" rows="2" maxlength="2000" aria-label="Why" placeholder="${later ? "Why (optional)" : "Why not? Its session gets this to fix"}"></textarea><div><button type="submit" class="primary">${later ? "Later" : "Hold"}</button><button type="button" data-act="unhold">Cancel</button></div></fieldset></form>` : ""}`;
+      ? `<form class="pr-hold"><fieldset${sending.has(p.url) ? " disabled" : ""}>${later ? '<input name="when" placeholder="When? Tonight, Saturday, after 10pm" aria-label="When">' : ""}<textarea name="reason" rows="2" aria-label="Why" placeholder="${later ? "Why (optional)" : "Why not? Its session gets this to fix"}"></textarea><div><button type="submit" class="primary">${later ? "Later" : "Hold"}</button><button type="button" data-act="unhold">Cancel</button></div></fieldset></form>` : ""}`;
   }
   // The reason goes only to the session on the PR itself, never to a pane that merely listed it.
   async function holdPr(p, form) {
     const reason = form.reason.value.trim(), until = form.when ? later(form.when.value) : null, draft = holding.get(p.url), { head } = draft || {};
     const live = !p.listed && pane(p.pane);
     if (!until && !reason) return notice("Say why not, so its session can fix it.", 4000);
+    if ([...reason].length > 2000) return notice("Keep the reason under 2,000 characters.", 6000); // the server's limit
     if (form.when && !Number.isFinite(until)) return notice("That time is too far off. Try a day or a time.", 6000);
     if (sending.has(p.url)) return;
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
