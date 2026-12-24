@@ -90,6 +90,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   let picking = false, held = false, hold; const picked = new Set(); // select mode: the urls picked to merge
   const holding = new Map(); // url -> the open hold form: its kind, "held" (Not yet) or "later", the head it holds and what is typed
   const sending = new Set(); // the urls whose hold is on its way
+  const kept = new Map(); // url -> the hold just saved, drawn until a reading of the board has it (one begun before the save does not)
 
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
   // Merge pins the commit the page judged, so a push since fails the merge instead of landing unread.
@@ -118,7 +119,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
     sending.add(p.url); render(); // its fields locked, in every redraw: what is sent is what was typed
     let saved = false;
-    try { p.held = await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until }); saved = true; } // shown at once
+    try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until })); saved = true; }
     catch (error) { notice(`Couldn't hold it: ${error.detail || error.message}`); }
     finally {
       sending.delete(p.url);
@@ -186,6 +187,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     text($(".pr-behind"), stale(data?.prs || []));
   }
   function render() {
+    for (const p of data?.prs || []) { const h = kept.get(p.url); if (h?.head !== p.head || p.held?.at >= h.at) kept.delete(p.url); else p.held = h; }
     const old = new Map(nodes), query = input.value.trim(), found = data ? find(data.prs.toSorted(SORTS[sort.value][1]), query, (p) => { const live = pane(p.pane); return live ? paneName(live) : ""; }) : [];
     if (query && !folded) { folded = folds.map((d) => d.open); for (const d of folds) d.open = true; } // a match is never behind a fold
     else if (!query && folded) { folds.forEach((d, i) => { d.open = folded[i]; }); folded = null; }

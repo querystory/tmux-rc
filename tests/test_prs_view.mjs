@@ -267,9 +267,13 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     const again = `${" again".repeat(330)}${"\u{1F600}".repeat(6)}`; // 2,000 characters in all
     await line.locator("textarea").fill(`Split it.\nThen${again}`);
     await line.locator(".pr-hold [type=submit]").click();
-    await line.locator(".pr-held", { hasText: "Later: after" }).waitFor({ timeout: 5000 }); // shown while the task waits
-    assert.equal(await line.locator(".pr-hold").count(), 0);
+    const until = () => held[0].until, shown = async () => line.locator(".pr-held").textContent(), want = async () => `Later: after ${await page.evaluate((u) => new Date(u * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), until())}: Split it.\nThen${again}`;
+    await line.locator(".pr-held", { hasText: "Later: after" }).waitFor({ timeout: 5000 }); // over the demo's own hold: shown while the task waits, and after the board is read again
+    assert.equal(await shown(), await want());
+    const reread = page.waitForResponse((r) => r.url().endsWith("/api/prs"));
     release();
+    await reread; await page.waitForTimeout(300); // and drawn
+    assert.equal(await shown(), await want());
     await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Sent to"));
     assert.equal(held.length, 1);
     assert.deepEqual([held[0].number, held[0].head, held[0].reason], [412, (412).toString(16).padStart(40, "0"), `Split it.\nThen${again}`]);
