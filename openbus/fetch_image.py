@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from ipaddress import ip_address
 from urllib.parse import urljoin, urlsplit
 
@@ -16,6 +17,10 @@ MAX_REDIRECTS = 5
 MAX_PIXELS = 40_000_000
 MAX_FETCH_BYTES = 20 * 2**20
 TIMEOUT_S = 10.0
+# Cancelling a request cannot stop a decode already running in a thread. In a pool of their
+# own, abandoned decodes keep their worker until they end (so at most this many pixel buffers
+# exist), ones still queued are dropped, and the daemon's shared executor is never filled.
+_DECODERS = ThreadPoolExecutor(2, thread_name_prefix="image-decode")
 
 _MIMES = {
     "PNG": "image/png",
@@ -232,5 +237,6 @@ async def _fetch_inner(
             continue
         if data is None:
             raise FetchImageError(502, "could not fetch image")
-        return await asyncio.to_thread(_validate_image, data, cap)
+        return await asyncio.get_running_loop().run_in_executor(
+            _DECODERS, _validate_image, data, cap)
     raise FetchImageError(502, "too many redirects")

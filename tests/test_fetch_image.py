@@ -6,6 +6,7 @@ import asyncio
 import gzip
 import io
 import socket
+import threading
 import time
 
 import httpx
@@ -290,6 +291,40 @@ def test_overall_deadline_bounds_slow_dns():
             transport=httpx.MockTransport(lambda _req: httpx.Response(200, content=_img_bytes())),
         ))
     assert exc.value.status == 504
+
+
+def test_abandoned_decodes_keep_their_slot_and_queued_ones_never_run(monkeypatch):
+    release, started = threading.Event(), []
+
+    def slow_decode(data, _cap):
+        started.append(data)
+        release.wait(10)
+        return data, "image/png", 24, 16
+
+    monkeypatch.setattr(fetch_image, "_validate_image", slow_decode)
+    payload = _img_bytes()
+
+    def fetch(budget):
+        return fetch_image.fetch(
+            "https://images.example.com/chart.png",
+            budget=budget,
+            resolve=_resolver({"images.example.com": [PUBLIC_IP]}),
+            transport=httpx.MockTransport(lambda _request: httpx.Response(
+                200, content=payload, headers={"content-type": "image/png"})),
+        )
+
+    async def scenario():
+        timed_out = await asyncio.gather(*(fetch(0.5) for _ in range(6)), return_exceptions=True)
+        assert [error.status for error in timed_out] == [504] * 6
+        assert len(started) == 2
+        release.set()
+        assert (await fetch(5))[1] == "image/png"
+        assert len(started) == 3
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
 
 
 def test_server_route_returns_image_headers_and_enforces_origin(monkeypatch):

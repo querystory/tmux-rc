@@ -10,6 +10,7 @@ export const MAX_FILES = 16; // matches server.py request.form(max_files=16)
 const MAX_PASTE_CANDIDATES = 24;
 const MAX_FILE_BYTES = 50 * 2 ** 20;
 const PASTE_CONCURRENCY = 4;
+const DECODE_CONCURRENCY = 2; // a decode holds every pixel, so fewer than downloads
 const FETCH_TIMEOUT_MS = 15000;
 const GENERIC_MIMES = new Set(["", "application/octet-stream", "binary/octet-stream"]); // as fetch_image.py
 const RAW_SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "TITLE"]);
@@ -383,14 +384,38 @@ async function readErrorDetail(response) {
 async function checkDecodes(file) {
   if (globalThis.createImageBitmap) (await createImageBitmap(file)).close(); // absent in Node
 }
+// Every paste in every composer shares these: a per-paste bound would let repeated pastes
+// stack up work, and a per-composer one would reset when a draft moves. Decodes have their
+// own, so an embedded image does not wait behind downloads. One cannot be cancelled, so it
+// keeps its slot until it ends.
+function limiter(max) {
+  let active = 0;
+  const waiters = [];
+  return async (signal, run) => {
+    signal?.throwIfAborted();
+    if (active < max) active++;
+    else await new Promise((resolve, reject) => {
+      const onAbort = () => { waiters.splice(waiters.indexOf(grant), 1); reject(signal.reason); };
+      const grant = () => { signal?.removeEventListener("abort", onAbort); resolve(); };
+      waiters.push(grant);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+    try { return await run(); }
+    finally {
+      const grant = waiters.shift(); // hands the slot straight over
+      if (grant) grant(); else active--;
+    }
+  };
+}
+const withFetchSlot = limiter(PASTE_CONCURRENCY), withDecodeSlot = limiter(DECODE_CONCURRENCY);
 export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin = globalThis.location?.origin || "", maxBytes = MAX_FILE_BYTES, timeout = FETCH_TIMEOUT_MS } = {}) {
-  if (/^data:/i.test(src)) {
+  if (/^data:/i.test(src)) return withDecodeSlot(signal, async () => {
     const decoded = decodeDataImage(src, maxBytes);
     if (decoded?.tooLarge) { const err = new Error("image too large"); err.status = 413; throw err; }
     if (!decoded) throw new Error("invalid data image");
     if (decoded.file) await checkDecodes(decoded.file);
     return decoded;
-  }
+  });
   let sameOrigin = false;
   try {
     sameOrigin = !!(origin && (src.startsWith(`blob:${origin}/`) || new URL(src).origin === origin));
@@ -436,29 +461,12 @@ export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin 
       if (tinyRasterBytes(bytes, mime)) return { skip: true };
     }
     const file = new File([blob], imageName(src, mime), { type: mime });
-    if (sameOrigin) await checkDecodes(file);
+    clearTimeout(timer); // it bounds the download, not a wait for other decodes
+    if (sameOrigin) await withDecodeSlot(signal, () => checkDecodes(file));
     return { file };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
-  }
-}
-// Every paste in every composer shares these slots: a per-paste bound would let repeated
-// pastes stack up downloads, and a per-composer one would reset when a draft moves.
-let activeFetches = 0;
-const fetchWaiters = [];
-async function withFetchSlot(signal, run) {
-  if (activeFetches < PASTE_CONCURRENCY) activeFetches++;
-  else await new Promise((resolve, reject) => {
-    const onAbort = () => { fetchWaiters.splice(fetchWaiters.indexOf(grant), 1); reject(signal.reason); };
-    const grant = () => { signal.removeEventListener("abort", onAbort); resolve(); };
-    fetchWaiters.push(grant);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-  try { return await run(); }
-  finally {
-    const grant = fetchWaiters.shift(); // hands the slot straight over
-    if (grant) grant(); else activeFetches--;
   }
 }
 function clipboardImages(data) {
@@ -858,7 +866,7 @@ export class Composer {
         next++;
         inFlight++;
         const load = () => owner.fetchImage(job.src, { signal: job.ctl.signal });
-        // An embedded image downloads nothing, so it does not wait behind other pastes' downloads.
+        // An embedded image downloads nothing: it waits only for a decode slot (fetchPastedImage).
         (/^data:/i.test(job.src) ? load() : withFetchSlot(job.ctl.signal, load)).then(
           (res) => { job.result = res; },
           (err) => { if (job.ctl.signal.aborted) job.aborted = true; else job.error = err; },

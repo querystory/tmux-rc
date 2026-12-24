@@ -365,6 +365,34 @@ test("images the browser cannot decode fall back to alt text, except those the s
   } finally { globalThis.createImageBitmap = prev; }
 });
 
+test("embedded and same-origin images share one decode limit, held until each decode ends", async () => {
+  const prev = globalThis.createImageBitmap, decodes = [];
+  globalThis.createImageBitmap = () => new Promise((resolve) => decodes.push(() => resolve({ close() {} })));
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const origin = "http://127.0.0.1:18030", ctl = new AbortController(), queued = new AbortController();
+  const fetchImpl = async () => new Response(REAL_PNG_BYTES, { headers: { "content-type": "image/png" } });
+  try {
+    const first = fetchPastedImage(REAL_PNG_DATA, { signal: ctl.signal });
+    const second = fetchPastedImage(REAL_PNG_DATA);
+    const dropped = fetchPastedImage(REAL_PNG_DATA, { signal: queued.signal });
+    const local = fetchPastedImage(`${origin}/scratch/demo/chart.png`, { origin, fetchImpl, timeout: 10 });
+    await settle();
+    assert.equal(decodes.length, 2);
+    ctl.abort(new Error("removed")); // a running decode cannot stop, so its slot stays taken
+    queued.abort(new Error("removed"));
+    await assert.rejects(dropped, /removed/);
+    await settle();
+    assert.equal(decodes.length, 2);
+    decodes[0]();
+    await settle();
+    assert.equal(decodes.length, 3);
+    decodes[1](); decodes[2]();
+    assert.ok((await local).file);
+    await Promise.all([first, second]);
+    assert.equal(decodes.length, 3);
+  } finally { globalThis.createImageBitmap = prev; }
+});
+
 test("Composer in pure Node CI preserves paste order, paste-order slots, selection replace, append transfer, and tooManyFiles", async () => {
   await withDom(async ({ selection }) => {
     const mkFile = (name) => new File([REAL_PNG_BYTES], name, { type: "image/png" });
