@@ -16,7 +16,6 @@ const CATCH_UP_S = 0.3; // Voice queued this far past now is backlog the user's 
 const DUCK_GAIN = 0.2; // Live's voice while the user may be starting to talk (-14 dB).
 const ECHO_TAIL_S = 0.15; // How long Live's voice can still be coming back into the mic.
 const SILENT_PEAK = 100; // Of 32768: a chunk of a voice's own silence, between its sentences.
-const OPENING_MAX_S = 0.6; // Held after a pause while the user may still talk: an answer's start.
 const DISCARD_MAX_S = 1.5; // After the user stops, the longest a stopped reply is still dropped.
 const MIN_FRAME_SAMPLES = 4096; // Batch mic samples so each WebSocket frame is worth its JSON overhead.
 const MAX_SOCKET_BACKLOG = 65536; // Drop mic audio once this much is unsent, instead of piling up latency.
@@ -400,7 +399,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (current.discard !== Infinity) return;
     const opening = current.opening.splice(0);
     current.discard = opening.length || current.paused ? 0 : current.play.currentTime + DISCARD_MAX_S;
-    opening.forEach(([data, rate]) => playAudio(current, data, rate));
+    for (const [data, rate] of opening) { try { playAudio(current, data, rate); } catch {} }
   }
   function volume(current, gain) {  // what has not played yet plays at the new volume
     const now = current.play.currentTime, was = current.duck.gain.value;
@@ -416,6 +415,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // Muted, or on a new connection, nobody is talking over Live: nothing stays ducked or
   // dropped, and what the detector learned of the room stays.
   function unheard(current, fresh = false) {
+    if (current.bargeIn.talking()) current.opening = [];  // heard over the user: the old reply
     current.bargeIn.quiet();
     volume(current, 1);
     if (fresh) { current.discard = 0; current.opening = []; } else reopen(current);
@@ -529,17 +529,16 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function playAudio(current, data, sampleRate = PLAYBACK_RATE) {
     const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
     const pcm = new Int16Array(bytes.buffer);
+    if (!pcm.length) return;  // nothing to play, and no buffer can hold nothing
     const silent = pcm.every((s) => Math.abs(s) < SILENT_PEAK);
     if (current.discard) {
       if (current.discard === Infinity) {  // the user still talking
         // GPT-Live stops its reply for the user and answers once they finish: voice after a
         // pause may be that answer, so it is held, pauses and all, until the mic says the user
-        // has stopped, and then plays whole; more than a moment of it is the old reply.
-        if (current.opening.length) {
-          current.opening.push([data, sampleRate]);
-          if ((current.held += pcm.length / sampleRate) > OPENING_MAX_S) { current.opening = []; current.paused = 0; }
-        } else if (silent) current.paused += pcm.length / sampleRate;
-        else if (current.paused) { current.opening.push([data, sampleRate]); current.held = pcm.length / sampleRate; }
+        // has stopped (within QUIET_S), and then plays whole; heard over their speech, it is
+        // the old reply going on, and dropped (talkedOver).
+        if (current.opening.length || (!silent && current.paused)) current.opening.push([data, sampleRate]);
+        else if (silent) current.paused += pcm.length / sampleRate;
         return;
       } else if (current.play.currentTime < current.discard && !silent) return;
       current.discard = 0;

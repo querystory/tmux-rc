@@ -1216,6 +1216,22 @@ const answer = ctx.sources.slice(count);
 assert.equal(answer.length, 3, 'the answer opens whole');
 assert.ok(Math.abs(answer[2].startedAt - answer[0].startedAt - 0.15) < 1e-9, 'its pause kept');
 mic(0.001, 400);
+// An answer arriving in a burst while the quiet is being confirmed plays whole, and an empty
+// chunk inside it costs nothing.
+ctx.currentTime = 46; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+mic(0.2, 300); say(0); mic(0.001, 100);
+count = ctx.sources.length;
+for (let i = 0; i < 7; i++) { say(3000); if (i === 3) say(0, 0); }
+mic(0.001, 300);
+assert.equal(ctx.sources.length, count + 7, 'the burst plays whole');
+mic(0.001, 400);
+// The old reply resuming just before a mute is not played by the mute.
+ctx.currentTime = 50; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+mic(0.2, 300); say(0); count = ctx.sources.length; say(3000);
+await document.getElementById('voice-mute').onclick();
+assert.equal(ctx.sources.length, count, 'the mute plays nothing of it');
+await document.getElementById('voice-mute').onclick();
+mic(0.001, 400);
 // A short pause in the cut reply, then the user stops: the answer after it plays.
 ctx.currentTime = 38; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 mic(0.2, 300); say(0); mic(0.001, 400);
