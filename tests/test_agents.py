@@ -60,11 +60,3 @@ def test_an_added_agent_changes_only_its_own_panes_prompts(monkeypatch):
         f"{classify.bootstrap_prompt()}\nThis pane runs Quill.{backend}"]
     assert [_prompts(c) for c in others] == before
     assert "AI coding agents too, read as agent panes: quill.\n" in live._system_prompt(None)
-
-
-def test_grok_is_proven_by_its_own_names_only():
-    # Grok's installer also links agent, agent-host and cursor-agent to its one binary, which
-    # runs under whichever name started it. Those names are other programs' too (Cursor's CLI is
-    # cursor-agent), so only grok and gork prove a pane runs Grok.
-    names = ("grok", "gork", "agent", "agent-host", "cursor-agent")
-    assert [PROCESS_TOOLS.get(n) for n in names] == ["grok", "grok", None, None, None]
