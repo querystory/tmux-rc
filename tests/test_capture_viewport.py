@@ -242,6 +242,16 @@ def test_model_reads_the_current_turn_whole(monkeypatch):
         assert "tool row" not in sent[0]
 
 
+def test_codex_request_sent_above_its_composer_begins_the_turn():
+    # A request that failed before Codex replied has no "• " cell under it, like the live
+    # composer; only the last such row is the composer, so the request still starts the
+    # turn and the older log above it is cut.
+    log = ["› run the tests", "• Ran make test", *[f"  └ u{i:03d} ok" for i in range(280)]]
+    screen = ["› fix the flaky one", "", "■ provider at capacity", "", "› "]
+    view = classify._model_view("\n".join([*log, tmux.VISIBLE_SCREEN, *screen]))
+    assert view.startswith("  └ u083 ok\n")
+
+
 def test_real_tall_pane_moves_its_top_rows_into_history(tmp_path, monkeypatch):
     import shutil
     import subprocess

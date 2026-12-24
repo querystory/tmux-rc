@@ -1041,7 +1041,8 @@ def _model_view(text: str) -> str:
     turn began above it. A turn the user began on the screen keeps none; a draft in
     Claude's input box (_below_turn) or Codex's composer begins no turn."""
     screen = _below_turn(_visible(text), 0)
-    if _USER_ROW_RE.search(_CODEX_COMPOSER_RE.split(screen, 1)[0]):
+    *_, box = [None, *_CODEX_COMPOSER_RE.finditer(screen)]  # the last: an earlier one was sent
+    if _USER_ROW_RE.search(screen[:box.start()] if box else screen):
         return llm_view(text)
     plain = _visible(text.rpartition(VISIBLE_SCREEN)[0])
     *_, start = [None, *_USER_ROW_RE.finditer(plain)]
