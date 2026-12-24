@@ -39,7 +39,7 @@ test("Send says why a too-big draft can't go, and an empty one still can't", () 
 // attach() with no DOM: the editor stub and chip()/insert() record what was attached.
 const fakeComposer = () => {
   const c = Object.create(Composer.prototype);
-  Object.assign(c, { images: false, limit: () => uploads.limit, errors: [], inserted: [], editor: { contentEditable: "true" } });
+  Object.assign(c, { images: false, max: Infinity, files: new Map(), limit: () => uploads.limit, errors: [], inserted: [], editor: { contentEditable: "true" } });
   c.error = (m) => c.errors.push(m);
   c.chip = (f) => f; c.insert = (f) => c.inserted.push(f.name);
   return c;

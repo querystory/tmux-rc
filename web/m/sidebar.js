@@ -11,7 +11,7 @@
 // borrow its answers and inline Reply: render.answers, so there is one of each.
 import { dismissable } from "/m/header-picker.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
-import { Composer, enterSubmits, sendBlock, block } from "/m/composer.js";
+import { Composer, enterSubmits, sendBlock, block, tooManyFiles } from "/m/composer.js";
 import { needsYou, isSnoozed, snoozeRemaining, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, pinnedOf, paneActivity, paneHeadline, markLine, paneMeta, questionItems, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
 import { paneLinks, askLink, askPrs } from "/pr-links.js";
 
@@ -225,17 +225,18 @@ export function setupSidebar(ctx) {
   function addAnswers(node) {
     node.insertAdjacentHTML("beforeend", `<div class="sb-prs pr-in"></div><div class="sb-replies"></div><form class="sb-compose" hidden><button type="button" class="sb-icon" aria-label="Cancel" title="Cancel">${licon("x", 15)}</button><button type="submit" class="sb-icon primary" aria-label="Send message" title="Send message">${licon("up", 15)}</button></form>`);
     const form = node.querySelector("form");
-    // Pasted images are object URLs: release them with the draft, as pruneDrafts does.
-    const done = (id) => { drafts.get(id)?.files.forEach((_, chip) => URL.revokeObjectURL(chip.src)); drafts.delete(id); if (replyTo === id) replyTo = null; repaint(); };
+    // Pasted images are object URLs (and in-flight fetches): release them with the draft.
+    const done = (id) => { drafts.get(id)?.replace([]); drafts.delete(id); if (replyTo === id) replyTo = null; repaint(); };
     form.querySelector("[type=button]").onclick = () => { ctx.notice(); done(node._p.pane_id); }; // the draft, and any offer to send it anyway
     enterSubmits(form, (target) => !!draft()?.editor.contains(target));
     form.onsubmit = async (event) => {
       event.preventDefault();
       const id = node._p.pane_id, value = drafts.get(id);
-      // Sent: close the Reply, unless more was typed while it went (compose clears as it sends).
-      const why = sendBlock({ sending: ctx.sending(), loading: !!value?.loading, empty: !value?.segments().length });
+      // Sent: close the Reply, unless more was typed (or is loading) while it went.
+      const segments = value?.segments() || [];
+      const why = sendBlock({ sending: ctx.sending(), loading: !!value?.loading, empty: !segments.length, tooMany: tooManyFiles(segments, value?.max) });
       if (why) ctx.notice(why, 4000);
-      else if (await ctx.compose(id, value) && !value.segments().length) done(id);
+      else if (await ctx.compose(id, value) && drafts.get(id) === value && !value.segments().length && !value.loading) done(id);
     };
   }
   function updateRow(node, { p, g, card }) {
@@ -309,7 +310,8 @@ export function setupSidebar(ctx) {
     form.hidden = replyTo !== p.pane_id || !!p.secret;
     if (form.hidden) return form.querySelector("#side-reply")?.remove();
     if (!form.contains(draft().editor)) form.prepend(draft().editor);
-    block(form.querySelector("button[type=submit]"), sendBlock({ sending: ctx.sending(), loading: !!draft()?.loading, empty: !draft().segments().length }));
+    const segments = draft().segments();
+    block(form.querySelector("button[type=submit]"), sendBlock({ sending: ctx.sending(), loading: !!draft()?.loading, empty: !segments.length, tooMany: tooManyFiles(segments, draft().max) }));
   }
   // On a phone, or at a password prompt, Reply opens the pane: its composer sits above the
   // keyboard (and at a password prompt is the password field), scrolled to the question.
