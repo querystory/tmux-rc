@@ -381,6 +381,28 @@ def test_a_new_run_in_the_same_pane_has_a_writer_of_its_own(tmp_path):
     assert scratch._key(again) != scratch._key(first)
 
 
+def test_a_search_outlived_by_its_run_names_no_writer_for_the_next(tmp_path, monkeypatch):
+    folder = tmp_path / help_session.PAGE
+    folder.mkdir()
+    help_session.help_page.note(folder, "%1", made_by="help", created="2030-01-01T09:00:00+00:00")
+    (folder / "index.html").write_text("the last run's")
+    found = ["closed", "current"]
+
+    def writers(_pattern, due):
+        if len(found) == 2:  # tapped again while the first search reads the transcripts
+            help_session.help_page.note(folder, created="2030-01-01T10:00:00+00:00")
+        return {name: {"session_id": found.pop(0)} for name in due}
+
+    monkeypatch.setattr(scratch, "_found", {})
+    monkeypatch.setattr(scratch, "_missed", {})
+    monkeypatch.setattr(scratch.agent_history, "reconcile", lambda: None)
+    monkeypatch.setattr(scratch.agent_history, "writers", writers)
+    scratch._search([scratch.named(tmp_path, help_session.PAGE)])
+    assert scratch.named(tmp_path, help_session.PAGE)["session_id"] is None
+    scratch._search([scratch.named(tmp_path, help_session.PAGE)])
+    assert scratch.named(tmp_path, help_session.PAGE)["session_id"] == "current"
+
+
 def test_a_runs_page_is_told_once_and_not_again_after_a_restart(tmp_path):
     """The button and the push both hear of the page from scratch's news (push.py landed)."""
     root = tmp_path / "scratch"

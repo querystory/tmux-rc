@@ -589,9 +589,9 @@ def _search(todo: list[dict]) -> None:
         for i in due:
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
-                if not i["updating"]:  # not into a folder rebuilt during the search
+                if not i["updating"]:  # not into a folder rebuilt, or a run begun, meanwhile
                     annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
-                             i["session_id"], i["inode"])
+                             i["session_id"], i["inode"], item=i)
             else:
                 _missed[_key(i)] = now
 
@@ -616,10 +616,13 @@ def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
 
 
 def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
-             was: str | None = None) -> bool:
+             was: str | None = None, item: dict | None = None) -> bool:
     """Add a field tmux-rc worked out to meta.json, listed in its "generated". Never over
-    one already there, but for `was`: the value it was read with, out of date since."""
+    one already there, but for `was`: the value it was read with, out of date since. With
+    `item`, only while the page is dated as it was listed: made again, it has another writer."""
     def add(current: dict) -> dict | None:
+        if item and when((_meta(meta.parent) or {}).get("created")) != item["stamped"]:
+            return None
         if str(current.get(field) or "").strip() and current.get(field) != was:
             return None
         made = current.get("generated")
