@@ -126,12 +126,9 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
         os.close(fd)
 
 
-def _tty_state(tty: str, shell_pid: str, *,
-               allow_ps: bool) -> tuple[bool, bool, int | None] | None:
-    """(echo_off, icanon, fg_pgrp) of `tty`, or None when unreadable. `fg_pgrp` is
-    read whenever ECHO is off; `allow_ps=False` skips the `ps` fallback so the
-    batched `capture_pane()` itself spawns `ps` at most once on macOS (when `secret`
-    is left uncached, the standalone `Pane.secret` fallback may invoke `ps` again)."""
+def _tty_state(tty: str, shell_pid: str) -> tuple[bool, bool, int | None] | None:
+    """(echo_off, icanon, fg_pgrp) of `tty` using only local ioctls and Linux /proc
+    (never spawns `ps`), or None when the tty cannot be read."""
     try:
         fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
         try:
@@ -142,18 +139,9 @@ def _tty_state(tty: str, shell_pid: str, *,
                 return echo_off, icanon, None
             try:
                 int(shell_pid)  # validate so callers compare int(pane.pid) safely
-                pgrp = (_foreground_pgrp(fd, shell_pid) if allow_ps
-                        else _fast_pgrp(fd, shell_pid))
-            except _UNREADABLE:
-                if not icanon:
-                    raise
-                pgrp = None  # canonical prompts don't need pgrp; let Pane.secret decide
-            if allow_ps:
-                # Re-read flags after `_foreground_pgrp` (which may fork `ps`): if the
-                # prompt ended while `ps` ran, report the post-`ps` echo/icanon state.
-                lflag = termios.tcgetattr(fd)[3]
-                echo_off = not (lflag & termios.ECHO)
-                icanon = bool(lflag & termios.ICANON)
+                pgrp = _fast_pgrp(fd, shell_pid)
+            except ValueError:
+                pgrp = None
             return echo_off, icanon, pgrp
         finally:
             os.close(fd)
@@ -230,10 +218,10 @@ class Pane:
         sudo keeps whatever mode it finds, and a tty a crashed app left raw (-icanon)
         is common in the field. Cached on the `Pane` until invalidated (the watcher
         clears it before publishing slow-classified updates): `capture_pane(..., pane=p)`
-        pre-populates the cache from a single batched tmux call when a pre-capture
-        foreground sample stays unchanged (or when post-capture checks rule out a prompt),
-        and otherwise leaves it uncached for a fresh check here. Unknown reads as no:
-        this only picks the composer, and the send path decides for itself."""
+        pre-populates the cache when echo is on/unreadable or when a local pre-capture
+        foreground sample stays unchanged across the batched capture, and otherwise
+        leaves it uncached for a fresh check here. Unknown reads as no: this only picks
+        the composer, and the send path decides for itself."""
         try:
             return _password_prompt(self.id, self.tty, self.pid)
         except _UNREADABLE:
@@ -1036,9 +1024,9 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
     before: tuple[bool, bool, int | None] | None = None
     check_secret = isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__
     if check_secret:
-        # Never spawn `ps` before _run(): piggyback the cursor-row capture only when a
-        # cheap pre-capture foreground sample is available (tcgetpgrp or Linux /proc).
-        before = _tty_state(pane.tty, pane.pid, allow_ps=False)
+        # Piggyback the cursor-row capture only when a cheap local foreground sample
+        # (tcgetpgrp or Linux /proc) is available — never spawn `ps` in capture_pane().
+        before = _tty_state(pane.tty, pane.pid)
         if before and before[0] and before[2] is not None:
             prompt_nonce = os.urandom(16).hex()
             args = [*args, ";", "display-message", "-p", prompt_nonce,
@@ -1050,12 +1038,12 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
             head, sep, tail_out = out.rpartition(f"{prompt_nonce}\n")
             if sep:
                 out, prompt_out = head, tail_out
-        after = _tty_state(pane.tty, pane.pid, allow_ps=True)
-        if not after or not after[0] or (not after[1] and after[2] == int(pane.pid)):
+        after = _tty_state(pane.tty, pane.pid)
+        if not after or not after[0]:
             pane.__dict__["secret"] = False
-        elif (prompt_out is not None and before is not None
-              and before[2] is not None and after == before):
-            pane.__dict__["secret"] = _prompt_line(prompt_out)
+        elif prompt_out is not None and after == before:
+            quiet = after[1] or after[2] != int(pane.pid)
+            pane.__dict__["secret"] = quiet and _prompt_line(prompt_out)
     if mark_dim:
         size, _, out = out.partition("\n")
         out = out if size != "0" else out[out.find(nonce):]

@@ -482,11 +482,12 @@ def test_raw_reader_handoff_mid_capture_masks_unchanged_screen(monkeypatch, mode
         )
 
     with _tty(icanon=False) as tty:
-        # First tick on macOS observes the idle shell (1 ps call, 0 extra tmux calls).
+        # First tick on macOS observes the idle shell (0 ps in capture_pane, 1 ps total).
         if mode == "macos":
             idle = tmux.Pane("work", "0", "sh", "0", "%9", "bash", "t", pid=SHELL, tty=tty)
             monkeypatch.setattr(tmux, "_run", lambda args: _marked_capture(args, TUI, TUI))
             tmux.capture_pane(idle.id, mark_dim=True, pane=idle)
+            assert ps_calls == []
             assert idle.secret is False
             assert len(ps_calls) == 1
             ps_calls.clear()
@@ -505,20 +506,42 @@ def test_raw_reader_handoff_mid_capture_masks_unchanged_screen(monkeypatch, mode
         tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
         assert "secret" not in pane.__dict__
         if mode == "macos":
-            assert len(ps_calls) == 1  # only post-capture ps during capture_pane
+            assert ps_calls == []  # capture_pane never spawns ps
         assert pane.secret is True
         assert len(calls) == 2
 
 
-@pytest.mark.parametrize(("fresh_row", "want"), [(TUI, False), (PASSWORD, True)])
+@pytest.mark.parametrize(("stale_row", "fresh_row", "want", "want_ps"), [
+    (PASSWORD, TUI, False, 1),  # resumed TUI: 1 ps before standalone cursor check
+    (TUI, PASSWORD, True, 2),  # resumed paused password prompt: ps before + after match
+])
 def test_macos_non_shell_echo_off_leaves_secret_uncached_for_fresh_check(
-    monkeypatch, fresh_row, want,
+    monkeypatch, stale_row, fresh_row, want, want_ps,
 ):
-    """On macOS (no /proc, tcgetpgrp ENOTTY), a non-shell echo-off pane has no cheap
-    pre-capture foreground sample, so capture_pane leaves secret uncached whether a
-    previous job resumed to a TUI or a paused password reader resumed mid-capture."""
-    _install(monkeypatch, tcget=MISS, proc=MISS, ps="  99999\n")
+    """On macOS (no /proc, tcgetpgrp ENOTTY), capture_pane never spawns `ps` and leaves
+    non-shell echo-off panes uncached so even after a prior poll of the same job, a
+    resumed paused password reader (or resumed TUI) follows the fresh cursor row."""
+    ps_calls = []
+    _install(monkeypatch, tcget=MISS, proc=MISS, ps=MISS)
+    monkeypatch.setattr(
+        subprocess, "check_output",
+        lambda args, **kw: ps_calls.append(list(args)) or "  99999\n",
+    )
     with _tty(icanon=False) as tty:
+        # Earlier poll of the same foreground job (99999) when not at a prompt.
+        first = tmux.Pane("work", "0", "tui", "0", "%9", "node", "t", pid=SHELL, tty=tty)
+        monkeypatch.setattr(
+            tmux, "_run",
+            lambda args: TUI if args[0] == "capture-pane" else _marked_capture(args, TUI),
+        )
+        tmux.capture_pane(first.id, mark_dim=True, pane=first)
+        assert ps_calls == []
+        assert first.secret is False
+        assert len(ps_calls) == 1
+
+        # Next poll: same job resumes (e.g. paused password prompt or TUI); capture_pane
+        # makes 0 ps calls and leaves secret uncached so Pane.secret reads fresh_row.
+        ps_calls.clear()
         pane = tmux.Pane("work", "0", "tui", "0", "%9", "node", "t", pid=SHELL, tty=tty)
         calls = []
 
@@ -526,53 +549,21 @@ def test_macos_non_shell_echo_off_leaves_secret_uncached_for_fresh_check(
             calls.append(list(args))
             if args[0] == "capture-pane":
                 return fresh_row
-            return _marked_capture(args, TUI)
+            return _marked_capture(args, stale_row, stale_row)
 
         monkeypatch.setattr(tmux, "_run", fake_run)
         tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
         assert "secret" not in pane.__dict__
+        assert ps_calls == []
         assert pane.secret is want
+        assert len(ps_calls) == want_ps
         assert len(calls) == 2
-
-
-def test_echo_restored_during_ps_lookup_caches_false(monkeypatch):
-    """If a password prompt finishes and restores ECHO while post-capture `ps` is running,
-    _tty_state re-reads termios after `ps` and capture_pane caches False immediately."""
-    master, slave = os.openpty()
-    try:
-        attr = termios.tcgetattr(slave)
-        attr[3] &= ~termios.ECHO
-        attr[3] |= termios.ICANON
-        termios.tcsetattr(slave, termios.TCSANOW, attr)
-
-        def fake_ps(args, **kwargs):
-            restored = termios.tcgetattr(slave)
-            restored[3] |= termios.ECHO
-            termios.tcsetattr(slave, termios.TCSANOW, restored)
-            return "  99999\n"
-
-        _install(monkeypatch, tcget=MISS, proc=MISS, ps=MISS)
-        monkeypatch.setattr(subprocess, "check_output", fake_ps)
-        pane = tmux.Pane("work", "0", "pw", "0", "%9", "sudo", "t",
-                         pid=SHELL, tty=os.ttyname(slave))
-        calls = []
-        monkeypatch.setattr(
-            tmux, "_run",
-            lambda args: calls.append(list(args)) or _marked_capture(args, PASSWORD),
-        )
-        tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
-        assert "secret" in pane.__dict__ and pane.__dict__["secret"] is False
-        assert pane.secret is False
-        assert len(calls) == 1
-    finally:
-        os.close(slave)
-        os.close(master)
 
 
 def test_macos_idle_shell_avoids_repeated_ps_calls_during_capture(monkeypatch):
     """On macOS (no /proc, tcgetpgrp ENOTTY), an idle readline shell has echo and line
-    editing off. capture_pane skips `ps` before _run so each steady-state capture makes
-    at most one `ps` call (never two)."""
+    editing off. capture_pane never spawns `ps`, so Pane.secret runs only its single `ps`
+    check (and zero extra tmux calls)."""
     ps_calls = []
 
     def fake_ps(args, **kwargs):
@@ -584,11 +575,19 @@ def test_macos_idle_shell_avoids_repeated_ps_calls_during_capture(monkeypatch):
     with _tty(icanon=False) as tty:
         for screen in (TUI, PASSWORD):
             ps_calls.clear()
+            tmux_calls = []
             pane = tmux.Pane("work", "0", "sh", "0", "%9", "bash", "t", pid=SHELL, tty=tty)
-            monkeypatch.setattr(tmux, "_run", lambda args, s=screen: _marked_capture(args, s, s))
+            monkeypatch.setattr(
+                tmux, "_run",
+                lambda args, s=screen, c=tmux_calls: (
+                    c.append(list(args)) or _marked_capture(args, s)
+                ),
+            )
             tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
+            assert ps_calls == []
             assert pane.secret is False
             assert len(ps_calls) == 1
+            assert len(tmux_calls) == 1
 
 
 def test_echo_turning_off_mid_capture_masks_unchanged_screen(monkeypatch):
@@ -597,7 +596,7 @@ def test_echo_turning_off_mid_capture_masks_unchanged_screen(monkeypatch):
     from openbus import watcher as W
 
     quiet = [False]
-    monkeypatch.setattr(tmux, "_tty_state", lambda tty, pid, *, allow_ps: (quiet[0], False, 99999))
+    monkeypatch.setattr(tmux, "_tty_state", lambda tty, pid: (quiet[0], False, 99999))
     monkeypatch.setattr(tmux, "_quiet_reader", lambda tty, pid: quiet[0])
     calls = []
 
@@ -713,7 +712,7 @@ def test_slow_classify_rechecks_secret_before_publishing(
     from openbus import watcher as W
 
     quiet, prompt = [before_quiet], [before_prompt]
-    monkeypatch.setattr(tmux, "_tty_state", lambda tty, pid, *, allow_ps: (quiet[0], False, 99999))
+    monkeypatch.setattr(tmux, "_tty_state", lambda tty, pid: (quiet[0], False, 99999))
     monkeypatch.setattr(tmux, "_quiet_reader", lambda tty, pid: quiet[0])
     pane = tmux.Pane("work", "0", "pw", "0", "%9", "sudo", "t", pid=SHELL, tty="/dev/pts/9")
     calls = []
@@ -752,8 +751,7 @@ def test_prepublish_masks_existing_and_fresh_panes_and_failed_capture_rechecks(m
     fail_pane = [None]
     prepublish_seen = []
 
-    monkeypatch.setattr(tmux, "_tty_state",
-                        lambda tty, pid, *, allow_ps: (quiet[tty], False, 99999))
+    monkeypatch.setattr(tmux, "_tty_state", lambda tty, pid: (quiet[tty], False, 99999))
     monkeypatch.setattr(tmux, "_quiet_reader", lambda tty, pid: quiet[tty])
 
     def make_panes():

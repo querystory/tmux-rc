@@ -312,19 +312,19 @@ shell" alone was rejected as the rule: it would miss `read -s`, and an agent TUI
 the shell anyway. Asking the classifier instead would cost a model call, and a misread would put a
 password field over an agent's prompt, or leave a plain composer echoing a password onto
 the screen. The check reads the tty's termios flags with a local ioctl before and after the screen
-capture (plus the foreground process group whenever echo is off, re-reading the flags
-afterward and invoking `ps` at most once inside `capture_pane` when `tcgetpgrp` and
-`/proc` cannot say), and one tmux call when echo is off (`capture-pane -E #{cursor_y}`).
-Steady-state watcher reads piggyback that cursor-row capture onto the existing screen
-capture whenever echo is off and a cheap pre-capture foreground sample is available
-(`tcgetpgrp` or Linux `/proc`), avoiding an extra tmux subprocess on an unchanged screen
-when the tty mode and foreground job stay put. When post-capture checks rule out a prompt
-on their own (echo returning, or post-capture `ps` identifying the idle shell in raw
-mode), `capture_pane` still caches `False` without a second tmux capture; any mid-capture
-tty or foreground-job transition, or a non-shell echo-off pane on macOS without a
-pre-capture foreground sample, leaves `secret` uncached for a fresh standalone
-`Pane.secret` read (which may invoke `ps` before and after its capture on macOS). A
-changed screen that runs slow classification also rechecks password mode fresh before
+capture (plus the foreground process group from `tcgetpgrp` or Linux `/proc` whenever echo
+is off, never spawning `ps` inside `capture_pane`), and one tmux call when echo is off
+(`capture-pane -E #{cursor_y}`). Steady-state watcher reads piggyback that cursor-row
+capture onto the existing screen capture whenever echo is off and a cheap non-subprocess
+foreground sample (`tcgetpgrp` or Linux `/proc`) is available. After the capture, if echo
+is on (or the tty is unreadable), `capture_pane` caches `False` immediately with no extra
+tmux or `ps` calls (including when echo returned mid-capture); if the cursor row was
+piggybacked and `(echo_off, icanon, fg_pgrp)` stayed identical across the capture, it
+caches the result directly with zero extra tmux calls. Otherwise — any mid-capture
+transition while echo stays off, or platforms without `/proc` when echo is off (such as
+macOS readline shells, TUIs, or `read -s`) — it leaves `secret` uncached so `Pane.secret`
+performs its single standalone check (avoiding repeated `ps` forks inside `capture_pane`).
+A changed screen that runs slow classification also rechecks password mode fresh before
 publishing. The send path runs the same standalone helper fresh under the pane's send lock
 (with a separate pane lookup for its tty and pid, re-reading the tty after a matching
 cursor row).
