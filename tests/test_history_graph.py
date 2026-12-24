@@ -200,11 +200,11 @@ def checkout(path, origin, shared=False):
 def test_repositories_are_told_apart_by_identity_not_name(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
     monkeypatch.setattr(history_graph, "_temp", set)  # these checkouts sit under /tmp
-    a = checkout(tmp_path / "org-a" / "web", "git@SSH.GITHUB.COM:org-a/web.git")
+    a = checkout(tmp_path / "org-a" / "web-mine", "git@SSH.GITHUB.COM:org-a/web.git")
     b = checkout(tmp_path / "org-b" / "web", "https://github.com/org-b/web.git")
     c = checkout(tmp_path / "org-c" / "web-copy", "https://github.com/org-b/web.git",
                  shared=True)  # a second clone of org-b/web, named by its remote, not folder
-    for sid, path in (("org-a", a), ("org-b", b), ("org-c", c)):
+    for sid, path in (("org-a", a), ("org-b", b), ("org-c", c)):  # all named web by remote
         entry(tmp_path, "claude", sid, cwd=str(path), typed=1, branches=["idea"])
     # A worktree of org-a's checkout that fetches from a fork is still org-a's repository.
     fork = tmp_path / "org-a" / "web-fork"
@@ -239,3 +239,20 @@ def test_a_removed_worktree_joins_a_job_whose_checkout_only_an_old_root_names(
           prs=["https://github.com/org-d/web/pull/3"], **run)
     nodes = history_graph.sessions(7)
     assert [n["runs"] for n in nodes] == [2]  # the child and the removed worktree's run
+
+
+def test_a_removed_worktree_finds_a_checkout_only_its_fork_worktree_uses(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    monkeypatch.setattr(history_graph, "_temp", set)
+    main = checkout(tmp_path / "e" / "lib", "https://gitlab.example/team/tools/lib.git",
+                    shared=True)  # a nested group
+    fork = tmp_path / "e" / "lib-fork"
+    git("-C", main, "worktree", "add", "-q", "--orphan", "-b", "z", fork)
+    git("-C", fork, "config", "--worktree", "remote.origin.url",
+        "https://gitlab.example/me/lib.git")
+    entry(tmp_path, "claude", "fork", cwd=str(fork), typed=1, branches=["z"])
+    entry(tmp_path, "claude", "gone", cwd="/srv/removed/wt-4", typed=1, branches=["z"],
+          prs=["https://gitlab.example/team/tools/lib/pull/2"])
+    nodes = history_graph.sessions(7)
+    assert [n["repo"] for n in nodes] == ["lib", "lib"]
+    assert set(history_graph._edges(nodes)) == {("claude:/fork", "claude:/gone")}
