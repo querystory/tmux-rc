@@ -1151,7 +1151,7 @@ const viewerShot = () => $("viewer-shot").getAttribute("aria-pressed") === "true
 const viewerKey = (p) => `${p.pane_id}@${p.birth}`; // a pane recycled under its id is another agent, with no draft
 const viewerPane = () => panes.find((p) => p.pane_id === viewerTo?.pane && p.birth === viewerTo.birth);
 // Why Send can't go now ("" when it can): the greyed look and what a tap on it says.
-const viewerWhy = (p) => moving ? "Checking where this page goes…" : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : !viewerDrafts.get(viewerKey(p)).segments().length ? "Nothing to send yet." : "";
+const viewerWhy = (p) => moving ? "Checking where this page goes…" : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : viewerDrafts.get(viewerKey(p)).loading ? "Loading pasted image…" : !viewerDrafts.get(viewerKey(p)).segments().length ? "Nothing to send yet." : "";
 function paintViewerForm() {
   const p = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
@@ -2082,12 +2082,12 @@ function pruneDrafts() {
   for (const p of panes) {
     if (!p.secret) continue;
     for (const value of [drafts.get(p.pane_id), renderSidebar.drafts.get(p.pane_id), viewerDrafts.get(viewerKey(p))]) {
-      if (value?.segments().length) value.replace([]);
+      if (value?.segments().length || value?.loading) value.replace([]);
     }
   }
   for (const [id, value] of drafts) {
     if (id === active || panes.some((p) => p.pane_id === id)) continue;
-    if (value.segments().length) continue;
+    if (value.segments().length || value.loading) continue;
     value.files.forEach((_, chip) => URL.revokeObjectURL(chip.src));
     drafts.delete(id);
   }
@@ -2118,7 +2118,7 @@ const online = () => $("connection").classList.contains("online");
 function sendWhy() {
   const pane = panes.find((p) => p.pane_id === active), value = draft();
   const secret = !!pane?.secret, empty = secret ? !$("secret").value : !value.segments().length;
-  return sendBlock({ sending, available: paneDeliverable(panes, active, launched, Date.now(), staleFor(active)), online: online(), secret, empty });
+  return sendBlock({ sending, loading: !secret && value.loading, available: paneDeliverable(panes, active, launched, Date.now(), staleFor(active)), online: online(), secret, empty });
 }
 // A greyed button (block()) says why when tapped. A submit is left to its form, which asks
 // afresh (sendWhy), so a stale look can never refuse a send that may go.

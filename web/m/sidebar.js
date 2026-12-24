@@ -221,7 +221,7 @@ export function setupSidebar(ctx) {
       event.preventDefault();
       const id = node._p.pane_id, value = drafts.get(id);
       // Sent: close the Reply, unless more was typed while it went (compose clears as it sends).
-      const why = sendBlock({ sending: ctx.sending(), empty: !value?.segments().length });
+      const why = sendBlock({ sending: ctx.sending(), loading: !!value?.loading, empty: !value?.segments().length });
       if (why) ctx.notice(why, 4000);
       else if (await ctx.compose(id, value) && !value.segments().length) done(id);
     };
@@ -295,7 +295,7 @@ export function setupSidebar(ctx) {
     form.hidden = replyTo !== p.pane_id || !!p.secret;
     if (form.hidden) return form.querySelector("#side-reply")?.remove();
     if (!form.contains(draft().editor)) form.prepend(draft().editor);
-    block(form.querySelector("button[type=submit]"), sendBlock({ sending: ctx.sending(), empty: !draft().segments().length }));
+    block(form.querySelector("button[type=submit]"), sendBlock({ sending: ctx.sending(), loading: !!draft()?.loading, empty: !draft().segments().length }));
   }
   // On a phone, or at a password prompt, Reply opens the pane: its composer sits above the
   // keyboard (and at a password prompt is the password field), scrolled to the question.
