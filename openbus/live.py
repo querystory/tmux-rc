@@ -168,8 +168,8 @@ class _Meter:
         self.reached: dict = {}
         self.used: set[str] = set()  # panes an action reached this session (_stale)
         # Sends refused until the user's yes (_awaiting), -> (the request refused in, spoken
-        # then, the refusal): long-idle panes (_stale), and refused texts by (words, pane)
-        # (_other_pane), kept apart so that the latter's cap never frees the former.
+        # then, the refusal): long-idle panes (_stale), and refused sends by (_what, pane)
+        # (_other_pane), until delivered.
         self.asked: dict = {}
         self.held: dict = {}
         self.retried: dict = {}  # (request, pane) -> the texts refused there (_pending)
@@ -552,11 +552,12 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
                        if meter.text and fc.name in _CONSENT else (True, None))
             act = _act(websocket, session, call, watcher, meter, rec, ok, pid)
             result = await (_focusing(session, watcher, rec, act) if meter.text else act)
+            # one the window turned away (a picker up) holds keys like a refusal
+            _pending(meter, request, call, refused=result["status"] != "sent")
             if result["status"] == "sent":  # input went in: the window is in the conversation
                 meter.used.add(rec["pane_id"])
                 meter.reached.setdefault(request, rec["pane_id"])
-                meter.held.pop((_arg(call, "text"), rec["pane_id"]), None)  # a key frees none
-                _pending(meter, request, call)
+                meter.held.pop((_what(call), rec["pane_id"]), None)  # a key frees none
                 meter.asked.pop(rec["pane_id"], None)
                 if len(meter.reached) > REQUESTS_KEPT:
                     del meter.reached[next(iter(meter.reached))]
@@ -605,23 +606,31 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
 
 
 def _said(meter: _Meter, fc) -> tuple | None:
-    """What a refusal holds a send by: a text's exact words and pane; for a key, a text held
-    for that pane, as a key acts on whatever is at its prompt."""
-    text, pane = _arg(fc, "text"), _pane_arg(fc)
+    """What a refusal holds a send by: what it sends (_what) and its pane; for a key, a send
+    held for that pane, as a key acts on whatever is at its prompt."""
+    what, pane = _what(fc), _pane_arg(fc)
     if fc.name == "press_key":
         return next((k for k in meter.held if k[1] == pane), None)
-    return (text, pane) if isinstance(text, str) else None
+    return (what, pane) if what is not None else None
+
+
+def _what(fc) -> str | None:
+    """A send's content, exactly: a text's words, or an image's number and caption."""
+    if fc.name == "send_image_to_pane":
+        return f"image {_arg(fc, 'image_number')!r} {_arg(fc, 'caption')!r}"
+    text = _arg(fc, "text")
+    return text if isinstance(text, str) else None
 
 
 def _pending(meter: _Meter, request, call, *, refused: bool = False) -> None:
-    """The texts a request had refused at a pane, which its separate keys wait behind
-    (_other_pane): a refusal adds one, its delivery takes it away. A relay refused for its
-    wording (_honest) stays: its correction types and submits in one call, and no delivery
-    could be told apart as that correction rather than another draft."""
-    text = _arg(call, "text")
-    if isinstance(text, str):
+    """The sends a request had refused at a pane, or turned away there, which its separate
+    keys wait behind (_other_pane): a refusal adds one, its delivery takes it away. A relay
+    refused for its wording (_honest) stays: its correction types and submits in one call,
+    and no delivery could be told apart as that correction rather than another draft."""
+    what = _what(call)
+    if what is not None:
         pending = meter.retried.setdefault((request, _pane_arg(call)), set())
-        (pending.add if refused else pending.discard)(text)
+        (pending.add if refused else pending.discard)(what)
         if len(meter.retried) > REQUESTS_KEPT:
             del meter.retried[next(iter(meter.retried))]
 
@@ -656,12 +665,11 @@ def _stale(meter: _Meter, request, fc, watcher) -> dict | None:
 
 
 def _ask(meter: _Meter, holds: dict, request, key, refusal: dict) -> dict:
-    """Hold a refused send (any but a keyless one) for the user's yes, and refuse it. A
-    repeat keeps where it was first refused, so a queued duplicate cannot outdate an answer."""
+    """Hold a refused send (any but a keyless one) for the user's yes, and refuse it, until
+    it is delivered: never aged out, or an unconfirmed retry could follow. A repeat keeps
+    where it was first refused, so a queued duplicate cannot outdate an answer."""
     if key and key not in holds:
         holds[key] = request, meter.spoken, refusal
-        if len(holds) > REQUESTS_KEPT:
-            del holds[next(iter(holds))]
     return refusal
 
 

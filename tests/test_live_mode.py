@@ -1774,6 +1774,40 @@ def test_an_enter_behind_a_misquoted_relay_waits(monkeypatch):
     assert typed == [("pwd", False), (relay.format("water the ferns"), True)]
 
 
+def test_holds_outlast_many_refusals_and_cover_images_and_turned_away_sends(monkeypatch):
+    """A held send is never aged out by later refusals; an image is held by its number and
+    caption; and a send the window turns away (a picker up) holds its request's keys too."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    act = L._act
+
+    async def picker(websocket, session, call, *rest):  # the window turns "date" away
+        if L._arg(call, "text") == "date":
+            return {"status": "rejected", "reason": "a picker is up"}
+        return await act(websocket, session, call, *rest)
+    monkeypatch.setattr(L, "_act", picker)
+
+    def send(pane, name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": pane, **args}),
+                                 _Watcher(), meter))
+        return session.responses[-1][1]["status"]
+
+    assert send("%1", text="boil") == "sent"
+    for n in range(L.REQUESTS_KEPT + 2):
+        assert send("%2", text=f"note {n}") == "rejected"
+    meter.answered = True
+    _run(L._transcript(ws, meter, "user", "why?"))
+    assert send("%2", text="note 0") == "rejected"
+    assert send("%2", text="date", press_enter=False) == "rejected"  # turned away
+    assert send("%2", "press_key", key="Enter") == "rejected"
+    image = _FC("send_image_to_pane", {"pane_id": "%2", "image_number": 1, "caption": "hi"})
+    assert L._said(meter, image) == ("image 1 'hi'", "%2")
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == ["boil"]
+
+
 def test_a_spoken_yes_goes_in_a_later_gpt_live_delegation(monkeypatch):
     """GPT-Live names each request by its delegation and marks no end to the user's words: a
     send refused in one delegation goes, confirmed, in a later one after the user speaks,
