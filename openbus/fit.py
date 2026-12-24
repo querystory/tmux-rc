@@ -45,6 +45,12 @@ def _run(args: list[str]) -> str:
     return tmux._run(args)  # noqa: SLF001 - via the module, so a swapped-out tmux (demo, tests) holds
 
 
+def resize_pending(pane_id: str) -> bool:
+    """A resize of ours whose redraw no look has settled yet."""
+    with _lock:
+        return pane_id in _resized
+
+
 def just_resized(pane_id: str, looked: float) -> str:
     """Where a look (its capture finished at `looked`) stands against our last resize of
     the pane's window: "redraw" while the app may still be redrawing, so the screen can be

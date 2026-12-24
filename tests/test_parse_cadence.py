@@ -3,6 +3,8 @@ forced reparse — never on a timer. An unchanged screen must cost zero classify
 calls no matter how long it sits, and a slowly-drifting screen must still re-parse on content
 alone (the parse-cadence note atop openbus/watcher.py; the ~58%-duplicate finding)."""
 
+import time
+
 import pytest
 
 import openbus.watcher as W
@@ -823,6 +825,32 @@ def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):
     assert shown["seen"] > 1
 
 
+def test_a_pass_batches_its_screens_and_reads_the_rest_alone(monkeypatch):
+    w, _ = _harness(monkeypatch, ["$ alone"])
+    one, two = _Pane("%1"), _Pane("%2")
+    batches, alone = [], []
+    monkeypatch.setattr(W.tmux, "capture_pane",
+                        lambda pid, mark_dim=False: alone.append(pid) or "$ alone")
+
+    def capture_panes(ids, **_):  # %2 left out, as when a pane before it closed
+        batches.append(list(ids))
+        return {"%1": "$ batched"}
+    monkeypatch.setattr(W.tmux, "capture_panes", capture_panes)
+    w._forced_this_tick = set()
+    w._waves = W._Waves(w, [one, two])
+    w._tick_pane(one)
+    w._tick_pane(two)
+    assert batches == [["%1", "%2"]] and alone == ["%2"]  # one batch; the left-out read alone
+
+    def input_lands(ids, **_):  # a send reaches %1 while the batch is being read
+        w.invalidate_input_actions("%1")
+        return {"%1": "$ batched before the send"}
+    monkeypatch.setattr(W.tmux, "capture_panes", input_lands)
+    w._waves = W._Waves(w, [one])
+    w._tick_pane(one)
+    assert alone == ["%2", "%1"]  # a fresh screen, but from before the input: read again
+
+
 def test_a_tick_reads_the_batched_screen_unless_it_is_stale(monkeypatch):
     w, _ = _harness(monkeypatch, ["$ read alone"])
     seen = []
@@ -833,21 +861,25 @@ def test_a_tick_reads_the_batched_screen_unless_it_is_stale(monkeypatch):
     gen = w.pane_input_generation(pane.id)
 
     class Waves:  # one batched read per pane, as _Waves hands them out
-        def __init__(self, read):
-            self.read = read
+        def __init__(self, began, ended, generation=gen):
+            self.read = ("$ batched", time.time(), began, ended, generation)
 
         def take(self, _pane_id):
             read, self.read = self.read, None
             return read
-    w._waves = Waves(("$ batched", 1.0, 5.0, 6.0, gen))
+    t = time.monotonic()
+    w._waves = Waves(t, t)
     w._tick_pane(pane)
     assert seen == []  # the batch's screen
-    w._waves = Waves(None)  # left out of the batch (a pane before it closed)
+    w._waves = Waves(t - 0.5, time.monotonic())  # begun before the screen just used
     w._tick_pane(pane)
-    w._waves = Waves(("$ batched", 1.0, 7.0, 8.0, gen - 1))  # input since the batch
+    w._looked.clear()  # nothing newer read: only its age tells
+    w._waves = Waves(time.monotonic() - 3, time.monotonic() - 2)  # waited too long
     w._tick_pane(pane)
-    w._waves = Waves(("$ batched", 1.0, 1.0, 2.0, gen))  # older than the last read
-    w._tick_pane(pane)
-    w._waves = Waves(("$ batched", 1.0, 1e12, 1e12, gen))
+    w._waves = Waves(time.monotonic(), time.monotonic())
+    with monkeypatch.context() as m:  # a resize of ours not yet settled
+        m.setattr(W.fit, "resize_pending", lambda _pane_id: True)
+        w._tick_pane(pane)
+    w._waves = Waves(time.monotonic(), time.monotonic())
     w._tick_pane(pane, since=2.0)  # an input-driven read looks afresh
     assert seen == [pane.id] * 4

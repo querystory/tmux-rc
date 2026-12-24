@@ -64,6 +64,7 @@ FAST_POLL = 0.1
 # Panes per batched read (_Waves): a few tmux processes a pass, each read moments before
 # the tick's workers reach its panes.
 WAVE = 16
+BATCH_AGE = 1.0  # seconds a batched screen may wait for its worker before it is read again
 # Input re-reads its pane this long after the send, so the capture sees the app's redraw
 # rather than the screen the key was typed on (request_reparse).
 SETTLE_SECONDS = 0.3
@@ -1860,33 +1861,38 @@ class Watcher:
         """One pane's read, the full pass's and request_reparse's alike, which share its
         buffers and so take turns. `since`: parse even an unchanged screen, unless a parse
         of a capture taken after then has landed meanwhile (input changed the pane)."""
+        # This pass's batched screen, fetched before the pane's lock so a slow batch never
+        # holds up an input-driven read of the pane; _read_pane checks it under the lock.
+        read = None if since or self._waves is None else self._waves.take(pane.id)
         with self._pane_lock(pane.id):
-            return self._first_seen(self._read_pane(pane, since))
+            return self._first_seen(self._read_pane(pane, since, read))
 
     def _pane_lock(self, pane_id: str) -> threading.RLock:
         return self._pane_locks.setdefault(pane_id, threading.RLock())
 
-    def _read_pane(self, pane, since: float) -> dict:
+    def _read_pane(self, pane, since: float, read: tuple | None = None) -> dict:
         # Dim-marked so the parser can tell drafts/suggestions/chrome from output.
         # Snapshots store the marked text too (prior frames must match the current
         # one); snapshot_text() strips the markers at the phone-facing boundary.
         # Before the capture: drop_question compares it with an answer's, and a parse stamped
         # after an input (request_reparse's `since`) never carries a token from before it.
-        now = time.time()
         generation = self.pane_input_generation(pane.id)  # read first: later input wins
-        captured = time.monotonic()  # and what _confirmed's second capture waits out
-        # This pass's batched read, timed by its tmux process's start and end, unless input
-        # landed since or a newer capture was already read (an input-driven read, `since`,
-        # always looks afresh).
-        waves = None if since else self._waves
-        read = waves and waves.take(pane.id)
-        if (read and read[4] == generation
-                and read[2] >= self._looked.get(pane.id, float("-inf"))):
-            text, now, captured, looked, _ = read
+        # A batched screen (_Waves) stands only while it is what a read now would have
+        # seen: no input since, nothing newer read, young, and no resize of ours pending
+        # (whose settling needs the capture's own moment). Its process's start is when the
+        # screen may be from (stamps, freshness); its end is when it may be as late as
+        # (the confirmation wait, a resize begun before).
+        if (read and read[4] == generation and not fit.resize_pending(pane.id)
+                and read[2] >= self._looked.get(pane.id, float("-inf"))
+                and time.monotonic() - read[3] < BATCH_AGE):
+            text, now, began, captured, _ = read
+            looked = captured
         else:
+            now = time.time()
+            began = captured = time.monotonic()  # and what _confirmed's second capture waits out
             text = tmux.capture_pane(pane.id, mark_dim=True)
             looked = time.monotonic()  # a resize begun before this may be in the capture
-        self._looked[pane.id] = captured
+        self._looked[pane.id] = began
         fp = self.frame_fp(text)  # cheap to hold per pane; the checkpoint stores it too
         # First sighting since startup (or since a recycled id): resume from the
         # checkpoint when the screen is unchanged, else seed the clocks from tmux.
