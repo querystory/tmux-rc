@@ -1072,36 +1072,54 @@ assert.equal(duck.gain.value, 1);
 mic(0.05, 400);  // muted: the mic hears nothing of the user
 assert.ok(!ctx.sources.at(-1).stopped);
 await document.getElementById('voice-mute').onclick();
-// A question put to a quiet Live drops nothing of the answer.
-ctx.currentTime += 10; mic(0.001, 400); mic(0.05, 600);
+// A question put to a quiet Live, even while it streams its own silence, drops nothing.
+ctx.currentTime += 10; for (let i = 0; i < 20; i++) say(0);
+mic(0.001, 400); mic(0.05, 600);
 count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'a question to a quiet Live');
+// Stopped, then the voice falls silent, then a mute: the next words are the new reply.
+ctx.currentTime += 10; for (let i = 0; i < 10; i++) say(3000);
+mic(0.001, 200); mic(0.05, 300); say(0);
+await document.getElementById('voice-mute').onclick();
+count = ctx.sources.length; say(3000);
+assert.equal(ctx.sources.length, count + 1, 'the reply after a pause, muted');
+await document.getElementById('voice-mute').onclick();
+// Unmuted, the room it learned still holds: the user talking at once is heard at once.
+for (let i = 0; i < 10; i++) say(3000);
+mic(0.05, 24); assert.equal(duck.gain.value, 0.2, 'heard straight after unmuting');
+mic(0.05, 300);
+// A dropped connection's new session starts clean: its first words play.
+sockets[0].onclose({code: 1006}); [...timers].forEach((fn) => fn());
+sockets.at(-1).onmessage({data: JSON.stringify({type: 'status', status: 'listening',
+                                                frame_ms: 40, talk_over: 'phone'})});
+count = ctx.sources.length;
+sockets.at(-1).onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(3000), sample_rate: 16000})});
+assert.equal(ctx.sources.length, count + 1, 'a new connection plays');
 """)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_live_s_own_voice_echoing_past_its_last_chunk_is_not_the_user():
-    """A chunk that has finished playing still echoes for a moment, after onended took it
-    off the queue; that echo neither ducks nor stops anything."""
+    """A loud chunk that has finished playing still echoes for a moment, after onended took
+    it off the queue, while a quiet one plays on; that echo neither ducks nor stops it."""
     _run_live(r"""
 await document.getElementById('voice-start').onclick();
 sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
                                             talk_over: 'phone'})});
 const ctx = contexts[0], duck = ctx.gains[0], tap = worklets[0];
 const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
+const say = (level) => sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(level), sample_rate: 16000})});
 const mic = (level, ms) => { for (let i = 0; i < ms * 16 / 128; i++) tap.port.onmessage(
   {data: new Float32Array(128).fill(level)}); };
-const leak = 0.3 * 3000 / 0x8000;  // a poor echo canceller
-ctx.currentTime = 0;
-for (let i = 0; i < 10; i++) sockets[0].onmessage({data: JSON.stringify(
-  {type: 'audio', data: tone(3000), sample_rate: 16000})});
-let ducked = false;
-for (let t = 0; t < 1; t += 0.04) {
-  ctx.currentTime = t; mic(leak, 40); ducked ||= duck.gain.value < 1;
-}
-ctx.currentTime = 1.05; ctx.sources.forEach((s) => s.onended?.());  // all played; still echoing
-mic(leak, 80); ducked ||= duck.gain.value < 1;
-assert.ok(!ducked && ctx.sources.every((s) => !s.stopped));
+ctx.currentTime = 0; mic(0.001, 400);  // a quiet room, nothing playing
+ctx.currentTime = 1; say(10000);  // a loud tenth of a second, then a long quiet stretch
+for (let i = 0; i < 20; i++) say(300);
+ctx.currentTime = 1.12; ctx.sources[0].onended?.();  // the loud one has played; it echoes on
+mic(0.05, 80);
+assert.equal(duck.gain.value, 1);
+assert.ok(ctx.sources.every((s) => !s.stopped));
 """)
 
 
@@ -1117,8 +1135,10 @@ const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toS
 const say = (level) => sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: tone(level), sample_rate: 24000})});
 for (let i = 0; i < 10; i++) say(3000);
-for (let i = 0; i < 100; i++) tap.port.onmessage({data: new Float32Array(128).fill(0.05)});
-assert.ok(ctx.sources.every((s) => !s.stopped));
+const block = (level, n) => { for (let i = 0; i < n; i++) tap.port.onmessage(
+  {data: new Float32Array(128).fill(level)}); };
+block(0.001, 60); block(0.2, 60);  // a quiet room, then the user talking loudly over it
+assert.ok(ctx.sources.every((s) => !s.stopped) && ctx.gains[0].gain.value === 1);
 sockets[0].onmessage({data: JSON.stringify({type: 'interrupted'})});
 const count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1);

@@ -367,8 +367,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function silence(current) {
     current.queued.forEach((source) => { try { source.stop(); } catch {} });
     current.queued.clear(); current.playAt = 0;
-    const now = current.play?.currentTime;  // what was heard until now still echoes a moment
-    current.rendered = current.rendered?.filter((s) => s.at <= now).map((s) => ({ ...s, end: Math.min(s.end, now) }));
+    forget(current, current.play?.currentTime);
   }
   // The phone's own read of the user talking over Live (bargein.js), for a voice with no
   // interruption event of its own (the server says so: talk_over "phone"). Stopped, the reply
@@ -377,25 +376,37 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // Only playing voice is talked over: a question put to a quiet Live drops nothing.
   function talkedOver(current, level, seconds) {
     const now = current.play.currentTime;
-    current.rendered = current.rendered.filter((s) => now <= s.end + ECHO_TAIL_S);
-    // What comes back into the mic: the voice rendered just now, at the volume it plays at.
-    const played = current.duck.gain.value * Math.max(0, ...current.rendered
-      .filter((s) => s.at <= now).map((s) => s.level));
-    const act = current.bargeIn(level, played, seconds), playing = current.playAt > now;
-    if (act === "duck" && playing) current.duck.gain.value = DUCK_GAIN;
-    else if (act === "release") current.duck.gain.value = 1;
+    // What comes back into the mic: the voice heard just now, each piece at the volume it
+    // played at (recent(): kept past its end for the echo).
+    const played = Math.max(0, ...recent(current).filter((s) => s.at <= now).map((s) => s.level));
+    const act = current.bargeIn(level, played, seconds), voiced = current.voicedUntil > now;
+    if (act === "duck" && voiced) volume(current, DUCK_GAIN);
+    else if (act === "release") volume(current, 1);
     else if (act === "stop") {
-      current.duck.gain.value = 1;
-      if (playing) { silence(current); current.discard = Infinity; current.paused = false; }
-    } else if (act === "ended" && current.discard === Infinity) {
-      current.discard = current.paused ? 0 : now + DISCARD_MAX_S;
-    }
+      volume(current, 1);
+      if (voiced) { silence(current); current.discard = Infinity; current.paused = false; }
+    } else if (act === "ended") reopen(current);
   }
-  // Muted, the user cannot be talking over Live: nothing stays ducked or dropped for long.
-  function unheard(current) {
-    current.bargeIn = bargeIn();
-    if (current.duck) current.duck.gain.value = 1;
-    if (current.discard === Infinity) current.discard = current.play.currentTime + DISCARD_MAX_S;
+  // The user has finished (or muted): drop the cut reply only until its voice falls silent,
+  // at once when it already has.
+  function reopen(current) {
+    if (current.discard === Infinity) current.discard = current.paused ? 0 : current.play.currentTime + DISCARD_MAX_S;
+  }
+  function volume(current, gain) {  // what has not played yet plays at the new volume
+    const now = current.play.currentTime, was = current.duck.gain.value;
+    current.rendered.forEach((s) => { if (s.at >= now) s.level *= gain / was; });
+    current.duck.gain.value = gain;
+  }
+  function recent(current) {
+    const now = current.play?.currentTime;
+    return (current.rendered = current.rendered.filter((s) => now <= s.end + ECHO_TAIL_S));
+  }
+  // Muted, or on a new connection, nobody is talking over Live: nothing stays ducked or
+  // dropped, and what the detector learned of the room stays.
+  function unheard(current, fresh = false) {
+    current.bargeIn.quiet();
+    volume(current, 1);
+    if (fresh) current.discard = 0; else reopen(current);
   }
   // The user is speaking (a provider with no interruption event of its own): drop the voice
   // queued beyond what is playing, the backlog a stall leaves. What is playing, and audio
@@ -406,8 +417,14 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     current.queued.forEach((source) => {
       if (source.at > keep) { try { source.stop(); } catch {} current.queued.delete(source); }
     });
+    forget(current, keep);
     current.playAt = Math.max(current.play.currentTime,
       ...[...current.queued].map((source) => source.at + source.buffer.duration));
+  }
+  // Voice stopped from `at` on was never heard, so never echoes; what was heard still does.
+  function forget(current, at) {
+    current.rendered = current.rendered?.filter((s) => s.at <= at).map((s) => ({ ...s, end: Math.min(s.end, at) }));
+    current.voicedUntil = Math.min(current.voicedUntil || 0, at);
   }
   async function keepAwake(current) {
     if (run !== current || document.hidden || !navigator.wakeLock || current.wakePending ||
@@ -498,8 +515,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function playAudio(current, data, sampleRate = PLAYBACK_RATE) {
     const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
     const pcm = new Int16Array(bytes.buffer);
+    const silent = pcm.every((s) => Math.abs(s) < SILENT_PEAK);
     if (current.discard) {
-      const silent = pcm.every((s) => Math.abs(s) < SILENT_PEAK);
       if (current.discard === Infinity) { current.paused ||= silent; return; } // the user still talking
       if (current.play.currentTime < current.discard && !silent) return;
       current.discard = 0;
@@ -513,7 +530,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     source.onended = () => current.queued.delete(source);
     current.playAt = Math.max(current.playAt, current.play.currentTime);
     source.at = current.playAt; source.start(current.playAt); current.playAt += buffer.duration;
-    current.rendered?.push({ at: source.at, end: current.playAt, level: source.level });
+    if (!silent) current.voicedUntil = current.playAt;
+    if (current.talkOver) recent(current).push({ at: source.at, end: current.playAt, level: source.level * current.duck.gain.value });
   }
   async function capture(current) {
     // See lm-tap.js for why the tap worklet has to be a same-origin file rather than an inline blob: module.
@@ -575,6 +593,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // A new socket is not listening until it says so, even when it replaced an OPEN one,
     // and an echo lost with the old socket never comes.
     current.ws = ws; current.listening = false; current.held = false; current.thumbs = [];
+    if (current.bargeIn) unheard(current, true);  // a new provider session owes nothing to the old
     clearTimeout(current.deadline);
     current.deadline = setTimeout(() => {
       if (run !== current || current.listening) return;

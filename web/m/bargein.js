@@ -18,7 +18,8 @@ export function bargeIn() {
   // `level` is the RMS of one frame of mic, `seconds` long; `played`, of the voice Live
   // played just then. Returns "duck", "release" (it was nothing), "stop", "ended" (the user
   // has finished), or nothing.
-  return function frame(level, played, seconds = FRAME_S) {
+  // frame.quiet(): back to idle (a mute), keeping what it learned of the room and the echo.
+  const frame = (level, played, seconds = FRAME_S) => {
     floor ??= Math.max(level, MIN_LEVEL / OVER_FLOOR);
     const loud = level > Math.max(MIN_LEVEL, floor * OVER_FLOOR, echo * played * OVER_ECHO);
     if (loud) {
@@ -36,4 +37,6 @@ export function bargeIn() {
     if (state === "idle") speech = 0;
     return undefined;
   };
+  frame.quiet = () => { state = "idle"; speech = gap = 0; };
+  return frame;
 }
