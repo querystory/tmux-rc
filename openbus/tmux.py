@@ -119,6 +119,19 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
         os.close(fd)
 
 
+def _echo_off(tty: str) -> bool:
+    """Whether `tty` has ECHO cleared. Pure local ioctl (no /proc or ps); unreadable
+    reads as False (matching Pane.secret's unknown-is-False fallback)."""
+    try:
+        fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            return not (termios.tcgetattr(fd)[3] & termios.ECHO)
+        finally:
+            os.close(fd)
+    except _UNREADABLE:
+        return False
+
+
 def _quiet_for(pane: Pane) -> bool:
     """_quiet_reader for Pane.secret/capture_pane: unreadable reads as False."""
     try:
@@ -997,7 +1010,9 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
     prompt_nonce = ""
     cache_not_secret = False
     if isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__:
-        if _quiet_for(pane):
+        # Decide from the local ECHO bit alone (no /proc or ps fork); only run the
+        # process-group lookup below if the captured cursor row matches a prompt.
+        if _echo_off(pane.tty):
             prompt_nonce = os.urandom(16).hex()
             args = [*args, ";", "display-message", "-p", prompt_nonce,
                     ";", *_prompt_capture_args(pane_id)]
@@ -1007,7 +1022,7 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
     if cache_not_secret:
         # Recheck echo after the capture: if a password prompt started mid-read, leave
         # `secret` uncached so Pane.secret inspects the current cursor row.
-        if not _quiet_for(pane):
+        if not _echo_off(pane.tty):
             pane.__dict__["secret"] = False
     elif prompt_nonce:
         head, sep, prompt_out = out.rpartition(f"{prompt_nonce}\n")
