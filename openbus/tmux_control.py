@@ -167,6 +167,7 @@ class Client:
         if self._proc is not None and (self._proc.poll() is not None or sock != self._socket):
             self._drop(self._proc)
         if self._proc is None and time.monotonic() >= self._retry:
+            self._retry = time.monotonic() + RETRY_SECONDS
             self._start(sock)
             self._retry = time.monotonic() + RETRY_SECONDS
         return self._proc
@@ -192,6 +193,8 @@ class Client:
                 [*base, "-C", "attach-session", "-E", "-f", "no-output,ignore-size",
                  "-t", session], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired as e:  # a wedged server: this read times out too
+            raise subprocess.CalledProcessError(124, e.cmd) from e
         except (OSError, subprocess.SubprocessError):
             return
         os.set_blocking(proc.stdin.fileno(), False)
@@ -237,8 +240,10 @@ class Client:
                 if pending:  # pane text that read as a reply's end cut the reply short
                     pending[0].cut = True
             elif line.startswith(b"%session-changed "):  # attached, or moved: "$id name"
-                said = line[17:].decode(errors="replace")
-                self._session_id, _, self.session = said.partition(" ")
+                sid, _, name = line[17:].decode(errors="replace").partition(" ")
+                if sid != self._session_id:  # moved off the person's session: leave
+                    proc.kill()
+                self.session = name
             elif line.startswith(b"%session-renamed "):
                 self._renamed(line[17:].decode(errors="replace"))
             elif line.startswith(b"%subscription-changed guard ") and set(

@@ -53,8 +53,9 @@ streams, which would be lower-latency and lower-overhead. We deferred it because
 - ~1.5s latency is imperceptible for "is my agent done / blocked" — this is a
   glance-and-unblock tool, not a live terminal.
 
-Most polls no longer fork. At 200+ panes a forked `tmux` per capture (exec, client
-handshake, teardown) cost several times the capture itself, so reads that name
+By default each poll still forks a `tmux` client. At 200+ panes that (exec, client
+handshake, teardown) costs several times the capture itself, so with
+`TMUXRC_TMUX_CONTROL=1` reads that name
 their target can go over one long-lived control-mode client (`openbus/tmux_control.py`): still
 polling, still `capture-pane`, with the `%output` stream switched off, so no terminal
 emulator. It is an attached client, which is what kept control mode out before, so it only

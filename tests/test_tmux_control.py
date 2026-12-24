@@ -212,3 +212,41 @@ def test_commands_from_the_command_line_still_work_beside_it(server, monkeypatch
             done = subprocess.run(["tmux", "-L", sock, *args], capture_output=True, text=True,
                                   check=False)
             assert done.returncode == 0, (args, done.stderr)
+
+
+def test_it_is_off_unless_asked_for(server, monkeypatch):
+    pane, client, _ = server
+    monkeypatch.delenv("TMUXRC_TMUX_CONTROL")
+    with person("a"):
+        assert T._run(["display-message", "-p", "-t", pane, "#{pane_id}"]).strip() == pane
+        assert client.own() == ("", "")
+
+
+def test_moved_off_the_persons_session_it_leaves(server, monkeypatch):
+    _, client, session = server
+    session("b")
+    monkeypatch.setenv("TMUXRC_TMUX_CONTROL", "1")
+    with person("a"):
+        T._run(["list-sessions"])
+        assert client.own()[1] == "a"
+        sock = os.environ["TMUXRC_TMUX_SOCKET"]
+        subprocess.run(["tmux", "-L", sock, "switch-client", "-c", client.name, "-t", "b"],
+                       check=True)
+        assert until(lambda: client.own() == ("", ""))
+
+
+def test_a_wedged_server_times_the_read_out_once(server, monkeypatch):
+    _, client, _ = server
+    monkeypatch.setenv("TMUXRC_TMUX_CONTROL", "1")
+    monkeypatch.setattr(tmux_control, "RETRY_SECONDS", 60)
+    started = []
+
+    def wedged(args, **_):
+        started.append(args)
+        raise subprocess.TimeoutExpired(args, 10)
+    with monkeypatch.context() as m:  # undone before the fixture's cleanup runs tmux
+        m.setattr(tmux_control.subprocess, "run", wedged)
+        with pytest.raises(subprocess.CalledProcessError) as e:
+            client.run(["list-sessions"])
+        assert e.value.returncode == 124 and len(started) == 1
+        assert client.run(["list-sessions"]) is None and len(started) == 1  # backs off
