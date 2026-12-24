@@ -629,7 +629,7 @@ def _pending(meter: _Meter, request, call, *, refused: bool = False) -> None:
     could be told apart as that correction rather than another draft. One the window turns
     away (a picker up) is no refusal: the keys that answer the picker must still go."""
     what = _what(call)
-    if what is not None:
+    if isinstance(what, str):  # an image never holds keys: it may never be sendable
         pending = meter.retried.setdefault((request, _pane_arg(call)), set())
         (pending.add if refused else pending.discard)(what)
         if len(meter.retried) > REQUESTS_KEPT:

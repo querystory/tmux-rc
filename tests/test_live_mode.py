@@ -1801,6 +1801,49 @@ def test_holds_outlast_many_refusals_and_cover_images(monkeypatch):
     assert typed == ["boil"]
 
 
+def test_a_picker_that_turns_text_away_still_takes_its_keys(monkeypatch):
+    """A window showing choices turns a message with its Enter away and says to move with
+    keys: those keys go in the same request, as no gate refused the message."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.PICKS)
+    for args in ({"text": "the second one"}, {"key": "Down"}, {"key": "Enter"}):
+        name = "type_in_pane" if "text" in args else "press_key"
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}),
+                                 _Watcher(), meter))
+    for task in list(L._tasks):
+        task.cancel()
+    assert [r["status"] for _, r in session.responses] == ["rejected", "sent", "sent"]
+    assert typed == ["Down", "Enter"]
+
+
+def test_a_refused_image_waits_for_its_confirmed_yes(monkeypatch):
+    """An image refused for a second window stays held, with no caption or an empty one
+    alike, until a confirmed send after the user's yes delivers it."""
+    meter, ws, events, _ = _forwarding(monkeypatch, ok=True, text=False)
+    session = _Session()
+
+    def send(pane, name="send_image_to_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": pane, **args}),
+                                 _Watcher(), meter))
+        return session.responses[-1][1]["status"]
+
+    def turn(said):
+        meter.answered = True
+        _run(L._transcript(ws, meter, "user", said))
+
+    assert send("%1", "type_in_pane", text="look at this") == "sent"
+    assert send("%2", image_number=1) == "rejected"
+    turn("why?")
+    assert send("%2", image_number=1, caption="") == "rejected"
+    turn("yes, send it to the shell")
+    assert send("%2", image_number=1, caption="", confirmed=True) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert [e[:2] for e in events if e[0] == "attach"] == [("attach", "%2")]
+
+
 def test_a_spoken_yes_goes_in_a_later_gpt_live_delegation(monkeypatch):
     """GPT-Live names each request by its delegation and marks no end to the user's words: a
     send refused in one delegation goes, confirmed, in a later one after the user speaks,
