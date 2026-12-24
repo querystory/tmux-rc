@@ -126,9 +126,9 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (!until && !reason) return notice("Say why not, so its session can fix it.", 4000);
     if ([...reason].length > 2000) return notice("Keep the reason under 2,000 characters.", 6000); // the server's limit
     if (form.when && !Number.isFinite(until)) return notice("That time is too far off. Try a day or a time.", 6000);
+    unfocus(form); // the typing is over, whether this saves or not
     if (sending.has(p.url)) return;
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
-    unfocus(form);
     sending.add(p.url); render(); // its fields locked, in every redraw: what is sent is what was typed
     let saved = false;
     try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until })); keep(data, false); saved = true; }
