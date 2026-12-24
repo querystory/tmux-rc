@@ -221,7 +221,7 @@ def _said_at(path: Path, stamp: tuple) -> float | None:
             _said.move_to_end(key)
             return hit[1]
     try:  # the shared reader, which keeps a read but never a failure
-        entries = _cached_entries(path, stamp)
+        entries = _cached_entries(path, stamp, _TAIL)  # the same key as _entries uses
     except OSError:  # can't be read now: tried again next time, never kept
         return None
     said = _newest_said(entries)
