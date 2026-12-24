@@ -953,14 +953,14 @@ def _mark_dim(text: str) -> str:
 # rows count for nothing: Claude Code pins its input box to the window's bottom, and the
 # empty rows it leaves above must not push the reply just written into history.
 VIEWPORT_ROWS = 150
-# The parser reads the visible screen whole, and as many history rows above it as fit in
-# LLM_ROWS inked rows. History is context for the headline, not the live screen, and a
-# tall window's viewport already has 150 rows: sending all 500 of the window's rows, plus
-# 200 of tmux history, in each of a read's three frames (with the prior ones) made a tall
-# pane's read cost several times a short one's. A screen of 52 inked rows keeps 148 of 200
-# history rows, before any turn opening. Rows are counted as captured, a wrapped line as
-# one: the cut is for cost, and agent TUIs hard-wrap their output.
-LLM_ROWS = 200
+# The parser reads the visible screen whole and the HISTORY_ROWS inked rows above it.
+# History is context for the headline and for an ask that starts just above the screen, not
+# the live screen. A fixed allowance, rather than topping every screen up to 200 rows: that
+# gave a 52-row window three times a tall window's history, and a screen of wrapped lines
+# more than one of short ones, read again in each of a read's frames. Fifty is what a tall
+# window's 150-row viewport left. Rows are counted as captured, a wrapped line as one: the
+# cut is for cost, and agent TUIs hard-wrap their output.
+HISTORY_ROWS = 50
 # Past the cut, the current turn's first TURN_ROWS inked rows go too: the row the user sent
 # and the start of the reply, where an agent puts the ask or the PR it opened before a long
 # audit or test log. The log's middle is what the cut drops; the whole turn would keep a
@@ -970,17 +970,16 @@ TURN_ROWS = 20
 
 def llm_view(text: str, turn: int = 0) -> str:
     """A marked capture as the model reads it: the history above the VISIBLE_SCREEN
-    boundary cut to the inked rows left of LLM_ROWS once the screen's are counted, and
-    above them the first TURN_ROWS of a current turn begun `turn` inked rows above the
-    boundary. A row is inked by its text, not its style markers. A side panel above the
-    screen goes whole, uncounted, as does a capture without a boundary, which is all screen."""
+    boundary cut to its last HISTORY_ROWS inked rows, and above them the first TURN_ROWS of
+    a current turn begun `turn` inked rows above the boundary. A row is inked by its text,
+    not its style markers. A side panel above the screen goes whole, uncounted, as does a
+    capture without a boundary, which is all screen."""
     head, mark, screen = text.rpartition(VISIBLE_SCREEN)
     head, panel, side = head.rpartition(SIDE_PANEL)
     head, side = (head, side) if panel else (side, "")
-    room = max(0, LLM_ROWS - sum(bool(strip_dim(row).strip()) for row in screen.split("\n")))
     rows = head.split("\n")
     inked = [i for i, row in enumerate(rows) if strip_dim(row).strip()]
-    start, opening = len(inked) - min(turn, len(inked)), ""
+    room, start, opening = HISTORY_ROWS, len(inked) - min(turn, len(inked)), ""
     if start + TURN_ROWS >= len(inked) - room:  # the turn's opening reaches the cut: no gap
         room = max(room, len(inked) - start)
     else:
@@ -988,7 +987,7 @@ def llm_view(text: str, turn: int = 0) -> str:
         opening = _balanced("\n".join(rows[:inked[start]]), "\n".join(cut)) + "\n"
     if len(inked) <= room:
         return text
-    kept = "\n".join(rows[inked[-room]:] if room else [""])
+    kept = "\n".join(rows[inked[-room]:])
     return opening + _reopened(kept + panel + side + mark + screen)
 
 
