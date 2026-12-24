@@ -430,7 +430,13 @@ case unchanged (26/33 to 29/33 in all). `venting_in_a_correction` extends that r
 frustration at the assistant, which rode along with a correction (Dec 15 session): 8/15 to
 14/15 (the miss reworded the correction). `strong_words_for_the_agent` holds the other side,
 the same words meant for the agent: 28/30 before, 29/30 after. Folding both drop rules into
-one sentence broke it, so each direction has an example instead. A word list in code was not considered: whom a word is meant for is the model's to read.
+one sentence broke it, so each direction has an example instead. A word list in code was not considered: whom a word is meant for is the model's to read. Two later wordings lost to that one, measured beside the relay rules of the live prompt.
+"Words the user aims at an agent go to that agent whole" forwarded venting aimed at the
+assistant: `venting_in_a_correction` 8/8 to 5/8, and a replayed moment of insults aimed at
+the assistant 8/8 to 2/8. Telling the assistant to answer the venting in a few words fixed
+that but shortened the answer to the question asked beside it: a moment that pairs a
+complaint with "what needs me" fell from 11/11 to 8/11. A kept "what the hell" is the miss to
+prefer: it errs toward the user's words reaching the agent.
 
 `what_needs_me` and `reminder_meant_for_the_assistant` came from the Dec 15 session: asked
 what needed the user, Live typed the question into an agent's pane. The pane list had one
