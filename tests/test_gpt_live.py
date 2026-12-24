@@ -117,6 +117,22 @@ def test_shared_audio_forwarder_reaches_the_adapter():
     assert base64.b64decode(s.ws.sent[0]["audio"]) == b"\x01\x02\x03\x04"
 
 
+def test_the_phones_own_talk_over_goes_into_the_recording():
+    """The phone ducks and stops Live itself; it says so, and the recording keeps it, so a
+    call shows how fast that was. Anything else under the name is ignored."""
+    script = [{"action": "talk_over", "act": "duck"}, {"action": "talk_over", "act": "stop"},
+              {"action": "talk_over", "act": "<b>"}, {"action": "stop"}]
+
+    class Mic(Browser):
+        async def receive_json(self):
+            return script.pop(0)
+
+    s, kept = session(), []
+    s.meter.rec.event = lambda kind, **fields: kept.append((kind, fields))
+    asyncio.run(L._forward_client(Mic(), s, s.meter))
+    assert [f for k, f in kept if k == "talk_over"] == [{"act": "duck"}, {"act": "stop"}]
+
+
 def test_typed_turn_goes_to_the_backend():
     """GPT-Live's frontend takes no text, so a typed turn is a backend user item and a
     continue; the frontend then voices the result like any other."""

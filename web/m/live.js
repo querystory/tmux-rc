@@ -402,6 +402,11 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         current.cutFor = 0;
       }
     } else if (act === "ended") reopen(current);
+    // Into the call's recording, so a call shows how fast the phone acted (what played is
+    // never on the server's side of the wire).
+    if (act && current.ws?.readyState === WebSocket.OPEN) {
+      try { current.ws.send(JSON.stringify({ action: "talk_over", act })); } catch {}
+    }
   }
   // The user has finished (or muted): drop the cut reply only until its voice falls silent,
   // at once when it already has.

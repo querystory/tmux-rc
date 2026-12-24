@@ -1041,6 +1041,8 @@ assert.equal(duck.gain.value, 1);
 mic(0.05, 24);  // the user starts to talk: ducked at once, nothing stopped
 assert.equal(duck.gain.value, 0.2);
 assert.ok(ctx.sources.every((s) => !s.stopped));
+assert.ok(sockets[0].sent.some((m) => JSON.parse(m).action === 'talk_over'
+                               && JSON.parse(m).act === 'duck'), 'the phone says it ducked');
 mic(0.02, 260);  // quieter syllables, against the ducked voice, still count: a quarter second
 assert.ok(ctx.sources.every((s) => s.stopped));  // in, everything is stopped
 assert.equal(duck.gain.value, 1);
