@@ -132,8 +132,9 @@ not a change in the pane. This also keeps stored hashes valid across a restart. 
 screen that sits still while scrollback shifts still hashes the same, so a restart
 can still reuse its stored time.
 
-The parser still receives the full capture. Only the change-detection signature
-narrows.
+Snapshots and the parser's on-screen checks still read the full capture; the model
+reads it bounded to the screen, the current turn's opening and the history that fits
+(`tmux.llm_view`). The change-detection signature narrows on its own terms.
 
 ### Multiple daemons
 

@@ -256,6 +256,9 @@ def test_turn_opening_keeps_its_marks_from_the_row_the_user_sent():
     assert f"\nout 17{undim}\n{dim}out 250\n" in view  # 200 history rows less the screen's
     assert view.count(dim) == view.count(undim) == 2
     assert tmux._balanced(f"{dim}a\n", "b") == f"{dim}b{undim}"
+    head[2:2] = [undim]  # a close alone on a history row is no ink either
+    view = classify._model_view("\n".join([*head, tmux.VISIBLE_SCREEN, *screen]))
+    assert view.startswith(f"❯ run the tests\n{dim}queued: push it\n{undim}\nout 0\n")
 
 
 def test_real_tall_pane_moves_its_top_rows_into_history(tmp_path, monkeypatch):
