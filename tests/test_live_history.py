@@ -548,11 +548,15 @@ def test_a_codex_status_bar_counts_only_on_the_rollouts_account(monkeypatch):
         for p in ("%1", "%2")})
     w.digest = lambda: [{"pane_id": "%1", "tool": "codex"}]
 
-    def pane(home):
-        return L.running_pane({"session_id": sid, "harness": "codex", "running": {"pid": 5},
-                               "source": f"{home}/sessions/2026/01/02/rollout-x.jsonl"}, w)
+    def pane(home, account=None, **running):
+        return L.running_pane({"session_id": sid, "harness": "codex", **running,
+                               "source": f"{home}/sessions/2026/01/02/rollout-x.jsonl"}, w, account)
+    monkeypatch.setattr(L.accounts, "codex_homes", lambda: ["/x/.codex-a", "/x/.codex-b"])
     assert pane("/x/.codex-a") == "%1"
     assert pane("/x/.codex-b") is None  # only account a's pane shows it
+    # Running, and no account asked for: the thread is meant, and that pane is where it is.
+    assert pane("/x/.codex-b", running={"pid": 5}) == "%1"
+    assert pane("/x/.codex-b", "/x/.codex-b", running={"pid": 5}) is None
     w.digest = lambda: [{"pane_id": p, "tool": "codex"} for p in ("%1", "%2")]
     assert pane("/x/.codex-b") == "%2"  # not ambiguous: %1 is account a's copy
 
@@ -581,12 +585,20 @@ def test_a_copied_codex_session_resumes_on_the_account_asked_for(history, monkey
     assert resume("/x/.codex-a", "%2") is None  # only the copy is
     assert resume("/x/.codex-b", "%1", "%2") == "%2"
     assert resume(None, "%1", "%2") == "%2"  # none asked for: the indexed copy's
+    monkeypatch.setattr(L.accounts, "codex_homes", lambda: ["/x/.codex-a", "/x/.codex-b"])
+    assert resume(None, "%1") == "%1"  # open only in the other account: there, not twice
     # agent-history pairs the only client with the id to the held thread, b's here too.
     sessions[sid]["running"] = {"pid": 2, "tmux_pane": "%2"}
     monkeypatch.setattr(tmux, "running_pane", lambda running, _birth: running["tmux_pane"])
     assert resume("/x/.codex-a", "%2") is None
     assert resume("/x/.codex-a", "%1", "%2") == "%1"
     assert resume("/x/.codex-b", "%2") == "%2"
+    # So one on another account than the indexed copy's counts only while it shows the thread:
+    # its client may have gone on to another since.
+    sessions[sid]["source"] = "/x/.codex-a/sessions/2026/01/02/rollout-x.jsonl"
+    assert resume(None, "%2") == "%2"
+    w.snapshots["%2"][0]["text"] = w.snapshots["%2"][0]["text"].replace(sid, sid[:-1] + "9")
+    assert resume(None, "%2") is None
     assert opened == []
 
 
