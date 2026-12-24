@@ -17,7 +17,9 @@ update-environment, to the session of the most recently active real terminal, an
 soon as any terminal detaches or changes session (it comes back beside whoever is left).
 So it never makes a session look attached that no person is on: a plain `tmux attach`,
 exit-unattached and destroy-unattached behave as without it. With no terminal attached
-anywhere it does not connect, and reads fork. Where the daemon asks whether a person is
+anywhere it does not connect, and reads fork; nor beside a session that is not tmux's
+current one, or one that exit-unattached or destroy-unattached could end, and it leaves if
+either setting turns on. Where the daemon asks whether a person is
 attached (list_panes, fit) it discounts this client by name (own()).
 
 Rejected: reading %output to skip silent panes (needs a terminal emulator to be worth it,
@@ -35,8 +37,8 @@ READS = frozenset({"capture-pane", "display-message", "list-panes", "list-window
                    "list-sessions", "show-options", "show-environment", "has-session"})
 _SERVER_WIDE = frozenset({"#{pid}", "#{version}", "#{socket_path}"})  # the same from any client
 # Each client: a person's or a pipe's, last active, its session and how that one ends.
-_PEOPLE = ("#{client_control_mode} #{client_activity} #{session_id} #{exit-unattached} "
-           "#{destroy-unattached}")
+_ENDS = "#{exit-unattached} #{destroy-unattached}"  # "0 off" unless the session may end
+_PEOPLE = f"#{{client_control_mode}} #{{client_activity}} #{{session_id}} {_ENDS}"
 RETRY_SECONDS = 5.0  # after a client that would not start, or had to leave, fork until then
 
 
@@ -145,7 +147,9 @@ class Client:
             while data:
                 data = data[os.write(proc.stdin.fileno(), data):]
         except OSError:
-            self._drop(proc)  # its reader answers the call: gone
+            self._drop(proc)
+            call.gone = True  # fork it
+            call.done.set()
         return call
 
     def _attached(self) -> subprocess.Popen | None:
@@ -185,8 +189,10 @@ class Client:
         self.name, self.session, self._session_id = f"client-{proc.pid}", "", session
         threading.Thread(target=self._read, args=(proc, self._pending), daemon=True,
                          name="tmux-control").start()
-        # The terminal may have left before the attach: from here on its leaving is told.
-        check = self._send(proc, ["list-clients", "-t", session, "-F", "#{client_control_mode}"])
+        # The terminal may have left before the attach: from here on its leaving is told, as
+        # is either shutdown setting turning on (a subscription).
+        check = self._send(proc, ["refresh-client", "-B", f"guard::{_ENDS}", ";",
+                                  "list-clients", "-t", session, "-F", "#{client_control_mode}"])
         if not check.done.wait(10) or check.gone or check.cut or b"0\n" not in check.out:
             self._drop(proc)
 
@@ -225,6 +231,9 @@ class Client:
                 self._session_id, _, self.session = said.partition(" ")
             elif line.startswith(b"%session-renamed "):
                 self._renamed(line[17:].decode(errors="replace"))
+            elif line.startswith(b"%subscription-changed guard ") and set(
+                    line.rpartition(b" : ")[2].split()) - {b"0", b"off"}:
+                proc.kill()  # the session may now end with its last person: never hold it
             elif line.startswith((b"%client-detached ", b"%client-session-changed ")) and (
                     not line.split(b" ")[1].startswith(b"client-")):  # a terminal, not a pipe
                 proc.kill()  # a person left or moved: come back beside whoever is left

@@ -72,19 +72,24 @@ def person(session, **env):
 
 
 def both(monkeypatch, args):
-    """(forked, control) answers, or the error each raised."""
+    """(forked, control) answers, or the error each raised; the control one never forks."""
     def one(flag):
         monkeypatch.setenv("TMUXRC_TMUX_CONTROL", flag)
-        try:
-            return T._run(args)
-        except subprocess.CalledProcessError as e:
-            return ("error", e.returncode)
+        with monkeypatch.context() as m:
+            if flag == "1":
+                m.setattr(T.subprocess, "run", lambda *a, **k: pytest.fail(f"forked {args}"))
+            try:
+                return T._run(args)
+            except subprocess.CalledProcessError as e:
+                return ("error", e.returncode)
     return one("0"), one("1")
 
 
 def test_reads_answer_as_a_fork_does(server, monkeypatch):
     pane, client, _ = server
     with person("a"):
+        monkeypatch.setenv("TMUXRC_TMUX_CONTROL", "1")
+        T._run(["list-sessions"])  # connects (with a fork or two of its own)
         for args in (["capture-pane", "-p", "-J", "-t", pane],
                      ["display-message", "-p", "-t", pane, "q'uote $HOME ~ ; #{pane_id}"],
                      ["display-message", "-p", "-t", pane, ""],
@@ -135,6 +140,10 @@ def test_it_sits_beside_a_person_and_leaves_with_them(server, monkeypatch):
         T._run(["rename-session", "-t", "b", "c"])
         assert until(lambda: client.own()[1] == "c")
         assert {p.session: p.session_attached for p in T.list_panes()} == {"a": "0", "c": "1"}
+        T._run(["set-option", "-t", "c", "destroy-unattached", "on"])
+        assert until(lambda: client.own() == ("", ""))  # it must not keep the session alive
+        T._run(["set-option", "-t", "c", "destroy-unattached", "off"])
+        assert T._run(["list-sessions"]) and client.own()[1] == "c"  # back beside them
     assert until(lambda: client.own() == ("", ""))  # the person left: so does it
     with person("a"):  # and it comes back beside the next one
         assert T._run(["display-message", "-p", "-t", pane, "#{pane_id}"]).strip() == pane

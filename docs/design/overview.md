@@ -63,7 +63,10 @@ on the session of the most recently active real terminal, and it leaves the mome
 terminal detaches or switches session. It therefore never makes a session look attached
 that nobody is on, and `tmux attach`, `exit-unattached` and `destroy-unattached` behave as
 without it; the daemon discounts it wherever it asks whether a person is attached. Reads
-still fork with no terminal attached, while the client reconnects, for anything that is
+still fork with no terminal attached, when the terminal's session is not tmux's current
+one (attaching would make it so), while `exit-unattached` or `destroy-unattached` is on (a
+stalled daemon must not keep a server or session alive; a subscription tells the client if
+either turns on), while the client reconnects, for anything that is
 not a targeted read, and for the focus check when sessions tie within a second (at most
 once a second). What stays visible: tmux lists the client among the session's, and a
 `client-attached` hook runs when it joins. `TMUXRC_TMUX_CONTROL=0` turns it off.
