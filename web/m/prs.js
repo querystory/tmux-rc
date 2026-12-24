@@ -40,20 +40,21 @@ export function bySession(prs, to) {
 }
 // When a Later ends, from what the user typed (merge_nudge.py keeps the hold), in seconds: "in 3h",
 // "tomorrow", a weekday, a time ("10pm", "after 22:30"), or, for anything else, the next 10pm.
-const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"], FILLER = new Set(["after", "at", "by", "on", "until", "this", "next", "tonight", "tomorrow"]);
+const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"], JOINS = new Set(["after", "at", "by", "on", "until", "this", "next"]), FILLER = new Set([...JOINS, "tonight", "tomorrow"]);
 export function later(said, now = new Date()) {
-  const s = said.toLowerCase().trim().replace(/\s+(am|pm)\b/g, "$1"), wait = s.match(/^in (\d+) ?(m|mins?|minutes?|h|hrs?|hours?|d|days?)$/), at = new Date(now);
+  const s = said.toLowerCase().replace(/[,;!?]|\.(?=\s|$)/g, " ").trim().replace(/\s+(am|pm)\b/g, "$1"), wait = s.match(/^in (\d+) ?(m|mins?|minutes?|h|hrs?|hours?|d|days?)$/), at = new Date(now);
   if (wait) return now / 1000 + wait[1] * { m: 60, h: 3600, d: 86400 }[wait[2][0]];
   // Every word must be one it knows, or none counts: a fragment read as a time misleads. A clock
   // time has am/pm or minutes, and is a real one.
-  let day = -1, t = null, known = true;
+  let day = -1, t = null, known = true, joins = false; // a joining word ("at", "on") wants a word after it
   for (const w of s.split(/\s+/).filter(Boolean)) {
+    joins = JOINS.has(w);
     const c = w.match(/^(\d{1,2})(?::(\d\d))?(am|pm)?$/), d = DAYS.findIndex((x) => w === x || (w.startsWith(x) && w.endsWith("day")));
     if (c && (c[2] || c[3]) && !t && (c[3] ? +c[1] >= 1 && +c[1] <= 12 : +c[1] < 24) && +(c[2] || 0) < 60) t = c;
     else if (d >= 0) day = d; else known &&= FILLER.has(w);
   }
-  if (!known) [day, t] = [-1, null];
-  const tomorrow = known && s.includes("tomorrow");
+  if (!known || joins) [day, t] = [-1, null];
+  const tomorrow = known && !joins && s.includes("tomorrow");
   let h = t ? +t[1] : day >= 0 || tomorrow ? 9 : 22;
   if (t?.[3] === "pm" && h < 12) h += 12; else if (t?.[3] === "am" && h === 12) h = 0;
   at.setHours(h, +(t?.[2] || 0), 0, 0);
@@ -66,7 +67,7 @@ const when = (until) => new Date(until * 1000).toLocaleString([], { weekday: "sh
 // What a hold sends the PR's session: every no fixes the PR and becomes a rule, so it doesn't recur.
 const RULE = "turn the reason into one general rule, worded as what to do (not what to avoid), with a one-line why, in the \"What the user says no to\" section of this repository's AGENTS.md, in its own small PR; if a rule there already covers it, sharpen that one instead. A lesson for every repository goes in that section of ~/.config/agents/AGENTS.md, edited in place.";
 export const task = (p, reason, until) => until
-  ? `The user wants ${p.url} left unmerged until ${when(until)}: ${reason}. If that reason is a general one (say, risky changes wait for a quiet hour), ${RULE}`
+  ? `The user wants ${p.url} left unmerged until ${new Date(until * 1000).toString()}: ${reason}. If that reason is a general one (say, risky changes wait for a quiet hour), ${RULE}`
   : `The user held ${p.url} (#${p.number}): ${reason}. Fix it, push, rerun qs-review. Then ${RULE}`;
 // `pane` gives a live agent pane by id; `send` opens the send sheet on one, `deliver` sends to one
 // as that sheet's Send does, `mergeTo` is who a repository's merges go to, `logo` draws a pane's icon.
@@ -112,10 +113,15 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (sending.has(p.url)) return;
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
     sending.add(p.url); render(); // its fields locked, in every redraw: what is sent is what was typed
-    try { await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until }); }
-    catch (error) { return notice(`Couldn't hold it: ${error.detail || error.message}`); }
-    finally { sending.delete(p.url); render(); }
-    if (holding.get(p.url) === draft) holding.delete(p.url); // not one opened anew meanwhile
+    let saved = false;
+    try { await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until }); saved = true; }
+    catch (error) { notice(`Couldn't hold it: ${error.detail || error.message}`); }
+    finally {
+      sending.delete(p.url);
+      if (saved && holding.get(p.url) === draft) holding.delete(p.url); // not one opened anew meanwhile
+      render();
+    }
+    if (!saved) return;
     if (live && reason) await deliver(live, task(p, reason, until)); else { notice(until ? `Held until ${when(until)}.` : "Held. No session of its own is open to fix it.", 6000); refresh(); }
   }
   // What was typed in a hold form, put back after a redraw replaced it.

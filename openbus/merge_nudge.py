@@ -52,6 +52,7 @@ class Nudge:
     def __init__(self, store: Path, send, wake, clock=time.time):
         self.store, self.send, self.wake, self.clock = store, send, wake, clock
         self.shown: dict | None = None  # what /api/state carries: the batch, while there is one
+        self._last: dict | None = None  # the list it was drawn from
         self._lock = threading.RLock()  # each change to the store reads and writes it whole
 
     def _change(self, change) -> None:
@@ -67,6 +68,8 @@ class Nudge:
         self._change(lambda data: {**data, "holds": [*data.get("holds", []), held][-KEEP:],
                                    "told": [t for t in data.get("told", [])
                                             if t != f"{pr}@{head}"]})
+        if self._last:  # the Needs-you item drops it now; a smaller batch sends nothing
+            self.check(self._last)
         return held
 
     def annotate(self, report: dict) -> dict:
@@ -85,6 +88,7 @@ class Nudge:
         if not report["complete"] or report["failed"]:
             return
         with self._lock:  # the holds read, the push and what was told, as one: a hold waits
+            self._last = report
             self._check(self.annotate(report))
 
     def _check(self, report: dict) -> None:

@@ -57,6 +57,8 @@ def test_a_hold_stands_while_its_head_does_and_a_later_until_its_time(tmp_path):
     nudge.hold("example-org/shop", 2, "a", "", 25 * H)
     _look(nudge, _pr(1), _pr(2))
     assert sent == [] and nudge.shown is None
+    _look(nudge, _pr(1), _pr(2))
+    assert nudge.shown is None
     report = nudge.annotate({"prs": [_pr(1)], "complete": True})
     assert report["prs"][0]["held"]["reason"] == "Split it first"
     _look(nudge, _pr(1, head="b"), _pr(2))  # pushed since: the hold is gone
@@ -111,3 +113,11 @@ def test_a_hold_made_during_a_check_waits_for_it_and_counts(tmp_path):
     now[0] = 22 * H  # the Later is over: news again
     nudge.check({"prs": [_pr(1)], "complete": True, "failed": ""})
     assert len(sent) == 2
+
+
+def test_a_hold_drops_its_pr_from_the_needs_you_item_at_once(tmp_path):
+    now = [20 * H]
+    nudge, sent = _nudge(tmp_path, now)
+    _look(nudge, _pr(1), _pr(2))
+    nudge.hold("example-org/shop", 1, "a", "Split it first", None)
+    assert nudge.shown["titles"] == ["#2 Change 2"] and len(sent) == 1
