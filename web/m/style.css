@@ -193,7 +193,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .section-heading { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px; }
 #status-line { margin: 10px 0; font-size: 19px; line-height: 1.45; font-weight: 550; white-space: pre-wrap; }
 #metadata { font-size: 12px; color: var(--muted); }
-/* The question is a white card on the page, not a band: the status above already says Needs you in orange. */
+/* The question is a card in the surface colour (white in light mode), not a band: the status above already says Needs you in orange. */
 #overview > #question { margin: 16px; padding: 18px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
 #snooze-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font-size: 13px; color: var(--muted); }
 #snooze-bar[hidden] { display: none; }
@@ -214,8 +214,8 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 #options button { flex: 1 1 0; min-width: fit-content; min-height: 46px; padding: 11px 16px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-bg); color: var(--accent);
   font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 #options.stack button { flex-basis: 100%; padding: 11px 14px; text-align: left; }
-@media (hover: hover) { #options button:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 12%, var(--accent-bg)); } }
-#options button:active:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 22%, var(--accent-bg)); transform: scale(.985); }
+@media (hover: hover) { #options button:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 8%, var(--accent-bg)); } }
+#options button:active:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 15%, var(--accent-bg)); transform: scale(.985); }
 #options button.default { box-shadow: inset 0 0 0 1px var(--accent); }
 #prompt:empty { display: none; } /* a finished turn's offers alone: pills, no empty heading */
 .offer-choices button { min-height: 48px; background: var(--surface); border: 1px solid var(--line); padding: 11px 14px; text-align: left; overflow-wrap: anywhere; }
