@@ -10,7 +10,6 @@ summaries and the digest; Live Mode keeps its own providers.
 
 from __future__ import annotations
 
-import gc
 import hashlib
 import json
 import logging
@@ -199,11 +198,9 @@ _ask_slots = threading.BoundedSemaphore(2)  # ask's own: a person's call never t
 
 
 def _generate(deadline: float | None = None, slots=None, **kwargs):
-    """generate_content under the overall deadline (see _DEADLINE_S). The client is built
-    first, outside it: building freezes the heap once (_build_client), before any request
-    exists to be frozen with it and off this one's time."""
-    models = _client().models
-    return _with_deadline(lambda: models.generate_content(**kwargs), "vertex", deadline, slots)
+    """generate_content under the overall deadline (see _DEADLINE_S)."""
+    return _with_deadline(lambda: _client().models.generate_content(**kwargs), "vertex", deadline,
+                          slots)
 
 
 def _with_deadline(request, backend: str, deadline: float | None = None, slots=None):
@@ -294,14 +291,7 @@ def _build_client():
             f"google-genai HttpOptions.timeout unit changed ({_desc!r}); "
             "re-check TMUXRC_LLM_TIMEOUT_MS is still milliseconds"
         )
-    client = genai.Client(**where, http_options=types.HttpOptions(**http))
-    # The client library and what building it imported (google-genai, google-auth, httpx:
-    # some 130 modules, ~50,000 objects) stay for good, and every full collection walks what
-    # is not frozen while it stops every thread: on a large fleet that was a third of each
-    # 0.1-0.5s pause, every few seconds. Frozen now, once: _generate builds before it asks.
-    gc.collect()
-    gc.freeze()
-    return client
+    return genai.Client(**where, http_options=types.HttpOptions(**http))
 
 
 # Shared backoff for OPERATIONAL failures. Vertex quota errors come in bursts; without a

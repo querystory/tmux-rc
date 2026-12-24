@@ -3,20 +3,18 @@
 No network: google.genai.Client is replaced by a stub that is slow to construct, so
 concurrent first calls overlap the way a startup burst of parses does."""
 
+import asyncio
 import threading
 import time
-import types
 
 import pytest
 from google import genai
 
-from openbus import llm
+from openbus import llm, server
 
 
 def test_concurrent_first_calls_share_one_client(monkeypatch):
-    """...and the heap is frozen once, with the library that building it imported."""
-    built, frozen = [], []
-    monkeypatch.setattr(llm.gc, "freeze", lambda: frozen.append(len(built)))
+    built = []
 
     class SlowClient:
         def __init__(self, **_):
@@ -37,7 +35,6 @@ def test_concurrent_first_calls_share_one_client(monkeypatch):
         llm._build_client.cache_clear()
     assert len(built) == 1, "each extra client is dropped and closed under its caller"
     assert {id(c) for c in got} == {id(built[0])}
-    assert frozen == [1]
 
 
 def test_project_picks_vertex_else_api_key(monkeypatch):
@@ -66,13 +63,27 @@ def test_project_picks_vertex_else_api_key(monkeypatch):
         llm._build_client.cache_clear()
 
 
-def test_the_client_is_built_before_the_timed_request(monkeypatch):
-    """Building it freezes the heap: before the request's own state exists to be frozen with
-    it, and off the request's deadline."""
-    order = []
-    reply = types.SimpleNamespace(models=types.SimpleNamespace(generate_content=lambda **_: "ok"))
-    monkeypatch.setattr(llm, "_client", lambda: order.append("built") or reply)
-    timed = llm._with_deadline
-    monkeypatch.setattr(llm, "_with_deadline", lambda *a: order.append("timed") or timed(*a))
-    assert llm._generate(model="m") == "ok"
-    assert order == ["built", "timed"]
+@pytest.mark.parametrize(("no_llm", "want"), [("0", ["import", "freeze", "start"]),
+                                              ("1", ["freeze", "start"])])
+def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, no_llm, want):
+    """The library parsing imports is kept for good: imported at startup and frozen with the
+    rest before the watcher starts, so no full collection walks it again."""
+    seen = []
+
+    async def nothing(*_args):
+        pass
+
+    monkeypatch.setenv("TMUXRC_NO_LLM", no_llm)
+    monkeypatch.setattr(server.llm_compatible, "classifier_configured", lambda: False)
+    monkeypatch.setattr(server.llm, "genai_types", lambda: seen.append("import"))
+    monkeypatch.setattr(server.gc, "freeze", lambda: seen.append("freeze"))
+    monkeypatch.setattr(server.Watcher, "start", lambda _self: seen.append("start"))
+    monkeypatch.setattr(server.Watcher, "stop", nothing)
+    monkeypatch.setattr(server, "_advertise_scratch", lambda: None)  # never the live tmux
+
+    async def check():
+        async with server.lifespan(server.app):
+            pass
+
+    asyncio.run(check())
+    assert seen == want

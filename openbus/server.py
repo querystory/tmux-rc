@@ -11,6 +11,7 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import gc
 import hashlib
 import io
 import itertools
@@ -96,6 +97,8 @@ from . import (  # noqa: E402
     fit,
     google_quota,
     handoff,
+    llm,
+    llm_compatible,
     mentions,
     plan_usage,
     pr_export,
@@ -625,6 +628,13 @@ async def lifespan(app: FastAPI):
     except (OSError, sqlite3.Error, ValueError):
         logger.warning("Pane history unavailable; recording disabled", exc_info=True)
         app.state.history = None
+    if use_llm and not llm_compatible.classifier_configured():
+        await asyncio.to_thread(llm.genai_types)  # the parse client's library, imported anyway
+    # What is here before any work starts (code, mostly: with that library some 150,000
+    # objects) stays for good, and every full collection, which stops every thread, walks
+    # all that is not frozen: on a large fleet a 0.1-0.5s pause every few seconds.
+    gc.collect()
+    gc.freeze()
     app.state.watcher = Watcher(target=target, use_llm=use_llm, history=app.state.history)
     names = side_by_side.kept_names(app.state.history)
     app.state.watcher.start()
