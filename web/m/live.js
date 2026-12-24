@@ -378,8 +378,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const now = current.play.currentTime;
     // What comes back into the mic: the voice heard just now, each piece at the volume it
     // played at (recent(): kept past its end for the echo).
-    const played = Math.max(0, ...recent(current).filter((s) => s.at <= now).map((s) => s.level));
-    const voiced = current.voicedUntil > now, act = current.bargeIn(level, played, seconds, voiced);
+    const heard = recent(current).filter((s) => s.at <= now);
+    const played = Math.max(0, ...heard.map((s) => s.level));
+    const voiced = heard.some((s) => s.voiced && now < s.end);  // Live talking this moment
+    const act = current.bargeIn(level, played, seconds, voiced);
     if (act === "duck") volume(current, DUCK_GAIN);
     else if (act === "release") volume(current, 1);
     else if (act === "stop") {
@@ -429,7 +431,6 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (!current.rendered) return;
     current.rendered = current.rendered.filter((s) => s.at <= at)
       .map((s) => (cut ? { ...s, end: Math.min(s.end, at) } : s));
-    current.voicedUntil = Math.max(0, ...current.rendered.filter((s) => s.voiced).map((s) => s.end));
   }
   async function keepAwake(current) {
     if (run !== current || document.hidden || !navigator.wakeLock || current.wakePending ||
@@ -535,7 +536,6 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     source.onended = () => current.queued.delete(source);
     current.playAt = Math.max(current.playAt, current.play.currentTime);
     source.at = current.playAt; source.start(current.playAt); current.playAt += buffer.duration;
-    if (!silent) current.voicedUntil = current.playAt;
     if (current.talkOver) recent(current).push({ at: source.at, end: current.playAt, voiced: !silent,
       level: source.level * current.duck.gain.value });
   }

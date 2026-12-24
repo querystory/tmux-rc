@@ -1027,6 +1027,8 @@ const ctx = contexts[0], duck = ctx.gains[0], tap = worklets[0];
 const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
 const say = (level) => sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: tone(level), sample_rate: 16000})});
+const playNow = (n) => { ctx.currentTime = ctx.sources.at(-n).startedAt + 0.01; };  // the
+// last n chunks queued start playing now
 const mic = (level, ms) => { for (let i = 0; i < ms * 16 / 128; i++) tap.port.onmessage(
   {data: new Float32Array(128).fill(level)}); };
 ctx.currentTime = 0;
@@ -1044,12 +1046,12 @@ let count = ctx.sources.length;
 for (let i = 0; i < 5; i++) say(3000);  // the cut reply keeps streaming: dropped
 mic(0.05, 400); mic(0.001, 320);  // the user finishes
 say(3000);  // still that reply: dropped
-assert.equal(ctx.sources.length, count);
+assert.equal(ctx.sources.length, count, 'still dropped');
 say(0);  // the voice falls silent between sentences: playing resumes from here
 say(3000);
-assert.equal(ctx.sources.length, count + 2);
+assert.equal(ctx.sources.length, count + 2, 'resumed after silence');
 // It fell silent while the user was still talking: the next words are the new reply.
-for (let i = 0; i < 10; i++) say(3000);
+for (let i = 0; i < 10; i++) say(3000); playNow(10);
 mic(0.05, 320); say(0); mic(0.05, 100); mic(0.001, 320);
 count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'the reply after a pause plays');
@@ -1058,13 +1060,13 @@ mic(0.001, 200); mic(0.05, 60); mic(0.001, 200);
 assert.equal(duck.gain.value, 1);
 assert.ok(!ctx.sources.at(-1).stopped);
 // A voice that never falls silent plays again a moment after the user has finished.
-for (let i = 0; i < 10; i++) say(3000);
+for (let i = 0; i < 10; i++) say(3000); playNow(10);
 mic(0.05, 300); mic(0.001, 320);
 const stopped = ctx.sources.length;
-say(3000); assert.equal(ctx.sources.length, stopped);
+say(3000); assert.equal(ctx.sources.length, stopped, 'dropped before the cap');
 ctx.currentTime += 2; say(3000); assert.equal(ctx.sources.length, stopped + 1, 'after the cap');
 // Muting mid-duck gives the voice back; muting mid-stop drops only for a moment.
-for (let i = 0; i < 10; i++) say(3000);
+for (let i = 0; i < 10; i++) say(3000); playNow(10);
 mic(0.001, 200); mic(0.05, 40);
 assert.equal(duck.gain.value, 0.2);
 await document.getElementById('voice-mute').onclick();
@@ -1081,14 +1083,14 @@ assert.equal(ctx.sources.length, count + 1, 'a question to a quiet Live');
 assert.ok(!ctx.sources.at(-1).stopped, 'its answer plays');
 mic(0.001, 400);
 // Stopped, then the voice falls silent, then a mute: the next words are the new reply.
-ctx.currentTime += 10; for (let i = 0; i < 10; i++) say(3000);
+ctx.currentTime += 10; for (let i = 0; i < 10; i++) say(3000); playNow(10);
 mic(0.001, 200); mic(0.05, 300); say(0);
 await document.getElementById('voice-mute').onclick();
 count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'the reply after a pause, muted');
 await document.getElementById('voice-mute').onclick();
 // Unmuted, the room it learned still holds: the user talking at once is heard at once.
-for (let i = 0; i < 10; i++) say(3000);
+for (let i = 0; i < 10; i++) say(3000); playNow(10);
 mic(0.05, 24); assert.equal(duck.gain.value, 0.2, 'heard straight after unmuting');
 mic(0.05, 300);
 // A dropped connection's new session starts clean: its first words play.
@@ -1154,6 +1156,13 @@ mic(0.001, 200);
 ctx.currentTime = 1.5; mic(0.05, 400); mic(0.001, 320);  // past the voice: nothing to stop
 let count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'the next reply plays');
+// An answer queued behind half a second of silence is not cut by the question still being
+// finished while that silence plays.
+ctx.currentTime = 3; for (let i = 0; i < 5; i++) say(0);
+for (let i = 0; i < 5; i++) say(3000);
+for (let t = 3; t < 3.3; t += 0.024) { ctx.currentTime = t; mic(0.2, 24); }
+assert.ok(ctx.sources.slice(-5).every((s) => !s.stopped), 'the queued answer survives');
+mic(0.001, 320);
 // The echo of Live's voice, learned at full volume.
 const leak = (level) => 0.5 * level / 0x8000;  // a poor echo canceller
 ctx.currentTime = 5; say(3000, 16000);  // one long second of voice
@@ -1163,8 +1172,18 @@ ctx.currentTime = 6; say(3000, 16000);  // the next second is scheduled while du
 ctx.currentTime = 6.1;  // and is playing when the cough proves to be nothing
 mic(0.001, 200); assert.equal(duck.gain.value, 1, 'cough released');
 ctx.currentTime = 6.3;  // the rest of that chunk plays at full volume: its echo is not the user
-for (let t = 6.3; t < 6.7; t += 0.04) { ctx.currentTime = t; mic(leak(3000), 40); }
-assert.equal(duck.gain.value, 1, 'restored voice does not duck itself');
+for (let t = 6.3; t < 6.7; t += 0.04) {
+  ctx.currentTime = t; mic(leak(3000), 40);
+  assert.equal(duck.gain.value, 1, 'restored voice does not duck itself');
+}
+// A trim that leaves only silence playing: talking over that silence stops nothing, and the
+// next reply plays.
+ctx.currentTime = 10; for (let i = 0; i < 3; i++) say(0);
+for (let i = 0; i < 10; i++) say(3000);
+sockets[0].onmessage({data: JSON.stringify({type: 'user_speaking'})});  // keeps to 10.3 s
+ctx.currentTime = 10.05; mic(0.2, 400); mic(0.001, 320);
+count = ctx.sources.length; ctx.currentTime = 11; say(3000);
+assert.equal(ctx.sources.length, count + 1, 'the reply after a trim to silence plays');
 """)
 
 

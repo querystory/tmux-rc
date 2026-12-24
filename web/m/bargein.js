@@ -30,7 +30,7 @@ export function bargeIn() {
       if (!armed && state === "idle") return undefined;
       speech += seconds;
       if (state === "idle") { state = "ducked"; return "duck"; }
-      if (state === "ducked" && speech >= STOP_S) { state = "stopped"; return "stop"; }
+      if (state === "ducked" && speech >= STOP_S && armed) { state = "stopped"; return "stop"; }
       return undefined;
     }
     floor += (level < floor ? 0.3 : 0.02) * (level - floor);

@@ -53,3 +53,13 @@ test("a cough ducks Live and gives it back; the end of speech is told once", () 
   assert.deepEqual(run([...quiet(10), ...loud(3), ...quiet(10)]).map(([a]) => a), ["duck", "release"]);
   assert.deepEqual(run([...quiet(10), ...loud(20), ...quiet(20)]).map(([a]) => a), ["duck", "stop", "ended"]);
 });
+
+test("talking on through a gap in Live's voice stops it once its voice is back", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 10; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) {  // Live talks, falls quiet 100 ms (a streaming gap), talks on
+    const act = heard(0.05, 0, FRAME_S, i < 10 || i >= 15);
+    if (act) acts.push([act, i]);
+  }
+  assert.deepEqual(acts, [["duck", 0], ["stop", 15]]);
+});
