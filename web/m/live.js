@@ -404,6 +404,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // at once when it already has.
   function reopen(current) {
     if (current.discard !== Infinity) return;
+    if (Date.now() - current.heardAt > HOLD_MAX_S * 1000) {  // from before a stall of the mic
+      current.opening = []; current.openingS = 0; current.paused = 0;
+    }
     const opening = current.opening.splice(0); current.openingS = 0;
     current.discard = opening.length || current.paused ? 0 : current.play.currentTime + DISCARD_MAX_S;
     for (const [data, rate] of opening) { try { playAudio(current, data, rate); } catch {} }

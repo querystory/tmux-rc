@@ -1295,6 +1295,17 @@ frames(0.2, 12); say(0); count = ctx.sources.length;
 wall += 30000; for (let i = 0; i < 5; i++) say(3000);
 frames(0.001, 15); say(3000);
 assert.equal(ctx.sources.length, count, 'a pause from before the stall opens nothing');
+// Held, then a stall with neither mic nor audio, then the mic returns quiet: nothing replays;
+// nor does a mute in that state.
+for (const end of ['mic', 'mute']) {
+  ctx.currentTime += 40; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+  frames(0.2, 12); say(0); frames(0.001, 4); say(3000); say(3000);  // a held opening
+  count = ctx.sources.length; wall += 30000;
+  if (end === 'mic') frames(0.001, 15);
+  else { await document.getElementById('voice-mute').onclick();
+         await document.getElementById('voice-mute').onclick(); frames(0.001, 15); }
+  assert.equal(ctx.sources.length, count, `nothing held before the stall plays (${end})`);
+}
 """)
 
 
