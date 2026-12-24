@@ -10,6 +10,7 @@ re-parses the card. Each lookup is therefore cached on the stat of what it read,
 unchanged tick costs a few stat calls."""
 
 import contextlib
+import contextvars
 import hashlib
 import json
 import os
@@ -24,6 +25,7 @@ from dataclasses import replace
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from . import plan_usage, tmux
 from .classify import _host_tool, _programs
@@ -85,33 +87,108 @@ def _started(pid: int) -> str | None:
 
 
 @lru_cache(maxsize=4096)  # more than an account leaves behind: a look goes through them all
-def _registration(path: str, _stat: tuple) -> tuple[dict, int, frozenset[int]] | None:
-    """Claude registers each running process in sessions/<pid>.json: one registration, its
-    pid and the processes above it. All as the file stands, since the next Claude to get
-    that pid, under another pane, writes it anew."""
-    try:
+def _registration_cached(path: str, _stat: tuple) -> tuple[dict, int] | None:
+    """Claude registers each running process in sessions/<pid>.json: decoded registration and
+    its pid. Ancestry is never cached here, so a transient /proc read failure recovers on the
+    next scan without waiting for the file to change."""
+    try:  # OSError escapes so transient read failures retry; malformed bytes/JSON cache None
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        pid = int(data["pid"])
-        return (data, pid, frozenset(tmux.ancestors(pid))) if _UUID_RE.fullmatch(
-            data["sessionId"]) else None
-    except (OSError, ValueError, KeyError, TypeError):
+        pid, sid = int(data["pid"]), str(data["sessionId"])
+        return (data, pid) if _UUID_RE.fullmatch(sid) else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _registration(path: str, stat: tuple) -> tuple[dict, int] | None:
+    try:
+        return _registration_cached(path, stat)
+    except OSError:
         return None
 
 
 _transcripts: dict[tuple[Path, str], Path] = {}  # (config dir, session) -> where it was found
+_transcripts_lock = threading.Lock()
 
 
 def _claude_transcript(claude: Path, sid: str) -> Path | None:
     """The session's transcript, looked for in every project's folder only until found."""
-    path = _transcripts.get((claude, sid))
-    if path is None or not path.exists():
+    with _transcripts_lock:
+        path = _transcripts.get((claude, sid))
+    try:
+        exists = path is not None and path.exists()
+    except OSError:
+        exists = False
+    if not exists:
         path = next((claude / "projects").glob(f"*/{sid}.jsonl"), None)
-        _transcripts.pop((claude, sid), None)
-        if path:
-            if len(_transcripts) >= 1024:  # sessions long over: those still asked about come back
-                _transcripts.clear()
-            _transcripts[claude, sid] = path
+        with _transcripts_lock:
+            _transcripts.pop((claude, sid), None)
+            if path:
+                if len(_transcripts) >= 1024:  # long over: those still asked about come back
+                    _transcripts.clear()
+                _transcripts[claude, sid] = path
     return path
+
+
+def _iter_registrations(claude: Path):
+    with contextlib.suppress(OSError), os.scandir(claude / "sessions") as files:
+        for f in files:
+            if f.name.endswith(".json") and (found := _registration(f.path, _stamp(f))):
+                yield found
+
+
+def _scan_sessions(claude: Path) -> dict[int, tuple[tuple[dict, int], ...]]:
+    """Index every live Claude registration under `claude/sessions` by each ancestor pid."""
+    by_ancestor: dict[int, list[tuple[dict, int]]] = {}
+    for reg, pid in _iter_registrations(claude):
+        if _started(pid) != str(reg.get("procStart")):
+            continue
+        for ancestor in set(tmux.ancestors(pid)):
+            by_ancestor.setdefault(ancestor, []).append((reg, pid))
+    return {k: tuple(v) for k, v in by_ancestor.items()}
+
+
+class _ScanScope:
+    """One tick's shared snapshot of each Claude config dir's sessions/ index."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._by_dir: dict[Path, dict[int, tuple[tuple[dict, int], ...]]] = {}
+        self._inflight: dict[Path, threading.Event] = {}
+
+    def get(self, claude: Path) -> dict[int, tuple[tuple[dict, int], ...]]:
+        while True:
+            with self._lock:
+                if (cached := self._by_dir.get(claude)) is not None:
+                    return cached
+                wait = self._inflight.get(claude)
+                if wait is None:
+                    wait = self._inflight[claude] = threading.Event()
+                    break
+            wait.wait()
+        index: dict[int, tuple[tuple[dict, int], ...]] | None = None
+        try:
+            index = _scan_sessions(claude)
+            return index
+        finally:
+            with self._lock:
+                if index is not None:
+                    self._by_dir[claude] = index
+                self._inflight.pop(claude, None)
+            wait.set()
+
+
+_scan_scope: contextvars.ContextVar[_ScanScope | None] = contextvars.ContextVar(
+    "transcript_scan_scope", default=None)
+
+
+@contextlib.contextmanager
+def session_scan():
+    """Share each Claude config dir's sessions/ scan across every pane in one watcher tick."""
+    token = _scan_scope.set(_ScanScope())
+    try:
+        yield
+    finally:
+        _scan_scope.reset(token)
 
 
 def _rollout_thread(name: str) -> str | None:
@@ -442,19 +519,22 @@ def claude_session(pane: Pane) -> dict | None:
     pid, sessionId, cwd, status, ...) with its config dir as `home` and its transcript's
     path, None until written, as `transcript`; or None."""
     pane = _shown(pane)
+    if not pane.pid:
+        return None
+    try:
+        under = int(pane.pid)
+    except ValueError:
+        return None
     claude = _home(pane, "claude")
-    # Every pane asks several times a tick, and an account keeps a registration per process and
-    # a folder per project, by the hundred: so each is read once, and this only looks whether
-    # any changed. A crashed process leaves its file behind and its pid gets reused, so the
-    # process must also have started when the registration says. With several running under
+    # Checked afresh: a crashed process leaves its file behind and its pid gets reused, and
+    # its launcher may have exited since the tick's scan. With several still running under
     # the pane (one suspended behind another), which is on screen is unknown.
-    live, under = [], int(pane.pid or 0)
-    with contextlib.suppress(OSError), os.scandir(claude / "sessions") as files:
-        live = [reg for f in files if f.name.endswith(".json")
-                and (found := _registration(f.path, _stamp(f)))
-                for reg, pid, above in [found]
-                if under in above and _started(pid) == str(reg.get("procStart"))
-                and under in tmux.ancestors(pid)]  # still: its launcher may have exited
+    scope = _scan_scope.get()
+    candidates = (scope.get(claude).get(under, ()) if scope is not None
+                  else _iter_registrations(claude))
+    live = [reg for reg, pid in candidates
+            if _started(pid) == str(reg.get("procStart"))
+            and under in tmux.ancestors(pid)]
     if len(live) != 1:
         return None
     path = _claude_transcript(claude, live[0]["sessionId"])
@@ -590,12 +670,7 @@ def turn_live(pane: Pane, text: str) -> bool | None:
     return _follow(path)[0] if path else None
 
 
-def model(pane: Pane, text: str) -> str | None:
-    """The model the agent last ran, named as its status line names it. Exact where the
-    screen's is a reading, and there when a narrow pane cuts the status line short."""
-    claude, codex = _claude_file(pane), None
-    ran = (_claude_model(claude, _stamp(claude)) if claude
-           else _follow(codex)[1] if (codex := _codex_file(pane, text)) else None)
+def _format_model(ran: str | None) -> str | None:
     if not ran or not ran.startswith("claude-"):
         return ran  # Codex shows its model's id as is
     # Claude Code shows claude-opus-5-5 (or a dated claude-haiku-4-5-20251001) as Opus 5.5.
@@ -608,6 +683,44 @@ def model(pane: Pane, text: str) -> str | None:
         else:
             words.append(part.capitalize())
     return " ".join(words) or None
+
+
+def model(pane: Pane, text: str) -> str | None:
+    """The model the agent last ran, named as its status line names it. Exact where the
+    screen's is a reading, and there when a narrow pane cuts the status line short."""
+    claude, codex = _claude_file(pane), None
+    ran = (_claude_model(claude, _stamp(claude)) if claude
+           else _follow(codex)[1] if (codex := _codex_file(pane, text)) else None)
+    return _format_model(ran)
+
+
+class PaneTranscript(NamedTuple):
+    reply: str | None
+    turn_live: bool | None
+    turn: str | None
+    model: str | None
+
+
+_READERS = (last_reply, turn_live, turn, model)
+
+
+def read_pane(pane: Pane, text: str) -> PaneTranscript:
+    """Resolve the pane's transcript once and read its reply, live turn, turn token and
+    model together (Watcher._read_pane asks for all four on every tick)."""
+    if (last_reply, turn_live, turn, model) != _READERS:
+        return PaneTranscript(last_reply(pane, text), turn_live(pane, text),
+                              turn(pane, text), model(pane, text))
+    claude = _claude_file(pane)
+    codex = _codex_file(pane, text)
+    if claude:
+        stamp = _stamp(claude)
+        return PaneTranscript(_reply(claude, stamp), _follow(codex)[0] if codex else None,
+                              _turn(claude, stamp), _format_model(_claude_model(claude, stamp)))
+    if not codex:
+        return PaneTranscript(None, None, None, None)
+    stamp = _stamp(codex)
+    live, ran = _follow(codex)
+    return PaneTranscript(_reply(codex, stamp), live, _turn(codex, stamp), _format_model(ran))
 
 
 @lru_cache(maxsize=256)
