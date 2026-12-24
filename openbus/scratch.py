@@ -203,9 +203,9 @@ def _notify_index(root: Path, names) -> None:
         idx.invalidate()
 
 
-def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
-    """{name: [(mtime, path)]} of every file in the folders of scratch under `top` (scratch
-    or one folder), never descending into a hidden directory (.git) nor following a
+def _files(root: Path, *tops: Path) -> dict[str, list[tuple[float, str]]]:
+    """{name: [(mtime, path)]} of every file in the folders of scratch under `tops` (scratch
+    or some of its folders), never descending into a hidden directory (.git) nor following a
     directory link, and a file link only to a file still in its folder. One `find` for
     them all: walked in Python, each stat waited on the GIL behind the daemon's threads,
     ten times slower. Its exit status is not checked: a file deleted mid-walk fails it,
@@ -213,11 +213,11 @@ def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
     out: dict[str, list[tuple[float, str]]] = defaultdict(list)
     try:
         listed = subprocess.run(
-            [_FIND, str(top), "-mindepth", "1", "-name", ".*", "-prune", "-o", "(",
+            [_FIND, *map(str, tops), "-mindepth", "1", "-name", ".*", "-prune", "-o", "(",
              "-type", "f", "-o", "-type", "l", ")", "-printf", r"%y %T@ %p\0"],
             capture_output=True, check=False).stdout
     except OSError as e:  # no find: an empty gallery, not a 500
-        logger.warning("scratch: cannot list %s: %s", top, e)
+        logger.warning("scratch: cannot list %s: %s", root, e)
         listed = b""
     start = len(str(root)) + 1  # strings, not Paths: thousands of them, under the GIL too
     for row in listed.split(b"\0")[:-1]:
@@ -1028,10 +1028,12 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
 
 
 @functools.lru_cache(maxsize=4096)
-def _claims(folder: str, _mtime: int) -> dict:
+def _claims(folder: str, _mtime: int, _inode: int) -> dict:
+    """Keyed on its inode too: an author noted (rewrite) keeps meta.json's mtime."""
     meta = _meta(Path(folder)) or {}
     return {"name": Path(folder).name, "pane": meta.get("pane"), "server": meta.get("server"),
-            "created": when(meta.get("created"))}
+            "created": when(meta.get("created")), "session": meta.get("agent_session"),
+            "updating": bool(meta.get("updating"))}
 
 
 def stopped(i: dict, states: list[dict]) -> bool:
@@ -1042,63 +1044,48 @@ def stopped(i: dict, states: list[dict]) -> bool:
 
 
 def makers(root: Path) -> list[dict]:
-    """Every folder with what its meta.json says made it, each read again only once rewritten:
-    for a look at all of them as often as a pane's state changes."""
+    """Every folder with what its meta.json says made it (nothing, with none), each read again
+    only once rewritten: for a look at all of them as often as a pane's state changes."""
     found = []
     for d in os.scandir(root):
         with suppress(OSError):
-            found.append(_claims(d.path, os.stat(f"{d.path}/meta.json").st_mtime_ns)
-                         | {"inode": d.inode()})
+            try:
+                meta = os.stat(f"{d.path}/meta.json")
+            except FileNotFoundError:  # a page with no meta.json claims nothing (made_by)
+                if d.name.startswith(".") or not d.is_dir(follow_symlinks=False):
+                    continue
+                # Uncached: one written since the stat is not kept for the folder rebuilt bare.
+                claims = _claims.__wrapped__(d.path, 0, 0)
+            else:
+                claims = _claims(d.path, meta.st_mtime_ns, meta.st_ino)
+            found.append(claims | {"inode": d.inode()})
     return found
 
 
-def made_by(root: Path, pane: str, *who) -> dict:
+def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pane_of) -> dict:
     """The pages this pane's session made, newest first, linked from its overview for as
-    long as they exist: matched as the gallery's cards are (resolve, `who` as for it), so
-    one made before a restore still finds the session in its new pane. Matching every
-    folder takes seconds on a busy daemon, longer than the app waits, so it runs in the
-    background and the last match answers. It is redone once older than MADE_FRESH, or made
-    before the panes or what it read (_inputs) last changed; till then, and while an author
-    search runs, the answer is `pending`, for the app to ask again soon; `stale`, the pages
-    may be wrong."""
-    last = _made.get(root)  # then the queue, then _inputs: a search between is seen in one
-    searching = bool(_queued)
-    births = {s["pane_id"]: s.get("birth") for s in who[0]}
-    ours = bool(last) and last["births"].get(pane) == births.get(pane)  # not a new pane's
-    stale = not ours or (time.monotonic() - last["at"] > MADE_FRESH or last["births"] != births
-                         or last["inputs"] != _inputs(root))
-    if stale and _MATCHING.acquire(blocking=False):
-        try:
-            threading.Thread(target=_match, args=(root, who), daemon=True, name=MATCHER).start()
-        except RuntimeError:  # no thread to be had: pending, for the next ask to try again
-            _MATCHING.release()
-    pages = [thumbed(i) for i in last["listed"] if i["pane"] == pane] if ours else []
-    return {"pages": pages, "pending": stale or searching, "stale": stale}
-
-
-def _match(root: Path, who: tuple) -> None:
-    """made_by's match of every folder, made holding _MATCHING, which it lets go. Its
-    author search runs in the background (resolve), as the gallery's."""
-    try:
-        seen = _inputs(root)  # before reading: a change meanwhile is matched again
-        listed = items(root)
-        resolve(listed, *who)
-        _made[root] = {"at": time.monotonic(), "listed": listed, "inputs": seen,
-                       "births": {s["pane_id"]: s.get("birth") for s in who[0]}}
-    finally:
-        _MATCHING.release()
-
-
-def _inputs(root: Path) -> tuple:
-    """What a match reads that can change under it, cheaply, as every ask reads it: which
-    folders there are, the moves (bind) and the authors found. A folder's own edits wait
-    for MADE_FRESH: reading every folder (changes) took seconds on a busy daemon, one
-    syscall after another each waiting its turn behind the threads that hold the GIL."""
-    stamps = []
-    for path in filter(None, (root, BINDINGS)):
-        with suppress(OSError):  # no move made yet
-            stamps.append(path.stat().st_mtime_ns)
-    return *stamps, _searches[0]
+    long as they exist: matched as the gallery's cards are (resolve), so one made before a
+    restore still finds the session in its new pane. Only the folders that may be its are
+    read (makers): those naming the pane, its sessions or a move to it, being updated (its
+    reviser is known only in memory), or with no author saved, for resolve to search. Reading
+    every folder took seconds on a busy daemon, and an author search is never waited on:
+    a page it finds joins at the next ask."""
+    claims = makers(root) if root.is_dir() else []  # scratch unmounted: none, not a 500
+    ids = sorted({c["session"] for c in claims if c["session"]})
+    mine = {sid for sid, e in (agent_history.get_many(ids) or {}).items() if pane_of(e) == pane}
+    moved = {n for n, p in _bound(states).items() if p == pane}
+    names = moved | {c["name"] for c in claims if c["pane"] == pane or c["updating"]
+                     or not c["session"] or c["session"] in mine}
+    if names and _active_index(root) is not None:
+        listed = sorted(filter(None, (read(root, root / n) for n in names)),
+                        key=lambda i: (-i["updated"], i["name"]))
+    else:
+        files = _files(root, *(root / n for n in names)) if names else {}  # one find for them all
+        listed = sorted(filter(None, (read(root, root / n, files.get(n, [])) for n in names)),
+                        key=lambda i: (-i["updated"], i["name"]))
+    resolve(listed, states, profiles, pane_of)
+    pages = [thumbed(i) for i in listed if i["pane"] == pane]
+    return {"pages": pages, "pending": bool(_queued), "stale": False}
 
 
 def thumbed(i: dict) -> dict:
