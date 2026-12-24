@@ -1490,10 +1490,12 @@ async def resume(sid: str, watcher, rec: dict, websocket=None, **how) -> dict:
 
 async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str = "",
                          home: str = "", model: str | None = None, alone: bool = False,
-                         account: str | None = None) -> dict:
+                         account: str | None = None, still=None) -> dict:
     """`near` and `home` are open_window's, `model` what the session ran on, `alone` a
-    caller's word that nothing has it open, where its harness can't tell, and `account` the
-    config dir to resume it in, where Move may have left a copy in another."""
+    caller's word that nothing has it open, where its harness can't tell, `account` the
+    config dir to resume it in, where Move may have left a copy in another, and `still` a
+    caller's blocking check, made under the lock just before a window opens, that returns
+    why it no longer wants one (its page changed while this call queued), or None."""
     if sid in _resumed and account in (None, _resumed[sid][3]):  # else another account's copy
         if pane := await asyncio.to_thread(resumed_pane, sid):
             rec.update({**_resumed[sid][2], **rec}, detail="resumed moments ago")  # this call's id
@@ -1525,7 +1527,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
                 _background(asyncio.create_task(_settle(sid, up, watcher, pane, pid)))
         return {"status": "already_running", "pane_id": pane, "pane": labels.get(pane, pane)}
 
-    if why := refusal(entry, alone=True):
+    if why := refusal(entry, alone=True) or (still and await asyncio.to_thread(still)):
         return {"status": "rejected", "reason": why}
 
     argv = [*accounts.resume_command(entry, account), *(["--model", model] if model else [])]

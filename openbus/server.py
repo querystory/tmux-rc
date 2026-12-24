@@ -3472,14 +3472,15 @@ if _scratch_dir:
         return {"done": done}
 
     @app.get("/api/scratch/{name}/pane")
-    async def scratch_pane(name: str, archived: bool = False) -> dict:
+    async def scratch_pane(name: str, archived: bool = False, wait: bool = True) -> dict:
         """scratch_maker, but a page whose conversation was just reopened, here or by Live
         Mode, is answered once its agent is at its prompt (live.starting), so no device sends
-        to an agent still starting. Held no longer than a tunnelled request may be, then
-        `waking`: ask again. The mark is looked for after the pane is, so a launch begun
-        during the lookup counts. A page the user moved (PUT) never waits, once the pane
-        found is the one they picked."""
-        until = asyncio.get_running_loop().time() + LIVE_HOLD_SECONDS
+        to an agent still starting. Held no longer than a tunnelled request may be (not at
+        all without `wait`: a viewer opening shows the page meanwhile), then `waking`, with
+        the page's fields but no pane: ask again. The mark is looked for after the pane is,
+        so a launch begun during the lookup counts. A page the user moved (PUT) never
+        waits, once the pane found is the one they picked."""
+        until = asyncio.get_running_loop().time() + (LIVE_HOLD_SECONDS if wait else 0)
 
         def look() -> tuple[dict, asyncio.Event | None, tuple | None]:
             to = scratch_maker(name, archived)
@@ -3497,8 +3498,8 @@ if _scratch_dir:
             try:
                 async with asyncio.timeout_at(until):
                     await up.wait()
-            except TimeoutError:
-                return {"waking": True}
+            except TimeoutError:  # the page's own fields now, so its viewer can show them
+                return {**to, "pane": None, "birth": None, "session": None, "waking": True}
 
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
@@ -3575,12 +3576,15 @@ if _scratch_dir:
         _single_pane(refuse, "a resumed conversation")
         if (await asyncio.to_thread(scratch_maker, name))["pane"]:
             return {"waking": True}  # resumed or moved meanwhile
-        page = await asyncio.to_thread(scratch.named, Path(_scratch_dir), name) or {}
-        if not page.get("session_id"):
-            refuse(409, "no conversation was recorded for this page")
-        if page["session_id"] != session:
-            refuse(409, "this page has changed since it was opened: open it again")
-        found = await live.resume(session, app.state.watcher, {})
+        def changed() -> str | None:  # asked again under resume's lock: it may have queued
+            page = scratch.named(Path(_scratch_dir), name) or {}
+            if not page.get("session_id"):
+                return "no conversation was recorded for this page"
+            return None if page["session_id"] == session else (
+                "this page has changed since it was opened: open it again")
+        if why := await asyncio.to_thread(changed):
+            refuse(409, why)
+        found = await live.resume(session, app.state.watcher, {}, still=changed)
         if not (pane := found.get("pane_id")):
             refuse(409, found["reason"])
         _audit(request, "scratch_resume", pane, name[:120])

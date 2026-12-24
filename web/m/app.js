@@ -1103,7 +1103,8 @@ for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); lo
 // or the one the user moved the page to with the To chip. A Composer per pane, sent through
 // compose() like the pane's footer and a sidebar Reply.
 // Its answer may wait for the search for the page's author (scratch.maker), up to two minutes on a busy machine.
-// While its conversation is being reopened the answer is `waking`, each under the tunnel's cap on a request: ask again.
+// While its conversation is being reopened the answer is `waking`, each under the tunnel's cap on a request: ask again
+// (findMaker shows the page's first answer at once, so Choose a pane stays usable meanwhile).
 async function makerOf(folder, query = "", timeout = 180000) {
   let to; do to = await request(`/api/scratch/${folder}/pane${query}`, {}, timeout); while (to.waking);
   return to;
@@ -1112,12 +1113,13 @@ async function findMaker(href) {
   viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
-  const to = folder ? { ...await makerOf(folder, archived ? "?archived=1" : "").catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
+  const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : "?wait=0"}`, {}, 180000).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
   if (!viewer.open || $("viewer-out").href !== out) return; // another page opened meanwhile
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
   viewerIcon = to.icon; paintTab();
   if (viewer.querySelector("iframe")?.loads > 1 || !to.about) return; // it navigated, or names no pane or no sendable folder
   shotChip(true); useMaker(to);
+  if (to.waking) moveTo((f) => makerOf(f), "Could not check where this page goes"); // its agent is starting: its pane once ready
 }
 function useMaker(to) {
   const key = viewerKey({ pane_id: to.pane, birth: to.birth });
@@ -1143,6 +1145,7 @@ async function moveTo(ask, failure, queued) {
   if (moving !== move || !viewer.open || $("viewer-out").href !== out || viewer.querySelector("iframe")?.loads > 1) return;
   moving = null; text($("viewer-status"), to ? "" : `${failure}: ${failed.detail || failed.message}`);
   if (to) useMaker({ ...viewerTo, ...to }); else paintViewerForm();
+  return to;
 }
 $("viewer-move").onchange = () => {
   const p = panes.find((q) => viewerKey(q) === $("viewer-move").value);
@@ -1153,10 +1156,8 @@ $("viewer-resume").onclick = () => {
   const { session } = viewerTo;
   if (!moving) moveTo(async (folder) => {
     await request(`/api/scratch/${folder}/resume?session=${encodeURIComponent(session)}`, { method: "POST" }, NO_TIMEOUT);
-    const to = await makerOf(folder); // once its agent is at its prompt
-    if (!to.pane) throw new Error("it came back in no pane this page can confirm. Choose one.");
-    return to;
-  }, "Could not resume its conversation");
+    return makerOf(folder); // once its agent is at its prompt
+  }, "Could not resume its conversation").then((to) => { if (to && !to.pane) text($("viewer-status"), "Could not resume its conversation: it came back in no pane this page can confirm. Choose one."); });
 };
 // The page as the user sees it goes with each send unless they take it off: the server draws it
 // (the sandboxed frame can't be read from here) at the frame's size (as last seen without the

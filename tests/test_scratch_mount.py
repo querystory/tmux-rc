@@ -194,9 +194,11 @@ server.live.running_pane = lambda entry, _watcher, _account=None: (
 server.agent_history.get = lambda sid, account=None: {  # s4's harness can't say if it runs
     "session_id": sid, "resume_argv": ["claude"], "cwd": "/", "running_unknown": sid == "s4",
     "running": "elsewhere" if sid == "s5" else showing.get(account)}  # s5: in a plain terminal
-async def resume(sid, _watcher, _rec):  # Live Mode's: opens a window, or says why not
+async def resume(sid, _watcher, _rec, still):  # Live Mode's: opens a window, or says why not
     if sid != "s1":
         return {"status": "rejected", "reason": "session directory is gone"}
+    if why := still():  # asked under its lock, once any launch ahead of it is done
+        return {"status": "rejected", "reason": why}
     watcher.states = [{"pane_id": "%40", "birth": "77", "tool": "claude", "session": "s"}]
     running[sid] = {"session_id": sid, "running": "%40"}
     opened.append(sid)
@@ -207,6 +209,14 @@ to = lambda name: c.get(f"/api/scratch/{name}/pane").json()
 print(to("made")["session"], to("anon")["session"], to("old")["session"],  # old: archived
       to("unsure")["session"], to("outside")["session"])
 tap = lambda name, s="s1": c.post(f"/api/scratch/{name}/resume?session={s}")
+# The page is given to another conversation while its Resume queues: nothing opens.
+meta = server.Path(server._scratch_dir, "made", "meta.json")
+kept = meta.read_text()
+server.live.resume = lambda *a, **k: (
+    meta.write_text('{"agent_session": "s9"}'), resume(*a, **k))[1]
+print(tap("made").json()["detail"].replace(" ", "-"), len(opened))
+meta.write_text(kept)
+server.live.resume = resume
 print(tap("made").json()["waking"])  # at once: GET .../pane then says where it is
 r = to("made")
 print(r["pane"], r["birth"], r["session"])
@@ -247,8 +257,11 @@ async def starting():
     # Held no longer than one request may be: the viewer asks again.
     server.live.starting["s1"] = woke = asyncio.Event()
     hold, server.LIVE_HOLD_SECONDS = server.LIVE_HOLD_SECONDS, 0.05
-    print(await server.scratch_pane("made"))
+    held = await server.scratch_pane("made")
     server.LIVE_HOLD_SECONDS = hold
+    # Its page's own fields come with it, and a viewer opening asks without waiting at all.
+    print(held["waking"], held["pane"], held["about"] is not None,
+          (await asyncio.wait_for(server.scratch_pane("made", wait=False), 1))["waking"])
     # Another device moves it once the starting pane was found: answered at once, with its pick.
     def picked(*args):
         to = find(*args)
@@ -276,10 +289,12 @@ def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path
             {"pane": "%7", **({"agent_session": session} if session else {})}))
     env = {"TMUXRC_SCRATCH_DIR": str(scratch), "XDG_STATE_HOME": str(tmp_path / "state")}
     assert _probe(env, tmp_path, RESUME, str) == [
-        "s1", "None", "None", "None", "None", "True", "%40", "77", "None", "True", "1",
+        "s1", "None", "None", "None", "None",
+        "this-page-has-changed-since-it-was-opened:-open-it-again", "0",
+        "True", "%40", "77", "None", "True", "1",
         "session-directory-is-gone", "no-conversation-was-recorded-for-this-page",
         "this-page-has-changed-since-it-was-opened:-open-it-again", "None", "None", "%40", "None",
-        "True", "%40", "{'waking':", "True}", "%41"]
+        "True", "%40", "True", "None", "True", "True", "%41"]
     # Single-pane mode shows no new window: Resume is neither offered nor run.
     single = RESUME.partition('print(tap("made")')[0] + 'print(tap("made").status_code)'
     assert _probe({**env, "TMUXRC_TARGET": "%1"}, tmp_path, single, str) == [
