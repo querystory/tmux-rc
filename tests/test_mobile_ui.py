@@ -49,6 +49,7 @@ def test_mobile_assets_and_manifest():
         "/m/pane-model.js",
         "/m/sidebar.js",
         "/lm-tap.js",
+        "/lm-tap-at.js",
         "/live-close.js",
         "/live-chat.js",
         "/live-chat.css",

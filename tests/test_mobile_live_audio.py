@@ -1301,7 +1301,8 @@ frames(0.001, 80);
 ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 frames(0.2, 3); wall += 3000; frames(0.001, 2);
 const last = sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over');
-assert.deepEqual(last.slice(-2).map((m) => m.act), ['duck', 'release']);
+assert.deepEqual(last.slice(-2).map((m) => [m.act, 'late_ms' in m, 'mic_ms' in m]),
+                 [['duck', true, true], ['release', false, false]], 'a reset carries no timing');
 // mic_ms is mic.wav's clock: the audio that reached the server (none of what was dropped
 // under backpressure) plus the batch still being gathered, and a new socket starts from zero.
 frames(0.001, 20); ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
@@ -1365,8 +1366,9 @@ tap.port.onmessage({data: new Float32Array(128).fill(0.3)});
 tap.port.onmessage({data: new Float32Array(128).fill(0.3)});  // a frame of speech: a duck
 await document.getElementById('voice-mute').onclick();
 const told = fresh.sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over');
-assert.deepEqual(told.slice(-2).map((m) => [m.act, 'mic_ms' in m]), [['duck', false],
-                 ['release', false]], 'its speech never sent, and the mute placed nowhere');
+assert.deepEqual(told.slice(-2).map((m) => [m.act, 'mic_ms' in m, 'late_ms' in m]),
+                 [['duck', false, true], ['release', false, false]],
+                 'its speech never sent, and the mute placed nowhere, with no delay');
 await document.getElementById('voice-mute').onclick();
 // Ending the call right after a duck still tells it, before the stop.
 frames(0.001, 20); ctx.currentTime += 10;
@@ -1418,6 +1420,43 @@ await document.getElementById('voice-mute').onclick();
 block(0.001); for (let i = 0; i < 10; i++) block(0.001);
 assert.ok(!sockets[0].sent.slice(before).some((m) => JSON.parse(m).act === 'duck'),
           'no duck from speech before the mute');
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_the_real_worklet_stamps_capture_time_and_a_late_page_shows_its_delay():
+    """lm-tap-at.js itself, on a render clock the test controls, its blocks handled 250 ms late
+    from the first one on: the duck it causes says so."""
+    worklet = (Path(__file__).resolve().parents[1] / "web" / "lm-tap-at.js").read_text()
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
+const ctx = contexts[0], tap = worklets[0];
+let Processor; const scope = {sampleRate: 16000, currentTime: 0,
+  AudioWorkletProcessor: class {
+    constructor() { this.port = {postMessage: (m) => posted.push(m)}; }
+  },
+  registerProcessor: (name, cls) => { Processor = cls; }};
+const posted = [], ends = [];  // what it posted; when each block's capture ended, by the test
+vm.runInNewContext(""" + json.dumps(worklet) + r""", scope);
+const processor = new Processor();
+const render = (level) => {  // one render quantum, then the clock moves on
+  processor.process([[new Float32Array(128).fill(level)]]); scope.currentTime += 128 / 16000;
+  ends.push(scope.currentTime);
+};
+ctx.currentTime = 0;
+const tone = Buffer.from(new Int16Array(1600).fill(3000).buffer).toString('base64');
+for (let i = 0; i < 20; i++) sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone, sample_rate: 16000})});
+for (let i = 0; i < 15; i++) render(0.001);
+for (let i = 0; i < 6; i++) render(0.3);
+posted.forEach((m, i) => {  // the page handles every block 250 ms after its capture
+  ctx.currentTime = ends[i] + 0.25; tap.port.onmessage({data: m});
+});
+const duck = sockets[0].sent.map((m) => JSON.parse(m)).find((m) => m.action === 'talk_over');
+assert.ok(duck.act === 'duck' && Math.abs(duck.late_ms - 250) <= 1, `late by ${duck.late_ms}`);
+assert.equal(duck.mic_ms, 144);
 """)
 
 

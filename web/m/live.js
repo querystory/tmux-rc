@@ -408,7 +408,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // Held with the batch its triggering block is in, and told once that batch is sent.
     const mic_ms = Math.round((current.micSent + current.micPending) * 1000 / CAPTURE_RATE);
     // late_ms: how long after its triggering sample was captured the phone acted (the block
-    // can wait behind a busy page), so the act itself sits at mic_ms + late_ms.
+    // can wait behind a busy page); see live-mode.md for when mic_ms + late_ms places the act.
     const late_ms = Math.max(0, Math.round((current.capture.currentTime - current.capturedUntil) * 1000));
     // A change no mic block caused (a mute, a stall's reset) has no place and no delay.
     (current.marks ||= []).push(fromMic ? { act, mic_ms, late_ms } : { act });
@@ -639,11 +639,11 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       level: source.level * current.duck.gain.value });
   }
   async function capture(current) {
-    // See lm-tap.js for why the tap worklet has to be a same-origin file rather than an inline blob: module.
-    await current.capture.audioWorklet.addModule("/lm-tap.js");
+    // See lm-tap-at.js for why the tap worklet has to be a same-origin file rather than an inline blob: module.
+    await current.capture.audioWorklet.addModule("/lm-tap-at.js");
     if (run !== current) return;
     const source = current.capture.createMediaStreamSource(current.stream);
-    const tap = new AudioWorkletNode(current.capture, "lm-tap");
+    const tap = new AudioWorkletNode(current.capture, "lm-tap-at");
     const mute = current.capture.createGain(); mute.gain.value = 0;
     const rate = current.capture.sampleRate;
     let pending = new Float32Array(0), resample, energy = 0, counted = 0;
@@ -659,7 +659,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       // The worklet stamps each block with when it was captured (a bare block, from an older
       // worklet or a test, counts as captured just now).
       const data = message.samples ?? message;
-      current.capturedUntil = message.at ?? current.capture?.currentTime ?? 0;
+      current.capturedUntil = Number.isFinite(message.at) ? message.at : current.capture?.currentTime ?? 0;
       // Where this block will sit in what is sent: the triggering block counts (micPending).
       current.micPending = Math.round((pending.length + data.length) * CAPTURE_RATE / rate);
       // A track the browser muted sends zeros, which are not the user falling quiet.
