@@ -369,14 +369,15 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False,
     no text and drop out; one speaker's run of entries is one turn, its last `chars` kept.
     `reader` is the Old sessions reader's form: only the person and the agent, each tool
     call folded to one line of its name and first argument, read back past the usual tail
-    (up to _READ_MAX, uncached) until `n` turns are found or the file begins. `dated` keeps
+    (up to _READ_MAX, uncached) until `n` turns are found or the file begins. `dated` reads
+    back the same way (a long tool result can bury the request), and keeps
     each message apart, as (who, text, its timestamp as written or None): one speaker's run
     can span hours, and a recap dates each statement by its own message."""
     stamp, tail = _stamp(path), _TAIL
     while True:
         out = _turns(_entries(path, stamp) if tail == _TAIL
                      else _entries.__wrapped__(path, stamp, tail), reader, merge=not dated)
-        if not reader or len(out) >= n or tail >= min(stamp[1], _READ_MAX):
+        if not (reader or dated) or len(out) >= n or tail >= min(stamp[1], _READ_MAX):
             return [(who, text[-chars:] if len(text) <= chars or not reader  # the reader says so
                      else _clip(text, chars) if who == "assistant" else "..." + text[-chars:],
                      *([at] if dated else [])) for who, text, at in out[-n:]]

@@ -50,7 +50,9 @@ def test_prompt_lists_pages_with_the_pane_that_made_them(root):
     pages = prompt.split("# Scratch pages (newest first)\n\n")[1].splitlines()
     assert pages[0].startswith('- folder "flaky-report": "Flaky tests" — "Which tests fail and '
                                'why" — made in "work · claude in dev" (id=%1) — ')
-    assert " — created " in pages[0] and pages[0].endswith(" ago)")
+    # No creation stamp of its own: a rewrite would move its file times, so only its last
+    # write is known.
+    assert pages[0].endswith(" — created unknown, updated 1970-01-01T00:33:20.000000+00:00")
     # A title's or name's newline can't forge a line of its own; no pane, no maker claimed.
     assert pages[1].startswith('- folder "old\\u2028mock": "Login mock - folder forged" — ')
     assert len(pages) == 2 and "made in" not in pages[1]

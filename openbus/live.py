@@ -465,7 +465,7 @@ def _scratch_index(watcher, *, fresh: bool = False) -> str:
         return ""
     listed = scratch.items(Path(root))
     if fresh:
-        listed.sort(key=lambda i: -i["created"])
+        listed.sort(key=lambda i: -(i.get("stamped") or i["created"]))
     listed = listed[:SCRATCH_INDEX]
     scratch.resolve(listed, list(watcher.states), [], lambda e: running_pane(e, watcher),
                     wait=not fresh)  # read once a connection, so never half known
@@ -480,12 +480,15 @@ def _scratch_index(watcher, *, fresh: bool = False) -> str:
         by = (f" — made in {q(_pane_name(pane, digest))} (id={i['pane']})" if pane
               else f" — made by {q(i['where'])}" if i.get("where") else "")
         about = f" — {q(i['description'])}" if i["description"] else ""
-        when = (f"created {_iso(i['created'])} ({_fmt_age(time.time() - i['created'])} ago)"
-                + (f", updated {_iso(i['updated'])}"
-                   if i["updated"] > i["created"] and _iso(i["updated"]) != _iso(i["created"])
-                   else "")  # a later write only
-                + (", still being made" if (i.get("pending") or i.get("updating"))
-                   and i.get("state") != "stopped" else ""))
+        # Created is the page's own stamp; without one a rewrite moves its file times, so
+        # only when it was last written is known.
+        made = i.get("stamped")
+        when = (f"created {_iso(made)} ({_fmt_age(time.time() - made)} ago)" if made
+                else "created unknown")
+        later = not made or (i["updated"] > made and _iso(i["updated"]) != _iso(made))
+        when += ((f", updated {_iso(i['updated'])}" if later else "")
+                 + (", still being made" if (i.get("pending") or i.get("updating"))
+                    and i.get("state") != "stopped" else ""))
         return f"- folder {json.dumps(i['name'])}: {q(i['title'])}{about}{by} — {when}"
     return "\n".join(map(line, listed))
 
