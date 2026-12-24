@@ -13,7 +13,9 @@ from openbus import llm
 
 
 def test_concurrent_first_calls_share_one_client(monkeypatch):
-    built = []
+    """...and the heap is frozen once, with the library that building it imported."""
+    built, frozen = [], []
+    monkeypatch.setattr(llm.gc, "freeze", lambda: frozen.append(len(built)))
 
     class SlowClient:
         def __init__(self, **_):
@@ -34,6 +36,7 @@ def test_concurrent_first_calls_share_one_client(monkeypatch):
         llm._build_client.cache_clear()
     assert len(built) == 1, "each extra client is dropped and closed under its caller"
     assert {id(c) for c in got} == {id(built[0])}
+    assert frozen == [1]
 
 
 def test_project_picks_vertex_else_api_key(monkeypatch):

@@ -223,20 +223,7 @@ def _with_deadline(request, backend: str, deadline: float | None = None, slots=N
     except RuntimeError:
         slots.release()
         raise
-    result = future.result(timeout=deadline or _DEADLINE_S)
-    _settle()
-    return result
-
-
-@cache  # once: what is left to freeze later is the daemon's own changing state
-def _settle() -> None:
-    """Freeze the heap once the first model call has come back. That call imports the client
-    library and what it pulls in on the way (google-genai, google-auth, cryptography, httpx:
-    some 160 modules, about 50,000 objects), all kept for good, and every full collection
-    walks what is not frozen while it stops every thread: on a large fleet a third of each
-    0.1-0.5s pause, every few seconds, was that library."""
-    gc.collect()
-    gc.freeze()
+    return future.result(timeout=deadline or _DEADLINE_S)
 
 
 _client_lock = threading.Lock()
@@ -305,7 +292,14 @@ def _build_client():
             f"google-genai HttpOptions.timeout unit changed ({_desc!r}); "
             "re-check TMUXRC_LLM_TIMEOUT_MS is still milliseconds"
         )
-    return genai.Client(**where, http_options=types.HttpOptions(**http))
+    client = genai.Client(**where, http_options=types.HttpOptions(**http))
+    # The client library and what building it imported (google-genai, google-auth, httpx:
+    # some 130 modules, ~50,000 objects) stay for good, and every full collection walks what
+    # is not frozen while it stops every thread: on a large fleet that was a third of each
+    # 0.1-0.5s pause, every few seconds. Frozen now, once, before any request is in flight.
+    gc.collect()
+    gc.freeze()
+    return client
 
 
 # Shared backoff for OPERATIONAL failures. Vertex quota errors come in bursts; without a
