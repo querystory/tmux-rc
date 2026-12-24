@@ -152,3 +152,9 @@ Why it works this way: [stale sessions](design/stale-sessions.md) and
 - **A digest of what got done.** With [Scratch](scratch.md) set up and [`gh` signed in](getting-started.md#github-cli-optional), `make install-digest`
   adds a daily and a weekly page there, and a card on the dashboard, that sort the
   fleet's changes by theme of work and say what needs you. [Design note](design/digest.md).
+- **Reading panes without a process each.** While a terminal of yours is attached to tmux,
+  tmux-rc reads panes through one tmux client sitting read-only beside it instead of
+  starting a `tmux` process for every look, which on a few hundred panes is most of its
+  load. It leaves when your terminal does. tmux lists it among the session's clients; if
+  that gets in your way, `TMUXRC_TMUX_CONTROL=0` in `.env` goes back to a process per read.
+  [Design note](design/overview.md#why-polling-rejected-tmux-control-mode-for-the-poc).

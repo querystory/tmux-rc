@@ -385,7 +385,7 @@ def prefix_key() -> str:
         return "C-b"
 
 
-_tie: tuple[tuple, str | None] = ((), None)  # sessions tied for last used, tmux's pick
+_tie: tuple[tuple, float, str | None] = ((), 0.0, None)  # tied sessions, when, tmux's pick
 
 
 def active_pane_id() -> str | None:
@@ -394,9 +394,8 @@ def active_pane_id() -> str | None:
 
     Asked of no client, tmux answers with the session last used (cmd_find_from_nothing).
     The listing names it without a fork when one session is ahead by a whole second, the
-    finest grain tmux prints. A tie asks tmux once per set of tied sessions, so a switch
-    between them inside that second shows a second late; run inside a pane ($TMUX), tmux
-    is always asked."""
+    finest grain tmux prints. Sessions tied in that second ask tmux at most once a second;
+    run inside a pane ($TMUX), tmux is always asked."""
     global _tie  # noqa: PLW0603 - the one answer kept between calls
     tied = ()
     if not (os.environ.get("TMUX") or os.environ.get("TMUX_PANE")):
@@ -408,13 +407,13 @@ def active_pane_id() -> str | None:
             tied = tuple(sorted(r for r in rows if r[0] == latest))
             if len(tied) == 1:
                 return tied[0][1]
-            if tied and tied == _tie[0]:
-                return _tie[1]
+            if tied and tied == _tie[0] and time.monotonic() - _tie[1] < 1:
+                return _tie[2]
     try:
         focused = _run(["display-message", "-p", "#{pane_id}"]).strip() or None
     except subprocess.CalledProcessError:
         return None
-    _tie = (tied, focused)
+    _tie = (tied, time.monotonic(), focused)
     return focused
 
 

@@ -53,15 +53,20 @@ streams, which would be lower-latency and lower-overhead. We deferred it because
 - ~1.5s latency is imperceptible for "is my agent done / blocked" — this is a
   glance-and-unblock tool, not a live terminal.
 
-The polls themselves no longer fork. At 200+ panes a forked `tmux` per capture (exec,
-client handshake, teardown) cost several times the capture itself, so reads that name
+Most polls no longer fork. At 200+ panes a forked `tmux` per capture (exec, client
+handshake, teardown) cost several times the capture itself, so by default reads that name
 their target go over one long-lived control-mode client (`openbus/tmux_control.py`): still
 polling, still `capture-pane`, with the `%output` stream switched off, so no terminal
-emulator. It is an attached client, which is what kept control mode out before, so it
-attaches read-only, without a size, to the session tmux already counts as current, and
-the daemon discounts it wherever it asks whether a person is attached. What remains
-visible: tmux lists the session as attached, a `client-attached` hook runs when it
-connects, and a `destroy-unattached` session outlives its last real client.
+emulator. It is an attached client, which is what kept control mode out before, so it only
+ever sits beside a person: read-only, without a size or the session's update-environment,
+on the session of the most recently active real terminal, and it leaves the moment any
+terminal detaches or switches session. It therefore never makes a session look attached
+that nobody is on, and `tmux attach`, `exit-unattached` and `destroy-unattached` behave as
+without it; the daemon discounts it wherever it asks whether a person is attached. Reads
+still fork with no terminal attached, while the client reconnects, for anything that is
+not a targeted read, and for the focus check when sessions tie within a second (at most
+once a second). What stays visible: tmux lists the client among the session's, and a
+`client-attached` hook runs when it joins. `TMUXRC_TMUX_CONTROL=0` turns it off.
 
 Control-mode is the natural post-PoC upgrade; nothing in the state model or the HTTP
 API changes when we swap the watcher's input source.
