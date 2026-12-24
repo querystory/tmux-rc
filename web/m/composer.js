@@ -14,6 +14,7 @@ const FETCH_TIMEOUT_MS = 15000;
 const RAW_SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "TITLE"]);
 const SKIP_TAGS = new Set([...RAW_SKIP_TAGS, "HEAD", "META", "LINK"]);
 const VOID_TAGS = new Set(["AREA", "BASE", "BR", "COL", "EMBED", "HR", "IMG", "INPUT", "LINK", "META", "PARAM", "SOURCE", "TRACK", "WBR"]);
+const SVG_HTML_POINTS = new Set(["FOREIGNOBJECT", "DESC", "TITLE"]);
 const PARA_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "PRE", "HR"]);
 const LINE_TAGS = new Set(["DIV", "LI", "TR", "TABLE", "SECTION", "ARTICLE", "HEADER", "FOOTER", "FIGURE", "FIGCAPTION", "DT", "DD", "UL", "OL"]);
 const MIME_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
@@ -111,10 +112,10 @@ export function extractHtmlParts(html, { origin = globalThis.location?.origin ||
   if (!html || (!includeTextOnly && !/<img\b/i.test(html))) return null;
   const parts = [];
   let text = "", started = false, lineStart = true, pending = 0;
-  const stack = []; // { tag, hidden, pre, foreign, cellCount }
+  const stack = []; // { tag, hidden, pre, childForeign, cellCount }
   const hidden = () => stack.some((f) => f.hidden);
   const inPre = () => stack.some((f) => f.pre);
-  const inForeign = () => stack.some((f) => f.foreign);
+  const inForeign = () => !!stack[stack.length - 1]?.childForeign;
   const flushBreaks = () => {
     if (!started || !pending) return;
     text = text.replace(/[ \t]+$/, "") + "\n".repeat(pending);
@@ -174,6 +175,10 @@ export function extractHtmlParts(html, { origin = globalThis.location?.origin ||
       }
       continue;
     }
+    if (tag === "BODY") {
+      // HTML5 implicitly closes an open <head> (e.g. from <head/><body>) when <body> starts.
+      for (let i = stack.length - 1; i >= 0; i--) if (stack[i].tag === "HEAD") { stack.length = i; break; }
+    }
     const { attrs, selfClose: attrSelfClose } = parseAttrs(inner.slice(nameMatch[0].length));
     const isForeign = tag === "SVG" || tag === "MATH" || inForeign();
     // HTML5 honors '/>' only on void elements and foreign (SVG/MathML) elements, never ordinary HTML.
@@ -209,7 +214,10 @@ export function extractHtmlParts(html, { origin = globalThis.location?.origin ||
         }
       }
     }
-    if (!selfClose) stack.push({ tag, hidden: hide, pre: tag === "PRE", foreign: isForeign, cellCount: 0 });
+    if (!selfClose) {
+      const childForeign = isForeign && !SVG_HTML_POINTS.has(tag);
+      stack.push({ tag, hidden: hide, pre: tag === "PRE", childForeign, cellCount: 0 });
+    }
   }
   text = text.replace(/[ \t]+$/, "");
   flushText();
@@ -582,11 +590,12 @@ export class Composer {
     if (parts) { this.pasteHtmlParts(parts); return; }
     this.insert(document.createTextNode(plain));
   }
-  // True when content precedes `range` in the editor AND the range does not start mid-block
-  // (where cloneContents() produces a partial wrapper <div> whose boundary was never removed).
-  startsNewBlockAfterContent(range) {
+  // Analyze content preceding `range`: `hasBefore` tells segmentsOf() whether leading breaks
+  // count as real line breaks, while `midBlock` flags when range.cloneContents() starts with
+  // a synthetic partial <div> wrapper whose opening boundary was never removed.
+  rangeContext(range) {
     let cur = range.startContainer, offset = range.startOffset;
-    let inBlock = false;
+    let hasBefore = false, midBlock = false;
     const hasContent = (node, limit) => {
       for (let i = 0; i < limit; i++) {
         const n = node.childNodes[i];
@@ -596,22 +605,26 @@ export class Composer {
     };
     if (cur.nodeType === Node.TEXT_NODE) {
       if (cur.nodeValue.slice(0, offset).replace(ZW, "")) {
-        // Content precedes the caret in this text node: if inside a child block, it's mid-block.
-        for (let p = cur.parentNode; p && p !== this.editor; p = p.parentNode) if (p.nodeName === "DIV") return false;
-        return true;
+        hasBefore = true;
+        for (let p = cur.parentNode; p && p !== this.editor; p = p.parentNode) if (p.nodeName === "DIV") { midBlock = true; break; }
+        return { hasBefore, midBlock };
       }
-      if (!cur.parentNode) return false;
+      if (!cur.parentNode) return { hasBefore, midBlock };
       offset = [...cur.parentNode.childNodes].indexOf(cur);
       cur = cur.parentNode;
     }
     while (cur && cur !== this.editor) {
-      if (cur.nodeName === "DIV") inBlock = true;
-      if (hasContent(cur, offset)) return !inBlock;
-      if (!cur.parentNode) return false;
+      if (hasContent(cur, offset)) {
+        hasBefore = true;
+        for (let p = cur; p && p !== this.editor; p = p.parentNode) if (p.nodeName === "DIV") { midBlock = true; break; }
+        return { hasBefore, midBlock };
+      }
+      if (!cur.parentNode) return { hasBefore, midBlock };
       offset = [...cur.parentNode.childNodes].indexOf(cur);
       cur = cur.parentNode;
     }
-    return cur === this.editor && hasContent(this.editor, offset);
+    if (cur === this.editor && hasContent(this.editor, offset)) hasBefore = true;
+    return { hasBefore, midBlock };
   }
   snapshotRange(range) {
     if (!range || range.collapsed || typeof range.cloneContents !== "function") return null;
@@ -628,7 +641,8 @@ export class Composer {
     let idx = 0;
     const fileOf = (node) => (node.className?.includes("attach-chip") && !node.className?.includes("loading")
       ? selectedFiles[idx++] ?? null : null);
-    const segments = this.segmentsOf(frag, fileOf, this.startsNewBlockAfterContent(range));
+    const { hasBefore, midBlock } = this.rangeContext(range);
+    const segments = this.segmentsOf(frag, fileOf, hasBefore, midBlock && frag.childNodes[0]?.nodeName === "DIV");
     return segments.length ? segments : null;
   }
   pasteHtmlParts(parts) {
@@ -901,7 +915,7 @@ export class Composer {
   // The containers whose last <br> is filler: it draws no line.
   block(node) { return node === this.editor || node.nodeName === "DIV"; }
   segments() { return this.segmentsOf(this.editor, (node) => this.files.get(node)); }
-  segmentsOf(root, fileOf, initialStarted = false) {
+  segmentsOf(root, fileOf, initialStarted = false, skipFirstDiv = false) {
     const segments = [];
     let text = "", started = initialStarted, pending = 0;
     const flush = () => { if (text) { segments.push({ text }); text = ""; } };
@@ -916,7 +930,11 @@ export class Composer {
         else if (child.nodeName === "BR") {
           const filler = this.block(node) && index === children.length - 1;
           if (started && !filler) pending++;
-        } else { if (child.nodeName === "DIV" && started) pending++; walk(child); }
+        } else {
+          const partialWrapper = skipFirstDiv && node === root && index === 0;
+          if (child.nodeName === "DIV" && started && !partialWrapper) pending++;
+          walk(child);
+        }
       });
     };
     walk(root); text += "\n".repeat(pending); flush();

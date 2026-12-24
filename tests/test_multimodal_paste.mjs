@@ -122,8 +122,10 @@ function withDom(fn) {
 test("extractHtmlParts preserves text/image order, decodes full HTML5 entities, and skips trackers/hidden/SVG", () => {
   const html = `
     <!--StartFragment-->
+    <head/><body>
     <style>.hidden { color: red; }</style>
     <svg hidden/>
+    <svg><foreignObject><div hidden/><img src="https://cdn.example.org/hidden-fo.png"></div></foreignObject></svg>
     <div hidden/><img src="https://cdn.example.org/hidden-slash.png"></div>
     <p>Ji&rcaron;&iacute; at Caf&eacute &amp; &Eacute;clair: <strong>pi&ntilde;ata</strong> &#128;5 (&#x80;5) Copyright &copy2026; &mdash; 10&deg;C (&uuml;ber).</p>
     <div style="display:none"><img src="https://cdn.example.org/hidden.png"><p>secret</p></div>
@@ -529,6 +531,24 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
     });
     await waitTick();
     assert.deepEqual(partialRestore.segments(), [{ text: "First word\nSecond line" }]);
+
+    // 2j. Selecting <br> and "Second" inside <div>First<br>Second</div> preserves the newline.
+    const brRestore = new Composer(() => {}, () => {}, {
+      fetchImage: () => Promise.reject(new Error("415")),
+    });
+    const wrap = document.createElement("div");
+    wrap.append(document.createTextNode("First"), document.createElement("br"), document.createTextNode("Second"));
+    brRestore.editor.append(wrap);
+    const r7 = document.createRange();
+    r7.startContainer = wrap; r7.startOffset = 1;
+    r7.endContainer = wrap; r7.endOffset = 3;
+    selection.addRange(r7);
+    brRestore.paste({
+      getData: (t) => (t === "text/html" ? '<img src="https://cdn.example.org/fail.png">' : ""),
+      files: [],
+    });
+    await waitTick();
+    assert.deepEqual(brRestore.segments(), [{ text: "First\nSecond" }]);
 
     // 3. Selecting all existing attachments at `max` and pasting replaces them cleanly;
     //    rejected paste (e.g. HEIC in Live Chat) leaves selected text intact.
