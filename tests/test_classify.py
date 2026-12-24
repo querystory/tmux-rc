@@ -704,7 +704,8 @@ def test_working_prs_are_validated_bounded_and_deduped():
         {"repo": "example-org/example-app", "number": 0},
         "junk",
     ] + [{"repo": "querystory/tmux-rc", "number": n} for n in range(1, 12)]
-    r = classify(_pane(), "shipped example-org/example-app#4955, " + " ".join(f"#{n}" for n in range(1, 12)), _llm(
+    screen = "shipped example-org/example-app#4955, " + " ".join(f"#{n}" for n in range(1, 12))
+    r = classify(_pane(), screen, _llm(
         {"activity": "running", "working_prs": raw}), repository="querystory/tmux-rc")
     assert r["working_prs"][0] == {"repo": "example-org/example-app", "number": 4955}
     assert len(r["working_prs"]) == 8
