@@ -119,6 +119,15 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
         os.close(fd)
 
 
+def _prompt_capture_args(pane_id: str) -> list[str]:
+    """tmux command capturing the cursor's whole joined line for _PASSWORD_PROMPT."""
+    return ["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", "#{cursor_y}"]
+
+
+def _prompt_line(text: str) -> bool:
+    return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2]))
+
+
 def _password_prompt(pane_id: str, tty: str, shell_pid: str) -> bool:
     """A quiet reader (above) and the cursor's row ends in a password prompt (see
     Pane.secret). Raises one of _UNREADABLE when it can't tell; each caller picks its
@@ -128,11 +137,9 @@ def _password_prompt(pane_id: str, tty: str, shell_pid: str) -> bool:
     # The cursor's whole line: a narrow pane wraps a long prompt over several rows, which
     # -J joins. From the top of the screen and a few rows of history, so a prompt's start
     # is cut off only if the prompt is taller than the pane.
-    y = _run(["display-message", "-p", "-t", pane_id, "#{cursor_y}"]).strip()
-    line = _run(["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", y])
+    line = _run(_prompt_capture_args(pane_id))
     # ECHO again after the screen read: a prompt answered meanwhile left its row behind.
-    return bool(_PASSWORD_PROMPT.search(line.removesuffix("\n").rpartition("\n")[2])) \
-        and _quiet_reader(tty, shell_pid)
+    return _prompt_line(line) and _quiet_reader(tty, shell_pid)
 
 
 @dataclass(frozen=True)
@@ -180,9 +187,9 @@ class Pane:
         the row the cursor sits on ends in a password prompt. ICANON is not a signal:
         sudo keeps whatever mode it finds, and a tty a crashed app left raw (-icanon)
         is common in the field. Read once per pane listing: an ioctl on a pts the
-        daemon's own user owns, plus two tmux calls only when echo is off. Unknown
-        reads as no: this only picks the composer, and the send path decides for
-        itself."""
+        daemon's own user owns, plus one tmux call only when echo is off (piggybacked on
+        capture_pane during watcher ticks). Unknown reads as no: this only picks the
+        composer, and the send path decides for itself."""
         try:
             return _password_prompt(self.id, self.tty, self.pid)
         except _UNREADABLE:
@@ -955,13 +962,16 @@ def _bottom_viewport(out: str, width: int) -> str:
     return "\n".join([head + "\n".join(rows[1:cut]), mark, *rows[cut:]])
 
 
-def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False) -> str:
+def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
+                 *, pane: Pane | None = None) -> str:
     """Current visible text of a pane, most recent `lines` rows. `-p` prints to
     stdout, `-J` joins wrapped lines so long lines aren't split mid-word, `-e` keeps
     escape sequences so OSC 8 hyperlinks can be materialized before the rest are
     stripped. `mark_dim` (LLM-bound captures) labels the history/viewport boundary and
     re-encodes faint/gray runs as ⟪dim⟫ markers before stripping colors; phone-facing
-    snapshots skip it. The live view keeps colors instead: see capture_live."""
+    snapshots skip it. The live view keeps colors instead: see capture_live. When
+    `pane` is given and its `secret` cache is empty, a quiet-reader password-prompt
+    check rides the same tmux command queue so the watcher spawns no extra subprocess."""
     capture = ["capture-pane", "-p", "-J", "-e", "-t", pane_id]
     nonce = os.urandom(16).hex()  # tmux <3.5 vis-escapes C0 in display-message.
     args = [*capture, "-S", f"-{lines}"]
@@ -976,7 +986,29 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False) -
                 ";", *capture, "-S", "0",
                 ";", "display-message", "-p", "-t", pane_id,
                 "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"]
+    prompt_nonce = ""
+    if isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__:
+        try:
+            quiet = _quiet_reader(pane.tty, pane.pid)
+        except _UNREADABLE:
+            quiet = False
+        if quiet:
+            prompt_nonce = os.urandom(16).hex()
+            args = [*args, ";", "display-message", "-p", prompt_nonce,
+                    ";", *_prompt_capture_args(pane_id)]
+        else:
+            pane.__dict__["secret"] = False
     out = _run(args)
+    if prompt_nonce:
+        head, sep, prompt_out = out.rpartition(f"{prompt_nonce}\n")
+        if sep:
+            out = head
+            try:
+                pane.__dict__["secret"] = (
+                    _prompt_line(prompt_out) and _quiet_reader(pane.tty, pane.pid)
+                )
+            except _UNREADABLE:
+                pane.__dict__["secret"] = False
     if mark_dim:
         size, _, out = out.partition("\n")
         out = out if size != "0" else out[out.find(nonce):]

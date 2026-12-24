@@ -268,7 +268,7 @@ def _turn(said: str | None, text: str) -> str:
         fit.reflow_key(text.replace(tmux.VISIBLE_SCREEN, ""), " ").encode()).hexdigest()
 
 
-def _stamp_identity(s: dict, p: tmux.Pane) -> None:
+def _stamp_identity(s: dict, p: tmux.Pane, *, check_secret: bool = True) -> None:
     """Copy the pane's NAMES, NUMBERS and per-session focus onto a state dict. These
     live outside the captured text — an agent renames the title, tmux rename-window/
     -session changes the label, moving or closing windows renumbers the index, focus
@@ -296,7 +296,10 @@ def _stamp_identity(s: dict, p: tmux.Pane) -> None:
     s["window_name"] = p.window_name
     s["name"] = getattr(p, "name", "")  # the user's own name for it, which `title` already is
     s["session_active"] = p.session_active
-    s["secret"] = getattr(p, "secret", False)  # at a password prompt: see Pane.secret
+    if check_secret or "secret" in getattr(p, "__dict__", ()):
+        s["secret"] = getattr(p, "secret", False)  # at a password prompt: see Pane.secret
+    else:
+        s.setdefault("secret", False)
 
 
 def _append_events(log: list[dict], events: list[dict], ts: float) -> None:
@@ -1038,7 +1041,9 @@ class Watcher:
                                          {"tool": _host_tool(p) or "unknown", "activity": "unknown",
                                           "prs": [], "last_activity_at": _activity_ts(p)})}
                 s["tmux_active"] = p.id == focused
-                _stamp_identity(s, p)
+                # Don't trigger Pane.secret subprocesses before _tick_pane captures:
+                # prior cards keep their last flag; fresh ones fill in on capture.
+                _stamp_identity(s, p, check_secret=False)
                 states.append(s)
             self._publish_states(states, record_history=False)
         # Drain the forced-reparse requests for THIS pass in one atomic swap, so a
@@ -1094,7 +1099,7 @@ class Watcher:
                     "activity": "unknown",
                     "updated_at": time.time(),
                 }
-                _stamp_identity(s, p)  # no tmux_label yet ⇒ stamps label too
+                _stamp_identity(s, p, check_secret=False)  # no tmux_label yet ⇒ stamps label too
             if not self._parse_valid.get(p.id, True):
                 unread.add(p.id)
             states[index] = s
@@ -1838,7 +1843,7 @@ class Watcher:
         now = time.time()
         generation = self.pane_input_generation(pane.id)  # read first: later input wins
         captured = time.monotonic()  # and what _confirmed's second capture waits out
-        text = tmux.capture_pane(pane.id, mark_dim=True)
+        text = tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
         looked = time.monotonic()  # a resize begun before this may be in the capture
         fp = self.frame_fp(text)  # cheap to hold per pane; the checkpoint stores it too
         # First sighting since startup (or since a recycled id): resume from the

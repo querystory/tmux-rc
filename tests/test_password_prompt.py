@@ -88,8 +88,6 @@ def _send(monkeypatch, *, icanon, tcget, proc, ps, screen):
         calls.append(list(args))
         if "pane_tty" in args[-1]:
             return f"{tty} {SHELL}\n"
-        if "cursor_y" in args[-1]:
-            return "1\n"
         if args[0] == "capture-pane":
             return screen
         return ""
@@ -272,3 +270,125 @@ def test_when_every_lookup_fails_the_send_path_still_refuses(monkeypatch):
     )
     assert not sent
     assert _sent_text(calls) == []
+
+
+def test_password_prompt_uses_single_tmux_call(monkeypatch):
+    """_password_prompt expands #{cursor_y} inside capture-pane instead of calling
+    display-message first."""
+    calls = []
+    _install(monkeypatch, tcget=99999, proc=AssertionError("proc"), ps=AssertionError("ps"))
+    with _tty(icanon=False) as tty:
+        monkeypatch.setattr(tmux, "_run", lambda args: calls.append(list(args)) or PASSWORD)
+        assert tmux._password_prompt("%9", tty, SHELL) is True
+    assert calls == [["capture-pane", "-p", "-J", "-t", "%9", "-S", "-8", "-E", "#{cursor_y}"]]
+
+
+def _marked_capture(args, screen, prompt_screen=None):
+    """Fake _run for capture_pane(mark_dim=True) with optional piggybacked prompt capture."""
+    out = f"0\n{args[19]}\n{screen}\n-1 80 0\n"
+    if prompt_screen is not None and len(args) > 38:
+        out += f"{args[38]}\n{prompt_screen}"
+    return out
+
+
+@pytest.mark.parametrize(("screen", "want"), [(TUI, False), (PASSWORD, True)])
+def test_capture_pane_piggybacks_secret_on_quiet_reader(monkeypatch, screen, want):
+    """Quiet-reader panes piggyback the cursor-row prompt check onto capture_pane's
+    single tmux call so Pane.secret and _stamp_identity spawn no extra subprocess."""
+    calls = []
+    _install(monkeypatch, tcget=99999, proc=AssertionError("proc"), ps=AssertionError("ps"))
+    with _tty(icanon=False) as tty:
+        pane = tmux.Pane("work", "0", "work", "0", "%9", "node", "t", pid=SHELL, tty=tty)
+        monkeypatch.setattr(
+            tmux, "_run",
+            lambda args: calls.append(list(args)) or _marked_capture(args, screen, screen),
+        )
+        tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
+        assert len(calls) == 1
+        assert "#{cursor_y}" in calls[0][-1]
+        assert pane.secret is want
+        assert len(calls) == 1  # cached on pane: no second tmux subprocess
+
+
+def test_capture_pane_echoing_pane_skips_prompt_capture(monkeypatch):
+    """An echoing tty rules out a password prompt locally; capture_pane appends nothing."""
+    calls = []
+    master, slave = os.openpty()
+    try:
+        attr = termios.tcgetattr(slave)
+        attr[3] |= termios.ECHO
+        termios.tcsetattr(slave, termios.TCSANOW, attr)
+        pane = tmux.Pane("work", "0", "work", "0", "%9", "bash", "t",
+                         pid=SHELL, tty=os.ttyname(slave))
+        monkeypatch.setattr(
+            tmux, "_run",
+            lambda args: calls.append(list(args)) or _marked_capture(args, PASSWORD),
+        )
+        tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
+        assert len(calls) == 1
+        assert calls[0][-1] == "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"
+        assert pane.secret is False
+        assert len(calls) == 1
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+def test_capture_pane_rechecks_echo_after_capture(monkeypatch):
+    """A prompt answered during capture_pane turns ECHO back on before the post-check."""
+    states = iter([True, False])
+    monkeypatch.setattr(tmux, "_quiet_reader", lambda tty, pid: next(states))
+    pane = tmux.Pane("work", "0", "work", "0", "%9", "sudo", "t", pid=SHELL, tty="/dev/pts/9")
+    monkeypatch.setattr(tmux, "_run", lambda args: _marked_capture(args, PASSWORD, PASSWORD))
+    tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
+    assert pane.secret is False
+
+
+def test_watcher_tick_reads_secret_without_extra_tmux_calls(monkeypatch):
+    """Both prepublish and steady-state ticks (including _finish with bootstrap state)
+    populate state['secret'] from capture_pane with zero standalone secret tmux calls."""
+    from openbus import watcher as W
+
+    _install(monkeypatch, tcget=99999, proc=MISS, ps=AssertionError("ps"))
+    with _tty(icanon=False) as tty_tui, _tty(icanon=False) as tty_pw:
+        screens = {"%1": TUI, "%2": PASSWORD}
+
+        def make_panes():
+            return [
+                tmux.Pane("work", "0", "tui", "0", "%1", "node", "t", pid=SHELL, tty=tty_tui),
+                tmux.Pane("work", "1", "pw", "0", "%2", "sudo", "t", pid=SHELL, tty=tty_pw),
+            ]
+
+        captures = []
+
+        def fake_run(args):
+            captures.append(list(args))
+            pid = args[3]
+            return _marked_capture(args, screens[pid], screens[pid])
+
+        monkeypatch.setattr(tmux, "_run", fake_run)
+        monkeypatch.setattr(tmux, "server_running", lambda: True)
+        monkeypatch.setattr(tmux, "list_panes", make_panes)
+        monkeypatch.setattr(tmux, "active_pane_id", lambda: "%1")
+        monkeypatch.setattr(tmux, "pane_uid", lambda p: f"srv:1:{p.id}")
+        monkeypatch.setattr(
+            W, "classify",
+            lambda p, text, **_kw: {"pane_id": p.id, "activity": "idle", "events": [],
+                                    "tool": "codex"},
+        )
+        w = W.Watcher(None, use_llm=False)
+        monkeypatch.setattr(w, "_pane_event", lambda *a, **kw: None)
+        # Seed bootstrap records so _finish exercises its own _stamp_identity call too.
+        w._boot["%1"] = {"summary": "s1", "name": "n1", "tool": "codex", "ts": 0, "seq": 0}
+        w._boot["%2"] = {"summary": "s2", "name": "n2", "tool": "codex", "ts": 0, "seq": 0}
+
+        # Tick 1 (prepublish=True): one capture per pane, zero extra secret calls.
+        w._tick()
+        assert len(captures) == 2
+        assert [s["secret"] for s in w.states] == [False, True]
+
+        # Tick 2 (steady-state cached path): still one capture per pane, zero extra calls.
+        captures.clear()
+        w._tick()
+        assert len(captures) == 2
+        assert [s["secret"] for s in w.states] == [False, True]

@@ -84,6 +84,19 @@ tty.setraw(0); sys.stdin.read(1)'""")
     assert _until(lambda: tmux.capture_pane(shell).rstrip().endswith("Password:"))
     assert not pane(shell).secret
 
+    # Piggybacked capture_pane(mark_dim=True, pane=p) reads secret in the same single
+    # tmux call so _stamp_identity spawns zero extra tmux subprocesses per pane.
+    for pane_id, expected in ((prompt, True), (canonical, True), (echoing, False),
+                              (raw, False), (shell, False)):
+        fresh = pane(pane_id)
+        private_tmux.argvs.clear()
+        tmux.capture_pane(fresh.id, mark_dim=True, pane=fresh)
+        assert len(private_tmux.argvs) == 1
+        stamped = {}
+        watcher._stamp_identity(stamped, fresh)
+        assert stamped["secret"] is expected
+        assert len(private_tmux.argvs) == 1
+
     state = {}
     watcher._stamp_identity(state, pane(prompt))
     assert state["secret"] is True
