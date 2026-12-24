@@ -76,6 +76,9 @@ def test_offers_are_the_models_text_held_to_the_screen():
     nbsp = "! echo a\u00a0\nb"  # a no-break space at a wrap is the command's, not padding
     assert classify_mod.screen_offers([nbsp], "● Run:\n\n  ! echo a\u00a0\n  b\n\n❯ ") == [
         "! echo a\u00a0 b"]
+    # A no-break space ending the command is the filename's, so it is kept too.
+    assert classify_mod.screen_offers(["! stat -- draft\u00a0"], "● Run:\n\n  ! stat -- draft\u00a0\n\n❯ ") == [
+        "! stat -- draft\u00a0"]
     # A command bash cannot read whole, or one ending in a continuation, is no offer.
     for row in ("! for k in a b", "! make deploy \\"):
         assert classify_mod.screen_offers([row], f"● Then:\n\n  {row}\n\n❯ ") == []
