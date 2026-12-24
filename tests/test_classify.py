@@ -148,7 +148,7 @@ def _llm(payload):
 def test_bootstrap_shapes_result_and_flags_history():
     r = bootstrap(
         _pane(),
-        "…",
+        "… gh pr create: #245",
         _llm(
             {
                 "name": "  tmux-rc overhaul  ",
@@ -367,7 +367,12 @@ TTY, NULL = "/dev/pts/1", "/dev/null"
     # the outermost agent wins: omp running `codex exec` is still omp
     ("sh", "π ⠧ x", "10", {"11": ("omp", "10", TTY, "10"),
                             "12": ("codex exec x", "10", TTY, "11")}, "omp"),
-    # agents side by side under one wrapper prove neither: the model decides
+    # an agent stopped without leaving the wrapper's group is not in front
+    ("sh", "x", "10", {"11": ("codex", "10", TTY, "10", "T")}, "opencode"),
+    # two of the same agent in one pipeline agree on the tool
+    ("node", "x", "10", {"11": ("node /opt/bin/claude -p", "10", TTY, "10"),
+                         "12": ("node /opt/bin/claude -p", "10", "pipe:[7]", "10")}, "claude"),
+    # different agents side by side under one wrapper prove neither: the model decides
     ("sh", "x", "10", {"11": ("claude", "10", TTY, "10"),
                        "12": ("codex", "10", TTY, "10")}, "opencode"),
 ])
@@ -375,8 +380,8 @@ def test_host_tool_walks_only_the_foreground_group(monkeypatch, command, title, 
                                                    tree, tool):
     tree = {"10": ("bash", "10", TTY, "1"), **tree}
     proc = {}
-    for pid, (argv, group, _stdin, parent) in tree.items():
-        proc[pid, "stat"] = f"{pid} (x) S {parent} {group} 10 0 {foreground}"
+    for pid, (argv, group, _stdin, parent, *state) in tree.items():
+        proc[pid, "stat"] = f"{pid} (x) {(state or ['S'])[0]} {parent} {group} 10 0 {foreground}"
         proc[pid, "cmdline"] = argv.replace(" ", "\0")
         kids = parent, f"task/{parent}/children"
         proc[kids] = f"{proc.get(kids, '')} {pid}"
@@ -699,7 +704,8 @@ def test_working_prs_are_validated_bounded_and_deduped():
         {"repo": "example-org/example-app", "number": 0},
         "junk",
     ] + [{"repo": "querystory/tmux-rc", "number": n} for n in range(1, 12)]
-    r = classify(_pane(), "shipped example-org/example-app#4955", _llm(
+    screen = "shipped example-org/example-app#4955, " + " ".join(f"#{n}" for n in range(1, 12))
+    r = classify(_pane(), screen, _llm(
         {"activity": "running", "working_prs": raw}), repository="querystory/tmux-rc")
     assert r["working_prs"][0] == {"repo": "example-org/example-app", "number": 4955}
     assert len(r["working_prs"]) == 8
@@ -748,6 +754,15 @@ def test_working_pr_repo_is_the_panes_origin_or_written_with_its_number():
                  repository="acme/shop-app", known=("acme/Demo",))
     assert {"repo": "acme/demo", "number": 212} in r["working_prs"]
     assert {"repo": "acme/ops-scripts", "number": 212} not in r["working_prs"]
+
+
+def test_a_short_sha_of_digits_is_no_working_pr():
+    # The model read the pushed commit's short sha, all digits up front, as a PR number.
+    screen = "Pushed paste-images (481302e) to origin; opened #57.\nmain is at 90e1f3a."
+    guessed = [{"repo": "acme/shop-app", "number": n} for n in (481302, 57, 90)]
+    r = classify(_pane(), screen, _llm({"activity": "idle", "working_prs": guessed}),
+                 repository="acme/shop-app")
+    assert r["working_prs"] == [{"repo": "acme/shop-app", "number": 57}]
 
 
 def test_gh_hint_url_grounds_no_working_pr():

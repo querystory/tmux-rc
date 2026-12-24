@@ -25,6 +25,8 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
     request(`/api/history/panes?since=${midnight()}`).then(d => { if (d.since === midnight()) data = d; }, () => { at -= MIN / 2; })
       .finally(() => { loading = false; changed(); });
   }
+  // A live pane by its uid after the tmux server's (history.pane_key), which the fetch names:
+  // after a reboot an ended pane can share a live one's id and pid on another server.
   const key = p => !String(p.pane_id).includes(':') && `${p.pane_id}:${p.birth ?? 'unknown'}`; // a peer's ids carry its name
   const names = new Map(live.map(p => [key(p), paneName(p)]));
   if (busy || unchanged(root, [data, !data && loading, String(scope.tools), scope.session, ...[...names].flat()])) return;
@@ -52,7 +54,7 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   const time = (s, second) => clock(d.since + s * 1000, second);
   const all = d.panes.filter(p => (!scope.tools?.length || scope.tools.includes(p.tool)) && (!scope.session || p.session === scope.session)).map(p => ({
     ...p, busy: p.runs.reduce((t, [a, b, s]) => t + (s === IDLE ? 0 : b - a), 0),
-    title: names.get(p.uid.split(':').slice(-2).join(':')), end: p.runs.at(-1)[1],
+    title: p.uid.startsWith(`${d.server}:`) && names.get(p.uid.slice(d.server.length + 1)) || '', end: p.runs.at(-1)[1],
   }));
   // A row per pane in each session and tool it had, by session, the busiest first. Panes idle
   // all day fold into one line.
@@ -99,6 +101,7 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
     range.value = Math.floor(cursor / 60);
     line.style.left = `calc(var(--label) + (100% - var(--label)) * ${cursor / E})`;
     readout.textContent = time(cursor);
+    range.setAttribute('aria-valuetext', readout.textContent); // spoken, for the minute's number
     const n = countsAt(cursor);
     counts.replaceChildren(...ORDER.filter(i => n[i]).map(i => { const c = state(i, ` ${STATES[i]}`); c.prepend(el('b', '', String(n[i]))); return c; }));
     if (!n.some(Boolean)) counts.append(el('span', 'muted', within(d.covered, cursor) ? 'No panes' : 'No observation'));
@@ -145,9 +148,15 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
     if (Number.isNaN(i) || (!step && to === undefined)) return;
     e.preventDefault();
     if (step) { set(cursor + step); read(rows[i], cursor); stop(); } // the time first: stopping may redraw from it
-    else if (rows[to]) { e.target.setAttribute('tabindex', -1); rows[to].bar.setAttribute('tabindex', 0); rows[to].bar.focus(); }
+    else rows[to]?.bar.focus();
   };
-  field.addEventListener('focusin', e => { const r = rows[e.target.dataset?.row]; if (r) read(r, cursor); });
+  // A row focused, by the arrows or a click, becomes the rows' one tab stop and reads at the cursor.
+  field.addEventListener('focusin', e => {
+    const r = rows[e.target.dataset?.row];
+    if (!r) return;
+    for (const x of rows) x.bar.setAttribute('tabindex', x === r ? 0 : -1);
+    read(r, cursor);
+  });
   play.onclick = () => {
     if (timer) return stop();
     if (cursor >= E - 0.5) set(0);

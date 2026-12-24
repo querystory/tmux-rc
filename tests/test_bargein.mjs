@@ -187,3 +187,74 @@ test("an even phrase late in a long request with pauses is still speech", () => 
   }
   assert.deepEqual(acts, ["duck", "stop"]);
 });
+
+test("Live's echo is not learned as the room's noise", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 60; i++) heard(0.035, 0.14);  // over a second of Live echoing back
+  for (let i = 0; i < 20; i++) { const act = heard(0.065, 0.02); if (act) acts.push(act); }
+  assert.deepEqual(acts, ["duck", "stop"]);  // speech over a quieter stretch is still heard
+});
+
+test("a steady room under Live's voice is not taken for its echo", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.01, 0);  // a room at 0.01
+  for (let i = 0; i < 100; i++) heard(0.012, 0.1);  // two seconds of Live, mild echo
+  for (let i = 0; i < 100; i++) { const act = heard(0.01, 0.02); if (act) acts.push(act); }
+  assert.deepEqual(acts, []);  // the same room under quieter playback starts nothing
+});
+
+test("a room that goes quiet under Live's voice is followed down", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.04, 0);  // a fan at 0.04
+  for (let i = 0; i < 40; i++) heard(0.004, 0.02);  // the fan stops, and stays off, under Live
+  for (let i = 0; i < 20; i++) { const act = heard(0.055, 0.02); if (act) acts.push(act); }
+  assert.deepEqual(acts, ["duck", "stop"]);
+});
+
+test("a brief dip in the room under Live's voice does not lower its floor", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.01, 0);  // a room at 0.01
+  for (let i = 0; i < 10; i++) heard(0.001, 0.02);  // a 200 ms dip under a quiet reply
+  for (let i = 0; i < 50; i++) { const act = heard(0.01, 0.02); if (act) acts.push(act); }
+  assert.deepEqual(acts, []);  // the room's return starts nothing
+});
+
+test("separate short dips in the room under Live's voice do not add up", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.01, 0);
+  for (let r = 0; r < 5; r++) {  // dips of 200 ms, each ended by a loud short sound
+    for (let i = 0; i < 10; i++) heard(0.001, 0.02);
+    heard(0.12, 0.02);
+  }
+  for (let i = 0; i < 50; i++) { const act = heard(0.01, 0.02); if (act) acts.push(act); }
+  assert.ok(!acts.includes("duck") && !acts.includes("stop"), acts.join());  // a release at most
+});
+
+test("audio skipped as too late splits what must be heard throughout", () => {
+  const frames = (heard, level, played, n) => {
+    const acts = [];
+    for (let i = 0; i < n; i++) { const act = heard(level, played); if (act) acts.push(act); }
+    return acts;
+  };
+  // A burst, quiet, skipped audio, quiet and a burst: no two-part stop.
+  let heard = bargeIn();
+  frames(heard, 0.001, 0, 100);
+  assert.deepEqual([...frames(heard, 0.1, 0.01, 8), ...frames(heard, 0.001, 0.01, 3)], ["duck"]);
+  heard.skipped();
+  assert.deepEqual([...frames(heard, 0.001, 0.01, 1), ...frames(heard, 0.1, 0.01, 5)], []);
+  // Stopped: quiet before and after a skip is not the continuous quiet that ends it.
+  heard = bargeIn();
+  frames(heard, 0.001, 0, 100);
+  assert.ok(frames(heard, 0.1, 0.01, 15).includes("stop"));
+  assert.deepEqual(frames(heard, 0.001, 0.01, 12), []);  // 240 ms
+  heard.skipped();
+  assert.deepEqual(frames(heard, 0.001, 0.01, 4), []);  // 80 ms more: not yet
+  assert.deepEqual(frames(heard, 0.001, 0.01, 12), ["ended"]);
+  // Two dips below the room under Live's voice, parted by skipped audio, are not one long
+  // enough to lower the room: its noise coming back is still the room.
+  heard = bargeIn();
+  frames(heard, 0.01, 0, 100);
+  frames(heard, 0.002, 0.005, 19); heard.skipped(); frames(heard, 0.002, 0.005, 19);
+  assert.deepEqual(frames(heard, 0.01, 0.005, 20), []);
+});

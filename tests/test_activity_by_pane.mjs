@@ -1,5 +1,6 @@
-// Activity by pane keeps the keyboard's place across a refetch: the row last read stays the rows'
-// tab stop after the slider moves the time and the day's history is redrawn. Needs the Makefile's
+// Activity by pane keeps the keyboard's place. Across a refetch, the row last read stays the rows'
+// tab stop after the slider moves the time and the day's history is redrawn; leaving the view
+// lands on the "By pane" button that opened it. Needs the Makefile's
 // Playwright (make screenshots installs it); skipped without it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -18,6 +19,8 @@ test("a refetch keeps the row last read as the tab stop", { skip: !demo && "no P
     await page.keyboard.press("Shift+Tab");
     assert.equal(await focused(), "af-range");
     await page.keyboard.press("ArrowRight"); // a new time, which closes the row's tip
+    const [spoken, shown] = await page.evaluate(() => [document.querySelector(".af-range").getAttribute("aria-valuetext"), document.querySelector(".af-now time").textContent]);
+    assert.match(spoken, /^\d\d:\d\d/); assert.equal(spoken, shown); // the clock time, not the minute's number
     // A minute on, the next render refetches the day and redraws the view.
     const now = await page.evaluate(() => Date.now()), slider = await page.$("#dash-page .af-range");
     await page.clock.setSystemTime(now + 61000);
@@ -28,5 +31,33 @@ test("a refetch keeps the row last read as the tab stop", { skip: !demo && "no P
     assert.equal(await focused(), "af-range");
     await page.keyboard.press("Tab");
     assert.equal(await focused(), "1");
+  } finally { await api.close(); }
+});
+
+test("a row focused by a click becomes the one tab stop", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open({ width: 1440, height: 900 }, "light", "#view=panes");
+    await page.waitForSelector("#dash-page .af-row");
+    await page.locator("#dash-page .af-row").nth(1).click();
+    await page.keyboard.press("ArrowDown");
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#dash-page .af-row")].flatMap((n) => n.tabIndex ? [] : [n.dataset.row])), ["2"]);
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.className), "af-range");
+  } finally { await api.close(); }
+});
+
+test("leaving the view focuses By pane, though the card had folded to its strip", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light", "#view=dashboard");
+    await page.waitForSelector("#activity-card.compact");
+    await page.evaluate(() => { location.hash = "view=panes"; });
+    await page.waitForSelector("#dash-page .af-row");
+    await page.evaluate(() => history.back());
+    await page.waitForFunction(() => !document.querySelector("#dash-page .af-row"));
+    await page.waitForTimeout(500); // the fold's observer has had its say
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.key), "details:Activity");
+    assert.equal(await page.locator("#activity-card.compact").count(), 0);
   } finally { await api.close(); }
 });

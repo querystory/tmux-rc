@@ -790,7 +790,9 @@ def _running(folder: str) -> str | None:
             if hidden else None)
 
 
-_looked: dict[str, float] = {}  # worktree -> when its session was last looked for
+# (worktree, launch) -> when its session was last looked for: a Continue's own launch is
+# looked for at once, not after the retry the conversation before it was waiting on.
+_looked: dict[tuple, float] = {}
 
 
 def _sessions(entries: list[dict]) -> dict[str, dict]:
@@ -798,14 +800,15 @@ def _sessions(entries: list[dict]) -> dict[str, dict]:
     agent-history's index: only that agent ever worked in its worktree, so the first session
     there is its own. Antigravity keeps each folder's latest conversation itself."""
     now = time.time()
-    due = {e["worktree"]: e["icon"] for e in entries
+    due = {(e["worktree"], e.get("started")): e["icon"] for e in entries
            if e["icon"] in {*agent_history.RESUMABLE, "antigravity"} and e.get("birth")
            and not e.get("session")
-           and ((at := _looked.get(e["worktree"])) is None
+           and ((at := _looked.get((e["worktree"], e.get("started")))) is None
                 or (now - at > RETRY and now - e["started"] < YOUNG))}
     if not due:
         return {}
     _looked.update(dict.fromkeys(due, now))
+    due = {cwd: icon for (cwd, _), icon in due.items()}
     # Codex has no hook that indexes a session as it goes, and each account has its own.
     live_in = [h for e in entries if due.get(e["worktree"]) == "codex" for h in (
         str(plan_usage.home("codex", plan_usage.pane_env(e["birth"], "codex"))), e.get("home"))
@@ -840,6 +843,13 @@ def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[s
     return {p["name"]: p["inode"] for p in pages if (p["created"] or 0) >= begun
             and p["by"] not in taken
             and any(f"/scratch/{name}/" in told for name in (p["name"], quote(p["name"])))}
+
+
+def owners(states: list[dict]):
+    """owner for the pages of one look at scratch: only a folder some run made is looked up,
+    as made_by asks for every page whose writer no pane runs."""
+    made = {n for r in runs() for e in everyone(r) for n in e.get("made") or {}}
+    return lambda page: owner(page, states) if page["name"] in made else None
 
 
 def owner(page: dict, states: list[dict]) -> dict | None:
@@ -906,10 +916,16 @@ def observe(states: list[dict], names: dict[str, str | None] | None = None) -> N
                 new["work"] = _work(e | {k: v for k, v in new.items() if v})
             new = {k: v for k, v in new.items() if v and e.get(k) != v}
             if new:
-                noted.append((run["id"], n, (e["worktree"], e.get("birth")), new))
+                noted.append((run["id"], n, _launch(e), new))
     for run_id, n, at, new in noted:  # not its successor's, nor a pane Continue opened since
         change(run_id, lambda r, n=n, new=new, at=at: (
-            (e := everyone(r)[n])["worktree"], e.get("birth")) == at and e.update(new))
+            _launch(e := everyone(r)[n]) == at and e.update(new)))
+
+
+def _launch(e: dict) -> tuple:
+    """Which launch of an entry's agent: a pane Continue opens may get a recycled pid as its
+    birth, but never the same server, pane and start."""
+    return e["worktree"], e.get("server"), e.get("pane"), e.get("birth"), e.get("started")
 
 
 def _work(e: dict) -> dict | None:

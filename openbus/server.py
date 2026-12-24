@@ -108,6 +108,7 @@ from . import (  # noqa: E402
     llm,
     llm_compatible,
     mentions,
+    merge_nudge,
     plan_usage,
     pr_export,
     pull_requests,
@@ -722,7 +723,8 @@ async def lifespan(app: FastAPI):
     app.state.pr_lines = PrLines()
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
-             asyncio.create_task(side_by_side.run(app.state.watcher, names))]
+             asyncio.create_task(side_by_side.run(app.state.watcher, names)),
+             asyncio.create_task(_nudging())]
     if app.state.scratch_index:
         tasks.append(asyncio.create_task(app.state.scratch_index.run()))
     if app.state.fleet:
@@ -763,6 +765,10 @@ app = FastAPI(
     redoc_url="/apiredoc" if _api_docs else None,
     telemetry={"auto_configure": False},
 )
+# Here, not in lifespan: GET /api/prs shows its holds whether or not the daemon's loops run.
+app.state.nudge = merge_nudge.Nudge(accounts.store_path().with_name("merge-nudge.json"),
+                                    lambda m: app.state.push.sender.send(m),
+                                    lambda: app.state.watcher.nudge())
 # Terminal frames are ~13KB raw but ~4.6x compressible (mostly repeated text/escapes).
 # The live stream sends one every screen change — gzip drops it to ~2.8KB, turning a
 # busy pane's ~100KB/s into ~22KB/s. minimum_size skips tiny replies (no-change frames).
@@ -1059,7 +1065,7 @@ def get_history(window: str = "24h", lead: str | None = None, before: float | No
 def get_pane_runs(since: float):
     """Each pane's states since `since` (epoch ms; the client's midnight): history.pane_runs."""
     try:
-        return _history().pane_runs(since / 1000)
+        return _history().pane_runs(since / 1000, server=tmux.server_uid())
     except ValueError:
         raise HTTPException(400, "since is epoch milliseconds within the last 26 hours") from None
 
@@ -1152,6 +1158,18 @@ def _live(pane_id: str) -> tuple[str, int, str, str | None]:
     return text, top, screen, _answer_token(s) if shown else None
 
 
+async def _nudging() -> None:
+    """The merge nudge's look at the Ready list (merge_nudge.py): reading it keeps it fresh."""
+    while True:
+        await asyncio.sleep(merge_nudge.EVERY)
+        if not app.state.pr_board.export.source:  # no export: no PR is ever Ready
+            continue
+        try:
+            await asyncio.to_thread(lambda: app.state.nudge.check(get_prs()))
+        except Exception:
+            logger.warning("merge nudge failed", exc_info=True)
+
+
 @app.get("/api/prs")
 def get_prs(of: Annotated[list[str] | None, Query(max_length=64)] = None):
     """The Pull requests page (pull_requests.py): the PRs that come from the panes. Answers at
@@ -1160,8 +1178,25 @@ def get_prs(of: Annotated[list[str] | None, Query(max_length=64)] = None):
     states, held = app.state.watcher.states, getattr(app.state, "worktrees", None)
     read = app.state.pr_board.read(states, held.rows if held and held.scanned else None, *(
         [pull_requests.INDEX] if of else []))
-    return pull_requests.report(
-        read, states, {key for link in of if (key := pull_requests.key_of(link))} if of else None)
+    return app.state.nudge.annotate(pull_requests.report(
+        read, states, {key for link in of if (key := pull_requests.key_of(link))} if of else None))
+
+
+class HoldBody(BaseModel):
+    repo: str = Field(max_length=200)
+    number: int
+    head: str = Field(max_length=80)
+    reason: str = Field("", max_length=2000)
+    until: float | None = Field(None, allow_inf_nan=False, ge=0, le=4e9)  # a Later: when it ends
+
+
+@app.post("/api/prs/hold")
+def hold_pr(body: HoldBody):
+    """The user's Not yet or Later on a Ready PR (merge_nudge.Nudge.hold)."""
+    try:
+        return app.state.nudge.hold(body.repo, body.number, body.head, body.reason, body.until)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 @app.get("/api/prs/diff")
@@ -1286,6 +1321,7 @@ def _state() -> dict:
         "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
         "scratch_rev": push.recent_rev if push else "",  # Recent scratch's: changed, read it again
+        "nudge": app.state.nudge.shown,  # the Ready PRs that have waited (merge_nudge.py)
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
@@ -2840,7 +2876,10 @@ def expunge_preview(pane_id: str, birth: str):
         if isinstance(e.__cause__, expunge.Empty):
             return {"nothing": True}
         raise
-    return {"harness": s.harness, "session_id": s.session_id,
+    size = None  # the transcript's, for Move's consent; unreadable just goes unnamed
+    with suppress(OSError, ValueError):
+        size = sum(p.stat().st_size for p in handoff.transcript_paths(s))
+    return {"harness": s.harness, "session_id": s.session_id, "size": size,
             "files": [p.name for p in own], "shared": [p.name for p in shared]}
 
 
@@ -3792,8 +3831,9 @@ if _scratch_dir:
         Their accounts aren't asked for: Links shows none."""
         if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
             raise HTTPException(503, "the daemon is starting; try again")
-        made = scratch.made_by(Path(_scratch_dir), pane_id, list(app.state.watcher.states), [],
-                               _pane_of)
+        states = list(app.state.watcher.states)
+        made = scratch.made_by(Path(_scratch_dir), pane_id, states, [], _pane_of,
+                               side_by_side.owners(states))
         # An app from before asks again soon only on a 503: pages that may be wrong, or none yet.
         if not pending and (made["stale"] or (made["pending"] and not made["pages"])):
             raise HTTPException(503, "still matching; try again")
@@ -3857,22 +3897,34 @@ if _scratch_dir:
         _audit(request, f"scratch_{body.action}", "-", ",".join(done))
         return {"done": done}
 
-    _waking: dict[str, asyncio.Event] = {}  # session -> set at its resumed agent's prompt
-
     @app.get("/api/scratch/{name}/pane")
     async def scratch_pane(name: str, archived: bool = False) -> dict:
-        """scratch_maker, but a page whose conversation Resume is still waking is answered
-        once its agent is at its prompt (or READY passes), so no device sends to an agent
-        still starting. Marked by conversation from before the window opens: its pane can be
-        found before resume returns it. A pick (PUT) never waits."""
-        def waking() -> asyncio.Event | None:  # blocking: it reads the folder
+        """scratch_maker, but a page whose conversation was just reopened, here or by Live
+        Mode, is answered once its agent is at its prompt (live.starting), so no device sends
+        to an agent still starting. Held no longer than a tunnelled request may be, then
+        `waking`: ask again. The mark is looked for after the pane is, so a launch begun
+        during the lookup counts. A page the user moved (PUT) never waits, once the pane
+        found is the one they picked."""
+        until = asyncio.get_running_loop().time() + LIVE_HOLD_SECONDS
+
+        def look() -> tuple[dict, asyncio.Event | None, tuple | None]:
+            to = scratch_maker(name, archived)
             page = {} if archived else scratch.named(Path(_scratch_dir), name) or {}
-            if name in scratch.bound(list(app.state.watcher.states)):
-                return None  # the user moved it to a pane of their choice: never the waking one's
-            return _waking.get(page.get("session_id"))
-        if (wait := await asyncio.to_thread(waking)) is not None:
-            await wait.wait()
-        return await asyncio.to_thread(scratch_maker, name, archived)
+            states = list(app.state.watcher.states)
+            pick = scratch.bound(states).get(name)
+            return to, live.starting.get(page.get("session_id")), pick and next(
+                (pick, s.get("birth")) for s in states if s.get("pane_id") == pick)
+        while True:
+            to, up, picked = await asyncio.to_thread(look)
+            if up is None or picked == (to.get("pane"), to.get("birth")):
+                return to
+            if picked:  # during the lookup: look again
+                continue
+            try:
+                async with asyncio.timeout_at(until):
+                    await up.wait()
+            except TimeoutError:
+                return {"waking": True}
 
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
@@ -3883,22 +3935,30 @@ if _scratch_dir:
             page = scratch.named(scratch.archive(root), name) or {}
             return {"title": page.get("title"), "icon": page.get("icon")}
         watcher = app.state.watcher
+        if not watcher.booted():  # no panes yet: not "its agent is gone" (offering Resume)
+            raise HTTPException(503, "the daemon is starting; try again")
         states = list(watcher.states)
         pane = scratch.maker(root, name, states, lambda entry: live.running_pane(entry, watcher),
-                             lambda page: side_by_side.owner(page, states)) or {}
+                             side_by_side.owners(states)) or {}
         live_page = scratch.named(root, name)
         page = live_page or scratch.named(scratch.archive(root), name) or {}
         sid = (live_page or {}).get("session_id")
-        if not pane and sid and (resumed := live.resumed_at(sid)):
-            # Resume's own pane, where agent-history's scan can't see it running (a Claude
-            # config dir outside it): bound to nothing, it ends with that process, so a
-            # snapshot of an earlier occupant of its id is not it
-            pane = next((s for s in states if (s.get("pane_id"), s.get("birth")) == resumed), {})
-        return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
-                # with no pane, the conversation Resume would reopen: a live page's, where a
-                # window can open, that resume would open or find (live.refusal)
-                "session": None if pane or not sid or os.environ.get("TMUXRC_TARGET") or
-                live.refusal(agent_history.get(sid) or {"running_unknown": True}) else sid,
+        resumed = None if pane or not sid else live.resumed_at(sid)
+        elsewhere = False
+        if resumed and (seen := next((s for s in states if (
+                s.get("pane_id"), s.get("birth")) == resumed), None)):
+            # Resume's own pane (not an earlier occupant of its id), where agent-history's scan
+            # can't see it running: the page's only while it still shows this conversation
+            elsewhere = live.showing(sid, watcher) != resumed[0]
+            pane = {} if elsewhere else seen
+        offer = None  # with no pane, the conversation Resume would reopen: a live page's, where
+        # a window can open (not while Resume's pane, showing another, would be all it found)
+        if not pane and sid and not elsewhere and not os.environ.get("TMUXRC_TARGET"):
+            entry = agent_history.get(sid) or {"running_unknown": True}
+            at = resumed[0] if resumed else (
+                entry.get("running") and live.running_pane(entry, watcher))
+            offer = None if live.refusal(entry, at) else sid  # only what resume would open or find
+        return {"pane": pane.get("pane_id"), "birth": pane.get("birth"), "session": offer,
                 "about": scratch.about(root, name), "title": page.get("title"),
                 "icon": page.get("icon")}
 
@@ -3932,41 +3992,27 @@ if _scratch_dir:
         _audit(request, "scratch_move", body.pane, name[:120])
         return scratch_maker(name)
 
-    _resuming = asyncio.Lock()  # a second tap, from any device, waits out the first's wait
-
     @app.post("/api/scratch/{name}/resume")
     async def scratch_resume(name: str, request: Request, session: str = "") -> dict:
         """Reopen `session`, the conversation that made a scratch folder whose pane has closed
-        (only while the folder still names it), as Live Mode resumes one (live.resume), and
-        once its agent is at its prompt (restore.ready) answer as GET .../pane: the gallery
-        follows a session to its new pane (scratch.resolve), so nothing is bound."""
+        (only while the folder still names it), as Live Mode resumes one (live.resume, which
+        never starts it twice). Answered as soon as its window is open: GET .../pane then
+        says where it is, once its agent is at its prompt. The gallery follows a session to
+        its new pane (scratch.resolve), so nothing is bound."""
         refuse = partial(_refuse, request, "scratch_resume", name[:120])
         _single_pane(refuse, "a resumed conversation")
-        async with _resuming:
-            if (to := await asyncio.to_thread(scratch_maker, name))["pane"]:
-                return to  # resumed meanwhile
-            page = await asyncio.to_thread(scratch.named, Path(_scratch_dir), name) or {}
-            if not page.get("session_id"):
-                refuse(409, "no conversation was recorded for this page")
-            if page["session_id"] != session:
-                refuse(409, "this page has changed since it was opened: open it again")
-            _waking[session] = asyncio.Event()  # before its pane can be found: scratch_pane
-            try:
-                found = await live.resume(session, app.state.watcher, {})
-                if not (pane := found.get("pane_id")):
-                    refuse(409, found["reason"])
-                # one just opened here or by Live Mode: not yet seen
-                if found["status"] == "opened" or not any(
-                        s.get("pane_id") == pane for s in app.state.watcher.states):
-                    await restore.ready(app.state.watcher, pane, lambda: live.resumed_pane(
-                        session) == pane if found["status"] == "opened" else bool(
-                        tmux.pane_pid(pane)) and not tmux.pane_dead(pane))
-            finally:
-                _waking.pop(session).set()
-            if not (to := await asyncio.to_thread(scratch_maker, name))["pane"]:  # or it exited
-                refuse(409, "its conversation came back in no pane this page can confirm")
-            _audit(request, "scratch_resume", pane, name[:120])
-            return to
+        if (await asyncio.to_thread(scratch_maker, name))["pane"]:
+            return {"waking": True}  # resumed or moved meanwhile
+        page = await asyncio.to_thread(scratch.named, Path(_scratch_dir), name) or {}
+        if not page.get("session_id"):
+            refuse(409, "no conversation was recorded for this page")
+        if page["session_id"] != session:
+            refuse(409, "this page has changed since it was opened: open it again")
+        found = await live.resume(session, app.state.watcher, {})
+        if not (pane := found.get("pane_id")):
+            refuse(409, found["reason"])
+        _audit(request, "scratch_resume", pane, name[:120])
+        return {"waking": True}
 
     def _pins() -> Path:
         return accounts.store_path().with_name("pins.json")  # the state dir: every device's

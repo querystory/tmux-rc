@@ -25,8 +25,10 @@ totals under the cursor.
 
 **Titles come from the live fleet.** History records each pane's identity, session, tool and
 state, never its title, and recording titles would grow every inventory row for a label that
-changes as the agent works. A row whose pane is still open shows its current title; one that
-ended shows when ("ended 14:36"). On a phone the tool's logo stands in for its name.
+changes as the agent works. A row whose pane is still open, matched by its whole identity
+(the response names the live tmux server, since after a reboot a new pane can reuse an ended
+one's id and pid), shows its current title; one that ended shows when ("ended 14:36"). On a
+phone the tool's logo stands in for its name.
 
 **Blank means the row has no run there.** A run ends where the daemon stopped covering it
 (the same COVERAGE the Activity chart uses for its gaps), so a restart or a sleeping laptop

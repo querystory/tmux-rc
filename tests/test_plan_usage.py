@@ -440,11 +440,23 @@ def test_an_omp_pane_is_a_pane_of_each_claude_account_its_profile_holds(tmp_path
                         lambda pid: (BUN, {"1": (), "2": (("OMP_PROFILE", "spare"),)}[pid]))
     usage = PlanUsage(None, fetch=lambda config, now: [], profiles=lambda: [
         ("claude", home / ".claude"), ("claude", work), ("claude", again)])
+    calls = []
+    def reborn(pane_id):  # each read finds a newer process under the same id
+        calls.append(pane_id)
+        return f"{pane_id[1:]}{'' if calls.count(pane_id) == 1 else 'x'}"
     found = usage.discover([{"pane_id": "%1", "tool": "omp"}, {"pane_id": "%2", "tool": "omp"}],
-                           lambda pane_id: pane_id[1:])
+                           reborn)
     assert {k: a["panes"] for (_, k), a in found.items()} == {"u-home": [], "u-omp": ["%1", "%2"]}
     assert found[("claude", "u-omp")]["homes"] == [work, again]
     assert sorted(p for *_, p in runs) == ["", "spare"]
+    # Born as the process whose env was read, though the id was reborn since.
+    assert found[("claude", "u-omp")]["sole"] == {"%1": "1", "%2": "2"}
+    # %1's profile holds a second login no listed dir has: it could be on either.
+    plan_usage._omp[()] = (plan_usage._omp[()][0], {"u-omp", "u-other"})
+    found = usage.discover([{"pane_id": "%1", "tool": "omp"}, {"pane_id": "%2", "tool": "omp"}],
+                           lambda pane_id: pane_id[1:])
+    assert found[("claude", "u-omp")]["panes"] == ["%1", "%2"]
+    assert found[("claude", "u-omp")]["sole"] == {"%2": "2"}
 
 
 def test_the_api_reports_the_instant_its_readings_are_charted_to(tmp_path, monkeypatch):
@@ -492,7 +504,8 @@ def _blocked(tmp_path, readings, error=None):
     history = History(tmp_path / "h.sqlite3")
     history.record_usage([("claude", "a", w, 18000, t, pct, r) for w, t, pct, r in readings])
     usage = PlanUsage(history, fetch=None)
-    usage.accounts = {("claude", "a"): {"key": "a", "homes": [], "panes": ["%1"], "error": error}}
+    usage.accounts = {("claude", "a"): {"key": "a", "homes": [], "panes": ["%1"],
+                                        "sole": {"%1": "b1"}, "error": error}}
     return usage
 
 
@@ -510,19 +523,43 @@ def _blocked(tmp_path, readings, error=None):
 def test_a_quota_blocked_pane_lifts_only_once_its_meter_saw_the_reset(tmp_path, readings, error,
                                                                       lifted):
     usage = _blocked(tmp_path, readings, error)
-    assert usage.lifted("%1", since=1000, now=3000) == lifted
-    assert usage.lifted("%2", since=1000, now=3000) is None  # on no metered account
+    assert usage.lifted("%1", "b1", since=1000, now=3000) == lifted
+    assert usage.lifted("%2", "b2", since=1000, now=3000) is None  # on no metered account
+    # %1 reborn since discovery: the account it was on says nothing of the new one.
+    assert usage.lifted("%1", "b9", since=1000, now=3000) is None
+
+
+def test_a_failed_write_keeps_the_pane_blocked_until_its_samples_land(tmp_path):
+    usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
+    usage.discover = lambda panes, birth: {k: {**a, "homes": [tmp_path]}
+                                           for k, a in usage.accounts.items()}
+    usage.fetch = lambda config, now: [{"window": "5h", "seconds": 18000, "t": now,
+                                        "pct": 100, "resets_at": 20000}]  # at it again
+    record, usage.history.record_usage = usage.history.record_usage, None  # write fails
+    with pytest.raises(TypeError):
+        usage.poll([], None, now=3000)
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None
+    usage.poll([], None, now=3001)  # throttled: no fetch, and still not lifted
+    assert usage.lifted("%1", "b1", since=1000, now=3001) is None
+    usage.history.record_usage, usage._fetched = record, {}
+    usage.poll([], None, now=3002)  # the samples land: the limit is back, not lifted
+    assert usage.lifted("%1", "b1", since=1000, now=3002) is None
+    assert ("claude", "a") not in usage._unsaved
 
 
 def test_a_pane_on_several_accounts_stays_blocked(tmp_path):
     usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
     usage.accounts[("claude", "b")] = {**usage.accounts[("claude", "a")], "key": "b"}
-    assert usage.lifted("%1", since=1000, now=3000) is None  # omp: which login is unknown
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None  # omp: which login is unknown
+    del usage.accounts[("claude", "b")]
+    usage.accounts[("claude", "a")]["sole"] = {}  # its profile holds a login not listed
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None
 
 
 def test_a_lifted_card_reads_idle_from_the_reset_and_stays(tmp_path):
     from openbus.watcher import Watcher
     w = Watcher(target=None)
+    w._birth["%1"] = "b1"
     w.quota_lifted = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)]).lifted
     # Restarted since: the screen last moved at the notice, before state_since.
     card = {"pane_id": "%1", "activity": "quota_blocked", "resets": "2pm",
@@ -547,3 +584,17 @@ def test_a_lifted_card_reads_idle_from_the_reset_and_stays(tmp_path):
     blocked = {"pane_id": "%2", "activity": "quota_blocked", "state_since": 1000}
     w._lift_quota(blocked, "%2", 3000)
     assert blocked["activity"] == "quota_blocked"
+
+
+def test_a_google_pane_lifts_from_discovery(tmp_path):
+    class Google:
+        def accounts(self, envs, agy_dirs):
+            return {("gemini", "g"): {"key": "g", "homes": [], "panes": ["%1"]}}
+    history = History(tmp_path / "h.sqlite3")
+    history.record_usage([("gemini", "g", w, 18000, t, pct, r)
+                          for w, t, pct, r in (("5h", 900, 100, 2000), ("1d", 2900, 0, 90000))])
+    usage = PlanUsage(history, fetch=None, profiles=list, google=Google())
+    found = usage.discover([], lambda pane_id: "b" + pane_id[1:])
+    assert found[("gemini", "g")]["sole"] == {"%1": "b1"}
+    usage.accounts = {k: {**a, "error": None} for k, a in found.items()}
+    assert usage.lifted("%1", "b1", since=1000, now=3000) == 2000

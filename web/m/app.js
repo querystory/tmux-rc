@@ -227,7 +227,7 @@ let viewerTo = null, viewerSent = null; const viewerDrafts = new Map(), viewerSh
 let dashboard = false, page = null;
 const CARDS = { heat: "heat-card", usage: "usage-panel", graph: "graph-card", panes: "activity-card" };
 const dashboardVisible = () => !active && (WIDE.matches || dashboard);
-let panes = [], statePanes = [], paneIds = null, accountsAt = 0, active = null, view = "summary", filter = [], loaded = false, booted = false, tmuxRunning = true;
+let panes = [], statePanes = [], paneIds = null, accountsAt = 0, active = null, view = "summary", filter = [], loaded = false, booted = false, tmuxRunning = true, nudged = null;
 let stateStale = false;
 let focusPushComposer = false, linked = null; // linked: a link's draft, offered once its pane's state is in (offerDraft)
 // The sort is a per-browser preference, as the sidebar's grouping is: how you like to read the
@@ -558,6 +558,7 @@ function route() {
   render();
   if (page !== "graph" || !dashboardVisible()) graphView._full?.(false); // its full screen left the page inert, and focus goes there next
   // Focus follows: into the view's Back, then back to the card's Details.
+  if (wasPage === "panes" && !page) $("session-atlas")._fold?.(false); // hidden, the card folded to an inert strip, which takes no focus
   if (CARDS[wasPage] && !page && dashboardVisible()) { $(CARDS[wasPage]).scrollIntoView({ block: "center" }); $(CARDS[wasPage]).querySelector('[data-key^="details:"]')?.focus({ preventScroll: true }); }
   // Not into Restore: its first button is the Restore itself, which an Enter would press.
   if (page && !wasPage) { $("landing").scrollTop = 0; if (page !== "restore") $("dash-page").querySelector(".landing-head h2")?.focus({ preventScroll: true }); }
@@ -691,7 +692,14 @@ function renderList() {
   // "On other accounts" only when that is what hides every one of them.
   text($("empty-needs"), scopedOn ? `${scoped} ${[...scope.tools, ...accts, ...machOn()].map((a) => `${a} `).join("or ")}pane${scoped === 1 ? "" : "s"} of ${panes.length} · Show all`
     : `${hidden} pane${hidden === 1 ? "" : "s"} ${needing.some(inScope) || !accts.length || machOn().length ? "outside the filter" : "on other accounts"} need${hidden === 1 ? "s" : ""} you · Show`);
-  text($("attention-count"), (pinNeeds ? panes : mine).filter(asks).length || "");
+  text($("attention-count"), (pinNeeds ? panes : mine).filter(asks).length + !!nudged || "");
+  // The Ready PRs that have waited (merge_nudge.py): one Needs-you item for them all, to the PR view.
+  show("nudge", !!nudged && (!filter.length || filter.includes("attention")));
+  if (nudged) {
+    html($("nudge"), `${licon("pullRequest", 18)}<b>${esc(nudged.title)}</b><span>${esc(nudged.titles.join(" · "))}</span>`);
+    $("nudge").title = `${nudged.title}: ${nudged.titles.join(" · ")}`; // all the folded sidebar's icon has to say it
+    $("nudge").setAttribute("aria-label", $("nudge").title);
+  }
   // Sessions is the list under whatever the filter menu says; Needs you, the list of just those.
   const tab = String(filter) === "attention" ? "attention" : "all";
   $("list-nav").querySelectorAll("[data-filter]").forEach((button) => button.setAttribute("aria-pressed", !dashboard && tab === button.dataset.filter));
@@ -1252,13 +1260,20 @@ for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); lo
 // or the one the user moved the page to with the To chip. A Composer per pane, sent through
 // compose() like the pane's footer and a sidebar Reply.
 // Its answer may wait for the search for the page's author (scratch.maker), up to two minutes on a busy machine.
+// While its conversation is being reopened the answer is `waking`, each under the tunnel's cap on a request: ask again.
+async function makerOf(folder, query = "", timeout = 180000) {
+  let to; do to = await request(`/api/scratch/${folder}/pane${query}`, {}, timeout); while (to.waking);
+  return to;
+}
 async function findMaker(href) {
   viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const frame = viewer.querySelector("iframe");
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
   const at = folder ? { folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
   if (viewerDrafts.get(pageKey(at))?.unsent("")) useMaker(at); // a draft of its own shows now; Send waits for its pane
-  const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`, {}, 180000).catch(() => ({})), ...at } : {};
+  // A 503 is a daemon still starting (no panes yet to find the maker in): asked again, not "no pane".
+  const ask = () => makerOf(folder, archived ? "?archived=1" : "").catch((e) => e.status === 503 && viewer.querySelector("iframe") === frame ? new Promise((r) => setTimeout(r, 2000)).then(ask) : {});
+  const to = folder ? { ...await ask(), ...at } : {};
   if (viewer.querySelector("iframe") !== frame) return; // another visit meanwhile, if to the same page
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
   const own = folder && viewerDrafts.get(pageKey(at));
@@ -1299,9 +1314,9 @@ const paintMove = headerPicker($("viewer-move"));
 $("viewer-move-picker").ontoggle = (e) => e.target.querySelector(":checked")?.scrollIntoView({ block: "nearest" });
 const paneWhere = (p) => { const name = paneName(p); return name.startsWith(`${p.session}:`) ? name : `${p.session}:${name}`; };
 // Only binding PUTs queue on moveSave: a lookup or Resume never holds up a pick behind it.
-async function moveTo(path, options, failure, timeout) {
-  const out = $("viewer-out").href, { folder } = viewerTo, send = () => request(`/api/scratch/${encodeURIComponent(folder)}/${path}`, options, timeout);
-  const move = moving = options.method === "PUT" ? (moveSave = moveSave.catch(() => {}).then(send)) : send();
+async function moveTo(ask, failure, queued) {
+  const out = $("viewer-out").href, folder = encodeURIComponent(viewerTo.folder), send = () => ask(folder);
+  const move = moving = queued ? (moveSave = moveSave.catch(() => {}).then(send)) : send();
   paintViewerForm();
   let failed; const to = await move.catch((e) => { failed = e; });
   // A later pick, another visit, or the page navigated (a page in progress reloading is the same visit: viewerFrame).
@@ -1311,11 +1326,17 @@ async function moveTo(path, options, failure, timeout) {
 }
 $("viewer-move").onchange = () => {
   const p = panes.find((q) => viewerKey(q) === $("viewer-move").value);
-  if (p && viewerTo?.folder) moveTo("pane", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }, "Could not move the page");
+  if (p && viewerTo?.folder) moveTo((folder) => request(`/api/scratch/${folder}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }), "Could not move the page", true);
 };
 $("viewer-resume").onclick = () => {
   text($("viewer-status"), "Resuming its conversation…");
-  if (!moving) moveTo(`resume?session=${encodeURIComponent(viewerTo.session)}`, { method: "POST" }, "Could not resume its conversation", NO_TIMEOUT); // it waits for the agent's prompt
+  const { session } = viewerTo;
+  if (!moving) moveTo(async (folder) => {
+    await request(`/api/scratch/${folder}/resume?session=${encodeURIComponent(session)}`, { method: "POST" }, NO_TIMEOUT);
+    const to = await makerOf(folder); // once its agent is at its prompt
+    if (!to.pane) throw new Error("it came back in no pane this page can confirm. Choose one.");
+    return to;
+  }, "Could not resume its conversation");
 };
 // The page as the user sees it goes with each send unless they take it off: the server draws it
 // (the sandboxed frame can't be read from here) at the frame's size (as last seen without the
@@ -1370,7 +1391,7 @@ function paintViewerForm() {
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
   $("viewer-resume").hidden = !!p || !viewerTo.session;
   if (p) viewerTo.lost = null; // seen: its closing is asked about
-  else if (viewerTo.pane && !moving && viewerTo.lost !== viewerTo.pane) { viewerTo.lost = viewerTo.pane; moveTo("pane", {}, "Could not check where this page goes", 180000); } // it closed (a transcript search can take a minute: findMaker): who has the page now, or Resume
+  else if (viewerTo.pane && !moving && viewerTo.lost !== viewerTo.pane) { viewerTo.lost = viewerTo.pane; moveTo((folder) => makerOf(folder), "Could not check where this page goes"); } // it closed (a transcript search can take a minute: findMaker): who has the page now, or Resume
   const value = viewerValue(p), { editor } = value, frame = $("scratch-viewer").querySelector("iframe"), quote = p && !p.secret && frame?.quote;
   $("viewer-quote").hidden = !quote; text($("viewer-quote"), `Quote ${quote}`);
   if (frame) value.page ||= viewedPage();
@@ -1396,7 +1417,7 @@ $("viewer-form").onsubmit = async (event) => {
   const p = viewerPane(), why = p ? viewerWhy(p) : viewerTo.about ? "Choose the pane to send to." : TAKES_NONE;
   if (why) return text($("viewer-status"), why);
   // Where the page goes now: another device may have moved it since this visit asked.
-  const href = $("viewer-out").href, to = viewerTo, check = moving = request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch(() => null);
+  const href = $("viewer-out").href, to = viewerTo, check = moving = makerOf(encodeURIComponent(to.folder), "", REQUEST_TIMEOUT_MS).catch(() => null);
   const now = await check;
   if (moving !== check || viewerTo !== to || !viewer.open) return; // a pick since, or another visit (findMaker and a navigation reset viewerTo)
   moving = null;
@@ -1457,7 +1478,7 @@ function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null
 }
 // Send `line` to `pane`: still the same agent pane it named (the feed moved on meanwhile), and bound to it.
 async function deliver(pane, line) {
-  const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes), name = paneName(pane);
+  const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes, 4000), name = paneName(pane);
   if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
   return sent(pane, line);
 }
@@ -2286,7 +2307,7 @@ async function pollState(signal) {
       const ids = (data.panes || []).map((p) => `${p.pane_id}:${p.birth}:${p.tool}`).join(); // birth: a recycled id is a new pane
       if (!document.hidden && (ids !== paneIds || Date.now() - accountsAt > 20000)) { paneIds = ids; accountsAt = Date.now(); accounts.refresh(); }
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
-      scratchNews(data.scratch); recentScratch.seen(data.scratch_rev); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || []; noteMachines(machines); askPeerLimits();
+      scratchNews(data.scratch); nudged = data.nudge; recentScratch.seen(data.scratch_rev); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || []; noteMachines(machines); askPeerLimits();
       if (wasRunning === null && machines.length > 1) warmAgents(); // the other machines' too
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
       // The notice says which machines are down now: it changes as they do, and goes once all answer.

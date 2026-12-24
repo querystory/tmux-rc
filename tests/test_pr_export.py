@@ -1,5 +1,8 @@
 """The export behind the Pull requests page when it is in a bucket (openbus/pr_export.py); a
 folder's is tested with the page (test_pull_requests.py)."""
+import os
+import time
+
 import pytest
 
 from openbus import pr_export, pr_titles
@@ -168,7 +171,12 @@ def test_an_impact_that_is_not_whole_is_none(body):
     ("It waits 2<sup>n<br>+ 1</sup>, 2<sup>2<sup>k</sup></sup>.", "It waits 2^(n + 1), 2^(2^k)."),
     ("It waits 2<sup>n<sup>k</sup>[^c] + 1</sup>.\n\n[^c]: Capped.", "It waits 2^(n^k + 1)."),
     ("<table><tr><td><p>Old.</p></td></tr></table>\n\nTax shows.", "Tax shows."),
+    ("<pre><p>Old build output.</p></pre><p>Tax shows.</p>", "Tax shows."),
     ("<p>One.\n<p>Two.", "One."),
+    ("<p>Tax shows.<h2>Why</h2><p>More.</p>", "Tax shows."),
+    ("<p>Tax shows.<ul><li>More.</li></ul>", "Tax shows."),
+    ("<p>Tax shows.<hr>More.", "Tax shows."),
+    ("<p><img src='a.png'><h2>Why</h2><p>Tax shows.</p>", "Tax shows."),
     ("> [!NOTE]\n> Stacked on #3.\n\nTax shows.", "Tax shows."),
     ("Capped at $50[^cap].<br>Shipping below.\n\n[^cap]: Per order.",
      "Capped at $50. Shipping below."),
@@ -198,7 +206,9 @@ def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
     monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
     assert pr_titles.fetch_pr("Example-Org/garden", 1) == {
         "title": "Bed", "state": "OPEN", "draft": False}
-    assert pr_titles.fetch_pr("example-org/garden", 2) is None  # not listed: unknown, not missing
+    # Not listed in titles written long after it was first asked about (this clock's 1000):
+    # no PR at all.
+    assert pr_titles.fetch_pr("example-org/garden", 2) == {"title": None, "state": "MISSING"}
     with pytest.raises(AssertionError, match="asked GitHub"):  # a repository it has nothing of
         pr_titles.fetch_pr("elsewhere/shed", 1)
     assert bucket.copied == ["github_prs.csv"]  # the other file, twice its size, is not needed
@@ -236,6 +246,25 @@ def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_
         pr_titles.fetch_pr("elsewhere/shed", 1)
 
 
+def test_a_pr_the_export_still_lacks_once_rewritten_is_missing(monkeypatch, tmp_path):
+    """A link to a number that is no PR (a commit hash read as one) goes once an export written
+    well after it was first asked about still lacks it; a newer PR than the export stays."""
+    monkeypatch.setattr(pr_titles, "run_gh", lambda *_, **__: pytest.fail("asked GitHub"))
+    (folder := tmp_path / "local").mkdir()
+    (prs := folder / "github_prs.csv").write_text(ROW)
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(folder))
+    export = Export(tmp_path / "copy")
+    monkeypatch.setattr(pr_export, "shared", lambda: export)
+    now = time.time()
+    monkeypatch.setattr(pr_export.time, "time", lambda: now)
+    assert pr_titles.fetch_pr("example-org/garden", 4210) is None  # maybe too new for it
+    now += pr_export.LATE + 1
+    os.utime(prs, (now, now))
+    assert pr_titles.fetch_pr("example-org/garden", 4210) == {"title": None, "state": "MISSING"}
+    assert pr_titles.fetch_pr("example-org/garden", 4211) is None  # first asked now
+    assert pr_titles.fetch_pr("example-org/garden", 1)["state"] == "OPEN"
+
+
 def test_a_file_cut_as_it_is_opened_stays_cut_though_its_name_is_replaced(tmp_path):
     (cut := tmp_path / "github_prs.csv").write_text(ROW[:-1])
     (whole := tmp_path / "whole.csv").write_text(ROW)
@@ -249,6 +278,7 @@ def test_a_pr_the_export_rules_out_is_missing_once_the_board_has_read_it(bucket,
     """A bare #N put on the pane's repository though it was another's (Export.ruled_out): the
     export has passed its number, yet lists no such PR."""
     monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
+    bucket.now = 1767225660.0  # a minute after the file's write time: not yet late (disowns)
     assert pr_titles.fetch_pr("example-org/garden", 1)["title"] == "Bed"
     assert pr_titles.fetch_pr("example-org/garden", 2) is None  # not read by the board yet
     bucket.export.look_up(REFS)

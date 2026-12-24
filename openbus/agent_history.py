@@ -74,17 +74,18 @@ def get(session_id: str, account: str | None = None) -> dict | None:
     the threads of one CODEX_HOME are seen open, and of Claude's those of the dirs `scans`
     says, so one elsewhere is asked after in its own, and is `running_unknown` when that
     fails. With `account`, the copy there is meant: one open in another account is not it.
-    Without, one already seen open (on any Codex account) needs no second look."""
+    Without, the thread is: the copy the index names if that is open, else one seen open in
+    another account, as starting it again would run it twice."""
     found = _run("get", session_id) or {}
-    if found.get("running") and not account:
-        return found
     home = (account or account_of(found)) if found else None
     var = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}.get(found.get("harness"))
     if not (home and var) or (
             var == "CLAUDE_CONFIG_DIR" and not account and scans(home)):
         return found or None
-    return _run("get", session_id, env={**os.environ, var: home}) or {
-        **found, "running_unknown": True}
+    own = _run("get", session_id, env={**os.environ, var: home})
+    if found.get("running") and not account and not (own or {}).get("running"):
+        return found
+    return own or {**found, "running_unknown": True}
 
 
 # Where each harness's transcript sits in its config dir: the folder above it at a depth.
@@ -207,11 +208,16 @@ def refresh(harness: str, session_id: str, transcript: Path, home: Path, root: P
 def _every_codex(env) -> dict[str, str]:
     """`env` without a CODEX_HOME the binary's own scan covers (~/.codex and each
     ~/.codex<name>), which would narrow its index and liveness to that one account; one
-    elsewhere is kept, as no scan would see it."""
-    home = Path(env.get("CODEX_HOME") or "/").expanduser()
-    covered = home.parent == Path.home() and home.name.startswith(".codex") \
-        and ".pre-import-" not in home.name
+    elsewhere is kept, as no scan would see it. Read as the binary does: "~" is literal."""
+    covered = _codex_account(Path(env.get("CODEX_HOME") or "/"))
     return {k: v for k, v in env.items() if not (covered and k == "CODEX_HOME")}
+
+
+def _codex_account(path: Path) -> bool:
+    """Whether the binary's own scan takes this for a Codex account: ~/.codex or
+    ~/.codex<name>, but not an import's backup of one."""
+    return path.parent == Path.home() and path.name.startswith(".codex") \
+        and ".pre-import-" not in path.name
 
 
 @functools.cache  # once per path, not every snapshot: the fix is a rebuild, not a retry
@@ -367,13 +373,13 @@ def _transcripts(e: dict) -> list[str]:
         return []
     if e.get("harness") == "freehand":
         return [str(source.parent / "transcript.json")]
-    if e.get("harness") != "codex" or len(source.parents) < 6 \
+    if e.get("harness") != "codex" or len(source.parents) < 5 \
             or source.parents[3].name != "sessions":  # not in a sessions tree: no copies
         return [e["source"]]
-    # Every account's copy (Move leaves one in each): the page may be in the older's. Not
-    # an import's backup of an account (accounts.in_home leaves those out too).
-    return sorted({e["source"], *(str(p) for p in source.parents[4].parent.glob(
-        f"*/sessions/*/*/*/rollout-*-{sid}*.jsonl") if ".pre-import-" not in p.parts[-6])})
+    # Every account's copy (Move leaves one in each): the page may be in the older's.
+    homes = {source.parents[4], *filter(_codex_account, Path.home().glob(".codex*"))}
+    return sorted({e["source"], *(str(p) for home in homes for p in home.glob(
+        f"sessions/*/*/*/rollout-*-{sid}*.jsonl"))})
 
 
 def _root(e: dict, by_id: dict) -> dict:

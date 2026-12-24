@@ -26,7 +26,10 @@ import os
 
 from dotenv import find_dotenv, load_dotenv
 
+from research.eval import use_daemon_google
+
 load_dotenv(find_dotenv(usecwd=True))  # GOOGLE_CLOUD_PROJECT + ADC, as the daemon does
+use_daemon_google()  # in a worktree too, and its metrics log
 
 from openbus import llm, tmux  # noqa: E402  (after .env, so llm reads a populated env)
 from openbus.classify import classify  # noqa: E402

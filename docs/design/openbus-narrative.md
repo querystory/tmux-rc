@@ -23,6 +23,17 @@ prompts. Those help, but they move decisions earlier, before the information the
 exists. The scarce step is later and repeated: **noticing that work was underspecified
 or has drifted, and correcting it** — across many agents, from wherever the person is.
 
+The vendor's own practice converges on this. Boris Cherny, who leads Claude Code, posted
+twelve tips (@bcherny, X thread, Dec 2026): work in Projects, run it in the cloud, auto
+mode, let it check its work, schedule chores, stop micromanaging, plug in tools, write
+down principles, automate code review, optimize to a target, ask for a video, ask for
+harder things. Read as a steering loop: auto mode, self-checks and automated review
+remove the low-level asks; written principles are the record a judge answers from; a
+video is evidence for the human; harder asks are what only the human supplies. What is
+left for the person is taste and approvals. A PM replied that it "is starting to look a
+lot like running a team", and Boris agreed. Another reply said the agent loses the big
+picture after a few hours, which argues for steering at decision points over autonomy.
+
 ## The loop is the product
 
 Steering a fleet is a loop, and every part of tmux-rc is one of its four steps:
@@ -35,8 +46,10 @@ Steering a fleet is a loop, and every part of tmux-rc is one of its four steps:
   schedule: Needs you, and a push per turn that needs an answer
   ([push notifications](push-notifications.md)). An earlier Open loops card tried to pull
   by workstream from the dashboard and was replaced by the digest.
-- **Correct.** Answer a menu from the notification, or anything from the phone, with a
-  tap keyed to the screen it was read from; tell a pane what to change in Chat or [Live Mode](live-mode.md);
+- **Correct.** Answer a menu from the notification where the platform has buttons (iOS
+  opens the pane instead), or anything from the phone (a menu
+  tap is keyed to the screen it was read from, a typed reply is plain text); tell a pane
+  what to change in Chat or [Live Mode](live-mode.md);
   message the agent that made a page from the page itself.
 - **Remember.** Missing. Every answer to an agent's "should I…?" is a rule that used to
   live only in someone's head, written down by accident in one transcript and never read
@@ -62,7 +75,9 @@ is actually new. Three choices make it safe enough to try:
 
 - **It cites, and the person can see every answer it gave.** A precedent applied
   silently and wrongly is worse than a buzz. The reason a judge can be trusted is that
-  "decided on the record" points at the record.
+  "decided on the record" points at the record. Each answer is bound to the pane and
+  question it read, and both are checked under the same send lock that types it, as
+  [notification replies](push-notifications.md) are; a stale one is dropped.
 - **It judges the work, never permissions.** Precedent can settle a question of taste
   or direction ("same layout as last time?"); it never grants a tool or command
   permission, which stays an explicit delegation per action class and pane, as the
@@ -94,6 +109,13 @@ wedge is the same shape: **remote control of any agent harness, without vendor
 lock-in.** The vendor answer stops at the vendor's own walls; Claude Code's
 `/remote-control` is locked to the Anthropic API and drives exactly one harness. Your
 Codex pane, your Gemini pane, your Claude-on-Bedrock pane — invisible.
+
+The vendor now ships the loop's shape too: Claude's desktop app has a Tasks panel with a
+per-task "Waiting on you" status, a plain summary with finished steps folded away, a reply
+box, linked outputs, and a digest message that replaces earlier ones and groups changes
+by what they need from the person. That is Needs you, the digest and the PR view, which
+says the product is right. It also sharpens the wedge: the panel sees one harness and,
+once you run it in the cloud, the vendor's cloud.
 
 openbus works one layer down, where lock-in can't reach: it reads the *terminal*.
 Any program in a pane — Claude Code, Codex, Gemini CLI, OpenCode, omp, Antigravity,
@@ -143,7 +165,8 @@ panes, and each agent broadcast its own roll-call, one sentence becoming a flood
 reached panes idle for days ([Live Mode routing](live-routing.md)).
 
 So the bus is shared, observable state first: pane state, scratch pages, PRs, and the
-decision record, readable by every agent and by the person. Agent-to-agent messages are
+decision record. Pane state is readable by any agent through the digest; the decision
+record only with an opt-in grant, limited to the agent's repository unless widened. Agent-to-agent messages are
 for rare, explicit handoffs, addressed and consented to (build items 1 and 2), and the
 person stays at the decision points because that is where the value is. Top-down intent
 still matters: a planner that turns "roll back window 3" into keystrokes, confirmed at a
@@ -166,6 +189,8 @@ Its confirm half shipped: in Chat every pane-changing call waits on a consent ca
 
 A second caveat: Spawn's permanent fleet runs outside terminal panes. openbus is for the
 layer a person steers, where agents run in terminals because a person is reading them.
+"Run it in the cloud" moves work there too, where no pane can be read. openbus covers
+agents at a keyboard you own; cloud sessions are a gap today, or a future adapter.
 
 ## What to build
 
@@ -188,13 +213,14 @@ the rest.
 5. **Cost and cadence.** Built where it bit ([parse cadence](parse-cadence.md),
    [LLM caching](llm-caching.md)); load-bearing as fleets grow.
 6. **Surviving the box.** Built ([reboot restore](reboot-restore.md)); several machines
-   in one fleet is in review.
+   in one fleet shipped in #751 ([multi-machine](multi-machine.md)).
 7. **Progress pages as a convention for every harness.** Agents keep a scratch page of
-   their progress today only because the user's own AGENTS.md tells them to. openbus
-   should offer that instruction to every agent it launches, so See works without a
-   hand-written prompt.
+   their progress because the user's own AGENTS.md tells them to, and side-by-side runs
+   with scratch enabled ask each agent for a report. openbus should offer that to every
+   agent it launches, so See works without a hand-written prompt.
 8. **Measure the loop.** Ask-to-answer latency, agent-minutes idle waiting on a person,
-   and the share of asks resolved without the person. The daemon sees every ask and every
+   the share of asks resolved without the person, and a sampled check that the judge's
+   answers match the decisions they cite. The daemon sees every ask and every
    answer it carries, and none of these is computed yet. Without them we cannot tell
    whether Remember helps or just answers wrongly faster.
 

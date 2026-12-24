@@ -1,6 +1,7 @@
 """scripts/llm_replay.py reruns invented captured calls under a candidate prompt."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,14 @@ def _call(day, prompt="p1", dest="vertex:garden:global"):
     return {"ts": 86400 * day, "kind": "parse", "dest": dest, "model": "m",
             "prompt": prompt, "text": f"bed {day}: carrots", "thinking": None,
             "output": {"headline": "Carrots"}, "usage": [100, 0, 10, 0.002]}
+
+
+@pytest.fixture(autouse=True)
+def _private_files():
+    """A capture others can write is refused, whatever the umask of who runs the tests."""
+    umask = os.umask(0o077)
+    yield
+    os.umask(umask)
 
 
 @pytest.fixture
@@ -39,6 +48,10 @@ def ask(monkeypatch):
     monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: None)
     monkeypatch.setattr(llm, "destination", lambda _endpoint: "vertex:garden:global")
     monkeypatch.setattr(llm, "_MODEL", "m")
+    monkeypatch.setenv("TMUXRC_IN_PER_M", "10")
+    monkeypatch.setenv("TMUXRC_OUT_PER_M", "100")
+    monkeypatch.setattr(llm, "_IN_PER_M", 10.0)  # _call's 100 in and 10 out: $0.002
+    monkeypatch.setattr(llm, "_OUT_PER_M", 100.0)
     monkeypatch.setattr(llm_replay, "load_dotenv", lambda _path: None)  # not the dev's keys
     monkeypatch.setattr(llm, "_TRACE_LOG", "")  # main blanks it; restored after
     return seen
@@ -124,3 +137,61 @@ def test_each_call_replays_on_its_own_model_unless_one_is_named(tmp_path, ask, m
     llm_replay.main(["--capture", str(path)])
     llm_replay.main(["--capture", str(path), "--model", "newer"])
     assert used == ["older", "newer"]
+
+
+def test_a_capture_others_can_write_is_refused(capture, ask, monkeypatch):
+    aside = capture.with_name(capture.name + ".1")
+    aside.write_text(json.dumps(_call(0, None)) + "\n")
+    aside.chmod(0o620)
+    with pytest.raises(SystemExit, match="another user"):
+        llm_replay.main(["--capture", str(capture)])
+    assert aside.stat().st_mode & 0o777 == 0o620  # read, never repaired
+    aside.chmod(0o600)
+    monkeypatch.setattr(llm.os, "geteuid", lambda: aside.stat().st_uid + 1)
+    with pytest.raises(SystemExit, match="another user"):
+        llm_replay.main(["--capture", str(capture)])
+    assert not ask
+
+
+@pytest.mark.parametrize("bad", [
+    {"usage": None}, {"usage": [1, 0, 1]}, {"usage": [1, 0, 1, "free"]}, {"text": 5},
+    {"thinking": 1}, {"prompt": 7}, {"model": None}, {"ts": "0"}, {"ts": float("nan")},
+])
+def test_a_malformed_call_is_never_sent_nor_counted(tmp_path, ask, capsys, bad):
+    path = tmp_path / "capture.jsonl"
+    rows = [{**_call(0, None), **bad}, _call(1, None)]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert llm_replay.main(["--capture", str(path)]) == 0
+    assert len(ask) == 1
+    assert "1 replayed, 0 changed, 0 failed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("field", ["usage", "output", "thinking", "prompt", "dest"])
+def test_a_call_missing_a_field_is_not_a_call(field):
+    rec = _call(0)
+    assert llm_replay.is_call(rec)
+    del rec[field]
+    assert not llm_replay.is_call(rec)
+
+
+def test_costs_compare_models_at_their_own_rates(tmp_path, ask, capsys):
+    path = tmp_path / "capture.jsonl"
+    # Captured when other rates applied: its own recorded cost is not compared.
+    path.write_text(json.dumps({**_call(0, None), "model": llm.DEFAULT_MODEL,
+                                "usage": [50, 0, 5, 9.0]}) + "\n")
+    llm_replay.main(["--capture", str(path)])
+    assert "$0.000020 -> $0.000020" in capsys.readouterr().out
+    llm_replay.main(["--capture", str(path), "--model", "newer"])
+    out = capsys.readouterr().out
+    assert "cost unknown" in out
+    assert "1 left out of the costs" in out
+    assert "total" not in out
+    llm_replay.main(["--capture", str(path), "--model", "newer", "--rates", "2", "4"])
+    assert "$0.000020 -> $0.000120" in capsys.readouterr().out
+
+
+def test_the_diff_shows_invisible_differences():
+    nel, separator = ("a" + chr(c) + "é" for c in (0x85, 0x2028))
+    assert llm_replay.lines(nel) == ['"a\\u0085é"']
+    assert llm_replay.lines(separator) == ['"a\\u2028é"']
+    assert llm_replay.lines({"a": "x\ny"}) == ["{", ' "a": "x\\ny"', "}"]

@@ -146,16 +146,17 @@ class Usage:
     """Voice duration snapshots + backend usage per response; never price seconds as tokens."""
 
     # _Meter emits from one usage surface whatever the provider is. GPT-Live prices voice
-    # by DURATION rather than audio tokens, and its backend reports no cached input, so
+    # by DURATION rather than audio tokens, so
     # these are zeros rather than absent: a missing attribute would crash the shared emit
     # path, while a zero is the honest number. The seconds it does bill travel in
     # meter.details.
-    audio_in = audio_out = cached = 0
+    audio_in = audio_out = 0
+    unpriced = False  # it does not start without its rates
     split = live_providers.Split(*[0] * len(live_providers.Split._fields))
 
     def __init__(self, backend):
         self.seconds = 0.0
-        self.in_tokens = self.out_tokens = 0
+        self.in_tokens = self.cached = self.out_tokens = 0
         self.backend_cost = 0.0
         self.final = False
         self.seen = set()
@@ -206,6 +207,7 @@ class Usage:
                 (incoming - cached) * i + cached * c + written * i * 0.25 + outgoing * o
             ) / 1e6
             self.in_tokens += incoming
+            self.cached += cached
             self.out_tokens += outgoing
 
     def cost(self):
@@ -393,6 +395,8 @@ class Session:
                 "session.input_transcript.delta",
                 "session.output_transcript.delta",
             ):
+                if not isinstance(event.get("delta"), str):
+                    continue  # a malformed caption: nothing to show, record or act on
                 role = "user" if kind == "session.input_transcript.delta" else "model"
                 start = event.get("start_ms", 0)
                 # Grouping for display, and the word boundary a relay's words are checked
@@ -402,11 +406,9 @@ class Session:
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
-                # The user speaking: the phone drops the voice it has queued beyond what it
-                # is playing now. GPT-Live stops its own speech when talked over but sends no
-                # event for it, and its docs leave the queue to the client, which played out
-                # seconds of backlog after the user said stop. With no backlog nothing is
-                # dropped, so a caption that is not the user talking over it costs nothing.
+                # The user speaking, for a phone without its own talk-over detector (the one
+                # this server starts has it, talk_over "phone", and ignores this): it drops the
+                # voice queued beyond what it is playing. GPT-Live sends no interruption event.
                 if role == "user" and event["delta"].strip():
                     await self.browser.send_json({"type": "user_speaking"})
             elif kind == "session.delegation.created":

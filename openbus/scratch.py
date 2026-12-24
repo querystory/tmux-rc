@@ -592,8 +592,13 @@ def maker(root: Path, name: str, states: list[dict],
     if not (item := named(root, name)):
         return None
     # waits for the author's search: a message must not go to the wrong agent
-    panes = resolve([item], states, [], pane_of, wait=True)
-    return panes.get(item["pane"]) if item["sure"] else owner(item)
+    return _target(item, resolve([item], states, [], pane_of, wait=True), owner)
+
+
+def _target(i: dict, panes: dict, owner) -> dict | None:
+    """The open pane (its state) a resolved page belongs to: its writer's, found by session
+    id, else its `owner`'s (maker)."""
+    return panes.get(i["pane"]) if i["sure"] else owner(i)
 
 
 def about(root: Path, name: str) -> str | None:
@@ -1062,12 +1067,16 @@ def makers(root: Path) -> list[dict]:
     return found
 
 
-def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pane_of) -> dict:
+def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict],
+            pane_of=lambda _entry: None,
+            owner=lambda _item: None) -> dict:
     """The pages this pane's session made, newest first, linked from its overview for as
     long as they exist: matched as the gallery's cards are (resolve), so one made before a
-    restore still finds the session in its new pane. Only the folders that may be its are
-    read (makers): those naming the pane, its sessions or a move to it, being updated (its
-    reviser is known only in memory), or with no author saved, for resolve to search. Reading
+    restore still finds the session in its new pane, and to the pane the viewer sends to
+    (maker, `owner` as for it), else the pane named while it stands. Only the folders that
+    may be its are read (makers): those naming the pane, its sessions or a move to it, being
+    updated (its reviser is known only in memory), or with no author saved, for resolve to
+    search. Reading
     every folder took seconds on a busy daemon, and an author search is never waited on:
     a page it finds joins at the next ask."""
     claims = makers(root) if root.is_dir() else []  # scratch unmounted: none, not a 500
@@ -1076,6 +1085,10 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pan
     moved = {n for n, p in bound(states).items() if p == pane}
     names = moved | {c["name"] for c in claims if c["pane"] == pane or c["updating"]
                      or not c["session"] or c["session"] in mine}
+    # and a page a side-by-side run made there, where no pane runs its writer (owner)
+    names |= {c["name"] for c in claims if c["session"] and (owner(
+        {"name": c["name"], "session_id": c["session"], "inode": c["inode"]}) or {}).get(
+        "pane_id") == pane}
     if names and _active_index(root) is not None:
         listed = sorted(filter(None, (read(root, root / n) for n in names)),
                         key=lambda i: (-i["updated"], i["name"]))
@@ -1083,8 +1096,9 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pan
         files = _files(root, *(root / n for n in names)) if names else {}  # one find for them all
         listed = sorted(filter(None, (read(root, root / n, files.get(n, [])) for n in names)),
                         key=lambda i: (-i["updated"], i["name"]))
-    resolve(listed, states, profiles, pane_of)
-    pages = [thumbed(i) for i in listed if i["pane"] == pane]
+    panes = resolve(listed, states, profiles, pane_of)
+    pages = [thumbed(i) for i in listed
+             if ((_target(i, panes, owner) or {}).get("pane_id") or i["pane"]) == pane]
     return {"pages": pages, "pending": bool(_queued), "stale": False}
 
 

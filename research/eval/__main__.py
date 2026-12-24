@@ -19,6 +19,11 @@ import json
 import sys
 from pathlib import Path
 
+from . import use_daemon_google
+
+if __name__ == "__main__":  # before openbus.llm reads the daemon's model and price, once
+    use_daemon_google()
+
 from openbus import llm
 from openbus.classify import PARSER_SUMMARY_FIELDS, compose_prompt, parser_prompt
 from openbus.config import summary_language_prompt
@@ -57,13 +62,15 @@ def _vertex_caller(model: str):
                 thinking_config=llm._thinking_config(None, types),
             ),
         )
-        llm._record(llm._tokens_cost(resp, model), llm.provider(), model, "eval")
+        # The daemon's own model at its pinned price, if it has one; an A/B model at its list.
+        priced = None if model == llm._MODEL else model
+        llm._record(llm._tokens_cost(resp, priced), llm.provider(), model, "eval")
         try:
             # Reuse production's tolerant parser (salvages the first object when the
             # model emits trailing garbage after valid JSON — happens even with
             # response_mime_type=application/json), so the harness sees exactly what
             # openbus.llm.classify_text would parse, not a stricter subset.
-            return llm._parse_json(resp.text)
+            return llm._parse_json(resp.text or "")
         except (json.JSONDecodeError, ValueError):
             return None
 
@@ -90,7 +97,6 @@ def main() -> int:
     if args.repeat < 1:
         ap.error("--repeat must be at least 1")
 
-    use_daemon_google()
     samples = load_corpus(args.sample)
 
     # The classifier call uses the candidate prompt if given, else the production one.

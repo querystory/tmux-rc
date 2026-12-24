@@ -104,10 +104,6 @@ def answer_key(rows: str) -> str:
     mid-word wrap ("--dry-" / "run") keeps the key changed, costing a reparse rather than a
     collision."""
     lines = rows.split("\n")
-    # question_rows ends at the last option's own words, so a box's last row lacks its
-    # closing gutter and padding: close it as drawn, or its padding would key the width.
-    if lines[-1][:1] in _GUTTERS and lines[-1].rstrip()[-1:] not in _GUTTERS:
-        lines[-1] = f"{lines[-1].rstrip()} {lines[-1][0]}"
     inside: set[int] = set()  # rows between a box's own top and bottom
     top = None
 
@@ -118,6 +114,10 @@ def answer_key(rows: str) -> str:
 
     for i, row in enumerate(lines):
         edge = row.rstrip()
+        if (top is not None and i == len(lines) - 1 and edge[:1] in _GUTTERS
+                and edge[-1] not in _GUTTERS):
+            # Cut at the option's text: close it as its box does, and only in an open box.
+            edge = lines[i] = f"{edge} {edge[0]}"
         if edge[:1] == "╭":
             top = i
         elif not (len(edge) > 1 and edge[0] in _GUTTERS and edge[-1] in _GUTTERS):

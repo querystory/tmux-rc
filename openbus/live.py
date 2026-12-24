@@ -42,6 +42,7 @@ from . import (
     llm,
     plan_usage,
     push,
+    restore,
     scratch,
     scratch_sidecars,
     telemetry,
@@ -106,16 +107,21 @@ class _LiveUsage:
     be badly wrong because audio out is ~24× text in and cached input is ~30× cheaper
     again, and one global card would be wrong the moment a second model is on the menu.
     Providers report CONNECTION-cumulative totals (live_providers.Event.usage), so the
-    last event always carries the totals and cost() is always current."""
+    last event carries that connection's; `before` holds the earlier connections'."""
 
-    def __init__(self, rates: live_providers.Split) -> None:
-        self.rates = rates
-        self.split = live_providers.Split(*[0] * len(rates))
+    def __init__(self, rates: live_providers.Split, guessed: frozenset = frozenset()) -> None:
+        self.rates, self.guessed = rates, guessed  # guessed: another model's (LiveModel)
+        self.split = self.before = live_providers.Split(*[0] * len(rates))
+
+    def connecting(self) -> None:
+        """A new connection counts from zero: keep what the ones before it used."""
+        self.before = self.split
 
     def set(self, split: live_providers.Split) -> None:
         """Take the provider's latest CUMULATIVE Split — overwrite, don't sum: the last
         event of a connection carries its totals."""
-        self.split = live_providers.Split(*split)
+        self.split = live_providers.Split(
+            *(a + b for a, b in zip(self.before, split, strict=True)))
 
     @property
     def cached(self) -> int:
@@ -136,12 +142,17 @@ class _LiveUsage:
     def cost(self) -> float:
         return sum(n / 1e6 * rate for n, rate in zip(self.split, self.rates, strict=True))
 
+    @property
+    def unpriced(self) -> bool:
+        """Tokens of a sort with no price of its own. A stated $0 is a price."""
+        return any(getattr(self.split, k) for k in self.guessed)
+
 
 class _Meter:
     """Per-session metering: accumulates usage (via `usage`) and a rolling transcript of
     what was said and typed, emits an OTel record at each voice turn, and a final
     cumulative record + status-bar fold-in at session end. One per _run_session; survives
-    reconnects (usage_metadata is cumulative, so a fresh connection continues the count).
+    reconnects (each connection's totals add to those before it: _LiveUsage.connecting).
 
     `session` is a per-session UUID — the summable key shared with emit_live's watch-time
     rounds, so a query can join a voice session's cost to its screen-view time."""
@@ -164,7 +175,7 @@ class _Meter:
         self.image_total = 0
         self._image_turns: deque[dict[int, tuple[str, bytes]]] = deque(
             maxlen=TURNS_KEPT + TURNS_QUEUED + 1)
-        self.usage = _LiveUsage(model.rates)
+        self.usage = _LiveUsage(model.rates, model.guessed)
         self.turns = 0
         # Which user request this is, and the pane each recent request's voice actions
         # reached, by request: GPT-Live's delegations can interleave. On the seam the first
@@ -235,7 +246,8 @@ class _Meter:
             cached=self.usage.cached,
             out_tokens=self.usage.out_tokens,
             cost=self.usage.cost(),
-            provider=self.model.backend,
+            unpriced=self.usage.unpriced,
+            provider=self.model.provider,
             model=" + ".join(filter(None, (  # GPT-Live's cost is both models'
                 self.model.model, self.details.get("backend_model")))),
         )
@@ -1609,6 +1621,24 @@ async def _find_sessions(_websocket, args: dict, watcher, rec: dict) -> dict:
 _resume_lock = asyncio.Lock()
 # session id -> (pane id, pid, audit rec, the config dir it runs in)
 _resumed: dict[str, tuple[str, str, dict, str | None]] = {}
+# session id -> set once its agent is at its prompt (restore.ready). Marked before its window
+# opens, so whoever finds that pane meanwhile can tell the agent in it is still starting.
+starting: dict[str, asyncio.Event] = {}
+
+
+def _settled(sid: str, up: asyncio.Event) -> None:
+    up.set()
+    if starting.get(sid) is up:  # not a later launch's
+        del starting[sid]
+
+
+async def _settle(sid: str, up: asyncio.Event, watcher, pane: str, pid: str) -> None:
+    """Hold `sid` as starting till its agent, process `pid`, is at its prompt or has left."""
+    try:
+        await restore.ready(watcher, pane, pid, lambda: tmux.pane_pid(pane) == pid
+                            and not tmux.pane_dead(pane))
+    finally:
+        _settled(sid, up)
 
 
 def resumed_at(sid: str) -> tuple[str, str] | None:
@@ -1626,14 +1656,23 @@ def resumed_pane(sid: str) -> str | None:
     return (at := resumed_at(sid)) and at[0]
 
 
-def refusal(entry: dict, *, alone: bool = False) -> str | None:
+def showing(sid: str, watcher) -> str | None:
+    """The pane `sid` runs in, asked of the account resume opened it on: agent-history's
+    default scan may not look there, and that process may have moved on to another
+    conversation (/new, /clear) since. Blocking."""
+    account = _resumed[sid][3] if sid in _resumed else None
+    entry = agent_history.get(sid, account)
+    return running_pane(entry, watcher, account) if entry else None
+
+
+def refusal(entry: dict, pane: str | None = None, *, alone: bool = False) -> str | None:
     """Why resume would neither open agent-history `entry` nor find it running, or None:
-    shared with what offers Resume, so it offers only what resume will do. `alone` is
-    resume's."""
+    shared with what offers Resume, so it offers only what resume will do. `pane` is where
+    it runs in this tmux, if it does; `alone` is resume's."""
     if entry.get("running_unknown") and not alone:
         return "can't tell whether it's already running"
     if entry.get("running"):
-        return None
+        return None if pane else "already running outside this tmux"
     argv = entry.get("resume_argv") or []
     if not argv or argv[0] not in agent_history.RESUMABLE:
         return "session can't be resumed"
@@ -1647,7 +1686,8 @@ def running_pane(entry: dict, watcher, account: str | None = None,
     """The pane a running agent-history session is in, in THIS tmux server, or None.
     Blocking (it may ask tmux): the scratch gallery shares it. A Codex thread is in the pane
     showing it even when no process holds it (another CODEX_HOME's app-server has exited).
-    With `account`, the copy in that config dir is meant, whichever the index names.
+    With `account`, the copy in that config dir is meant, whichever the index names. Without,
+    the thread is: the indexed copy's pane, else, while it runs, the one another account's is in.
     `homes`, one dict shared by the calls of one look at many sessions (the gallery's), reads
     the Codex home under each process once for all of them, not once per Codex session."""
     running = entry.get("running") or {}
@@ -1658,6 +1698,9 @@ def running_pane(entry: dict, watcher, account: str | None = None,
         # agent-history pairs a client with a held thread by id alone: it may run the copy.
         if not (pane and _codex_in(str(running["pid"]), home, homes)):
             pane = _codex_pane(watcher, entry, home, homes)
+            if not pane and running and not account:  # another account's, if it shows the thread
+                pane = next(filter(None, (_codex_pane(watcher, entry, Path(h).resolve(), homes)
+                                          for h in accounts.codex_homes())), None)
     return pane or None
 
 
@@ -1754,11 +1797,15 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
         # The registry, not the watcher's last tick, is what says which pane it's in.
         pane = await asyncio.to_thread(running_pane, entry, watcher, account)
         if not pane:
-            return {"status": "rejected", "reason": "already running outside this tmux"}
+            return {"status": "rejected", "reason": refusal(entry, alone=True)}
         rec["pane_id"] = pane
         labels = _labels(watcher)
         if pane not in labels:
             watcher.request_reparse(pane)  # publish it before the model types there
+            pid = await asyncio.to_thread(tmux.pane_pid, pane)
+            if pid and sid not in starting:  # just opened, by hand say
+                starting[sid] = up = asyncio.Event()
+                _background(asyncio.create_task(_settle(sid, up, watcher, pane, pid)))
         return {"status": "already_running", "pane_id": pane, "pane": labels.get(pane, pane)}
 
     if why := refusal(entry, alone=True):
@@ -1767,18 +1814,26 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
     argv = [*accounts.resume_command(entry, account), *(["--model", model] if model else [])]
     title = entry.get("title") or entry["session_id"][:8]
     name = title[:24]
-    try:  # tmux can fail here too; report, don't kill the session
-        pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd, near, home)
-    except Exception as e:
-        logger.warning("[live] resume_session failed for %s", entry["session_id"], exc_info=True)
-        rec["detail"] = (getattr(e, "stderr", None) or str(e)).strip()[:120]
-        return {"status": "error", "reason": "could not open a window", "detail": rec["detail"]}
-    rec.update(pane_id=pane_id, window=name, tmux_session=target)
-    pid = await _launched_pid(pane_id)
-    if pid is None:  # the window closed at once: the command failed to start
-        return {"status": "error", "reason": "the resumed session exited immediately"}
-    _resumed[sid] = (pane_id, pid, dict(rec), account or agent_history.account_of(entry))
-    watcher.request_reparse(pane_id)  # wakes a full tick, so the new pane is addressable
+    starting[sid], settling = (up := asyncio.Event()), None
+    try:
+        try:  # tmux can fail here too; report, don't kill the session
+            pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd, near, home)
+        except Exception as e:
+            logger.warning("[live] resume_session failed for %s", entry["session_id"],
+                           exc_info=True)
+            rec["detail"] = (getattr(e, "stderr", None) or str(e)).strip()[:120]
+            return {"status": "error", "reason": "could not open a window", "detail": rec["detail"]}
+        rec.update(pane_id=pane_id, window=name, tmux_session=target)
+        pid = await _launched_pid(pane_id)
+        if pid is None:  # the window closed at once: the command failed to start
+            return {"status": "error", "reason": "the resumed session exited immediately"}
+        _resumed[sid] = (pane_id, pid, dict(rec), account or agent_history.account_of(entry))
+        settling = asyncio.create_task(_settle(sid, up, watcher, pane_id, pid))
+        _background(settling)
+        watcher.request_reparse(pane_id)  # wakes a full tick, so the new pane is addressable
+    finally:
+        if not settling:  # it never opened
+            _settled(sid, up)
     if websocket:
         await _delivered(websocket, {"pane_id": pane_id, "label": name,
                                      "text": f"[resumed {title}]", "submitted": True})
@@ -2043,6 +2098,11 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
                     await _tell(websocket, meter, proposal)
                 await _transcript(websocket, meter, "user", text, new_segment=True,
                                   images=len(images))
+        elif action == "talk_over":  # the phone ducked or stopped Live itself: for the record
+            if (act := data.get("act")) in ("duck", "release", "stop", "ended"):
+                meter.rec.event("talk_over", act=act, **{  # each only as a count of ms
+                    k: data[k] for k in ("mic_ms", "late_ms")
+                    if type(data.get(k)) is int and data[k] >= 0})
         elif action == "resume" and hasattr(session, "restore"):  # a chat's reconnect
             logger.info("[live] chat context restored: %d rows",
                         session.restore(data.get("transcript")))
@@ -2202,6 +2262,7 @@ async def _run_session(websocket: WebSocket, watcher, meter: _Meter) -> None:
             # reconnected session answering/acting on minutes-old screen state.
             version = watcher.state_version()
             prompt = await asyncio.to_thread(_system_prompt, watcher, text=meter.text)
+            meter.usage.connecting()
             async with live_providers.connect(model, prompt) as session:
                 logger.info(
                     "[live] session up (model=%s via %s, actor=%s)",
