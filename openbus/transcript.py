@@ -54,12 +54,27 @@ UNREADABLE = "unreadable"  # a transcript line that isn't a JSON object
 
 
 # A pane's reply, turn and model each read the same tail as its file stands: one decode.
-@lru_cache(maxsize=8)
 def _entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
+    try:
+        return _cached_entries(path, _stat, tail)
+    except OSError:  # never cached: the next look reads again
+        return ()
+
+
+@lru_cache(maxsize=8)
+def _cached_entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
+    return _read_entries(path, tail)
+
+
+def _uncached_entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
     try:
         return _read_entries(path, tail)
     except OSError:
         return ()
+
+
+_entries.__wrapped__ = _uncached_entries  # a read past the cache (turns' longer one)
+_entries.cache_clear = _cached_entries.cache_clear
 
 
 def _read_entries(path: Path, tail: int = _TAIL) -> tuple[dict, ...]:
@@ -205,12 +220,10 @@ def _said_at(path: Path, stamp: tuple) -> float | None:
         if (hit := _said.get(key)) is not None and hit[0] == stamp:
             _said.move_to_end(key)
             return hit[1]
-    try:  # read here, not through _entries' LRU, which keeps a failed read as empty
-        entries = _read_entries(path)
+    try:  # the shared reader, which keeps a read but never a failure
+        entries = _cached_entries(path, stamp)
     except OSError:  # can't be read now: tried again next time, never kept
         return None
-    if entries and not _entries(path, stamp):  # that LRU kept a failure: everyone reads again
-        _entries.cache_clear()
     said = _newest_said(entries)
     with _said_lock:  # a record too big to read stays unknown until the file changes
         _said[key] = stamp, said
