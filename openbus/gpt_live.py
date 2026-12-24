@@ -379,8 +379,7 @@ class Session:
                 continue
             if kind == "session.output_audio.delta":
                 # Live streams continuous audio; it has no Realtime speech-start /
-                # output-done events. Do not infer interruptions from transcripts:
-                # brief user backchannels can intentionally overlap model speech.
+                # output-done events (the user's words are the only sign of them below).
                 self.meter.rec.model(base64.b64decode(event["delta"]), 16000)
                 await self.browser.send_json(
                     {"type": "audio", "data": event["delta"], "sample_rate": 16000,
@@ -398,6 +397,13 @@ class Session:
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
+                # The user speaking: the phone drops the voice it has queued beyond what it
+                # is playing now. GPT-Live stops its own speech when talked over but sends no
+                # event for it, and its docs leave the queue to the client, which played out
+                # seconds of backlog after the user said stop. With no backlog nothing is
+                # dropped, so a caption that is not the user talking over it costs nothing.
+                if role == "user" and event["delta"].strip():
+                    await self.browser.send_json({"type": "user_speaking"})
             elif kind == "session.delegation.created":
                 # The handoff: when, and its ids. GPT-Live never sends the task text it
                 # hands the backend, so the transcript before this is what was asked.

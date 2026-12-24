@@ -15,6 +15,7 @@ const PLAYBACK_RATE = 24000; // Rate of the PCM the server streams back.
 // to drain: past MAX_LAG_S behind, silent chunks are dropped until it has.
 const MAX_LAG_S = 0.3; // Above ordinary network jitter, so that alone drops nothing.
 const SILENT_PEAK = 100; // Of 32768 (-50 dBFS): no word, and too quiet for a join to click.
+const CATCH_UP_S = 0.3; // Voice queued this far past now is backlog the user's speech drops.
 const MIN_FRAME_SAMPLES = 4096; // Batch mic samples so each WebSocket frame is worth its JSON overhead.
 const MAX_SOCKET_BACKLOG = 65536; // Drop mic audio once this much is unsent, instead of piling up latency.
 const CHAR_CHUNK = 0x8000; // fromCharCode argument-count bound.
@@ -367,6 +368,18 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     current.queued.forEach((source) => { try { source.stop(); } catch {} });
     current.queued.clear(); current.playAt = 0;
   }
+  // The user is speaking (a provider with no interruption event of its own): drop the voice
+  // queued beyond what is playing, the backlog a stall leaves. What is playing, and audio
+  // that keeps pace, plays on; while muted, nothing the user says reaches the model.
+  function catchUp(current) {
+    if (current.muted || !current.play) return;
+    const keep = current.play.currentTime + CATCH_UP_S;
+    current.queued.forEach((source) => {
+      if (source.at > keep) { try { source.stop(); } catch {} current.queued.delete(source); }
+    });
+    current.playAt = Math.max(current.play.currentTime,
+      ...[...current.queued].map((source) => source.at + source.buffer.duration));
+  }
   async function keepAwake(current) {
     if (run !== current || document.hidden || !navigator.wakeLock || current.wakePending ||
         (current.wakeLock && !current.wakeLock.released)) return;
@@ -471,7 +484,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     source.connect(current.destination); current.queued.add(source);
     source.onended = () => current.queued.delete(source);
     current.playAt = Math.max(current.playAt, current.play.currentTime);
-    source.start(current.playAt); current.playAt += buffer.duration;
+    source.at = current.playAt; source.start(current.playAt); current.playAt += buffer.duration;
   }
   async function capture(current) {
     // See lm-tap.js for why the tap worklet has to be a same-origin file rather than an inline blob: module.
@@ -572,6 +585,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       else if (message.type === "expired") settle(current, message.id, "Expired");
       else if (message.type === "decided") settle(current, message.id, message.ok ? "Approved" : message.ok === null ? "Cancelled — you sent a new message" : "Declined");
       else if (message.type === "interrupted") silence(current);
+      else if (message.type === "user_speaking") catchUp(current);
       else if (message.type === "audio") { try { playAudio(current, message); } catch { add("error", "Could not play this audio chunk."); } }
     };
     ws.onclose = (event) => {
