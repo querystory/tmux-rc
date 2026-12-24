@@ -203,13 +203,14 @@ document.getElementById = (id) => {
 const window = new EventTarget();
 const audioSession = Object.assign(new EventTarget(), {type: 'auto', state: 'active'});
 const contexts = [], streams = [], sockets = [], outputs = [], locks = [], timers = new Set();
-const worklets = [];
+const worklets = [], missing = new Set();  // worklet modules the server has no file for
 let initialResumePending = false, initialPlayPending = false;
 class Context {
   constructor() {
     this.state = 'suspended'; this.calls = 0; this.sampleRate = 16000;
     this.pending = initialResumePending;
-    this.audioWorklet = {addModule: async () => {}}; contexts.push(this);
+    this.audioWorklet = {addModule: async (url) => { if (missing.has(url)) throw new Error(url); }};
+    contexts.push(this);
   }
   async resume() {
     this.calls++;
@@ -276,7 +277,8 @@ const unspent = () =>
 const sandbox = {document, window, navigator, caches, Response, AudioContext: Context,
   WebSocket: Socket, appendChatMarkdown, renderChatText, since, paneName, sessionOf,
   AudioWorkletNode: class {
-    constructor() {this.port = {}; worklets.push(this);} connect() {} disconnect() {}
+    constructor(context, name) {this.port = {}; this.name = name; worklets.push(this);}
+    connect() {} disconnect() {}
   },
   Audio: class {
     constructor() {this.paused = true; this.pending = initialPlayPending; outputs.push(this);}
@@ -1191,12 +1193,13 @@ for (let i = 0; i < 6; i++) sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: second, sample_rate: 16000})});
 const audio = () => sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'audio');
 const before = audio().length;
-ctx.currentTime = 7.7; mic(0.3, 5.3, 288);
+ctx.currentTime = 7.7; mic(0.3, 5.3, 288); mic(0.001, 5.588, 40);  // the room's sound flushes it
 const pcm = audio().slice(before).flatMap((m) => [...new Int16Array(
   Uint8Array.from(Buffer.from(m.data, 'base64')).buffer)]);
 const speech = pcm.filter((v) => v === 9830).length;  // 0.3 as PCM; the rest is the room's
-assert.ok(speech >= 288 * 16 - 640 && pcm.every((v) => v === 9830 || v === 32),
-          `the speech is sent whole: ${speech}`);  // all but what waits for the next 40 ms batch
+const first = pcm.indexOf(9830);
+assert.ok(speech === 288 * 16 && pcm.slice(first, first + speech).every((v) => v === 9830) &&
+          pcm.every((v) => v === 9830 || v === 32), `the speech is sent whole: ${speech}`);
 assert.ok(!ctx.sources.at(-1).stopped, 'the reply plays on');
 // Another reply with a 0.1 s pause, its second part already queued; the user's speech over
 // its first part is handed over in the pause.
@@ -1204,8 +1207,11 @@ quiet(12); sockets[0].onmessage({data: JSON.stringify({type: 'status', status: '
                                                        frame_ms: 40, talk_over: 'phone'})});
 ctx.currentTime = 13; for (let i = 0; i < 3; i++) say(3000);
 say(0); for (let i = 0; i < 3; i++) say(3000);  // 13.3 to 13.4 silent, then more of it
+for (let i = 0; i < 5; i++) say(0);  // half a second of silence, then the next answer
+say(3000); const next = ctx.sources.at(-1);
 ctx.currentTime = 13.35; mic(0.3, 13, 288);
-assert.ok(ctx.sources.at(-1).stopped, 'the reply spoken over stops');
+assert.ok(ctx.sources.at(-7).stopped, 'the reply spoken over stops');
+assert.ok(!next.stopped, 'the answer queued after it plays on');
 """)
 
 
@@ -1531,6 +1537,17 @@ posted.forEach((m, i) => {  // the page handles every block 250 ms after its cap
 const duck = sockets[0].sent.map((m) => JSON.parse(m)).find((m) => m.action === 'talk_over');
 assert.ok(duck.act === 'duck' && Math.abs(duck.late_ms - 250) <= 1, `late by ${duck.late_ms}`);
 assert.equal(duck.mic_ms, 144);
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_a_server_without_the_stamped_worklet_gets_the_old_one():
+    """A page loaded before a rollback finds no lm-tap-at.js, and taps the mic with lm-tap.js."""
+    _run_live(r"""
+missing.add('/lm-tap-at.js');
+await document.getElementById('voice-start').onclick();
+assert.equal(worklets[0].name, 'lm-tap');
+assert.equal(sockets.length, 1);
 """)
 
 
