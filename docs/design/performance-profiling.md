@@ -50,12 +50,14 @@ Then follow these four steps in order before proposing any optimization.
 
 ### 1. Split self vs child CPU and per-thread CPU from `/proc`
 
-Sample `/proc/$PID/stat` twice over a 10–30 second window and compute both deltas in the
-same unit (**CPU-seconds per wall-clock second**, i.e. fraction of a core): `utime +
-stime` (time inside the daemon process itself) versus `cutime + cstime` (time spent in
-reaped child processes). Sample the `tmux` server's `/proc/<tmux-pid>/stat` over the same
-window. Putting all three on one common core-fraction scale answers the most important
-question first: is the load inside Python, in child forks, or in `tmux`?
+Sample `/proc/$PID/stat` twice over a 10–30 second window, divide each tick delta by
+`os.sysconf("SC_CLK_TCK")` (`getconf CLK_TCK`) to convert clock ticks into CPU-seconds,
+and divide by elapsed wall-clock seconds to put every measurement in the same unit
+(**CPU-seconds per wall-clock second**, i.e. fraction of a core): `utime + stime` (time
+inside the daemon process itself) versus `cutime + cstime` (time spent in reaped child
+processes). Sample the `tmux` server's `/proc/<tmux-pid>/stat` over the same window.
+Putting all three on one common core-fraction scale answers the most important question
+first: is the load inside Python, in child forks, or in `tmux`?
 
 In the same window, sample `/proc/$PID/task/*/stat` to attribute self CPU to individual
 OS thread IDs (TIDs). Note that Linux `/proc/$PID/task/*/comm` only reflects Python's
@@ -109,9 +111,12 @@ which event-loop stalls actually overlap a stop-the-world GC collection; for sta
 do **not** overlap GC, capture thread stacks (for example via `sys._current_frames()` or
 `uvx py-spy dump -p "$PID"`) to identify the non-GC blocker. Note that `gc.get_stats()`
 only reports collection *counts*, not pause *duration*, so it cannot by itself distinguish
-frequent short collections from multi-hundred-millisecond stalls. Correlating measured
-gen-2 pause durations with process RSS tells you whether GC stalls come from cyclic
-container traversal or heap growth.
+frequent short collections from multi-hundred-millisecond stalls. Keep process RSS
+separate from GC pause duration: large `str` payloads raise RSS without adding objects to
+the cyclic collector. To diagnose why gen-2 collections are slow, measure the tracked
+container graph directly — for example `len(gc.get_objects(2))` and container-type counts
+via `collections.Counter(type(o) for o in gc.get_objects(2))`, or a controlled before/after
+comparison.
 
 ### 4. Isolate hot functions with read-only `cProfile` microbenchmarks
 
@@ -271,9 +276,13 @@ empirical facts make a Go rewrite the wrong lever here:
    - Over a **2h26m cumulative** uptime window, daemon + reaped child usage sustained
      >1.0 CPU core (~0.6+ core in Python itself and ~0.4+ core in reaped child
      subprocesses).
-   - Over a **20-second live** `/proc` + `py-spy` window on the same fleet, the daemon
-     sustained ~70–100 `fork+exec` calls/sec while `tmux` consumed another ~0.2 core
-     alongside it.
+   - Over a **20-second live** `/proc` + `py-spy` window on the same fleet, `tmux`
+     consumed another ~0.2 core alongside the daemon; per-child launch tracing over the
+     same workload showed ~70–100 `fork+exec` calls/sec continuously. (Note that
+     `/proc/$PID/stat` CPU counters and `py-spy` measure and attribute CPU time, not
+     launch counts — exact subprocess launch rates require per-child exec/fork tracing
+     such as eBPF `execsnoop`, high-rate child polling, or instrumenting
+     `subprocess.Popen`.)
 
    Because disposable integration snapshots move as PRs land, treat those numbers as a
    point-in-time baseline for that build and re-run the four-step playbook above on your
@@ -334,14 +343,19 @@ bulk of wasted work right away:
    config semantics), and eliminate the fork volume instead by deduplicating lookups by
    `cwd` across panes sharing a working directory and lengthening the refresh TTL (for
    example, 300s instead of 60s). Cache `tmux` metadata with explicit staleness bounds:
-   verify `tmux.server_uid()` against `/proc/<tmux-pid>/stat` process start ticks plus a short
-   TTL (re-querying immediately on server exit, restart, or socket change); give
-   `tmux.show_env()` a short TTL invalidated immediately by `set_env()` and on server
-   change; and give `tmux.prefix_key()` a short TTL invalidated on server change. Cache
-   resolved binary paths (`shutil.which(..., path=...)`) keyed on the effective `PATH` of
-   the call, so callers like `new_session()` that pass a login shell's `PATH` resolve
-   against that `PATH` rather than the daemon's own. In `split_side_panel()`,
-   short-circuit immediately when a screen contains no vertical bar glyph at all.
+   keep `tmux.server_uid(strict=True)` **uncached** (live socket round-trip so history
+   and checkpoints never record under a wedged or replaced server), and cache only
+   non-strict callers (`pane_uid`, telemetry, UI routes) verified against
+   `/proc/<tmux-pid>/stat` process start ticks plus a short TTL (re-querying immediately
+   on server exit, restart, or socket change); give `tmux.show_env()` a short TTL
+   invalidated immediately by `set_env()` and on server change; and give
+   `tmux.prefix_key()` a short TTL invalidated on server change. Cache resolved binary
+   paths (`shutil.which(..., path=...)`) keyed on the effective `PATH` of the call —
+   evicting and re-resolving on `FileNotFoundError`/`PermissionError`, and either
+   bounding entries with a short TTL or leaving `new_session()` uncached so newly
+   installed or moved binaries and login-shell `PATH` overrides are always respected. In
+   `split_side_panel()`, short-circuit immediately when a screen contains no vertical bar
+   glyph at all.
 5. **Tactical cache fixes (if landed before Tier 2's `watchfiles` observer).** Replacing
    `_codex_rollout()`'s full-archive glob with an incremental thread-ID index and keying
    scratch/`side_by_side` reads on exact `(mtime_ns, ino, size)` stat signatures stops the
