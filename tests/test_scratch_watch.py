@@ -810,6 +810,8 @@ def test_ignored_external_symlink_does_not_bump_revision_or_republish(tmp_path):
     page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
     assets = page / "assets"
     assets.mkdir()
+    (assets / "logo.png").write_bytes(b"png")
+    os.utime(assets / "logo.png", (1000, 1000))
     outside = tmp_path / "outside.txt"
     outside.write_text("outside")
 
@@ -828,7 +830,8 @@ def test_ignored_external_symlink_does_not_bump_revision_or_republish(tmp_path):
             assert settled == ["site"]
             rev_before = index.revisions()["site"]
 
-            # Create, recreate, and remove a symlink pointing outside the page folder.
+            # Create, recreate, and remove a symlink pointing outside the page folder
+            # alongside real files in assets/.
             link = assets / "escape.txt"
             link.symlink_to(outside)
             assert index._handle_changes({
@@ -842,6 +845,83 @@ def test_ignored_external_symlink_does_not_bump_revision_or_republish(tmp_path):
             assert index.revisions()["site"] == rev_before
             service.landed()
             assert settled == ["site", "sentinel"]
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_published_file_replaced_by_internal_symlink_bumps_revision(tmp_path):
+    root = tmp_path / "scratch"
+    page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
+    extra = page / "extra.js"
+    extra.write_text("export const x = 1;")
+    os.utime(extra, (1000, 1000))
+    hidden = page / ".target.js"
+    hidden.write_text("export const x = 1;")
+    os.utime(hidden, (1000, 1000))
+
+    async def scenario():
+        index = ScratchIndex(root, debounce=30)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            clock, watcher = [100.0], Watcher()
+            service, _sender = manager(tmp_path, watcher, clock)
+            service.scratch, service.scratch_index = root, index
+            settled: list[str] = []
+            service.settled = lambda item: settled.append(item["name"])
+
+            service.landed()
+            assert settled == ["site"]
+            rev_before = index.revisions()["site"]
+
+            # Replace regular file with an internal symlink whose target preserves mtime.
+            extra.unlink()
+            extra.symlink_to(".target.js")
+            await _wait_until(lambda: index.revisions()["site"] > rev_before)
+            service.landed()
+            assert settled == ["site", "site"]
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
+def test_swapping_asset_folder_with_preserved_mtimes_bumps_revision_and_republishes(tmp_path):
+    root = tmp_path / "scratch"
+    page = _folder(root, "site", 1000, {"title": "Site", "publish": "https://pub.example/site/"})
+    assets = page / "assets"
+    assets.mkdir()
+    (assets / "bundle.js").write_text("v1")
+    os.utime(assets / "bundle.js", (1000, 1000))
+
+    async def scenario():
+        index = ScratchIndex(root, debounce=30)
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            clock, watcher = [100.0], Watcher()
+            service, _sender = manager(tmp_path, watcher, clock)
+            service.scratch, service.scratch_index = root, index
+            settled: list[str] = []
+            service.settled = lambda item: settled.append(item["name"])
+
+            service.landed()
+            assert settled == ["site"]
+            rev_before = index.revisions()["site"]
+
+            # Stage a replacement assets/ outside scratch with identical filename, size, and mtime,
+            # then swap directories so only directory move events fire.
+            staged = tmp_path / "assets-next"
+            staged.mkdir()
+            (staged / "bundle.js").write_text("v2")
+            os.utime(staged / "bundle.js", (1000, 1000))
+            os.rename(assets, tmp_path / "assets-old")
+            os.rename(staged, assets)
+            await _wait_until(lambda: index.revisions()["site"] > rev_before)
+            service.landed()
+            assert settled == ["site", "site"]
         finally:
             await index.stop()
 

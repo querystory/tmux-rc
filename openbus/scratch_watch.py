@@ -10,8 +10,9 @@ to scratch's on-disk scans."""
 import asyncio
 import logging
 import os
+import stat
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from pathlib import Path
 
@@ -55,6 +56,39 @@ def _is_exportable(folder: Path, sub: list[str]) -> bool:
     return cur.is_file()
 
 
+def _is_visible_dir(folder: Path, sub: list[str]) -> bool:
+    """Whether `folder / sub` is a real non-hidden subdirectory (not through any symlink)."""
+    if not sub or any(p.startswith(".") for p in sub):
+        return False
+    cur = folder
+    for part in sub:
+        cur = cur / part
+        if cur.is_symlink():
+            return False
+    return cur.is_dir()
+
+
+def _exported_files(folder: Path) -> frozenset[tuple[str, int, int, int]]:
+    """`(rel_posix, st_dev, st_ino, st_size)` for files `scratch.export()` copies."""
+    kept: set[tuple[str, int, int, int]] = set()
+    try:
+        for d, dirs, files in folder.walk():
+            dirs[:] = [n for n in dirs if not n.startswith(".") and not (d / n).is_symlink()]
+            for f in files:
+                if f.startswith(".") or (d == folder and f == "meta.json"):
+                    continue
+                p = d / f
+                try:
+                    st = os.lstat(p)
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    kept.add((p.relative_to(folder).as_posix(), st.st_dev, st.st_ino, st.st_size))
+    except OSError:
+        return frozenset()
+    return frozenset(kept)
+
+
 class ScratchIndex:
     """Live, fail-safe index of top-level folders in a scratch directory."""
 
@@ -69,6 +103,7 @@ class ScratchIndex:
         self._pending: set[str] = set()
         self._revs: dict[str, int] = {}
         self._newest: dict[str, float] = {}
+        self._exported: dict[str, frozenset[tuple[str, int, int, int]]] = {}
         self._rev = 0
         self._active = False
         self._root_id: tuple[int, int] | None = None
@@ -117,6 +152,7 @@ class ScratchIndex:
             self._pending.clear()
             self._revs.clear()
             self._newest.clear()
+            self._exported.clear()
             loop = self._loop
             cycle_stop = self._cycle_stop
         if restart and loop is not None and cycle_stop is not None:
@@ -238,6 +274,8 @@ class ScratchIndex:
                 return False
             listed = scratch.items(self.root, fresh=True)
             newest = scratch.changes(self.root)
+            exported = {name: _exported_files(self.root / name)
+                        for name in newest.keys() | {i["name"] for i in listed}}
             if closed.is_set() or _stat_id(self.root) != root_id:
                 return False
             with self._lock:
@@ -248,6 +286,7 @@ class ScratchIndex:
                 }
                 self._pending = {i["name"] for i in listed if i["pending"]}
                 self._newest = newest
+                self._exported = exported
                 self._rev += 1
                 # Include unreadable/empty dirs from `newest` so PushManager keeps _waiting
                 # while a draft's meta.json is mid-write.
@@ -259,13 +298,16 @@ class ScratchIndex:
                 return False
             return True
 
-    def _path_target(self, raw_path: str) -> tuple[str, bool] | None:
-        """`(folder_name, exportable_file)` for `raw_path` under `self.root`, or None.
+    def _path_target(self, change: watchfiles.Change,
+                     raw_path: str) -> tuple[str, bool, str] | None:
+        """`(folder_name, exportable_file, swapped_dir_prefix)` for `raw_path`, or None.
 
         Top-level dot entries (`.archive`, `.git`, `.staging`) are ignored. Nested dot
-        paths inside a visible folder still trigger a re-read (a page may symlink to one),
-        but only real exportable files (including top-level `thumb.webp`, excluding
-        `meta.json` and symlinks) force a revision bump when mtimes match.
+        paths inside a visible folder still trigger a re-read (a page may symlink to one).
+        Events on real exportable files (including top-level `thumb.webp`, excluding
+        `meta.json` and symlinks) force a revision bump even when mtime/size/inode match,
+        and non-modify events on visible subdirectories record a prefix so swapping an
+        asset directory bumps whenever it holds exportable files.
         """
         for prefix in self._prefixes:
             if raw_path.startswith(prefix):
@@ -276,7 +318,13 @@ class ScratchIndex:
         parts = [p for p in rel.split(os.sep) if p]
         if not parts or parts[0].startswith("."):
             return None
-        return parts[0], _is_exportable(self.root / parts[0], parts[1:])
+        name, sub = parts[0], parts[1:]
+        folder = self.root / name
+        if _is_exportable(folder, sub):
+            return name, True, ""
+        if change != watchfiles.Change.modified and _is_visible_dir(folder, sub):
+            return name, False, "/".join(sub) + "/"
+        return name, False, ""
 
     def _handle_changes(self, changes: set[tuple[watchfiles.Change, str]]) -> bool:
         """Apply one debounced batch from watchfiles. Returns False if root was replaced/gone."""
@@ -284,17 +332,21 @@ class ScratchIndex:
             return False
         names: set[str] = set()
         visible: set[str] = set()
-        for _, path in changes:
-            if hit := self._path_target(path):
-                name, is_visible = hit
+        swapped_dirs: dict[str, set[str]] = {}
+        for change, path in changes:
+            if hit := self._path_target(change, path):
+                name, is_visible, dir_prefix = hit
                 names.add(name)
                 if is_visible:
                     visible.add(name)
+                if dir_prefix:
+                    swapped_dirs.setdefault(name, set()).add(dir_prefix)
         if names:
-            self.refresh(names, force_bump=visible)
+            self.refresh(names, force_bump=visible, swapped_dirs=swapped_dirs)
         return True
 
-    def refresh(self, names: Iterable[str], *, force_bump: Iterable[str] = ()) -> None:
+    def refresh(self, names: Iterable[str], *, force_bump: Iterable[str] = (),
+                swapped_dirs: Mapping[str, Iterable[str]] | None = None) -> None:
         """Re-read only the named top-level folders in place (e.g. right after scratch.act)."""
         valid = [n for n in dict.fromkeys(names) if scratch.folder_name(n)]
         if not valid or not self._check_root():
@@ -303,18 +355,22 @@ class ScratchIndex:
         with self._update_lock:
             if not self._check_root():
                 return
-            updates: dict[str, tuple[dict | None, bool, float]] = {}
+            updates: dict[
+                str, tuple[dict | None, bool, float, frozenset[tuple[str, int, int, int]]]
+            ] = {}
             for name in valid:
                 folder = self.root / name
                 item = scratch.read(self.root, folder, fresh=True)
                 present = item is not None or (not folder.is_symlink() and folder.is_dir())
                 newest = scratch.folder_newest(folder) if present else 0.0
-                updates[name] = (item, present, newest)
+                exported = _exported_files(folder) if present else frozenset()
+                updates[name] = (item, present, newest, exported)
             with self._lock:
                 if not self._active:
                     return
-                for name, (item, present, newest) in updates.items():
+                for name, (item, present, newest, exported) in updates.items():
                     old_item = self._items.get(name)
+                    old_exported = self._exported.get(name, frozenset())
                     if item is None:
                         self._items.pop(name, None)
                         self._pending.discard(name)
@@ -326,11 +382,19 @@ class ScratchIndex:
                             self._pending.discard(name)
                     if present:
                         self._newest[name] = newest
-                        if name not in self._revs or item != old_item or name in forced:
+                        self._exported[name] = exported
+                        prefixes = tuple((swapped_dirs or {}).get(name, ()))
+                        dir_swapped = bool(prefixes) and any(
+                            rel.startswith(prefixes)
+                            for rel, *_ in (old_exported | exported)
+                        )
+                        if (name not in self._revs or item != old_item
+                                or exported != old_exported or name in forced or dir_swapped):
                             self._rev += 1
                             self._revs[name] = self._rev
                     else:
                         self._newest.pop(name, None)
+                        self._exported.pop(name, None)
                         self._revs.pop(name, None)
 
     def _refresh_stale_pending(self, only: str | None = None) -> None:
