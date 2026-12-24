@@ -75,9 +75,9 @@ class Nudge:
     def hold(self, repo: str, number: int, head: str, reason: str, until: float | None) -> dict:
         """Record the user's hold on a PR at `head`: "later" until `until`, else "held"."""
         pr = f"{repo.lower()}#{number}"
-        held = {"pr": pr, "head": head, "reason": reason.strip(),
-                "at": self.clock(), "until": until, "kind": "later" if until else "held"}
         with self._lock:  # out of what was told, too: back, however soon, it is news again
+            held = {"pr": pr, "head": head, "reason": reason.strip(),  # stamped in the order saved
+                    "at": self.clock(), "until": until, "kind": "later" if until else "held"}
             if until is not None and until <= self.clock():
                 raise ValueError("that time has passed")
             self._change(lambda data: {**data, "holds": _kept([*data.get("holds", []), held]),
