@@ -177,10 +177,25 @@ def said_at(path: Path) -> float | None:
     transcript or its subagents' (a background agent writes only there). Every user entry
     counts, not only a person's: a coordinator's message or a task notification is the
     session in use too. Never a file's mtime, which moves without a message. None when any
-    file's is unknown (a message longer than the tail read hides it), not the others' time."""
+    file's is unknown (a message longer than the tail read hides it), not the others' time.
+
+    Newest file first, and none written before the newest message found so far: a message
+    is in its file by the file's last write, so an older file can neither move the answer
+    nor hide a newer message. A session with hundreds of subagent files reads a few, not
+    all of them every pass (they outnumbered _said_at's cache and were decoded again each
+    time)."""
     files = [path, *path.with_suffix("").glob("subagents/*.jsonl")]
-    times = [_said_at(f, _stamp(f)) for f in files]
-    return None if None in times else max(times)
+    newest = None
+    for f, stamp in sorted(((f, _stamp(f)) for f in files), key=lambda fs: fs[1], reverse=True):
+        if newest is not None and stamp[0] / 1e9 < newest - _CLOCK_SLACK:
+            break
+        if (said := _said_at(f, stamp)) is None:
+            return None
+        newest = said if newest is None else max(newest, said)
+    return newest
+
+
+_CLOCK_SLACK = 2.0  # seconds a message's own timestamp may run ahead of its file's write
 
 
 @lru_cache(maxsize=1024)
