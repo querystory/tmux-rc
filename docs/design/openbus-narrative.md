@@ -46,7 +46,8 @@ Steering a fleet is a loop, and every part of tmux-rc is one of its four steps:
   schedule: Needs you, and a push per turn that needs an answer
   ([push notifications](push-notifications.md)). An earlier Open loops card tried to pull
   by workstream from the dashboard and was replaced by the digest.
-- **Correct.** Answer a menu from the notification, or anything from the phone (a menu
+- **Correct.** Answer a menu from the notification where the platform has buttons (iOS
+  opens the pane instead), or anything from the phone (a menu
   tap is keyed to the screen it was read from, a typed reply is plain text); tell a pane
   what to change in Chat or [Live Mode](live-mode.md);
   message the agent that made a page from the page itself.
@@ -75,8 +76,8 @@ is actually new. Three choices make it safe enough to try:
 - **It cites, and the person can see every answer it gave.** A precedent applied
   silently and wrongly is worse than a buzz. The reason a judge can be trusted is that
   "decided on the record" points at the record. Each answer is bound to the pane and
-  question it read and rechecked before it is sent, as the operator's sends are; a stale
-  one is dropped.
+  question it read, and both are checked under the same send lock that types it, as
+  [notification replies](push-notifications.md) are; a stale one is dropped.
 - **It judges the work, never permissions.** Precedent can settle a question of taste
   or direction ("same layout as last time?"); it never grants a tool or command
   permission, which stays an explicit delegation per action class and pane, as the
@@ -164,8 +165,8 @@ panes, and each agent broadcast its own roll-call, one sentence becoming a flood
 reached panes idle for days ([Live Mode routing](live-routing.md)).
 
 So the bus is shared, observable state first: pane state, scratch pages, PRs, and the
-decision record, readable by the person and by each agent within the scopes it was
-granted. Agent-to-agent messages are
+decision record. Pane state is readable by any agent through the digest; the decision
+record only with an opt-in grant, limited to the agent's repository unless widened. Agent-to-agent messages are
 for rare, explicit handoffs, addressed and consented to (build items 1 and 2), and the
 person stays at the decision points because that is where the value is. Top-down intent
 still matters: a planner that turns "roll back window 3" into keystrokes, confirmed at a
