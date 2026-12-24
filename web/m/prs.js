@@ -64,7 +64,7 @@ export function later(said, now = new Date()) {
   if (!days && (on(0) <= now || (day >= 0 && /\bnext\b/.test(s)))) days = day >= 0 ? 7 : 1; // today counts while its time is ahead
   return on(days) / 1000;
 }
-const when = (until) => new Date(until * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+const when = (until) => new Date(until * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 // What a hold sends the PR's session: every no fixes the PR and becomes a rule, so it doesn't recur.
 const RULE = "turn the reason into one general rule, worded as what to do (not what to avoid), with a one-line why, in the \"What the user says no to\" section of this repository's AGENTS.md, in its own small PR; if a rule there already covers it, sharpen that one instead. A lesson for every repository goes in that section of ~/.config/agents/AGENTS.md, edited in place.";
 const oneLine = (s) => s.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim(); // all a send takes (sendIntent)
@@ -118,7 +118,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
     sending.add(p.url); render(); // its fields locked, in every redraw: what is sent is what was typed
     let saved = false;
-    try { await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until }); saved = true; }
+    try { p.held = await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until }); saved = true; } // shown at once
     catch (error) { notice(`Couldn't hold it: ${error.detail || error.message}`); }
     finally {
       sending.delete(p.url);

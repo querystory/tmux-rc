@@ -235,7 +235,10 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
       p.on("request", (r) => r.url().endsWith("/compose") && sent.push(r.postData()));
       await p.route("**/compose", async (route) => { await delivered; await route.continue(); });
-      await p.route("**/api/prs/hold", async (route) => { held.push(route.request().postDataJSON()); await route.fulfill({ json: {} }); });
+      await p.route("**/api/prs/hold", async (route) => {
+        const body = route.request().postDataJSON();
+        held.push(body); await route.fulfill({ json: { ...body, kind: body.until ? "later" : "held" } });
+      });
     });
     const line = page.locator(".prs-view article", { hasText: "#412" });
     await line.locator("[data-pr-open]").click();
@@ -263,9 +266,9 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     assert.equal(await line.locator("textarea").inputValue(), "\u{1F600}".repeat(2001));
     const again = `${" again".repeat(330)}${"\u{1F600}".repeat(6)}`; // 2,000 characters in all
     await line.locator("textarea").fill(`Split it.\nThen${again}`);
-    const shown = page.waitForRequest((r) => r.url().endsWith("/api/prs"), { timeout: 5000 }); // the hold shows while the task waits
     await line.locator(".pr-hold [type=submit]").click();
-    await shown;
+    await line.locator(".pr-held", { hasText: "Later: after" }).waitFor({ timeout: 5000 }); // shown while the task waits
+    assert.equal(await line.locator(".pr-hold").count(), 0);
     release();
     await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Sent to"));
     assert.equal(held.length, 1);
