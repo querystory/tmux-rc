@@ -26,9 +26,10 @@ function groups(pane, pages) {
         !Number.isSafeInteger(pr.number) || pr.number <= 0) return [];
     const ref = `${pr.repo}#${pr.number}`;
     const title = typeof pr.title === "string" && pr.title.trim();
+    // A state GitHub never gave (another repo's, a lookup that failed) gets no chip, not "Open".
+    const state = { MERGED: "Merged", CLOSED: "Closed", OPEN: pr.draft ? "Draft" : "Open" }[pr.state];
     return [{ href: `https://github.com/${pr.repo}/pull/${pr.number}`,
-      text: title || ref, ...(title ? { detail: ref } : {}),
-      state: { MERGED: "Merged", CLOSED: "Closed" }[pr.state] || (pr.draft ? "Draft" : "Open") }];
+      text: title || ref, ...(title ? { detail: ref } : {}), ...(state ? { state } : {}) }];
   });
   const key = (href) => {
     try {
@@ -53,10 +54,17 @@ function groups(pane, pages) {
   return { prs, kept, transient };
 }
 
+// The pull requests a question is about: the one it links, then each of the pane's it names.
+export function askPrs(pane) {
+  const q = pane?.question || {}, link = askLink(pane)?.href.toLowerCase(), said = `${q.prompt || ""} ${q.ask || ""}`;
+  const linked = (pr) => pr.href.toLowerCase() === link;
+  return groups(pane, []).prs.filter((pr) => linked(pr) || new RegExp(`#${pr.href.split("/").pop()}(?!\\d)`).test(said)).toSorted((a, b) => linked(b) - linked(a)).slice(0, 8);
+}
+
 // The link a question asks the user to open (a sign-in or device-login URL): the screen
-// link the parser names as the question's own (question.link), else the first link the
-// screen offers, since an asking pane's links are what it asks you to open.
+// link the parser names as the question's own (question.link), and no other. The rest stay
+// in Links: neither their order nor their shape says which one the question is about.
 export function askLink(pane) {
-  const href = pane?.question?.link, links = paneLinks({ links: pane?.links });
-  return (href ? links.find((link) => link.href === href) : links[0]) || null;
+  const href = pane?.question?.link;
+  return (href && paneLinks({ links: pane?.links }).find((link) => link.href === href)) || null;
 }
