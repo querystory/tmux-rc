@@ -15,13 +15,13 @@ minimal dict (idle vs running) so the pipe never breaks.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 import subprocess
 import textwrap
-import unicodedata
 from functools import lru_cache
-from itertools import dropwhile, islice, product
+from itertools import islice, product
 from pathlib import Path
 
 from . import agents
@@ -166,35 +166,6 @@ def still(text: str) -> str:
     return "\n".join(rows)
 
 
-def _unmarked(text: str) -> str:
-    """The rows above a question's box, each less the symbols set apart before its words (a
-    spinner of any style, a blinking ■): a command there may be what the box asks about."""
-    def words(row: str) -> str:
-        rest = "".join(dropwhile(lambda c: c == " " or unicodedata.category(c) == "So", row))
-        marks = row[:len(row) - len(rest)]
-        return rest if marks.strip() and marks.endswith(" ") else row
-    return "\n".join(map(words, text.split("\n")))
-
-
-def _box(visible: str, at: int) -> slice | None:
-    """The closed box, drawn from column 0, that offset `at` is inside: a half-drawn one, or
-    one that closed above, frames nothing here."""
-    rows = visible.split("\n")
-    top = end = visible.count("\n", 0, at)
-    while top and rows[top].startswith(("│", "├")):
-        top -= 1
-    while end < len(rows) - 1 and rows[end].startswith(("│", "├")):
-        end += 1
-    if top == end or not rows[top].startswith(("╭", "┌")) or not rows[end].startswith(("╰", "└")):
-        return None
-    return slice(len("\n".join([*rows[:top], ""])), len("\n".join(rows[:end + 1])))
-
-
-def _box_below(visible: str, at: int) -> bool:
-    """Whether a box, whole or half-drawn, starts below offset `at`: it may replace one above."""
-    return any(row.startswith(("╭", "┌")) for row in visible[at:].split("\n"))
-
-
 def prompt_gone(text: str, prompt: str) -> bool:
     """Whether no words on the screen ask `prompt` any longer: its dialog was answered and
     erased, which needs no model to tell. Words left anywhere (an echo in the transcript)
@@ -204,18 +175,20 @@ def prompt_gone(text: str, prompt: str) -> bool:
 
 def picker_digest(text: str, prompt: str) -> str | None:
     """The screen /send holds a cursor walk's keys to, or None where `prompt` is no whole row
-    of it. The whole screen counts, less the marks that open the rows above the prompt (a
-    spinner), so a moved highlight, a redrawn or replaced picker and the command a generic
-    approval refers to all change it. A picker boxed with no box below ends at its box: a
-    countdown may tick under it."""
+    of it: from the dialog's top edge above the prompt down (as _framed reads it), or the
+    whole screen where there is none. A moved highlight, a redrawn or replaced picker and
+    the command a generic approval refers to all change it; a spinner or timer ticking
+    above a framed dialog whose prompt shows on one row, while the agent behind an open
+    picker keeps working, does not."""
     visible = _visible(text)
     found = prompt.strip() and _occurrences(prompt, visible, row=True)  # "" matches anywhere
     if not found:
         return None
-    box = _box(visible, found[-1].end())
-    start = box.start if box else found[-1].start()
-    end = box.stop if box and not _box_below(visible, box.stop) else len(visible)
-    return hashlib.sha256((_unmarked(visible[:start]) + visible[start:end]).encode()).hexdigest()
+    # A prompt on two rows (a footer repeating it, an earlier turn's copy) leaves which is
+    # the live dialog's heading unknown: the whole screen counts then.
+    edges = _DIALOG_TOP_RE.finditer(visible, 0, found[0].start()) if len(found) == 1 else ()
+    *_, top = [0, *(m.start() for m in edges)]
+    return hashlib.sha256(visible[top:].encode()).hexdigest()
 
 
 # The last prompt row, when empty (its greyed suggestion already stripped): an agent idle
@@ -796,59 +769,37 @@ def _widget_text(prompt: str, visible: str) -> str:
     return textwrap.dedent(text).strip("\n")
 
 
+def _framed(question: dict, visible: str) -> str:
+    """The rows of the dialog the model's question names: from its top edge above the
+    prompt's last whole row, or its last sentence in a paragraph (or that row), down to its
+    last option. "" unless all are on screen in that order, and with no edge for an approval
+    (its command may be anywhere) or a sentence (the paragraph's start is unknown)."""
+    prompt, options = _question_prompt(question), question.get("options")
+    if not (prompt and isinstance(options, list) and options
+            and all(isinstance(o, str) and o.strip() for o in options)):
+        return ""
+    *_, end = [None, *_occurrences(options[-1], visible)]
+    rows = _occurrences(prompt, visible, row=True)
+    *_, top = [None, *(rows or _occurrences(prompt, visible))]
+    if not (end and top and top.start() < end.start()):
+        return ""
+    edges = [m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, top.start())]
+    span = "" if (is_approval(question) or not rows) and not edges else visible[
+        (edges or [top.start()])[-1]:end.end()]
+    return span if all(_occurrences(o, span) for o in options) else ""
+
+
 def question_rows(question: dict, text: str) -> str:
-    """The rows a menu `question` reads off capture `text`, verbatim, so a command or an
-    option that differs only in a duration or a cost still differs: from its widget's top
-    edge (Claude draws ▔▔▔ or ─── from column 0; an indented rule is a command's own row)
-    down to the screen's last numbered row and the rows indented under it (its wrapped
-    label or description), or with no edge the whole viewport down to there, less any
-    spinner above the prompt (still). The last numbered row, not the question's own last
-    option: a replacement menu with one more option, or a new one drawn below, must change
-    the rows. Never the rows above an edge, where an agent still working behind its dialog
-    streams output, nor below, where an input box or status line animates.
-
-    That relies on an invariant: a supported agent erases or redraws its dialog once it
-    is answered, so an old menu never stays on screen, row for row, above a new plain
-    question. Were one drawn that way, the stale digit would type into a text prompt,
-    which approves nothing until someone presses Enter.
-
-    A key question has none: a duration in its rows could be a countdown or a command's
-    argument, so it keeps the whole normalized screen. Any other's are the box that holds
-    its prompt and options, and the rows above it. "" where there are none: the whole
-    screen is then the frame."""
-    visible = _visible(text)
-    style, prompt = question.get("answer_style"), _question_prompt(question) or ""
-    asked = _occurrences(prompt, visible) if prompt else []
-    options = question.get("options")
-    options = [str(option) for option in options] if isinstance(options, list) else []
-    if style == "key" or (style == "menu" and not options):
+    """What a staleness check holds `question` to, verbatim, so "sleep 10s" becoming "sleep
+    20s" changes it: its dialog's rows (_framed), so a spinner or countdown outside them may
+    move. Without them a menu, whose digit answers whatever is up, holds the whole screen
+    less a spinner cell (still); "" for anything else, for a key question (a countdown may
+    tick in its rows) and for a typed one (its reply buttons are no dialog, and an approval
+    opening below would take its Enter): the normalized screen is then the frame."""
+    style, visible = question.get("answer_style", "text"), _visible(text)
+    if style in ("key", "text"):
         return ""
-    if style != "menu":
-        # A status row under the box may name the prompt too.
-        held = [box for m in asked if (box := _box(visible, m.end()))
-                and all(_occurrences(option, visible[box]) for option in options)]
-        # A box or the prompt's own row under it may be its replacement: the whole screen then.
-        if not held or _box_below(visible, held[-1].stop) or _occurrences(
-                prompt, visible[held[-1].stop:], row=True):
-            return ""
-        return _unmarked(visible[:held[-1].start]) + visible[held[-1]]
-    if not (drawn := list(_OPTION_ROW_RE.finditer(visible))):
-        return ""
-    last = drawn[-1]
-    under = re.match(rf"(?:\n[ \t│┃]{{{len(last[1]) + 1},}}\S.*)*", visible[last.end():])
-    rows = visible[:last.end() + under.end()]
-    # The edge above its first option: Claude's AskUserQuestion also rules off its last row
-    # ("5. Chat about this"), and from there down is no question or options at all.
-    first = [m.start() for m in _FIRST_OPTION_RE.finditer(rows)]
-    head = rows[:first[-1] if first else drawn[0].start()]
-    *_, top = [None, *(m.start() for m in _DIALOG_TOP_RE.finditer(head))]
-    box = _box(visible, len(head))
-    if box and visible[box.start] == "┌":  # not an edge to stop at: the command may be above
-        return _unmarked(rows[top or 0:box.start]) + rows[box.start:]
-    if top is not None:
-        return rows[top:]
-    above = max((m.start() for m in asked if m.start() < len(head)), default=0)
-    return still(rows[:above]) + rows[above:]
+    return _framed(question, visible) or (still(visible) if style == "menu" else "")
 
 
 # The widget's raw rows are evidence, not something to read on a card: one small cached
@@ -1032,33 +983,49 @@ def _clean_options(raw: object, *prompts: str) -> list[str]:
 
 
 # What kind of question it is, and so what the buttons are, is the model's call: one small
-# request per distinct question, seeing only the question text. It lives here, not in the
-# parser prompt. Empty means open-ended: no buttons, the free-text box is always there.
+# request per distinct question, seeing only the question text and the offers the parse
+# found. It lives here, not in the parser prompt. Empty means open-ended: no buttons, the
+# free-text box is always there. Beside its buttons it keeps only the offers that still add
+# something ("no" beside "No, wait" is that answer again): judging that is the model's too.
 _REPLIES_SYSTEM = (
     "The coding agent just asked the user the question below. Reply as JSON "
     '{"options": [...]} with reply buttons for it: short (under 8 words), distinct, each a '
     "complete reply the user could type. Use an EMPTY list when the question is open-ended "
     "(what, which, how, a choice between alternatives, a request for content). For a "
     'yes/no question give exactly two: the accept, starting "Yes", then the decline, '
-    'starting "No".'
+    'starting "No". '
+    'Under the question the card may list "Offers", replies it already shows as buttons. '
+    'Also return "offers": those that still add something beside your options, copied '
+    'exactly. Leave out an offer one of your options already says ("no" beside "No, wait"); '
+    'keep one they do not ("push" beside "Yes, merge it"). An offer the question asks the '
+    "user to say always stays."
 )
-_replies: dict[str, list[str]] = {}  # by question text: one call per question, not per tick
+_replies: dict[tuple, tuple] = {}  # by question and offers: one call each, not per tick
 
 
-def _reply_options(prompt: str, replies_fn) -> list[str]:
-    """The model's reply buttons for `prompt`, or [] without a model or on an unusable
-    answer (not cached: retried when the screen next changes or the daemon restarts, since
-    an unchanged screen is never re-parsed). Two are asked for, an accept and a decline:
-    any other count is unusable, as is an all-junk answer."""
-    if prompt not in _replies and replies_fn:
-        reply = replies_fn(_REPLIES_SYSTEM, prompt)
+def _reply_options(prompt: str, replies_fn, offers: list[str]) -> tuple[list[str], list[str]]:
+    """The model's reply buttons for `prompt`, and which of the card's `offers` still add
+    something beside them (all of them when there are no buttons). No buttons without a
+    model or on an unusable answer (not cached: retried when the screen next changes or the
+    daemon restarts, since an unchanged screen is never re-parsed). Two are asked for, an
+    accept and a decline: any other count is unusable, as is an all-junk answer."""
+    key = (prompt, *offers)
+    if key not in _replies and replies_fn:
+        listed = f"\n\nOffers: {json.dumps(offers)}" if offers else ""
+        reply = replies_fn(_REPLIES_SYSTEM, prompt + listed)
         if isinstance(reply, dict) and isinstance(reply.get("options"), list):
             got = _clean_options(reply["options"], prompt)
             if len(got) in (0, 2) and (got or not reply["options"]):
+                # No buttons, no say, or a reply that is not among the offers: all stay.
+                kept = reply.get("offers") if got else None
+                said = {k.casefold() if isinstance(k, str) else None  # None: never sent
+                        for k in kept} if isinstance(kept, list) else set()
+                sent = {o.casefold() for o in offers}
                 if len(_replies) > 256:
                     _replies.clear()
-                _replies[prompt] = got
-    return _replies.get(prompt, [])
+                _replies[key] = got, [o for o in offers if not (
+                    isinstance(kept, list) and said <= sent) or o.casefold() in said]
+    return _replies.get(key, ([], offers))
 
 
 def _obvious_idle(text: str) -> bool:
@@ -1123,7 +1090,9 @@ def _auto_mode_trailer(visible: str) -> str:
             'the proposed one first) and any "! command" it hands the user to run here. A '
             'command it wrote without the "!" and asks the user to run here is offered as '
             '"! " then the command on one line, its wrapped rows joined; words meant for '
-            "another pane or tool are no offer]")
+            "another pane or tool are no offer. A final message that only says work goes on in the "
+            "background (an agent or a command it started) asks nothing: the pane is idle, "
+            "neither running nor waiting]")
 
 
 def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
@@ -1544,21 +1513,25 @@ def classify(  # noqa: PLR0913
     if ran == offers and ran and not result.get("question") and result.get("activity") == "waiting":
         result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them
         result.pop("waiting_on", None)
-    if (offers := [o for o in offers if o not in ran]) and not blocked:
-        result["offers"] = [_from_reply(offer, reply) for offer in offers]
+    if offers := [] if blocked else [o for o in offers if o not in ran]:
+        result["offers"] = list(dict.fromkeys(_from_reply(offer, reply) for offer in offers))
     # An agent's text question the model gave no replies for gets its buttons from their own
     # call; not a shell's (its program reads its own input, "y" rather than "Yes"), nor a
     # handed-over `! command`, whose Send it runs it ("Yes" typed back runs nothing).
-    question = result.get("question")
+    question, generated, repeated = result.get("question"), None, set()
     if (isinstance(question, dict) and question.get("answer_style", "text") == "text"
             and not question.get("options") and result.get("tool") != "shell"
-            and not any(o.startswith("! ") for o in result.get("offers", ()))
-            and (asked := _question_prompt(question))
-            # Buttons for the question as the phone prints it, so they read alone as it does.
-            and (options := _reply_options(
-                _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn))):
-        question["options"] = options
-        question.pop("free_text", None)  # neither button opens the agent's own text field
+            and not any(o.startswith("! ") for o in offers)
+            and (asked := _question_prompt(question))):
+        # Buttons for the question as the phone prints it, so they read alone as it does. It
+        # sees the offers as the screen shows them, never a transcript's longer text.
+        options, kept = _reply_options(_card_line(question.get("ask"), ASK_MAX)
+                                       or asked.strip(), replies_fn, offers)
+        if options:
+            question["options"] = generated = options
+            question.pop("free_text", None)  # neither button opens the agent's own text field
+            repeated = ({_from_reply(o, reply) for o in offers if o not in kept}
+                        - {_from_reply(o, reply) for o in kept})
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
         # panel, so nothing is asked. Only a turn the model saw still running stays running
@@ -1640,11 +1613,13 @@ def classify(  # noqa: PLR0913
             if is_approval(question) and (ask := _restate(question, replies_fn)):
                 question["ask"] = ask
         # A task the model read only off the menu it asks through (a picker's header tabs
-        # under its top edge, which question_rows starts on) is that widget's row, not the
-        # agent's own checklist. Rows are compared as checklist labels, spacing and case aside.
-        # Claude frames each menu, so its nearest edge is the menu's own; Codex's are unframed.
-        widget = question_rows(question, text) if result.get("tool") == "claude" else ""
-        if widget[:1] in ("─", "━", "▔", "╭") and isinstance(tasks := result.get("tasks"), list):
+        # under its top edge) is that widget's row, not the agent's own checklist. Rows are
+        # compared as checklist labels, spacing and case aside. Claude frames each menu, so
+        # its nearest edge is the menu's own; Codex's are unframed. A typed question's reply
+        # buttons are no widget.
+        claude_menu = result.get("tool") == "claude" and style != "text"
+        widget = _framed(question, visible) if claude_menu else ""
+        if widget and isinstance(tasks := result.get("tasks"), list):
             def seen(task, view):
                 label = task.get("text")
                 return isinstance(label, str) and _quoted(_checklist_text(label), "\n".join(
@@ -1822,6 +1797,12 @@ def classify(  # noqa: PLR0913
         result["working_prs"] = working_prs
     else:
         result.pop("working_prs", None)
+    # An offer the reply buttons say again goes, only while the card still shows them.
+    shown = result.get("question")
+    if repeated and isinstance(shown, dict) and shown.get("options") == generated:
+        offers = [o for o in result.pop("offers", ()) if o not in repeated]
+        if offers:
+            result["offers"] = offers
     _ground_fresh(result, text, visible)
     result["pane_id"] = pane.id
     # Prefer the agent's own session name (read from the pane by the LLM, e.g.

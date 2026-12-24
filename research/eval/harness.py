@@ -43,7 +43,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -133,7 +133,8 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
     with patch.dict(os.environ, {
         "TMUXRC_SUMMARY_LANGUAGE": sample.summary_language or "",
     }), patch.object(classify_mod, "processes", lambda _pid: list(procs)), \
-         patch.object(tmux, "proc_read", lambda p, _name: procs[p]):  # program() reads it
+         patch.object(tmux, "proc_read", lambda p, _name: procs[p]), \
+         patch.dict(classify_mod._replies, clear=True):  # each run asks for its own buttons
         return classify(
             pane, sample.capture, llm_fn=llm_fn, prior=list(sample.prior),
             repository=sample.repository, known=sample.known_repositories,
@@ -505,6 +506,12 @@ def evaluate(sample: Sample, classify_llm, judge_llm) -> Result:
     when structured already failed) run the free-text judge. Pass = both."""
     candidate = run_classifier(sample, classify_llm)
     struct_ok, diffs = score_structured(candidate, sample.expected)
+    # Opt-in: the rows a tap is held to (classify.question_rows) must hold the command the
+    # question approves.
+    held, q = (sample.expected.get("question") or {}).get("rows_hold"), candidate.get("question")
+    rows = classify_mod.question_rows(q if isinstance(q, dict) else {}, sample.capture)
+    if held and held not in rows:
+        struct_ok, diffs = False, [*diffs, f"question: its rows lack {held!r}: {q!r}"]
     judge_ok, reason = judge_freetext(sample, candidate, judge_llm)
     return Result(
         name=sample.name,
@@ -515,6 +522,15 @@ def evaluate(sample: Sample, classify_llm, judge_llm) -> Result:
         judge_reason=reason,
         candidate=candidate,
     )
+
+
+def majority(runs: list[Result]) -> Result:
+    """One verdict from repeated runs of a sample: it passes when most of them did, and
+    reads as the first run that agrees, its name carrying the count ("… (2/3)")."""
+    passes = sum(r.passed for r in runs)
+    verdict = passes * 2 > len(runs)
+    first = next(r for r in runs if r.passed == verdict)
+    return replace(first, name=f"{first.name} ({passes}/{len(runs)})") if len(runs) > 1 else first
 
 
 def format_table(results: list[Result]) -> str:
