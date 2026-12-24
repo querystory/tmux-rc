@@ -1,0 +1,14 @@
+{
+  "description": "Invented Qwen Code turn under way, on a Claude model: the pane is Qwen Code's, whatever model it runs.",
+  "current_command": "node",
+  "processes": [
+    "node /usr/local/bin/qwen"
+  ],
+  "title": "◐︎ Qwen - kite-club",
+  "capture": "\u001e[visible screen]\u001f\n  > Sort the kites by wind range\n\n  ◆︎ The list mixes light and strong wind kites, so I am grouping it by range\n\n  ⠸ (8s · ↓ 52 tokens · esc to cancel)\n\n  ──────────────────────────────────────────────────────────────────────────────\n  >   Type your message or @path/to/file\n  ─────────────────────────────────── ⏸ Ask permissions (shift + tab to cycle) ──\n  ➜ kite-club · git:(main) · claude-sonnet-4.5\n  Enter to steer · Ctrl+Q to queue\n",
+  "expected": {
+    "tool": "qwen",
+    "activity": "running",
+    "headline": "Sorting the kites by wind range"
+  }
+}
