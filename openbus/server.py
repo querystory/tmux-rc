@@ -3481,6 +3481,8 @@ if _scratch_dir:
             page = scratch.named(scratch.archive(root), name) or {}
             return {"title": page.get("title"), "icon": page.get("icon")}
         watcher = app.state.watcher
+        if not watcher.booted():  # no panes yet: not "its agent is gone" (offering Resume)
+            raise HTTPException(503, "the daemon is starting; try again")
         pane = scratch.maker(root, name, list(watcher.states),
                              lambda entry: live.running_pane(entry, watcher)) or {}
         page = scratch.named(root, name) or scratch.named(scratch.archive(root), name) or {}
