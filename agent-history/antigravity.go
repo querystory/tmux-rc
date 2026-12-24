@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // What Antigravity CLI keeps about a conversation outside its transcript, which names
@@ -66,10 +67,11 @@ func ReadAntigravity(files []string) (Session, error) {
 						continue
 					}
 					whole := json.Unmarshal([]byte(c.Args.CommandLine), &cmd) == nil
-					bare, closed := agyCommands(cmd)
+					text, closed := agyUnheredoc(cmd)
+					bare := quoted.ReplaceAllString(text, "")
 					n := len(prCreate.FindAllString(bare, -1))
 					made += n
-					unsure = unsure || !whole || !closed || len(agyGh.FindAllString(bare, -1)) > n || n > 0 && strings.Contains(bare, "||")
+					unsure = unsure || !whole || !closed || agyGhs(cmd) > n || n > 0 && strings.Contains(bare, "||")
 				}
 			case r.Type == "GENERIC" && made > 0 && strings.Contains(r.Content, "\nCommand exited with code 0.\n"):
 				for _, url := range prURL.FindAllString(r.Content, -1) {
@@ -94,7 +96,7 @@ func ReadAntigravity(files []string) (Session, error) {
 			return nil
 		})
 		step()
-		if err != nil && !errors.Is(err, os.ErrNotExist) { // deleted, its folder left
+		if err != nil && (i > 0 || !errors.Is(err, os.ErrNotExist)) { // deleted, its folder left; a subagent read when listed
 			return Session{}, err
 		}
 	}
@@ -109,16 +111,27 @@ func ReadAntigravity(files []string) (Session, error) {
 	return s, nil
 }
 
-// agyGh is the word gh, which a wrapper of any kind may run.
-var agyGh = regexp.MustCompile(`(?:^|[\s;&|(])gh(?:[\s;&|()<>]|$)`)
+// agyGhs counts the word gh anywhere in a command, quotes and heredocs included: wherever
+// it stands, something may run it.
+func agyGhs(cmd string) (n int) {
+	words := strings.FieldsFunc(cmd, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("_.-", r)
+	})
+	for _, w := range words {
+		if w == "gh" {
+			n++
+		}
+	}
+	return n
+}
 
 // agyHeredoc opens a heredoc, whose body runs to a line holding only its delimiter.
 var agyHeredoc = regexp.MustCompile(`(?:^|[^<])<<-?\s*['"]?([^\s'"<>;&|()]+)['"]?`) // not <<<, a here-string
 
-// agyCommands is a command line without the text it passes: heredoc bodies, then
-// quoted strings (an apostrophe in a body would open one). A heredoc never closed
-// was likely no heredoc (a << inside quotes), so what follows it is unknown.
-func agyCommands(cmd string) (commands string, closed bool) {
+// agyUnheredoc is a command line without its heredoc bodies, dropped before quotes as
+// an apostrophe in one would open a quote. A heredoc never closed was likely no heredoc
+// (a << inside quotes), so what follows it is unknown.
+func agyUnheredoc(cmd string) (commands string, closed bool) {
 	var b strings.Builder
 	for m := agyHeredoc.FindStringSubmatchIndex(cmd); m != nil; m = agyHeredoc.FindStringSubmatchIndex(cmd) {
 		delim := cmd[m[2]:m[3]]
@@ -133,11 +146,11 @@ func agyCommands(cmd string) (commands string, closed bool) {
 			}
 		}
 		if !closed {
-			return quoted.ReplaceAllString(b.String(), ""), false
+			return b.String(), false
 		}
 	}
 	b.WriteString(cmd)
-	return quoted.ReplaceAllString(b.String(), ""), true
+	return b.String(), true
 }
 
 // agySender names who sent a message the CLI hands a conversation.
