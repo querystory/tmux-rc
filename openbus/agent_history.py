@@ -244,7 +244,7 @@ def live(claude_home: str | None = None) -> dict | None:
 
 
 _ENTRIES = "*/**/*.md"  # every entry under the index, subagents' under their parent's
-_WALKED: dict[Path, tuple] = {}  # the index's harness dirs as walked, its entries by id (_paths)
+_WALKED: dict[Path, tuple] = {}  # the index's harness dirs as walked, entry paths by id (_paths)
 _REWALK = 60  # seconds a walk answers at most: a copy into a parent dir already there stamps none
 
 
@@ -282,11 +282,12 @@ def _paths(index: Path, only: set[str]) -> list[Path]:
     if not (now == stamp and only <= known.keys()
             and all(os.path.isfile(p) for s in only for p in known[s])):
         known = {}  # whole before it is shared: another load may be reading the last one
-        for path in index.glob(_ENTRIES):
-            known.setdefault(path.stem, []).append(path)
+        for path in index.glob(_ENTRIES):  # strings in tuples, which the collector untracks
+            known[path.stem] = (*known.get(path.stem, ()), str(path))  # once seen: not ~50k Paths
+            # for every later full collection to walk
         _WALKED.clear()
         _WALKED[index] = (now, known)
-    return [p for s in only for p in known.get(s, ())]
+    return [Path(p) for s in only for p in known.get(s, ())]
 
 
 def _stamp(index: Path) -> tuple:
