@@ -251,10 +251,14 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     await line.locator("[data-pr-open]").click();
     await line.getByRole("button", { name: "Not yet" }).click();
     assert.ok(await line.locator("textarea").evaluate((t) => t === document.activeElement));
+    // Mid-screen: a tap that ends the typing brings the tab bar back over the screen's foot.
+    const centre = () => line.locator(".pr-hold").evaluate((f) => f.scrollIntoView({ block: "center" }));
+    await centre();
     await line.getByRole("button", { name: "Cancel" }).click();
     assert.equal(await line.locator(".pr-hold").count(), 0);
     await line.getByRole("button", { name: "Later" }).click();
     await line.locator("input[name=when]").fill("tonight");
+    await centre();
     await line.locator(".pr-hold [type=submit]").click();
     await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Held until"));
     assert.equal(held.length, 1);
