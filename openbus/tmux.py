@@ -83,19 +83,26 @@ _UNREADABLE = (
 )
 
 
-def _foreground_pgrp(tty_fd: int, shell_pid: str) -> int:
-    """Foreground process group of `shell_pid`'s tty. Linux /proc is not on macOS;
-    `ps -o tpgid` is. `tcgetpgrp` is tried first and ignored if it fails: it raises
-    ENOTTY unless `tty_fd` is this process's controlling terminal, and the tty is
-    opened O_NOCTTY so reading a pane never makes it one."""
+def _fast_pgrp(tty_fd: int, shell_pid: str) -> int | None:
+    """Foreground process group without spawning ps (tcgetpgrp, then Linux /proc)."""
     try:
         return os.tcgetpgrp(tty_fd)
     except OSError:
         pass  # ENOTTY on Linux, and on macOS for an O_NOCTTY fd: fall through
     # proc_stat's [5] is tpgid. Empty when /proc is missing (macOS) or the process is
-    # gone; a stat too short to name the group is the same miss, and ps answers it.
+    # gone; a stat too short to name the group is the same miss.
     stat = proc_stat(shell_pid)
-    return int(stat[5] if len(stat) > 5 else subprocess.check_output(
+    return int(stat[5]) if len(stat) > 5 else None
+
+
+def _foreground_pgrp(tty_fd: int, shell_pid: str) -> int:
+    """Foreground process group of `shell_pid`'s tty. Linux /proc is not on macOS;
+    `ps -o tpgid` is. `tcgetpgrp` is tried first and ignored if it fails: it raises
+    ENOTTY unless `tty_fd` is this process's controlling terminal, and the tty is
+    opened O_NOCTTY so reading a pane never makes it one."""
+    if (pgrp := _fast_pgrp(tty_fd, shell_pid)) is not None:
+        return pgrp
+    return int(subprocess.check_output(
         ["ps", "-o", "tpgid=", "-p", shell_pid], text=True, timeout=2,
     ))
 
@@ -119,26 +126,44 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
         os.close(fd)
 
 
-def _tty_flags(tty: str) -> tuple[bool, bool] | None:
-    """(echo_off, icanon) of `tty` via one local tcgetattr ioctl (no /proc or ps), or
-    None when unreadable (matching Pane.secret's unknown-is-False fallback)."""
+_last_pgrp: dict[tuple[str, str], int] = {}
+_last_pgrp_lock = threading.Lock()
+_LAST_PGRP_MAX = 512
+
+
+def _pgrp_changed(pane: Pane, pgrp: int) -> bool:
+    """Record `pane`'s observed raw-mode foreground pgrp (macOS fallback where the
+    pre-capture read skipped `ps`); True when it differs from the prior read."""
+    key = (pane.id, pane.pid)
+    with _last_pgrp_lock:
+        prev = _last_pgrp.pop(key, None)
+        _last_pgrp[key] = pgrp
+        if len(_last_pgrp) > _LAST_PGRP_MAX:
+            _last_pgrp.pop(next(iter(_last_pgrp)))
+    return prev != pgrp
+
+
+def _tty_state(tty: str, shell_pid: str, *,
+               allow_ps: bool) -> tuple[bool, bool, int | None] | None:
+    """(echo_off, icanon, fg_pgrp) of `tty`, or None when unreadable. `fg_pgrp` is
+    read only when ECHO and ICANON are both off, and skips the `ps` fallback when
+    `allow_ps` is False so a macOS poll never spawns `ps` twice."""
     try:
         fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
         try:
             lflag = termios.tcgetattr(fd)[3]
-            return not (lflag & termios.ECHO), bool(lflag & termios.ICANON)
+            echo_off = not (lflag & termios.ECHO)
+            icanon = bool(lflag & termios.ICANON)
+            if not echo_off or icanon:
+                return echo_off, icanon, None
+            int(shell_pid)  # validate so callers can compare against int(pane.pid) safely
+            pgrp = (_foreground_pgrp(fd, shell_pid) if allow_ps
+                    else _fast_pgrp(fd, shell_pid))
+            return echo_off, icanon, pgrp
         finally:
             os.close(fd)
     except _UNREADABLE:
         return None
-
-
-def _quiet_for(pane: Pane) -> bool:
-    """_quiet_reader for Pane.secret/capture_pane: unreadable reads as False."""
-    try:
-        return _quiet_reader(pane.tty, pane.pid)
-    except _UNREADABLE:
-        return False
 
 
 def _prompt_capture_args(pane_id: str) -> list[str]:
@@ -993,7 +1018,9 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
     re-encodes faint/gray runs as ⟪dim⟫ markers before stripping colors; phone-facing
     snapshots skip it. The live view keeps colors instead: see capture_live. When
     `pane` is given and its `secret` cache is empty, a quiet-reader password-prompt
-    check rides the same tmux command queue so the watcher spawns no extra subprocess."""
+    check rides the same tmux command queue so stable reads whose batched result can
+    be reused spawn no extra tmux subprocess (a mid-capture tty or foreground-reader
+    transition leaves `secret` uncached for a fresh cursor-row check)."""
     capture = ["capture-pane", "-p", "-J", "-e", "-t", pane_id]
     nonce = os.urandom(16).hex()  # tmux <3.5 vis-escapes C0 in display-message.
     args = [*capture, "-S", f"-{lines}"]
@@ -1009,33 +1036,41 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
                 ";", "display-message", "-p", "-t", pane_id,
                 "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"]
     prompt_nonce = ""
-    before_flags: tuple[bool, bool] | None = None
+    before: tuple[bool, bool, int | None] | None = None
     check_secret = isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__
     if check_secret:
-        # Decide from local tty flags alone (no /proc or ps fork); only run the
-        # process-group lookup below if the captured cursor row matches a prompt.
-        before_flags = _tty_flags(pane.tty)
-        if before_flags and before_flags[0]:
+        # Never spawn `ps` before _run(): on macOS only the post-capture read uses `ps`.
+        before = _tty_state(pane.tty, pane.pid, allow_ps=False)
+        if before and before[0]:
             prompt_nonce = os.urandom(16).hex()
             args = [*args, ";", "display-message", "-p", prompt_nonce,
                     ";", *_prompt_capture_args(pane_id)]
     out = _run(args)
     if check_secret:
-        after_flags = _tty_flags(pane.tty)
+        prompt_out: str | None = None
         if prompt_nonce:
-            head, sep, prompt_out = out.rpartition(f"{prompt_nonce}\n")
+            head, sep, tail_out = out.rpartition(f"{prompt_nonce}\n")
             if sep:
-                out = head
-                if not after_flags or not after_flags[0]:
-                    pane.__dict__["secret"] = False
-                elif _prompt_line(prompt_out):
-                    pane.__dict__["secret"] = after_flags[1] or _quiet_for(pane)
-                elif after_flags == before_flags:
-                    pane.__dict__["secret"] = False
-                # Else tty mode changed mid-capture (e.g. readline -> canonical prompt):
-                # leave `secret` uncached so Pane.secret inspects the current cursor row.
-        elif not after_flags or not after_flags[0]:
+                out, prompt_out = head, tail_out
+        after = _tty_state(pane.tty, pane.pid, allow_ps=True)
+        if not after or not after[0]:
+            with _last_pgrp_lock:
+                _last_pgrp.pop((pane.id, pane.pid), None)
             pane.__dict__["secret"] = False
+        elif prompt_out is not None and before is not None and after[:2] == before[:2]:
+            if after[1]:
+                with _last_pgrp_lock:
+                    _last_pgrp.pop((pane.id, pane.pid), None)
+                pane.__dict__["secret"] = _prompt_line(prompt_out)
+            elif (pgrp := after[2]) is not None:
+                # Raw mode (echo off, icanon off): verify fg pgrp isn't the idle shell
+                # and didn't change mid-capture (macOS compares against the prior read).
+                changed = (_pgrp_changed(pane, pgrp) if before[2] is None
+                           else pgrp != before[2])
+                if pgrp == int(pane.pid):
+                    pane.__dict__["secret"] = False
+                elif not changed:
+                    pane.__dict__["secret"] = _prompt_line(prompt_out)
     if mark_dim:
         size, _, out = out.partition("\n")
         out = out if size != "0" else out[out.find(nonce):]
