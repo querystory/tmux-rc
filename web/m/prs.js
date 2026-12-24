@@ -126,8 +126,8 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
       render();
     }
     if (!saved) return;
+    refresh(); // held, shown now, whether or when its session takes the task
     if (live && reason) await deliver(live, task(p, reason, until)); else notice(until ? `Held until ${when(until)}.` : "Held. No session of its own is open to fix it.", 6000);
-    refresh(); // held, whether its session took the task or not
   }
   // What was typed in a hold form, put back after a redraw replaced it.
   function typed(node, p) {

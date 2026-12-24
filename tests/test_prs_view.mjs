@@ -230,9 +230,13 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
   const demo = await browser.startDemo();
   try {
     const held = [], sent = [];
-    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => { p.on("request", (r) => r.url().endsWith("/compose") && sent.push(r.postData())); return p.route("**/api/prs/hold", async (route) => {
-      held.push(route.request().postDataJSON()); await route.fulfill({ json: {} });
-    }); });
+    let release;
+    const delivered = new Promise((done) => { release = done; }); // a session slow to take the task
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
+      p.on("request", (r) => r.url().endsWith("/compose") && sent.push(r.postData()));
+      await p.route("**/compose", async (route) => { await delivered; await route.continue(); });
+      await p.route("**/api/prs/hold", async (route) => { held.push(route.request().postDataJSON()); await route.fulfill({ json: {} }); });
+    });
     const line = page.locator(".prs-view article", { hasText: "#412" });
     await line.locator("[data-pr-open]").click();
     await line.getByRole("button", { name: "Not yet" }).click();
@@ -259,7 +263,10 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     assert.equal(await line.locator("textarea").inputValue(), "\u{1F600}".repeat(2001));
     const again = `${" again".repeat(330)}${"\u{1F600}".repeat(6)}`; // 2,000 characters in all
     await line.locator("textarea").fill(`Split it.\nThen${again}`);
+    const shown = page.waitForRequest((r) => r.url().endsWith("/api/prs"), { timeout: 5000 }); // the hold shows while the task waits
     await line.locator(".pr-hold [type=submit]").click();
+    await shown;
+    release();
     await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Sent to"));
     assert.equal(held.length, 1);
     assert.deepEqual([held[0].number, held[0].head, held[0].reason], [412, (412).toString(16).padStart(40, "0"), `Split it.\nThen${again}`]);
