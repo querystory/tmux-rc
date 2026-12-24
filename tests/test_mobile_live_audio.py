@@ -1278,13 +1278,15 @@ for (let i = 0; i < 5; i++) say(3000); playNow(5);
 frames(0.2, 12); say(0);  // stopped; the reply pauses; then the mic stalls
 let count = ctx.sources.length;
 for (let i = 0; i < 50; i++) say(3000);  // five seconds arrive with no mic at all
+say(0); for (let i = 0; i < 3; i++) say(3000);  // a pause in that backlog, then more of it
 frames(0.001, 15);
-assert.equal(ctx.sources.length, count, 'a long backlog is not played');
+assert.equal(ctx.sources.length, count, 'a long backlog is not played, nor its tail');
 // A second held, then a 30 s stall: stale.
 ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 frames(0.2, 12); say(0); count = ctx.sources.length;
 for (let i = 0; i < 10; i++) say(3000);
-wall += 30000; frames(0.001, 15);
+wall += 30000; say(0); for (let i = 0; i < 3; i++) say(3000);  // more after the deadline
+frames(0.001, 15);
 assert.equal(ctx.sources.length, count, 'nothing held across a long stall plays');
 """)
 

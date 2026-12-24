@@ -555,7 +555,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
               || Date.now() > current.holdUntil) {
             current.opening = []; current.openingS = 0; current.paused = 0; current.holdOff = true;
           }
-        } else if (silent) current.paused += pcm.length / sampleRate;
+        } else if (silent && !current.holdOff) current.paused += pcm.length / sampleRate;
         return;
       } else if (current.play.currentTime < current.discard && !silent) return;
       current.discard = 0;
