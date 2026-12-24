@@ -171,7 +171,7 @@ test("a repository that can't be fetched is named on the page and in its entry, 
   } finally { await demo.close(); }
 });
 
-test("a question's pull request opens where it is asked, and reads a file's changes only on a tap", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+test("a question's pull request leads Pull requests, and reads a file's changes only on a tap", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await browser.startDemo();
   try {
     const asked = [], diffs = [];
@@ -183,33 +183,30 @@ test("a question's pull request opens where it is asked, and reads a file's chan
       });
       p.on("request", (r) => r.url().includes("/api/prs/diff") && diffs.push(r.url()));
     });
-    const entry = page.locator("#ask-link .pr-entry");
+    // The question's PRs are not repeated in its card: they lead Pull requests, right under it.
+    const entry = page.locator("#pr-links .pr-entry", { hasText: "#413" });
     await entry.waitFor();
-    assert.equal(await entry.count(), 1);
-    assert.match(await page.locator("#ask-link > a").textContent(), /Refund button/); // still its link, with nothing to open
+    assert.equal(await page.locator("#ask-link > *").count(), 0);
     assert.match(await page.locator("#pr-links > *").first().textContent(), /Refund button|Partial refunds/);
-    assert.equal(await page.locator("#ask-link .pr-do button").count(), 0); // the question has its own answers
+    await entry.getByRole("button", { name: "Merge" }).click();
+    assert.match(await page.textContent("#send-what"), /^Send "merge https:.*\/413 with --match-head-commit 0{37}19d, once you have checked the review that made it ready \(an approval, a clean review round or a Copilot review\) is of that commit, or of one it has since only merged its base into cleanly; if not, or its head has moved, stop and tell me" to refunds\?$/); // the pane you are in
+    assert.ok(!await page.isVisible("#send-to-picker")); // whoever its repository's merges go to from the list
+    await page.click("#send-cancel");
+    assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // and that opened nothing
+    for (const open of [1, 0]) { // its arrow opens it, and shuts it
+      const arrow = entry.locator(".pr-do");
+      await arrow.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      const at = await arrow.boundingBox();
+      await page.mouse.click(at.x + at.width - 10, at.y + at.height / 2);
+      assert.equal(await page.locator("#pr-links .pr-body").count(), open);
+    }
     await entry.locator(".pr-name b").click({ force: true });
-    assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // open there, not in the list under it
     assert.equal(diffs.length, 0);
     const file = entry.locator(".pr-file").first();
     for (let i = 0; i < 3; i++) await file.locator("summary").click(); // opened, shut, opened
     await entry.locator(".pr-diff").waitFor();
     assert.equal(diffs.length, 1);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
-    assert.deepEqual(await page.locator("#pr-links .pr-from").allTextContents(), ["", "Merge"]); // a ready one in the pane's list has it; #414 has only its lines
-    await page.locator("#pr-links").getByRole("button", { name: "Merge" }).click();
-    assert.match(await page.textContent("#send-what"), /^Send "merge https:.*\/413 with --match-head-commit 0{37}19d, once you have checked the review that made it ready \(an approval, a clean review round or a Copilot review\) is of that commit, or of one it has since only merged its base into cleanly; if not, or its head has moved, stop and tell me" to refunds\?$/); // the pane you are in
-    assert.ok(!await page.isVisible("#send-to-picker")); // whoever its repository's merges go to from the list
-    await page.click("#send-cancel");
-    assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // and that opened nothing
-    for (const open of [1, 0]) { // its arrow opens it, and shuts it
-      const arrow = page.locator("#pr-links .pr-do").first();
-      await arrow.evaluate((el) => el.scrollIntoView({ block: "center" }));
-      const at = await arrow.boundingBox();
-      await page.mouse.click(at.x + at.width - 10, at.y + at.height / 2);
-      assert.equal(await page.locator("#pr-links .pr-body").count(), open);
-    }
     await page.evaluate(() => { location.hash = "#pane=%259"; });
     await page.locator("#pr-links .pr-entry", { hasText: "#412" }).waitFor();
     await page.evaluate(() => { location.hash = "#pane=%2548"; });
@@ -217,11 +214,11 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     await entry.locator(".pr-diff").waitFor(); // drawn anew, the file being read is still open
     assert.equal(diffs.length, 1);
     await file.locator("summary").click();
-    await page.evaluate(() => { document.querySelector("#ask-link .pr-entry")._paint(); });
+    await entry.evaluate((el) => el._paint());
     assert.equal(await file.evaluate((d) => d.open), false); // and one shut stays shut
-    await page.evaluate(() => { window.drawn = document.querySelector("#ask-link .pr-entry"); });
+    await entry.evaluate((el) => { window.drawn = el; });
     for (const view of ["terminal", "summary"]) await page.click(`#view-${view}`);
     assert.ok(await page.evaluate(() => drawn.isConnected)); // drawn again in place: a tap or an answer under way isn't lost
-    assert.equal(asked.filter((url) => url.includes("413")).length, 1); // a minute's answer, however often it is opened
+    assert.equal(asked.filter((url) => url.includes("pull%2F413")).length, 1); // a minute's answer, however often it is opened
   } finally { await demo.close(); }
 });
