@@ -222,8 +222,8 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "description": meta.get("description", ""), "pane": meta.get("pane"),
             "server": meta.get("server"),  # the pane's tmux server, as _open noted it
             "icon": meta.get("icon"),  # a Lucide name, drawn only if the app ships it
-            # an update's writer is its reviser, searched for from its mark, never the author
-            "session_id": None if updating else meta.get("agent_session"), "folder": folder,
+            # its author's, an update's too: a search for a reviser takes whoever mentioned it
+            "session_id": meta.get("agent_session"), "folder": folder,
             "recorded": (meta.get("agent_session"), meta.get("agent_pane")),  # record's
             "href": quote(page.relative_to(root).as_posix() if page != index and not pending
                           else folder.name + "/"),
@@ -235,7 +235,6 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "page": page, "pending": pending, "files": len(files),
             "listing": hash(frozenset(files)),  # its files and their mtimes: any one's change
             "revising": meta.get("updating", ""),  # its mark, pending a moment or not
-            "author": meta.get("agent_session"),  # a reviser's stand-in where no pane is sure
             "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet
@@ -531,7 +530,7 @@ def about(root: Path, name: str) -> str | None:
 
 
 def _key(i: dict) -> tuple:
-    return i["name"], i["inode"], i["updating"] and i["since"]
+    return i["name"], i["inode"]
 
 
 def _due(todo: list[dict]) -> list[dict]:
@@ -544,7 +543,7 @@ def _due(todo: list[dict]) -> list[dict]:
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
     return [i for i in todo if not i["session_id"] and (
         (key := _key(i)) not in _missed
-        or (now - _missed[key] > _RETRY and now - i["since"] < _FRESH))]
+        or (now - _missed[key] > _RETRY and now - i["created"] < _FRESH))]
 
 
 def _writers(todo: list[dict], *, wait: bool) -> set[str]:
@@ -591,8 +590,7 @@ def _work() -> None:
 
 
 def _search(todo: list[dict]) -> None:
-    """Search the transcripts for each item's author, saving the one found (an update's
-    reviser is searched for from its mark, and kept only in memory)."""
+    """Search the transcripts for each item's author, saving the one found."""
     with _LOCK:  # a second search waits for the first's answers instead of repeating it
         if not (due := _due(todo)):
             return
@@ -600,14 +598,13 @@ def _search(todo: list[dict]) -> None:
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due},
+        hits = agent_history.writers(_MENTION, {i["name"]: i["created"] for i in due},
                                      {i["name"] for i in due if i.get("codex")})
         for i in due:
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
-                if not i["updating"]:  # not into a folder rebuilt during the search
-                    annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
-                             i["session_id"], i["inode"])
+                annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
+                         i["session_id"], i["inode"])
             else:
                 _missed[_key(i)] = now
         _searches[0] += 1
@@ -904,23 +901,14 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # only while nobody can say where the writer is.
     account = {p: a for a in profiles for p in a.get("panes", [])}
     searching = _writers(listed, wait=wait)
-    # An update's reviser is the pane named, when that pane is sure (the agent's own); else
-    # its author while that runs in a pane (Codex's daemon names its own pane); else the
-    # search's, if in a pane. The search takes whoever last mentioned the path, and agents
-    # that only read or discuss a folder mention it too: an orchestrator mapping all work.
-    authors = {i["author"] for i in listed if i["updating"] and i["pane"] not in sure}
-    ids = sorted(({i["session_id"] for i in listed} | authors) - {None})
+    ids = sorted({i["session_id"] for i in listed if i["session_id"]})
     running = agent_history.get_many(ids) or {} if ids else {}
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     moves = bound(states)
     for i in listed:
-        sid = i["session_id"]
-        if i["updating"]:
-            sid = None if i["pane"] in sure else next(
-                (a for a in (i["author"], sid) if open_in.get(a)), None)
-        s = running.get(sid) or {}
+        s = running.get(i["session_id"]) or {}
         # The writer's pane, if open; else the pane named, which stands when nobody can say
         # where the writer is: only the index knows it (no binary, a subagent), or the
         # process scan failed (`running_unknown`). A pending card follows its writer; one
@@ -1208,7 +1196,7 @@ def bar(root: Path, name: str, states: list[dict],
         pane_of=lambda _entry: None) -> tuple[str, str] | None:
     """An updating folder's notice on its rendered (Markdown) pages: the tab's label and a
     thin bar, whose ask (as the placeholder's) reloads the page once the update is done or
-    its files change. None for any other folder. `states` and `pane_of` find its reviser as
+    its files change. None for any other folder. `states` and `pane_of` find its writer as
     the gallery does (no accounts: it is asked every few seconds). Archived, as
     placeholder's. ("", "") while meta.json is unreadable (mid-write): no answer yet."""
     i = _at(root, name)

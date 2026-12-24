@@ -372,9 +372,11 @@ def _transcripts(e: dict) -> list[str]:
 
 
 def _root(e: dict, by_id: dict) -> dict:
-    """The top-level session a (sub)agent's entry belongs to, as far as the index knows."""
+    """The top-level session a (sub)agent's entry belongs to, as far as the index knows: its
+    parent_session, else the session it is filed under (many Codex subagents name none)."""
     seen = set()
-    while (parent := by_id.get(e.get("parent_session"))) and id(parent) not in seen:
+    while (parent := by_id.get(e.get("parent_session") or Path(e.get("entry") or "").parent.name)
+           ) and id(parent) not in seen:
         seen.add(id(parent))
         e = parent
     return e
