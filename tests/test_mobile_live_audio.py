@@ -1206,9 +1206,21 @@ assert.ok(!ctx.sources.at(-1).stopped, 'the reply plays on');
 quiet(12); sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening',
                                                        frame_ms: 40, talk_over: 'phone'})});
 ctx.currentTime = 13; for (let i = 0; i < 3; i++) say(3000);
-say(0); for (let i = 0; i < 3; i++) say(3000);  // 13.3 to 13.4 silent, then more of it
-ctx.currentTime = 13.35; mic(0.3, 13, 288);
-assert.ok(ctx.sources.at(-1).stopped, 'the reply spoken over stops');
+say(0); for (let i = 0; i < 5; i++) say(3000);  // 13.3 to 13.4 silent, then more, to 13.9
+ctx.currentTime = 13.7;  // the user has finished: half a second of silence, then the answer
+for (let i = 0; i < 5; i++) say(0);
+say(5000); const queued = ctx.sources.at(-1);
+const count = ctx.sources.length;
+const busy = (level, from, to) => {  // handed over at 13.75
+  ctx.currentTime = 13.75; mic(level, from, (to - from) * 1000);
+};
+busy(0.3, 13, 13.288); busy(0.001, 13.288, 13.75);  // all handed over at 13.75, in a pause
+assert.ok(ctx.sources.slice(-12, -6).every((s) => s.stopped), 'the reply spoken over stops');
+// The answer it found queued was held, and played once they stopped, then what streams on.
+quiet(14.2); say(6000);
+const played = ctx.sources.slice(count).map((s) => Math.round(s.level * 32768));
+assert.ok(queued.stopped && played.includes(5000) && played.includes(6000) &&
+          played.indexOf(5000) < played.indexOf(6000), `held and played in order: ${played}`);
 """)
 
 

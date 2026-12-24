@@ -398,20 +398,23 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     current.heardAt = Date.now(); current.holdOff = false;
     if (current.discard) current.cutFor += seconds;  // time since the stop, heard by the mic
     const act = current.bargeIn(level, played, seconds, voiced);
-    // Voice that came while the user still talks is the cut reply going on, not an answer.
-    if (current.opening?.length && current.bargeIn.talking()) { current.opening = []; current.openingS = 0; current.paused = 0; }
+    // Voice that came while the user still talks is the cut reply going on, not an answer (by
+    // when this frame was captured: speech handed over late may predate the voice held).
+    if (current.opening?.length && current.bargeIn.talking() && then >= current.opening[0][2]) {
+      current.opening = []; current.openingS = 0; current.paused = 0;
+    }
     if (act) logTalkOver(current, act);
     if (act === "duck") volume(current, DUCK_GAIN);
     else if (act === "release") volume(current, 1);
     else if (act === "stop") {
       volume(current, 1);
       if (voiced) {
-        // Everything queued goes, after a pause too: it was sent while the user was talking
-        // (they were from `then`, before the stop), and GPT-Live does not answer over a
-        // speaking user, so it is the cut reply going on, as voice arriving now is
-        // (playAudio). Its answer comes after they stop, through the held opening (reopen).
-        silence(current); current.discard = Infinity; current.paused = 0; current.opening = []; current.openingS = 0;
-        current.cutFor = 0;
+        // What is queued past the stretch spoken over (a frame handled late can find the next
+        // answer already there) is held like voice after a pause, and plays once they stop.
+        const after = [...current.queued].filter((q) => q.at >= until).sort((x, y) => x.at - y.at);
+        silence(current); current.discard = Infinity; current.cutFor = 0;
+        current.opening = after.map((q) => q.chunk); current.paused = after.length ? 1 : 0;
+        current.openingS = after.reduce((sum, q) => sum + q.buffer.duration, 0);
       }
     } else if (act === "ended") reopen(current);
   }
@@ -629,7 +632,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         // has stopped (within QUIET_S), and then plays whole; heard over their speech, it is
         // the old reply going on, and dropped (talkedOver).
         if (current.opening.length || (!silent && current.paused && !current.holdOff)) {
-          current.opening.push([data, sampleRate]);
+          current.opening.push([data, sampleRate, current.play.currentTime]);
           // More than a burst's worth, or longer than one, with no word from the mic (its
           // capture stalled): not an answer to wait for, and nothing more is held until the mic
           // is heard again (talkedOver).
@@ -648,6 +651,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 0x8000;
     const source = current.play.createBufferSource(); source.buffer = buffer;
+    source.chunk = [data, sampleRate, current.play.currentTime];  // what it was, and when it came
     source.level = Math.sqrt(channel.reduce((sum, v) => sum + v * v, 0) / (channel.length || 1));
     source.connect(current.duck || current.destination); current.queued.add(source);
     source.onended = () => current.queued.delete(source);
