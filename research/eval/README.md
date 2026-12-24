@@ -139,6 +139,10 @@ When the sample sets `summary_language`, the headline must also be in the same l
 as the expected one: the same situation in another language fails, and a different
 writing system is rejected even if the judge would pass it on meaning.
 
+A sample with `"bootstrap": true` runs the session-summary read (`classify.bootstrap`,
+`openbus/bootstrap_prompt.txt`) instead of the parser, and its expected `summary` is
+judged the same way: the same story of the work, never the user's mood or wording.
+
 **A sample PASSES only if structured matches AND the judge agrees.** Both columns show
 in the table, so a failure tells you which half broke — a structured drift (a badge
 regression) reads differently from a judge FAIL (the headline wandered).
@@ -272,6 +276,7 @@ actually hit:
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
 | `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
+| `437_bootstrap_summary_not_mood` | synthetic: a session summary where the user swore at a build tool's prompts → the summary tells the config fix and dry run, not the user's mood |
 | `372_codex_auto_review_row_is_running` | synthetic: Codex's "Reviewing approval request (…)" row over the command its own reviewer weighs, no menu → running, no question |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a

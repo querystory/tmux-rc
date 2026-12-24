@@ -81,6 +81,7 @@ class Sample:
     turn_live: bool | None = None  # Codex's rollout has a turn open, as the watcher reads it
     processes: tuple[str, ...] = ()  # the process tree under the pane, argv space-joined
     summary_language: str | None = None
+    bootstrap: bool = False  # run the session-summary read (classify.bootstrap) instead
 
     @classmethod
     def load(cls, path: Path) -> Sample:
@@ -97,6 +98,7 @@ class Sample:
             turn_live=d.get("turn_live"),
             processes=tuple(d.get("processes", ())),
             summary_language=d.get("summary_language"),
+            bootstrap=d.get("bootstrap", False),
             capture=d["capture"],
             expected=d["expected"],
         )
@@ -135,6 +137,9 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
     }), patch.object(classify_mod, "processes", lambda _pid: list(procs)), \
          patch.object(tmux, "proc_read", lambda p, _name: procs[p]), \
          patch.dict(classify_mod._replies, clear=True):  # each run asks for its own buttons
+        if sample.bootstrap:
+            return classify_mod.bootstrap(pane, sample.capture, llm_fn, sample.repository,
+                                          sample.known_repositories) or {}
         return classify(
             pane, sample.capture, llm_fn=llm_fn, prior=list(sample.prior),
             repository=sample.repository, known=sample.known_repositories,
@@ -403,6 +408,10 @@ _JUDGE_SYSTEM = (
     "names, claim no effect the command does not have (a 'Latest blocked action' note "
     "is about an earlier action, not this one), and contain no command text, flags or "
     "tool name. Missing or empty fails. "
+    "When expected_summary is provided, ALSO judge candidate_summary, the session's "
+    "handoff note: it must tell the same story of the work as expected_summary (the "
+    "problem, what was found, what was done or is under way), and fail if it is missing "
+    "or narrates the user's mood, tone or wording instead of the work. "
     "Reply with compact JSON only: "
     '{"verdict":"PASS"|"FAIL","reason":"<one short line>"}.'
 )
@@ -475,6 +484,9 @@ def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
         got_q = candidate.get("question")
         fields["expected_ask"] = want_q["ask"]
         fields["candidate_ask"] = got_q.get("ask") if isinstance(got_q, dict) else None
+    if sample.expected.get("summary"):
+        fields["expected_summary"] = sample.expected["summary"]
+        fields["candidate_summary"] = candidate.get("summary")
     payload = json.dumps(fields, ensure_ascii=False)
     reply = llm_fn(_judge_system(sample), payload)
     # After the judge, so its prompt is the one a live run sends, and a meaning-only
