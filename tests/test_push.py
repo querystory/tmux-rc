@@ -256,6 +256,23 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
         for body in (payload, {**payload, "chat": "card"})]
 
 
+def test_a_quiet_button_refresh_skips_apple_devices(monkeypatch):
+    """Safari shows no buttons to refresh, and an iPhone banners every push it gets, so a
+    held ask's quiet re-sends (one per reworded read) reached it as the same ask over and
+    over. They go only to devices that show buttons."""
+    sent = []
+    monkeypatch.setattr(push, "webpush", lambda **kwargs: sent.append(
+        kwargs["subscription_info"]["endpoint"]))
+    sender = object.__new__(push.PushSender)
+    payload = {"title": "Question", "body": "Water the ferns?", "tag": "block:%7",
+               "url": "/m#pane=%257", "actions": [{"action": "answer:0", "title": "Yes"}]}
+    for silent in (False, True, True):
+        for item in (subscription(), subscription("https://fcm.googleapis.com/fcm/send/x")):
+            sender._deliver({**item, "origin": "https://app.example.org"},
+                            {**payload, "silent": silent}, "test-key")
+    assert sent == [subscription()["endpoint"]] + ["https://fcm.googleapis.com/fcm/send/x"] * 3
+
+
 def test_option_mapping_matches_card_semantics():
     question = {"answer_style": "menu", "options": ["Yes", "No"]}
     assert push.option_keys(question, 0) == "1"
@@ -1509,6 +1526,28 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     settle("moss", "t5", prompt="Shall I water the moss?", scans=1, screen=box("cd"))
     settle("ferns anew", "t7")  # the same words, other choices: a new question
     assert [p["silent"] for p in sender.payloads] == [False] * 3 + [True] * 5 + [False] * 5
+
+
+def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(
+        tmp_path, monkeypatch, _screen):
+    """The model restates a plain question as its own prompt on one read and leaves the
+    ask out on the next, while a background agent's output keeps the screen moving. The
+    phone shows the same words either way: one push, whose buttons still answer."""
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+    monkeypatch.setattr(push.tmux, "send_keys", lambda *a, **k: k["guard"]())
+    prompt = "Shall I water the ferns?"
+    for read, command in enumerate(("ls", "du", "df", "ps", "id", "pwd")):
+        question = {"prompt": prompt, "answer_style": "text", "options": ["Yes", "No"],
+                    **({"ask": prompt} if read % 2 else {})}
+        watcher.states = [{**waiting(question, box(command)), "turn": "t1",
+                           "screen": Watcher().frame_fp(box(command))}]
+        for _ in range(2):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+    assert [p["body"] for p in sender.payloads] == [prompt]
+    _screen[0] = box("pwd")
+    assert service.answer(sender.payloads[0]["nonce"], 0) == ("%1", "Yes")
 
 
 def test_another_command_between_two_alike_ends_the_button_hold(tmp_path):
