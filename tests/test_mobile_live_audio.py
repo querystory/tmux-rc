@@ -1072,11 +1072,14 @@ assert.equal(duck.gain.value, 1);
 mic(0.05, 400);  // muted: the mic hears nothing of the user
 assert.ok(!ctx.sources.at(-1).stopped);
 await document.getElementById('voice-mute').onclick();
-// A question put to a quiet Live, even while it streams its own silence, drops nothing.
+// A question put to a quiet Live, even while it streams its own silence, drops nothing,
+// though the user is still finishing it as the answer starts.
 ctx.currentTime += 10; for (let i = 0; i < 20; i++) say(0);
 mic(0.001, 400); mic(0.05, 600);
-count = ctx.sources.length; say(3000);
+count = ctx.sources.length; say(3000); mic(0.05, 72);
 assert.equal(ctx.sources.length, count + 1, 'a question to a quiet Live');
+assert.ok(!ctx.sources.at(-1).stopped, 'its answer plays');
+mic(0.001, 400);
 // Stopped, then the voice falls silent, then a mute: the next words are the new reply.
 ctx.currentTime += 10; for (let i = 0; i < 10; i++) say(3000);
 mic(0.001, 200); mic(0.05, 300); say(0);
@@ -1120,6 +1123,48 @@ ctx.currentTime = 1.12; ctx.sources[0].onended?.();  // the loud one has played;
 mic(0.05, 80);
 assert.equal(duck.gain.value, 1);
 assert.ok(ctx.sources.every((s) => !s.stopped));
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_a_caption_trim_and_a_volume_change_keep_the_echo_reference_true():
+    """What a caption's trim keeps playing still counts as playing, and only what it
+    cancelled is forgotten; a volume change mid-chunk splits it, so the restored voice's own
+    echo does not duck it again."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
+const ctx = contexts[0], duck = ctx.gains[0], tap = worklets[0];
+const pcm = (level, n) => Buffer.from(new Int16Array(n).fill(level).buffer).toString('base64');
+const say = (level, n = 1600) => sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: pcm(level, n), sample_rate: 16000})});
+const mic = (level, ms) => { for (let i = 0; i < ms * 16 / 128; i++) tap.port.onmessage(
+  {data: new Float32Array(128).fill(level)}); };
+ctx.currentTime = 0; mic(0.001, 400);
+// A caption trims the queue: the voiced chunk kept can still be ducked; the silence kept
+// arms nothing once it ends.
+ctx.currentTime = 1; for (let i = 0; i < 5; i++) say(3000);
+for (let i = 0; i < 20; i++) say(0);
+ctx.currentTime = 1.05;
+sockets[0].onmessage({data: JSON.stringify({type: 'user_speaking'})});  // keeps to 1.35 s
+ctx.currentTime = 1.37; mic(0.2, 24);  // the chunk begun at 1.3 still plays, to 1.4
+assert.equal(duck.gain.value, 0.2, 'the kept voice ducks');
+mic(0.001, 200);
+ctx.currentTime = 1.5; mic(0.05, 400); mic(0.001, 320);  // past the voice: nothing to stop
+let count = ctx.sources.length; say(3000);
+assert.equal(ctx.sources.length, count + 1, 'the next reply plays');
+// The echo of Live's voice, learned at full volume.
+const leak = (level) => 0.5 * level / 0x8000;  // a poor echo canceller
+ctx.currentTime = 5; say(3000, 16000);  // one long second of voice
+for (let t = 5; t < 5.5; t += 0.04) { ctx.currentTime = t; mic(leak(3000), 40); }
+mic(0.4, 48); assert.equal(duck.gain.value, 0.2);  // a cough
+ctx.currentTime = 6; say(3000, 16000);  // the next second is scheduled while ducked
+ctx.currentTime = 6.1;  // and is playing when the cough proves to be nothing
+mic(0.001, 200); assert.equal(duck.gain.value, 1, 'cough released');
+ctx.currentTime = 6.3;  // the rest of that chunk plays at full volume: its echo is not the user
+for (let t = 6.3; t < 6.7; t += 0.04) { ctx.currentTime = t; mic(leak(3000), 40); }
+assert.equal(duck.gain.value, 1, 'restored voice does not duck itself');
 """)
 
 

@@ -367,7 +367,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function silence(current) {
     current.queued.forEach((source) => { try { source.stop(); } catch {} });
     current.queued.clear(); current.playAt = 0;
-    forget(current, current.play?.currentTime);
+    forget(current, current.play?.currentTime, true);
   }
   // The phone's own read of the user talking over Live (bargein.js), for a voice with no
   // interruption event of its own (the server says so: talk_over "phone"). Stopped, the reply
@@ -379,8 +379,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // What comes back into the mic: the voice heard just now, each piece at the volume it
     // played at (recent(): kept past its end for the echo).
     const played = Math.max(0, ...recent(current).filter((s) => s.at <= now).map((s) => s.level));
-    const act = current.bargeIn(level, played, seconds), voiced = current.voicedUntil > now;
-    if (act === "duck" && voiced) volume(current, DUCK_GAIN);
+    const voiced = current.voicedUntil > now, act = current.bargeIn(level, played, seconds, voiced);
+    if (act === "duck") volume(current, DUCK_GAIN);
     else if (act === "release") volume(current, 1);
     else if (act === "stop") {
       volume(current, 1);
@@ -394,7 +394,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   }
   function volume(current, gain) {  // what has not played yet plays at the new volume
     const now = current.play.currentTime, was = current.duck.gain.value;
-    current.rendered.forEach((s) => { if (s.at >= now) s.level *= gain / was; });
+    current.rendered = current.rendered.flatMap((s) => s.end <= now ? [s] : s.at >= now
+      ? [{ ...s, level: s.level * gain / was }]  // a piece playing now: split where it changed
+      : [{ ...s, end: now }, { ...s, at: now, level: s.level * gain / was }]);
     current.duck.gain.value = gain;
   }
   function recent(current) {
@@ -421,10 +423,13 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     current.playAt = Math.max(current.play.currentTime,
       ...[...current.queued].map((source) => source.at + source.buffer.duration));
   }
-  // Voice stopped from `at` on was never heard, so never echoes; what was heard still does.
-  function forget(current, at) {
-    current.rendered = current.rendered?.filter((s) => s.at <= at).map((s) => ({ ...s, end: Math.min(s.end, at) }));
-    current.voicedUntil = Math.min(current.voicedUntil || 0, at);
+  // Voice cancelled from `at` on was never heard, so never echoes; what plays on still does,
+  // cut at `at` too when everything playing was stopped (`cut`).
+  function forget(current, at, cut = false) {
+    if (!current.rendered) return;
+    current.rendered = current.rendered.filter((s) => s.at <= at)
+      .map((s) => (cut ? { ...s, end: Math.min(s.end, at) } : s));
+    current.voicedUntil = Math.max(0, ...current.rendered.filter((s) => s.voiced).map((s) => s.end));
   }
   async function keepAwake(current) {
     if (run !== current || document.hidden || !navigator.wakeLock || current.wakePending ||
@@ -531,7 +536,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     current.playAt = Math.max(current.playAt, current.play.currentTime);
     source.at = current.playAt; source.start(current.playAt); current.playAt += buffer.duration;
     if (!silent) current.voicedUntil = current.playAt;
-    if (current.talkOver) recent(current).push({ at: source.at, end: current.playAt, level: source.level * current.duck.gain.value });
+    if (current.talkOver) recent(current).push({ at: source.at, end: current.playAt, voiced: !silent,
+      level: source.level * current.duck.gain.value });
   }
   async function capture(current) {
     // See lm-tap.js for why the tap worklet has to be a same-origin file rather than an inline blob: module.

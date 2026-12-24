@@ -16,15 +16,19 @@ const QUIET_S = 0.3; // this long without speech, the user has stopped
 export function bargeIn() {
   let floor = null, echo = 0.25, speech = 0, gap = 0, state = "idle";
   // `level` is the RMS of one frame of mic, `seconds` long; `played`, of the voice Live
-  // played just then. Returns "duck", "release" (it was nothing), "stop", "ended" (the user
-  // has finished), or nothing.
+  // played just then; `armed`, whether Live is talking, so there is anything to talk over
+  // (unarmed, it learns the room and follows an interruption to its end, and starts none).
+  // Returns "duck", "release" (it was nothing), "stop", "ended" (the user has finished), or
+  // nothing.
   // frame.quiet(): back to idle (a mute), keeping what it learned of the room and the echo.
-  const frame = (level, played, seconds = FRAME_S) => {
+  const frame = (level, played, seconds = FRAME_S, armed = true) => {
     floor ??= Math.max(level, MIN_LEVEL / OVER_FLOOR);
     const loud = level > Math.max(MIN_LEVEL, floor * OVER_FLOOR, echo * played * OVER_ECHO);
     if (loud) {
       floor += 0.001 * (level - floor); // a noise that stays becomes the room, slowly
-      speech += seconds; gap = 0;
+      gap = 0;
+      if (!armed && state === "idle") return undefined;
+      speech += seconds;
       if (state === "idle") { state = "ducked"; return "duck"; }
       if (state === "ducked" && speech >= STOP_S) { state = "stopped"; return "stop"; }
       return undefined;
