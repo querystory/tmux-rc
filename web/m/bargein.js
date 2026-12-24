@@ -8,7 +8,7 @@
 export const FRAME_S = 0.02;
 const OVER_FLOOR = 4; // 12 dB over the room
 const OVER_ECHO = 4; // 12 dB over Live's own voice coming back
-const MIN_LEVEL = 0.002; // -54 dBFS: below it nothing is anyone talking
+const MIN_LEVEL = 0.0002; // -74 dBFS: below it is a dead mic, not a quiet room
 const STOP_S = 0.25; // talking on this long stops Live; a cough or a word less only ducks it
 const GAP_S = 0.1; // a pause this short is still the same burst
 const QUIET_S = 0.3; // this long without speech, the user has stopped
@@ -28,7 +28,7 @@ export function bargeIn() {
     idle = armed ? 0 : idle + seconds;
     if (state === "ducked" && idle >= QUIET_S) { state = "idle"; speech = 0; return "release"; }
     if (loud) {
-      floor += 0.001 * (level - floor); // a noise that stays becomes the room, slowly
+      if (!armed && state === "idle") floor += 0.001 * (level - floor); // a lasting noise, slowly
       gap = 0;
       if (!armed && state === "idle") return undefined;
       speech += seconds;
@@ -36,7 +36,8 @@ export function bargeIn() {
       if (state === "ducked" && speech >= STOP_S && armed) { state = "stopped"; return "stop"; }
       return undefined;
     }
-    floor += (level < floor ? 0.3 : 0.02) * (level - floor);
+    // The room is learned between bursts: during one, the quieter syllables are still speech.
+    if (level < floor || state === "idle") floor += (level < floor ? 0.3 : 0.02) * (level - floor);
     if (state === "idle" && played > MIN_LEVEL) echo += 0.05 * (Math.min(level / played, 1) - echo);
     gap += seconds;
     if (state === "ducked" && gap > GAP_S) { state = "idle"; speech = 0; return "release"; }

@@ -63,3 +63,19 @@ test("talking on through a gap in Live's voice stops it once its voice is back",
   }
   assert.deepEqual(acts, [["duck", 0], ["stop", 15]]);
 });
+
+test("a very quiet speaker in a very quiet room still counts: no fixed loudness bar", () => {
+  const frames = [...Array.from({length: 100}, () => [0.0001, 0]),
+                  ...Array.from({length: 20}, () => [0.0015, 0])];
+  assert.deepEqual(run(frames).map(([act]) => act), ["duck", "stop"]);
+});
+
+test("seconds of talking, loud and soft syllables, never read as the user having finished", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);  // a quiet room
+  for (let i = 0; i < 250; i++) {  // five seconds, syllables of 0.05 and 0.02 every 100 ms
+    const act = heard(Math.floor(i / 5) % 2 ? 0.02 : 0.05, 0, FRAME_S, i < 15);
+    if (act) acts.push(act);
+  }
+  assert.deepEqual(acts, ["duck", "stop"]);  // and no "ended" while they talk
+});
