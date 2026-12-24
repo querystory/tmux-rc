@@ -119,6 +119,14 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
         os.close(fd)
 
 
+def _quiet_for(pane: Pane) -> bool:
+    """_quiet_reader for Pane.secret/capture_pane: unreadable reads as False."""
+    try:
+        return _quiet_reader(pane.tty, pane.pid)
+    except _UNREADABLE:
+        return False
+
+
 def _prompt_capture_args(pane_id: str) -> list[str]:
     """tmux command capturing the cursor's whole joined line for _PASSWORD_PROMPT."""
     return ["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", "#{cursor_y}"]
@@ -989,11 +997,7 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
     prompt_nonce = ""
     cache_not_secret = False
     if isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__:
-        try:
-            quiet = _quiet_reader(pane.tty, pane.pid)
-        except _UNREADABLE:
-            quiet = False
-        if quiet:
+        if _quiet_for(pane):
             prompt_nonce = os.urandom(16).hex()
             args = [*args, ";", "display-message", "-p", prompt_nonce,
                     ";", *_prompt_capture_args(pane_id)]
@@ -1001,17 +1005,15 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
             cache_not_secret = True
     out = _run(args)
     if cache_not_secret:
-        pane.__dict__["secret"] = False
+        # Recheck echo after the capture: if a password prompt started mid-read, leave
+        # `secret` uncached so Pane.secret inspects the current cursor row.
+        if not _quiet_for(pane):
+            pane.__dict__["secret"] = False
     elif prompt_nonce:
         head, sep, prompt_out = out.rpartition(f"{prompt_nonce}\n")
         if sep:
             out = head
-            try:
-                pane.__dict__["secret"] = (
-                    _prompt_line(prompt_out) and _quiet_reader(pane.tty, pane.pid)
-                )
-            except _UNREADABLE:
-                pane.__dict__["secret"] = False
+            pane.__dict__["secret"] = _prompt_line(prompt_out) and _quiet_for(pane)
     if mark_dim:
         size, _, out = out.partition("\n")
         out = out if size != "0" else out[out.find(nonce):]

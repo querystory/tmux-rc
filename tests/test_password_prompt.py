@@ -344,6 +344,48 @@ def test_capture_pane_rechecks_echo_after_capture(monkeypatch):
     assert pane.secret is False
 
 
+def test_echo_turning_off_mid_capture_masks_unchanged_screen(monkeypatch):
+    """If a password prompt starts while an echoing pane's screen capture is in flight,
+    capture_pane leaves secret uncached so the unchanged-screen tick still masks it."""
+    from openbus import watcher as W
+
+    quiet = [False]
+    monkeypatch.setattr(tmux, "_quiet_reader", lambda tty, pid: quiet[0])
+    calls = []
+
+    def fake_run(args):
+        calls.append(list(args))
+        if args[0] == "capture-pane":
+            return PASSWORD
+        # On tick 2, echo turns off mid-capture while the main screen stays unchanged.
+        if len(calls) >= 2:
+            quiet[0] = True
+        return _marked_capture(args, TUI)
+
+    monkeypatch.setattr(tmux, "_run", fake_run)
+    monkeypatch.setattr(tmux, "server_running", lambda: True)
+    monkeypatch.setattr(
+        tmux, "list_panes",
+        lambda: [tmux.Pane("work", "0", "sh", "0", "%1", "bash", "t", pid=SHELL, tty="/dev/pts/1")],
+    )
+    monkeypatch.setattr(tmux, "active_pane_id", lambda: "%1")
+    monkeypatch.setattr(tmux, "pane_uid", lambda p: f"srv:1:{p.id}")
+    monkeypatch.setattr(
+        W, "classify",
+        lambda p, text, **_kw: {"pane_id": p.id, "activity": "idle", "events": [],
+                                "tool": "shell"},
+    )
+    w = W.Watcher(None, use_llm=False)
+    monkeypatch.setattr(w, "_pane_event", lambda *a, **kw: None)
+    w._tick()
+    assert w.states[0]["secret"] is False
+
+    # Tick 2 (unchanged screen): quiet flips True during _run, so capture_pane leaves
+    # secret uncached and _stamp_identity reads the fresh password prompt.
+    w._tick()
+    assert w.states[0]["secret"] is True
+
+
 def test_watcher_tick_reads_secret_without_extra_tmux_calls(monkeypatch):
     """Steady-state ticks (with or without a bootstrap record) update state['secret']
     from capture_pane with zero standalone secret tmux calls, including when a password
