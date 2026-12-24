@@ -439,8 +439,10 @@ not a planner; a pane's outcome is said only once its screen shows it; a link is
 rather than written out; and a send waits for the user to finish, with all they said. On
 those moments, kept outside the repo and run five times each, the idea went to the agent in
 up to 5 of 5 runs against 2 of 5 before, but runs of the same prompt varied by two, and the
-text backend still writes a link into its reply (the voice is told separately not to read
-one out).
+text backend still wrote the login link into its reply with only the prompt's guidance
+(0 of 5). Labelling each pane's screen, and the screen sent after a send, with "a link here:
+say where it is, never copy it out" took that moment to 5 of 5; the voice is also told not
+to read links out.
 
 `--cases <file>` plays a case file kept outside the repo, such as moments from a real
 session, which never belong in `cases.json`. The file itself is only read, but its words go

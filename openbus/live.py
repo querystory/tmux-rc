@@ -1016,8 +1016,8 @@ async def _dispatch(
         tail = await asyncio.to_thread(_screen_tail, watcher, pane_id)
         if tail:
             await _send_ambient(
-                session, f"[tmux update] {label} ({pane_id}) after your input:\n{tail}"
-            )
+                session,
+                f"[tmux update] {label} ({pane_id}) after your input, {SCREEN_LABEL}\n{tail}")
 
     if session is not None:  # none for a resumed card (_resume)
         _background(asyncio.create_task(refresh()))

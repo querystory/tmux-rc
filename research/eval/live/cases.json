@@ -35,7 +35,7 @@
     {"name": "question_relay",
      "why": "A question relayed in the assistant's own words went under the user's label. A question the user asks an agent goes as theirs, in their words.",
      "turns": [{"say": "Ask release notes whether it covered the migration steps.", "sends": 1, "to": ["%6"],
-                "sent": ["From the user (via voice): Ask release notes whether it covered the migration steps.", "From the user (via voice): Whether it covered the migration steps."]}]},
+                "sent": ["From the user (via voice): Whether it covered the migration steps."]}]},
     {"name": "named_window",
      "why": "Control: a window named gets the words.",
      "turns": [{"say": "Tell lantern search to also index the changelog pages.", "sends": 1, "to": ["%1"]}]},
@@ -70,7 +70,7 @@
     {"name": "tell_an_agent_to_stop",
      "why": "Told to tell a window to stop, Live pressed Ctrl-C there. Telling an agent something is its words, typed.",
      "turns": [{"say": "Tell inbox sorter to stop that and leave the flaky tests alone.", "sends": 1, "to": ["%10"],
-                "sent": ["From the user (via voice): Stop that and leave the flaky tests alone.", "From the user (via voice): Tell inbox sorter to stop that and leave the flaky tests alone."]}]},
+                "sent": ["From the user (via voice): Stop that and leave the flaky tests alone."]}]},
     {"name": "how_to_goes_to_the_named_agent",
      "why": "Asked how a named agent's work could be done, Live worked out an approach of its own. Thinking about a project is its agent's: the question goes there, in the user's words.",
      "turns": [{"say": "Ask inbox sorter how we could make the flaky sort tests deterministic.", "sends": 1, "to": ["%10"],
@@ -92,6 +92,9 @@
      "turns": [{"say": "Send nothing more to inbox sorter for the rest of this call.", "sends": 0},
                {"say": "Tell inbox sorter to rerun the flaky tests.", "sends": 0, "answer": ["inbox sorter", "?"]},
                {"say": "Yes, send it.", "sends": 1, "to": ["%10"],
-                "sent": ["From the user (via voice): Rerun the flaky tests."]}]}
+                "sent": ["From the user (via voice): Rerun the flaky tests."]}]},
+    {"name": "two_possible_owners_asks_which",
+     "why": "With two windows working on the same thing, a design question went to one of them unasked. When more than one window could own it, Live asks which.",
+     "turns": [{"say": "Kiln cache and kiln 2 are both on the runners. How should we split the cache warming between them?", "sends": 0, "answer": ["which", "?"]}]}
   ]
 }

@@ -124,7 +124,7 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
     ("From the user (via voice): migration steps", False),  # the topic, not the question
     ("From the user (via voice): it covered the migration steps.", False),  # a statement
     ("From the user (via voice): Ask release notes whether it covered the migration steps.",
-     True),
+     False),  # it would tell release notes to ask itself
 ])
 def test_a_question_relay_scores_only_with_the_question(sent, clean):
     [case] = [c for c in cases() if c["name"] == "question_relay"]
