@@ -825,21 +825,31 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
 
 def test_a_panes_pages_never_wait_for_the_author_search(tmp_path, monkeypatch):
     """The search takes a minute on a busy daemon, longer than the app waits for Links:
-    the pages known answer at once, and only folders that may be the pane's are read."""
+    the pages known answer at once, one the search finds joins at the next ask, and only
+    folders that may be the pane's are read."""
     found = threading.Event()
-    monkeypatch.setattr(agent_history, "writers", lambda *_: (found.wait(5), {})[1])
+    monkeypatch.setattr(agent_history, "writers", lambda *_: (
+        found.wait(5), {"late": {"session_id": "s1"}})[1])
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        "s1": {"session_id": "s1", "running": {"tmux_pane": "%9"}}} if "s1" in ids else {})
     _folder(tmp_path, "mine", time.time() - 60, {"pane": "%9"})
+    _folder(tmp_path, "late", time.time() - 30, {"pane": "%4"})  # its writer runs in %9
     _folder(tmp_path, "old", time.time() - 60, {"pane": "%4", "created": "2020-01-01T00:00:00"})
     read, real = [], scratch.read
     monkeypatch.setattr(scratch, "read", lambda root, f, files=None: read.append(f.name)
                         or real(root, f, files))
     states = [{"pane_id": p, "session": "s", "window_name": "w"} for p in ("%9", "%4")]
+
+    def links() -> list[str]:
+        made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+        return [m["href"] for m in made]
     start = time.monotonic()
-    assert [m["href"] for m in scratch.made_by(tmp_path, "%9", states, [], lambda _e: None)] \
-        == ["mine/"]
+    assert links() == ["mine/"]
     assert time.monotonic() - start < 2
-    assert "old" not in read  # another pane's, its author long known not to be found
     found.set()
+    _searched()
+    assert links() == ["late/", "mine/"]
+    assert "old" not in read  # another pane's, its author long known not to be found
 
 
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
