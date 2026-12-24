@@ -294,9 +294,12 @@ def test_codex_rollout_index_resume_midnight_and_deletion(tmp_path, monkeypatch)
     _write(resumed_a, [])
     assert transcript._codex_rollout(home, tid_a) == resumed_a
 
-    # Midnight rollover: a rollout written to yesterday's dir just before midnight is still
-    # picked up when the clock advances, alongside a rollout in the new day's dir.
+    # Midnight rollover: rollouts written to yesterday's dir just before midnight (both a
+    # newer segment of an already-indexed thread and a new thread) are picked up when the
+    # clock advances, even when the first post-midnight lookup is the known thread.
+    resumed_a_late = day6 / f"rollout-2020-01-06T23-59-58-{tid_a}_0002.jsonl"
     late = day6 / f"rollout-2020-01-06T23-59-59-{tid_late}.jsonl"
+    _write(resumed_a_late, [])
     _write(late, [])
     st = day6.stat()
     os.utime(day6, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
@@ -304,10 +307,13 @@ def test_codex_rollout_index_resume_midnight_and_deletion(tmp_path, monkeypatch)
     day7 = home / "sessions/2020/01/07"
     day7_file = day7 / f"rollout-2020-01-07T00-00-02-{tid_next}.jsonl"
     _write(day7_file, [])
+    assert transcript._codex_rollout(home, tid_a) == resumed_a_late
     assert transcript._codex_rollout(home, tid_late) == late
     assert transcript._codex_rollout(home, tid_next) == day7_file
 
-    # Deleting the resumed file falls back to the older rollout; deleting that yields None.
+    # Deleting the resumed files falls back to the older rollout; deleting that yields None.
+    resumed_a_late.unlink()
+    assert transcript._codex_rollout(home, tid_a) == resumed_a
     resumed_a.unlink()
     assert transcript._codex_rollout(home, tid_a) == old_a
     old_a.unlink()
@@ -334,38 +340,40 @@ def test_codex_rollout_index_imports_errors_and_broken_links(tmp_path, monkeypat
     monkeypatch.setattr(transcript.time, "monotonic", lambda: now[0])
 
     hist1 = home / "sessions/2020/01/05"
-    hist2 = home / "sessions/2020/01/06"
+    hist_clean = home / "sessions/2020/01/06"
+    hist_link = home / "sessions/2020/01/09"
     old_known = hist1 / f"rollout-2020-01-05T09-00-00-{tid_known}.jsonl"
     _write(old_known, [])
-    hist2.mkdir(parents=True)
+    hist_clean.mkdir(parents=True)
+    hist_link.mkdir(parents=True)
 
-    # Broken symlink with a newer name must never shadow a valid rollout, and is picked up
-    # once its target appears on the next periodic refresh (even if hist2's mtime is unchanged).
+    # Broken symlink in its own folder must never shadow a valid rollout, while hist_clean
+    # scans cleanly and has its stamp recorded.
     target = tmp_path / "returned-target.jsonl"
-    broken = hist2 / f"rollout-2020-01-06T12-00-00-{tid_known}_9.jsonl"
+    broken = hist_link / f"rollout-2020-01-09T12-00-00-{tid_known}_9.jsonl"
     broken.symlink_to(target)
     assert transcript._codex_rollout(home, tid_known) == old_known
     assert transcript._codex_rollout(home, tid_imported) is None
 
-    # After the periodic refresh window, imports into historical dirs update both known
-    # threads and previously-missing threads.
-    newer_known = hist2 / f"rollout-2020-01-06T10-00-00-{tid_known}_2.jsonl"
-    imported = hist2 / f"rollout-2020-01-06T11-00-00-{tid_imported}.jsonl"
+    # After the periodic refresh window, imports into a previously-clean historical folder
+    # update both known threads and previously-missing threads via its changed mtime.
+    newer_known = hist_clean / f"rollout-2020-01-06T10-00-00-{tid_known}_2.jsonl"
+    imported = hist_clean / f"rollout-2020-01-06T11-00-00-{tid_imported}.jsonl"
     _write(newer_known, [])
     _write(imported, [])
-    st = hist2.stat()
-    os.utime(hist2, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    st = hist_clean.stat()
+    os.utime(hist_clean, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
     now[0] += transcript._HISTORY_REFRESH_S
     assert transcript._codex_rollout(home, tid_known) == newer_known
     assert transcript._codex_rollout(home, tid_imported) == imported
 
     # When the broken symlink's target returns, periodic refresh discovers it without a dir mtime
-    # bump because hist2 was not marked clean while the dangling symlink existed.
+    # bump because hist_link was not marked clean while the dangling symlink existed.
     _write(target, [])
     now[0] += transcript._HISTORY_REFRESH_S
     assert transcript._codex_rollout(home, tid_known) == broken
 
-    # One unreadable entry must not hide other valid rollouts in the same day directory.
+    # One unreadable entry yielded first must not hide other valid rollouts in the same day dir.
     hist4 = home / "sessions/2020/01/08"
     good_sibling = hist4 / f"rollout-2020-01-08T10-00-00-{tid_sibling}.jsonl"
     _write(good_sibling, [])
@@ -386,7 +394,7 @@ def test_codex_rollout_index_imports_errors_and_broken_links(tmp_path, monkeypat
 
         def __enter__(self):
             entries = list(self._inner.__enter__())
-            return [_BadEntry() if e.name == bad_name else e for e in entries]
+            return [_BadEntry(), *(e for e in entries if e.name != bad_name)]
 
         def __exit__(self, *args):
             return self._inner.__exit__(*args)
