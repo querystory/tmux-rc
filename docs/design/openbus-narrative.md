@@ -215,9 +215,9 @@ the rest.
 6. **Surviving the box.** Built ([reboot restore](reboot-restore.md)); several machines
    in one fleet shipped in #751 ([multi-machine](multi-machine.md)).
 7. **Progress pages as a convention for every harness.** Agents keep a scratch page of
-   their progress because the user's own AGENTS.md tells them to, and side-by-side runs with scratch
-   ask each agent for a report. openbus should offer that to every agent it launches, so See works without a
-   hand-written prompt.
+   their progress because the user's own AGENTS.md tells them to, and side-by-side runs
+   with scratch enabled ask each agent for a report. openbus should offer that to every
+   agent it launches, so See works without a hand-written prompt.
 8. **Measure the loop.** Ask-to-answer latency, agent-minutes idle waiting on a person,
    the share of asks resolved without the person, and a sampled check that the judge's
    answers match the decisions they cite. The daemon sees every ask and every
