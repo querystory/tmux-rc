@@ -4,6 +4,7 @@ session a circle, headless runs folded per branch, and --censor hiding names and
 import itertools
 import json
 import random
+import subprocess
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
 
@@ -180,3 +181,16 @@ def test_a_numbered_heading_takes_no_other_areas_name():
     areas = ["Warehouse East", "Warehouse  East", "Warehouse East 2", "Warehouse East\ufffe"]
     assert list(history_graph._headings(areas).values()) == [
         "Warehouse East", "Warehouse East 3", "Warehouse East 2", "Warehouse East 4"]
+
+
+def test_same_named_repositories_stay_apart_and_folderless_sessions_count(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    for org in ("org-a", "org-b"):
+        checkout = tmp_path / org / "web"
+        checkout.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+        entry(tmp_path, "claude", org, cwd=str(checkout), typed=1, branches=["idea"])
+    entry(tmp_path, "antigravity", "nowhere", typed=1)  # Antigravity may know no folder
+    nodes = history_graph.sessions(7)
+    assert sorted(n["repo"] for n in nodes) == ["no folder", "web", "web"]
+    assert not history_graph._edges(nodes)  # one branch name, two repositories

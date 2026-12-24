@@ -33,16 +33,16 @@ COLOURS = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b
 TRUNK = {"main", "master", "HEAD"}  # every session shares these: not a link
 
 
-def _repo(cwd: str) -> str | None:
-    """The repository a session ran in, a worktree folded into its own; a folder that is
-    gone asks its nearest surviving parent. None outside any repository."""
+def _repo(cwd: str) -> tuple[str, str] | None:
+    """(git common dir, name) of the repository a session ran in, a worktree folded into its
+    own; a folder that is gone asks its nearest surviving parent. None outside any."""
     return _checkout(next((p for p in (Path(cwd), *Path(cwd).parents) if p.is_dir()), Path("/")))
 
 
 @functools.cache  # per folder: a thousand gone batch folders share one surviving parent
-def _checkout(folder: Path) -> str | None:
+def _checkout(folder: Path) -> tuple[str, str] | None:
     common = _git("-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return repo_name(str(folder), Path(common.strip())) if common else None
+    return (common.strip(), repo_name(str(folder), Path(common.strip()))) if common else None
 
 
 def _throwaway(cwd: str) -> bool:
@@ -77,16 +77,21 @@ def _headless(e: dict) -> bool:
             or _throwaway(e.get("cwd") or "/"))
 
 
-def _place(e: dict) -> tuple[str, list[str], list[str]]:
-    """(repository, branches other than trunk, PRs) of an index entry."""
-    prs, cwd = e.get("prs") or [], e.get("cwd") or "/"
+def _place(e: dict) -> tuple[str, str, list[str], list[str]]:
+    """(repository's identity, its name, branches other than trunk, PRs) of an index entry.
+    The identity tells apart two repositories of one name; only the name is drawn."""
+    prs, cwd = e.get("prs") or [], e.get("cwd") or ""
     # A removed sibling worktree has no checkout above it; PRs all on one repository still
     # name it.
     named = {(p.split("/")[2].lower(), *p.split("/")[3:5])  # host, owner, name
              for p in prs if len(p.split("/")) > 4}
-    repo = _repo(cwd) or (named.pop()[2] if len(named) == 1 and not Path(cwd).is_dir() else
-                          "temp folders" if _throwaway(cwd) else Path(cwd).name or "/")
-    return repo, [b for b in e.get("branches") or [] if b not in TRUNK], prs
+    found = _repo(cwd) if cwd else None
+    if not found and len(named) == 1 and not (cwd and Path(cwd).is_dir()):
+        found = ("/".join(next(iter(named))), next(iter(named))[2])
+    if not found:  # Antigravity may know no folder at all
+        name = "temp folders" if _throwaway(cwd) else Path(cwd).name or "no folder"
+        found = (name, name)
+    return *found, [b for b in e.get("branches") or [] if b not in TRUNK], prs
 
 
 def _size(e: dict) -> int:
@@ -120,24 +125,24 @@ def sessions(days: int) -> list[dict]:
     by_sid = {(e.get("harness"), e.get("session_id")): e for e in entries}
     out, loops = [], {}
     for e in entries:
-        if agent_history._when(e.get("last_active")) < since or not e.get("cwd"):  # noqa: SLF001
+        if agent_history._when(e.get("last_active")) < since:  # noqa: SLF001
             continue
         root, seen = e, set()  # the top of its family: subagents nest
         while root.get("parent_session") and id(root) not in seen:
             seen.add(id(root))
             root = by_sid.get((root.get("harness"), root["parent_session"]), {})
-        (repo, branches, prs), parent = _place(e), e.get("parent_session")
+        (key, repo, branches, prs), parent = _place(e), e.get("parent_session")
         up = by_sid.get((e.get("harness"), parent))
         n = {"id": _nid(e), "repo": repo, "size": _size(e), "parent": up and _nid(up), "runs": 1,
              "title": e.get("title") or "", "messages": 0 if parent else _typed(e["entry"]),
-             "keys": {("pr", p) for p in prs} | {("branch", repo, b) for b in branches}}
+             "keys": {("pr", p) for p in prs} | {("branch", key, b) for b in branches}}
         n["steered"] = bool(n["messages"]) and not _headless(e)
-        if not (root.get("cwd") and _headless(root)):
+        if not (root and _headless(root)):
             out.append(n)
             continue
-        repo, branches, prs = _place(root)  # one circle per job: its root's branch, else PR
-        job = ("branch", repo, branches[0]) if branches else ("pr", prs[0]) if prs else ()
-        loop_id = "\0".join(("loop", repo, *job))  # NUL: in no name or branch
+        key, repo, branches, prs = _place(root)  # one circle per job: its root's branch, else PR
+        job = ("branch", key, branches[0]) if branches else ("pr", prs[0]) if prs else ()
+        loop_id = "\0".join(("loop", key, *job))  # NUL: in no name or branch
         if loop_id not in loops:  # the job's own key links it, even with the root gone
             loops[loop_id] = {**n, "id": loop_id, "parent": None, "size": 0, "runs": 0,
                               "keys": {job} if job else set(), "title": "", "repo": repo}
