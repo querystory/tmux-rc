@@ -382,6 +382,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const heard = recent(current).filter((s) => s.at <= now);
     const played = Math.max(0, ...heard.map((s) => s.level));
     const voiced = heard.some((s) => s.voiced && now < s.end);  // Live talking this moment
+    current.holdOff = false;  // the mic is heard: a hold can be trusted again
     const act = current.bargeIn(level, played, seconds, voiced);
     // Voice that came while the user still talks is the cut reply going on, not an answer.
     if (current.opening?.length && current.bargeIn.talking()) { current.opening = []; current.openingS = 0; current.paused = 0; }
@@ -399,6 +400,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function reopen(current) {
     if (current.discard !== Infinity) return;
     const opening = current.opening.splice(0); current.openingS = 0;
+    if (opening.length && Date.now() > current.holdUntil) {  // held across a stall of the mic
+      opening.length = 0; current.paused = 0;
+    }
     current.discard = opening.length || current.paused ? 0 : current.play.currentTime + DISCARD_MAX_S;
     for (const [data, rate] of opening) { try { playAudio(current, data, rate); } catch {} }
   }
@@ -541,12 +545,15 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         // pause may be that answer, so it is held, pauses and all, until the mic says the user
         // has stopped (within QUIET_S), and then plays whole; heard over their speech, it is
         // the old reply going on, and dropped (talkedOver).
-        if (current.opening.length || (!silent && current.paused)) {
+        if (current.opening.length || (!silent && current.paused && !current.holdOff)) {
+          if (!current.opening.length) current.holdUntil = Date.now() + HOLD_MAX_S * 1000;
           current.opening.push([data, sampleRate]);
-          // More than a burst's worth with no word from the mic (its capture stalled): not an
-          // answer to wait for.
-          if ((current.openingS = (current.openingS || 0) + pcm.length / sampleRate) > HOLD_MAX_S) {
-            current.opening = []; current.openingS = 0; current.paused = 0;
+          // More than a burst's worth, or longer than one, with no word from the mic (its
+          // capture stalled): not an answer to wait for, and nothing more is held until the mic
+          // is heard again (talkedOver).
+          if ((current.openingS = (current.openingS || 0) + pcm.length / sampleRate) > HOLD_MAX_S
+              || Date.now() > current.holdUntil) {
+            current.opening = []; current.openingS = 0; current.paused = 0; current.holdOff = true;
           }
         } else if (silent) current.paused += pcm.length / sampleRate;
         return;

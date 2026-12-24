@@ -1227,12 +1227,6 @@ for (let i = 0; i < 7; i++) { say(3000); if (i === 3) { say(0, 0); say(3000, 160
 mic(0.001, 300);
 assert.equal(ctx.sources.length, count + 7, 'the burst plays whole, past a bad chunk');
 mic(0.001, 400);
-// Held with the mic stalled (capture suspended): five seconds is a backlog, dropped.
-ctx.currentTime = 48; for (let i = 0; i < 5; i++) say(3000); playNow(5);
-mic(0.2, 300); say(0); count = ctx.sources.length;
-for (let i = 0; i < 50; i++) say(3000);
-mic(0.001, 400);
-assert.equal(ctx.sources.length, count, 'a stalled hold is not played');
 // The old reply resuming just before a mute is not played by the mute.
 ctx.currentTime = 50; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 mic(0.2, 300); say(0); count = ctx.sources.length; say(3000);
@@ -1258,6 +1252,40 @@ assert.ok(ctx.sources.slice(-14, -10).every((s) => !s.stopped), 'its leading sil
 ctx.currentTime += 0.05; mic(0.2, 400); mic(0.001, 320);
 count = ctx.sources.length; ctx.currentTime += 1; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'the reply after a trim to silence plays');
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_what_is_held_across_a_mic_stall_is_not_replayed():
+    """The phone stops capturing (suspended) while GPT-Live's audio keeps arriving. What was
+    held for the user to finish is stale when the mic comes back: neither a long backlog nor
+    a second's worth after a long stall plays, and no new hold starts until the mic returns.
+    Mic input here ends on whole detector frames, so the limits, not speech, decide."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
+const ctx = contexts[0], tap = worklets[0];
+let wall = 1e6; sandbox.Date = class extends Date { static now() { return wall; } };
+const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
+const say = (level) => sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(level), sample_rate: 16000})});
+const frames = (level, n) => { for (let i = 0; i < n * 3; i++) tap.port.onmessage(
+  {data: new Float32Array(128).fill(level)}); };  // n frames of 384 samples
+const playNow = (n) => { ctx.currentTime = ctx.sources.at(-n).startedAt + 0.01; };
+ctx.currentTime = 0; frames(0.001, 20);
+for (let i = 0; i < 5; i++) say(3000); playNow(5);
+frames(0.2, 12); say(0);  // stopped; the reply pauses; then the mic stalls
+let count = ctx.sources.length;
+for (let i = 0; i < 50; i++) say(3000);  // five seconds arrive with no mic at all
+frames(0.001, 15);
+assert.equal(ctx.sources.length, count, 'a long backlog is not played');
+// A second held, then a 30 s stall: stale.
+ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+frames(0.2, 12); say(0); count = ctx.sources.length;
+for (let i = 0; i < 10; i++) say(3000);
+wall += 30000; frames(0.001, 15);
+assert.equal(ctx.sources.length, count, 'nothing held across a long stall plays');
 """)
 
 
