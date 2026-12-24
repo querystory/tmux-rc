@@ -1313,6 +1313,34 @@ for (const end of ['mic', 'mute']) {
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_a_noise_mistaken_for_talking_drops_a_reply_for_seconds_at_most():
+    """Whatever the mic hears after a stop, GPT-Live's voice plays again 4 s on: it does not
+    talk over a speaking user, so a sound the detector cannot tell from speech (a strongly
+    varying noise) cannot silence Live for longer."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
+const ctx = contexts[0], tap = worklets[0];
+let wall = 1e6; sandbox.Date = class extends Date { static now() { return wall; } };
+const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
+const say = (level) => sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(level), sample_rate: 16000})});
+const frames = (level, n) => { for (let i = 0; i < n * 3; i++) tap.port.onmessage(
+  {data: new Float32Array(128).fill(level)}); };
+ctx.currentTime = 0; frames(0.001, 20);
+for (let i = 0; i < 5; i++) say(3000); ctx.currentTime = ctx.sources.at(-5).startedAt + 0.01;
+const noise = (n) => { for (let i = 0; i < n; i++) frames(i % 10 < 5 ? 0.3 : 0.12, 1); };
+noise(12);  // stopped by a sound that swings like speech
+let count = ctx.sources.length;
+wall += 2000; noise(40); say(3000);  // the mic hears it all along
+assert.equal(ctx.sources.length, count, 'dropped while it may still be the user');
+wall += 2500; noise(40); say(3000);
+assert.equal(ctx.sources.length, count + 1, 'played again 4 s on');
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_a_voice_with_its_own_interruption_event_is_left_to_it():
     """Gemini and OpenAI Realtime say when the user talks over them; the phone's own
     detector stays off, so it never drops the opening of their next reply."""

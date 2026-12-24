@@ -28,7 +28,7 @@ export function bargeIn() {
     floor ??= Math.max(level, MIN_LEVEL / OVER_FLOOR);
     // Stopped this long by a level that varies only so much (speech swings from syllable to
     // pause to syllable): it is the room.
-    stopped = state === "stopped" ? stopped + seconds : 0;
+    stopped = state === "stopped" && gap < 0.1 ? stopped + seconds : 0;  // a clear pause resets it
     if (stopped > LONGEST_S && wobble < 0.35 * mean) floor = Math.max(floor, mean);
     wobble += 0.1 * (Math.abs(level - mean) - wobble); mean += 0.1 * (level - mean);
     const loud = level > Math.max(MIN_LEVEL, floor * OVER_FLOOR, echo * played * OVER_ECHO);

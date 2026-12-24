@@ -17,7 +17,8 @@ const DUCK_GAIN = 0.2; // Live's voice while the user may be starting to talk (-
 const ECHO_TAIL_S = 0.15; // How long Live's voice can still be coming back into the mic.
 const SILENT_PEAK = 100; // Of 32768: a chunk of a voice's own silence, between its sentences.
 const HOLD_MAX_S = 2; // The most held while waiting on the mic: a network burst, not a backlog.
-const DISCARD_MAX_S = 1.5; // After the user stops, the longest a stopped reply is still dropped.
+const DISCARD_MAX_S = 1.5;
+const DISCARD_CAP_S = 4; // The longest a cut reply is dropped while the mic still hears sound. // After the user stops, the longest a stopped reply is still dropped.
 const MIN_FRAME_SAMPLES = 4096; // Batch mic samples so each WebSocket frame is worth its JSON overhead.
 const MAX_SOCKET_BACKLOG = 65536; // Drop mic audio once this much is unsent, instead of piling up latency.
 const CHAR_CHUNK = 0x8000; // fromCharCode argument-count bound.
@@ -397,6 +398,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       volume(current, 1);
       if (voiced) {
         silence(current); current.discard = Infinity; current.paused = 0; current.opening = []; current.openingS = 0;
+        current.stoppedAt = Date.now();
       }
     } else if (act === "ended") reopen(current);
   }
@@ -545,6 +547,13 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (!pcm.length) return;  // nothing to play, and no buffer can hold nothing
     const silent = pcm.every((s) => Math.abs(s) < SILENT_PEAK);
     if (current.discard) {
+      // GPT-Live does not talk over a speaking user, and its own stop comes within about two
+      // seconds of theirs: whatever it sends past DISCARD_CAP_S after the stop is new, played
+      // even if the mic still hears something (a noise it cannot tell from speech).
+      const now = Date.now(), live = now - current.heardAt <= HOLD_MAX_S * 1000;  // mic heard
+      if (current.discard === Infinity && live && now - current.stoppedAt > DISCARD_CAP_S * 1000) {
+        current.discard = 0; current.opening = []; current.openingS = 0;
+      }
       if (current.discard === Infinity) {  // the user still talking
         // GPT-Live stops its reply for the user and answers once they finish: voice after a
         // pause may be that answer, so it is held, pauses and all, until the mic says the user

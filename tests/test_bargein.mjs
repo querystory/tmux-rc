@@ -175,3 +175,15 @@ test("a noise whose dips come in a close pair now and then still becomes the roo
   assert.deepEqual(acts.map(([act]) => act), ["duck", "stop", "ended"]);
   assert.ok(acts[2][1] * FRAME_S < 12, `ended at ${acts[2][1] * FRAME_S} s`);
 });
+
+test("an even phrase late in a long request with pauses is still speech", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push(act); }
+  for (let i = 0; i < 1000; i++) {  // 20 s of words 0.05/0.03 with 200 ms pauses, then even
+    const t = i % 25, even = i > 600;
+    const level = t >= 20 ? 0.001 : even ? 0.03 : (Math.floor(t / 5) % 2 ? 0.03 : 0.05);
+    const act = heard(level, 0, FRAME_S, false); if (act) acts.push(act);
+  }
+  assert.deepEqual(acts, ["duck", "stop"]);
+});
