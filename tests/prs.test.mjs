@@ -105,6 +105,15 @@ test("a Later reads the simple times people type, and anything else as the next 
   assert.deepEqual(hm(at("Thursday at 9am")), [31, 9, 0]); // passed today
 });
 
+test("a Later on another day keeps its time over today's clock change", () => {
+  const was = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const now = new Date(2026, 2, 8, 11, 0); // 2:30am was skipped this morning
+    for (const [said, day] of [["tomorrow at 2:30am", 9], ["2:30am", 9], ["Tuesday at 2:30am", 10]]) assert.equal(later(said, now), new Date(2026, 2, day, 2, 30) / 1000, said);
+  } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
+});
+
 test("a hold's task fixes the PR and turns the reason into a rule", () => {
   const p = { url: "https://github.com/example-org/shop/pull/7", number: 7 };
   assert.match(task(p, "too big"), /^The user held .*#7\): too big\. Fix it, push, rerun qs-review\. Then turn the reason into one general rule/);

@@ -42,7 +42,7 @@ export function bySession(prs, to) {
 // "tomorrow", a weekday, a time ("10pm", "after 22:30"), or, for anything else, the next 10pm.
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"], JOINS = new Set(["after", "at", "by", "on", "until", "this", "next"]), FILLER = new Set([...JOINS, "tonight", "tomorrow"]);
 export function later(said, now = new Date()) {
-  const s = said.toLowerCase().replace(/[,;!?]|\.(?=\s|$)/g, " ").trim().replace(/\s+(am|pm)\b/g, "$1"), wait = s.match(/^in (\d+) ?(m|mins?|minutes?|h|hrs?|hours?|d|days?)$/), at = new Date(now);
+  const s = said.toLowerCase().replace(/[,;!?]|\.(?=\s|$)/g, " ").trim().replace(/\s+(am|pm)\b/g, "$1"), wait = s.match(/^in (\d+) ?(m|mins?|minutes?|h|hrs?|hours?|d|days?)$/);
   if (wait) return now / 1000 + wait[1] * { m: 60, h: 3600, d: 86400 }[wait[2][0]];
   // Every word must be one it knows, or none counts: a fragment read as a time misleads. A clock
   // time has am/pm or minutes, and is a real one.
@@ -57,14 +57,11 @@ export function later(said, now = new Date()) {
   if (vague) [day, t] = [-1, null];
   let h = t ? +t[1] : day >= 0 || tomorrow ? 9 : 22;
   if (t?.[3] === "pm" && h < 12) h += 12; else if (t?.[3] === "am" && h === 12) h = 0;
-  at.setHours(h, +(t?.[2] || 0), 0, 0);
-  if (tomorrow) at.setDate(at.getDate() + 1);
-  if (day >= 0) { // today counts while its time is ahead, unless "next" was said
-    const ahead = (day - at.getDay() + 7) % 7;
-    at.setDate(at.getDate() + (ahead || (at <= now || /\bnext\b/.test(s) ? 7 : 0)));
-  }
-  else if (at <= now) at.setDate(at.getDate() + 1);
-  return at / 1000;
+  // The day and its time as one: a time set on today, then moved, keeps today's clock change.
+  const on = (days) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, h, +(t?.[2] || 0));
+  let days = tomorrow ? 1 : day >= 0 ? (day - now.getDay() + 7) % 7 : 0;
+  if (!days && (on(0) <= now || (day >= 0 && /\bnext\b/.test(s)))) days = day >= 0 ? 7 : 1; // today counts while its time is ahead
+  return on(days) / 1000;
 }
 const when = (until) => new Date(until * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 // What a hold sends the PR's session: every no fixes the PR and becomes a rule, so it doesn't recur.

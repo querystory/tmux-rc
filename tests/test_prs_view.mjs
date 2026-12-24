@@ -248,3 +248,18 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     assert.equal(new Date(held[0].until * 1000).getUTCHours(), 22); // tonight, in the browser's UTC
   } finally { await demo.close(); }
 });
+
+test("the folded sidebar shows the merge nudge as an icon that fits, with its words as the label", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.WIDE, "light", "#pane=%259"), nudge = page.locator("#nudge");
+    await nudge.locator("b").waitFor();
+    assert.equal(await nudge.locator("svg").isVisible(), false);
+    await page.click("#collapse");
+    await nudge.locator("svg").waitFor();
+    assert.equal(await nudge.locator("b").isVisible(), false);
+    assert.match(await nudge.getAttribute("aria-label"), /ready: merge or say why not: #\d+/);
+    const { x, width } = await nudge.boundingBox();
+    assert.ok(x >= 0 && x + width <= 60, `${x} + ${width}`);
+  } finally { await demo.close(); }
+});
