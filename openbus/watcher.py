@@ -696,10 +696,11 @@ class Watcher:
         time.sleep(SETTLE_SECONDS)  # sends meanwhile join this read
         with self._publish_lock:
             since = self._queued.pop(pane_id)
+        obs_seq = self._next_repo_seq()  # before the listing: orders against concurrent ticks
         try:
             pane = next(p for p in tmux.dedupe_grouped(tmux.list_panes())  # the pane the tick
                         if p.id == pane_id and p.pid == self._birth.get(p.id))  # knows, not a reuse
-            s = self._finish(dict(self._tick_pane(pane, since)), pane)
+            s = self._finish(dict(self._tick_pane(pane, since, repo_seq=obs_seq)), pane)
         except Exception:  # gone, or tmux failed: the full tick reads it instead
             logger.info("input-driven read of %s failed", pane_id, exc_info=True)
             self._force_parse.add(pane_id)
@@ -966,8 +967,7 @@ class Watcher:
             except (OSError, subprocess.CalledProcessError):
                 pass  # Publish UI state, but leave history unobserved without proof.
         held = self._held()  # before the listing: a window a move opens after it is no closed one
-        with self._repo_lock:
-            repo_list_seq = self._repo_seq  # before the listing: newer input moves beat this tick
+        obs_seq = self._next_repo_seq()  # before the listing: orders against concurrent reparses
         # Multi-pane: watch every pane (or just the configured target if set). Each
         # pane's per-tick work is keyed by pane.id, so panes are fully independent.
         if self.target:
@@ -1080,8 +1080,9 @@ class Watcher:
             resolved = dict(zip(cwds, self._pool.map(self._resolve_cwd, cwds), strict=True))
             with self._repo_lock:
                 for p in panes:
-                    if self._repo_pane_seq.get(p.id, 0) <= repo_list_seq:
+                    if obs_seq >= self._repo_pane_seq.get(p.id, 0):
                         cwd = getattr(p, "cwd", "")
+                        self._repo_pane_seq[p.id] = obs_seq
                         self._repositories[p.id] = (cwd, resolved[cwd])
                 live_cwds = {c for c, _ in self._repositories.values()}
                 for old_cwd in list(self._repo_by_cwd):
@@ -1527,7 +1528,12 @@ class Watcher:
             return tick_repos[cwd]
         return self._repository_for(pane)
 
-    def _repository_for(self, pane) -> str | None:
+    def _next_repo_seq(self) -> int:
+        with self._repo_lock:
+            self._repo_seq += 1
+            return self._repo_seq
+
+    def _record_repository(self, pane, obs_seq: int) -> str | None:
         cwd = getattr(pane, "cwd", "")
         tick_repos = self._tick_repos
         if tick_repos is not None and cwd in tick_repos:
@@ -1535,10 +1541,13 @@ class Watcher:
         else:
             repo = self._resolve_cwd(cwd)
         with self._repo_lock:
-            self._repo_seq += 1
-            self._repo_pane_seq[pane.id] = self._repo_seq
-            self._repositories[pane.id] = (cwd, repo)
+            if obs_seq >= self._repo_pane_seq.get(pane.id, 0):
+                self._repo_pane_seq[pane.id] = obs_seq
+                self._repositories[pane.id] = (cwd, repo)
         return repo
+
+    def _repository_for(self, pane) -> str | None:
+        return self._record_repository(pane, self._next_repo_seq())
 
     def _known_repositories(self) -> tuple[str, ...]:
         """The GitHub repositories the fleet's panes sit in: the checkouts an agent can be
@@ -1900,17 +1909,17 @@ class Watcher:
             )
         return self._state_since[pane_id]
 
-    def _tick_pane(self, pane, since: float = 0.0) -> dict:
+    def _tick_pane(self, pane, since: float = 0.0, repo_seq: int | None = None) -> dict:
         """One pane's read, the full pass's and request_reparse's alike, which share its
         buffers and so take turns. `since`: parse even an unchanged screen, unless a parse
         of a capture taken after then has landed meanwhile (input changed the pane)."""
         with self._pane_lock(pane.id):
-            return self._first_seen(self._read_pane(pane, since))
+            return self._first_seen(self._read_pane(pane, since, repo_seq=repo_seq))
 
     def _pane_lock(self, pane_id: str) -> threading.RLock:
         return self._pane_locks.setdefault(pane_id, threading.RLock())
 
-    def _read_pane(self, pane, since: float) -> dict:
+    def _read_pane(self, pane, since: float, repo_seq: int | None = None) -> dict:
         # Dim-marked so the parser can tell drafts/suggestions/chrome from output.
         # Snapshots store the marked text too (prior frames must match the current
         # one); snapshot_text() strips the markers at the phone-facing boundary.
@@ -2084,7 +2093,11 @@ class Watcher:
             # What we last knew, so a failed parse holds that instead of guessing.
             prev_activity=(previous or {}).get("activity"),
             repository=(
-                (self._repository_for(pane) if since else self._tick_repository(pane))
+                (
+                    self._record_repository(pane, repo_seq)
+                    if repo_seq is not None
+                    else (self._repository_for(pane) if since else self._tick_repository(pane))
+                )
                 if self.use_llm
                 else None
             ),

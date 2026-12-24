@@ -357,6 +357,9 @@ def test_mid_tick_reparse_move_is_not_reverted_by_bootstrap(monkeypatch):
         if pane.id == "%3" and not mid_tick_reparse_started.is_set():
             mid_tick_reparse_started.set()
             now[0] += W.REPOSITORY_REFRESH_SECONDS + 1
+            with classify_lock:
+                before_shared = len(classify_seen)
+            calls_before_shared = len(calls)
             barrier = threading.Barrier(2)
 
             def run_input(pid):
@@ -371,6 +374,11 @@ def test_mid_tick_reparse_move_is_not_reverted_by_bootstrap(monkeypatch):
             t1.join(5)
             t2.join(5)
             assert not t1.is_alive() and not t2.is_alive()
+            with classify_lock:
+                shared_phase = classify_seen[before_shared:]
+            assert ("%1", "/repo/new", "example-org/new") in shared_phase
+            assert ("%2", "/repo/new", "example-org/new") in shared_phase
+            assert len(calls) == calls_before_shared
             # Also move %2 into shared /repo/slow while _tick_repos is active: real
             # _reparse_now must record the move (proving live reads update _repositories
             # even when reusing _tick_repos).
@@ -430,6 +438,152 @@ def test_mid_tick_reparse_move_is_not_reverted_by_bootstrap(monkeypatch):
     assert w._repositories["%2"] == ("/repo/slow", "example-org/slow")
     assert w._known_repositories() == ("example-org/new", "example-org/slow")
     assert "/repo/old" not in w._repo_by_cwd
+
+
+def test_slow_reparse_does_not_overwrite_newer_tick_directory(monkeypatch):
+    repos = {"/repo/old": "example-org/old", "/repo/new": "example-org/new"}
+    old_entered = threading.Event()
+    old_release = threading.Event()
+
+    def lookup(cwd):
+        if cwd == "/repo/old":
+            old_entered.set()
+            assert old_release.wait(5)
+        return repos.get(cwd)
+
+    monkeypatch.setattr(W.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(W, "github_repository", lookup)
+    monkeypatch.setattr(W, "backing_off", lambda: False)
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
+    monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: f"server:{pane.id}")
+    monkeypatch.setattr(W.fit, "release_attached", lambda rows: None)
+
+    frame_n = [0]
+    frame_lock = threading.Lock()
+
+    def capture(pane_id, *_a, **_k):
+        with frame_lock:
+            frame_n[0] += 1
+            return f"screen-{pane_id}-{frame_n[0]}"
+
+    monkeypatch.setattr(W.tmux, "capture_pane", capture)
+    monkeypatch.setattr(
+        W,
+        "classify",
+        lambda pane, text, **kwargs: {
+            "tool": "codex",
+            "activity": "idle",
+            "events": [],
+            "working_prs": [],
+        },
+    )
+
+    old_p1 = _Pane()
+    old_p1.id, old_p1.pid, old_p1.cwd = "%1", "100", "/repo/old"
+    new_p1 = _Pane()
+    new_p1.id, new_p1.pid, new_p1.cwd = "%1", "100", "/repo/new"
+    listed = [old_p1]
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: list(listed))
+
+    w = Watcher(None, use_llm=True)
+    w._birth["%1"] = "100"
+    monkeypatch.setattr(w, "_maybe_bootstrap", lambda ps: None)
+    monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+
+    # Start _reparse_now while %1 is still in /repo/old; it observes /repo/old and blocks
+    # in github_repository("/repo/old") while holding %1's pane lock.
+    reparse_err = []
+
+    def run_reparse():
+        try:
+            w._queued["%1"] = 1_000.0
+            w._reparse_now("%1")
+        except Exception as exc:  # noqa: BLE001 — surface thread failures to main thread
+            reparse_err.append(exc)
+
+    t = threading.Thread(target=run_reparse)
+    t.start()
+    assert old_entered.wait(5)
+
+    # Meanwhile %1 moves to /repo/new and a scheduled _tick() observes and records /repo/new
+    # before submitting _tick_pane (which waits for %1's pane lock).
+    tick_recorded = threading.Event()
+    real_submit = w._pool.submit
+
+    def spy_submit(*args, **kwargs):
+        tick_recorded.set()
+        return real_submit(*args, **kwargs)
+
+    monkeypatch.setattr(w._pool, "submit", spy_submit)
+    listed[:] = [new_p1]
+    tick_err = []
+
+    def run_tick():
+        try:
+            w._tick()
+        except Exception as exc:  # noqa: BLE001 — surface thread failures to main thread
+            tick_err.append(exc)
+
+    tick_thread = threading.Thread(target=run_tick)
+    tick_thread.start()
+    assert tick_recorded.wait(5)
+    assert w._repositories["%1"] == ("/repo/new", "example-org/new")
+
+    # Release the older _reparse_now: its older observation must not revert /repo/new.
+    old_release.set()
+    t.join(5)
+    tick_thread.join(5)
+    assert not t.is_alive() and not tick_thread.is_alive()
+    assert not reparse_err and not tick_err
+    assert w._repositories["%1"] == ("/repo/new", "example-org/new")
+    assert w._known_repositories() == ("example-org/new",)
+
+
+def test_resolve_cwd_coalesces_concurrent_cold_lookups(monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+    second_waiting = threading.Event()
+    calls = []
+
+    def lookup(cwd):
+        calls.append(cwd)
+        entered.set()
+        assert release.wait(5)
+        return "example-org/cold"
+
+    real_event = threading.Event
+
+    class _TrackedEvent(real_event):
+        def wait(self, timeout=None):
+            second_waiting.set()
+            return super().wait(timeout)
+
+    monkeypatch.setattr(W, "github_repository", lookup)
+    monkeypatch.setattr(W.threading, "Event", _TrackedEvent)
+
+    w = Watcher(None)
+    results = []
+
+    def call():
+        results.append(w._resolve_cwd("/repo/cold"))
+
+    t1 = threading.Thread(target=call)
+    t1.start()
+    assert entered.wait(5)
+
+    t2 = threading.Thread(target=call)
+    t2.start()
+    assert second_waiting.wait(5)
+
+    release.set()
+    t1.join(5)
+    t2.join(5)
+    assert not t1.is_alive() and not t2.is_alive()
+    assert results == ["example-org/cold", "example-org/cold"]
+    assert calls == ["/repo/cold"]
 
 
 def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
