@@ -423,15 +423,19 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                              for i in listed if i["pending"] or i["updating"]))))
 
 
+def prepare(listed: list[dict]) -> list[dict]:
+    """Sort `listed` newest-updated first and fill in any cached author lookups (_due)."""
+    listed.sort(key=lambda i: -i["updated"])
+    _due(listed)  # the authors found, for tag
+    return listed
+
+
 def items(root: Path) -> list[dict]:
     """Every folder of scratch, most recently updated first."""
     if not root.is_dir():  # an archive not made yet
         return []
     files = _files(root, root)
-    listed = sorted(filter(None, (read(root, f, files[f.name]) for f in root.iterdir())),
-                    key=lambda i: -i["updated"])
-    _due(listed)  # the authors found, for tag
-    return listed
+    return prepare([i for f in root.iterdir() if (i := read(root, f, files[f.name]))])
 
 
 def changes(root: Path) -> dict[str, float]:
@@ -458,16 +462,22 @@ def _newest(folder: str | Path) -> float | None:
 
 
 def opened(root: Path, visits: list[tuple[str, float]], n: int,
-           states: list[dict] = ()) -> list[dict]:
+           states: list[dict] = (), *, cached: dict[str, dict] | None = None) -> list[dict]:
     """The first `n` folders of scratch by when each was last opened (`visits`, (name,
     when)) or changed (changes): the title and link the gallery gives each, whether its page
     is still in progress or being updated (not stopped), and that time."""
     seen = dict(visits)
-    at = {name: max(when, seen.get(name, 0)) for name, when in changes(root).items()}
-    found = list(islice(((item, t) for name, t in sorted(at.items(), key=lambda a: -a[1])
-                         if (item := read(root, root / name))), n))
+    if cached is None:
+        at = {name: max(when, seen.get(name, 0)) for name, when in changes(root).items()}
+        found = list(islice(((item, t) for name, t in sorted(at.items(), key=lambda a: -a[1])
+                             if (item := read(root, root / name))), n))
+    else:
+        at = {name: max(i["updated"], i["named"], seen.get(name, 0))
+              for name, i in cached.items()}
+        found = [(dict(cached[name]), t)
+                 for name, t in sorted(at.items(), key=lambda a: -a[1])[:n]]
     _progress([i for i, _ in found], states)
-    return [_link(i, at) for i, at in found]
+    return [_link(i, t) for i, t in found]
 
 
 def _link(i: dict, at: float) -> dict:
@@ -890,13 +900,14 @@ def thumbed(i: dict) -> dict:
 
 def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
          pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
-         *, archived: bool = False, publishing: bool = False) -> str:
+         *, archived: bool = False, publishing: bool = False,
+         listed: list[dict] | None = None) -> str:
     """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
     agent-history entry is in (live.running_pane), `sidecars` what queues the missing
     thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
     `archived`, the archive's instead (an archived page is still served at its link);
     `publishing`, with Publish and Unpublish (scratch_publish.configured)."""
-    listed = listing(root, archived=archived)
+    listed = listing(root, archived=archived) if listed is None else listed
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
     unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
     resolve(listed, states, profiles, pane_of)

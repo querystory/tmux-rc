@@ -124,6 +124,7 @@ from .peers import Fleet, PeerProxy  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .pr_lines import PrLines  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
+from .scratch_watch import ScratchIndex  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
 from .worktrees import Worktrees  # noqa: E402
 
@@ -629,7 +630,9 @@ async def lifespan(app: FastAPI):
     names = side_by_side.kept_names(app.state.history)
     app.state.watcher.start()
     _advertise_scratch()
+    app.state.scratch_index = ScratchIndex(Path(_scratch_dir)) if _scratch_dir else None
     app.state.push = PushManager(app.state.watcher, scratch=_scratch_dir and Path(_scratch_dir),
+                                 scratch_index=app.state.scratch_index,
                                  shoot=lambda item: _sidecars([item]),
                                  settled=lambda item: _republish(item),  # defined below
                                  recent=_recent_scratch)
@@ -644,6 +647,8 @@ async def lifespan(app: FastAPI):
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
              asyncio.create_task(side_by_side.run(app.state.watcher, names))]
+    if app.state.scratch_index:
+        tasks.append(asyncio.create_task(app.state.scratch_index.run()))
     if app.state.fleet:
         tasks.append(asyncio.create_task(app.state.fleet.run()))
     # Opt-in, and not in single-pane mode, which could not show the windows it opens.
@@ -658,6 +663,7 @@ async def lifespan(app: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+        app.state.scratch_index = None
         app.state.pr_board.close()
         await app.state.push.stop()
         await app.state.watcher.stop()
@@ -3420,6 +3426,11 @@ if _scratch_dir:
         states, profiles, _style, pane_of = _who()
         return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
 
+    def _scratch_listing(*, archived: bool = False) -> list[dict]:
+        if idx := _scratch_index():
+            return idx.listing(archived=archived)
+        return scratch.listing(Path(_scratch_dir), archived=archived)
+
     @app.get("/scratch/", include_in_schema=False)
     async def scratch_listing(archived: str | None = None, seen: str | None = None) -> Response:
         """The gallery of scratch's folders (openbus/scratch.py), ahead of the mount;
@@ -3428,15 +3439,17 @@ if _scratch_dir:
         sandbox of every /scratch/ page (no same origin, connect-src 'none'). Opening it
         to fetches would need CORS for the opaque origin "null", which every agent page
         shares, or the app's own origin, for a page that renders agent-written text."""
+        is_archived = archived is not None
         if seen is not None:
-            now = await asyncio.to_thread(lambda: scratch.tag(scratch.listing(
-                Path(_scratch_dir), archived=archived is not None), list(app.state.watcher.states)))
+            now = await asyncio.to_thread(lambda: scratch.tag(
+                _scratch_listing(archived=is_archived), list(app.state.watcher.states)))
             return Response(None, 204) if seen == now else Response(
                 _PIXEL, media_type="image/gif")
         return HTMLResponse(await asyncio.to_thread(lambda: scratch.page(
             Path(_scratch_dir), *_who(), _sidecars,
             "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS,
-            archived=archived is not None, publishing=scratch_publish.configured())))
+            archived=is_archived, publishing=scratch_publish.configured(),
+            listed=_scratch_listing(archived=is_archived))))
 
     _PIXEL = bytes.fromhex("47494638396101000100000000002c00000000010001000002024401003b")
 
@@ -3456,12 +3469,16 @@ if _scratch_dir:
             if publishing:
                 done = scratch_publish.act(root, body.action, body.names, WEB_DIR,
                                            app.state.push.sender.send)
+                if idx := _scratch_index():
+                    idx.refresh(done)
                 _audit(request, f"scratch_{body.action}", "-", ",".join(done))
                 return {"done": done}
             # deleted, a published folder's copy goes too, unless a live one of its name has it
             gone = {n for n in body.names if body.action == "delete" and scratch_publish.hosted(
                 n) and not (scratch.named(root, n) or {}).get("publish")}
             done = scratch.act(root, body.action, body.names)
+            if body.action != "delete" and (idx := _scratch_index()):
+                idx.refresh(done)
             scratch_sidecars.forget(done)
             for name in gone.intersection(done):
                 scratch_publish.later(lambda n=name: scratch_publish.unpublish(root, n), name,
@@ -3556,12 +3573,21 @@ def _visited(kind: str, key: str) -> None:
 RECENT = 5  # rows in the ☰ drawer's Recent, and its scratch
 
 
+def _scratch_index() -> ScratchIndex | None:
+    """The live ScratchIndex for `_scratch_dir` while the daemon's watcher is mounted."""
+    idx = getattr(app.state, "scratch_index", None)
+    return idx if idx is not None and _scratch_dir and idx.root == Path(_scratch_dir) else None
+
+
 def _recent_scratch(n: int = RECENT) -> list[dict]:
     """The scratch pages last opened or changed, newest first (scratch.opened)."""
+    if not _scratch_dir:
+        return []
     history = getattr(app.state, "history", None)
     seen = history.visits("scratch") if history else []
-    return scratch.opened(Path(_scratch_dir), seen, n,
-                          app.state.watcher.states) if _scratch_dir else []
+    if idx := _scratch_index():
+        return idx.opened(seen, n, app.state.watcher.states)
+    return scratch.opened(Path(_scratch_dir), seen, n, app.state.watcher.states)
 
 
 @app.get("/api/recent")
