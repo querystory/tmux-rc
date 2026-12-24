@@ -34,29 +34,34 @@ TEMP = {"/tmp", "/var/tmp", tempfile.gettempdir()}
 
 
 @functools.cache
-def _repo(cwd: str) -> str:
+def _repo(cwd: str) -> str | None:
     """The repository a session ran in, a worktree folded into its own; a folder that is
-    gone asks its nearest surviving parent, unless it was a temp folder: none of those is."""
+    gone asks its nearest surviving parent, unless it was a temp folder: none of those is.
+    None outside any repository."""
     if _throwaway(cwd) and not Path(cwd).is_dir():
         return "temp folders"
     near = next((p for p in (Path(cwd), *Path(cwd).parents) if p.is_dir()), Path("/"))
     common = _git("-C", str(near), "rev-parse", "--path-format=absolute", "--git-common-dir")
     if common:
         return repo_name(str(near), Path(common.strip()))
-    return "temp folders" if _throwaway(cwd) else Path(cwd).name or "/"
+    return "temp folders" if _throwaway(cwd) else None
 
 
 def _throwaway(cwd: str) -> bool:
-    """A system temp folder. Nothing on disk says who started an Antigravity or Freehand
-    run, but a batch of them runs in fresh temp folders and a person seldom opens one
-    there, so a session in one counts as an agent's."""
+    """A system temp folder. Nothing on disk says who started an Antigravity run (Freehand
+    marks its headless ones), but a batch of them runs in fresh temp folders and a person
+    seldom opens one there, so a session in one counts as an agent's."""
     return any(cwd == t or cwd.startswith(t + "/") for t in TEMP)
 
 
 @functools.cache
 def _typed(path: str) -> int:
-    """How many messages a person typed into the session of this index entry."""
-    return len(agent_history.typed({"entry": path}))
+    """How many messages a person typed into the session of this index entry; none if it
+    has since been expunged."""
+    try:
+        return len(agent_history.typed({"entry": path}))
+    except OSError:
+        return 0
 
 
 def _headless(e: dict) -> bool:
@@ -70,9 +75,10 @@ def _headless(e: dict) -> bool:
 def _place(e: dict) -> tuple[str, list[str], list[str]]:
     """(repository, branches other than trunk, PRs) of an index entry."""
     prs, cwd = e.get("prs") or [], e.get("cwd") or "/"
-    # A removed worktree's folder says nothing; PRs all on one repository still name it.
+    # A removed sibling worktree has no checkout above it; PRs all on one repository still
+    # name it.
     named = {p.split("/")[4] for p in prs if len(p.split("/")) > 4}
-    repo = named.pop() if len(named) == 1 and not Path(cwd).is_dir() else _repo(cwd)
+    repo = _repo(cwd) or (named.pop() if len(named) == 1 else Path(cwd).name or "/")
     return repo, [b for b in e.get("branches") or [] if b not in TRUNK], prs
 
 
@@ -88,6 +94,12 @@ def _size(e: dict) -> int:
         with contextlib.suppress(OSError):
             total += Path(path).stat().st_size
     return total
+
+
+def _nid(e: dict) -> str:
+    """A node's id: harness, parent and session, since some harnesses name a subagent only
+    within its parent (omp's "reviewer")."""
+    return f"{e.get('harness')}:{e.get('parent_session') or ''}/{e['session_id']}"
 
 
 def sessions(days: int) -> list[dict]:
@@ -108,8 +120,8 @@ def sessions(days: int) -> list[dict]:
             seen.add(id(root))
             root = by_sid.get((root.get("harness"), root["parent_session"]), {})
         (repo, branches, prs), parent = _place(e), e.get("parent_session")
-        n = {"id": f"{e.get('harness')}:{e['session_id']}", "repo": repo, "size": _size(e),
-             "parent": parent and f"{e.get('harness')}:{parent}", "runs": 1,
+        up = by_sid.get((e.get("harness"), parent))
+        n = {"id": _nid(e), "repo": repo, "size": _size(e), "parent": up and _nid(up), "runs": 1,
              "title": e.get("title") or "", "messages": 0 if parent else _typed(e["entry"]),
              "keys": {("pr", p) for p in prs} | {("branch", repo, b) for b in branches}}
         n["steered"] = bool(n["messages"]) and not _headless(e)
@@ -117,11 +129,11 @@ def sessions(days: int) -> list[dict]:
             out.append(n)
             continue
         repo, branches, prs = _place(root)  # one circle per job: its root's branch, else PR
-        job = f":b:{branches[0]}" if branches else f":pr:{prs[0]}" if prs else ""
-        loop_id = f"loop:{repo}{job}"
-        if loop_id not in loops:
+        job = ("branch", repo, branches[0]) if branches else ("pr", prs[0]) if prs else ()
+        loop_id = "\0".join(("loop", repo, *job))  # NUL: in no name or branch
+        if loop_id not in loops:  # the job's own key links it, even with the root gone
             loops[loop_id] = {**n, "id": loop_id, "parent": None, "size": 0, "runs": 0,
-                              "keys": set(), "title": "", "repo": repo}
+                              "keys": {job} if job else set(), "title": "", "repo": repo}
             out.append(loops[loop_id])
         loop = loops[loop_id]
         loop["size"], loop["runs"] = loop["size"] + n["size"], loop["runs"] + 1
@@ -135,8 +147,9 @@ def _areas(nodes: list[dict], names: dict | None) -> list[str]:
     work = collections.Counter()
     for n in nodes:
         work[n["repo"]] += n["size"] + 1
-    unnamed = (f"Project {string.ascii_uppercase[i]}" if i < 26 else f"Project {i + 1}"
-               for i in itertools.count())
+    taken = set((names or {}).values())  # a map may itself say "Project A"
+    unnamed = (a for i in itertools.count() if (a := f"Project {string.ascii_uppercase[i]}"
+               if i < 26 else f"Project {i + 1}") not in taken)
     label = {r: r if names is None else names.get(r) or next(unnamed)
              for r, _ in work.most_common()}
     area_work = collections.Counter()
@@ -359,6 +372,6 @@ def cli(argv: list[str]) -> None:
     sys.stdout.write(f"{a.out}\n")
     if shutil.which("rsvg-convert"):
         png = a.out.with_suffix(".png")
-        made = subprocess.run(["rsvg-convert", "-o", str(png), str(a.out)], check=False)
-        if made.returncode == 0:
-            sys.stdout.write(f"{png}\n")
+        if subprocess.run(["rsvg-convert", "-o", str(png), str(a.out)], check=False).returncode:
+            sys.exit(f"rsvg-convert failed: only the SVG was written; {png} is not this chart")
+        sys.stdout.write(f"{png}\n")

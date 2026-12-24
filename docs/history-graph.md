@@ -31,9 +31,10 @@ sessions only reach it that way.
   harnesses do not keep. A resumed Codex thread counts only its latest file: finding the
   earlier ones costs a directory search per thread, close to a minute for a busy week.
 - **Solid circles are sessions you typed into**, pale ones were started by an agent: a
-  subagent, a headless run (Claude's `-p`, Codex's `exec`), or a session in a system temp
-  folder. Nothing on disk says who started an Antigravity or Freehand run, and batch runs
-  land in fresh temp folders where a person seldom works.
+  subagent, a session with no message a person typed (Claude's `-p`, Codex's `exec`), a
+  run Freehand marks headless, or a session in a system temp folder. Nothing on disk says
+  who started an Antigravity run, and batch runs land in fresh temp folders where a person
+  seldom works.
 - **Headless runs and their subagents fold into one circle per branch** (else per PR, else
   one per repository). A review loop is dozens of passes on one branch; drawn separately
   they bury everything else, as CI charts fold the runs of one job.

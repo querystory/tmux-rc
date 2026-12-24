@@ -15,9 +15,9 @@ TASKS = ("Fix the login form", "Add dark tiles", "Speed up search", "Write the i
          "Plan the spring release", "Tidy the settings page")
 
 
-def entry(root, harness, sid, size=10**5, parent=None, typed=0, **meta):
-    """One index entry with `typed` messages a person typed, and a transcript of `size`
-    bytes where its harness keeps one."""
+def entry(root, harness, sid, size=10**5, parent=None, typed=0, ran=0, **meta):
+    """One index entry with `typed` messages a person typed and `ran` a program sent, and a
+    transcript of `size` bytes where its harness keeps one."""
     sessions = root / "sessions" / "2026" / "12" / "01"  # Codex's layout, which it globs
     source = sessions / f"rollout-{sid}.jsonl" if harness == "codex" else root / f"{sid}.jsonl"
     source.parent.mkdir(parents=True, exist_ok=True)
@@ -29,7 +29,8 @@ def entry(root, harness, sid, size=10**5, parent=None, typed=0, **meta):
     path = root / "index" / harness / (parent or "") / f"{sid}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("---\n" + "".join(f"{k}: {json.dumps(v)}\n" for k, v in meta.items())
-                    + "---\n" + f"\n## {when} · typed\n\nPlease look.\n" * typed)
+                    + "---\n" + f"\n## {when} · typed\n\nPlease look.\n" * typed
+                    + f"\n## {when} · exec\n\nReview it.\n" * ran)
 
 
 def fake_index(root, sessions=12, seed=3):
@@ -77,8 +78,7 @@ def test_every_session_is_a_circle_and_headless_runs_fold(graph, tmp_path):
     assert "Fix the login form" in svg
 
 
-def test_lines_join_sessions_sharing_a_pr_a_branch_or_a_parent(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+def test_lines_join_sessions_sharing_a_pr_a_branch_or_a_parent(graph, tmp_path):
     pr = {"prs": ["https://github.com/example-org/w/pull/1"]}
     for sid, extra in (("p1", pr), ("p2", pr), ("b1", {"branches": ["idea"]}),
                        ("b2", {"branches": ["idea"]}), ("m1", {"branches": ["main"]}),
@@ -86,24 +86,30 @@ def test_lines_join_sessions_sharing_a_pr_a_branch_or_a_parent(tmp_path, monkeyp
         entry(tmp_path, "claude", sid, cwd="/srv/example-org/w", typed=2, **extra)
     entry(tmp_path, "claude", "kid", parent="m1", cwd="/srv/example-org/w")
     entry(tmp_path, "claude", "grandkid", parent="kid", cwd="/srv/example-org/w")
+    for omp in ("o1", "o2"):  # omp names a subagent only within its parent
+        entry(tmp_path, "omp", omp, cwd="/srv/example-org/w", typed=1)
+        entry(tmp_path, "omp", "reviewer", parent=omp, cwd="/srv/example-org/w")
     nodes = history_graph.sessions(7)
-    assert set(history_graph._edges(nodes)) == {  # main joins nothing
-        ("claude:p1", "claude:p2"), ("claude:b1", "claude:b2"), ("claude:kid", "claude:m1"),
-        ("claude:grandkid", "claude:kid")}
-    assert sum(n["steered"] for n in nodes) == 6
+    edges = {("claude:/p1", "claude:/p2"), ("claude:/b1", "claude:/b2"),  # main joins nothing
+             ("claude:/m1", "claude:m1/kid"), ("claude:kid/grandkid", "claude:m1/kid"),
+             ("omp:/o1", "omp:o1/reviewer"), ("omp:/o2", "omp:o2/reviewer")}
+    assert set(history_graph._edges(nodes)) == edges
+    assert sum(n["steered"] for n in nodes) == 8
+    assert graph()[0].count('stroke="#6b6b6b"') == len(edges)  # and the chart draws them
 
 
 def test_a_headless_family_is_one_circle_and_a_resumed_thread_keeps_its_person(
         tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
     cwd = "/srv/example-org/w"
-    entry(tmp_path, "codex", "run", entrypoint="exec", cwd=cwd, branches=["review"])
+    entry(tmp_path, "codex", "run", entrypoint="exec", cwd=cwd, branches=["review"], ran=3)
     entry(tmp_path, "codex", "child", parent="run", cwd=cwd)
     entry(tmp_path, "codex", "grandchild", parent="child", cwd=cwd)
-    entry(tmp_path, "codex", "resumed", entrypoint="exec", cwd=cwd, typed=2)
+    entry(tmp_path, "codex", "resumed", entrypoint="exec", cwd=cwd, typed=2, ran=4)
     nodes = {n["id"]: n for n in history_graph.sessions(7)}
-    assert nodes["loop:w:b:review"]["runs"] == 3
-    assert nodes["codex:resumed"]["steered"]
+    assert nodes["loop\0w\0branch\0w\0review"]["runs"] == 3
+    assert nodes["codex:/resumed"]["steered"]
+    assert nodes["codex:/resumed"]["messages"] == 2  # the exec prompts are not theirs
     assert len(nodes) == 2
 
 
