@@ -80,7 +80,8 @@ def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, tmp_path
 
     monkeypatch.setenv("TMUXRC_NO_LLM", no_llm)
     monkeypatch.setenv("TMUXRC_HISTORY_DB", str(tmp_path / "history.sqlite3"))
-    monkeypatch.delenv("TMUXRC_MENTIONS_DIR", raising=False)  # never the developer's notes
+    for name in ("TMUXRC_MENTIONS_DIR", "TMUXRC_PEERS"):  # never the developer's notes or peers
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(server.llm_compatible, "classifier_configured", lambda: compatible)
 
     def genai_types():
