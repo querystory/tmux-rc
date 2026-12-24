@@ -410,8 +410,9 @@ _JUDGE_SYSTEM = (
     "tool name. Missing or empty fails. "
     "When expected_summary is provided, ALSO judge candidate_summary, the session's "
     "handoff note: it must tell the same story of the work as expected_summary (the "
-    "problem, what was found, what was done or is under way), and fail if it is missing "
-    "or narrates the user's mood, tone or wording instead of the work. "
+    "problem, what was found, what was done or is under way). Fail it if it is missing, "
+    "if it mentions the user's mood, frustration or tone in any words, or if it quotes "
+    "or restates what the user said instead of the task. "
     "Reply with compact JSON only: "
     '{"verdict":"PASS"|"FAIL","reason":"<one short line>"}.'
 )
