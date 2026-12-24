@@ -378,10 +378,12 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // has finished and the voice has fallen silent between sentences, or DISCARD_MAX_S passes.
   // Only playing voice is talked over: a question put to a quiet Live drops nothing.
   function talkedOver(current, level, seconds) {
-    const now = current.play.currentTime;
-    // What comes back into the mic: the voice heard just now, each piece at the volume it
-    // played at (recent(): kept past its end for the echo).
-    const heard = recent(current).filter((s) => s.at <= now);
+    // The frame is compared with what played when it was captured, not when the page got to
+    // it: a busy page can hand it over after a loud piece has ended and a quiet one begun.
+    const now = current.play.currentTime - Math.min(late(current), HOLD_MAX_S);
+    // What came back into the mic: the voice heard then, each piece at the volume it played at
+    // (recent(): kept past its end for the echo and for a frame handled late).
+    const heard = recent(current).filter((s) => s.at <= now && now <= s.end + ECHO_TAIL_S);
     const played = Math.max(0, ...heard.map((s) => s.level));
     const voiced = heard.some((s) => s.voiced && now < s.end);  // Live talking this moment
     current.heardAt = Date.now(); current.holdOff = false;
@@ -409,7 +411,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const mic_ms = Math.round((current.micSent + current.micPending) * 1000 / CAPTURE_RATE);
     // late_ms: how long after its triggering sample was captured the phone acted (the block
     // can wait behind a busy page); see live-mode.md for when mic_ms + late_ms places the act.
-    const late_ms = Math.max(0, Math.round((current.capture.currentTime - current.capturedUntil) * 1000));
+    const late_ms = Math.round(late(current) * 1000);
     // A change no mic block caused (a mute, a stall's reset) has no place and no delay.
     (current.marks ||= []).push(fromMic ? { act, mic_ms, late_ms } : { act });
   }
@@ -458,9 +460,12 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       : [{ ...s, end: now }, { ...s, at: now, level: s.level * gain / was }]);
     current.duck.gain.value = gain;
   }
+  // How long ago the mic block now being handled was captured (what played is kept for
+  // HOLD_MAX_S: a frame later than that is a stall, which starts the detector over).
+  const late = (current) => Math.max(0, (current.capture?.currentTime ?? 0) - (current.capturedUntil ?? Infinity));
   function recent(current) {
     const now = current.play?.currentTime;
-    return (current.rendered = current.rendered.filter((s) => now <= s.end + ECHO_TAIL_S));
+    return (current.rendered = current.rendered.filter((s) => now <= s.end + ECHO_TAIL_S + HOLD_MAX_S));
   }
   // Muted, or on a new connection, nobody is talking over Live: nothing stays ducked or
   // dropped, and what the detector learned of the room stays.

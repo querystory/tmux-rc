@@ -1136,6 +1136,30 @@ assert.ok(ctx.sources.every((s) => !s.stopped));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_echo_handled_late_is_matched_with_what_played_when_it_was_captured():
+    """A busy page hands over the loud chunk's echo half a second late, once a quiet one plays:
+    it is still that chunk's echo, and neither ducks nor stops the quiet one."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
+const ctx = contexts[0], duck = ctx.gains[0], tap = worklets[0];
+const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
+const say = (level) => sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(level), sample_rate: 16000})});
+const mic = (level, from, ms) => { for (let i = 1; i <= ms * 16 / 128; i++) tap.port.onmessage(
+  {data: {samples: new Float32Array(128).fill(level), at: from + i * 128 / 16000}}); };
+ctx.currentTime = 0.4; mic(0.001, 0, 400);  // a quiet room, nothing playing
+ctx.currentTime = 1; say(10000);  // a loud tenth of a second, then a long quiet stretch
+for (let i = 0; i < 20; i++) say(300);
+ctx.currentTime = 1.6; ctx.sources[0].onended?.();
+mic(0.05, 1, 80);  // its echo, captured while it played, handled at 1.6
+assert.equal(duck.gain.value, 1);
+assert.ok(ctx.sources.every((s) => !s.stopped));
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_late_captions_are_left_to_the_detector_and_the_echo_follows_the_volume():
     """With the phone's detector on, a late caption trims nothing; and the echo reference
     follows the volume the voice plays at, so a change mid-chunk does not make the restored
