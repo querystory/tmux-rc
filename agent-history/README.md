@@ -109,7 +109,8 @@ results come back in any order, naming none, so its creates are weighed against 
 URLs its commands printed. They are nobody's when something else in the step could have
 printed one: gh run for more than its creates (a lookup), a fallback (`||`) on a create, or a
 command the transcript cut off, since what was cut may be anything. gh counts wherever it
-stands as a word, so a wrapper can't hide it. Text a command passes, quoted or in a heredoc,
+stands as a word or ends a path, so a wrapper can't hide it, and inside quotes where they
+run it (`"$(gh …)"`, `sh -c 'gh …'`). Text a command passes, quoted or in a heredoc,
 is not read as commands; a heredoc that never closes makes the step unsure. This is a reading of shell text, not a
 parse, so some constructs are misread. It errs toward linking nothing, and a misread link
 is bounded where it is used: tmux-rc takes a PR's opener to be the earliest-started

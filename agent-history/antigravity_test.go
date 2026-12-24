@@ -211,6 +211,9 @@ func TestAntigravityPRs(t *testing.T) {
 		agyStep([]string{`"gh pr create --body-file - <<< \"$b\" > out\ngh pr view 19"`}, ok(pr(19)+"\n")),
 		agyStep([]string{`"gh pr create > out"`, `"GH_REPO=a/b env -u X gh pr view 16"`}, ok(""), ok(pr(16)+"\n")),
 		agyStep([]string{`"gh pr create > out"`, `"echo pr view 22 | xargs gh"`}, ok(""), ok(pr(22)+"\n")),
+		agyStep([]string{`"gh pr create > out"`, `"echo \"$(gh pr view 25)\""`}, ok(""), ok(pr(25)+"\n")),
+		agyStep([]string{`"gh pr create > out"`, `"bash -lc 'gh pr view 26'"`}, ok(""), ok(pr(26)+"\n")),
+		agyStep([]string{`"gh pr create > out"`, `"/usr/bin/gh pr view 27"`}, ok(""), ok(pr(27)+"\n")),
 		agyStep([]string{`"gh pr create > out"`, `"echo pr view 24 | xargs gh;"`}, ok(""), ok(pr(24)+"\n")),
 		agyStep([]string{`"gh pr create > out"`, `"echo 23 | xargs -I type \\\ntype gh pr view type"`}, ok(""), ok(pr(23)+"\n")),
 		agyStep([]string{`"gh pr create --title 'fix <<EOF' > out\ngh pr view 20"`}, ok(pr(20)+"\n")),
@@ -239,13 +242,16 @@ func TestAntigravityPRs(t *testing.T) {
 		return e.PRs
 	}
 	check(t, "prs", fmt.Sprint(reconcile()), fmt.Sprint([]string{pr(1), pr(14), pr(17), pr(8), pr(9)}))
+	main := filepath.Join(antigravityDirs()[0], "brain", agyID, ".system_generated/logs/transcript.jsonl")
+	if _, err := ReadAntigravity([]string{main, main + ".gone"}); err == nil {
+		t.Error("a subagent gone since it was listed was read as one with no PRs")
+	}
 	// One listed later, its transcript older than its parent's, still counts.
 	listing(`,"late":{"is_internal":true}`)
 	check(t, "prs", fmt.Sprint(reconcile()), fmt.Sprint([]string{pr(1), pr(14), pr(17), pr(8), pr(9), pr(12)}))
 	// A conversation moved to another account and resumed there is indexed from that
 	// copy, though a subagent here is newer, and keeps the PRs of the subagents it left.
 	want := fmt.Sprint([]string{pr(1), pr(14), pr(17), pr(8), pr(9), pr(12)})
-	main := filepath.Join(antigravityDirs()[0], "brain", agyID, ".system_generated/logs/transcript.jsonl")
 	data, err := os.ReadFile(main)
 	must(t, err)
 	work := filepath.Join(os.Getenv("HOME"), ".gemini-work/antigravity-cli/brain", agyID, ".system_generated/logs/transcript.jsonl")
