@@ -220,22 +220,24 @@ def test_codex_model_from_its_latest_turn_context(homes, monkeypatch):
     assert transcript.turn_live(_pane("7"), status) is True  # one read serves both
 
 
-def test_said_at_reads_only_files_written_since_the_newest_message(tmp_path, monkeypatch):
-    def write(path, at, mtime):
+def test_said_at_decodes_each_file_once_until_it_changes(tmp_path, monkeypatch):
+    def write(path, at):
         path.parent.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(at))
         path.write_text(json.dumps({"type": "assistant", "timestamp": stamp}) + "\n")
-        os.utime(path, (mtime, mtime))
     now = 2_000_000_000
     main = tmp_path / "s.jsonl"
-    write(main, now - 100, now - 100)
-    for i in range(50):  # long-finished subagents
-        write(tmp_path / f"s/subagents/old-{i}.jsonl", now - 10_000 - i, now - 10_000 - i)
-    (tmp_path / "s/subagents/old-0.jsonl").write_text("not json\n")  # unreadable, and older
-    os.utime(tmp_path / "s/subagents/old-0.jsonl", (now - 10_000, now - 10_000))
-    write(tmp_path / "s/subagents/new.jsonl", now - 10, now - 10)
-    read = []
-    real = transcript._said_at
-    monkeypatch.setattr(transcript, "_said_at", lambda f, st: read.append(f.name) or real(f, st))
-    assert transcript.said_at(main) == pytest.approx(now - 10)
-    assert read == ["new.jsonl"]  # the newest; every other file was written before it
+    write(main, now - 100)
+    for i in range(60):  # more subagents than any fixed cache size would care about
+        write(tmp_path / f"s/subagents/a-{i}.jsonl", now - 10_000 - i)
+    (tmp_path / "s/subagents/a-0.jsonl").write_text("not json\n")  # unreadable: unknown
+    monkeypatch.setattr(transcript, "_said", {})
+    decoded = []
+    real = transcript._newest_said
+    monkeypatch.setattr(transcript, "_newest_said",
+                        lambda f, st: decoded.append(f.name) or real(f, st))
+    assert transcript.said_at(main) is None  # one unknown file keeps the answer unknown
+    assert len(decoded) == 61
+    assert transcript.said_at(main) is None and len(decoded) == 61  # nothing decoded again
+    write(tmp_path / "s/subagents/a-0.jsonl", now - 5)  # it changed: read again, alone
+    assert transcript.said_at(main) == pytest.approx(now - 5) and len(decoded) == 62

@@ -177,30 +177,32 @@ def said_at(path: Path) -> float | None:
     transcript or its subagents' (a background agent writes only there). Every user entry
     counts, not only a person's: a coordinator's message or a task notification is the
     session in use too. Never a file's mtime, which moves without a message. None when any
-    file's is unknown (a message longer than the tail read hides it), not the others' time.
-
-    Newest file first, and none written before the newest message found so far: a message
-    is in its file by the file's last write, so an older file can neither move the answer
-    nor hide a newer message. A session with hundreds of subagent files reads a few, not
-    all of them every pass (they outnumbered _said_at's cache and were decoded again each
-    time)."""
+    file's is unknown (a message longer than the tail read hides it), not the others' time."""
     files = [path, *path.with_suffix("").glob("subagents/*.jsonl")]
-    newest = None
-    for f, stamp in sorted(((f, _stamp(f)) for f in files), key=lambda fs: fs[1], reverse=True):
-        if newest is not None and stamp[0] / 1e9 < newest - _CLOCK_SLACK:
-            break
-        if (said := _said_at(f, stamp)) is None:
-            return None
-        newest = said if newest is None else max(newest, said)
-    return newest
+    times = [_said_at(f, _stamp(f)) for f in files]
+    return None if None in times else max(times)
 
 
-_CLOCK_SLACK = 2.0  # seconds a message's own timestamp may run ahead of its file's write
+# path -> (its stamp, its newest message's time or None): every file said_at has read, kept
+# until it changes. A fleet's sessions hold thousands of subagent transcripts, more than an
+# LRU of a fixed size held, so each pass decoded them all again; a stamp is a stat.
+_said: dict[str, tuple[tuple, float | None]] = {}
+_SAID_KEPT = 50_000
 
 
-@lru_cache(maxsize=1024)
-def _said_at(path: Path, _stat: tuple) -> float | None:
-    for e in reversed(_entries(path, _stat)):
+def _said_at(path: Path, stamp: tuple) -> float | None:
+    key = str(path)
+    if (hit := _said.get(key)) is not None and hit[0] == stamp:
+        return hit[1]
+    said = _newest_said(path, stamp)
+    if len(_said) >= _SAID_KEPT:  # sessions long gone: those still asked about come back
+        _said.clear()
+    _said[key] = stamp, said
+    return said
+
+
+def _newest_said(path: Path, stamp: tuple) -> float | None:
+    for e in reversed(_entries(path, stamp)):
         if e.get("type") == UNREADABLE:
             return None  # maybe a message, its time unknown: never an older one's
         if e.get("type") in ("user", "assistant"):
