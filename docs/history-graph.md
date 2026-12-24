@@ -38,7 +38,8 @@ sessions only reach it that way.
 - **Headless runs and their subagents fold into one circle per branch** (else per PR, else
   one per repository). A review loop is dozens of passes on one branch; drawn separately
   they bury everything else, as CI charts fold the runs of one job.
-- **Grey lines join sessions that share a pull request, a branch, or a parent.** A key
+- **Grey lines join sessions that share a pull request, a branch, or a parent.** `main`,
+  `master` and `HEAD` join nothing: nearly every session has one. A key
   shared by more than twelve sessions links each only to the biggest, or the picture
   becomes a hairball.
 

@@ -235,8 +235,12 @@ def _layout(nodes: list[dict], edges, heads: dict) -> tuple[float, list]:
     for area, head in heads.items():
         ms = sorted((n for n in nodes if n["area"] == area),
                     key=lambda n: (-weight[find(n["id"])], find(n["id"]), -n["size"]))
-        for n, (x, y) in zip(ms, _pack([n["r"] for n in ms]), strict=True):
-            n["x"], n["y"] = x, y
+        packed = _pack([n["r"] for n in ms])
+        span = max(x + n["r"] for n, (x, _) in zip(ms, packed, strict=True)) - min(
+            x - n["r"] for n, (x, _) in zip(ms, packed, strict=True))
+        k = min(1.0, (W - 2 * PAD) / span)  # the estimate above can still leave it too wide
+        for n, (x, y) in zip(ms, packed, strict=True):
+            n["x"], n["y"], n["r"] = x * k, y * k, n["r"] * k
         x0, x1 = min(n["x"] - n["r"] for n in ms), max(n["x"] + n["r"] for n in ms)
         y0, y1 = min(n["y"] - n["r"] for n in ms), max(n["y"] + n["r"] for n in ms)
         blobs.append((area, ms, x0, y0, max(x1 - x0, _width(head) + 20), y1 - y0))
@@ -278,7 +282,10 @@ def _headings(areas: list[str]) -> dict:
                     break
                 start += c
             head = f"{start}...{tail}"
-        out[area] = head if head not in out.values() else f"{head} {len(out) + 1}"
+        out[area], number = head, 1
+        while list(out.values()).count(out[area]) > 1:
+            number += 1
+            out[area] = f"{head} {number}"
     return out
 
 
