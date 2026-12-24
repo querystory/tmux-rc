@@ -96,6 +96,8 @@ def test_forgetting_preserves_a_newly_selected_account_past_cache(home, tmp_path
     not clear the new selection."""
     sock = tmp_path / "tmux.sock"
     sock.touch()
+    monkeypatch.delenv("TMUXRC_TMUX_SOCKET", raising=False)
+    monkeypatch.setenv("TMUX", f"{sock},4242,0")
     personal = str(home / ".claude-personal")
     team = str(home / ".claude-team")
     env_by_scope = {None: "", "work": f"CLAUDE_CONFIG_DIR={personal}\n"}

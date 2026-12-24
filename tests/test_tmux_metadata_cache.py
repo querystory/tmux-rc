@@ -8,7 +8,6 @@ supplied it, and never serve a dead or replaced server.
 
 import os
 import shutil
-import signal
 import subprocess
 import time
 from types import SimpleNamespace
@@ -31,6 +30,8 @@ def _seed_live_server(monkeypatch, tmp_path, pid: str = "4242", ticks: str = "90
     """Establish a verified live server identity + socket file for the current socket key."""
     sock = tmp_path / f"tmux-{pid}.sock"
     sock.touch()
+    monkeypatch.delenv("TMUXRC_TMUX_SOCKET", raising=False)
+    monkeypatch.setenv("TMUX", f"{sock},{pid},0")
     monkeypatch.setattr(
         T, "proc_read",
         lambda p, name: _stat_line(p, "tmux: server", "S", ticks)
@@ -43,19 +44,38 @@ def _seed_live_server(monkeypatch, tmp_path, pid: str = "4242", ticks: str = "90
     return sock
 
 
+def _named_socks(monkeypatch, tmp_path, *names: str) -> dict[str, str]:
+    """Create `-L` socket files under TMUX_TMPDIR so _expected_socket_path matches."""
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
+    sock_dir = tmp_path / f"tmux-{os.getuid()}"
+    sock_dir.mkdir(exist_ok=True)
+    out = {}
+    for name in names:
+        path = sock_dir / name
+        path.touch()
+        out[name] = str(path)
+    return out
+
+
 def test_server_uid_caches_non_strict_and_verifies_on_strict(monkeypatch, tmp_path):
     clock = [100.0]
     monkeypatch.setattr(T.time, "monotonic", lambda: clock[0])
     sock = tmp_path / "a.sock"
     sock.touch()
+    monkeypatch.delenv("TMUXRC_TMUX_SOCKET", raising=False)
+    monkeypatch.setenv("TMUX", f"{sock},4242,0")
     calls = []
     reply = [f"4242\t{sock}\n"]
     monkeypatch.setattr(T, "_run", lambda argv: (calls.append(argv), reply[0])[1])
 
-    stat = [_stat_line("4242", "tmux: server", "S", "9001")]
+    stats = {
+        "4242": _stat_line("4242", "tmux: server", "S", "9001"),
+        "5151": _stat_line("5151", "tmux: server", "S", "9002"),
+    }
     monkeypatch.setattr(
         T, "proc_read",
-        lambda pid, name: stat[0] if (pid, name) == ("4242", "stat") else "",
+        lambda pid, name: stats.get(pid, "") if name == "stat" else "",
     )
 
     first = T.server_uid()
@@ -83,12 +103,50 @@ def test_server_uid_caches_non_strict_and_verifies_on_strict(monkeypatch, tmp_pa
     assert second != first
     assert len(calls) == 3
 
-    # Process exit also invalidates immediately.
-    stat[0] = ""
+    # Replacement server 5151 is now cached on non-strict calls.
+    assert T.server_uid() == second
+    assert len(calls) == 3
+
+    # Exiting 5151 while keeping the socket inode unchanged invalidates immediately.
+    stats.pop("5151")
     reply[0] = f"6161\t{sock}\n"
     third = T.server_uid()
     assert third.endswith(":6161")
     assert len(calls) == 4
+
+
+def test_server_uid_does_not_cache_when_socket_swaps_mid_call(monkeypatch, tmp_path):
+    """If the socket inode changes between the pre-call stat and the post-call stat,
+    server_uid() must not cache the answering PID under the replacement socket's inode."""
+    sock = tmp_path / "race.sock"
+    sock.touch()
+    monkeypatch.delenv("TMUXRC_TMUX_SOCKET", raising=False)
+    monkeypatch.setenv("TMUX", f"{sock},4242,0")
+    monkeypatch.setattr(
+        T, "proc_read",
+        lambda pid, name: _stat_line(pid, "tmux: server", "S", "9001")
+        if (pid, name) == ("4242", "stat") else "",
+    )
+    calls = []
+
+    def racing_run(argv):
+        calls.append(argv)
+        if len(calls) == 1:
+            replacement = tmp_path / "race-new.sock"
+            replacement.touch()
+            replacement.replace(sock)
+            return f"4242\t{sock}\n"
+        return f"5151\t{sock}\n"
+
+    monkeypatch.setattr(T, "_run", racing_run)
+
+    first = T.server_uid()
+    assert first.endswith(":4242")
+    assert T._server_uid_cache[T._socket_key()][1] is None
+    # Next call must re-query tmux rather than serving 4242 under the swapped inode.
+    second = T.server_uid()
+    assert second.endswith(":5151")
+    assert len(calls) == 2
 
 
 def test_server_uid_invalidates_on_zombie_or_recycled_pid_or_ttl(monkeypatch, tmp_path):
@@ -96,6 +154,8 @@ def test_server_uid_invalidates_on_zombie_or_recycled_pid_or_ttl(monkeypatch, tm
     monkeypatch.setattr(T.time, "monotonic", lambda: clock[0])
     sock = tmp_path / "b.sock"
     sock.touch()
+    monkeypatch.delenv("TMUXRC_TMUX_SOCKET", raising=False)
+    monkeypatch.setenv("TMUX", f"{sock},4242,0")
     calls = []
     monkeypatch.setattr(T, "_run", lambda argv: (calls.append(argv), f"4242\t{sock}\n")[1])
 
@@ -140,9 +200,7 @@ def test_server_uid_isolates_by_socket(monkeypatch, tmp_path):
     clock = [300.0]
     monkeypatch.setattr(T.time, "monotonic", lambda: clock[0])
     calls = []
-    socks = {k: tmp_path / f"{k}.sock" for k in ("alpha", "beta")}
-    for s in socks.values():
-        s.touch()
+    socks = _named_socks(monkeypatch, tmp_path, "alpha", "beta")
     pids = {"alpha": "4100", "beta": "4200"}
     monkeypatch.setattr(
         T, "_run",
@@ -195,9 +253,7 @@ def test_prefix_key_caches_within_ttl_and_isolates_by_socket(monkeypatch, tmp_pa
     monkeypatch.setattr(T.time, "monotonic", lambda: clock[0])
     calls = []
     reply = ["prefix C-a\n"]
-    socks = {k: tmp_path / f"{k}.sock" for k in ("alpha", "beta")}
-    for s in socks.values():
-        s.touch()
+    socks = _named_socks(monkeypatch, tmp_path, "alpha", "beta")
     pids = {"alpha": "4100", "beta": "4200"}
     monkeypatch.setattr(
         T, "proc_read",
@@ -351,7 +407,9 @@ def test_restore_session_accounts_reads_live_env_past_cache(monkeypatch, tmp_pat
     assert R._session_accounts("work") == {"claude": "/acct-b"}
 
 
-def test_tmux_bin_caches_recovers_and_defers_for_prefix_wrappers(monkeypatch, tmp_path):
+def test_tmux_bin_caches_expires_recovers_and_defers_for_prefix_wrappers(monkeypatch, tmp_path):
+    clock = [600.0]
+    monkeypatch.setattr(T.time, "monotonic", lambda: clock[0])
     calls = []
     real_which = shutil.which
 
@@ -360,9 +418,10 @@ def test_tmux_bin_caches_recovers_and_defers_for_prefix_wrappers(monkeypatch, tm
         return real_which(name, path=path)
 
     monkeypatch.setattr(T.shutil, "which", spy_which)
-    T._tmux_bin.cache_clear()
+    T.clear_metadata_cache()
 
-    dir_a, dir_b = tmp_path / "a", tmp_path / "b"
+    dir_a, dir_b, dir_first = tmp_path / "a", tmp_path / "b", tmp_path / "first"
+    dir_first.mkdir()
     for d, out in ((dir_a, "from-a"), (dir_b, "from-b")):
         d.mkdir()
         exe = d / "tmux"
@@ -381,6 +440,16 @@ def test_tmux_bin_caches_recovers_and_defers_for_prefix_wrappers(monkeypatch, tm
     empty = tmp_path / "empty"
     empty.mkdir()
     assert T._tmux_bin(str(empty)) == "tmux"
+
+    # A newly installed preferred binary earlier on PATH is picked up after _TMUX_BIN_TTL.
+    combo = f"{dir_first}{os.pathsep}{dir_a}"
+    assert T._tmux_bin(combo) == str(dir_a / "tmux")
+    preferred = dir_first / "tmux"
+    preferred.write_text("#!/bin/sh\necho from-first\n")
+    preferred.chmod(0o755)
+    assert T._tmux_bin(combo) == str(dir_a / "tmux")  # still cached within TTL
+    clock[0] += T._TMUX_BIN_TTL + 0.1
+    assert T._tmux_bin(combo) == str(preferred)
 
     # If a cached executable disappears under the same PATH, _run re-resolves once.
     monkeypatch.delenv("TMUXRC_TMUX_SOCKET", raising=False)
@@ -501,34 +570,38 @@ def test_real_isolated_tmux_prefix_key_invalidates_on_server_exit(monkeypatch, t
 
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
 def test_real_isolated_tmux_unlinked_socket_replacement(monkeypatch, tmp_path):
-    """If server A stays alive while its socket is unlinked and server B binds the same
+    """If server A stays alive while its socket is moved aside and server B binds the same
     socket path, cached prefix_key/show_env/server_uid must never serve A's values or
     store B's reply under A's identity."""
     sock = f"tmuxrc-swap-{os.getpid()}-{tmp_path.name}"
-    pid_a: int | None = None
+    pane_a: str | None = None
     pane_b: str | None = None
+    sock_a_moved = str(tmp_path / "server-a.sock")
+    moved = False
+    clean_env = {k: v for k, v in os.environ.items() if k != "TMUX"}
     try:
-        _start_isolated_tmux(monkeypatch, sock, str(tmp_path))
+        pane_a = _start_isolated_tmux(monkeypatch, sock, str(tmp_path))
         T._run(["set-option", "-g", "prefix", "C-a"])
         T.set_env("DEMO_VAR", "from-A", session="demo")
 
         uid_a = T.server_uid(strict=True)
-        pid_a = int(uid_a.rpartition(":")[2])
+        pid_a = uid_a.rpartition(":")[2]
         sock_path = T._run(["display-message", "-p", "#{socket_path}"]).strip()
         assert T.prefix_key() == "C-a"
         assert T.show_env("demo")["DEMO_VAR"] == "from-A"
 
-        # Leave server A running, unlink its socket, and start server B on the same path.
-        os.unlink(sock_path)
+        # Rename A's socket aside (keeping A alive and reachable for clean pane teardown),
+        # then start server B at the original socket path.
+        os.rename(sock_path, sock_a_moved)
+        moved = True
         pane_b = _start_isolated_tmux(monkeypatch, sock, str(tmp_path))
-        clean_env = {k: v for k, v in os.environ.items() if k != "TMUX"}
         subprocess.run(["tmux", "-L", sock, "set-option", "-g", "prefix", "C-x"],
                        check=True, env=clean_env)
         subprocess.run(["tmux", "-L", sock, "set-environment", "-t", "=demo",
                         "DEMO_VAR", "from-B"], check=True, env=clean_env)
 
         # Server A is still alive, yet socket inode changed -> immediate cache invalidation.
-        assert T._tmux_server_birth(str(pid_a)) is not None
+        assert T._tmux_server_birth(pid_a) is not None
         assert T.prefix_key() == "C-x"
         assert T.show_env("demo")["DEMO_VAR"] == "from-B"
         # B's reply must not have been stored under A's invalidated identity.
@@ -541,11 +614,9 @@ def test_real_isolated_tmux_unlinked_socket_replacement(monkeypatch, tmp_path):
         assert T.show_env("demo")["DEMO_VAR"] == "from-B"
     finally:
         if pane_b:
-            clean_env = {k: v for k, v in os.environ.items() if k != "TMUX"}
             subprocess.run(["tmux", "-L", sock, "kill-pane", "-t", pane_b], check=False,
                            env=clean_env)
-        if pid_a is not None:
-            try:
-                os.kill(pid_a, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+        if pane_a:
+            target = ["-S", sock_a_moved] if moved else ["-L", sock]
+            subprocess.run(["tmux", *target, "kill-pane", "-t", pane_a], check=False,
+                           env=clean_env)

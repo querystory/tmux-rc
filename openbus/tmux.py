@@ -26,7 +26,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from functools import cached_property, lru_cache
+from functools import cached_property
 
 from .agents import PROCESS_TOOLS
 
@@ -261,12 +261,6 @@ def _meaningful(name: str) -> bool:
     return bool(name) and name.lower() not in _GENERIC_NAMES and not name.isdigit()
 
 
-@lru_cache(maxsize=16)
-def _tmux_bin(path_env: str | None) -> str:
-    """Resolve `tmux` once per PATH so every _run avoids failed execve PATH probes."""
-    return shutil.which("tmux", path=path_env) or "tmux"
-
-
 _SocketKey = tuple[str | None, str | None, str | None]
 # Live server identity: uid, pid, birth_ticks, socket_path, sock_dev, sock_ino.
 _ServerIdentity = tuple[str, str, str, str, int, int]
@@ -280,6 +274,17 @@ def _socket_key() -> _SocketKey:
     )
 
 
+def _expected_socket_path(skey: _SocketKey) -> str:
+    """Socket path tmux connects to for `skey` (`-L`, `$TMUX`, or default)."""
+    sock, tmux_env, tmpdir = skey
+    if not sock and tmux_env:
+        return tmux_env.partition(",")[0]
+    base = tmpdir or "/tmp"
+    return os.path.join(base, f"tmux-{os.getuid()}", sock or "default")
+
+
+_TMUX_BIN_TTL = 60.0
+_TMUX_BIN_MAX = 16
 _SERVER_UID_TTL = 5.0
 _PREFIX_TTL = 30.0
 _SHOW_ENV_TTL = 5.0
@@ -289,11 +294,28 @@ _meta_lock = threading.Lock()
 _meta_gen = [0]  # bumped on invalidation so an in-flight read cannot store stale data
 _boot_id_cache: list[str] = []
 _server_uid: str | None = None
+_tmux_bin_cache: dict[str | None, tuple[str, float]] = {}
 # socket_key -> (uid, verified_identity_or_None, cached_at); identity=None forces re-query
 _server_uid_cache: dict[_SocketKey, tuple[str, _ServerIdentity | None, float]] = {}
 _prefix_cache: dict[_SocketKey, tuple[str, float, _ServerIdentity]] = {}
 _env_cache: dict[tuple[_SocketKey, str | None],
                  tuple[dict[str, str], float, _ServerIdentity]] = {}
+
+
+def _tmux_bin(path_env: str | None) -> str:
+    """Resolve `tmux` per PATH with a short TTL so every _run avoids failed execve PATH
+    probes while still picking up newly installed binaries without a daemon restart."""
+    now = time.monotonic()
+    with _meta_lock:
+        hit = _tmux_bin_cache.get(path_env)
+        if hit is not None and now - hit[1] < _TMUX_BIN_TTL:
+            return hit[0]
+    resolved = shutil.which("tmux", path=path_env) or "tmux"
+    with _meta_lock:
+        if len(_tmux_bin_cache) >= _TMUX_BIN_MAX:
+            _tmux_bin_cache.clear()
+        _tmux_bin_cache[path_env] = (resolved, time.monotonic())
+    return resolved
 
 
 def clear_metadata_cache() -> None:
@@ -303,10 +325,10 @@ def clear_metadata_cache() -> None:
         _meta_gen[0] += 1
         _boot_id_cache.clear()
         _server_uid = None
+        _tmux_bin_cache.clear()
         _server_uid_cache.clear()
         _prefix_cache.clear()
         _env_cache.clear()
-    _tmux_bin.cache_clear()
 
 
 def _tmux_server_birth(pid: str) -> str | None:
@@ -415,7 +437,8 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
             # Re-resolve once if a cached tmux path moved or disappeared before execve.
             if prefix or binary == "tmux":
                 raise
-            _tmux_bin.cache_clear()
+            with _meta_lock:
+                _tmux_bin_cache.clear()
             resolved = _tmux_bin(path_env)
             if resolved == binary:
                 raise
@@ -513,6 +536,8 @@ def server_uid(*, strict: bool = False) -> str:
         and _verified_server(skey) == entry[1]
     ):
         return entry[0]
+    expected_sock = _expected_socket_path(skey)
+    before_stat = _sock_stat(expected_sock)
     try:
         pid, _, sock_path = _run(
             ["display-message", "-p", "#{pid}\t#{socket_path}"],
@@ -528,8 +553,13 @@ def server_uid(*, strict: bool = False) -> str:
         return f"{boot}:0"
     uid = f"{boot}:{pid}"
     birth = _tmux_server_birth(pid)
-    sock_id = _sock_stat(sock_path) if birth is not None else None
-    ident = (uid, pid, birth, sock_path, *sock_id) if birth and sock_id else None
+    after_stat = _sock_stat(sock_path) if birth is not None else None
+    same_sock = (
+        before_stat is not None
+        and after_stat == before_stat
+        and os.path.realpath(sock_path) == os.path.realpath(expected_sock)
+    )
+    ident = (uid, pid, birth, sock_path, *after_stat) if birth and same_sock else None
     with _meta_lock:
         prev = _server_uid_cache.get(skey)
         _server_uid = uid
