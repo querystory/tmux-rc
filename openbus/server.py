@@ -11,6 +11,7 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import hashlib
 import io
 import itertools
@@ -3684,6 +3685,11 @@ def main() -> None:
     # so at Python's 5ms a page that reads thousands of small files took a minute whenever
     # two threads were busy, and every request waited its turn at each read.
     sys.setswitchinterval(0.0005)
+    # glibc gives threads their own malloc arenas, up to 8 per core, and each keeps what its
+    # threads freed: with the daemon's dozens of worker threads its memory crept up for hours.
+    # Two arenas: on a 236-pane fleet, 308MB -> 226MB 15 minutes in, a third of the growth.
+    with suppress(OSError, AttributeError):  # not glibc (macOS, musl): nothing to cap
+        ctypes.CDLL("libc.so.6").mallopt(-8, 2)  # M_ARENA_MAX, before uvicorn's threads
     uvicorn.run(
         "openbus.server:app" if reload else app,
         proxy_headers=False,
