@@ -1039,6 +1039,8 @@ async def _honest(meter: _Meter, fc) -> dict | None:
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
     if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
         return None
+    if not _labelled(text):  # a shell command or a menu choice: nothing to hold to their words
+        return None
     deadline, seen, last = time.monotonic() + HEARD_WAIT_SECONDS, None, False
     foreign = _foreign(text)
     while not foreign:

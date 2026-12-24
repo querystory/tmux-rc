@@ -158,6 +158,8 @@ def _invalid(every: list) -> str | None:
             if extra := set(t) - _CHECKS - {"say", "sends"}:
                 return f"{where}: {sorted(extra)} are not checks the scorer reads"
             for key in _CHECKS & set(t):
+                if key == "sent" and not t[key]:
+                    return f"{where}: sent needs a message to accept"
                 if not (isinstance(t[key], list) and all(
                         words(x) or (key == "answer" and isinstance(x, list) and x
                         and all(map(words, x))) for x in t[key])):

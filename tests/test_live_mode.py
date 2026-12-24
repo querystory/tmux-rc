@@ -1717,6 +1717,15 @@ def test_a_match_stuck_past_its_grace_does_not_hold_the_refusal(monkeypatch):
     assert got["status"] == "rejected" and not freed  # refused while the match was stuck
 
 
+def test_an_unlabelled_send_waits_for_no_worker(monkeypatch):
+    """A shell command or a menu choice carries no label to check, so it never queues a match
+    that a busy worker pool could time out."""
+    monkeypatch.setattr(L, "_not_theirs", lambda *_: pytest.fail("matched an unlabelled send"))
+    meter = L._Meter("s1", "tester", P._DEFAULT[0])
+    for text in ("make test", "2"):
+        assert _run(L._honest(meter, _FC(args={"pane_id": "%1", "text": text}))) is None
+
+
 def test_a_title_like_a_note_is_not_a_note():
     assert not L._foreign("From the user (via voice): rename it to (Assistant\u2019s Notebook)")
     assert L._foreign("From the user (via voice): rename it (Assistant\u2019s note: today)")
