@@ -1,6 +1,30 @@
+import ctypes
+import os
+import sys
+
 import pytest
 
 from openbus import google_quota, push, session_pins, tmux, transcript, watcher
+
+# no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
+# libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
+if sys.platform == "linux":
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+    prctl.argtypes, prctl.restype = [ctypes.c_int, *[ctypes.c_ulong] * 4], ctypes.c_int
+    if prctl(38, 1, 0, 0, 0):  # PR_SET_NO_NEW_PRIVS
+        raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_github(tmp_path_factory):
+    """A gh that fails stands before the real one, for everything a test starts, so a run of the
+    suite makes no API call."""
+    stub = tmp_path_factory.mktemp("bin") / "gh"
+    stub.write_text("#!/bin/sh\nexit 1\n")
+    stub.chmod(0o755)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -17,6 +41,7 @@ def _vertex_project(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)  # likewise: never the dev's key
     monkeypatch.delenv("TMUXRC_SCRATCH_DIR", raising=False)  # nor the scratch agent shells export
     monkeypatch.delenv("TMUXRC_SUMMARY_LANGUAGE", raising=False)  # nor the dev's summary language
+    monkeypatch.delenv("TMUXRC_PR_EXPORT", raising=False)  # nor the dev's pull requests
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")  # nor recordings in the dev's state dir
 
 

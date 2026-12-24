@@ -253,6 +253,46 @@ def test_events_map_to_neutral_kinds_and_usage_accumulates():
     assert ws.sent == []  # a benign error is logged, never answered or fatal
 
 
+def test_calls_made_together_get_one_follow_up_once_all_are_answered():
+    """A recap asks for a window and the page list at once; the reply is asked for once both
+    answers are in, never between them (a half recap, then a second reply)."""
+    calls = [{"type": "response.function_call_arguments.done", "call_id": c, "name": n,
+              "arguments": "{}"} for c, n in (("c1", "read_pane"), ("c2", "read_scratch"))]
+    ws = _WS([*calls, {"type": "response.done", "response": {}}])
+    s = P._OpenAISession(ws)
+    evs = _run(_drain(s))
+    asks = lambda: [e["type"] for e in ws.sent if e["type"] == "response.create"]  # noqa: E731
+    _run(s.send_tool_result(evs[0].call, {"status": "ok"}))
+    assert asks() == []  # one of the two answered: no reply yet
+    _run(s.send_tool_result(evs[1].call, {"status": "ok"}))
+    assert asks() == ["response.create"]
+
+
+
+def test_a_call_announced_after_another_was_answered_still_holds_the_follow_up():
+    """The window read is answered while its response still streams; the page lookup is
+    announced after, and the response ends before that lookup is answered: one follow-up,
+    once both are in."""
+    ws = _WS([{"type": "response.created"}, {"type": "response.function_call_arguments.done",
+              "call_id": "c1", "name": "read_pane", "arguments": "{}"}])
+    s = P._OpenAISession(ws)
+    asks = lambda: [e["type"] for e in ws.sent if e["type"] == "response.create"]  # noqa: E731
+    (first,) = _run(_drain(s))
+    _run(s.send_tool_result(first.call, {"status": "ok"}))
+    ws.script += [json.dumps(e) for e in [
+        {"type": "response.function_call_arguments.done", "call_id": "c2",
+         "name": "read_scratch", "arguments": "{}"},
+        {"type": "response.done", "response": {"output": [{"type": "function_call"}]}}]]
+    second = _run(_drain(s))[0]
+    assert asks() == []  # the response ended with the page lookup unanswered
+    _run(s.send_tool_result(second.call, {"status": "ok"}))
+    assert asks() == ["response.create"]
+    ws.script += [json.dumps({"type": "response.created"}),
+                  json.dumps({"type": "response.done", "response": {}})]
+    _run(_drain(s))
+    assert asks() == ["response.create"]  # the recap ends; nothing new asks for another
+
+
 def test_unparseable_tool_arguments_pass_through_for_rejection():
     ws = _WS(
         [
