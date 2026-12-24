@@ -385,7 +385,7 @@ def prefix_key() -> str:
         return "C-b"
 
 
-_tie: tuple[str, str | None] = ("", None)  # a tied session listing, and tmux's answer to it
+_tie: tuple[tuple, str | None] = ((), None)  # sessions tied for last used, tmux's pick
 
 
 def active_pane_id() -> str | None:
@@ -394,25 +394,28 @@ def active_pane_id() -> str | None:
 
     Asked of no client, tmux answers with the session last used (cmd_find_from_nothing).
     The listing names it without a fork when one session is ahead by a whole second, the
-    finest grain tmux prints. A tie asks tmux once per listing, so a switch inside the
-    tied second shows a second late; run inside a pane ($TMUX), tmux is always asked."""
+    finest grain tmux prints. A tie asks tmux once per set of tied sessions, so a switch
+    between them inside that second shows a second late; run inside a pane ($TMUX), tmux
+    is always asked."""
     global _tie  # noqa: PLW0603 - the one answer kept between calls
-    listing = ""
+    tied = ()
     if not (os.environ.get("TMUX") or os.environ.get("TMUX_PANE")):
         with suppress(subprocess.CalledProcessError):
-            listing = _run(["list-sessions", "-F", "#{session_activity} #{pane_id}"])
-            last = sorted((int(t), p) for t, _, p in (r.partition(" ") for r in listing.split("\n"))
-                          if t.isdigit())[-2:]
-            if last and (len(last) == 1 or last[0][0] < last[1][0]):
-                return last[-1][1]
-            if listing and listing == _tie[0]:
+            out = _run(["list-sessions", "-F", "#{session_activity} #{pane_id}"])
+            rows = [(int(t), p) for t, _, p in (r.partition(" ") for r in out.split("\n"))
+                    if t.isdigit()]
+            latest = max((t for t, _ in rows), default=None)
+            tied = tuple(sorted(r for r in rows if r[0] == latest))
+            if len(tied) == 1:
+                return tied[0][1]
+            if tied and tied == _tie[0]:
                 return _tie[1]
     try:
-        out = _run(["display-message", "-p", "#{pane_id}"]).strip() or None
+        focused = _run(["display-message", "-p", "#{pane_id}"]).strip() or None
     except subprocess.CalledProcessError:
         return None
-    _tie = (listing, out)
-    return out
+    _tie = (tied, focused)
+    return focused
 
 
 def list_panes() -> list[Pane]:
