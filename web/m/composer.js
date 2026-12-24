@@ -52,7 +52,7 @@ function decodeEntities(text, inAttr = false) {
 }
 function parseAttrs(raw) {
   const attrs = Object.create(null);
-  const re = /([^\s=/>"'`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  const re = /([^\s=/>"'`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/g;
   let match;
   while ((match = re.exec(raw))) {
     attrs[match[1].toLowerCase()] = decodeEntities(match[2] ?? match[3] ?? match[4] ?? "", true);
@@ -227,6 +227,13 @@ function base64DecodedLength(str) {
   }
   return Math.floor((chars * 3) / 4) - pad;
 }
+function validRasterHeader(bytes, mime) {
+  if (mime === "image/png") return bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+  if (mime === "image/jpeg") return bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (mime === "image/gif") return bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61;
+  if (mime === "image/webp") return bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+  return false;
+}
 export function decodeDataImage(src, maxBytes = MAX_FILE_BYTES) {
   const comma = src.indexOf(",");
   if (!/^data:/i.test(src) || comma < 0) return null;
@@ -248,7 +255,7 @@ export function decodeDataImage(src, maxBytes = MAX_FILE_BYTES) {
       if (bytes === "tooLarge") return { tooLarge: true };
     }
   } catch { return null; }
-  if (!bytes?.length) return null;
+  if (!bytes?.length || !validRasterHeader(bytes, rawMime)) return null;
   if (tinyRasterBytes(bytes, rawMime)) return { skip: true };
   return { file: new File([bytes], `pasted.${MIME_EXT[rawMime]}`, { type: rawMime }) };
 }
@@ -373,7 +380,7 @@ export class Composer {
     this.fetchImage = fetchImage;
     this.files = new Map();
     this.pending = new Map(); // loading placeholder chip -> { ctl, owner, placeholder, src, alt }
-    this.anchors = new Set(); // rollback anchors for tentative image-only pastes
+    this.anchors = new Map(); // inert rollback anchor element -> batch { owner }
     this.editor = document.createElement("div");
     this.editor.id = id;
     this.editor.contentEditable = "true";
@@ -439,7 +446,7 @@ export class Composer {
         chip.parentNode.append(document.createElement("br"));
       }
     }
-    for (const a of this.anchors) if (!this.editor.contains(a)) this.anchors.delete(a);
+    for (const [a] of this.anchors) if (!this.editor.contains(a)) this.anchors.delete(a);
     if (!this.segments().length && !this.pending.size && !this.anchors.size) this.editor.replaceChildren();
     this.changed();
   }
@@ -505,6 +512,7 @@ export class Composer {
   }
   bindPendingChip(chip, job) {
     job.owner = this;
+    if (job.batch) job.batch.owner = this;
     const remove = () => {
       if (this.editor.contentEditable !== "true") return;
       this.editor.focus({ preventScroll: true }); this.drop(chip);
@@ -562,30 +570,44 @@ export class Composer {
     let idx = 0;
     const fileOf = (node) => (node.className?.includes("attach-chip") && !node.className?.includes("loading")
       ? selectedFiles[idx++] ?? null : null);
-    const segs = this.segmentsOf(frag, fileOf);
-    return segs.length ? segs : null;
+    const segments = this.segmentsOf(frag, fileOf);
+    if (!segments.length) return null;
+    // Detect if the selection begins with a block-level <div> after earlier content in the editor,
+    // so restoring flat segments doesn't glue the restored block onto the preceding line.
+    let leadingBreak = false;
+    const first = range.startContainer === this.editor
+      ? this.editor.childNodes[range.startOffset]
+      : range.startContainer;
+    if (first?.nodeName === "DIV" && first.previousSibling) leadingBreak = true;
+    else if (first?.parentNode?.nodeName === "DIV" && first.parentNode.parentNode === this.editor
+      && first.parentNode.previousSibling && !first.previousSibling && range.startOffset === 0) {
+      leadingBreak = true;
+    }
+    return { segments, leadingBreak };
   }
   pasteHtmlParts(parts) {
     // If an image-only HTML paste (including layout-only whitespace like \n\n between images)
     // replaces a non-collapsed selection, keep its segments (including File objects) and an
-    // independent anchor node so the selection rolls back if every pasted image fails/skips.
+    // inert anchor element so the selection rolls back if every pasted image fails/skips.
     const hasText = parts.some((p) => p.text?.trim());
     const active = !hasText ? this.activeRange() : null;
-    let savedSegments = this.snapshotRange(active);
+    const batch = { owner: this };
+    let saved = this.snapshotRange(active);
     let anchor = null;
     const tentativeNodes = [];
     const placeAnchorBefore = (node) => {
-      if (!savedSegments || anchor) return;
-      anchor = spacer();
+      if (!saved || anchor) return;
+      anchor = document.createElement("span");
+      anchor.className = "paste-anchor"; anchor.contentEditable = "false"; anchor.hidden = true;
       node.before(anchor);
-      this.anchors.add(anchor);
+      this.anchors.set(anchor, batch);
     };
     const queue = [];
     let candidates = 0, capped = false, failed = 0, tooLarge = 0, attachedAny = false;
     for (const part of parts) {
       if (part.text) {
         const node = document.createTextNode(part.text);
-        if (savedSegments) tentativeNodes.push(node);
+        if (saved) tentativeNodes.push(node);
         this.insert(node);
         placeAnchorBefore(node);
         continue;
@@ -610,6 +632,7 @@ export class Composer {
         }
         const job = this.loadingChip(part.src, part.alt);
         job.isData = true;
+        job.batch = batch;
         this.insert(job.placeholder);
         placeAnchorBefore(job.placeholder);
         queue.push(job);
@@ -617,6 +640,7 @@ export class Composer {
         continue;
       }
       const job = this.loadingChip(part.src, part.alt);
+      job.batch = batch;
       this.insert(job.placeholder);
       placeAnchorBefore(job.placeholder);
       queue.push(job);
@@ -632,21 +656,27 @@ export class Composer {
       const alive = owner.editor.contains(anchor);
       owner.anchors.delete(anchor);
       this.anchors.delete(anchor);
-      if (!attachedAny && savedSegments && alive) {
-        for (const n of tentativeNodes) if (owner.editor.contains(n)) n.remove();
-        const restored = owner.adopt(savedSegments).flatMap((s) => s.chip ? [s.chip, spacer()] : [document.createTextNode(s.text)]);
+      if (!attachedAny && saved && alive) {
+        // Only remove tentative whitespace nodes that the user hasn't typed into since pasting.
+        for (const n of tentativeNodes) if (owner.editor.contains(n) && !n.nodeValue.trim()) n.remove();
+        const prev = anchor.previousSibling;
+        const needBreak = saved.leadingBreak && prev && !(prev.nodeType === Node.TEXT_NODE && prev.nodeValue.endsWith("\n")) && prev.nodeName !== "BR" && anchor.parentNode === owner.editor;
+        const restored = [
+          ...(needBreak ? [document.createTextNode("\n")] : []),
+          ...owner.adopt(saved.segments).flatMap((s) => s.chip ? [s.chip, spacer()] : [document.createTextNode(s.text)]),
+        ];
         anchor.before(...restored);
         anchor.remove();
-        anchor = null; savedSegments = null;
+        anchor = null; saved = null;
         owner.edited();
         return;
       }
       if (alive) anchor.remove();
-      anchor = null; savedSegments = null;
+      anchor = null; saved = null;
       owner.edited();
     };
     if (!queue.length) {
-      rollbackOrClean(this);
+      rollbackOrClean(batch.owner);
       if (tooLarge) this.reportTooLarge(tooLarge);
       if (failed) this.reportPasteFailed(failed);
       return;
@@ -662,7 +692,7 @@ export class Composer {
     const finishIfDone = () => {
       if (reported || commitAt < queue.length || inFlight > 0) return;
       reported = true;
-      const owner = queue[0].owner;
+      const owner = batch.owner;
       rollbackOrClean(owner);
       if (limitHit && !capped) owner.error(limitMessage(owner.max, owner.images));
       if (tooLarge) owner.reportTooLarge(tooLarge);
@@ -806,7 +836,11 @@ export class Composer {
       }
     };
     transfer(other.editor);
-    for (const a of other.anchors) { other.anchors.delete(a); this.anchors.add(a); }
+    for (const [a, batch] of other.anchors) {
+      other.anchors.delete(a);
+      batch.owner = this;
+      this.anchors.set(a, batch);
+    }
     this.editor.append(...other.editor.childNodes);
     other.editor.replaceChildren();
     this.edited();
@@ -837,7 +871,7 @@ export class Composer {
         const file = !value && fileOf(child);
         if (value) { content(); text += value; }
         else if (file) { content(); flush(); segments.push({ file, chip: child }); }
-        else if (this.pending.has(child)) return;
+        else if (this.pending.has(child) || child.className?.includes("loading") || child.className === "paste-anchor") return;
         else if (child.nodeName === "BR") {
           const filler = this.block(node) && index === children.length - 1;
           if (started && !filler) pending++;

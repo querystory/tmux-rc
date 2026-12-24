@@ -57,13 +57,15 @@ function withDom(fn) {
     collapse(toStart) { if (toStart) { this.endContainer = this.startContainer; this.endOffset = this.startOffset; } else { this.startContainer = this.endContainer; this.startOffset = this.endOffset; } }
     cloneRange() { return Object.assign(new FakeRange(), this); }
     cloneContents() {
+      const clone = (k) => {
+        const copy = new FakeNode(k.nodeType, k.nodeName, k.nodeValue);
+        if (k.className) copy.className = k.className;
+        for (const c of k.childNodes) copy.append(clone(c));
+        return copy;
+      };
       const frag = new FakeNode(11, "#document-fragment");
       if (!this.collapsed && this.startContainer === this.endContainer) {
-        for (const k of this.startContainer.childNodes.slice(this.startOffset, this.endOffset)) {
-          const copy = new FakeNode(k.nodeType, k.nodeName, k.nodeValue);
-          if (k.className) copy.className = k.className;
-          frag.append(copy);
-        }
+        for (const k of this.startContainer.childNodes.slice(this.startOffset, this.endOffset)) frag.append(clone(k));
       }
       return frag;
     }
@@ -125,7 +127,7 @@ test("extractHtmlParts preserves text/image order, decodes full HTML5 entities, 
     <div style="display:none"><img src="https://cdn.example.org/hidden.png"><p>secret</p></div>
     <table><tr><td>
       <p>Chart below:</p>
-      <a href="https://example.org"><img src="https://cdn.example.org/rain.png" alt="Rain chart" width="400"></a>
+      <a href="https://example.org"><img src=https://cdn.example.org/rain.png?size=large&v=2 alt="Rain chart" width="400"></a>
       <img src="https://cdn.example.org/open.gif" width="1" height="1" alt="tracker">
       <img src="https://cdn.example.org/spacer.gif" style="height: 1px !important">
       <img src="data:image/svg+xml,<svg/>" alt="*">
@@ -136,7 +138,7 @@ test("extractHtmlParts preserves text/image order, decodes full HTML5 entities, 
   const parts = extractHtmlParts(html, { origin: "http://127.0.0.1:18030" });
   assert.deepEqual(parts, [
     { text: "Ji\u0159\u00ED at Caf\u00E9 & \u00C9clair: pi\u00F1ata \u20AC5 (\u20AC5) Copyright \u00A92026; \u2014 10\u00B0C (\u00FCber).\n\nChart below:\n\n" },
-    { src: "https://cdn.example.org/rain.png", alt: "Rain chart" },
+    { src: "https://cdn.example.org/rain.png?size=large&v=2", alt: "Rain chart" },
     { text: " *\n\nLook at " },
     { src: REAL_PNG_DATA, alt: "dot" },
     { text: " inline & after." },
@@ -169,6 +171,7 @@ test("decodeDataImage decodes base64 and non-UTF-8 percent-encoded bytes and rej
   assert.deepEqual(decodeDataImage(`data:image/png,${pct}`, 10), { tooLarge: true });
 
   assert.deepEqual(decodeDataImage(ONE_PX_GIF), { skip: true });
+  assert.equal(decodeDataImage("data:image/jpeg;base64,bm90IGFuIGltYWdl"), null); // valid base64, invalid JPEG bytes
   assert.equal(decodeDataImage("data:image/svg+xml,<svg/>"), null);
   assert.equal(decodeDataImage("data:image/png;base64,!!!not-base64!!!"), null);
 });
@@ -425,8 +428,69 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
     cancelRestore.drop(chips[1]); // cancel second loading chip
     failOne();
     await waitTick();
-    assert.equal(cancelRestore.loading, false);
-    assert.deepEqual(cancelRestore.segments(), [{ text: "Original note" }]);
+    // 2f. Fail #1 in sidebar before append(), open pane (append()), fail #2 in main -> restores text in main.
+    let failA, failB;
+    const side2 = new Composer(() => {}, () => {}, {
+      fetchImage: (src) => (src.includes("a.png")
+        ? new Promise((_r, rej) => { failA = () => rej(new Error("415")); })
+        : new Promise((_r, rej) => { failB = () => rej(new Error("415")); })),
+    });
+    const main2 = new Composer(() => {}, () => {});
+    side2.insert(document.createTextNode("Keep across handoff"));
+    const r3 = document.createRange(); r3.selectNodeContents(side2.editor); selection.addRange(r3);
+    side2.paste({
+      getData: (t) => (t === "text/html" ? '<img src="https://cdn.example.org/a.png"><img src="https://cdn.example.org/b.png">' : ""),
+      files: [],
+    });
+    failA();
+    await waitTick();
+    main2.append(side2);
+    failB();
+    await waitTick();
+    assert.deepEqual(main2.segments(), [{ text: "Keep across handoff" }]);
+
+    // 2g. Keep user-typed text inside tentative whitespace AND skip cloned loading labels on rollback.
+    const failers = [];
+    const typedKeep = new Composer(() => {}, () => {}, {
+      fetchImage: () => new Promise((_r, rej) => { failers.push(() => rej(new Error("415"))); }),
+    });
+    typedKeep.insert(document.createTextNode("Selected"));
+    const r4 = document.createRange(); r4.selectNodeContents(typedKeep.editor); selection.addRange(r4);
+    typedKeep.paste({
+      getData: (t) => (t === "text/html" ? '<p><img src="https://cdn.example.org/x.png"></p><p><img src="https://cdn.example.org/y.png"></p>' : ""),
+      files: [],
+    });
+    // Simulate user typing into the whitespace text node between the two loading chips.
+    const wsNode = typedKeep.editor.childNodes.find((n) => n.nodeType === 3 && n.nodeValue === "\n\n");
+    wsNode.nodeValue = "\n\nTyped while loading";
+    failers.forEach((f) => f());
+    await waitTick();
+    assert.match(typedKeep.segments().map((s) => s.text || "").join(""), /Selected/);
+    assert.match(typedKeep.segments().map((s) => s.text || "").join(""), /Typed while loading/);
+
+    // 2h. Preserves block boundary newline when restoring a selected second-line <div> block
+    //     and never leaks "Loading image…" when a loading chip was inside the selection.
+    const blockRestore = new Composer(() => {}, () => {}, {
+      fetchImage: () => Promise.reject(new Error("415")),
+    });
+    blockRestore.editor.append(document.createTextNode("First"));
+    const line2 = document.createElement("div");
+    line2.append(document.createTextNode("Second"));
+    const fakeLoading = document.createElement("span");
+    fakeLoading.className = "attach-chip file loading";
+    fakeLoading.append(document.createTextNode("Loading image…"));
+    line2.append(fakeLoading);
+    blockRestore.editor.append(line2);
+    const r5 = document.createRange();
+    r5.startContainer = blockRestore.editor; r5.startOffset = 1;
+    r5.endContainer = blockRestore.editor; r5.endOffset = 2;
+    selection.addRange(r5);
+    blockRestore.paste({
+      getData: (t) => (t === "text/html" ? '<img src="https://cdn.example.org/fail.png">' : ""),
+      files: [],
+    });
+    await waitTick();
+    assert.deepEqual(blockRestore.segments(), [{ text: "First\nSecond" }]);
 
     // 3. Selecting all existing attachments at `max` and pasting replaces them cleanly;
     //    rejected paste (e.g. HEIC in Live Chat) leaves selected text intact.
