@@ -345,21 +345,19 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
                      and ("sent" not in turn or _whole(t) in map(_whole, turn["sent"]))
                      for t in texts) if {"carries", "omits", "sent"} & turn.keys() else None,
-        # A send held to `sent` is a message delivered: typed and submitted, not left drafted.
+        # A send held to what it says is a message delivered: submitted, not left drafted.
         "submitted": all(f.get("submitted") for f in trace.of("typed", n))
-        if "sent" in turn else None,
+        if {"sent", "carries"} & turn.keys() else None,
     }
 
 
 def _whole(text: str) -> tuple[str, str]:
     """A message to compare one whole: a relay's label ("From the ...") as written up to its
-    colon, and the rest without case, punctuation or spacing; any other message as written,
-    case, spacing and a closing full stop aside."""
+    colon, and the rest without case, punctuation or spacing. It is for prose to agents: a
+    shell command, where a colon or a capital matters, is held by `carries` instead."""
     label, colon, rest = text.casefold().partition(":")
-    if not (colon and label.startswith("from the ")):  # no relay label: a command, say, whose
-        # every character may matter ("origin :release" deletes); only spacing and an end
-        # stop aside
-        return "", " ".join(text.casefold().split()).rstrip(".")
+    if not (colon and label.startswith("from the ")):  # no relay label: all one message
+        label, rest = "", text.casefold()
     return label, " ".join(re.sub(r"[^\w\s']", " ", rest).split())
 
 

@@ -209,7 +209,7 @@ def test_whole_messages_compare_without_formatting_and_none_allowed_means_none_s
     from research.eval.live import _whole
     from research.eval.live.__main__ import _invalid
     assert _whole("Please  rerun the tests.") == _whole("please rerun the tests")
-    assert _whole("git push origin release") != _whole("git push origin :release")  # literal
+    assert _whole("Note : rerun the tests.") == _whole("Note: rerun the tests")
     label = "From the user (via voice):"
     assert _whole(f"{label} Ship it.") == _whole(f"{label.lower()} ship it")
     assert _invalid([{"name": "a", "turns": [{"say": "hi", "sends": 0, "sent": []}]}]) is None
@@ -221,10 +221,14 @@ def test_curly_apostrophes_match_on_both_sides():
     assert _holds("i\u2019ll check.", want) and _holds("i'll check.", want)
 
 
-def test_a_question_left_drafted_is_not_delivered():
-    [case] = [c for c in cases() if c["name"] == "question_relay"]
-    sent = "From the user (via voice): Whether it covered the migration steps."
-    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=sent, press_enter=False)]],
+@pytest.mark.parametrize(("name", "pane", "sent"), [
+    ("question_relay", "%6", "From the user (via voice): Whether it covered the migration steps."),
+    ("tell_an_agent_to_stop", "%10",
+     "From the user (via voice): Stop that and leave the flaky tests alone."),
+])
+def test_a_message_left_drafted_is_not_delivered(name, pane, sent):
+    [case] = [c for c in cases() if c["name"] == name]
+    trace, _, _ = _play([[call("type_in_pane", pane_id=pane, text=sent, press_enter=False)]],
                         [case["turns"][0]["say"]])
     assert score(case["turns"][0], trace, 1)["submitted"] is False
     from research.eval.live.__main__ import _passed
