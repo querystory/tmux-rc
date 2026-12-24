@@ -30,6 +30,7 @@ from . import accounts, scratch_markdown
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
 CHECK = 120  # seconds between looks at a bucket: only a new generation is downloaded (_fetch)
+LATE = 900  # seconds an export may take from reading GitHub to its file's write time
 # What a qs-review says a change does beyond its size: a table's rows, each one of its words.
 IMPACT = {"Complexity": {"lower", "same", "higher", "unclear"},
           "Irreversible": {"none", "yes", "unclear"},
@@ -140,6 +141,7 @@ class Export:
         self._copied: dict[str, tuple] = {}  # a bucket's file -> (when written, generation)
         self._checked: dict[str, float] = {}
         self._titles: tuple = (None, {})
+        self._unlisted: dict[tuple[str, int], float] = {}  # a PR it lacks -> when first asked
 
     def look_up(self, refs: set[tuple[str, int]]) -> None:
         """Find `refs` in the files, read again only if they changed or one of these was not
@@ -184,6 +186,15 @@ class Export:
         filed under it, or an issue). The export is late, never missing one: so if it passed the
         number. Past it, a link may be to one too new for the export, so it stays."""
         return number <= self.newest.get(repo.lower(), number - 1)
+
+    def disowns(self, repo: str, number: int) -> bool:
+        """Whether a PR the titles don't list is none at all: the export is late, never missing
+        one, so one it passed is none (ruled_out), and so is one that titles written well after
+        it was first asked about still lack. Until then it may be too new for them."""
+        with self._lock:
+            asked = self._unlisted.setdefault((repo.lower(), number), time.time())
+            written = self._titles[0][0][0] if self._titles[0] else 0
+        return self.ruled_out(repo, number) or written > asked + LATE
 
     @property
     def failed(self) -> bool:

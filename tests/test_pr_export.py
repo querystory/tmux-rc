@@ -1,5 +1,8 @@
 """The export behind the Pull requests page when it is in a bucket (openbus/pr_export.py); a
 folder's is tested with the page (test_pull_requests.py)."""
+import os
+import time
+
 import pytest
 
 from openbus import pr_export, pr_titles
@@ -239,6 +242,23 @@ def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_
     (folder / "github_prs.csv").write_text(ROW.partition("\n")[0] + "\n")  # none at all, truly
     with pytest.raises(AssertionError, match="asked GitHub"):
         pr_titles.fetch_pr("elsewhere/shed", 1)
+
+
+def test_a_pr_the_export_still_lacks_once_rewritten_is_missing(monkeypatch, tmp_path):
+    """A link to a number that is no PR (a commit hash read as one) goes once an export written
+    well after it was first asked about still lacks it; a newer PR than the export stays."""
+    monkeypatch.setattr(pr_titles, "run_gh", lambda *_, **__: pytest.fail("asked GitHub"))
+    (folder := tmp_path / "local").mkdir()
+    (prs := folder / "github_prs.csv").write_text(ROW)
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(folder))
+    export = Export(tmp_path / "copy")
+    monkeypatch.setattr(pr_export, "shared", lambda: export)
+    assert pr_titles.fetch_pr("example-org/garden", 4210) is None  # maybe too new for it
+    later = time.time() + pr_export.LATE + 1
+    os.utime(prs, (later, later))
+    assert pr_titles.fetch_pr("example-org/garden", 4210) == {"title": None, "state": "MISSING"}
+    assert pr_titles.fetch_pr("example-org/garden", 4211) is None  # first asked now
+    assert pr_titles.fetch_pr("example-org/garden", 1)["state"] == "OPEN"
 
 
 def test_a_file_cut_as_it_is_opened_stays_cut_though_its_name_is_replaced(tmp_path):
