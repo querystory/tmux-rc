@@ -149,7 +149,7 @@ def _invalid(every: list) -> str | None:
                 return f"{where}: {sorted(extra)} are not checks the scorer reads"
             for key in _CHECKS & set(t):
                 if not (isinstance(t[key], list) and all(
-                        words(x) or (key == "answer" and isinstance(x, list) and x
+                        words(x) or (key in ("answer", "carries") and isinstance(x, list) and x
                         and all(map(words, x))) for x in t[key])):
                     return f"{where}: {key} must be a list of strings"
     return None
@@ -171,7 +171,10 @@ def main() -> int:
         ap.error("--runs must be at least 1")
     if args.cases and args.json and args.json.exists() and args.json.samefile(args.cases):
         ap.error("--json would overwrite the --cases file")
-    every = cases(args.cases) if args.cases else cases()  # read once: what is checked is run
+    try:  # read once: what is checked is run
+        every = cases(args.cases) if args.cases else cases()
+    except (OSError, ValueError) as e:  # missing, unreadable, or not JSON (where it says)
+        ap.error(f"{args.cases or 'cases.json'}: {e}")
     if problem := _invalid(every):  # before any model session: a bad case would cost a run
         ap.error(problem)
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout

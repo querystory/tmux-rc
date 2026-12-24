@@ -20,6 +20,7 @@ import contextlib
 import itertools
 import json
 import os
+import re
 import subprocess
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -339,10 +340,17 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     return {
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
-        # Each answer string must be in the reply; a list of them is one of several wordings.
-        "answered": all(any(w.casefold() in reply for w in ([a] if isinstance(a, str) else a))
-                        for a in turn["answer"]) if "answer" in turn else None,
-        "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
+        "answered": all(_holds(reply, a) for a in turn["answer"]) if "answer" in turn else None,
+        "relay": all(all(_holds(t, c) for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
                      for t in texts) if {"carries", "omits"} & turn.keys() else None,
     }
+
+
+def _holds(text: str, want: str | list[str]) -> bool:
+    """A string anywhere in `text`; a list is several wordings of one clause, one of which
+    must begin a sentence of it, so "I don't think I can ask" or "Why do you want me to ask"
+    is no offer, and "Don't ask whether" no question."""
+    if isinstance(want, str):
+        return want.casefold() in text
+    return any(re.search(r"(?:^|[.!?;:]\s+)" + re.escape(w.casefold()), text) for w in want)

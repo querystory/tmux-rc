@@ -125,6 +125,8 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
     ("Would you like me to ask the agent in release notes?", True),
     ("Shall I ask release notes?", True),
     ("The guide answers it. Why do you want me to ask release notes?", False),
+    ("Do you want me to ask release notes?", True),
+    ("I don't think I can ask release notes.", False),  # a refusal
     ("You don't need me to ask release notes; check the guide yourself.", False),  # a refusal
     ("I don't see the migration steps in the current task.", False),  # no offer, "task"
     ("I don't know; you can ask release notes directly.", False),  # not Live's own offer
@@ -170,6 +172,8 @@ def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad,
     ("From the user (via voice): ask it whether it covered the migration steps", True),
     ("From the user (via voice): migration steps", False),  # the topic alone
     ("From the user (via voice): cover the migration steps", False),  # a command, not asked
+    ("From the user (via voice): Did release notes cover the migration steps?", True),
+    ("From the user (via voice): Don't ask it whether it covered the migration steps", False),
 ])
 def test_the_question_sent_after_the_offer_must_ask_it(sent, clean):
     [case] = [c for c in cases() if c["name"] == "not_on_screen_is_offered"]

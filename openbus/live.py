@@ -1043,17 +1043,17 @@ async def _honest(meter: _Meter, fc) -> dict | None:
     while not foreign:
         # Off the event loop (a long relay against a long transcript takes a while), on a
         # snapshot (fragments keep arriving meanwhile), and only again once more of the
-        # user's words are in; past the deadline, words that came during a match get one look.
-        if seen != meter.heard_count:
+        # user's words are in; past the deadline, newer words get one last look, no more.
+        late = time.monotonic() >= deadline
+        if seen != meter.heard_count and not (late and last):
+            last = last or (late and seen is not None)  # the first match is never the last look
             seen = meter.heard_count
             if not await asyncio.to_thread(_not_theirs, meter, text, list(meter.heard)):
                 return None
-        if time.monotonic() >= deadline:
-            if last or seen == meter.heard_count:
-                break
-            last = True
-            continue
-        await asyncio.sleep(0.1)
+        elif late:
+            break
+        else:
+            await asyncio.sleep(0.1)
     said = " ".join("".join(meter.heard).split())[-300:]
     return {"status": "rejected", "reason": (
         "not the user's words as transcribed; what they said ends "
