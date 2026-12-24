@@ -1326,8 +1326,11 @@ say(3000); assert.equal(ctx.sources.length, count, 'nor its next words');
 await document.getElementById('voice-mute').onclick();
 mic(0.001, 400);
 // A short pause in the cut reply, then the user stops: the answer after it plays.
-ctx.currentTime = 38; for (let i = 0; i < 5; i++) say(3000); playNow(5);
-mic(0.2, 300); say(0); mic(0.001, 400);
+ctx.currentTime += 20; count = ctx.sources.length;
+for (let i = 0; i < 5; i++) say(3000); playNow(5);
+assert.equal(ctx.sources.length, count + 5, 'the reply to cut is queued');
+mic(0.2, 300); assert.ok(ctx.sources.slice(-5).every((s) => s.stopped), 'and cut');
+say(0); mic(0.001, 400);
 count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'after a short pause too');
 mic(0.001, 400);
@@ -1395,6 +1398,66 @@ for (const end of ['mic', 'mute']) {
   else { await document.getElementById('voice-mute').onclick();
          await document.getElementById('voice-mute').onclick(); frames(0.001, 15); }
   assert.equal(ctx.sources.length, count, `nothing held before the stall plays (${end})`);
+}
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_a_noise_mistaken_for_talking_drops_a_reply_for_seconds_at_most():
+    """Whatever the mic hears after a stop, GPT-Live's voice plays again 4 s on: it does not
+    talk over a speaking user, so a sound the detector cannot tell from speech (a strongly
+    varying noise) cannot silence Live for longer."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
+const ctx = contexts[0], tap = worklets[0];
+let wall = 1e6; sandbox.Date = class extends Date { static now() { return wall; } };
+const tone = (level, n = 1600) =>
+  Buffer.from(new Int16Array(n).fill(level).buffer).toString('base64');
+const say = (level, n) => sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(level, n), sample_rate: 16000})});
+const frames = (level, n) => { for (let i = 0; i < n * 3; i++) tap.port.onmessage(
+  {data: new Float32Array(128).fill(level)}); };
+ctx.currentTime = 0; frames(0.001, 20);
+for (let i = 0; i < 5; i++) say(3000); ctx.currentTime = ctx.sources.at(-5).startedAt + 0.01;
+const noise = (n) => { for (let i = 0; i < n; i++) frames(i % 10 < 5 ? 0.3 : 0.12, 1); };
+noise(12);  // stopped by a sound that swings like speech
+let count = ctx.sources.length;
+noise(80); say(3000);  // two seconds, the mic hearing it all along
+assert.equal(ctx.sources.length, count, 'dropped while it may still be the user');
+noise(95); say(3000);
+assert.equal(ctx.sources.length, count + 1, 'played again 4 s on');
+frames(0.001, 20);  // the noise stops
+// An answer straddling the cutoff keeps its first words; a window opened by the noise
+// subsiding still ends at the cutoff.
+for (const end of ['straddle', 'window']) {
+  ctx.currentTime += 20; for (let i = 0; i < 5; i++) say(3000);
+  ctx.currentTime = ctx.sources.at(-5).startedAt + 0.01;
+  noise(12); count = ctx.sources.length;  // stopped
+  if (end === 'straddle') {
+    noise(160); say(0); frames(0.001, 4); say(3000, 3200);  // near 4 s, held (0.2 s long)
+    frames(0.001, 6); say(3000);  // past 4 s (0.1 s long)
+    assert.equal(ctx.sources.length, count + 2, 'both chunks of the answer play');
+    const [first, second] = ctx.sources.slice(-2);
+    assert.ok(first.buffer.duration > second.buffer.duration && first.startedAt < second.startedAt,
+              'the held words first');
+    // Held as the mic crosses the cutoff, then the mic stalls: stale, so nothing plays.
+    frames(0.001, 20); ctx.currentTime += 20; for (let i = 0; i < 5; i++) say(3000);
+    ctx.currentTime = ctx.sources.at(-5).startedAt + 0.01;
+    noise(12); noise(160); say(0); frames(0.001, 4); count = ctx.sources.length;
+    say(3000); frames(0.001, 3);  // held, and past 4 s of listening
+    wall += 3000; say(3000);  // the mic has been silent 3 s
+    assert.equal(ctx.sources.length, count, 'nothing held across the stall plays');
+    frames(0.3, 1); say(3000);  // the mic is back, the user talking: the old reply stays cut
+    assert.equal(ctx.sources.length, count, 'nor the next chunk once the mic returns');
+    frames(0.001, 20);
+  } else {
+    noise(150); frames(0.001, 15);  // the noise subsides at 3.6 s: a 1.5 s window opens
+    frames(0.001, 2); say(3000);  // at 4.05 s
+    assert.equal(ctx.sources.length, count + 1, 'the cutoff ends the window too');
+  }
+  frames(0.001, 20);
 }
 """)
 

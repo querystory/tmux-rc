@@ -63,3 +63,127 @@ test("talking on through a gap in Live's voice stops it once its voice is back",
   }
   assert.deepEqual(acts, [["duck", 0], ["stop", 15]]);
 });
+
+test("a very quiet speaker in a very quiet room still counts: no fixed loudness bar", () => {
+  const frames = [...Array.from({length: 100}, () => [0.0001, 0]),
+                  ...Array.from({length: 20}, () => [0.0015, 0])];
+  assert.deepEqual(run(frames).map(([act]) => act), ["duck", "stop"]);
+});
+
+test("seconds of talking, loud and soft syllables, never read as the user having finished", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);  // a quiet room
+  for (let i = 0; i < 250; i++) {  // five seconds, syllables of 0.05 and 0.02 every 100 ms
+    const act = heard(Math.floor(i / 5) % 2 ? 0.02 : 0.05, 0, FRAME_S, i < 15);
+    if (act) acts.push(act);
+  }
+  assert.deepEqual(acts, ["duck", "stop"]);  // and no "ended" while they talk
+});
+
+test("a steady noise that starts during an interruption becomes the room within seconds", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push([act, i]); }
+  for (let i = 0; i < 500; i++) {  // a fan comes on and stays: ten seconds of it
+    const act = heard(0.02, 0, FRAME_S, false); if (act) acts.push([act, 20 + i]);
+  }
+  assert.deepEqual(acts.map(([act]) => act), ["duck", "stop", "ended"]);
+  assert.ok(acts[2][1] * FRAME_S < 8, `ended at ${acts[2][1] * FRAME_S} s`);
+});
+
+test("talking on more softly after loud syllables keeps the interruption", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push(act); }
+  for (let i = 0; i < 50; i++) {  // a second of louder syllables
+    const act = heard(Math.floor(i / 5) % 2 ? 0.03 : 0.08, 0, FRAME_S, false); if (act) acts.push(act);
+  }
+  for (let i = 0; i < 100; i++) {  // then two seconds of a softer phrase, still syllables
+    const act = heard(Math.floor(i / 5) % 2 ? 0.01 : 0.02, 0, FRAME_S, false); if (act) acts.push(act);
+  }
+  assert.deepEqual(acts, ["duck", "stop"]);
+});
+
+test("a fluctuating noise that outlasts any speech becomes the room", () => {
+  const r = noise(3), heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push([act, i]); }
+  for (let i = 0; i < 1000; i++) {  // twenty seconds of a noise varying by a quarter
+    const act = heard(0.02 * (0.75 + 0.5 * r()), 0, FRAME_S, false);
+    if (act) acts.push([act, 20 + i]);
+  }
+  assert.deepEqual(acts.map(([act]) => act), ["duck", "stop", "ended"]);
+  assert.ok(acts[2][1] * FRAME_S < 12, `ended at ${acts[2][1] * FRAME_S} s`);
+});
+
+test("a long request with short pauses between its words is speech, not the room", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push(act); }
+  for (let i = 0; i < 1000; i++) {  // twenty seconds: words of 0.06/0.025, 180 ms pauses
+    const t = i % 30, level = t < 21 ? (Math.floor(t / 5) % 2 ? 0.025 : 0.06) : 0.001;
+    const act = heard(level, 0, FRAME_S, false); if (act) acts.push(act);
+  }
+  assert.deepEqual(acts, ["duck", "stop"]);
+});
+
+test("a noise with a momentary dip every second still becomes the room", () => {
+  const r = noise(4), heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push([act, i]); }
+  for (let i = 0; i < 1000; i++) {
+    const level = i % 50 === 49 ? 0.001 : 0.02 * (0.75 + 0.5 * r());  // a 20 ms dip each second
+    const act = heard(level, 0, FRAME_S, false); if (act) acts.push([act, 20 + i]);
+  }
+  assert.deepEqual(acts.map(([act]) => act), ["duck", "stop", "ended"]);
+  assert.ok(acts[2][1] * FRAME_S < 12, `ended at ${acts[2][1] * FRAME_S} s`);
+});
+
+test("a mute forgets how long the room was loud", () => {
+  const heard = bargeIn(), acts = [];
+  const talk = (i) => (i % 2 ? 0.04 : 0.06);  // speech-like: never steady
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) heard(talk(i), 0.01);  // an interruption...
+  for (let i = 0; i < 475; i++) heard(talk(i), 0, FRAME_S, false);  // ...9.5 s of talking
+  heard.quiet();  // a mute
+  for (let i = 0; i < 20; i++) { const act = heard(talk(i), 0.01); if (act) acts.push(act); }
+  for (let i = 0; i < 100; i++) {
+    const act = heard(talk(i), 0, FRAME_S, false); if (act) acts.push(act);
+  }
+  assert.deepEqual(acts, ["duck", "stop"]);  // no early "ended" from loud time before the mute
+});
+
+test("a long request whose syllables are split by quick gaps is speech, not the room", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push(act); }
+  for (let i = 0; i < 1000; i++) {  // 20 s: a 40 ms gap every 280 ms, loud and soft syllables
+    const t = i % 14, level = t >= 12 ? 0.001 : (Math.floor(i / 14) % 2 ? 0.025 : 0.06);
+    const act = heard(level, 0, FRAME_S, false); if (act) acts.push(act);
+  }
+  assert.deepEqual(acts, ["duck", "stop"]);
+});
+
+test("a noise whose dips come in a close pair now and then still becomes the room", () => {
+  const r = noise(5), heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push([act, i]); }
+  for (let i = 0; i < 1000; i++) {  // two 20 ms dips 280 ms apart, every four seconds
+    const t = i % 200, level = t === 0 || t === 14 ? 0.001 : 0.02 * (0.75 + 0.5 * r());
+    const act = heard(level, 0, FRAME_S, false); if (act) acts.push([act, 20 + i]);
+  }
+  assert.deepEqual(acts.map(([act]) => act), ["duck", "stop", "ended"]);
+  assert.ok(acts[2][1] * FRAME_S < 12, `ended at ${acts[2][1] * FRAME_S} s`);
+});
+
+test("an even phrase late in a long request with pauses is still speech", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push(act); }
+  for (let i = 0; i < 1000; i++) {  // 20 s of words 0.05/0.03 with 200 ms pauses, then even
+    const t = i % 25, even = i > 600;
+    const level = t >= 20 ? 0.001 : even ? 0.03 : (Math.floor(t / 5) % 2 ? 0.03 : 0.05);
+    const act = heard(level, 0, FRAME_S, false); if (act) acts.push(act);
+  }
+  assert.deepEqual(acts, ["duck", "stop"]);
+});

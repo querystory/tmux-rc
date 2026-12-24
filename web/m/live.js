@@ -21,6 +21,7 @@ const DUCK_GAIN = 0.2; // Live's voice while the user may be starting to talk (-
 const ECHO_TAIL_S = 0.15; // How long Live's voice can still be coming back into the mic.
 const HOLD_MAX_S = 2; // The most held while waiting on the mic: a network burst, not a backlog.
 const DISCARD_MAX_S = 1.5; // After the user stops, the longest a stopped reply is still dropped.
+const DISCARD_CAP_S = 4; // Mic time since the stop after which a cut reply is dropped no more.
 const MIN_FRAME_SAMPLES = 4096; // Batch mic samples so each WebSocket frame is worth its JSON overhead.
 const MAX_SOCKET_BACKLOG = 65536; // Drop mic audio once this much is unsent, instead of piling up latency.
 const CHAR_CHUNK = 0x8000; // fromCharCode argument-count bound.
@@ -389,9 +390,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // Back from a stall of the mic (capture suspended): what was held or paused meanwhile is
     // stale; from now, a hold can be trusted again.
     if (Date.now() - (current.heardAt ?? Date.now()) > HOLD_MAX_S * 1000) {
-      current.opening = []; current.openingS = 0; current.paused = 0;
+      current.opening = []; current.openingS = 0; current.paused = 0; current.cutFor = 0;
     }
     current.heardAt = Date.now(); current.holdOff = false;
+    if (current.discard) current.cutFor += seconds;  // time since the stop, heard by the mic
     const act = current.bargeIn(level, played, seconds, voiced);
     // Voice that came while the user still talks is the cut reply going on, not an answer.
     if (current.opening?.length && current.bargeIn.talking()) { current.opening = []; current.openingS = 0; current.paused = 0; }
@@ -401,6 +403,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       volume(current, 1);
       if (voiced) {
         silence(current); current.discard = Infinity; current.paused = 0; current.opening = []; current.openingS = 0;
+        current.cutFor = 0;
       }
     } else if (act === "ended") reopen(current);
   }
@@ -557,6 +560,16 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       if (current.playAt - current.play.currentTime > MAX_LAG_S && silent) return;
     }
     if (current.discard) {
+      // GPT-Live does not talk over a speaking user, and its own stop comes within about two
+      // seconds of theirs: whatever it sends once the mic has listened DISCARD_CAP_S past the
+      // stop is new, played even if the mic still hears something (a noise it cannot tell from
+      // speech). Time the mic was stalled does not count: the stall rules cover that.
+      const heard = Date.now() - current.heardAt <= HOLD_MAX_S * 1000;  // else the stall rules
+      if (heard && current.cutFor > DISCARD_CAP_S) {  // the window too
+        const opening = current.opening.splice(0);
+        current.discard = 0; current.openingS = 0;
+        for (const [d, r] of opening) { try { playAudio(current, d, r); } catch {} }  // in order
+      }
       if (current.discard === Infinity) {  // the user still talking
         // GPT-Live stops its reply for the user and answers once they finish: voice after a
         // pause may be that answer, so it is held, pauses and all, until the mic says the user

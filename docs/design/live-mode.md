@@ -74,12 +74,17 @@ is unmarked and plays whole, pauses included.
 A caption comes only once the words are transcribed, so the phone also listens for itself
 (`web/m/bargein.js`). Its echo-cancelled mic counts as the user talking when a 20 ms frame is
 well above both the room's noise floor and the share of Live's own voice that comes back
-through the speaker, each learned while the user is silent. A fixed loudness bar was tried and
+through the speaker. The echo share is learned while the user is silent; the floor too, and
+also from a level that stays steady, or that has held Live stopped for 10 s while swinging
+far less than speech does from syllable to pause, so a fan that starts mid-call becomes the
+room. A fixed loudness bar was tried and
 dropped: it never heard a quiet speaker. The first such frame ducks Live; a quarter second
 more stops everything playing. The reply that was cut keeps streaming in, because GPT-Live
 never stops sending and marks no end of a response, so it is dropped for as long as the user
 talks. Voice after a pause in it may be the answer: that is held, and plays whole once the mic
-hears the user stop. With no pause, playing resumes 1.5 s after the user finishes or mutes.
+hears the user stop. With no pause, playing resumes 1.5 s after the user finishes or mutes. And because GPT-Live does not
+talk over a speaking user, whatever it sends once the mic has listened 4 s past the stop plays
+even if the mic still hears sound, so a noise mistaken for talking cannot silence Live for longer.
 What is held is capped at 2 s of audio and dropped past it, and nothing held or paused
 survives a stall of the mic longer than 2 s; after a shorter one, what was held within the
 cap plays once the mic hears the user stop. A cough only ducks Live for a moment,
