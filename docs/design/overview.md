@@ -67,8 +67,9 @@ without it; the daemon discounts it wherever it asks whether a person is attache
 still fork with no terminal attached, when the terminal's session is not tmux's current
 one (attaching would make it so), while `exit-unattached` or `destroy-unattached` is on (a
 stalled daemon must not keep a server or session alive; a subscription tells the client if
-either turns on), while the client reconnects, for anything that is
-not a targeted read, and for the focus check when sessions tie within a second (at most
+either turns on), while the client reconnects, for writes and for reads that would lean
+on an implicit "current" target (server-wide reads such as `list-sessions` or the server's
+pid use the connection), and for the focus check when sessions tie within a second (at most
 once a second). What stays visible: tmux lists the client among the session's, and a
 `client-attached` hook runs when it joins, and tmux can pick it as the "current client" of
 a command run outside tmux (tmux has no way to exclude an attached client from that

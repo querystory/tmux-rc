@@ -12,6 +12,7 @@ import subprocess
 import time
 import uuid
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 
@@ -258,17 +259,14 @@ def test_a_new_connection_that_never_answers_times_the_read_out(server, monkeypa
     pane, client, _ = server
     monkeypatch.setenv("TMUXRC_TMUX_CONTROL", "1")
     sent = []
-    real_send = client._send
 
-    def silent(proc, args):  # the attach check goes out and no answer ever comes
-        call = real_send(proc, args)
-        call.done.clear()
-        client._pending.clear()
+    def silent(_proc, args):  # the attach check goes out and no answer ever comes
         sent.append(args)
+        call = tmux_control._Call()
+        call.done = SimpleNamespace(wait=lambda _timeout=None: False)  # its 10 s, run out
         return call
     with person("a"), monkeypatch.context() as m:
         m.setattr(client, "_send", silent)
-        m.setattr(tmux_control.threading.Event, "wait", lambda self, t=None: self.is_set())
         forks = []
         run = subprocess.run
         m.setattr(T.subprocess, "run", lambda *a, **k: forks.append(a) or run(*a, **k))
