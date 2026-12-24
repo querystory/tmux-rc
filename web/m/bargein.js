@@ -35,6 +35,7 @@ export function bargeIn() {
     const loud = level > Math.max(MIN_LEVEL, floor * OVER_FLOOR, echo * played * OVER_ECHO);
     // The room is learned only while Live is quiet: under its voice the mic hears its echo too.
     const quietLive = played <= MIN_LEVEL;
+    low = level < floor ? low + seconds : 0;  // uninterrupted quiet below the room
     // Live falling quiet for long while ducked: whatever was starting was not over its voice.
     idle = armed ? 0 : idle + seconds;
     if (state === "ducked" && idle >= QUIET_S) { state = "idle"; speech = 0; return "release"; }
@@ -50,7 +51,6 @@ export function bargeIn() {
       return undefined;
     }
     // The room is learned between bursts: during one, the quieter syllables are still speech.
-    low = level < floor ? low + seconds : 0;
     // Down when the room goes quiet (under Live's voice, only once it stays so: a dip is not
     // a change), up only while Live is quiet.
     if ((level < floor && (quietLive || low > 0.5)) || (quietLive && state === "idle")) {
@@ -69,7 +69,7 @@ export function bargeIn() {
   // keepStopped: a stall, after which quiet from the mic still ends what was stopped.
   frame.quiet = (keepStopped = false) => {
     state = keepStopped && state === "stopped" ? "stopped" : "idle";
-    speech = gap = idle = stopped = 0;
+    speech = gap = idle = stopped = low = 0;
   };
   frame.talking = () => state !== "idle" && gap === 0;  // the user audible this very frame
   return frame;

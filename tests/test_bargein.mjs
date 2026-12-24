@@ -219,3 +219,14 @@ test("a brief dip in the room under Live's voice does not lower its floor", () =
   for (let i = 0; i < 50; i++) { const act = heard(0.01, 0.02); if (act) acts.push(act); }
   assert.deepEqual(acts, []);  // the room's return starts nothing
 });
+
+test("separate short dips in the room under Live's voice do not add up", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.01, 0);
+  for (let r = 0; r < 5; r++) {  // dips of 200 ms, each ended by a short sound
+    for (let i = 0; i < 10; i++) heard(0.001, 0.02);
+    heard(0.012, 0.02);
+  }
+  for (let i = 0; i < 50; i++) { const act = heard(0.01, 0.02); if (act) acts.push(act); }
+  assert.deepEqual(acts, []);
+});

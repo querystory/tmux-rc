@@ -405,11 +405,18 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // this socket, plus the batch the triggering frame is waiting in (mic.wav keeps only what
   // arrived; a frame dropped under backpressure is off by what was dropped).
   function logTalkOver(current, act) {
-    if (current.ws?.readyState !== WebSocket.OPEN) return;
-    // Left out when the block that triggered it will not reach the recording (backpressure).
-    const kept = !(current.ws.bufferedAmount > MAX_SOCKET_BACKLOG);
+    // Held with the batch its triggering block is in, and told once that batch is sent.
     const mic_ms = Math.round((current.micSent + current.micPending) * 1000 / CAPTURE_RATE);
-    try { current.ws.send(JSON.stringify({ action: "talk_over", act, ...(kept ? { mic_ms } : {}) })); } catch {}
+    (current.marks ||= []).push({ act, mic_ms });
+  }
+  // The held markers, with their place in mic.wav once their batch went out (`sent`), or
+  // without it when the batch was discarded (mute, backpressure, a closing socket).
+  function tellMarks(current, sent) {
+    const marks = (current.marks || []).splice(0);
+    if (current.ws?.readyState !== WebSocket.OPEN) return;
+    for (const { act, mic_ms } of marks) {
+      try { current.ws.send(JSON.stringify({ action: "talk_over", act, ...(sent ? { mic_ms } : {}) })); } catch {}
+    }
   }
   // Back from a stall of the mic (capture suspended): what was held, paused or heard before it
   // is stale, and a hold can be trusted again; what was stopped stays so until the mic, heard
@@ -630,7 +637,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     let pending = new Float32Array(0), resample, energy = 0, counted = 0;
     current.bargeIn = bargeIn(); current.rendered = [];
     // A fresh downsampler too: its filter history would carry ~1 ms of pre-mute audio.
-    current.clearPending = () => { pending = new Float32Array(0); resample = rate !== CAPTURE_RATE && downsampler(rate, CAPTURE_RATE); };
+    current.clearPending = () => {
+      pending = new Float32Array(0); resample = rate !== CAPTURE_RATE && downsampler(rate, CAPTURE_RATE);
+      tellMarks(current, false);  // their batch is gone
+    };
     current.clearPending();
     tap.port.onmessage = ({ data }) => {
       // Where this block will sit in what is sent: the triggering block counts (micPending).
@@ -649,7 +659,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       const live = run === current && current.listening && !(current.muted && !current.frameMs);
       if (!live || current.ws?.readyState !== WebSocket.OPEN || current.ws.bufferedAmount > MAX_SOCKET_BACKLOG) {
         if (live) current.lost = (current.lost || 0) + pending.length + data.length; // told to the server's recording
-        pending = new Float32Array(0); return;
+        pending = new Float32Array(0); tellMarks(current, false); return;
       }
       const joined = new Float32Array(pending.length + data.length);
       joined.set(pending);
@@ -667,6 +677,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       let binary = "";
       for (let i = 0; i < bytes.length; i += CHAR_CHUNK) binary += String.fromCharCode(...bytes.subarray(i, i + CHAR_CHUNK));
       current.ws.send(JSON.stringify({ action: "audio", data: btoa(binary), lost_ms: Math.round((current.lost || 0) * 1000 / rate) }));
+      tellMarks(current, true);
       current.micSent += pcm.length;  // what reaches the recording (mic.wav holds no lost gaps)
       current.lost = 0;
     };

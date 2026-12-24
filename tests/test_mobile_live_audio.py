@@ -29,6 +29,7 @@ const current = { muted: false, listening: true, frameMs: 40,
 const tap = {port: {}};
 vm.runInNewContext(source.slice(start, end), {
   current, run: current, tap, rate, CAPTURE_RATE: 16000, downsampler, bargeIn: () => null,
+  tellMarks: () => {},
   MIN_FRAME_SAMPLES: 4096, MAX_SOCKET_BACKLOG: 65536, CHAR_CHUNK: 0x8000,
   WebSocket: {OPEN: 1}, btoa: (s) => Buffer.from(s, "binary").toString("base64"),
 });
@@ -1041,10 +1042,11 @@ assert.equal(duck.gain.value, 1);
 mic(0.05, 24);  // the user starts to talk: ducked at once, nothing stopped
 assert.equal(duck.gain.value, 0.2);
 assert.ok(ctx.sources.every((s) => !s.stopped));
-assert.ok(sockets[0].sent.some((m) => JSON.parse(m).action === 'talk_over'
-                               && JSON.parse(m).act === 'duck'), 'the phone says it ducked');
+
 mic(0.02, 260);  // quieter syllables, against the ducked voice, still count: a quarter second
 assert.ok(ctx.sources.every((s) => s.stopped));  // in, everything is stopped
+assert.ok(sockets[0].sent.some((m) => JSON.parse(m).action === 'talk_over'
+                               && JSON.parse(m).act === 'duck'), 'the phone said it ducked');
 assert.equal(duck.gain.value, 1);
 let count = ctx.sources.length;
 for (let i = 0; i < 5; i++) say(3000);  // the cut reply keeps streaming: dropped
@@ -1137,7 +1139,7 @@ assert.ok(ctx.sources.every((s) => !s.stopped));
 def test_late_captions_are_left_to_the_detector_and_the_echo_follows_the_volume():
     """With the phone's detector on, a late caption trims nothing; and the echo reference
     follows the volume the voice plays at, so a change mid-chunk does not make the restored
-    voice duck itself. Along the way: openings held after a pause, and the 4 s cutoff."""
+    voice duck itself. Along the way: openings held after a pause."""
     _run_live(r"""
 await document.getElementById('voice-start').onclick();
 sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
@@ -1317,7 +1319,7 @@ assert.ok(lost > 0 && duck.act === 'duck', 'a duck after a drop');
 const upto = dropped.indexOf(duck);
 const audio = dropped.slice(0, upto).filter((m) => m.action === 'audio');
 const clock = audio.reduce((ms, m) => ms + Buffer.from(m.data, 'base64').length / 32, 0);
-assert.ok(duck.mic_ms >= clock && duck.mic_ms - clock < 60,
+assert.ok(duck.mic_ms <= clock && clock - duck.mic_ms < 60,  // within the batch sent with it
           `on the recording's clock (${duck.mic_ms} vs ${clock})`);
 frames(0.001, 30);
 sockets[0].onclose({code: 1006}); [...timers].forEach((fn) => fn());
@@ -1337,6 +1339,17 @@ await document.getElementById('voice-mute').onclick();
 count = ctx.sources.length; fresh.onmessage({data: JSON.stringify(
   {type: 'audio', data: tone(3000), sample_rate: 16000})});
 assert.equal(ctx.sources.length, count, 'a mute after a stall reopens nothing old');
+await document.getElementById('voice-mute').onclick();
+// A mute before the batch holding the triggering speech is sent: the marker has no clock.
+frames(0.001, 20); ctx.currentTime += 10;
+for (let i = 0; i < 5; i++) fresh.onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(3000), sample_rate: 16000})});
+playNow(5); frames(0.001, 1); tap.port.onmessage({data: new Float32Array(128).fill(0.3)});
+tap.port.onmessage({data: new Float32Array(128).fill(0.3)});
+tap.port.onmessage({data: new Float32Array(128).fill(0.3)});  // a frame of speech: a duck
+await document.getElementById('voice-mute').onclick();
+const muted = fresh.sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over').at(-1);
+assert.ok(muted.act === 'duck' && !('mic_ms' in muted), 'its speech never sent: no clock');
 """)
 
 
