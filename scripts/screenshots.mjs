@@ -185,16 +185,23 @@ async function stillFrame(page, selector = ".scratch-frame") {
   return frame;
 }
 // A run being set up: one harness twice with two models.
+// The agents arrive late and push its toggle down the sheet: clicked after them, the toggle
+// is always scrolled to, and the form that replaces them opens at its top.
 async function composeRun(page) {
-  await page.click("#new-window");
-  await page.click("#launch-several");
-  await page.fill("#compare-dir", "/work/shop-api");
-  await page.fill("#compare-prompt", "Importing an empty CSV throws. Make it import zero rows, and add a test.");
-  for (const n of [0, 1]) {
-    await page.click('#launch-choices button:has-text("OpenCode")');
-    await page.selectOption(`#compare-picks [data-model="${n}"]`, { index: n + 1 });
-  }
-  await page.locator("#compare-prompt").blur();
+  if (IS_BASE && !await page.locator("#launch-several").count()) return SKIP; // a base from before compare
+  await loud((async () => { // a step that fails leaves a half-set-up run: fail, don't shoot it
+    await page.click("#new-window");
+    await page.locator("#launch-choices button").first().waitFor();
+    await page.click("#launch-several");
+    await page.locator("#launch-dialog .panel-body").evaluate((body) => { body.scrollTop = 0; });
+    await page.fill("#compare-dir", "/work/shop-api");
+    await page.fill("#compare-prompt", "Importing an empty CSV throws. Make it import zero rows, and add a test.");
+    for (const n of [0, 1]) {
+      await page.click('#launch-choices button:has-text("OpenCode")');
+      await page.selectOption(`#compare-picks [data-model="${n}"]`, { index: n + 1 });
+    }
+    await page.locator("#compare-prompt").blur();
+  })(), "the comparison was not set up");
 }
 async function compareRun(page) {
   await page.waitForSelector(".sbs-pages img:not([hidden])"); // the one run waiting opens at once
@@ -414,7 +421,7 @@ function moveMenu(item, done) {
 
 // Compare agents with one agent on two accounts. A base from before the choice is shot as it is.
 async function accountRun(page) {
-  await composeRun(page);
+  if (await composeRun(page) === SKIP) return SKIP;
   for (const n of [0, 1]) await page.click(`#compare-picks [data-drop="0"]`);
   for (const n of [0, 1]) await page.click('#launch-choices button:has-text("Claude")');
   const accounts = page.locator("#compare-picks [data-account]");
@@ -430,7 +437,7 @@ function two(step) {
     if (!await page.locator('link[href$="/m/accounts.js"]').count()) return;
     // Attached, not visible: a phone's dashboard has its badged rows hidden.
     await loud(page.locator(".acct-badge").first().waitFor({ state: "attached" }), "no account badge");
-    await step?.(page);
+    return step?.(page);
   };
 }
 
@@ -542,9 +549,12 @@ async function confirmExpunge(page) {
   await page.waitForSelector("#expunge-dialog[open]");
 }
 
-// The usage view at another range.
+// The usage view at another range, picked once it holds still: a click while it is still
+// laying out can find the chip lower down and scroll the view to reach it.
 function pickRange(label) {
-  return (page) => page.locator(".usage-view .fleet-seg button", { hasText: label }).first().click();
+  const chip = (page, on = "") => page.locator(`.usage-view .fleet-seg button${on}`, { hasText: label }).first();
+  return (page) => loud(settle(page, "pickRange") // else the default range is saved under this name
+    .then(() => chip(page).click()).then(() => chip(page, '[aria-pressed="true"]').waitFor()), `the usage view did not settle on ${label}`);
 }
 
 async function voice(page) {
