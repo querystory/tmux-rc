@@ -585,8 +585,10 @@ def test_pane_runs_collapse_ticks_and_leave_outages_blank(tmp_path, monkeypatch)
     from openbus.server import app
 
     monkeypatch.setitem(app.state._state, "history", h)
+    monkeypatch.setattr("openbus.server.tmux.server_uid", lambda: "boot:7")
     since = (time.time() - 60) * 1000
-    assert TestClient(app).get(f"/api/history/panes?since={since}").json()["panes"] == []
+    got = TestClient(app).get(f"/api/history/panes?since={since}").json()
+    assert (got["panes"], got["server"]) == ([], "boot:7")  # a client names rows by whole uid
     assert TestClient(app).get("/api/history/panes?since=1e18").status_code == 400
     assert TestClient(app).get("/api/history/panes?since=nan").status_code == 400
 def _seed_pre_hash_db(path, payloads: list[str]) -> None:

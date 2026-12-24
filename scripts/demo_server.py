@@ -165,8 +165,8 @@ class DemoHistory(demo.History):
     def chart(self, *args, **kwargs):
         return json.dumps(self.query(*args, **kwargs)).encode()
 
-    def pane_runs(self, since, now=None):  # noqa: ARG002 - the fleet's clock, never this one
-        return super().pane_runs(since, demo.NOW)
+    def pane_runs(self, since, now=None, server=""):  # noqa: ARG002 - the fleet's clock and server, never this host's
+        return super().pane_runs(since, demo.NOW, "demo")
 
 
 def _expunge_demo(root: Path):

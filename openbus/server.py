@@ -1036,7 +1036,7 @@ def get_history(window: str = "24h", lead: str | None = None, before: float | No
 def get_pane_runs(since: float):
     """Each pane's states since `since` (epoch ms; the client's midnight): history.pane_runs."""
     try:
-        return _history().pane_runs(since / 1000)
+        return _history().pane_runs(since / 1000, server=tmux.server_uid())
     except ValueError:
         raise HTTPException(400, "since is epoch milliseconds within the last 26 hours") from None
 
