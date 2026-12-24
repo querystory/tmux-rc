@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
-import ctypes
 import gc
 import hashlib
 import io
@@ -665,19 +664,8 @@ async def _settle_heap(watcher) -> None:
     gc.freeze()
 
 
-def _cap_arenas() -> bool:
-    """Two malloc arenas, always: a fixed setting of the daemon, not a knob. glibc gives
-    threads their own arenas, up to 8 per core, and each keeps what its threads freed: with
-    the daemon's dozens of worker threads its memory crept up for hours. On a 236-pane fleet
-    over 15 minutes: 297 -> 308MB by default, 221 -> 226MB with two."""
-    with suppress(AttributeError):  # not glibc (macOS, musl): nothing to cap
-        return ctypes.CDLL(None).mallopt(-8, 2) == 1  # M_ARENA_MAX
-    return False
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    _cap_arenas()  # in the serving process (reload's is not main's), before its threads
     start_capture()
     target = os.environ.get("TMUXRC_TARGET")
     use_llm = os.environ.get("TMUXRC_NO_LLM") != "1"
