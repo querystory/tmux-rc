@@ -146,16 +146,17 @@ class Usage:
     """Voice duration snapshots + backend usage per response; never price seconds as tokens."""
 
     # _Meter emits from one usage surface whatever the provider is. GPT-Live prices voice
-    # by DURATION rather than audio tokens, and its backend reports no cached input, so
+    # by DURATION rather than audio tokens, so
     # these are zeros rather than absent: a missing attribute would crash the shared emit
     # path, while a zero is the honest number. The seconds it does bill travel in
     # meter.details.
-    audio_in = audio_out = cached = 0
+    audio_in = audio_out = 0
+    unpriced = False  # it does not start without its rates
     split = live_providers.Split(*[0] * len(live_providers.Split._fields))
 
     def __init__(self, backend):
         self.seconds = 0.0
-        self.in_tokens = self.out_tokens = 0
+        self.in_tokens = self.cached = self.out_tokens = 0
         self.backend_cost = 0.0
         self.final = False
         self.seen = set()
@@ -206,6 +207,7 @@ class Usage:
                 (incoming - cached) * i + cached * c + written * i * 0.25 + outgoing * o
             ) / 1e6
             self.in_tokens += incoming
+            self.cached += cached
             self.out_tokens += outgoing
 
     def cost(self):

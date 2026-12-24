@@ -1426,6 +1426,11 @@ def test_live_usage_is_cumulative_not_summed():
     u.set(P.gemini_usage(_Usage(prompt=100, resp=50)))
     u.set(P.gemini_usage(_Usage(prompt=300, resp=120)))
     assert u.in_tokens == 300 and u.out_tokens == 120
+    u.connecting()  # a reconnect counts from zero, on top of what was used
+    assert u.in_tokens == 300
+    u.set(P.gemini_usage(_Usage(prompt=40, resp=10)))
+    u.set(P.gemini_usage(_Usage(prompt=50, resp=20)))
+    assert u.in_tokens == 350 and u.out_tokens == 140
 
 
 def test_meter_emits_per_turn_and_folds_into_totals(monkeypatch):
@@ -1446,7 +1451,7 @@ def test_meter_emits_per_turn_and_folds_into_totals(monkeypatch):
     assert emitted[-1]["cost"] == m.usage.cost() and emitted[-1]["cached_tokens"] == 0
     # Session cost is folded into the status-bar totals exactly once, at finish().
     assert folded == {"in_tokens": 200, "cached": 0, "out_tokens": 80, "cost": m.usage.cost(),
-                      "provider": "vertex", "model": P._DEFAULT[0].model}
+                      "unpriced": False, "provider": "vertex", "model": P._DEFAULT[0].model}
 
 
 def test_screen_tail_is_plain_text():

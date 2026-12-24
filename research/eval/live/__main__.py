@@ -23,7 +23,7 @@ from unittest import mock
 import httpx
 from dotenv import load_dotenv
 
-from openbus import gpt_live, live, live_chat, live_providers, llm
+from openbus import gpt_live, live, live_chat, live_providers
 from openbus.live_providers import LiveModel, Split, ToolCall
 
 from .. import use_daemon_google
@@ -56,18 +56,21 @@ class Backend(live_chat._Chat):  # the text sessions' own tool loop
         })
         r.raise_for_status()
         body = r.json()
+        u = body.get("usage") or {}
+        cached = (u.get("input_tokens_details") or {}).get("cached_tokens", 0)
+        usage = Split(u.get("input_tokens", 0) - cached, u.get("output_tokens", 0),
+                      0, 0, cached, 0)
         if body.get("status") != "completed":  # a cut-off reply is a failed turn, not acted on
-            raise RuntimeError(f"response {body.get('status')}")
+            e = RuntimeError(f"response {body.get('status')}")
+            e.usage = usage  # billed all the same (_Chat.events)
+            raise e
         out = [{k: v for k, v in o.items() if k not in {"id", "status"}} for o in body["output"]]
         self.history += out
         reply = "".join(c.get("text", "") for o in out if o["type"] == "message"
                         for c in o["content"])
         calls = [ToolCall(o["call_id"], o["name"], live_providers._args(o["arguments"]))
                  for o in out if o["type"] == "function_call"]
-        u = body.get("usage") or {}
-        cached = (u.get("input_tokens_details") or {}).get("cached_tokens", 0)
-        return reply, calls, Split(u.get("input_tokens", 0) - cached,
-                                   u.get("output_tokens", 0), 0, 0, cached, 0)
+        return reply, calls, usage
 
     def _results(self, answers) -> None:
         self.history += [{"type": "function_call_output", "call_id": c.id,
@@ -95,16 +98,19 @@ def _backend(model: str) -> str:
             else "anthropic" if model.startswith("claude") else "openai")
 
 
-def _rates(model: str) -> Split:
-    """Its price in the Live Mode table, else its list price; zeros, so plainly unpriced,
-    for a model with neither."""
+def _rates(model: str) -> tuple[Split, frozenset]:
+    """The rates its Live Mode table entry states, the others at its list price; zero, and
+    named in the set of unpriced ones, where it has neither. Never another model's."""
     if model == gpt_live.BACKEND:
         text_in, cached, text_out = gpt_live.BACKEND_RATES
-        return Split(text_in, text_out, 0, 0, cached, 0)
-    text_in, text_out = llm.list_price(model)
-    return next((m.rates for m in live_providers.models()
-                 if (m.model, m.backend) == (model, _backend(model))),
-                Split(text_in, text_out, 0, 0, text_in * 0.1, 0))
+        return Split(text_in, text_out, 0, 0, cached, 0), frozenset()
+    backend = _backend(model)
+    if own := next((m for m in live_providers.models()
+                    if (m.model, m.backend) == (model, backend)), None):
+        return own.rates._replace(**dict.fromkeys(own.guessed, 0)), own.guessed
+    if listed := live_providers.list_rates(model, backend):
+        return listed, frozenset()
+    return Split(*[0] * len(Split._fields)), frozenset(Split._fields)
 
 
 async def _run(case: dict, model: LiveModel, connect) -> list[dict]:
@@ -207,12 +213,14 @@ def main() -> int:
         ap.error(f"{args.cases or 'cases.json'}: {e}")
     if problem := _invalid(every):  # before any model session: a bad case would cost a run
         ap.error(problem)
-    load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
+    if _backend(args.model) != "vertex-chat":  # Gemini's account is settled above
+        load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
 
     selected = [c for c in every if args.case in (None, c["name"])]
     if not selected:
         ap.error(f"no case named {args.case}")
-    model = LiveModel(args.model, args.model, _backend(args.model), _rates(args.model))
+    rates, unpriced = _rates(args.model)
+    model = LiveModel(args.model, args.model, _backend(args.model), rates, guessed=unpriced)
     load = live._load_prompt
     prompt = args.prompt.read_text(encoding="utf-8") if args.prompt else None
     with mock.patch.object(live, "_load_prompt", lambda name: (

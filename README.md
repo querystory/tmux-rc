@@ -477,7 +477,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_PREFER_IPV4` | `1` | outbound connections prefer IPv4; `0` if your v6 works and v4 does not |
 | `TMUXRC_RELOAD` | `1` from a checkout, `0` installed | restart on source changes (`make dev`); the unit sets `0` |
 | `TMUXRC_LOG_LEVEL` | `INFO` | daemon log level |
-| `TMUXRC_METRICS_LOG` | `~/.local/state/tmux-rc/llm-metrics.jsonl` | per-call cost ledger (JSONL): feature, tokens, cost and errors, no pane text; `make llm-costs` prices each feature a month |
+| `TMUXRC_METRICS_LOG` | `~/.local/state/tmux-rc/llm-metrics.jsonl` | per-call cost ledger (JSONL; a relative path is beside the `.env`): feature, tokens, cost and errors, no pane text; `make llm-costs` prices each feature a month |
 | `TMUXRC_LLM_LOG` | unset (off) | a file to trace the model's inputs and outputs to, for debugging. It holds pane text: owner-only, and emptied whole by Expunge. Past 20 MB it starts over, keeping the first full log beside it as `<file>.1`. Older versions always wrote `/tmp/tmux-rc-llm.log`; tmux-rc no longer touches that file, Expunge included, so delete it if you don't want it |
 | `TMUXRC_LLM_CAPTURE` | unset (off) | a file to capture whole model calls to, for `make llm-replay` (see Replaying calls). Holds pane text and is kept like `TMUXRC_LLM_LOG`: owner-only, emptied by Expunge, `<file>.1` past 20 MB |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` | unset | OTLP/gRPC receiver for per-call telemetry, and its `authorization=Bearer <token>`; unset = off |

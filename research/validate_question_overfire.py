@@ -25,10 +25,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .eval import use_daemon_google
+
+if __name__ == "__main__":  # before openbus.llm reads the daemon's model and price, once
+    use_daemon_google()
+
 from openbus.classify import compose_prompt, parser_prompt
 from openbus.llm import _MODEL, _client, _record, _tokens_cost, provider
-
-from .eval import use_daemon_google
 
 _HERE = Path(__file__).parent
 _SAMPLES = _HERE / "samples"
@@ -70,7 +73,6 @@ GENUINE_PROMPT_FIXTURE = _HERE / "samples" / "genuine_permission_prompt.txt"
 def _classify(text: str, prompt: str) -> dict:
     from google.genai import types
 
-    use_daemon_google()
     resp = _client().models.generate_content(
         model=_MODEL,
         contents=[text],

@@ -9,6 +9,11 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+from .. import use_daemon_google
+
+if __name__ == "__main__":  # before openbus.llm reads the daemon's model and price, once
+    use_daemon_google()
+
 from openbus import llm, report, stale
 
 CASES = json.loads(Path(__file__).with_name("cases.json").read_text())
@@ -49,8 +54,10 @@ def replaced(case: dict) -> str:
 
 def main() -> int:
     failed = 0
+    ask = llm.classify_text  # its calls are this eval's, not the daemon's reports
     with patch.object(stale, "recall", lambda *_: None), \
-            patch.object(stale, "remember", lambda *_: None):
+            patch.object(stale, "remember", lambda *_: None), \
+            patch.object(llm, "classify_text", lambda *a, **k: ask(*a, **{**k, "kind": "eval"})):
         for kind, judge in (("left", left), ("replaced", replaced)):
             for case in CASES[kind]:
                 wrong = judge(case)

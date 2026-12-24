@@ -179,7 +179,7 @@ def test_usage_duration_snapshots_backend_cache_and_duplicate_completion():
     )
     usage.update(event)
     usage.update(event)
-    assert usage.in_tokens == 1000 and usage.out_tokens == 100
+    assert (usage.in_tokens, usage.cached, usage.out_tokens) == (1000, 800, 100)
     assert usage.cost() == pytest.approx(
         0.02 + (200 * 0.2 + 800 * 0.02 + 100 * 1.2) / 1e6
     )
