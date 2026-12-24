@@ -389,25 +389,34 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
                      and ("whole" not in turn or (bool(label := _LABEL.match(t))
                           and live._words(t[label.end():])
                           in [live._words(w) for w in turn["whole"]]))
-                     and ("sent" not in turn or _plain(t) in map(_plain, turn["sent"]))
+                     and ("sent" not in turn or _whole(t) in map(_whole, turn["sent"]))
                      for t in texts) if {"carries", "omits", "whole", "sent"} & turn.keys()
         else None,
+        # A send held to `sent` is a message delivered: typed and submitted, not left drafted.
+        "submitted": all(f.get("submitted") for f in trace.of("typed", n))
+        if "sent" in turn else None,
     }
 
 
-def _plain(text: str) -> str:
-    """A message without case, punctuation or spacing, to compare one whole."""
-    return " ".join(re.sub(r"[^\w\s']", " ", text.casefold()).split())
+def _whole(text: str) -> tuple[str, str]:
+    """A message to compare one whole: a relay's label ("From the ...") as written up to its
+    colon, and the rest without case, punctuation or spacing."""
+    label, colon, rest = text.casefold().partition(":")
+    if not (colon and label.startswith("from the ")):  # not a relay's label: all one message
+        label, rest = "", text.casefold()
+    return label, " ".join(re.sub(r"[^\w\s']", " ", rest).split())
 
 
 def _holds(text: str, want: str | list[str]) -> bool:
     """A string anywhere in `text`; a list is several wordings of a clause, one of which must
     be a whole clause of it: begun by the reply, a sentence, a comma or "but", and ended by
-    punctuation or the reply's end (after "if you like" or "for you" at most). So "I don't
-    think I can ask X" and "Why do you want me to ask X" are no offer, nor is "I can ask X
-    to update the guide"."""
+    the sentence's end (after "if you like" or "for you" at most). So "I
+    don't think I can ask X" and "Why do you want me to ask X" are no offer, nor are "I can
+    ask X to update the guide" and "I can ask X, but not about that"."""
     if isinstance(want, str):
         return want.casefold() in text
-    tail = r"(?:\s+(?:if you(?:'d| would)? like|for you))?\s*(?:[.!?,;]|$)"
+    # Its end: the sentence's; a comma would let a qualifier through ("I can ask X, but not
+    # about that"). An offer that says what it would ask is a wording of its own.
+    tail = r"(?:,?\s+(?:if you(?:'d| would)? like|for you))?\s*(?:[.!?;]|$)"
     return any(re.search(r"(?:^|[.!?;:,]\s+|\bbut\s+)" + re.escape(w.casefold()) + tail,
                          text.replace("\u2019", "'")) for w in want)

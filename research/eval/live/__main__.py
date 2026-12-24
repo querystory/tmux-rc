@@ -128,7 +128,8 @@ def _completed(trace, n: int) -> bool:
 
 def _passed(turns: list[dict]) -> bool:
     return all(t["completed"] and t[k] is not False
-               for t in turns for k in ("target", "sends", "answered", "relay", "snoozed"))
+               for t in turns for k in ("target", "sends", "answered", "relay", "snoozed",
+                                        "submitted"))
 
 
 # The checks score() reads; any other key in a turn would pass unchecked, so it is refused.
@@ -173,6 +174,8 @@ def _invalid(every: list) -> str | None:
             if extra := set(t) - _CHECKS - {"say", "sends"}:
                 return f"{where}: {sorted(extra)} are not checks the scorer reads"
             for key in _CHECKS & set(t) - {"snoozes"}:  # a {pane: hours} map, not a list
+                if key == "sent" and not t[key] and (sends if count(sends) else sends[0]):
+                    return f"{where}: sent needs a message to accept"
                 if not (isinstance(t[key], list) and all(
                         words(x) or (key == "answer" and isinstance(x, list) and x
                         and all(map(words, x))) for x in t[key])):
@@ -221,14 +224,15 @@ def main() -> int:
                    for c in selected}
 
     width = max(map(len, results))
-    print(f"{'case':<{width}}  pass  target  sends  answered  relay  snoozed")
+    print(f"{'case':<{width}}  pass  target  sends  answered  relay  snoozed  submitted")
     for name, runs in results.items():
         def tally(key, runs=runs):
             scored = [all(t[key] is not False for t in r) for r in runs
                       if any(t[key] is not None for t in r)]
             return f"{sum(scored)}/{len(scored)}" if scored else "-"
         print(f"{name:<{width}}  {sum(map(_passed, runs))}/{len(runs):<3} {tally('target'):<7} "
-              f"{tally('sends'):<6} {tally('answered'):<9} {tally('relay'):<6} {tally('snoozed')}")
+              f"{tally('sends'):<6} {tally('answered'):<9} {tally('relay'):<6} "
+              f"{tally('snoozed'):<8} {tally('submitted')}")
         for r in runs:
             for t in r if not _passed(r) else ():
                 snoozed = "" if t["snoozed"] else f" snoozed {t['snoozes']}, wanted {t['wanted']}"
