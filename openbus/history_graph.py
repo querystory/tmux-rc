@@ -1,0 +1,317 @@
+"""`tmux-rc history-graph`: the last few days of your agent sessions as one picture, in the
+format of the fleet charts people post. You and your agents sit in boxes at the top, every
+session is a circle below, and lines join each session to whoever started it and to the
+sessions it shares a PR, a branch or a parent with. It reads the agent-history index and
+local git only: no network, no GitHub, no model call. docs/history-graph.md has the why."""
+
+import argparse
+import collections
+import functools
+import html
+import itertools
+import json
+import math
+import random
+import shutil
+import string
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from . import agent_history
+from .worktrees import _git, repo_name
+
+W, PAD, TOP, BOX_H, GAP = 1500, 60, 150, 60, 4
+CAP = 12  # a key more sessions share links each only to the biggest, or it draws a hairball
+GREEN, SLATE, GREY, OTHER = "#1f5c3a", "#46536a", "#6b6b6b", "#bab0ac"
+COLOURS = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b07aa1",
+           "#ff9da7", "#9c755f")
+TRUNK = {"main", "master", "HEAD"}  # every session shares these: not a link
+TEMP = {"/tmp", "/var/tmp", tempfile.gettempdir()}
+
+
+@functools.cache
+def _repo(cwd: str) -> str:
+    """The repository a session ran in, a worktree folded into its own; a folder that is
+    gone (a removed worktree) asks its nearest surviving parent."""
+    if _throwaway(cwd):
+        return "temp folders"
+    near = next((p for p in (Path(cwd), *Path(cwd).parents) if p.is_dir()), Path("/"))
+    common = _git("-C", str(near), "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return repo_name(str(near), Path(common.strip())) if common else Path(cwd).name or "/"
+
+
+def _throwaway(cwd: str) -> bool:
+    """A system temp folder. Nothing on disk says who started an Antigravity or Freehand
+    run, but a batch of them runs in fresh temp folders and a person seldom opens one
+    there, so a session in one counts as an agent's."""
+    return any(cwd == t or cwd.startswith(t + "/") for t in TEMP)
+
+
+def sessions(days: int) -> list[dict]:
+    """A circle per session active in the last `days`, from the index, except that headless
+    runs (Codex's exec, Claude's -p) and their subagents fold into one circle per repository
+    and branch: a loop of review passes is one job, as a CI chart folds one job's runs. Size
+    is the transcripts' bytes, mostly tool output: the nearest thing on disk to work done."""
+    since, found = time.time() - days * 86400, []
+    for e in agent_history._entries():  # noqa: SLF001 - the index's documented reader
+        if agent_history._when(e.get("last_active")) < since or not e.get("cwd"):  # noqa: SLF001
+            continue
+        try:
+            size = Path(e["source"]).stat().st_size
+        except (KeyError, TypeError, OSError):
+            size = 0
+        repo, parent = _repo(e["cwd"]), e.get("parent_session")
+        entry = str(e.get("entrypoint", ""))  # Claude's sdk-*, Codex's exec, Freehand's
+        branches = [b for b in e.get("branches") or [] if b not in TRUNK]
+        found.append({
+            "id": f"{parent}/{e['session_id']}" if parent else e["session_id"],
+            "sid": e["session_id"], "parent": parent, "repo": repo, "size": size, "runs": 1,
+            "title": e.get("title") or "", "messages": e.get("messages") or 0,
+            "headless": entry.startswith("sdk") or entry in ("exec", "headless")
+                        or _throwaway(e["cwd"]),
+            "where": f"loop:{repo}:{branches[0] if branches else ''}",
+            "keys": {*(e.get("prs") or []), *(f"{repo}:{b}" for b in branches)}})
+    tops = {n["sid"]: n for n in found if not n["parent"]}
+    out, loops = [], {}
+    for n in found:
+        root = tops.get(n["parent"], n)
+        n["steered"] = n is root and bool(n["messages"]) and not n["headless"]
+        if not root["headless"]:
+            out.append(n)
+            continue
+        if root["where"] not in loops:
+            loops[root["where"]] = loop = {**root, "id": root["where"], "parent": None,
+                                           "size": 0, "runs": 0, "keys": set(), "title": "",
+                                           "steered": False}
+            out.append(loop)
+        loop = loops[root["where"]]
+        loop["size"], loop["runs"] = loop["size"] + n["size"], loop["runs"] + 1
+        loop["keys"] |= n["keys"]
+    return out
+
+
+def _areas(nodes: list[dict], names: dict | None) -> list[str]:
+    """Name each node's area, biggest first: its repository, or with `names` (censored)
+    the name it maps to, else Project A, B, ... Past nine, areas fold into Other."""
+    work = collections.Counter()
+    for n in nodes:
+        work[n["repo"]] += n["size"] + 1
+    letters = (f"Project {''.join(p)}" for k in (1, 2)
+               for p in itertools.product(string.ascii_uppercase, repeat=k))
+    label = {r: r if names is None else names.get(r) or next(letters)
+             for r, _ in work.most_common()}
+    area_work = collections.Counter()
+    for r, w in work.items():
+        area_work[label[r]] += w
+    kept = [a for a, _ in area_work.most_common(len(COLOURS))]
+    for n in nodes:
+        n["area"] = label[n["repo"]] if label[n["repo"]] in kept else "Other"
+    return kept + ["Other"] * any(n["area"] == "Other" for n in nodes)
+
+
+def _edges(nodes: list[dict]) -> collections.Counter:
+    """{(a, b): how many keys they share}: PRs, branches, and a subagent's parent."""
+    members, weight = collections.defaultdict(list), collections.Counter()
+    ids = {n["id"] for n in nodes}
+    for n in nodes:
+        for k in n["keys"]:
+            members[k].append(n)
+    for ms in members.values():
+        hub = max(ms, key=lambda n: n["size"])
+        pairs = ([(hub, m) for m in ms if m is not hub] if len(ms) > CAP
+                 else itertools.combinations(ms, 2))
+        for a, b in pairs:
+            weight[tuple(sorted((a["id"], b["id"])))] += 1
+    for n in nodes:
+        if n["parent"] in ids:
+            weight[tuple(sorted((n["id"], n["parent"])))] += 1
+    return weight
+
+
+def _radius(n: dict) -> float:
+    """Log scale: transcripts run from kilobytes to hundreds of megabytes."""
+    return 3 + 4 * math.log2(1 + n["size"] / 20000)
+
+
+def _pack(radii: list[float]) -> list[tuple[float, float]]:
+    """Each circle at the first free point of a spiral out from the centre, in order, as a
+    word cloud places words: no physics, so no numpy, and the same input draws the same."""
+    cell = 2 * max(radii) + GAP
+    grid, out, theta = collections.defaultdict(list), [], 0.0
+    for r in radii:
+        theta = max(0.0, theta - 2 * math.pi)  # a turn back: a small one may fit a gap
+        while True:
+            x, y = 1.6 * theta * math.cos(theta), 1.6 * theta * math.sin(theta)
+            gx, gy = int(x // cell), int(y // cell)
+            if all(math.hypot(x - ox, y - oy) >= r + orr + GAP for i in (-1, 0, 1)
+                   for j in (-1, 0, 1) for ox, oy, orr in grid[gx + i, gy + j]):
+                break
+            theta += max(2, r / 2) / max(1.6 * theta, 3)  # a few px along the curve per try
+        grid[gx, gy].append((x, y, r))
+        out.append((x, y))
+    return out
+
+
+def _layout(nodes: list[dict], edges, areas: list[str]) -> tuple[float, list]:
+    """Set each node's x, y and r: an area is one packed blob, its linked sessions side by
+    side; blobs fill rows, biggest first. Returns the bottom of the last row and where each
+    area's name goes."""
+    group = {n["id"]: n["id"] for n in nodes}  # union-find: linked sessions pack together
+    def find(i):
+        while group[i] != i:
+            group[i] = i = group[group[i]]
+        return i
+    for a, b in edges:
+        group[find(a)] = find(b)
+    weight = collections.Counter()
+    for n in nodes:
+        n["r"] = _radius(n)
+        weight[find(n["id"])] += n["size"]
+    # Shrink every circle alike until the biggest area, packed about 60% full, fits a row.
+    need = max(2 * math.sqrt(sum((n["r"] + GAP) ** 2 for n in nodes if n["area"] == a) / 0.6)
+               for a in areas)
+    for n in nodes:
+        n["r"] *= min(1.0, (W - 2 * PAD) / need)
+    blobs = []
+    for area in areas:
+        ms = sorted((n for n in nodes if n["area"] == area),
+                    key=lambda n: (-weight[find(n["id"])], find(n["id"]), -n["size"]))
+        for n, (x, y) in zip(ms, _pack([n["r"] for n in ms]), strict=True):
+            n["x"], n["y"] = x, y
+        x0, x1 = min(n["x"] - n["r"] for n in ms), max(n["x"] + n["r"] for n in ms)
+        y0, y1 = min(n["y"] - n["r"] for n in ms), max(n["y"] + n["r"] for n in ms)
+        blobs.append((area, ms, x0, y0, max(x1 - x0, 9 * len(area) + 20), y1 - y0))
+    y, rows, labels = TOP + BOX_H + 120, [[]], []
+    for blob in blobs:
+        if rows[-1] and sum(b[4] for b in rows[-1]) + 50 * len(rows[-1]) + blob[4] > W - 2 * PAD:
+            rows.append([])
+        rows[-1].append(blob)
+    for row in rows:
+        x = (W - sum(b[4] for b in row) - 50 * (len(row) - 1)) / 2
+        for area, ms, x0, y0, w, _ in row:
+            dx = x - x0 + (w - (max(n["x"] + n["r"] for n in ms) - x0)) / 2
+            for n in ms:
+                n["x"], n["y"] = n["x"] + dx, n["y"] + y + 30 - y0
+            labels.append((x + w / 2, y + 12, area))
+            x += w + 50
+        y += max(b[5] for b in row) + 90
+    return y, labels
+
+
+def _text(x, y, body, size, fill="#333", extra="") -> str:
+    return (f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{fill}" {extra}>'
+            f'{html.escape(str(body))}</text>')
+
+
+def _path(d, stroke, width, opacity) -> str:
+    return (f'<path d="{d}" fill="none" stroke="{stroke}" stroke-width="{width:.1f}" '
+            f'opacity="{opacity:.2f}"/>')
+
+
+def _titles(steered: list[dict]) -> dict:
+    """{id: (x, y, anchor, title)} for the busiest sessions you steered: each title beside,
+    before, above or below its circle, wherever it covers no other title or titled circle,
+    and left out where none is free."""
+    def box(x, y, anchor, width):
+        x0 = x - {"start": 0, "end": width, "middle": width / 2}[anchor]
+        return x0 - 3, y - 15, x0 + width + 3, y + 6
+    busiest = sorted((n for n in steered if n["title"]), key=lambda n: -n["messages"])[:12]
+    taken = [(n["x"] - n["r"], n["y"] - n["r"], n["x"] + n["r"], n["y"] + n["r"]) for n in busiest]
+    out = {}
+    for n in busiest:
+        title, (x, y, r) = n["title"][:48], (n["x"], n["y"], n["r"])
+        for spot in ((x + r + 5, y + 5, "start"), (x - r - 5, y + 5, "end"),
+                     (x, y - r - 6, "middle"), (x, y + r + 18, "middle")):
+            b = box(*spot, 8.5 * len(title))
+            if b[0] > PAD / 2 and b[2] < W - PAD / 2 and not any(
+                    b[0] < q[2] and q[0] < b[2] and b[1] < q[3] and q[1] < b[3] for q in taken):
+                taken.append(b)
+                out[n["id"]] = (*spot, title)
+                break
+    return out
+
+
+def draw(nodes: list[dict], days: int, names: dict | None = None) -> str:
+    """The SVG. `names` set means censored: areas by that map or by letter, no titles."""
+    areas, edges = _areas(nodes, names), _edges(nodes)
+    bottom, labels = _layout(nodes, edges, areas)
+    colour = dict(zip(areas, COLOURS, strict=False)) | {"Other": OTHER}
+    by_id = {n["id"]: n for n in nodes}
+    steered = [n for n in nodes if n["steered"]]
+    agents = [n for n in nodes if not n["steered"]]
+    msgs, started = sum(n["messages"] for n in steered), sum(n["runs"] for n in agents)
+    prs = {k for n in nodes for k in n["keys"] if "/pull/" in k}
+    height, bold = bottom + 110, 'font-weight="700"'
+    s = [(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {height:.0f}" width="{W}" '
+          f'height="{height:.0f}" font-family="Inter, Helvetica Neue, Arial, sans-serif">'),
+         f'<rect width="{W}" height="{height:.0f}" fill="#fff"/>',
+         _text(PAD, 70, f"{sum(n['runs'] for n in nodes):,} agent sessions in {days} days", 38,
+               "#111", bold),
+         _text(PAD, 106, f"I typed {msgs:,} messages into {len(steered):,} of them; my agents "
+               f"started the other {started:,}. {len(prs):,} pull requests.", 20, "#555")]
+    span = W - 2 * PAD - 40
+    wh = min(span - 300, max(300, span * len(steered) / max(1, len(nodes))))
+    boxes = [(GREEN, "#2e8b57", "Me", len(steered), PAD, wh, steered, 0.45),
+             (SLATE, SLATE, "My agents", started, PAD + wh + 40, span - wh, agents, 0.08)]
+    rng = random.Random(7)
+    for _, line, _, _, x, w, targets, opacity in boxes:
+        for n in targets:
+            bx, by, cx, cy = x + 14 + rng.random() * (w - 28), TOP + BOX_H, n["x"], n["y"] - n["r"]
+            mid = (cy - by) * 0.55
+            s.append(_path(f"M{bx:.1f},{by} C{bx:.1f},{by + mid:.1f} {cx:.1f},{cy - mid * .6:.1f} "
+                           f"{cx:.1f},{cy:.1f}", line, 1, opacity))
+    for (a, b), k in edges.items():
+        (x1, y1), (x2, y2) = (by_id[a]["x"], by_id[a]["y"]), (by_id[b]["x"], by_id[b]["y"])
+        mx, my = (x1 + x2) / 2 + (y2 - y1) * 0.12, (y1 + y2) / 2 - (x2 - x1) * 0.12
+        s.append(_path(f"M{x1:.1f},{y1:.1f} Q{mx:.1f},{my:.1f} {x2:.1f},{y2:.1f}", GREY,
+                       min(3.5, 0.6 + 0.5 * k), min(.55, .16 + .07 * k)))
+    middle = 'text-anchor="middle"'
+    for fill, _, name, count, x, w, _, _ in boxes:
+        rect = f'x="{x:.0f}" y="{TOP}" width="{w:.0f}" height="{BOX_H}"'
+        s += [f'<rect {rect} rx="6" fill="{fill}"/>',
+              _text(x + w / 2, TOP + 26, name, 21, "#fff", f"{bold} {middle}"),
+              _text(x + w / 2, TOP + 48, f"{count:,} sessions", 15, "#e6efe9", middle)]
+    titled = _titles(steered) if names is None else {}  # censored: no titles
+    s += [f'<circle cx="{n["x"]:.1f}" cy="{n["y"]:.1f}" r="{n["r"]:.1f}" '
+          f'fill="{colour[n["area"]]}" fill-opacity="{1 if n["steered"] else 0.45}" '
+          f'stroke="{"#111" if n["id"] in titled else "#fff"}" '
+          f'stroke-width="{2 if n["id"] in titled else 0.8}"/>' for n in nodes]
+    s += [_text(x, y, area, 17, colour[area], f"{bold} {middle}") for x, y, area in labels]
+    halo = 'stroke="#fff" stroke-width="3.5" paint-order="stroke"'
+    s += [_text(x, y, title, 14, "#111", f'{bold} text-anchor="{anchor}" {halo}')
+          for x, y, anchor, title in titled.values()]
+    s += [_text(PAD, height - 50, "Circle: a session, sized by its transcript; solid if I typed "
+                "into it, pale if an agent started it, one for all headless runs on a branch. "
+                "Green and slate lines: who started it.", 16),
+          _text(PAD, height - 24, "Grey line: two sessions share a pull request, a branch or a "
+                f"parent; a key over {CAP} sessions share links each only to the biggest.", 16),
+          "</svg>"]
+    return "\n".join(s)
+
+
+def cli(argv: list[str]) -> None:
+    """`tmux-rc history-graph [--days N] [--censor [MAP]] [-o OUT.svg]`."""
+    p = argparse.ArgumentParser(prog="tmux-rc history-graph", description="Draw your agent "
+                                "sessions of the last days as an SVG, and a PNG with rsvg-convert.")
+    p.add_argument("--days", type=int, default=7)
+    p.add_argument("--censor", nargs="?", const="", metavar="MAP", help="for posting: no session "
+                   "titles, and repositories renamed by MAP, a JSON object of repository to the "
+                   "name to show (map a public one to itself), else Project A, B, ...")
+    p.add_argument("-o", "--out", type=Path, default=Path("history-graph.svg"))
+    a = p.parse_args(argv)
+    names = json.loads(Path(a.censor).read_text()) if a.censor else {} if a.censor == "" else None
+    agent_history.reconcile()  # Codex sessions reach the index only this way
+    nodes = sessions(a.days)
+    if not nodes:
+        p.error("no sessions in the agent-history index for those days: build agent-history "
+                "(agent-history/README.md), then run `agent-history reconcile`")
+    a.out.write_text(draw(nodes, a.days, names))
+    sys.stdout.write(f"{a.out}\n")
+    if shutil.which("rsvg-convert"):
+        png = a.out.with_suffix(".png")
+        made = subprocess.run(["rsvg-convert", "-o", str(png), str(a.out)], check=False)
+        if made.returncode == 0:
+            sys.stdout.write(f"{png}\n")
