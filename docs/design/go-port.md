@@ -190,8 +190,10 @@ golden-file test corpus of real captures neutralizes.
 
 ## The tmux question (the decision that matters most)
 
-We currently shell out to the tmux CLI: one `capture-pane` per pane per tick, plus
-`send-keys` on input. The user asked specifically whether Go should keep doing that, move
+When this was written we shelled out to the tmux CLI: one `capture-pane` per pane per
+tick, plus `send-keys` on input. (Since then a tick batches its captures, about one tmux
+process per 16 panes, still one-shot and unattached; see `tmux.capture_panes`. The cost
+figures below are that earlier baseline.) The user asked specifically whether Go should keep doing that, move
 to **control mode** (`tmux -CC`, the `%begin`/`%output` protocol), or use a **library**.
 Verdict first, then why.
 
