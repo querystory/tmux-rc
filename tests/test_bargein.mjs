@@ -1,0 +1,55 @@
+// The phone's barge-in detector (web/m/bargein.js) on synthetic mic and playback levels.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { bargeIn, FRAME_S } from "../web/m/bargein.js";
+
+// A repeatable wobble, so a "noisy" frame is never the same twice.
+function noise(seed) {
+  let x = seed;
+  return () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648);
+}
+// Live's voice: syllables of 0.3 and pauses of 0.02, 100 ms each.
+const voice = (i) => (Math.floor(i * FRAME_S * 10) % 2 ? 0.02 : 0.3);
+const run = (frames) => {
+  const heard = bargeIn(), acts = [];
+  frames.forEach(([level, played], i) => {
+    const act = heard(level, played);
+    if (act) acts.push([act, Math.round(i * FRAME_S * 1000)]);
+  });
+  return acts;
+};
+
+test("Live's own voice leaking back into the mic never counts as the user", () => {
+  const r = noise(1);
+  for (const leak of [0.05, 0.3]) {  // a good echo canceller, and a poor one
+    const frames = Array.from({length: 500}, (_, i) => [leak * voice(i) * (0.8 + 0.4 * r()) + 0.001, voice(i)]);
+    assert.deepEqual(run(frames), []);
+  }
+});
+
+test("a quiet speaker in a quiet room is heard at once and stops Live a quarter second in", () => {
+  const frames = [...Array.from({length: 100}, () => [0.0008, 0]),
+                  ...Array.from({length: 20}, () => [0.006, 0])];
+  assert.deepEqual(run(frames), [["duck", 2000], ["stop", 2240]]);
+});
+
+test("a noisy room is the room: only someone talking over it counts", () => {
+  const r = noise(2);
+  const room = () => 0.03 * (0.5 + r());
+  const frames = [...Array.from({length: 500}, () => [room(), 0]),
+                  ...Array.from({length: 20}, () => [0.25 + room(), 0])];
+  assert.deepEqual(run(frames), [["duck", 10000], ["stop", 10240]]);
+});
+
+test("the user talking over Live, through the leak, is heard", () => {
+  const frames = [...Array.from({length: 250}, (_, i) => [0.1 * voice(i) + 0.001, voice(i)]),
+                  ...Array.from({length: 20}, (_, i) => [0.3 + 0.1 * voice(i), voice(i)])];
+  assert.deepEqual(run(frames).map(([act]) => act), ["duck", "stop"]);
+});
+
+test("a cough ducks Live and gives it back; the end of speech is told once", () => {
+  const quiet = (n) => Array.from({length: n}, () => [0.001, 0]);
+  const loud = (n) => Array.from({length: n}, () => [0.05, 0]);
+  assert.deepEqual(run([...quiet(10), ...loud(3), ...quiet(10)]).map(([a]) => a), ["duck", "release"]);
+  assert.deepEqual(run([...quiet(10), ...loud(20), ...quiet(20)]).map(([a]) => a), ["duck", "stop", "ended"]);
+});

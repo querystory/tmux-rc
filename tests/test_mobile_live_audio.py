@@ -20,7 +20,7 @@ const vm = require("node:vm");
 const { downsampler } = await import(process.argv[2]);
 const rate = Number(process.argv[3]), scale = rate / 16000;
 const source = fs.readFileSync(process.argv[1], "utf8");
-const start = source.indexOf("    let pending = new Float32Array(0), resample;");
+const start = source.indexOf("    let pending = new Float32Array(0), resample");
 const end = source.indexOf("    source.connect(tap);", start);
 assert.ok(start >= 0 && end > start, "capture callback moved; update the extraction");
 const sent = [];
@@ -28,7 +28,7 @@ const current = { muted: false, listening: true, frameMs: 40,
   ws: {readyState: 1, bufferedAmount: 0, send: (wire) => sent.push(JSON.parse(wire))} };
 const tap = {port: {}};
 vm.runInNewContext(source.slice(start, end), {
-  current, run: current, tap, rate, CAPTURE_RATE: 16000, downsampler,
+  current, run: current, tap, rate, CAPTURE_RATE: 16000, downsampler, bargeIn: () => null,
   MIN_FRAME_SAMPLES: 4096, MAX_SOCKET_BACKLOG: 65536, CHAR_CHUNK: 0x8000,
   WebSocket: {OPEN: 1}, btoa: (s) => Buffer.from(s, "binary").toString("base64"),
 });
@@ -85,7 +85,7 @@ def _run_live(body: str, version: dict | None = None) -> None:
     /api/version answers; None is offline."""
     web = Path(__file__).resolve().parents[1] / "web"
     args = [str(web / p) for p in ("m/live.js", "live-close.js", "live-chat.js", "m/composer.js",
-                                 "chat-starters.js", "m/resample.js")]
+                                 "chat-starters.js", "m/resample.js", "m/bargein.js")]
     markdown, model = (json.dumps((web / p).as_uri())
                        for p in ("chat-markdown.js", "m/pane-model.js"))
     script = ("globalThis.requestAnimationFrame = fn => fn();\n"
@@ -202,6 +202,7 @@ document.getElementById = (id) => {
 const window = new EventTarget();
 const audioSession = Object.assign(new EventTarget(), {type: 'auto', state: 'active'});
 const contexts = [], streams = [], sockets = [], outputs = [], locks = [], timers = new Set();
+const worklets = [];
 let initialResumePending = false, initialPlayPending = false;
 class Context {
   constructor() {
@@ -221,7 +222,10 @@ class Context {
     return {stream: {getTracks: () => [this.destinationTrack]}, disconnect() {}};
   }
   createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
-  createGain() { return {gain: {}, connect() {}, disconnect() {}}; }
+  createGain() {
+    const gain = {gain: {value: 1}, connect() {}, disconnect() {}};
+    (this.gains ||= []).push(gain); return gain;
+  }
   // Playback: each source records when it was scheduled and whether it was stopped.
   createBuffer(_channels, length, rate) {
     return {duration: length / rate, getChannelData: () => new Float32Array(length)};
@@ -269,7 +273,9 @@ const unspent = () =>
   +!tapped.has(`chat-tap /__spent-tap/${tapped.get('chat-tap /__tapped-chat')?.at}`);
 const sandbox = {document, window, navigator, caches, Response, AudioContext: Context,
   WebSocket: Socket, appendChatMarkdown, renderChatText, since, paneName, sessionOf,
-  AudioWorkletNode: class { constructor() {this.port = {};} connect() {} disconnect() {} },
+  AudioWorkletNode: class {
+    constructor() {this.port = {}; worklets.push(this);} connect() {} disconnect() {}
+  },
   Audio: class {
     constructor() {this.paused = true; this.pending = initialPlayPending; outputs.push(this);}
     async play() {
@@ -278,7 +284,8 @@ const sandbox = {document, window, navigator, caches, Response, AudioContext: Co
     }
     pause() {this.paused = true; this.onpause?.();}
   },
-  URLSearchParams, atob, location: {protocol: 'https:', host: 'test'},
+  URLSearchParams, atob, btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+  location: {protocol: 'https:', host: 'test'},
   localStorage: {getItem() {}, setItem() {}},
   setTimeout: (fn, ms) => {timers.add(Object.assign(fn, {ms})); return fn;},
   clearTimeout: (fn) => timers.delete(fn)};
@@ -1003,4 +1010,54 @@ for (let i = 0; i < 20; i++) say('audio', tenth);  // a backlog again
 await document.getElementById('voice-mute').onclick();
 before = playing(); say('user_speaking');
 assert.equal(playing(), before);
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_the_user_talking_over_live_ducks_then_stops_it_and_drops_the_rest_of_that_reply():
+    """GPT-Live keeps streaming the reply the user talked over. The phone's mic ducks Live on
+    the user's first loud frame, stops and flushes it a quarter second in, and drops what
+    keeps arriving until the user has finished and the voice falls silent, or a moment
+    passes; then it plays again."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening'})});
+const ctx = contexts[0], duck = ctx.gains[0], tap = worklets[0];
+const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
+const say = (level) => sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(level), sample_rate: 16000})});
+const mic = (level, frames) => { for (let i = 0; i < frames; i++) tap.port.onmessage(
+  {data: new Float32Array(320).fill(level)}); };
+ctx.currentTime = 0;
+for (let i = 0; i < 30; i++) say(3000);  // three seconds of Live queued
+mic(0.001, 25);  // half a second of a quiet room
+assert.equal(duck.gain.value, 1);
+mic(0.05, 1);  // the user starts to talk: ducked at once, nothing stopped
+assert.equal(duck.gain.value, 0.2);
+assert.ok(ctx.sources.every((s) => !s.stopped));
+mic(0.05, 12);  // a quarter second on: everything playing is stopped
+assert.ok(ctx.sources.every((s) => s.stopped));
+assert.equal(duck.gain.value, 1);
+const count = ctx.sources.length;
+for (let i = 0; i < 5; i++) say(3000);  // the cut reply keeps streaming: dropped
+mic(0.05, 20); mic(0.001, 16);  // the user finishes
+say(3000);  // still that reply: dropped
+assert.equal(ctx.sources.length, count);
+say(0);  // the voice falls silent between sentences: playing resumes from here
+say(3000);
+assert.equal(ctx.sources.length, count + 2);
+// A cough ducks and comes back without stopping anything.
+mic(0.001, 10); mic(0.05, 3); mic(0.001, 10);
+assert.equal(duck.gain.value, 1);
+assert.ok(ctx.sources.slice(count).every((s) => !s.stopped));
+// A voice that never falls silent plays again a moment after the user has finished.
+mic(0.05, 15); mic(0.001, 16);
+const stopped = ctx.sources.length;
+say(3000); assert.equal(ctx.sources.length, stopped);
+ctx.currentTime += 2; say(3000); assert.equal(ctx.sources.length, stopped + 1);
+// Muted, the mic hears nothing of the user.
+await document.getElementById('voice-mute').onclick();
+mic(0.05, 20);
+assert.equal(duck.gain.value, 1);
+assert.ok(ctx.sources.slice(stopped).every((s) => !s.stopped));
 """)

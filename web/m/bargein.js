@@ -1,0 +1,39 @@
+// Barge-in from the phone's own echo-cancelled mic, for a voice that sends no interruption
+// event (GPT-Live): the user starting to talk ducks Live at once, and talking on stops it.
+// A caption of their words arrives only once they are transcribed, after the words.
+//
+// Speech is a 20 ms frame well above the room's noise floor, which it learns between words
+// (no fixed loudness, so a quiet speaker counts), and well above what Live's own voice leaks
+// back through the speaker, which it learns while Live talks and the user does not.
+export const FRAME_S = 0.02;
+const OVER_FLOOR = 4; // 12 dB over the room
+const OVER_ECHO = 4; // 12 dB over Live's own voice coming back
+const MIN_LEVEL = 0.002; // -54 dBFS: below it nothing is anyone talking
+const STOP_S = 0.25; // talking on this long stops Live; a cough or a word less only ducks it
+const GAP_S = 0.1; // a pause this short is still the same burst
+const QUIET_S = 0.3; // this long without speech, the user has stopped
+
+export function bargeIn() {
+  let floor = null, echo = 0.25, speech = 0, gap = 0, state = "idle";
+  // `level` is the RMS of one frame of mic; `played`, of the voice Live played just then.
+  // Returns "duck", "release" (it was nothing), "stop", "ended" (the user has finished), or
+  // nothing.
+  return function frame(level, played) {
+    floor ??= Math.max(level, MIN_LEVEL / OVER_FLOOR);
+    const loud = level > Math.max(MIN_LEVEL, floor * OVER_FLOOR, echo * played * OVER_ECHO);
+    if (loud) {
+      floor += 0.001 * (level - floor); // a noise that stays becomes the room, slowly
+      speech += FRAME_S; gap = 0;
+      if (state === "idle") { state = "ducked"; return "duck"; }
+      if (state === "ducked" && speech >= STOP_S) { state = "stopped"; return "stop"; }
+      return undefined;
+    }
+    floor += (level < floor ? 0.3 : 0.02) * (level - floor);
+    if (state === "idle" && played > MIN_LEVEL) echo += 0.05 * (Math.min(level / played, 1) - echo);
+    gap += FRAME_S;
+    if (state === "ducked" && gap > GAP_S) { state = "idle"; speech = 0; return "release"; }
+    if (state === "stopped" && gap >= QUIET_S) { state = "idle"; speech = 0; return "ended"; }
+    if (state === "idle") speech = 0;
+    return undefined;
+  };
+}
