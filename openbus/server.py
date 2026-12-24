@@ -1054,7 +1054,10 @@ class HoldBody(BaseModel):
 @app.post("/api/prs/hold")
 def hold_pr(body: HoldBody):
     """The user's Not yet or Later on a Ready PR (merge_nudge.Nudge.hold)."""
-    return app.state.nudge.hold(body.repo, body.number, body.head, body.reason, body.until)
+    try:
+        return app.state.nudge.hold(body.repo, body.number, body.head, body.reason, body.until)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 @app.get("/api/prs/diff")

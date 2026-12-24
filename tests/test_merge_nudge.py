@@ -122,3 +122,12 @@ def test_a_hold_drops_its_pr_from_the_needs_you_item_at_once(tmp_path):
     now[0] = 40 * H  # 3 is due now, but only a check may say so, and push it
     nudge.hold("example-org/shop", 1, "a", "Split it first", None)
     assert nudge.shown["titles"] == ["#2 Change 2"] and len(sent) == 1
+
+
+def test_a_later_already_over_changes_nothing(tmp_path):
+    now = [20 * H]
+    nudge, _sent = _nudge(tmp_path, now)
+    _look(nudge, _pr(1))
+    with pytest.raises(ValueError, match="passed"):
+        nudge.hold("example-org/shop", 1, "a", "", 20 * H)
+    assert nudge.shown["titles"] == ["#1 Change 1"]

@@ -65,6 +65,8 @@ class Nudge:
         held = {"pr": pr, "head": head, "reason": reason.strip(),
                 "at": self.clock(), "until": until, "kind": "later" if until else "held"}
         with self._lock:  # out of what was told, too: back, however soon, it is news again
+            if until is not None and until <= self.clock():
+                raise ValueError("that time has passed")
             self._change(lambda data: {**data, "holds": [*data.get("holds", []), held][-KEEP:],
                                        "told": [t for t in data.get("told", [])
                                                 if t != f"{pr}@{head}"]})
