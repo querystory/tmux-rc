@@ -244,6 +244,17 @@ def test_model_reads_the_opening_of_the_current_turn(monkeypatch):
         assert "tool row" not in sent[0]
 
 
+def test_turn_opening_keeps_its_marks_from_the_row_the_user_sent():
+    # A dim queued row, its close on the blank row after it: the opening starts at the
+    # request all the same and keeps the dim, balanced.
+    dim, undim = tmux.DIM_OPEN, tmux.DIM_CLOSE
+    head = ["❯ run the tests", f"{dim}queued: push it", undim, *[f"out {i}" for i in range(300)]]
+    screen = [f"{dim}row {i}" if i == 0 else f"row {i}" for i in range(150)] + [undim]
+    view = classify._model_view("\n".join([*head, tmux.VISIBLE_SCREEN, *screen]))
+    assert view.startswith(f"❯ run the tests\n{dim}queued: push it\n{undim}\nout 0\n")
+    assert "\nout 18\nout " not in view and view.count(dim) == view.count(undim) == 2
+
+
 def test_real_tall_pane_moves_its_top_rows_into_history(tmp_path, monkeypatch):
     import shutil
     import subprocess

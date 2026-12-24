@@ -881,6 +881,13 @@ def _reopened(cut: str) -> str:
     return _OPENS[_CLOSES.index(first[1])] + cut if first and first[1] in _CLOSES else cut
 
 
+def _balanced(cut: str) -> str:
+    """A slice of marked text reopened (_reopened), and closed if it ends inside a run."""
+    cut = _reopened(cut)
+    end, last = max((cut.rfind(m), m) for m in _MARKERS)
+    return cut + _CLOSES[_OPENS.index(last)] if end >= 0 and last in _OPENS else cut
+
+
 def _mark_dim(text: str) -> str:
     """Wrap faint/gray runs in DIM markers: a state machine over SGR codes, leaving
     every escape byte in place for _ANSI to strip afterwards."""
@@ -944,9 +951,9 @@ VIEWPORT_ROWS = 150
 # LLM_ROWS inked rows. History is context for the headline, not the live screen, and a
 # tall window's viewport already has 150 rows: sending all 500 of the window's rows, plus
 # 200 of tmux history, in each of a read's three frames (with the prior ones) made a tall
-# pane's read cost several times a short one's. A 52-row window keeps 148 of its 200
-# history rows. Rows are counted as captured, a wrapped line as one: the cut is for cost,
-# and agent TUIs hard-wrap their output.
+# pane's read cost several times a short one's. A screen of 52 inked rows keeps 148 of 200
+# history rows, before any turn opening. Rows are counted as captured, a wrapped line as
+# one: the cut is for cost, and agent TUIs hard-wrap their output.
 LLM_ROWS = 200
 # Past the cut, the current turn's first TURN_ROWS inked rows go too: the row the user sent
 # and the start of the reply, where an agent puts the ask or the PR it opened before a long
@@ -959,19 +966,19 @@ def llm_view(text: str, turn: int = 0) -> str:
     """A marked capture as the model reads it: the history above the VISIBLE_SCREEN
     boundary cut to the inked rows left of LLM_ROWS once the screen's are counted, and
     above them the first TURN_ROWS of a current turn begun `turn` inked rows above the
-    boundary, unmarked. A side panel above the screen goes whole, uncounted, as does a
-    capture without a boundary, which is all screen."""
+    boundary. A row is inked by its text, not its style markers. A side panel above the
+    screen goes whole, uncounted, as does a capture without a boundary, which is all screen."""
     head, mark, screen = text.rpartition(VISIBLE_SCREEN)
     head, panel, side = head.rpartition(SIDE_PANEL)
     head, side = (head, side) if panel else (side, "")
     room = max(0, LLM_ROWS - sum(map(bool, map(str.strip, screen.split("\n")))))
     rows = head.split("\n")
-    inked = [i for i, row in enumerate(rows) if row.strip()]
+    inked = [i for i, row in enumerate(rows) if strip_dim(row).strip()]
     start, opening = len(inked) - min(turn, len(inked)), ""
     if start + TURN_ROWS >= len(inked) - room:  # the turn's opening reaches the cut: no gap
         room = max(room, len(inked) - start)
     else:
-        opening = strip_dim("\n".join(rows[inked[start]:inked[start + TURN_ROWS - 1] + 1])) + "\n"
+        opening = _balanced("\n".join(rows[inked[start]:inked[start + TURN_ROWS - 1] + 1])) + "\n"
     if len(inked) <= room:
         return text
     kept = "\n".join(rows[inked[-room]:] if room else [""])
