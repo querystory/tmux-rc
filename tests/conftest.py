@@ -77,3 +77,11 @@ def _no_enter_settle(monkeypatch):
     monkeypatch.setattr(tmux, "_last_paste", {})
     # No picker is open: a typed message goes (test_push tests the hold itself).
     monkeypatch.setattr(push, "typed_held", lambda watcher, pane_id: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_batched_reads(monkeypatch):
+    """A watcher pass batches its screens (tmux.capture_panes); unit tests fake their panes
+    and must never reach a real tmux with those ids. Each pane falls back to its own read,
+    which the tests stub. tests/test_capture_batch.py runs the real one on its own socket."""
+    monkeypatch.setattr(tmux, "capture_panes", lambda *a, **k: {})

@@ -971,12 +971,12 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False) -
 COMMAND_BYTES = 14_000
 
 
-def capture_panes(pane_ids: Sequence[str], lines: int = LIVE_ROWS, mark_dim: bool = False,
-                  mapper: Callable = map) -> dict[str, str]:
+def capture_panes(pane_ids: Sequence[str], lines: int = LIVE_ROWS,
+                  mark_dim: bool = False) -> dict[str, str]:
     """capture_pane for many panes, in as few tmux processes as fit the command-line limit
-    (a fork per pane was most of a big fleet's tmux load), run through `mapper` (a pool's
-    map runs them at once). A pane that closed mid-batch stops that process's queue: the
-    panes before it are answered, the rest are left out for the caller to read alone."""
+    (a fork per pane was most of a big fleet's tmux load). A pane that closed mid-batch
+    stops that process's queue: the panes before it are answered, the rest are left out for
+    the caller to read alone, as is every pane of a batch that fails otherwise."""
     batches: list[list[tuple[str, str, list[str]]]] = [[]]
     size = 0
     for pane_id in pane_ids:
@@ -996,12 +996,14 @@ def capture_panes(pane_ids: Sequence[str], lines: int = LIVE_ROWS, mark_dim: boo
                         for a in (*args, ";", "display-message", "-p", sep, ";")][:-1])
         except subprocess.CalledProcessError as e:
             out = e.output or ""
+        except (OSError, ValueError):  # undecodable text, say: each pane is read alone
+            return {}
         done = {}
         for (pane_id, nonce, _), part in zip(batch, out.split(sep + "\n")[:-1], strict=False):
             with suppress(ValueError, IndexError):  # a malformed answer: read alone
                 done[pane_id] = _captured(part, nonce, mark_dim)
         return done
-    return {k: v for part in mapper(run, [b for b in batches if b]) for k, v in part.items()}
+    return {k: v for batch in batches if batch for k, v in run(batch).items()}
 
 
 def _capture_args(pane_id: str, lines: int, mark_dim: bool, nonce: str) -> list[str]:

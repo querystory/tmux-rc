@@ -823,7 +823,7 @@ def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):
     assert shown["seen"] > 1
 
 
-def test_a_tick_reads_the_batched_screen_unless_input_landed_since(monkeypatch):
+def test_a_tick_reads_the_batched_screen_unless_it_is_stale(monkeypatch):
     w, _ = _harness(monkeypatch, ["$ read alone"])
     seen = []
     monkeypatch.setattr(W.tmux, "capture_pane",
@@ -831,11 +831,23 @@ def test_a_tick_reads_the_batched_screen_unless_input_landed_since(monkeypatch):
     pane = _Pane()
     w._forced_this_tick = set()
     gen = w.pane_input_generation(pane.id)
-    w._prefetched = {pane.id: ("$ batched", 1.0, 1.0, 1.0, gen)}
+
+    class Waves:  # one batched read per pane, as _Waves hands them out
+        def __init__(self, read):
+            self.read = read
+
+        def take(self, _pane_id):
+            read, self.read = self.read, None
+            return read
+    w._waves = Waves(("$ batched", 1.0, 5.0, 6.0, gen))
     w._tick_pane(pane)
-    assert seen == [] and pane.id not in w._prefetched  # the batch's screen, taken
-    w._prefetched = {pane.id: ("$ batched", 1.0, 1.0, 1.0, gen - 1)}  # input since the batch
+    assert seen == []  # the batch's screen
+    w._waves = Waves(None)  # left out of the batch (a pane before it closed)
     w._tick_pane(pane)
-    w._prefetched = {pane.id: ("$ batched", 1.0, 1.0, 1.0, gen)}
+    w._waves = Waves(("$ batched", 1.0, 7.0, 8.0, gen - 1))  # input since the batch
+    w._tick_pane(pane)
+    w._waves = Waves(("$ batched", 1.0, 1.0, 2.0, gen))  # older than the last read
+    w._tick_pane(pane)
+    w._waves = Waves(("$ batched", 1.0, 1e12, 1e12, gen))
     w._tick_pane(pane, since=2.0)  # an input-driven read looks afresh
-    assert seen == [pane.id, pane.id]
+    assert seen == [pane.id] * 4
