@@ -205,7 +205,10 @@ func TestAntigravityPRs(t *testing.T) {
 		agyStep([]string{`"gh pr create --title Kay\\'s || gh pr view --jq '.url'"`}, ok(pr(7)+"\n")),                              // the fallback's, maybe
 		agyStep([]string{`"gh pr create > out"`, `"gh pr view 11 --json url"`}, ok(""), ok(pr(11)+"\n")),
 		agyStep([]string{`"gh pr create > out; gh pr view 13"`}, ok(pr(13)+"\n")),
-		agyStep([]string{`"gh pr create --body-file - <<'EOF'\nkeep a || b\nEOF"`}, ok(pr(14)+"\n"))) // the view's
+		agyStep([]string{`"gh pr create --body-file - <<'EOF' && echo done\nkeep a || b, don't run\ngh auth status || gh auth login\nEOF"`}, ok(pr(14)+"\ndone\n")),
+		agyStep([]string{`"gh pr create || cat url.txt"`}, ok(pr(15)+"\n")),
+		agyStep([]string{`"gh pr create > out"`, `"GH_REPO=a/b gh pr view 16"`}, ok(""), ok(pr(16)+"\n")),
+		agyStep([]string{`"gh pr create --body 'After ` + pr(3) + `'"`}, ok(pr(17)+"\n"))) // the view's
 	// A subagent's first word may be the system's; a subagent's subagent rolls up too, as
 	// does one whose parent the listing has yet to name.
 	agyTranscript(t, "helper", agyMessage("system", "you have started"), agyMessage(agyID, "add a perch"),
@@ -229,10 +232,10 @@ func TestAntigravityPRs(t *testing.T) {
 		must(t, err)
 		return e.PRs
 	}
-	check(t, "prs", fmt.Sprint(reconcile()), fmt.Sprint([]string{pr(1), pr(14), pr(8), pr(9)}))
+	check(t, "prs", fmt.Sprint(reconcile()), fmt.Sprint([]string{pr(1), pr(14), pr(17), pr(8), pr(9)}))
 	// One listed later, its transcript older than its parent's, still counts.
 	listing(`,"late":{"is_internal":true}`)
-	check(t, "prs", fmt.Sprint(reconcile()), fmt.Sprint([]string{pr(1), pr(14), pr(8), pr(9), pr(12)}))
+	check(t, "prs", fmt.Sprint(reconcile()), fmt.Sprint([]string{pr(1), pr(14), pr(17), pr(8), pr(9), pr(12)}))
 	// Another account's copy, resumed there, is the one indexed, though a subagent here is newer.
 	main := filepath.Join(antigravityDirs()[0], "brain", agyID, ".system_generated/logs/transcript.jsonl")
 	data, err := os.ReadFile(main)
@@ -247,7 +250,7 @@ func TestAntigravityPRs(t *testing.T) {
 	must(t, err)
 	check(t, "copy", e.Source, work)
 	must(t, os.RemoveAll(filepath.Join(os.Getenv("HOME"), ".gemini-work")))
-	want := fmt.Sprint([]string{pr(1), pr(14), pr(8), pr(9), pr(12)})
+	want := fmt.Sprint([]string{pr(1), pr(14), pr(17), pr(8), pr(9), pr(12)})
 	check(t, "prs", fmt.Sprint(reconcile()), want)
 	// A subagent that can't be read fails the run rather than lose its PRs.
 	helper := filepath.Join(antigravityDirs()[0], "brain/helper/.system_generated/logs/transcript.jsonl")
@@ -256,6 +259,10 @@ func TestAntigravityPRs(t *testing.T) {
 	// Nor does a copy in another account replace it while its own account is unread.
 	must(t, os.MkdirAll(filepath.Dir(work), 0o700))
 	must(t, os.WriteFile(work, data, 0o600))
+	// But a conversation only the other account holds is indexed.
+	solo := filepath.Join(os.Getenv("HOME"), ".gemini-work/antigravity-cli/brain/solo/.system_generated/logs/transcript.jsonl")
+	must(t, os.MkdirAll(filepath.Dir(solo), 0o700))
+	must(t, os.WriteFile(solo, []byte(agyTyped("2026-12-02T09:00:00Z", "sand the lid")+"\n"), 0o600))
 	if reconcileAll(false, "antigravity") {
 		t.Error("an unreadable subagent was taken for none")
 	}
@@ -263,6 +270,9 @@ func TestAntigravityPRs(t *testing.T) {
 	must(t, err)
 	check(t, "prs kept", fmt.Sprint(e.PRs), want)
 	check(t, "copy kept", e.Source, main)
+	if _, err := ReadEntry(indexPath("antigravity", "", "solo")); err != nil {
+		t.Errorf("the other account's own conversation was not indexed: %v", err)
+	}
 }
 
 func TestRunningAntigravity(t *testing.T) {

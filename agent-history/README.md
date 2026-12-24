@@ -107,8 +107,10 @@ to message them, so a restarted `agy` keeps its subagents' PRs. Its `prs` are re
 `gh pr create` as Codex's are, but per step: a step's tool calls run at once and their
 results come back in any order, naming none, so its creates are weighed against all the
 URLs its commands printed. They are nobody's when something else in the step could have
-printed one: gh run for more than its creates (a fallback, a lookup), a PR's or GitHub's API
-address, or a command the transcript cut off, since what was cut may be anything. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
+printed one: gh run for more than its creates (a lookup), a fallback (`||`) on a create, or a
+command the transcript cut off, since what was cut may be anything. Text a command passes,
+quoted or in a heredoc, is not read as commands. An account that can't be listed keeps the
+entries of every conversation it holds a copy of. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
 its undocumented `--gemini_dir` flag gives one; docs/design/agent-accounts.md), indexed the
 same way from its own files, and a conversation copied to two is indexed from the copy
 written last, as a Claude session in two accounts is. Other folders are not followed.

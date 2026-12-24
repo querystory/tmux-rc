@@ -33,8 +33,9 @@ func ReadAntigravity(files []string) (Session, error) {
 		// A step's commands run at once and their results come back in any order, naming
 		// none, so Codex's rule is applied to the step: its creates against the URLs its
 		// commands printed. Its URLs are nobody's if anything else could have printed one:
-		// gh run for more than its creates (a fallback, a lookup), a PR's or GitHub's API
-		// address, or a command cut off, as what was cut may be anything.
+		// gh run for more than its creates (a lookup), a fallback (||) on a create, or a
+		// command cut off, as what was cut may be anything. Text a command passes (a
+		// quoted string, a heredoc) is no command.
 		var made int
 		var urls []string
 		unsure := false
@@ -64,11 +65,10 @@ func ReadAntigravity(files []string) (Session, error) {
 						continue
 					}
 					whole := json.Unmarshal([]byte(c.Args.CommandLine), &cmd) == nil
-					bare := quoted.ReplaceAllString(cmd, "")
+					bare := agyCommands(cmd)
 					n := len(prCreate.FindAllString(bare, -1))
 					made += n
-					unsure = unsure || !whole || len(agyGh.FindAllString(bare, -1)) > n ||
-						strings.Contains(cmd, "/pull/") || strings.Contains(cmd, "api.github.com")
+					unsure = unsure || !whole || len(agyGh.FindAllString(bare, -1)) > n || n > 0 && strings.Contains(bare, "||")
 				}
 			case r.Type == "GENERIC" && made > 0 && strings.Contains(r.Content, "\nCommand exited with code 0.\n"):
 				for _, url := range prURL.FindAllString(r.Content, -1) {
@@ -108,8 +108,32 @@ func ReadAntigravity(files []string) (Session, error) {
 	return s, nil
 }
 
-// agyGh is gh run, where prCreate looks for it.
-var agyGh = regexp.MustCompile(`(?:^|[;&|(\n]|\s-l?c)\s*gh\s`)
+// agyGh is gh run, where prCreate looks for it, also after variables or a wrapper.
+var agyGh = regexp.MustCompile(`(?:^|[;&|(\n]|\s-l?c)\s*(?:\w+=\S*\s+|(?:command|env|exec|sudo|time|xargs)\s+)*gh\s`)
+
+// agyHeredoc opens a heredoc, whose body runs to a line holding only its delimiter.
+var agyHeredoc = regexp.MustCompile(`<<-?\s*['"]?(\w+)['"]?`)
+
+// agyCommands is a command line without the text it passes: heredoc bodies, then
+// quoted strings (an apostrophe in a body would open one).
+func agyCommands(cmd string) string {
+	var b strings.Builder
+	for m := agyHeredoc.FindStringSubmatchIndex(cmd); m != nil; m = agyHeredoc.FindStringSubmatchIndex(cmd) {
+		delim := cmd[m[2]:m[3]]
+		opening, body, _ := strings.Cut(cmd[m[1]:], "\n")
+		b.WriteString(cmd[:m[1]] + opening + "\n")
+		cmd = "" // a body never closed is text to the end
+		for body != "" {
+			var line string
+			if line, body, _ = strings.Cut(body, "\n"); strings.TrimLeft(line, "\t") == delim {
+				cmd = body
+				break
+			}
+		}
+	}
+	b.WriteString(cmd)
+	return quoted.ReplaceAllString(b.String(), "")
+}
 
 // agySender names who sent a message the CLI hands a conversation.
 var agySender = regexp.MustCompile(`^\[Message\] timestamp=\S+ sender=([\w-]+)`)
@@ -154,14 +178,21 @@ func antigravitySessions() ([][]string, error) {
 	antigravityNotes = map[string]map[string]antigravityNote{}
 	var out [][]string
 	var errs []error
+	var unread []os.DirEntry // the conversations of accounts that can't be listed
 	for _, dir := range antigravityDirs() {
 		found, err := antigravityConversations(dir)
+		if err != nil {
+			held, _ := os.ReadDir(filepath.Join(dir, "brain"))
+			unread = append(unread, held...)
+		}
 		out, errs = append(out, found...), append(errs, err)
 	}
-	if err := errors.Join(errs...); err != nil {
-		return nil, err // one account unread may hold the copy written last
-	}
-	return out, nil
+	// Such an account may hold a conversation's copy written last, so its other copies
+	// keep the entries they have.
+	return slices.DeleteFunc(out, func(files []string) bool {
+		id, _ := antigravityIdentity(files[0])
+		return slices.ContainsFunc(unread, func(c os.DirEntry) bool { return c.Name() == id })
+	}), errors.Join(errs...)
 }
 
 // antigravityConversations lists each conversation with its subagents' transcripts
