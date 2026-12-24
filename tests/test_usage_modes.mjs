@@ -169,3 +169,10 @@ test("a reading is charted at its own instant while fresh, then moves on, never 
   assert.ok(READING_FRESH_MS > MIN);
   assert.equal(readingClock(undefined, () => [mono, wall])(), wall); // an older server: the phone's
 });
+
+test("a move names the account it went to, unless that is only the agent's own name", async () => {
+  const { onAccount } = await import("../web/m/accounts.js");
+  assert.equal(onAccount({ provider: "codex", name: "Codex", default: true, label: null, who: "" }), "");
+  assert.equal(onAccount({ provider: "codex", name: "Codex", default: false, label: "Codex", who: "" }), " on Codex");
+  assert.equal(onAccount({ provider: "codex", name: "ada@example.org", default: true, who: "ada@example.org" }), " on ada@example.org");
+});

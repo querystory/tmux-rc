@@ -6,13 +6,16 @@ partial evidence, stored separately so estimates cannot overwrite exact observat
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
 import os
 import re
+import shutil
 import socket
 import sqlite3
+import tempfile
 import time
 from contextlib import contextmanager
 from functools import partial
@@ -118,6 +121,48 @@ def pane_key(server: str, pane_id: str, birth: str | None) -> str:
     """A pane identity that survives daemon restarts. The birth (pane pid) makes a
     recycled tmux pane id a different pane, so it never inherits the old one's rows."""
     return f"{server}:{pane_id}:{'unknown' if birth is None else birth}"
+
+
+_SPACE_MARGIN = 64 * 1024 * 1024  # headroom above an estimated SQLite copy size
+
+
+def _payload_hash(payload: str) -> bytes:
+    return hashlib.sha256(payload.encode()).digest()
+
+
+def _sqlite_temp_dir() -> Path:
+    """First writable directory in SQLite's Unix temp-file search order."""
+    for raw in (os.environ.get("SQLITE_TMPDIR"), os.environ.get("TMPDIR"),
+                "/var/tmp", "/usr/tmp", "/tmp", os.getcwd()):
+        if raw and os.path.isdir(raw) and os.access(raw, os.W_OK | os.X_OK):
+            return Path(raw)
+    return Path(tempfile.gettempdir())
+
+
+def _is_disk_full(exc: sqlite3.Error) -> bool:
+    return (getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL
+            or "database or disk is full" in str(exc).lower())
+
+
+def _has_space(budgets: list[tuple[Path, int]], action: str) -> bool:
+    """Whether each resolved filesystem can hold all copy budgets targeting it."""
+    try:
+        by_dev: dict[int, tuple[Path, int]] = {}
+        for directory, extra in budgets:
+            resolved = directory.resolve()
+            dev = resolved.stat().st_dev
+            prev_dir, prev_need = by_dev.get(dev, (resolved, 0))
+            by_dev[dev] = (prev_dir, prev_need + extra)
+        for directory, extra in by_dev.values():
+            need = extra + _SPACE_MARGIN
+            if shutil.disk_usage(directory).free < need:
+                logger.warning("Skipping %s: less than %d MiB free in %s",
+                               action, need // (1024 * 1024), directory)
+                return False
+    except OSError:
+        logger.warning("Skipping %s: could not check free disk space", action, exc_info=True)
+        return False
+    return True
 
 
 def _extend(db, now: float, payload_id: int) -> None:
@@ -240,11 +285,35 @@ def _add_snoozes(db) -> None:
                "until REAL, ask_key TEXT NOT NULL)")
 
 
+def _hash_inventory_payloads(db) -> None:
+    # Indexing full JSON strings stores a second copy of every payload in SQLite's
+    # UNIQUE B-tree (~half the database). Key uniqueness on a 32-byte SHA-256 instead,
+    # keeping panes as plain SQL-readable JSON text.
+    columns = {r[1] for r in db.execute("PRAGMA table_info(inventory_payloads)")}
+    if "sha256" in columns:
+        return
+    db.execute("CREATE TABLE inventory_payloads_new ("
+               "id INTEGER PRIMARY KEY, sha256 BLOB NOT NULL UNIQUE, panes TEXT NOT NULL)")
+    reader = db.execute("SELECT id, panes FROM inventory_payloads")
+    writer = db.cursor()
+    while rows := reader.fetchmany(500):
+        writer.executemany(
+            "INSERT INTO inventory_payloads_new(id, sha256, panes) VALUES (?, ?, ?)",
+            [(row_id, _payload_hash(panes), panes) for row_id, panes in rows],
+        )
+    # SQLite validates views on ALTER TABLE RENAME, so recreate snapshots around the swap.
+    db.execute("DROP VIEW IF EXISTS snapshots")
+    db.execute("DROP TABLE inventory_payloads")
+    db.execute("ALTER TABLE inventory_payloads_new RENAME TO inventory_payloads")
+    db.execute("CREATE VIEW snapshots AS SELECT t, last_seen, panes "
+               "FROM snapshot_intervals JOIN inventory_payloads ON payload_id=id")
+
+
 MIGRATIONS = (_create_base, _add_valid_until, _widen_states, _compress_snapshots,
               _add_checkpoints, _add_plan_usage, _index_plan_usage, _index_plan_usage_resets,
               _drop_plan_usage_resets, _add_layout_snapshots, _add_visits,
               partial(_widen_states, legacy="BETWEEN 0 AND 5"),  # Quota blocked, state 6
-              _add_snoozes)
+              _add_snoozes, _hash_inventory_payloads)
 
 
 class History:
@@ -269,24 +338,98 @@ class History:
                 pass
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")  # not allowed inside a transaction
-            # IMMEDIATE takes the write lock before reading the version, so two daemons
-            # starting together cannot both run the same step.
-            db.execute("BEGIN IMMEDIATE")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > len(MIGRATIONS):
-                raise ValueError("History database was written by a newer tmux-rc")
-            for step in MIGRATIONS[version:]:
-                step(db)
-            db.execute(f"PRAGMA user_version={len(MIGRATIONS)}")
-            db.execute("INSERT OR IGNORE INTO metadata VALUES ('host', ?)", (socket.gethostname(),))
-            host = db.execute("SELECT value FROM metadata WHERE key='host'").fetchone()[0]
-            if host != socket.gethostname():
-                raise ValueError("History database belongs to another host")
+            # PRAGMA foreign_keys only takes effect outside a transaction; disable around
+            # table-rebuilding migrations so dropping inventory_payloads cannot fail if a
+            # caller enabled foreign keys on this connection.
+            fk_was_on = db.execute("PRAGMA foreign_keys").fetchone()[0]
+            if fk_was_on:
+                db.execute("PRAGMA foreign_keys=OFF")
+            try:
+                try:
+                    with db:
+                        ran_hash = self._migrate(db, fk_was_on=bool(fk_was_on))
+                except sqlite3.OperationalError as exc:
+                    if not _is_disk_full(exc):
+                        raise
+                    logger.warning(
+                        "Deferring history payload hash migration after disk-full error: %s", exc,
+                    )
+                    with db:
+                        ran_hash = self._migrate(db, fk_was_on=bool(fk_was_on), allow_hash=False)
+            finally:
+                if fk_was_on:
+                    db.execute("PRAGMA foreign_keys=ON")
+        if ran_hash:
+            self._reclaim_space()
         path.chmod(0o600)
         self._last = None
         self._written = 0.0
         self._failed = 0.0
         self._thinned = 0  # the hour plan_usage was last thinned through: see record_usage
+
+    def _migrate(self, db: sqlite3.Connection, *, fk_was_on: bool,
+                 allow_hash: bool = True) -> bool:
+        # IMMEDIATE takes the write lock before reading the version, so two daemons
+        # starting together cannot both run the same step.
+        db.execute("BEGIN IMMEDIATE")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version > len(MIGRATIONS):
+            raise ValueError("History database was written by a newer tmux-rc")
+        applied = version
+        ran_hash = False
+        for step in MIGRATIONS[version:]:
+            if step is _hash_inventory_payloads:
+                if not allow_hash:
+                    break
+                has_rows = (
+                    db.execute("SELECT 1 FROM inventory_payloads LIMIT 1").fetchone() is not None
+                )
+                if has_rows and not _has_space(
+                    [(self.path.resolve().parent, self.path.stat().st_size)],
+                    "history payload hash migration",
+                ):
+                    break
+                step(db)
+                ran_hash = has_rows
+            else:
+                step(db)
+            applied += 1
+        db.execute(f"PRAGMA user_version={applied}")
+        db.execute("INSERT OR IGNORE INTO metadata VALUES ('host', ?)", (socket.gethostname(),))
+        host = db.execute("SELECT value FROM metadata WHERE key='host'").fetchone()[0]
+        if host != socket.gethostname():
+            raise ValueError("History database belongs to another host")
+        if fk_was_on and ran_hash and db.execute("PRAGMA foreign_key_check").fetchone():
+            raise sqlite3.IntegrityError("Foreign key check failed after payload hash migration")
+        self._has_payload_hash = "sha256" in {
+            r[1] for r in db.execute("PRAGMA table_info(inventory_payloads)")
+        }
+        return ran_hash
+
+    def _reclaim_space(self) -> None:
+        """Compact the database after a table-rebuilding migration, skipping rather than
+        failing startup if free disk is tight or another connection holds a lock."""
+        if str(self.path) == ":memory:" or not self.path.is_file():
+            return
+        try:
+            db = sqlite3.connect(self.path, timeout=0.5, isolation_level=None)
+            try:
+                busy, _log, _ckpt = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                if busy:
+                    logger.warning("Skipping history database VACUUM: WAL checkpoint is busy")
+                    return
+                size = self.path.stat().st_size
+                db_dir = self.path.resolve().parent
+                if not _has_space(
+                    [(db_dir, size), (_sqlite_temp_dir(), size)], "history database VACUUM",
+                ):
+                    return
+                db.execute("VACUUM")
+                db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                db.close()
+        except (OSError, sqlite3.Error):
+            logger.warning("Could not VACUUM history database after migration", exc_info=True)
 
     @contextmanager
     def connect(self):
@@ -316,10 +459,29 @@ class History:
         if self._failed and now - self._failed < HEARTBEAT: return
         try:
             with self.connect() as db:
-                db.execute("INSERT OR IGNORE INTO inventory_payloads(panes) VALUES (?)", (payload,))
-                payload_id = db.execute(
-                    "SELECT id FROM inventory_payloads WHERE panes=?", (payload,),
-                ).fetchone()[0]
+                if not self._has_payload_hash:
+                    # Take the write lock before inspecting the schema so another process
+                    # cannot upgrade inventory_payloads between the check and insert.
+                    db.execute("BEGIN IMMEDIATE")
+                    if db.execute(
+                        "SELECT 1 FROM pragma_table_info('inventory_payloads') WHERE name='sha256'",
+                    ).fetchone():
+                        self._has_payload_hash = True
+                if self._has_payload_hash:
+                    digest = _payload_hash(payload)
+                    db.execute(
+                        "INSERT OR IGNORE INTO inventory_payloads(sha256, panes) VALUES (?, ?)",
+                        (digest, payload),
+                    )
+                    payload_id = db.execute(
+                        "SELECT id FROM inventory_payloads WHERE sha256=?", (digest,),
+                    ).fetchone()[0]
+                else:
+                    db.execute("INSERT OR IGNORE INTO inventory_payloads(panes) VALUES (?)",
+                               (payload,))
+                    payload_id = db.execute(
+                        "SELECT id FROM inventory_payloads WHERE panes=?", (payload,),
+                    ).fetchone()[0]
                 _extend(db, now, payload_id)
         except (OSError, sqlite3.Error):
             self._failed = now
@@ -492,19 +654,35 @@ class History:
                 "WHERE t>=? AND t<=? AND valid_until IS NOT NULL ORDER BY t, uid",
                 (start - BACKFILL_TTL, min(now, live_start) if live_start else now),
             ).fetchall()
-            samples, known, cursor = [], {}, 0
+            samples, known, cursor, decoded = [], {}, 0, {}
             for bucket in range(int(start), int(now) + 1, step):
                 at = min(bucket + step - 0.001, now)
                 live = db.execute(
-                    "SELECT last_seen, panes FROM snapshots WHERE t<=? ORDER BY t DESC LIMIT 1",
+                    "SELECT i.last_seen, i.payload_id FROM snapshot_intervals i "
+                    "JOIN inventory_payloads p ON p.id = i.payload_id "
+                    "WHERE i.t<=? ORDER BY i.t DESC LIMIT 1",
                     (at,),
                 ).fetchone()
-                source, panes, versioned = "gap", None, False
                 if live and at - live[0] <= COVERAGE:
-                    source, payload = "daemon", json.loads(live[1])
-                    versioned = isinstance(payload, dict) and payload.get("version") == 2
-                    panes = payload["panes"] if versioned else payload
-                elif live_start is None or at < live_start:
+                    summary = decoded.get(live[1])
+                    if summary is None:
+                        raw = db.execute(
+                            "SELECT panes FROM inventory_payloads WHERE id=?", (live[1],),
+                        ).fetchone()[0]
+                        payload = json.loads(raw)
+                        versioned = isinstance(payload, dict) and payload.get("version") == 2
+                        panes = payload["panes"] if versioned else payload
+                        counts, groups = grouped(panes)
+                        summary = {
+                            "n": counts, "groups": groups, "source": "daemon",
+                            **{key: sum_counts(groups, key) if panes or versioned else None
+                               for key in ("foreground", "background")},
+                        }
+                        decoded[live[1]] = summary
+                    samples.append({"t": bucket * 1000, **summary})
+                    continue
+                source, panes = "gap", None
+                if live_start is None or at < live_start:
                     while cursor < len(records) and records[cursor][0] <= at:
                         t, uid, tool, state, valid_until = records[cursor]
                         known[uid] = {"t": t, "uid": uid, "tool": tool, "state": state,
@@ -518,7 +696,7 @@ class History:
                 counts, groups = grouped(panes) if panes is not None else (None, [])
                 samples.append({"t": bucket * 1000, "n": counts,
                                 "groups": groups, "source": source,
-                                **{key: sum_counts(groups, key) if panes or versioned else None
+                                **{key: sum_counts(groups, key) if panes else None
                                    for key in ("foreground", "background")}})
         return {"samples": samples, "step": step * 1000, "first": first * 1000, "now": now * 1000,
                 "goal": int(goal[0]) if goal else None,
