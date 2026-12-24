@@ -252,3 +252,28 @@ def test_a_wedged_server_times_the_read_out_once(server, monkeypatch):
             client.run(["list-sessions"])
         assert e.value.returncode == 124 and len(started) == 1
         assert client.run(["list-sessions"]) is None and len(started) == 1  # backs off
+
+
+def test_a_new_connection_that_never_answers_times_the_read_out(server, monkeypatch):
+    pane, client, _ = server
+    monkeypatch.setenv("TMUXRC_TMUX_CONTROL", "1")
+    sent = []
+    real_send = client._send
+
+    def silent(proc, args):  # the attach check goes out and no answer ever comes
+        call = real_send(proc, args)
+        call.done.clear()
+        client._pending.clear()
+        sent.append(args)
+        return call
+    with person("a"), monkeypatch.context() as m:
+        m.setattr(client, "_send", silent)
+        m.setattr(tmux_control.threading.Event, "wait", lambda self, t=None: self.is_set())
+        forks = []
+        run = subprocess.run
+        m.setattr(T.subprocess, "run", lambda *a, **k: forks.append(a) or run(*a, **k))
+        with pytest.raises(subprocess.CalledProcessError) as e:
+            T._run(["display-message", "-p", "-t", pane, "x"])
+        assert e.value.returncode == 124 and client.own() == ("", "")
+        assert len(forks) == 1  # the pre-attach listing; no one-shot read after it
+        assert sent and sent[0][0] == "refresh-client"
