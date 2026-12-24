@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from contextlib import suppress
 from types import SimpleNamespace
 
 import pytest
@@ -533,8 +534,32 @@ def test_tmux_bin_caches_expires_recovers_and_defers_for_prefix_wrappers(monkeyp
     (dir_a / "tmux").unlink()
     assert T._run(["-V"]).strip() == "from-b"
 
+    # If the cached binary's parent directory is replaced by a regular file (ENOTDIR),
+    # the same _run() call falls back to bare "tmux" and reaches the next PATH entry.
+    dir_notdir = tmp_path / "notdir"
+    dir_notdir.mkdir()
+    notdir_bin = dir_notdir / "tmux"
+    notdir_bin.write_text("#!/bin/sh\necho from-notdir\n")
+    notdir_bin.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{dir_notdir}{os.pathsep}{dir_b}")
+    assert T._run(["-V"]).strip() == "from-notdir"
+    shutil.rmtree(dir_notdir)
+    dir_notdir.write_text("regular file")
+    assert T._run(["-V"]).strip() == "from-b"
+
+    # If a cached executable is malformed (no shebang / invalid ELF -> ENOEXEC),
+    # _run() falls back once to bare "tmux" and succeeds via the next PATH entry.
+    dir_badfmt = tmp_path / "badfmt"
+    dir_badfmt.mkdir()
+    badfmt_bin = dir_badfmt / "tmux"
+    badfmt_bin.write_bytes(b"\x7fELF\x00invalid")
+    badfmt_bin.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{dir_badfmt}{os.pathsep}{dir_b}")
+    assert T._run(["-V"]).strip() == "from-b"
+
     # If the cached path fails to start (e.g. broken shim) and shutil.which still picks it,
     # _run falls back once to bare "tmux" so PATH search can reach the next installation.
+    monkeypatch.setenv("PATH", f"{dir_broken}{os.pathsep}{dir_b}")
     attempts = []
 
     def fake_subproc(cmd, **kw):
@@ -715,3 +740,6 @@ def test_real_isolated_tmux_unlinked_socket_replacement(monkeypatch, tmp_path):
             target = ["-S", sock_a_moved] if sock_a_moved else ["-L", sock]
             subprocess.run(["tmux", *target, "kill-pane", "-t", pane_a], check=False,
                            env=clean_env)
+        if sock_a_moved:
+            with suppress(FileNotFoundError):
+                os.unlink(sock_a_moved)

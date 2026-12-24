@@ -7,6 +7,7 @@ to the session, so a human can stay attached at the same time.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import logging
 import math
@@ -433,10 +434,14 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
             return subprocess.run(
                 cmd, input=stdin, capture_output=True, text=True, check=True, timeout=10, env=env,
             ).stdout
-        except (FileNotFoundError, PermissionError, NotADirectoryError):
+        except OSError as exc:
             # Drop the cached path and retry once with bare "tmux" so OS PATH search
-            # can skip a moved or broken earlier shim and reach a later installation.
-            if prefix or binary == "tmux":
+            # can skip a moved, unreadable, or malformed earlier shim.
+            retryable = (
+                isinstance(exc, (FileNotFoundError, PermissionError, NotADirectoryError))
+                or exc.errno == errno.ENOEXEC
+            )
+            if prefix or binary == "tmux" or not retryable:
                 raise
             with _meta_lock:
                 _tmux_bin_cache.clear()
