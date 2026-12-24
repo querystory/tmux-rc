@@ -423,7 +423,9 @@ from a stuck stream. GPT-Live's handoffs are in `events.jsonl` too: a `handoff` 
 when the voice model delegates, and a `backend` event with the text the backend handed
 back and how its response ended. The protocol never sends the task wording the voice
 model passes to the backend (the delegation event is metadata), so the user's transcript
-just before a `handoff` is the best record of what was asked. Its turns are backend
+just before a `handoff` is the best record of what was asked. A `talk_over` event is the
+phone ducking or stopping Live's voice itself; its `mic_ms` places it in `mic.wav` (the
+server's `t_ms` is when it arrived), and one without `mic_ms` has no place in the saved audio. Its turns are backend
 responses that leave no tool call to continue, since Live has no spoken turn boundary to
 count and the audit otherwise said turns=0 for every session.
 

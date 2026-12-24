@@ -1329,6 +1329,7 @@ const fresh = sockets.at(-1); for (let i = 0; i < 5; i++) fresh.onmessage({data:
   {type: 'audio', data: tone(3000), sample_rate: 16000})}); playNow(5);
 frames(0.001, 10); frames(0.2, 2);
 const first = fresh.sent.map((m) => JSON.parse(m)).find((m) => m.action === 'talk_over');
+assert.equal(first.act, 'duck', 'no old marker or reconnect release in the new recording');
 assert.ok(first && first.mic_ms < 1000, `a new socket's mic clock starts over (${first?.mic_ms})`);
 // Stopped, the mic stalls, the user mutes: a delayed chunk of the old reply stays dropped.
 frames(0.001, 20); ctx.currentTime += 10;
@@ -1348,8 +1349,19 @@ playNow(5); frames(0.001, 1); tap.port.onmessage({data: new Float32Array(128).fi
 tap.port.onmessage({data: new Float32Array(128).fill(0.3)});
 tap.port.onmessage({data: new Float32Array(128).fill(0.3)});  // a frame of speech: a duck
 await document.getElementById('voice-mute').onclick();
-const muted = fresh.sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over').at(-1);
-assert.ok(muted.act === 'duck' && !('mic_ms' in muted), 'its speech never sent: no clock');
+const told = fresh.sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over');
+assert.deepEqual(told.slice(-2).map((m) => [m.act, 'mic_ms' in m]), [['duck', false],
+                 ['release', false]], 'its speech never sent, and the mute placed nowhere');
+await document.getElementById('voice-mute').onclick();
+// Ending the call right after a duck still tells it, before the stop.
+frames(0.001, 20); ctx.currentTime += 10;
+for (let i = 0; i < 5; i++) fresh.onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(3000), sample_rate: 16000})});
+playNow(5); frames(0.001, 1);
+for (let i = 0; i < 3; i++) tap.port.onmessage({data: new Float32Array(128).fill(0.3)});
+document.getElementById('voice-start').onclick();  // ends the call
+const end = fresh.sent.map((m) => JSON.parse(m)).slice(-2);
+assert.deepEqual(end.map((m) => m.act || m.action), ['duck', 'stop'], 'told before the stop');
 """)
 
 

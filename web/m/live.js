@@ -401,9 +401,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     } else if (act === "ended") reopen(current);
   }
   // Into the call's recording, so a call shows how fast the phone acted (what played is never
-  // on the server's side of the wire). mic_ms places it on mic.wav's clock: the PCM sent on
-  // this socket, plus the batch the triggering frame is waiting in (mic.wav keeps only what
-  // arrived; a frame dropped under backpressure is off by what was dropped).
+  // on the server's side of the wire). mic_ms places it on mic.wav's clock (not the server's
+  // t_ms): the PCM sent on this socket up to the triggering frame. A marker without it has no
+  // place in the saved audio: its frame was never sent (mute, backpressure), or none caused it.
   function logTalkOver(current, act) {
     // Held with the batch its triggering block is in, and told once that batch is sent.
     const mic_ms = Math.round((current.micSent + current.micPending) * 1000 / CAPTURE_RATE);
@@ -464,8 +464,12 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       current.opening = []; current.openingS = 0; current.paused = 0;
     }
     current.bargeIn.quiet();
-    unduck(current);
-    if (fresh) { current.discard = 0; current.opening = []; } else reopen(current);
+    if (fresh) {  // a new socket: a new recording, which owes nothing to the old one's markers
+      current.marks = []; volume(current, 1); current.discard = 0; current.opening = [];
+    } else {
+      unduck(current); tellMarks(current, false);  // a mute: no mic frame placed it
+      reopen(current);
+    }
   }
   // The user is speaking (a provider with no interruption event of its own): drop the voice
   // queued beyond what is playing, the backlog a stall leaves. What is playing, and audio
@@ -549,6 +553,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       current.resolveReady?.();
       current.wakeLock?.release().catch(() => {});
       if (current.ws?.readyState === WebSocket.OPEN) {
+        tellMarks(current, false);  // what the phone did before its last batch filled
         try { current.ws.send(JSON.stringify({ action: "stop" })); } catch {}
       }
       try { current.ws?.close(); } catch {}
