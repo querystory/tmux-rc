@@ -203,3 +203,11 @@ test("a steady room under Live's voice is not taken for its echo", () => {
   for (let i = 0; i < 100; i++) { const act = heard(0.01, 0.02); if (act) acts.push(act); }
   assert.deepEqual(acts, []);  // the same room under quieter playback starts nothing
 });
+
+test("a room that goes quiet under Live's voice is followed down", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.04, 0);  // a fan at 0.04
+  for (let i = 0; i < 25; i++) heard(0.004, 0.02);  // the fan stops while Live talks
+  for (let i = 0; i < 20; i++) { const act = heard(0.055, 0.02); if (act) acts.push(act); }
+  assert.deepEqual(acts, ["duck", "stop"]);
+});

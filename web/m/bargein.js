@@ -49,7 +49,7 @@ export function bargeIn() {
       return undefined;
     }
     // The room is learned between bursts: during one, the quieter syllables are still speech.
-    if (quietLive && (level < floor || state === "idle")) {
+    if (level < floor || (quietLive && state === "idle")) {  // down always; up only, Live quiet
       floor += (level < floor ? 0.3 : 0.02) * (level - floor);
     }
     // The echo is what the mic hears over the room while Live plays, not the room itself.

@@ -1286,7 +1286,7 @@ frames(0.001, 20);
 // Stopped, then the mic stalls: once it is heard again, its quiet ends the interruption.
 ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 frames(0.2, 12); wall += 3000; frames(0.001, 15); count = ctx.sources.length;
-wall += 100; say(3000);
+ctx.currentTime += 2; say(3000);  // past the 1.5 s window the user's finishing opened
 assert.equal(ctx.sources.length, count + 1, 'a recovered mic reopens playback');
 // After the user has finished, a delivery stall in the cut reply does not reopen it.
 ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
@@ -1300,8 +1300,8 @@ ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 frames(0.2, 3); wall += 3000; frames(0.001, 2);
 const last = sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over');
 assert.deepEqual(last.slice(-2).map((m) => m.act), ['duck', 'release']);
-// mic_ms is this socket's mic clock: audio dropped under backpressure still counts (the
-// recording pads it), and a new socket starts from zero.
+// mic_ms is mic.wav's clock: the audio that reached the server (none of what was dropped
+// under backpressure) plus the batch still being gathered, and a new socket starts from zero.
 frames(0.001, 20); ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 sockets[0].bufferedAmount = 1e9; frames(0.001, 20); sockets[0].bufferedAmount = 0;
 const sentBefore = sockets[0].sent.filter((m) => JSON.parse(m).action === 'audio').length;
@@ -1313,9 +1313,8 @@ const lost = dropped.filter((m) => m.action === 'audio').reduce((n, m) => n + (m
 assert.ok(lost > 0 && duck.act === 'duck', 'a duck after a drop');
 const upto = dropped.indexOf(duck);
 const audio = dropped.slice(0, upto).filter((m) => m.action === 'audio');
-const clock = audio.reduce((ms, m) => ms + Buffer.from(m.data, 'base64').length / 32
-                           + (m.lost_ms || 0), 0);
-assert.ok(Math.abs(duck.mic_ms - clock) < 60,
+const clock = audio.reduce((ms, m) => ms + Buffer.from(m.data, 'base64').length / 32, 0);
+assert.ok(duck.mic_ms >= clock && duck.mic_ms - clock < 60,
           `on the recording's clock (${duck.mic_ms} vs ${clock})`);
 frames(0.001, 30);
 sockets[0].onclose({code: 1006}); [...timers].forEach((fn) => fn());
