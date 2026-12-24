@@ -879,7 +879,7 @@ def test_watcher_tick_scans_claude_sessions_once_across_panes(monkeypatch, tmp_p
     finally:
         w._pool.shutdown(wait=True)
     assert len(stale_lookups) == len(panes)
-    assert len(read_lookups) == len(panes)  # the stale check's: an unchanged screen's read reuses
+    assert len(read_lookups) == 2 * len(panes)  # none found: looked for again, never kept
     assert scans == [sessions_dir]
 
 
@@ -912,21 +912,47 @@ def test_accumulate_prs_sees_claude_session_started_mid_tick(monkeypatch, tmp_pa
         w._pool.shutdown(wait=True)
 
 
-def test_a_silent_screen_reuses_its_transcripts_until_screen_process_or_time_moves(monkeypatch):
-    found = []
-    monkeypatch.setattr(W.transcript, "_claude_file", lambda p: found.append(p.id) or None)
-    monkeypatch.setattr(W.transcript, "_codex_file", lambda p, text: None)
+def test_a_silent_screen_reuses_its_transcripts_until_screen_process_or_time_moves(
+        monkeypatch, tmp_path):
+    import json
+    looked = []
+    transcript = tmp_path / "t.jsonl"
+
+    def say(*texts):
+        transcript.write_text("".join(json.dumps(e) + "\n" for e in (
+            {"type": "user", "message": {"role": "user", "content": "go"},
+             "origin": {"kind": "human"}},
+            *({"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "text", "text": t}]}} for t in texts))))
+    say("first")
+    monkeypatch.setattr(W.transcript, "_claude_file",
+                        lambda p: looked.append("claude") or transcript)
+    monkeypatch.setattr(W.transcript, "codex_session",
+                        lambda p, text: looked.append("codex") or None)
     monkeypatch.setattr(W.transcript, "_last", {})
     clock = [100.0]
     monkeypatch.setattr(W.transcript.time, "monotonic", lambda: clock[0])
     pane = _Pane()
     pane.pid = "10"
-    for _ in range(3):
-        W.transcript.read_pane(pane, "$ same")
-    assert found == ["%1"]  # worked out once for an unchanged screen
+    assert W.transcript.read_pane(pane, "$ same").reply == "first"
+    say("first", "second")  # a reply lands; the screen has not moved
+    assert W.transcript.read_pane(pane, "$ same").reply == "second"
+    assert looked == ["claude", "codex"]  # worked out once; the file still read afresh
     W.transcript.read_pane(pane, "$ moved")
     pane.pid = "11"
     W.transcript.read_pane(pane, "$ moved")
+    pane.title = "another thread"
+    W.transcript.read_pane(pane, "$ moved")
     clock[0] += W.transcript.REUSE_SECONDS
     W.transcript.read_pane(pane, "$ moved")
-    assert found == ["%1"] * 4  # screen, process and time each make it look again
+    assert looked == ["claude", "codex"] * 5  # screen, process, title, time: each looks again
+
+
+def test_nothing_found_is_looked_for_again_next_time(monkeypatch):
+    looked = []
+    monkeypatch.setattr(W.transcript, "_claude_file", lambda p: looked.append(1) or None)
+    monkeypatch.setattr(W.transcript, "codex_session", lambda p, text: None)
+    monkeypatch.setattr(W.transcript, "_last", {})
+    for _ in range(3):
+        W.transcript.read_pane(_Pane(), "$ same")
+    assert len(looked) == 3  # a transcript about to be written is found when it is

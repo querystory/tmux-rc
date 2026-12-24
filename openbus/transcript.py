@@ -220,7 +220,13 @@ def codex_session(pane: Pane, text: str) -> tuple[Path, str] | None:
 
 
 def _codex_file(pane: Pane, text: str) -> Path | None:
-    if not (found := codex_session(pane, text)):
+    return _codex_path(codex_session(pane, text))
+
+
+def _codex_path(found: tuple[Path, str] | None) -> Path | None:
+    """The rollout a Codex thread (its home, its id) writes now: resumed, a new one, which
+    today's folder's stamp tells."""
+    if not found:
         return None
     today = found[0] / "sessions" / time.strftime("%Y/%m/%d")
     return _codex_rollout(*found, _stamp(today))
@@ -416,30 +422,38 @@ class PaneTranscript(NamedTuple):
 _READERS = (last_reply, turn_live, turn, model)
 
 
-# pane id -> (its process, its screen's hash, when, the transcripts found then): _resolved.
-_last: dict[str, tuple[str | None, int, float, Path | None, Path | None]] = {}
+# pane id -> (what its resolution read: process, title, command, screen hash), when, and the
+# Claude transcript and Codex thread found then: _resolved.
+_last: dict[str, tuple[tuple, float, Path | None, tuple[Path, str] | None]] = {}
 _last_lock = threading.Lock()
 REUSE_SECONDS = 30.0
 
 
 def _resolved(pane: Pane, text: str) -> tuple[Path | None, Path | None]:
-    """The pane's Claude and Codex transcripts, worked out again (process walks, config
-    dirs, session registries, thread ids) only when its screen changed, its process did,
-    or REUSE_SECONDS passed: on a silent pane every input to that work is as it was, since
-    an agent starting, ending, resuming or clearing redraws the screen. The files' own
-    contents are still read through their stamps on every call."""
+    """The pane's Claude and Codex transcripts. Working out which session and thread they
+    are (process walks, config dirs, registries, the thread on the screen or in the title)
+    is done again only when something it read changed, or REUSE_SECONDS passed: an agent
+    starting, ending, resuming or clearing redraws the screen. Nothing found is not kept (a
+    transcript may be written any moment), and a Codex thread's rollout is looked up each
+    time (resumed, it moves to a new file). The files' contents are read through their
+    stamps on every call."""
     now = time.monotonic()
+    key = (pane.pid, getattr(pane, "title", None), getattr(pane, "current_command", None),
+           hash(text))
     with _last_lock:
         last = _last.get(pane.id)
-    screen = hash(text)
-    if last and last[0] == pane.pid and last[1] == screen and now - last[2] < REUSE_SECONDS:
-        return last[3], last[4]
-    found = _claude_file(pane), _codex_file(pane, text)
-    with _last_lock:
-        if len(_last) > 4096:  # panes long closed: those still open come back
-            _last.clear()
-        _last[pane.id] = (pane.pid, screen, now, *found)
-    return found
+    if last and last[0] == key and now - last[1] < REUSE_SECONDS:
+        claude, thread = last[2], last[3]
+    else:
+        claude, thread = _claude_file(pane), codex_session(pane, text)
+        with _last_lock:
+            if len(_last) > 4096:  # panes long closed: those still open come back
+                _last.clear()
+            if claude or thread:
+                _last[pane.id] = (key, now, claude, thread)
+            else:
+                _last.pop(pane.id, None)
+    return claude, _codex_path(thread)
 
 
 def read_pane(pane: Pane, text: str) -> PaneTranscript:
