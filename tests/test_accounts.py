@@ -74,7 +74,7 @@ def test_discovery_names_each_account_from_its_non_secret_info(home):
 def test_a_label_names_the_account_and_forgetting_only_hides_it(home, monkeypatch):
     shown = {None: {"CLAUDE_CONFIG_DIR": str(home / ".claude-personal")}}
     monkeypatch.setattr(T, "list_panes", lambda: [T.Pane("work", "1", "w", "0", "%9", "bash", "t")])
-    monkeypatch.setattr(T, "show_env", lambda session=None: shown.get(session, {}))
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: shown.get(session, {}))
     calls = []
     monkeypatch.setattr(T, "_run", lambda argv, **_: calls.append(argv) or "")
     personal = str(home / ".claude-personal")
@@ -256,7 +256,7 @@ def test_report_maps_panes_and_asks_session_defaults_only_with_several(home, mon
     (alice / ".claude.json").write_text((alice.parent / ".claude.json").read_text())  # both
     monkeypatch.setattr(plan_usage, "pane_env", lambda pid, tool: envs[pid])
     shown = {None: {"CLAUDE_CONFIG_DIR": str(home / ".claude-personal")}, "work": {}}
-    monkeypatch.setattr(T, "show_env", lambda session=None: shown.get(session, {}))
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: shown.get(session, {}))
     states = [{"pane_id": "%1", "tool": "claude", "session": "work"},
               {"pane_id": "%2", "tool": "claude", "session": "work"},
               {"pane_id": "%3", "tool": "claude", "session": "work"}]
@@ -286,7 +286,7 @@ def test_an_omp_pane_wears_the_chip_of_the_claude_account_it_signs_in_to(home, m
     monkeypatch.setattr(plan_usage, "omp_launch", lambda pid: (["/bin/omp"], ()))
     monkeypatch.setattr(plan_usage, "_omp", {(): (0.0, {"u-me"})})  # as PlanUsage last read
     monkeypatch.setattr(plan_usage, "read_omp", pytest.fail)  # a request never waits on omp
-    monkeypatch.setattr(T, "show_env", lambda session=None: {})
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: {})
     report = accounts.report([{"pane_id": "%1", "tool": "omp"}], lambda pane_id: pane_id[1:])
     assert {p["tilde"]: p["panes"] for p in report["profiles"]}["~/.claude-personal"] == ["%1"]
     assert sum(p["panes"] == ["%1"] for p in report["profiles"]) == 1
@@ -752,7 +752,7 @@ def test_a_move_whose_agent_cannot_start_copies_nothing(home, moving, monkeypatc
     assert moving(".claude-personal").status_code == 400
     assert not (home / ".claude-personal/projects").exists()
     # A session's own PATH, which the window inherits, wins over the server's.
-    monkeypatch.setattr(T, "show_env", lambda session=None: {"PATH": "/s"} if session else {})
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: {"PATH": "/s"} if session else {})
     assert moving(".claude-personal").status_code == 200
 
 
