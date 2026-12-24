@@ -9,11 +9,11 @@ over piling new caches onto them.
 
 ## The short version
 
-On a 200+ pane integration fleet, the daemon and its child processes can sustain more than
-**1.0 CPU core** continuously (~0.6+ core in Python itself and ~0.4+ core in reaped child
-subprocesses such as `tmux`, `git`, and `find`), while driving another **~0.2 core** inside
-the `tmux` server alongside it — and hitting periodic stop-the-world garbage collection
-pauses on a ~1+ GB heap.
+On a 200+ pane integration fleet, the daemon and its child processes can saturate more
+than **1.0 CPU core** continuously — in a simultaneous 20-second live window, ~0.59 core
+in Python itself plus ~0.43 core in reaped child subprocesses (`tmux`, `git`, `find`),
+while driving another ~0.36 core inside the `tmux` server over that exact same window —
+and hit periodic stop-the-world garbage collection pauses on a ~1+ GB heap.
 
 **Almost none of that load is Python compute.** A large share runs outside Python in
 short-lived subprocesses and inside `tmux`, and most of the in-process CPU is O(N × M)
@@ -107,9 +107,13 @@ On plain `main` without that watchdog, collect equivalent latency data by regist
 short-lived timed `gc.callbacks` hook (recording `start` and `stop` timestamps per
 generation) paired with an `asyncio.sleep` wakeup-drift probe on the event loop — both
 timestamped on the **same `time.monotonic()` clock**. Comparing those intervals shows
-which event-loop stalls actually overlap a stop-the-world GC collection; for stalls that
-do **not** overlap GC, capture thread stacks (for example via `sys._current_frames()` or
-`uvx py-spy dump -p "$PID"`) to identify the non-GC blocker. Note that `gc.get_stats()`
+which event-loop stalls actually overlap a stop-the-world GC collection. Because an
+`asyncio.sleep` probe only detects a stall *after* the event loop resumes, dumping stacks
+on wakeup can miss the synchronous blocker that just finished; for stalls that do **not**
+overlap GC, either sample timestamped stacks continuously during the probe window
+(`uvx py-spy record`) or run a background watchdog thread that snapshots
+`sys._current_frames()` *while* the loop is overdue (as the `openbus/stall.py` watchdog on
+snapshot `2fce04486` does). Note that `gc.get_stats()`
 only reports collection *counts*, not pause *duration*, so it cannot by itself distinguish
 frequent short collections from multi-hundred-millisecond stalls. Keep process RSS
 separate from GC pause duration: large `str` payloads raise RSS without adding objects to
@@ -164,10 +168,12 @@ stack up:
   `REPOSITORY_REFRESH_SECONDS` (60s); and passing bare command names (`tmux`, `find`,
   `git`) repeats `PATH` resolution on every spawn.
 
-Combined on the measured 200+ pane integration fleet, the daemon sustains roughly
-**70–100 `fork+exec` calls per second** continuously — consuming ~0.4+ CPU core in reaped
-child processes and ~0.2 core inside the `tmux` server, while amplifying OS fork/exec
-overhead and any host-level kernel exec/audit hooks across the machine.
+Combined on the measured 200+ pane integration fleet, call-site counts and short-window
+`/proc` child polling put the sustained launch rate at an estimated **~70–100 `fork+exec`
+calls per second** (a lower bound, since very short-lived children can exit between polls).
+Over the same simultaneous 20-second live window, child subprocesses consumed ~0.43 CPU
+core and the `tmux` server consumed ~0.36 core alongside the daemon, while amplifying OS
+fork/exec overhead and any host-level kernel exec/audit hooks across the machine.
 
 **Why did the daemon accumulate so many subprocesses in the first place?** A vicious
 cycle of local workarounds compounded the baseline `tmux` polling:
@@ -272,17 +278,22 @@ empirical facts make a Go rewrite the wrong lever here:
    classification heuristics.
 2. **Profiling disproves the "Python compute" hypothesis.** As a historical point-in-time
    baseline on disposable integration snapshot `2fce04486` (combining open PRs over a
-   workload of 200+ panes, ~700 scratch folders, and ~6,600 Codex rollout files):
-   - Over a **2h26m cumulative** uptime window, daemon + reaped child usage sustained
-     >1.0 CPU core (~0.6+ core in Python itself and ~0.4+ core in reaped child
-     subprocesses).
-   - Over a **20-second live** `/proc` + `py-spy` window on the same fleet, `tmux`
-     consumed another ~0.2 core alongside the daemon; per-child launch tracing over the
-     same workload showed ~70–100 `fork+exec` calls/sec continuously. (Note that
-     `/proc/$PID/stat` CPU counters and `py-spy` measure and attribute CPU time, not
-     launch counts — exact subprocess launch rates require per-child exec/fork tracing
-     such as eBPF `execsnoop`, high-rate child polling, or instrumenting
-     `subprocess.Popen`.)
+   workload of 200+ panes, ~700 scratch folders, and ~6,600 Codex rollout files), keep
+   simultaneous and cumulative windows strictly separate:
+   - **Simultaneous 20-second live window** (all three measured over the exact same 20s
+     interval via `/proc` tick deltas): **58.5%** of a core in daemon Python self CPU plus
+     **42.7%** in reaped child subprocesses (**101.2%** combined), and **35.9%** of a core
+     in the `tmux` server alongside it.
+   - **Separate cumulative averages** (different lifetimes, not directly additive): over
+     2h26m of daemon uptime, the daemon averaged **73.5%** self and **40.4%** reaped
+     children, while `tmux` had a **20.6%** lifetime average.
+   - **Estimated subprocess launch rate:** per-tick call-site counts and short-window
+     `/proc` child-process polling give an estimate / lower bound of ~70–100 `fork+exec`
+     calls/sec (short-lived children can exit between polls, and `/proc/$PID/stat` CPU
+     counters and `py-spy` measure CPU time rather than launch counts). For exact launch
+     counts, use kernel tracing such as
+     `perf trace -e sched:sched_process_fork,sched:sched_process_exec` or `bpftrace`
+     filtered to the daemon PID (or instrument `subprocess.Popen`).
 
    Because disposable integration snapshots move as PRs land, treat those numbers as a
    point-in-time baseline for that build and re-run the four-step playbook above on your
@@ -349,13 +360,16 @@ bulk of wasted work right away:
    `/proc/<tmux-pid>/stat` process start ticks plus a short TTL (re-querying immediately
    on server exit, restart, or socket change); give `tmux.show_env()` a short TTL
    invalidated immediately by `set_env()` and on server change; and give
-   `tmux.prefix_key()` a short TTL invalidated on server change. Cache resolved binary
-   paths (`shutil.which(..., path=...)`) keyed on the effective `PATH` of the call —
-   evicting and re-resolving on `FileNotFoundError`/`PermissionError`, and either
-   bounding entries with a short TTL or leaving `new_session()` uncached so newly
-   installed or moved binaries and login-shell `PATH` overrides are always respected. In
-   `split_side_panel()`, short-circuit immediately when a screen contains no vertical bar
-   glyph at all.
+   `tmux.prefix_key()` a short TTL invalidated on server change. For direct subprocess
+   calls, cache resolved binary paths (`shutil.which(..., path=...)`) keyed on the
+   effective `PATH` of the call with a short TTL, evicting and re-resolving on
+   `FileNotFoundError`/`PermissionError`. Keep wrapped invocations — such as
+   `new_session()` running `tmux` through `systemd-run --scope` (`openbus/tmux.py`) —
+   **uncached** (passing bare `"tmux"` so the wrapper resolves `PATH` fresh), because a
+   missing cached binary behind a wrapper surfaces as a nonzero `CalledProcessError`
+   rather than `FileNotFoundError`/`PermissionError`, and arbitrary nonzero exits must not
+   be retried blindly. In `split_side_panel()`, short-circuit immediately when a screen
+   contains no vertical bar glyph at all.
 5. **Tactical cache fixes (if landed before Tier 2's `watchfiles` observer).** Replacing
    `_codex_rollout()`'s full-archive glob with an incremental thread-ID index and keying
    scratch/`side_by_side` reads on exact `(mtime_ns, ino, size)` stat signatures stops the
@@ -383,8 +397,12 @@ remove the underlying mechanisms:
    ~700 watches — well under 0.1% of typical kernel watch limits (>800k) — while macOS
    uses recursive `FSEvents` natively. Keep non-filesystem state transitions tracked
    explicitly alongside the observer: `pending`'s 60-second clock deadline, `scratch.tag()`
-   changes driven by pane state or pane closes, and client refresh triggers are not disk
-   events and still belong in memory/timer state.
+   changes driven by pane state or pane closes, `side_by_side.stamp()`'s in-memory set of
+   in-flight quick reads (`side_by_side.reading`, mutated by `openbus/quick_read.py` on
+   start and completion/failure without touching disk — which must still fire explicit
+   change notifications so a second device never misses a started read or stays stuck
+   showing one in progress), and client refresh triggers are not disk events and still
+   belong in memory/timer state.
 2. **Shrink snapshot RSS and long-lived GC container graphs.** Distinguish what each
    storage change actually improves:
    - *In-heap compression* (storing per-pane `SNAPSHOT_HISTORY` text as compressed `bytes`
