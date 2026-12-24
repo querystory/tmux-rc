@@ -118,6 +118,24 @@ def test_shared_audio_forwarder_reaches_the_adapter():
     assert base64.b64decode(s.ws.sent[0]["audio"]) == b"\x01\x02\x03\x04"
 
 
+def test_the_phones_own_talk_over_goes_into_the_recording():
+    """The phone ducks and stops Live itself; it says so, and the recording keeps it, so a
+    call shows how fast that was. Anything else under the name is ignored."""
+    script = [{"action": "talk_over", "act": "duck", "mic_ms": 1200, "late_ms": 30},
+              {"action": "talk_over", "act": "stop", "mic_ms": "x", "late_ms": -5},
+              {"action": "talk_over", "act": "<b>"}, {"action": "stop"}]
+
+    class Mic(Browser):
+        async def receive_json(self):
+            return script.pop(0)
+
+    s, kept = session(), []
+    s.meter.rec.event = lambda kind, **fields: kept.append((kind, fields))
+    asyncio.run(L._forward_client(Mic(), s, s.meter))
+    assert [f for k, f in kept if k == "talk_over"] == [
+        {"act": "duck", "mic_ms": 1200, "late_ms": 30}, {"act": "stop"}]
+
+
 def test_typed_turn_goes_to_the_backend():
     """GPT-Live's frontend takes no text, so a typed turn is a backend user item and a
     continue; the frontend then voices the result like any other."""
@@ -424,12 +442,12 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
 
 
 def test_each_of_the_users_words_tells_the_phone_they_are_speaking():
-    """GPT-Live sends no event when it is talked over, so the user's captions are the sign: the
-    phone drops only the backlog it holds past what is playing (test_mobile_live_audio)."""
+    """GPT-Live sends no event when it is talked over, so the user's captions are the sign, for
+    a phone without its own detector: it drops only the backlog past what is playing."""
     said = {"type": "session.input_transcript.delta", "delta": "stop", "start_ms": 0}
     voice = {"type": "session.output_transcript.delta", "delta": "okay", "start_ms": 0}
     s = session([said, {"type": "session.output_audio.delta", "delta": "AAA="}, voice,
-                 {**said, "delta": " "}, {**said, "delta": "now"}])
+                 {**said, "delta": " "}, {**said, "delta": None}, {**said, "delta": "now"}])
     asyncio.run(drain(s))
     assert [m["type"] for m in s.browser.messages] == [  # the voice's own words cue nothing
         "transcript", "user_speaking", "audio", "transcript", "transcript", "transcript",

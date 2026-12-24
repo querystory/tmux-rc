@@ -53,7 +53,9 @@ caption of the user's words tells the phone the user is speaking, and the phone 
 voice queued more than 0.3 s past what it is playing: the backlog a stall leaves, which it
 otherwise played out after the user said stop. With no backlog nothing is dropped, so a
 caption that is not the user talking over it (a late one, or a pane hint GPT-Live has
-captioned as the user's words) costs nothing; while the phone is muted it is ignored.
+captioned as the user's words) costs nothing; while the phone is muted it is ignored. This
+caption path applies only to a phone without its own detector, described next: the one this
+server starts has it, and leaves captions to it.
 
 GPT-Live's voice is one unbroken stream at real time, its silence sent as audio, so a
 queue that falls behind never drains by itself: one stall anywhere on the path delayed
@@ -77,7 +79,23 @@ well above both the room's noise floor and the share of Live's own voice that co
 through the speaker. The echo share is learned while the user is silent; the floor too, and
 also from a level that stays steady, or that has held Live stopped for 10 s while swinging
 far less than speech does from syllable to pause, so a fan that starts mid-call becomes the
-room. A fixed loudness bar was tried and
+room. The detector's contract with a busy page: a mic block handled within the 0.15 s echo
+tail of its capture is judged as if captured now, against what plays now, and that much
+skew is accepted; one handled later is not judged (matched against
+later playback, an old echo could pass for the user, and a stop would cut the wrong reply).
+It is still sent to the server like any other block, so the socket's backlog limit and the
+server's pacing (audio faster than real time beyond a 3 s allowance is dropped) apply as
+before.
+Skipped audio, and a block the browser muted, restart every run the detector must hear
+whole (a burst toward a stop, quiet toward the end of an interruption, a dip toward a lower
+room) and prove nothing about the user stopping. Known limits of this contract, the same with
+on-time blocks or within the accepted skew, and left to a later change: a stop drops an
+answer already queued behind a pause in the cut reply; a stop reached during a short pause
+in the reply cuts nothing; an acoustic echo delay plus the page's skew can outlast the echo
+tail; and held voice is cleared by when a block is handled, not when it was captured. Matching each block to the playback of its capture time was
+tried and dropped: every case it fixed (a new answer queued since, a pause in the reply)
+opened another, while a user who keeps talking is heard as soon as the page catches up.
+A fixed loudness bar was tried and
 dropped: it never heard a quiet speaker. The first such frame ducks Live; a quarter second
 more stops everything playing. The reply that was cut keeps streaming in, because GPT-Live
 never stops sending and marks no end of a response, so it is dropped for as long as the user
@@ -87,8 +105,9 @@ talk over a speaking user, whatever it sends once the mic has listened 4 s past 
 even if the mic still hears sound, so a noise mistaken for talking cannot silence Live for longer.
 What is held is capped at 2 s of audio and dropped past it, and nothing held or paused
 survives a stall of the mic longer than 2 s; after a shorter one, what was held within the
-cap plays once the mic hears the user stop. A cough only ducks Live for a moment,
-and a muted phone hears nothing. The caption path stays as a backup.
+cap plays once the mic hears the user stop. A cough shorter than the quarter second only ducks Live for a moment (a longer one stops it,
+as speech would),
+and a muted phone hears nothing. 
 
 Each fleet update replaces the backend's instructions (`session.update`): its prompt is
 rebuilt with the panes as they stand now. Appended to its conversation instead, every
@@ -444,8 +463,16 @@ from a stuck stream. GPT-Live's handoffs are in `events.jsonl` too: a `handoff` 
 when the voice model delegates, and a `backend` event with the text the backend handed
 back and how its response ended. The protocol never sends the task wording the voice
 model passes to the backend (the delegation event is metadata), so the user's transcript
-just before a `handoff` is the best record of what was asked. Its turns are backend
-responses that leave no tool call to continue, since Live has no spoken turn boundary to
+just before a `handoff` is the best record of what was asked. A `talk_over` event is the
+phone's own talk-over detector acting: `duck` (Live's voice lowered as the user starts),
+`stop` (cut), `release` (back to full volume: the burst was nothing, or a mute or stall
+reset it) and `ended` (the user has finished). Its `mic_ms` places it in `mic.wav` (the
+server's `t_ms` is when it arrived), and one without `mic_ms` has no place in the saved audio.
+`mic_ms` is where the triggering sample is saved; `late_ms`, separately, is how long after
+it was captured the phone acted (a busy page delays it). Adding them places the act only when
+the audio in between was saved whole (no backpressure drop). A change no mic frame caused
+(a mute, a stall's reset) carries neither.
+GPT-Live's turns are backend responses that leave no tool call to continue, since Live has no spoken turn boundary to
 count and the audit otherwise said turns=0 for every session.
 
 ## Model providers (side-by-side)
