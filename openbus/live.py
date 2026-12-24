@@ -1090,10 +1090,8 @@ def _foreign(text: str) -> bool:
 
 
 def _users(label: str) -> bool:
-    """The user's own label: "from the user", or with how it came ("(via voice)")."""
-    label = label.strip()
-    rest = label.removeprefix("from the user")
-    return rest != label and (not rest or (rest.startswith(" (via ") and rest.endswith(")")))
+    """The user's own label, exactly: nothing added to it can pass for theirs."""
+    return label.strip() in ("from the user", "from the user (via voice)")
 
 
 def _noted(text: str) -> bool:

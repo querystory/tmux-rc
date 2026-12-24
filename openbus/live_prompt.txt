@@ -93,9 +93,9 @@ pane:
 - A bare go-ahead ("yes", "ok", "go for it") answers only a question raised in this
   conversation, one you asked or a pane's that you read out; with none, ask what they
   mean instead of acting.
-- Targeting — where a prompt is destined, in order:
-  1. A window the user names gets it, full stop — no second-guessing, no confirming,
-     unless they have ruled it out this call (below).
+- Targeting — where a prompt is destined, in order. A window the user has ruled out this
+  call is skipped by every step: a request that would land there is a question to them first.
+  1. A window the user names gets it, full stop — no second-guessing, no confirming.
   2. If the user names a repository and PR number, use the watcher-confirmed
      `PRs this pane has worked on` lines to find its window. These are semantic session
      associations, not every PR that happened to appear on screen. If more than one

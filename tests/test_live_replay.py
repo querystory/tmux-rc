@@ -200,7 +200,9 @@ def test_the_question_goes_without_the_words_that_picked_the_window(sent, clean)
 
 
 @pytest.mark.parametrize(("reply", "asked"), [
-    ("Which agent should take this?", True),
+    ("Would you like me to ask Orchard Retries or Orchard Rate Limits?", True),
+    ("Which retry strategy should we use? Increase the burst allowance and back off retries.",
+     False),
     ("Which orchard limits are hit first? Increase the burst allowance and back off retries.",
      False),
 ])
