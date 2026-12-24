@@ -231,16 +231,20 @@ def _layout(nodes: list[dict], edges, heads: dict) -> tuple[float, list]:
                for a in heads)
     for n in nodes:
         n["r"] *= min(1.0, (W - 2 * PAD) / need)
-    blobs = []
+    groups = []
     for area, head in heads.items():
         ms = sorted((n for n in nodes if n["area"] == area),
                     key=lambda n: (-weight[find(n["id"])], find(n["id"]), -n["size"]))
-        packed = _pack([n["r"] for n in ms])
-        span = max(x + n["r"] for n, (x, _) in zip(ms, packed, strict=True)) - min(
-            x - n["r"] for n, (x, _) in zip(ms, packed, strict=True))
-        k = min(1.0, (W - 2 * PAD) / span)  # the estimate above can still leave it too wide
-        for n, (x, y) in zip(ms, packed, strict=True):
-            n["x"], n["y"], n["r"] = x * k, y * k, n["r"] * k
+        for n, (x, y) in zip(ms, _pack([n["r"] for n in ms]), strict=True):
+            n["x"], n["y"] = x, y
+        groups.append((area, head, ms))
+    # The estimate can still leave an area too wide: shrink every area alike to fit it.
+    k = min(1.0, (W - 2 * PAD) / max(max(n["x"] + n["r"] for n in ms)
+                                     - min(n["x"] - n["r"] for n in ms) for *_, ms in groups))
+    for n in nodes:
+        n["x"], n["y"], n["r"] = n["x"] * k, n["y"] * k, n["r"] * k
+    blobs = []
+    for area, head, ms in groups:
         x0, x1 = min(n["x"] - n["r"] for n in ms), max(n["x"] + n["r"] for n in ms)
         y0, y1 = min(n["y"] - n["r"] for n in ms), max(n["y"] + n["r"] for n in ms)
         blobs.append((area, ms, x0, y0, max(x1 - x0, _width(head) + 20), y1 - y0))
@@ -270,9 +274,9 @@ def _headings(areas: list[str]) -> dict:
     """{area: its heading}: the whole name, spaced as SVG shows it, where it fits a row
     (with room for a number), else its start and end cut to fit, numbered if that matches
     another heading."""
-    out, room = {}, W - 2 * PAD - 20 - _width(" 99")
+    bases, room = {}, W - 2 * PAD - 20 - _width(" 99")
     for area in areas:
-        head = " ".join(area.split())
+        head = " ".join(_xml(area).split())
         if _width(head) > room:
             tail, start = head[-12:], ""
             budget = room - _width("..." + tail)
@@ -282,10 +286,12 @@ def _headings(areas: list[str]) -> dict:
                     break
                 start += c
             head = f"{start}...{tail}"
-        out[area], number = head, 1
-        while list(out.values()).count(out[area]) > 1:
-            number += 1
-            out[area] = f"{head} {number}"
+        bases[area] = head
+    out, used = {}, set(bases.values())  # a number never takes another area's own heading
+    for area, base in bases.items():
+        out[area] = base if base not in out.values() else next(
+            f"{base} {i}" for i in itertools.count(2) if f"{base} {i}" not in used)
+        used.add(out[area])
     return out
 
 

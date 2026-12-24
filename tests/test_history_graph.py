@@ -159,7 +159,6 @@ def test_area_headings_stay_whole_distinct_and_clear_of_each_other(graph, tmp_pa
     long = "North American enterprise inventory and supplier order management services " * 2
     names = {"east": long + "East  warehouse", "west": long + "West warehouse",
              "wide": "受注" * 45,
-             "w1": "Warehouse East 3", "w2": "Warehouse East", "w3": "Warehouse  East",
              **{r: "M" * 24 + "A" * 11 + r[-1] for r in ("m1", "m2", "m3")}}
     for repo in names:
         entry(tmp_path, "claude", repo, cwd=f"/srv/example-org/{repo}", typed=1)
@@ -169,10 +168,15 @@ def test_area_headings_stay_whole_distinct_and_clear_of_each_other(graph, tmp_pa
              for t in ET.fromstring(svg).iter("{http://www.w3.org/2000/svg}text")
              if t.get("font-size") == "17"}
     assert len({" ".join(h.split()) for h in heads}) == len(names)  # distinct as shown
-    whole = {names[r] for r in ("m1", "m2", "m3", "w1", "w2")}  # w3 shows as "Warehouse East 2"
-    assert {n for n in names.values() if n in heads} == whole
+    assert {n for n in names.values() if n in heads} == {names[r] for r in ("m1", "m2", "m3")}
     width = history_graph._width
     for (a, (xa, ya)), (b, (xb, yb)) in itertools.combinations(heads.items(), 2):
         assert ya != yb or abs(xa - xb) >= (width(a) + width(b)) / 2
     assert all(width(h) / 2 <= min(x, history_graph.W - x) for h, (x, _) in heads.items())
     assert len({heads[names[r]][1] for r in ("m1", "m2", "m3")}) > 1  # ~485px each: no 3 fit
+
+
+def test_a_numbered_heading_takes_no_other_areas_name():
+    areas = ["Warehouse East", "Warehouse  East", "Warehouse East 2", "Warehouse East\ufffe"]
+    assert list(history_graph._headings(areas).values()) == [
+        "Warehouse East", "Warehouse East 3", "Warehouse East 2", "Warehouse East 4"]
