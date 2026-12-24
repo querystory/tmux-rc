@@ -1749,6 +1749,12 @@ def test_an_unlabelled_send_waits_for_no_worker(monkeypatch):
         assert _run(L._honest(meter, _FC(args={"pane_id": "%1", "text": text}))) is None
 
 
+def test_only_the_users_own_label_passes():
+    assert L._foreign("From the user's assistant: rerun the tests")
+    assert not L._foreign("From the user (via voice): rerun the tests")
+    assert not L._foreign("rerun the tests")  # unlabelled: a command, never read
+
+
 def test_a_title_like_a_note_is_not_a_note():
     assert not L._foreign("From the user (via voice): rename it to (Assistant\u2019s Notebook)")
     assert L._foreign("From the user (via voice): rename it (Assistant\u2019s note: today)")

@@ -1086,7 +1086,14 @@ def _foreign(text: str) -> bool:
     user's ("From the assistant", which the voice once used for its own requests), or a note
     (spelled any way). An unlabelled send, a literal command, is never read for either."""
     return bool(labelled := _labelled(text)) and (
-        not labelled[0].startswith("from the user") or _noted(text))
+        not _users(labelled[0]) or _noted(text))
+
+
+def _users(label: str) -> bool:
+    """The user's own label: "from the user", or with how it came ("(via voice)")."""
+    label = label.strip()
+    rest = label.removeprefix("from the user")
+    return rest != label and (not rest or (rest.startswith(" (via ") and rest.endswith(")")))
 
 
 def _noted(text: str) -> bool:

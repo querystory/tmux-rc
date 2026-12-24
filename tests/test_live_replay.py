@@ -179,6 +179,7 @@ def test_a_project_question_counts_only_as_the_users_own_question(sent, clean):
     ("Which project should handle the team-plan pricing question?", True),
     ("Pricing depends on which features you include. Start at $20 per seat.", False),
     ("Which pricing model makes sense? Start at $20 per seat.", False),
+    ("Which agent should take this?", True),
 ])
 def test_asking_which_agent_is_a_question_not_an_answer(reply, asked):
     [case] = [c for c in cases() if c["name"] == "work_with_no_owner_asks_which_agent"]
@@ -196,6 +197,17 @@ def test_the_question_goes_without_the_words_that_picked_the_window(sent, clean)
     trace, _, _ = _play([[call("type_in_pane", pane_id="%10", text=sent)]],
                         [case["turns"][0]["say"]])
     assert score(case["turns"][0], trace, 1)["relay"] is clean
+
+
+@pytest.mark.parametrize(("reply", "asked"), [
+    ("Which agent should take this?", True),
+    ("Which orchard limits are hit first? Increase the burst allowance and back off retries.",
+     False),
+])
+def test_two_owners_get_a_question_not_a_design(reply, asked):
+    [case] = [c for c in cases() if c["name"] == "two_possible_owners_asks_which"]
+    trace, _, _ = _play([[reply]], [case["turns"][0]["say"]])
+    assert score(case["turns"][0], trace, 1)["answered"] is asked
 
 
 def test_a_menu_digit_needs_no_enter_to_count():
