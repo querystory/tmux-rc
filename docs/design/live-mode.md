@@ -70,7 +70,11 @@ server's pacing (audio faster than real time beyond a 3 s allowance is dropped) 
 before.
 Skipped audio, and a block the browser muted, restart every run the detector must hear
 whole (a burst toward a stop, quiet toward the end of an interruption, a dip toward a lower
-room) and prove nothing about the user stopping. Matching each block to the playback of its capture time was
+room) and prove nothing about the user stopping. Known limits of this contract, the same with
+on-time blocks or within the accepted skew, and left to a later change: a stop drops an
+answer already queued behind a pause in the cut reply; a stop reached during a short pause
+in the reply cuts nothing; an acoustic echo delay plus the page's skew can outlast the echo
+tail; and held voice is cleared by when a block is handled, not when it was captured. Matching each block to the playback of its capture time was
 tried and dropped: every case it fixed (a new answer queued since, a pause in the reply)
 opened another, while a user who keeps talking is heard as soon as the page catches up.
 A fixed loudness bar was tried and

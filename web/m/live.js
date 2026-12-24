@@ -543,7 +543,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     current.output.onpause = changed;
     current.output.onplaying = changed;
     for (const track of current.stream.getAudioTracks()) {
-      track.onmute = changed;
+      // A mute can come with capture paused, and no block to say so: the detector's runs and
+      // its partial frame start over, as for a muted block (nothing is ended by it).
+      track.onmute = () => { current.clearFrame?.(); current.bargeIn?.skipped(); changed(); };
       track.onunmute = changed;
       track.onended = () => { if (run === current) stop("Microphone disconnected. Start Live Mode again."); };
       if (track.readyState === "ended") { track.onended(); return; }
@@ -684,7 +686,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         }
       } else {
         energy = counted = 0;
-        if (stale || !heard) current.bargeIn?.skipped();  // judged by nobody: not quiet either
+        if (stale) current.bargeIn?.skipped();  // judged by nobody: not quiet either (a muted
+        // track's blocks: its mute event has done the same)
       }
       const live = run === current && current.listening && !(current.muted && !current.frameMs);
       if (!live || current.ws?.readyState !== WebSocket.OPEN || current.ws.bufferedAmount > MAX_SOCKET_BACKLOG) {
