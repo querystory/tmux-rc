@@ -7,7 +7,6 @@ to the session, so a human can stay attached at the same time.
 
 from __future__ import annotations
 
-import contextvars
 import hashlib
 import logging
 import math
@@ -1223,18 +1222,18 @@ def send_transaction(pane_id: str):
 # once; stat is always read afresh, since its foreground group is what tells an answered
 # password prompt. A pass is one thread's: one pane's look, or one usage poll, so a process
 # that exits during it is seen gone on the next look, as it is if it exits just after.
-_pass: contextvars.ContextVar[dict | None] = contextvars.ContextVar("proc_pass", default=None)
+_pass = threading.local()  # .seen: this thread's pass, never inherited by a thread it starts
 _STEADY = ("cmdline", "comm", "environ", "task/")
 
 
 @contextmanager
 def proc_pass():
     """Share proc_read's steady reads for the rest of this block, on this thread."""
-    token = _pass.set({})
+    outer, _pass.seen = getattr(_pass, "seen", None), {}
     try:
         yield
     finally:
-        _pass.reset(token)
+        _pass.seen = outer
 
 
 def in_proc_pass(fn: Callable, *args):
@@ -1245,7 +1244,7 @@ def in_proc_pass(fn: Callable, *args):
 
 def proc_read(pid: int | str, name: str) -> str:
     """/proc/<pid>/<name>, or "" if the process is gone, unreadable, or there's no /proc."""
-    if (seen := _pass.get()) is not None and name.startswith(_STEADY):
+    if (seen := getattr(_pass, "seen", None)) is not None and name.startswith(_STEADY):
         if (key := (str(pid), name)) not in seen:
             seen[key] = _proc_read(pid, name)
         return seen[key]
