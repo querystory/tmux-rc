@@ -75,20 +75,33 @@ def test_a_hold_stands_while_its_head_does_and_a_later_until_its_time(tmp_path):
 
 
 def test_a_hold_made_during_a_check_waits_for_it_and_counts(tmp_path):
-    now, sent, holding = [20 * H], [], []
+    now, sent, tried = [20 * H], [], threading.Event()
 
-    def send(message):  # mid-check: a hold from the phone must wait, then still re-arm
+    class Spy:  # the store lock, saying when the phone's hold reaches it
+        def __init__(self, lock):
+            self.lock = lock
+
+        def __enter__(self):
+            if threading.current_thread() is not threading.main_thread():
+                tried.set()
+            return self.lock.__enter__()
+
+        def __exit__(self, *exc):
+            return self.lock.__exit__(*exc)
+
+    def send(message):  # mid-check: the hold must wait for it, then still re-arm
         t = threading.Thread(target=nudge.hold, args=("example-org/shop", 1, "a", "", 21 * H))
         t.start()
+        assert tried.wait(5)
         t.join(0.2)
-        holding.append(t.is_alive())  # waiting on the check
+        assert t.is_alive()  # at the lock, waiting
         sent.append(t)
         return True
 
     nudge = Nudge(tmp_path / "n.json", send, lambda: None, lambda: now[0])
+    nudge._lock = Spy(nudge._lock)
     _look(nudge, _pr(1))
     sent[0].join()
-    assert holding == [True]
     now[0] = 22 * H  # the Later is over: news again
     _look(nudge, _pr(1))
     assert len(sent) == 2
