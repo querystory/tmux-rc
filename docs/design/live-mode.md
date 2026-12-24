@@ -77,9 +77,13 @@ well above both the room's noise floor and the share of Live's own voice that co
 through the speaker, each learned while the user is silent. A fixed loudness bar was tried and
 dropped: it never heard a quiet speaker. The first such frame ducks Live; a quarter second
 more stops everything playing. The reply that was cut keeps streaming in, because GPT-Live
-never stops sending and marks no end of a response, so it is dropped until the user has
-finished and the voice falls silent between sentences, or 1.5 s pass. A cough only ducks Live
-for a moment, and a muted phone hears nothing. The caption path stays as a backup.
+never stops sending and marks no end of a response, so it is dropped for as long as the user
+talks. Voice after a pause in it may be the answer: that is held, and plays whole once the mic
+hears the user stop. With no pause, playing resumes 1.5 s after the user finishes or mutes.
+What is held is capped at 2 s of audio and dropped past it, and nothing held or paused
+survives a stall of the mic longer than 2 s; after a shorter one, what was held within the
+cap plays once the mic hears the user stop. A cough only ducks Live for a moment,
+and a muted phone hears nothing. The caption path stays as a backup.
 
 Each fleet update replaces the backend's instructions (`session.update`): its prompt is
 rebuilt with the panes as they stand now. Appended to its conversation instead, every

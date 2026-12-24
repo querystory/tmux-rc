@@ -219,7 +219,7 @@ class Context {
   async close() { this.state = 'closed'; }
   createMediaStreamDestination() {
     this.destinationTrack = {stopped: false, stop() {this.stopped = true;}};
-    return {stream: {getTracks: () => [this.destinationTrack]}, disconnect() {}};
+    return (this.output = {stream: {getTracks: () => [this.destinationTrack]}, disconnect() {}});
   }
   createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
   createGain() {
@@ -229,6 +229,7 @@ class Context {
   // Playback: each source started, with its time (as startedAt too), length and first sample.
   currentTime = 0; played = [];
   createBuffer(_, length, rate) {
+    if (length === 1601) throw Error('a chunk the platform rejects');  // a test's bad chunk
     const samples = new Float32Array(length);
     return {duration: length / rate, getChannelData: () => samples};
   }
@@ -1117,11 +1118,14 @@ const ctx = contexts[0], duck = ctx.gains[0], tap = worklets[0];
 const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
 const say = (level) => sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: tone(level), sample_rate: 16000})});
+const playNow = (n) => { ctx.currentTime = ctx.sources.at(-n).startedAt + 0.01; };  // the
+// last n chunks queued start playing now
 const mic = (level, ms) => { for (let i = 0; i < ms * 16 / 128; i++) tap.port.onmessage(
   {data: new Float32Array(128).fill(level)}); };
 ctx.currentTime = 0;
 for (let i = 0; i < 30; i++) say(3000);  // three seconds of Live queued
-assert.ok(ctx.sources.every((s) => s.to === duck) && duck.to, 'playback goes through the duck');
+assert.ok(ctx.sources.every((s) => s.to === duck) && duck.to === ctx.output,
+          'playback goes through the duck to the output');
 mic(0.001, 500);  // half a second of a quiet room
 assert.equal(duck.gain.value, 1);
 mic(0.05, 24);  // the user starts to talk: ducked at once, nothing stopped
@@ -1134,13 +1138,14 @@ let count = ctx.sources.length;
 for (let i = 0; i < 5; i++) say(3000);  // the cut reply keeps streaming: dropped
 mic(0.05, 400); mic(0.001, 320);  // the user finishes
 say(3000);  // still that reply: dropped
-assert.equal(ctx.sources.length, count);
+assert.equal(ctx.sources.length, count, 'still dropped');
 say(0);  // the voice falls silent between sentences: playing resumes from here
 say(3000);
-assert.equal(ctx.sources.length, count + 2);
+assert.equal(ctx.sources.length, count + 2, 'resumed after silence');
 // It fell silent while the user was still talking: the next words are the new reply.
-for (let i = 0; i < 10; i++) say(3000);
-mic(0.05, 320); say(0); mic(0.05, 100); mic(0.001, 320);
+for (let i = 0; i < 10; i++) say(3000); playNow(10);
+mic(0.05, 320); for (let i = 0; i < 4; i++) say(0);  // it stops for the user, 0.4 s
+mic(0.05, 100); mic(0.001, 320);
 count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'the reply after a pause plays');
 // A cough ducks and comes back without stopping anything.
@@ -1148,13 +1153,13 @@ mic(0.001, 200); mic(0.05, 60); mic(0.001, 200);
 assert.equal(duck.gain.value, 1);
 assert.ok(!ctx.sources.at(-1).stopped);
 // A voice that never falls silent plays again a moment after the user has finished.
-for (let i = 0; i < 10; i++) say(3000);
+for (let i = 0; i < 10; i++) say(3000); playNow(10);
 mic(0.05, 300); mic(0.001, 320);
 const stopped = ctx.sources.length;
-say(3000); assert.equal(ctx.sources.length, stopped);
+say(3000); assert.equal(ctx.sources.length, stopped, 'dropped before the cap');
 ctx.currentTime += 2; say(3000); assert.equal(ctx.sources.length, stopped + 1, 'after the cap');
 // Muting mid-duck gives the voice back; muting mid-stop drops only for a moment.
-for (let i = 0; i < 10; i++) say(3000);
+for (let i = 0; i < 10; i++) say(3000); playNow(10);
 mic(0.001, 200); mic(0.05, 40);
 assert.equal(duck.gain.value, 0.2);
 await document.getElementById('voice-mute').onclick();
@@ -1171,14 +1176,14 @@ assert.equal(ctx.sources.length, count + 1, 'a question to a quiet Live');
 assert.ok(!ctx.sources.at(-1).stopped, 'its answer plays');
 mic(0.001, 400);
 // Stopped, then the voice falls silent, then a mute: the next words are the new reply.
-ctx.currentTime += 10; for (let i = 0; i < 10; i++) say(3000);
-mic(0.001, 200); mic(0.05, 300); say(0);
+ctx.currentTime += 10; for (let i = 0; i < 10; i++) say(3000); playNow(10);
+mic(0.001, 200); mic(0.05, 300); for (let i = 0; i < 4; i++) say(0);
 await document.getElementById('voice-mute').onclick();
 count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'the reply after a pause, muted');
 await document.getElementById('voice-mute').onclick();
 // Unmuted, the room it learned still holds: the user talking at once is heard at once.
-for (let i = 0; i < 10; i++) say(3000);
+for (let i = 0; i < 10; i++) say(3000); playNow(10);
 mic(0.05, 24); assert.equal(duck.gain.value, 0.2, 'heard straight after unmuting');
 mic(0.05, 300);
 // A dropped connection's new session starts clean: its first words play.
@@ -1229,6 +1234,7 @@ const ctx = contexts[0], duck = ctx.gains[0], tap = worklets[0];
 const pcm = (level, n) => Buffer.from(new Int16Array(n).fill(level).buffer).toString('base64');
 const say = (level, n = 1600) => sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: pcm(level, n), sample_rate: 16000})});
+const playNow = (n) => { ctx.currentTime = ctx.sources.at(-n).startedAt + 0.01; };
 const mic = (level, ms) => { for (let i = 0; i < ms * 16 / 128; i++) tap.port.onmessage(
   {data: new Float32Array(128).fill(level)}); };
 ctx.currentTime = 0; mic(0.001, 400);
@@ -1244,6 +1250,13 @@ mic(0.001, 200);
 ctx.currentTime = 1.5; mic(0.05, 400); mic(0.001, 320);  // past the voice: nothing to stop
 let count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'the next reply plays');
+// An answer queued behind half a second of silence is not cut by the question still being
+// finished while that silence plays.
+ctx.currentTime = 3; for (let i = 0; i < 5; i++) say(0);
+for (let i = 0; i < 5; i++) say(3000);
+for (let t = 3; t < 3.55; t += 0.024) { ctx.currentTime = t; mic(0.2, 24); }  // on into it
+assert.ok(ctx.sources.slice(-5).every((s) => !s.stopped), 'the queued answer survives');
+mic(0.001, 320);
 // The echo of Live's voice, learned at full volume.
 const leak = (level) => 0.5 * level / 0x8000;  // a poor echo canceller
 ctx.currentTime = 5; say(3000, 16000);  // one long second of voice
@@ -1253,8 +1266,136 @@ ctx.currentTime = 6; say(3000, 16000);  // the next second is scheduled while du
 ctx.currentTime = 6.1;  // and is playing when the cough proves to be nothing
 mic(0.001, 200); assert.equal(duck.gain.value, 1, 'cough released');
 ctx.currentTime = 6.3;  // the rest of that chunk plays at full volume: its echo is not the user
-for (let t = 6.3; t < 6.7; t += 0.04) { ctx.currentTime = t; mic(leak(3000), 40); }
-assert.equal(duck.gain.value, 1, 'restored voice does not duck itself');
+for (let t = 6.3; t < 6.7; t += 0.04) {
+  ctx.currentTime = t; mic(leak(3000), 40);
+  assert.equal(duck.gain.value, 1, 'restored voice does not duck itself');
+}
+// A question begun over the last of a reply and talked on through a second of its silence
+// is not held against the next answer.
+ctx.currentTime = 20; say(3000); for (let i = 0; i < 10; i++) say(0);
+for (let i = 0; i < 3; i++) say(3000);
+ctx.currentTime = 20.02; mic(0.2, 48);
+for (let t = 20.1; t < 21.1; t += 0.024) { ctx.currentTime = t; mic(0.2, 24); }
+ctx.currentTime = 21.15; mic(0.2, 24);  // 24 ms into the next answer
+assert.ok(ctx.sources.slice(-3).every((s) => !s.stopped), 'the next answer plays');
+mic(0.001, 400);
+// After the cut reply has paused, a quick answer keeps its opening.
+ctx.currentTime = 30; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+mic(0.2, 300); for (let i = 0; i < 4; i++) say(0); mic(0.001, 144);
+count = ctx.sources.length; say(3000);  // held until the mic says the user has stopped
+assert.equal(ctx.sources.length, count, 'held while the user may still be talking');
+mic(0.001, 200);
+assert.equal(ctx.sources.length, count + 1, 'the quick answer opens whole');
+mic(0.001, 400);
+// A paused sentence of the old reply resuming while the user talks on stays quiet.
+ctx.currentTime = 35; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+mic(0.2, 300); for (let i = 0; i < 4; i++) say(0);
+count = ctx.sources.length; say(3000); mic(0.2, 100);
+for (let i = 0; i < 22; i++) say(3000);  // 2.2 s more of it while the user talks on
+mic(0.2, 300);
+assert.equal(ctx.sources.length, count, 'not while the user is talking');
+mic(0.001, 400);
+assert.equal(ctx.sources.length, count, 'nor once they stop');
+mic(0.001, 400);
+// A short pause, and the answer's first chunk before the mic has confirmed the quiet: kept,
+// with the pauses inside it.
+ctx.currentTime = 42; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+mic(0.2, 300); say(0); mic(0.001, 144);
+count = ctx.sources.length;
+say(3000); say(0, 800); say(3000);  // a word, 50 ms of silence, a word
+mic(0.001, 300);
+const answer = ctx.sources.slice(count);
+assert.equal(answer.length, 3, 'the answer opens whole');
+assert.ok(Math.abs(answer[2].startedAt - answer[0].startedAt - 0.15) < 1e-9, 'its pause kept');
+mic(0.001, 400);
+// An answer arriving in a burst while the quiet is being confirmed plays whole, and an empty
+// chunk inside it costs nothing.
+ctx.currentTime = 46; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+mic(0.2, 300); say(0); mic(0.001, 100);
+count = ctx.sources.length;
+for (let i = 0; i < 7; i++) { say(3000); if (i === 3) { say(0, 0); say(3000, 1601); } }
+mic(0.001, 300);
+assert.equal(ctx.sources.length, count + 7, 'the burst plays whole, past a bad chunk');
+mic(0.001, 400);
+// The old reply resuming just before a mute is not played by the mute.
+ctx.currentTime = 50; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+mic(0.2, 300); say(0); count = ctx.sources.length; say(3000);
+await document.getElementById('voice-mute').onclick();
+assert.equal(ctx.sources.length, count, 'the mute plays nothing of it');
+say(3000); assert.equal(ctx.sources.length, count, 'nor its next words');
+await document.getElementById('voice-mute').onclick();
+mic(0.001, 400);
+// A short pause in the cut reply, then the user stops: the answer after it plays.
+ctx.currentTime = 38; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+mic(0.2, 300); say(0); mic(0.001, 400);
+count = ctx.sources.length; say(3000);
+assert.equal(ctx.sources.length, count + 1, 'after a short pause too');
+mic(0.001, 400);
+// A trim that leaves only silence playing: talking over that silence stops nothing, and the
+// next reply plays.
+ctx.currentTime = 50; for (let i = 0; i < 4; i++) say(0);
+for (let i = 0; i < 10; i++) say(3000);
+playNow(14);
+sockets[0].onmessage({data: JSON.stringify({type: 'user_speaking'})});  // keeps 0.3 s
+assert.ok(ctx.sources.slice(-10).every((s) => s.stopped), 'the voice is trimmed');
+assert.ok(ctx.sources.slice(-14, -10).every((s) => !s.stopped), 'its leading silence plays on');
+ctx.currentTime += 0.05; mic(0.2, 400); mic(0.001, 320);
+count = ctx.sources.length; ctx.currentTime += 1; say(3000);
+assert.equal(ctx.sources.length, count + 1, 'the reply after a trim to silence plays');
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_what_is_held_across_a_mic_stall_is_not_replayed():
+    """The phone stops capturing (suspended) while GPT-Live's audio keeps arriving. What was
+    held for the user to finish is stale when the mic comes back: neither a long backlog nor
+    a second's worth after a long stall plays, and no new hold starts until the mic returns.
+    Mic input here ends on whole detector frames, so the limits, not speech, decide."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
+const ctx = contexts[0], tap = worklets[0];
+let wall = 1e6; sandbox.Date = class extends Date { static now() { return wall; } };
+const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
+const say = (level) => sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(level), sample_rate: 16000})});
+const frames = (level, n) => { for (let i = 0; i < n * 3; i++) tap.port.onmessage(
+  {data: new Float32Array(128).fill(level)}); };  // n frames of 384 samples
+const playNow = (n) => { ctx.currentTime = ctx.sources.at(-n).startedAt + 0.01; };
+ctx.currentTime = 0; frames(0.001, 20);
+for (let i = 0; i < 5; i++) say(3000); playNow(5);
+frames(0.2, 12); say(0);  // stopped; the reply pauses; then the mic stalls
+let count = ctx.sources.length;
+for (let i = 0; i < 50; i++) say(3000);  // five seconds arrive with no mic at all
+say(0); for (let i = 0; i < 3; i++) say(3000);  // a pause in that backlog, then more of it
+frames(0.001, 15);
+assert.equal(ctx.sources.length, count, 'a long backlog is not played, nor its tail');
+say(3000); assert.equal(ctx.sources.length, count, 'nor the first words after the mic returns');
+// A second held, then a 30 s stall: stale.
+ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+frames(0.2, 12); say(0); count = ctx.sources.length;
+for (let i = 0; i < 10; i++) say(3000);
+wall += 30000; say(0); for (let i = 0; i < 3; i++) say(3000);  // more after the deadline
+frames(0.001, 15);
+assert.equal(ctx.sources.length, count, 'nothing held across a long stall plays');
+// A pause, then a 30 s stall with nothing held yet, then voice: the pause is stale too.
+ctx.currentTime += 40; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+frames(0.2, 12); say(0); count = ctx.sources.length;
+wall += 30000; for (let i = 0; i < 5; i++) say(3000);
+frames(0.001, 15); say(3000);
+assert.equal(ctx.sources.length, count, 'a pause from before the stall opens nothing');
+// Held, then a stall with neither mic nor audio, then the mic returns quiet: nothing replays;
+// nor does a mute in that state.
+for (const end of ['mic', 'mute']) {
+  ctx.currentTime += 40; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+  frames(0.2, 12); say(0); frames(0.001, 4); say(3000); say(3000);  // a held opening
+  count = ctx.sources.length; wall += 30000;
+  if (end === 'mic') frames(0.001, 15);
+  else { await document.getElementById('voice-mute').onclick();
+         await document.getElementById('voice-mute').onclick(); frames(0.001, 15); }
+  assert.equal(ctx.sources.length, count, `nothing held before the stall plays (${end})`);
+}
 """)
 
 
@@ -1269,6 +1410,7 @@ const ctx = contexts[0], tap = worklets[0];
 const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
 const say = (level) => sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: tone(level), sample_rate: 24000})});
+ctx.currentTime = 0;  // the voice is playing as the user talks
 for (let i = 0; i < 10; i++) say(3000);
 const block = (level, n) => { for (let i = 0; i < n; i++) tap.port.onmessage(
   {data: new Float32Array(128).fill(level)}); };
