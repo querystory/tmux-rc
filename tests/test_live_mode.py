@@ -1679,7 +1679,7 @@ def test_past_the_deadline_late_words_get_one_look_and_no_more(monkeypatch):
 
 def test_words_arriving_while_it_waits_get_one_look_past_the_deadline(monkeypatch):
     """Words that land during the last wait before the deadline get one comparison after
-    it, and words after that one get none. The clock moves only when the test says."""
+    it, and words after that one get none. The clock and the wait are the test's."""
     clock = [0.0]
     monkeypatch.setattr(L, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
@@ -1689,39 +1689,32 @@ def test_words_arriving_while_it_waits_get_one_look_past_the_deadline(monkeypatc
         if clock[0] >= L.HEARD_WAIT_SECONDS:  # each look past the deadline brings more words
             meter.heard.append(" more"); meter.heard_count += 1  # noqa: E702
         return True
-    monkeypatch.setattr(L, "_not_theirs", match)
-    async def run():
-        task = asyncio.create_task(L._honest(meter, _FC(args={
-            "pane_id": "%1", "text": "From the user (via voice): rerun tests"})))
-        await asyncio.sleep(0.05)  # its first match done, it is waiting now
+    async def wait(_seconds):  # its wait: words land, and the deadline passes
         meter.heard.append("rerun"); meter.heard_count += 1  # noqa: E702
-        clock[0] = L.HEARD_WAIT_SECONDS + 0.5  # and its deadline passes while it waits
-        return await task
-    assert _run(run())["status"] == "rejected"
+        clock[0] = L.HEARD_WAIT_SECONDS + 0.5
+    monkeypatch.setattr(L, "_not_theirs", match)
+    monkeypatch.setattr(L, "asyncio", SimpleNamespace(
+        sleep=wait, to_thread=asyncio.to_thread, wait_for=asyncio.wait_for))
+    got = _run(L._honest(meter, _FC(args={"pane_id": "%1",
+                                          "text": "From the user (via voice): rerun tests"})))
+    assert got["status"] == "rejected"
     assert looks == [0, 1]  # the first match, and one last look past the deadline
 
 
-def test_a_slow_last_look_does_not_hold_the_refusal(monkeypatch):
-    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
+def test_a_match_stuck_past_its_grace_does_not_hold_the_refusal(monkeypatch):
+    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(L, "MATCH_SECONDS", 0.05)
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
-    calls = []
-    def match(meter_, text, heard):
-        calls.append(1)
-        if len(calls) == 1:  # words come in during the first match; the last look is slow
-            time.sleep(0.25)
-            meter.heard.append("rerun"); meter.heard_count += 1  # noqa: E702
-            return True
-        time.sleep(1)
-        return False
-    monkeypatch.setattr(L, "_not_theirs", match)
-    async def run():  # timed here: the loop's own close still joins the worker thread
-        began = time.monotonic()
-        got = await L._honest(meter, _FC(args={"pane_id": "%1",
-                                               "text": "From the user (via voice): rerun tests"}))
-        return got, time.monotonic() - began
-    got, took = _run(run())
-    assert got["status"] == "rejected" and len(calls) == 2
-    assert took < 0.8  # the 1 s look was not waited out
+    free = threading.Event()
+    monkeypatch.setattr(L, "_not_theirs", lambda *_: free.wait(5) and False)
+    async def run():  # frees the worker before the loop's close joins it
+        try:
+            return await L._honest(meter, _FC(args={
+                "pane_id": "%1", "text": "From the user (via voice): rerun tests"})), free.is_set()
+        finally:
+            free.set()
+    got, freed = _run(run())
+    assert got["status"] == "rejected" and not freed  # refused while the match was stuck
 
 
 def test_a_title_like_a_note_is_not_a_note():
@@ -1753,7 +1746,8 @@ def test_the_models_own_label_or_note_is_refused_without_waiting(monkeypatch):
 def test_a_relay_labelled_as_the_users_must_carry_their_words(monkeypatch):
     """Agents take "From the user" as the user's authority, so a voice relay under that label
     carries words the user said, in their order (a streamed transcript's fragments rejoined),
-    and nothing of the model's own: no note, no label of its own, no added or reordered words.
+    and nothing of the model's own: a label or note of its own is refused outright, and at
+    least 80% of the relay's words must be theirs, in order (a word or two added may pass).
     Unlabelled text, and text mode, which shows every send on a card, are not checked. The
     refusal hands back what they said."""
     monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0)

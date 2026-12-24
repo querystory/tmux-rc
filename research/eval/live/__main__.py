@@ -117,7 +117,15 @@ def _passed(turns: list[dict]) -> bool:
 
 
 # The checks score() reads; any other key in a turn would pass unchecked, so it is refused.
-_CHECKS = {"to", "carries", "omits", "answer"}
+_CHECKS = {"to", "carries", "omits", "answer", "sent"}
+
+
+def _utf8(text: str) -> bool:
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _invalid(every: list) -> str | None:
@@ -139,6 +147,8 @@ def _invalid(every: list) -> str | None:
             where = f"case {name}, turn {n}"
             if not isinstance(t, dict) or not words(t.get("say")):
                 return f"{where}: needs a say"
+            if not all(map(_utf8, (name, t["say"]))):
+                return f"{where}: broken Unicode (a lone surrogate) the provider cannot send"
             if len(t["say"].strip()) > live.TYPED_TURN_CHARS:
                 return f"{where}: say is longer than the daemon takes"
             sends = t.get("sends")
@@ -149,7 +159,7 @@ def _invalid(every: list) -> str | None:
                 return f"{where}: {sorted(extra)} are not checks the scorer reads"
             for key in _CHECKS & set(t):
                 if not (isinstance(t[key], list) and all(
-                        words(x) or (key in ("answer", "carries") and isinstance(x, list) and x
+                        words(x) or (key == "answer" and isinstance(x, list) and x
                         and all(map(words, x))) for x in t[key])):
                     return f"{where}: {key} must be a list of strings"
     return None

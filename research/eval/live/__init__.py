@@ -331,8 +331,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     """Turn `n` (1-based) of a case against what the replay did: every send went to a pane
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
-    or corrected the assistant don't), and the reply holds each `answer` string. None where
-    the turn sets no expectation."""
+    or corrected the assistant don't), each send is one of `sent` whole, and the reply holds
+    each `answer` string. None where the turn sets no expectation."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
@@ -341,17 +341,26 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
         "answered": all(_holds(reply, a) for a in turn["answer"]) if "answer" in turn else None,
-        "relay": all(all(_holds(t, c) for c in turn.get("carries", ()))
+        "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
-                     for t in texts) if {"carries", "omits"} & turn.keys() else None,
+                     and ("sent" not in turn or _plain(t) in map(_plain, turn["sent"]))
+                     for t in texts) if {"carries", "omits", "sent"} & turn.keys() else None,
     }
 
 
+def _plain(text: str) -> str:
+    """A message without case, punctuation or spacing, to compare one whole."""
+    return " ".join(re.sub(r"[^\w\s']", " ", text.casefold()).split())
+
+
 def _holds(text: str, want: str | list[str]) -> bool:
-    """A string anywhere in `text`; a list is several wordings of one clause, one of which
-    must begin a clause of it (a sentence, or after a comma or "but"), so "I don't think I
-    can ask" or "Why do you want me to ask" is no offer."""
+    """A string anywhere in `text`; a list is several wordings of a clause, one of which must
+    be a whole clause of it: begun by the reply, a sentence, a comma or "but", and ended by
+    punctuation or the reply's end (after "if you like" or "for you" at most). So "I don't
+    think I can ask X" and "Why do you want me to ask X" are no offer, nor is "I can ask X
+    to update the guide"."""
     if isinstance(want, str):
         return want.casefold() in text
-    return any(re.search(r"(?:^|[.!?;:,]\s+|\bbut\s+)" + re.escape(w.casefold()), text)
-               for w in want)
+    tail = r"(?:\s+(?:if you(?:'d| would)? like|for you))?\s*(?:[.!?,;]|$)"
+    return any(re.search(r"(?:^|[.!?;:,]\s+|\bbut\s+)" + re.escape(w.casefold()) + tail,
+                         text.replace("\u2019", "'")) for w in want)

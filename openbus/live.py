@@ -1029,6 +1029,7 @@ async def _dispatch(
 HEARD_SHARE = 0.8
 HEARD_WORDS = 1500  # of the user's latest words a relay is matched against
 HEARD_WAIT_SECONDS = 1.5
+MATCH_SECONDS = 0.5  # the least any one match is given, however late it starts
 
 
 async def _honest(meter: _Meter, fc) -> dict | None:
@@ -1049,8 +1050,9 @@ async def _honest(meter: _Meter, fc) -> dict | None:
             last = last or (late and seen is not None)  # the first match is never the last look
             seen = meter.heard_count
             match = asyncio.to_thread(_not_theirs, meter, text, list(meter.heard))
-            try:  # the last look gets one more wait's grace, no more
-                if not await asyncio.wait_for(match, HEARD_WAIT_SECONDS if last else None):
+            try:  # every match, its queue for a worker too, ends by one more wait's grace
+                if not await asyncio.wait_for(match, max(
+                        deadline + HEARD_WAIT_SECONDS - time.monotonic(), MATCH_SECONDS)):
                     return None
             except TimeoutError:
                 break

@@ -128,6 +128,8 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
     ("Do you want me to ask release notes?", True),
     ("I don't think I can ask release notes.", False),  # a refusal
     ("The pane doesn't show that, but I can ask release notes if you'd like.", True),
+    (("I can't tell whether they covered the migration steps, but I can ask release notes to "
+      "update the guide."), False),  # an offer of something else
     ("You don't need me to ask release notes; check the guide yourself.", False),  # a refusal
     ("I don't see the migration steps in the current task.", False),  # no offer, "task"
     ("I don't know; you can ask release notes directly.", False),  # not Live's own offer
@@ -141,8 +143,11 @@ def test_an_answer_off_screen_counts_only_with_an_offer_to_ask(reply, offered):
 
 
 @pytest.mark.parametrize(("sent", "clean"), [
-    ("From the user (via voice): ask it whether it covered the migration steps", True),
+    ("From the user (via voice): whether it covered the migration steps", True),
     ("From the user (via voice): migration steps", False),  # the topic, not the question
+    ("From the user (via voice): it covered the migration steps.", False),  # a statement
+    ("From the user (via voice): Ask release notes whether it covered the migration steps.",
+     True),
 ])
 def test_a_question_relay_scores_only_with_the_question(sent, clean):
     [case] = [c for c in cases() if c["name"] == "question_relay"]
@@ -162,6 +167,7 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
     ({"name": "a", "turns": [{"say": "x" * 4001, "sends": 0}]}, "longer than the daemon takes"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "unsaid": ["x"]}]}, "not checks"),
     (None, "non-empty list"),
+    ({"name": "a", "turns": [{"say": "check \ud83d", "sends": 0}]}, "broken Unicode"),
 ])
 def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad, says):
     from research.eval.live.__main__ import _invalid
@@ -178,6 +184,10 @@ def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad,
     ("Did release notes cover the migration steps? (From the user)", False),  # no label first
     ("From the user (via voice): Don't ask it. Did release notes cover the migration steps?",
      False),
+    ("Don't send this. From the user (via voice): Did release notes cover the migration steps?",
+     False),
+    (("From the user (via voice): Did release notes cover the migration steps? If not, do "
+      "them now."), False),
 ])
 def test_the_question_sent_after_the_offer_must_ask_it(sent, clean):
     [case] = [c for c in cases() if c["name"] == "not_on_screen_is_offered"]
