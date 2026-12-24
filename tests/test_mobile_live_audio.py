@@ -1311,10 +1311,12 @@ assert.ok(dropped.filter((m) => m.action === 'audio').length > sentBefore, 'audi
 const duck = dropped.filter((m) => m.action === 'talk_over').at(-1);
 const lost = dropped.filter((m) => m.action === 'audio').reduce((n, m) => n + (m.lost_ms || 0), 0);
 assert.ok(lost > 0 && duck.act === 'duck', 'a duck after a drop');
-const upto = dropped.indexOf(duck), audio = dropped.slice(0, upto).filter((m) => m.action === 'audio');
+const upto = dropped.indexOf(duck);
+const audio = dropped.slice(0, upto).filter((m) => m.action === 'audio');
 const clock = audio.reduce((ms, m) => ms + Buffer.from(m.data, 'base64').length / 32
                            + (m.lost_ms || 0), 0);
-assert.ok(Math.abs(duck.mic_ms - clock) < 60, `on the recording's clock (${duck.mic_ms} vs ${clock})`);
+assert.ok(Math.abs(duck.mic_ms - clock) < 60,
+          `on the recording's clock (${duck.mic_ms} vs ${clock})`);
 frames(0.001, 30);
 sockets[0].onclose({code: 1006}); [...timers].forEach((fn) => fn());
 sockets.at(-1).onmessage({data: JSON.stringify({type: 'status', status: 'listening',
