@@ -1855,15 +1855,21 @@ def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(
     undated = {"type": "user", "timestamp": "2026-01-02T03:59:00", "origin": {"kind": "human"},
                "message": {"role": "user", "content": "the undated one"}}  # no offset
     log.write_text("\n".join([*map(entry, range(12)), json.dumps(undated)]) + "\n")
-    panes = [SimpleNamespace(id="%1"), SimpleNamespace(id="%2")]
+    other = tmp_path / "o.jsonl"  # a window named like the asked one's id, listed first
+    other.write_text(json.dumps({"type": "user", "origin": {"kind": "human"},
+                                 "message": {"role": "user", "content": "not this one"}}) + "\n")
+    panes = [SimpleNamespace(id="%3", title="%1"), SimpleNamespace(id="%1"),
+             SimpleNamespace(id="%2")]
     monkeypatch.setattr(L.tmux, "list_panes", lambda: panes)
-    monkeypatch.setattr(L.transcript, "_path", lambda p, _screen: log if p.id == "%1" else None)
+    monkeypatch.setattr(L.transcript, "_path",
+                        lambda p, _screen: {"%1": log, "%3": other}.get(p.id))
     session = _Session()
     _run(L._handle_tool_call(_WS(), session, _FC("read_pane", {"pane_id": "%1"}), _Watcher(),
                              L._Meter("s", "a", P._DEFAULT[0])))
     got = session.responses[0][1]
     said = got["conversation"]
     assert got["status"] == "ok" and got["screen"] == "one\ntwo\nthree"
+    assert "not this one" not in json.dumps(got)
     assert got["now"] == "2026-01-02T04:00:00.000000+00:00"
     # Each message apart, with its own time: the newest that fit (four capped turns and their
     # short follow-ups, then an undated message, kept with its time unknown), in order.

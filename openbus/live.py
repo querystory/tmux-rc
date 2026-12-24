@@ -981,8 +981,7 @@ async def _dispatch(
     if fc.name == "read_pane":
         return await asyncio.to_thread(_read_pane, args, watcher, rec)
     if fc.name == "read_scratch":
-        # Not an object is never "no folder"; arguments left out (Gemini's None) are none.
-        if fc.args is not None and not isinstance(fc.args, dict):
+        if not isinstance(fc.args, dict):  # not even an object: never read as "no folder"
             return {"status": "rejected", "reason": "malformed call"}
         return await asyncio.to_thread(_read_scratch, args, watcher, rec)
 

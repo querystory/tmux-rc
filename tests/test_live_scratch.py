@@ -5,6 +5,7 @@ pages only."""
 import json
 import os
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -79,9 +80,23 @@ def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(
     _run(L._handle_tool_call(_WS(), session, _FC("read_scratch", []), _W(), _METER))
     assert session.responses[0][1]["status"] == "rejected"
     assert _read({"folder": None})["status"] == "rejected"
-    session = _Session()  # arguments left out altogether (Gemini's None): the list
+    session = _Session()  # None (a provider's undecodable arguments): refused too
     _run(L._handle_tool_call(_WS(), session, _FC("read_scratch", None), _W(), _METER))
-    assert session.responses[0][1]["status"] == "ok"
+    assert session.responses[0][1]["status"] == "rejected"
+
+
+def test_gemini_arguments_left_out_are_none():
+    """Gemini gives a call with no arguments None; its adapter makes that {}, which the page
+    lookup reads as no folder."""
+    call = SimpleNamespace(id="c1", name="read_scratch", args=None)
+    class SDK:
+        async def receive(self):
+            yield SimpleNamespace(usage_metadata=None, data=None, server_content=None,
+                                  tool_call=SimpleNamespace(function_calls=[call]))
+    async def first():
+        async for ev in live_providers._GeminiSession(SDK(), images=False).events():
+            return ev
+    assert _run(first()).call.args == {}
 
 
 def test_without_scratch_there_is_no_list_and_no_tool(monkeypatch, tmp_path):

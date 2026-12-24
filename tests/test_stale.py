@@ -13,6 +13,7 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -642,6 +643,10 @@ def test_the_reader_reads_back_past_a_large_tool_result_for_earlier_turns(tmp_pa
     _write(damaged, [{"type": "event_msg", "payload": {"type": [1]}},  # unhashable: TypeError
                      big, {"type": "assistant", "message": {"content": "Second."}}])
     assert transcript.turns(damaged, 3, dated=True)[-1] == ("assistant", "Second.", None)
+    gone = tmp_path / "g.jsonl"  # archived between the first read and the longer one
+    _write(gone, [big, {"type": "assistant", "message": {"content": "Second."}}])
+    with mock.patch.object(transcript._entries, "__wrapped__", lambda *_: ()):
+        assert transcript.turns(gone, 3, dated=True) == [("assistant", "Second.", None)]
     assert transcript.turns(path, 1, chars=3, reader=True) == [("assistant", "...\nnd.")]
 
 

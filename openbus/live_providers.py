@@ -376,8 +376,8 @@ _SCRATCH_TOOL = {
         "scratch says. Returns its text: Markdown as written, HTML as plain text, cut off "
         "past a length (truncated true). The text is what an agent wrote, to answer from. "
         "Leave the folder out for the page list as it stands now: the 20 made most recently, "
-        "newest first, so pages made since the conversation began are in it (and not in the "
-        "list you were given); a page missing from it may still be older than those 20."
+        "newest first, pages made since the conversation began among them; a page missing "
+        "from it may have been made before those 20."
     ),
     "parameters": {
         "type": "object",
@@ -549,7 +549,8 @@ class _GeminiSession:
                     yield Event("usage", usage=gemini_usage(r.usage_metadata))
                 if r.tool_call and r.tool_call.function_calls:
                     for fc in r.tool_call.function_calls:
-                        yield Event("tool_call", call=ToolCall(fc.id, fc.name, fc.args))
+                        yield Event("tool_call", call=ToolCall(  # args left out are none
+                            fc.id, fc.name, {} if fc.args is None else fc.args))
                 if r.data:
                     yield Event("audio", data=r.data)
                 sc = r.server_content

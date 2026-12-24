@@ -384,7 +384,8 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False,
             more = None  # a damaged older record: keep what the shorter read found
         done = more is None or not (reader or dated) or len(more) >= n or \
             tail >= min(stamp[1], _READ_MAX)
-        out = out if more is None else more
+        # a longer read finds no fewer, unless the file went (archived) between the reads
+        out = out if more is None or (out and len(more) < len(out)) else more
         if done:
             return [(who, text[-chars:] if len(text) <= chars or not reader  # the reader says so
                      else _clip(text, chars) if who == "assistant" else "..." + text[-chars:],
