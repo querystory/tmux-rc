@@ -32,19 +32,18 @@ func ReadAntigravity(files []string) (Session, error) {
 	for i, f := range files {
 		// A step's commands run at once and their results come back in any order, naming
 		// none, so Codex's rule is applied to the step: its creates against the URLs its
-		// commands printed. A URL may also be from a command that looks PRs up (one naming
-		// gh or GitHub), unless every command succeeded: each create then printed its own.
-		// A cut-off command may hide anything, a create's fallback (||) included.
-		var calls, succeeded, made, lookups int
+		// commands printed. Its URLs are nobody's if another command could have printed
+		// one (it names gh or GitHub), or was cut off, as what was cut may be anything.
+		var made int
 		var urls []string
 		unsure := false
 		step := func() {
-			if !unsure && len(urls) <= made && (lookups == 0 || succeeded == calls) {
+			if !unsure && len(urls) <= made {
 				for _, url := range urls {
 					s.opened(url)
 				}
 			}
-			calls, succeeded, made, lookups, urls, unsure = 0, 0, 0, 0, nil, false
+			made, urls, unsure = 0, nil, false
 		}
 		err := scanLines(f, func(line []byte) error {
 			var r struct {
@@ -63,18 +62,13 @@ func ReadAntigravity(files []string) (Session, error) {
 					if c.Args.CommandLine == "" { // not a command
 						continue
 					}
-					calls++
 					whole := json.Unmarshal([]byte(c.Args.CommandLine), &cmd) == nil
 					bare := quoted.ReplaceAllString(cmd, "")
 					n := len(prCreate.FindAllString(bare, -1))
 					made += n
-					unsure = unsure || !whole || n > 0 && strings.Contains(bare, "||")
-					if n == 0 && (strings.Contains(cmd, "gh") || strings.Contains(strings.ToLower(cmd), "github")) {
-						lookups++
-					}
+					unsure = unsure || !whole || n > 0 && strings.Contains(bare, "||") || n == 0 && agyLookup.MatchString(cmd)
 				}
-			case r.Type == "GENERIC" && calls > 0 && strings.Contains(r.Content, "\nCommand exited with code 0.\n"):
-				succeeded++
+			case r.Type == "GENERIC" && made > 0 && strings.Contains(r.Content, "\nCommand exited with code 0.\n"):
 				for _, url := range prURL.FindAllString(r.Content, -1) {
 					if url = strings.TrimSpace(url); !slices.Contains(urls, url) {
 						urls = append(urls, url)
@@ -111,6 +105,9 @@ func ReadAntigravity(files []string) (Session, error) {
 	s.Subagents = antigravitySubagents(files)
 	return s, nil
 }
+
+// agyLookup is a command that may print a PR's URL.
+var agyLookup = regexp.MustCompile(`(?i)\bgh\b|github`)
 
 // agySender names who sent a message the CLI hands a conversation.
 var agySender = regexp.MustCompile(`^\[Message\] timestamp=\S+ sender=([\w-]+)`)
@@ -185,12 +182,13 @@ func antigravityConversations(dir string) ([][]string, error) {
 			files[c.Name()] = []string{filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")}
 		}
 	}
-	var errs []error
 	for id, f := range files {
 		if notes[id].internal {
-			var err error
-			parents[id], err = antigravityParent(f[0], files)
-			errs = append(errs, err)
+			parent, err := antigravityParent(f[0], files)
+			if err != nil {
+				return nil, err // whose it is is unknown, and so which entry it would change
+			}
+			parents[id] = parent
 		}
 	}
 	var out [][]string
@@ -212,7 +210,7 @@ func antigravityConversations(dir string) ([][]string, error) {
 			out = append(out, f)
 		}
 	}
-	return out, errors.Join(append(errs, err)...)
+	return out, err
 }
 
 // antigravityStale says a conversation's entry is not of this transcript, or does not

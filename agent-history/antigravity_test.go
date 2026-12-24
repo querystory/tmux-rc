@@ -196,14 +196,14 @@ func TestAntigravityPRs(t *testing.T) {
 	failed := "Command exited with code 1.\n\nCommand output:\nalready exists:\n"
 	agyTranscript(t, agyID, agyTyped("2026-12-01T09:00:00Z", "build the feeder"),
 		// Results out of order, one with a pushed branch's link, one a failed script's.
-		agyStep([]string{create, `"git push"`, `"lint || true"`, `"./review"`}, ok("remote: https://github.com/example-org/feeder/pull/new/hinges\r\n"),
+		agyStep([]string{create, `"git push"`, `"lint || true"`, `"npx playwright test"`}, ok("remote: https://github.com/example-org/feeder/pull/new/hinges\r\n"),
 			failed, ok("Working...\r\n"+pr(1)+"\r\n"), ok("")),
 		agyStep([]string{create, `"gh pr view 2 \"` + strings.Repeat("x", 40) + `\\<truncated 99 bytes>`}, failed, ok(pr(2)+"\n")), // cut off: may be anything
 		agyStep([]string{`"gh pr view 3"`}, ok(pr(3)+"\n")),                                                                        // looked at
 		agyStep([]string{create}, failed+pr(4)+"\n"),                                                                               // someone's
 		agyStep([]string{create, `"gh pr list"`}, ok(pr(5)+"\n"+pr(6)+"\n")),                                                       // can't tell which
-		agyStep([]string{`"gh pr create || gh pr view"`}, ok(pr(7)+"\n")),                                                          // maybe the fallback's
-		agyStep([]string{create, `"gh pr view 11 --json url"`}, failed, ok(pr(11)+"\n")))                                           // the view's
+		agyStep([]string{`"gh pr create --title Kay\\'s || gh pr view --jq '.url'"`}, ok(pr(7)+"\n")),                              // the fallback's, maybe
+		agyStep([]string{`"gh pr create > out"`, `"gh pr view 11 --json url"`}, ok(""), ok(pr(11)+"\n")))                           // the view's
 	// A subagent's first word may be the system's; a subagent's subagent rolls up too, as
 	// does one whose parent the listing has yet to name.
 	agyTranscript(t, "helper", agyMessage("system", "you have started"), agyMessage(agyID, "add a perch"),
@@ -245,12 +245,17 @@ func TestAntigravityPRs(t *testing.T) {
 	must(t, err)
 	check(t, "copy", e.Source, work)
 	must(t, os.RemoveAll(filepath.Join(os.Getenv("HOME"), ".gemini-work")))
+	want := fmt.Sprint([]string{pr(1), pr(8), pr(9), pr(12)})
+	check(t, "prs", fmt.Sprint(reconcile()), want)
 	// A subagent that can't be read fails the run rather than lose its PRs.
 	must(t, os.Chmod(filepath.Join(antigravityDirs()[0], "brain/helper"), 0))
 	t.Cleanup(func() { os.Chmod(filepath.Join(antigravityDirs()[0], "brain/helper"), 0o700) })
 	if reconcileAll(false, "antigravity") {
 		t.Error("an unreadable subagent was taken for none")
 	}
+	e, err = ReadEntry(indexPath("antigravity", "", agyID))
+	must(t, err)
+	check(t, "prs kept", fmt.Sprint(e.PRs), want)
 }
 
 func TestRunningAntigravity(t *testing.T) {
