@@ -823,6 +823,25 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
     assert made[0]["thumb"] == f"status/thumb.webp?v={int(now) + 5}"
 
 
+def test_a_panes_pages_never_wait_for_the_author_search(tmp_path, monkeypatch):
+    """The search takes a minute on a busy daemon, longer than the app waits for Links:
+    the pages known answer at once, and only folders that may be the pane's are read."""
+    found = threading.Event()
+    monkeypatch.setattr(agent_history, "writers", lambda *_: (found.wait(5), {})[1])
+    _folder(tmp_path, "mine", time.time() - 60, {"pane": "%9"})
+    _folder(tmp_path, "old", time.time() - 60, {"pane": "%4", "created": "2020-01-01T00:00:00"})
+    read, real = [], scratch.read
+    monkeypatch.setattr(scratch, "read", lambda root, f, files=None: read.append(f.name)
+                        or real(root, f, files))
+    states = [{"pane_id": p, "session": "s", "window_name": "w"} for p in ("%9", "%4")]
+    start = time.monotonic()
+    assert [m["href"] for m in scratch.made_by(tmp_path, "%9", states, [], lambda _e: None)] \
+        == ["mine/"]
+    assert time.monotonic() - start < 2
+    assert "old" not in read  # another pane's, its author long known not to be found
+    found.set()
+
+
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
     source = tmp_path / "session.json"

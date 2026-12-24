@@ -151,9 +151,9 @@ def _when(stamp: str | None) -> float | None:
         return None
 
 
-def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
-    """{name: [(mtime, path)]} of every file in the folders of scratch under `top` (scratch
-    or one folder), never descending into a hidden directory (.git) nor following a
+def _files(root: Path, *tops: Path) -> dict[str, list[tuple[float, str]]]:
+    """{name: [(mtime, path)]} of every file in the folders of scratch under `tops` (scratch
+    or some of its folders), never descending into a hidden directory (.git) nor following a
     directory link, and a file link only to a file still in its folder. One `find` for
     them all: walked in Python, each stat waited on the GIL behind the daemon's threads,
     ten times slower. Its exit status is not checked: a file deleted mid-walk fails it,
@@ -161,11 +161,11 @@ def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
     out: dict[str, list[tuple[float, str]]] = defaultdict(list)
     try:
         listed = subprocess.run(
-            ["find", str(top), "-mindepth", "1", "-name", ".*", "-prune", "-o", "(",
+            ["find", *map(str, tops), "-mindepth", "1", "-name", ".*", "-prune", "-o", "(",
              "-type", "f", "-o", "-type", "l", ")", "-printf", r"%y %T@ %p\0"],
             capture_output=True, check=False).stdout
     except OSError as e:  # no find: an empty gallery, not a 500
-        logger.warning("scratch: cannot list %s: %s", top, e)
+        logger.warning("scratch: cannot list %s: %s", root, e)
         listed = b""
     start = len(str(root)) + 1  # strings, not Paths: thousands of them, under the GIL too
     for row in listed.split(b"\0")[:-1]:
@@ -850,7 +850,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
 def _claims(folder: str, _mtime: int) -> dict:
     meta = _meta(Path(folder)) or {}
     return {"name": Path(folder).name, "pane": meta.get("pane"), "server": meta.get("server"),
-            "created": _when(meta.get("created"))}
+            "created": _when(meta.get("created")), "session": meta.get("agent_session")}
 
 
 def stopped(i: dict, states: list[dict]) -> bool:
@@ -871,12 +871,23 @@ def makers(root: Path) -> list[dict]:
     return found
 
 
-def made_by(root: Path, pane: str, *who) -> list[dict]:
+def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pane_of) -> list[dict]:
     """The pages this pane's session made, newest first, linked from its overview for as
-    long as they exist: matched as the gallery's cards are (resolve, `who` as for it), so
-    one made before a restore still finds the session in its new pane."""
-    listed = items(root)
-    resolve(listed, *who, wait=True)  # the app keeps this list a minute: whole, or not yet
+    long as they exist: matched as the gallery's cards are (resolve), so one made before a
+    restore still finds the session in its new pane. Only the folders that may be its are
+    read (makers): those naming the pane, its sessions or a move to it, or with an author
+    still to be found. Reading every folder took seconds on a busy daemon, and an author
+    search is never waited on: a page it finds joins on the next ask."""
+    claims = makers(root)
+    ids = sorted({c["session"] for c in claims if c["session"]})
+    mine = {sid for sid, e in (agent_history.get_many(ids) or {}).items() if pane_of(e) == pane}
+    moved = {n for n, p in _bound(states).items() if p == pane}
+    names = moved | {c["name"] for c in claims if c["pane"] == pane or (
+        c["session"] in mine if c["session"] else time.time() - (c["created"] or 0) < _FRESH)}
+    files = _files(root, *(root / n for n in names)) if names else {}  # one find for them all
+    listed = sorted(filter(None, (read(root, root / n, files.get(n, [])) for n in names)),
+                    key=lambda i: -i["updated"])
+    resolve(listed, states, profiles, pane_of)
     return [thumbed(i) for i in listed if i["pane"] == pane]
 
 
