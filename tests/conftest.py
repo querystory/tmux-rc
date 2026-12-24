@@ -1,4 +1,5 @@
 import ctypes
+import gc
 import os
 import sys
 
@@ -12,9 +13,6 @@ os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = ""  # set, so a later .env load can'
 import pytest
 
 from openbus import google_quota, llm, push, session_pins, tmux, transcript, watcher
-
-# Commands fork as tests fake them; tests/test_tmux_control.py turns the control client on.
-os.environ["TMUXRC_TMUX_CONTROL"] = "0"
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -86,6 +84,7 @@ def _no_enter_settle(monkeypatch):
     delay that is about a terminal's paste heuristic, not about our logic — so it is
     zero by default here. test_send_enter_settle.py opts back in."""
     monkeypatch.setattr(tmux, "_ENTER_SETTLE_S", 0)
+    monkeypatch.setattr(gc, "freeze", lambda: None)  # never the suite's heap (server.lifespan)
     monkeypatch.setattr(watcher, "CONFIRM_SECONDS", 0)  # likewise a new question's recapture
     monkeypatch.setattr(watcher, "SUMMARY_UNVIEWED_SECONDS",  # never the dev's setting
                         watcher.SUMMARY_REFRESH_SECONDS)
