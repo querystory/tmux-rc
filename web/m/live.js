@@ -686,8 +686,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       let binary = "";
       for (let i = 0; i < bytes.length; i += CHAR_CHUNK) binary += String.fromCharCode(...bytes.subarray(i, i + CHAR_CHUNK));
       current.ws.send(JSON.stringify({ action: "audio", data: btoa(binary), lost_ms: Math.round((current.lost || 0) * 1000 / rate) }));
-      tellMarks(current, true);
       current.micSent += pcm.length;  // what reaches the recording (mic.wav holds no lost gaps)
+      tellMarks(current, true);
       current.lost = 0;
     };
     source.connect(tap); tap.connect(mute); mute.connect(current.destination);

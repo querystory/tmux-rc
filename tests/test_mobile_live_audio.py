@@ -1381,6 +1381,27 @@ assert.deepEqual(end.map((m) => m.act || m.action), ['duck', 'stop'], 'told befo
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_a_duck_is_placed_exactly_where_its_speech_ends_in_the_recording():
+    """120 ms of quiet, then speech: the detector's first speech frame ends 144 ms into the
+    mic stream, and that is the duck's mic_ms, told once its batch is sent."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
+const ctx = contexts[0], tap = worklets[0];
+const tone = Buffer.from(new Int16Array(1600).fill(3000).buffer).toString('base64');
+ctx.currentTime = 0;
+for (let i = 0; i < 5; i++) sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone, sample_rate: 16000})});
+const block = (level) => tap.port.onmessage({data: new Float32Array(128).fill(level)});
+for (let i = 0; i < 15; i++) block(0.001);  // 120 ms of quiet: three batches sent
+for (let i = 0; i < 6; i++) block(0.3);  // speech, until its batch is sent
+const duck = sockets[0].sent.map((m) => JSON.parse(m)).find((m) => m.action === 'talk_over');
+assert.deepEqual(duck, {action: 'talk_over', act: 'duck', mic_ms: 144});
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_a_reconnect_at_48khz_carries_no_old_speech_through_the_resampler():
     """At 48 kHz the mic is downsampled, and the filter keeps a little history: a new socket
     starts it afresh, so the new call's first quiet batch holds none of the old speech."""
