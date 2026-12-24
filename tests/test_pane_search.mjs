@@ -23,7 +23,7 @@ test("transient link metadata cannot spoof the destination host", () => {
 });
 
 test("tracked PRs stay tappable without a current-frame link and preserve other links", () => {
-  const pr = { href: "https://github.com/example-org/example-app/pull/4955", text: "example-org/example-app#4955", state: "Open" };
+  const pr = { href: "https://github.com/example-org/example-app/pull/4955", text: "example-org/example-app#4955" }; // state unknown: no chip
   assert.deepEqual(paneLinks(pane), [pr]);
   const preview = { href: "https://example.com/preview", text: "Preview" };
   assert.deepEqual(paneLinks({ ...pane, prs: [...pane.prs, ...pane.prs], links: [
@@ -102,15 +102,15 @@ test("one tmux session drops its name; two keep it", () => {
   noteSessions([]);
 });
 
-test("a question leads with the screen link the parser names as its own, else the first offered", () => {
+test("a question leads with the screen link the parser names as its own, and no other", () => {
   const login = { href: "https://accounts.example/device", text: "Sign-in approval" };
-  const other = { href: "https://docs.example/setup", text: "Setup notes" };
-  const ask = (link) => ({ ...pane, question: { prompt: "Open the link, then paste the code here", link }, links: [other, login] });
+  const pr = { href: "https://github.com/example-org/example-app/pull/7", text: "#7" };
+  const ask = (link) => ({ ...pane, question: { prompt: "Open the link, then paste the code here", link }, links: [pr, login] });
   assert.deepEqual(askLink(ask(login.href)), login);
-  assert.deepEqual(askLink(ask(undefined)), other);  // names none: the first link the screen offers
-  assert.deepEqual(askLink({ ...ask(undefined), links: [{ href: "javascript:alert(1)" }, login] }), login);
+  assert.deepEqual(askLink(ask(pr.href)), pr);
+  assert.equal(askLink(ask(undefined)), null);  // names none: a PR merely mentioned never leads the card
+  assert.equal(askLink({ ...ask("javascript:alert(1)"), links: [{ href: "javascript:alert(1)" }] }), null);
   assert.equal(askLink(ask("https://elsewhere.example/")), null);  // not among the screen's links
-  assert.equal(askLink({ ...ask(undefined), links: [] }), null);
 });
 
 test("a row falls back to the headline until a summary exists", () => {
@@ -130,7 +130,7 @@ test("a session's scratch pages stay in Links after their URL leaves the screen"
 test("Links group by kind: the screen's own first, then PRs and pages, each led by what the screen links", () => {
   const page = (n, pending = false) => ({ href: `https://deck.example/scratch/p${n}/`, text: `p${n}`, pending });
   const pages = [page(1), page(2, true), page(3), page(4, true)];
-  const prs = [1, 2, 3].map((number) => ({ repo: "a/b", number, draft: number === 2 })), pr = (n) => `https://github.com/a/b/pull/${n}`;
+  const prs = [1, 2, 3].map((number) => ({ repo: "a/b", number, state: "OPEN", draft: number === 2 })), pr = (n) => `https://github.com/a/b/pull/${n}`;
   const links = linkGroups({ prs, links: [{ href: "https://screen.example/", text: "now" }] }, pages);
   assert.deepEqual(links.screen.map((l) => l.href), ["https://screen.example/"]);
   assert.deepEqual(links.pages.map((l) => l.text), ["p2", "p4", "p1", "p3"]); // In progress, then newest
@@ -146,7 +146,7 @@ test("Links group by kind: the screen's own first, then PRs and pages, each led 
 test("A PR the latest read works on leads the PRs, a merged one marked so", () => {
   const prs = [{ repo: "example-org/example-app", number: 41, state: "MERGED" }, { repo: "example-org/example-app", number: 42 }];
   const links = linkGroups({ prs, working_prs: [{ repo: "Example-Org/example-app", number: 41 }] });
-  assert.deepEqual(links.prs.map((l) => [l.detail || l.text, l.state]), [["example-org/example-app#41", "Merged"], ["example-org/example-app#42", "Open"]]);
+  assert.deepEqual(links.prs.map((l) => [l.detail || l.text, l.state]), [["example-org/example-app#41", "Merged"], ["example-org/example-app#42", undefined]]); // no state known: no chip
 });
 
 test("On screen leads with the link that showed last", () => {
