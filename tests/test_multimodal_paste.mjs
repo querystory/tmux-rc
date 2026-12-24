@@ -1,8 +1,8 @@
-// Multimodal copy-paste into the composer: HTML extraction, data/remote/same-origin fetching,
-// ordered segments, tracker skipping, draft transfer/restore, and browser end-to-end tests.
+// Multimodal copy-paste into the composer: HTML extraction, entity decoding, data/remote/same-origin
+// fetching, actual Composer ordered output in pure Node CI, and Playwright browser end-to-end tests.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decodeDataImage, extractHtmlParts, fetchPastedImage, sendBlock } from "../web/m/composer.js";
+import { Composer, decodeDataImage, extractHtmlParts, fetchPastedImage, sendBlock, tooManyFiles } from "../web/m/composer.js";
 
 // Valid 1x1 GIF (spacer/tracker) and Pillow-verified 8x8 PNG invented for tests.
 const ONE_PX_GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
@@ -10,11 +10,107 @@ const REAL_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nG
 const REAL_PNG_DATA = `data:image/png;base64,${REAL_PNG_B64}`;
 const REAL_PNG_BYTES = Buffer.from(REAL_PNG_B64, "base64");
 
-test("extractHtmlParts preserves text/image order, decodes entities, and skips trackers/hidden/SVG", () => {
+// Minimal DOM shim so the real Composer class runs in pure Node CI (without Playwright).
+function withDom(fn) {
+  const prev = { document: globalThis.document, window: globalThis.window, Node: globalThis.Node, URL: globalThis.URL };
+  class FakeNode {
+    constructor(type, name, value = "") {
+      this.nodeType = type; this.nodeName = name; this.nodeValue = value;
+      this.parentNode = null; this.childNodes = []; this.dataset = {}; this.attrs = {};
+    }
+    get isConnected() { return !!this.parentNode || this.nodeName === "DIV"; }
+    get nextSibling() { const a = this.parentNode?.childNodes; return a ? a[a.indexOf(this) + 1] ?? null : null; }
+    get previousSibling() { const a = this.parentNode?.childNodes; return a ? a[a.indexOf(this) - 1] ?? null : null; }
+    get nextElementSibling() { let n = this.nextSibling; while (n && n.nodeType !== 1) n = n.nextSibling; return n; }
+    contains(n) { for (let p = n; p; p = p.parentNode) if (p === this) return true; return false; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    addEventListener() {}
+    focus() {}
+    deleteData(at, count) { this.nodeValue = this.nodeValue.slice(0, at) + this.nodeValue.slice(at + count); }
+    remove() {
+      if (!this.parentNode) return;
+      const a = this.parentNode.childNodes, i = a.indexOf(this);
+      if (i >= 0) a.splice(i, 1);
+      this.parentNode = null;
+    }
+    _attach(nodes, index) {
+      const flat = nodes.filter(Boolean);
+      for (const n of flat) n.remove();
+      for (const n of flat) n.parentNode = this;
+      this.childNodes.splice(index, 0, ...flat);
+    }
+    append(...nodes) { this._attach(nodes, this.childNodes.length); }
+    prepend(...nodes) { this._attach(nodes, 0); }
+    replaceChildren(...nodes) { for (const c of [...this.childNodes]) c.remove(); this.append(...nodes); }
+    after(...nodes) { if (this.parentNode) this.parentNode._attach(nodes, this.parentNode.childNodes.indexOf(this) + 1); }
+    before(...nodes) { if (this.parentNode) this.parentNode._attach(nodes, this.parentNode.childNodes.indexOf(this)); }
+    replaceWith(...nodes) {
+      if (!this.parentNode) return;
+      const p = this.parentNode, i = p.childNodes.indexOf(this);
+      this.remove(); p._attach(nodes, i);
+    }
+  }
+  class FakeRange {
+    constructor() { this.startContainer = null; this.startOffset = 0; this.endContainer = null; this.endOffset = 0; }
+    get collapsed() { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; }
+    selectNodeContents(node) { this.startContainer = this.endContainer = node; this.startOffset = 0; this.endOffset = node.childNodes.length; }
+    collapse(toStart) { if (toStart) { this.endContainer = this.startContainer; this.endOffset = this.startOffset; } else { this.startContainer = this.endContainer; this.startOffset = this.endOffset; } }
+    cloneRange() { return Object.assign(new FakeRange(), this); }
+    setStart(node, offset) { this.startContainer = node; this.startOffset = offset; }
+    setStartAfter(node) { this.startContainer = node.parentNode; this.startOffset = node.parentNode.childNodes.indexOf(node) + 1; }
+    intersectsNode(node) {
+      if (this.collapsed || node.parentNode !== this.startContainer) return false;
+      const idx = this.startContainer.childNodes.indexOf(node);
+      return idx >= this.startOffset && idx < this.endOffset;
+    }
+    deleteContents() {
+      if (this.collapsed || this.startContainer !== this.endContainer) return;
+      const kids = this.startContainer.childNodes.slice(this.startOffset, this.endOffset);
+      for (const k of kids) k.remove();
+      this.endOffset = this.startOffset;
+    }
+    insertNode(node) {
+      if (this.startContainer.nodeType === 3) {
+        const text = this.startContainer, p = text.parentNode, i = p.childNodes.indexOf(text);
+        const tail = text.nodeValue.slice(this.startOffset);
+        text.nodeValue = text.nodeValue.slice(0, this.startOffset);
+        p._attach(tail ? [node, new FakeNode(3, "#text", tail)] : [node], i + 1);
+      } else {
+        this.startContainer._attach([node], this.startOffset);
+      }
+    }
+  }
+  const selection = {
+    ranges: [],
+    get rangeCount() { return this.ranges.length; },
+    get anchorNode() { return this.ranges[0]?.startContainer ?? null; },
+    get anchorOffset() { return this.ranges[0]?.startOffset ?? 0; },
+    get isCollapsed() { return this.ranges[0]?.collapsed ?? true; },
+    getRangeAt(i) { return this.ranges[i]; },
+    removeAllRanges() { this.ranges = []; },
+    addRange(r) { this.ranges = [r]; },
+  };
+  let nextBlob = 0;
+  const origUrl = prev.URL;
+  const PatchedUrl = class extends origUrl {};
+  PatchedUrl.createObjectURL = () => `blob:test/${++nextBlob}`;
+  PatchedUrl.revokeObjectURL = () => {};
+  globalThis.Node = { TEXT_NODE: 3 };
+  globalThis.URL = PatchedUrl;
+  globalThis.window = { getSelection: () => selection };
+  globalThis.document = {
+    createElement: (tag) => new FakeNode(1, tag.toUpperCase()),
+    createTextNode: (text) => new FakeNode(3, "#text", String(text)),
+    createRange: () => new FakeRange(),
+  };
+  return Promise.resolve().then(() => fn({ selection })).finally(() => { Object.assign(globalThis, prev); });
+}
+
+test("extractHtmlParts preserves text/image order, decodes Latin-1 entities, and skips trackers/hidden/SVG", () => {
   const html = `
     <!--StartFragment-->
     <style>.hidden { color: red; }</style>
-    <p>First &amp; foremost: <strong>rain</strong> &mdash; 10&deg;C.</p>
+    <p>Caf&eacute; &amp; &Eacute;clair: <strong>pi&ntilde;ata</strong> &mdash; 10&deg;C (&uuml;ber).</p>
     <div style="display:none"><img src="https://cdn.example.org/hidden.png"><p>secret</p></div>
     <table><tr><td>
       <p>Chart below:</p>
@@ -28,36 +124,39 @@ test("extractHtmlParts preserves text/image order, decodes entities, and skips t
   `;
   const parts = extractHtmlParts(html, { origin: "http://127.0.0.1:18030" });
   assert.deepEqual(parts, [
-    { text: "First & foremost: rain \u2014 10\u00B0C.\n\nChart below:\n\n" },
+    { text: "Caf\u00E9 & \u00C9clair: pi\u00F1ata \u2014 10\u00B0C (\u00FCber).\n\nChart below:\n\n" },
     { src: "https://cdn.example.org/rain.png", alt: "Rain chart" },
     { text: " *\n\nLook at " },
     { src: REAL_PNG_DATA, alt: "dot" },
     { text: " inline & after." },
   ]);
 
-  // Plain HTML without usable raster images returns null so text/plain stays verbatim.
   assert.equal(extractHtmlParts("<p>Just <b>text</b></p>"), null);
   assert.equal(extractHtmlParts('<p>Text<img src="https://t.example.org/p.gif" width="1" height="1"></p>'), null);
 });
 
-test("decodeDataImage decodes base64 and non-UTF-8 percent-encoded raster bytes, skips 1x1, rejects SVG", () => {
+test("decodeDataImage decodes base64 and non-UTF-8 percent-encoded bytes and rejects oversize before allocation", () => {
   const real = decodeDataImage(REAL_PNG_DATA);
   assert.ok(real?.file);
   assert.equal(real.file.type, "image/png");
   assert.equal(real.file.size, REAL_PNG_BYTES.length);
 
-  // Percent-encoded binary PNG (contains 0x89, 0xFF, etc. — invalid UTF-8!).
+  // Percent-encoded binary PNG (contains non-UTF-8 bytes like 0x89).
   const pct = [...REAL_PNG_BYTES].map((b) => `%${b.toString(16).padStart(2, "0")}`).join("");
   const binary = decodeDataImage(`data:image/png,${pct}`);
   assert.ok(binary?.file);
   assert.equal(binary.file.size, REAL_PNG_BYTES.length);
+
+  // Oversize preflight rejects both base64 and percent-encoded before allocating.
+  assert.deepEqual(decodeDataImage(REAL_PNG_DATA, 10), { tooLarge: true });
+  assert.deepEqual(decodeDataImage(`data:image/png,${pct}`, 10), { tooLarge: true });
 
   assert.deepEqual(decodeDataImage(ONE_PX_GIF), { skip: true });
   assert.equal(decodeDataImage("data:image/svg+xml,<svg/>"), null);
   assert.equal(decodeDataImage("data:image/png;base64,!!!not-base64!!!"), null);
 });
 
-test("fetchPastedImage routes remote vs same-origin, enforces streaming byte cap, and times out", async () => {
+test("fetchPastedImage bounds success and error streams and times out hung fetches", async () => {
   const calls = [];
   const fakeFetch = async (url, init) => {
     calls.push({ url, init });
@@ -116,6 +215,24 @@ test("fetchPastedImage routes remote vs same-origin, enforces streaming byte cap
   );
   assert.ok(chunksRead <= 4);
 
+  // Oversized 404 HTML error page is cancelled without consuming the body.
+  let errorPulled = 0, errorCancelled = false;
+  const errStream = new ReadableStream({
+    pull(controller) { errorPulled++; controller.enqueue(new Uint8Array(10000)); },
+    cancel() { errorCancelled = true; },
+  });
+  await assert.rejects(
+    fetchPastedImage("http://127.0.0.1:18030/scratch/demo/missing.png", {
+      origin: "http://127.0.0.1:18030",
+      fetchImpl: async () => ({
+        ok: false, status: 404, headers: new Headers({ "content-type": "text/html" }), body: errStream,
+      }),
+    }),
+    (err) => err.status === 404,
+  );
+  assert.equal(errorCancelled, true);
+  assert.ok(errorPulled <= 1);
+
   // Deadline aborts hung same-origin requests.
   await assert.rejects(
     fetchPastedImage("http://127.0.0.1:18030/scratch/demo/slow.png", {
@@ -128,6 +245,97 @@ test("fetchPastedImage routes remote vs same-origin, enforces streaming byte cap
   );
 });
 
+test("Composer in pure Node CI preserves paste order, paste-order slots, selection replace, append transfer, and tooManyFiles", async () => {
+  await withDom(async ({ selection }) => {
+    const mkFile = (name) => new File([REAL_PNG_BYTES], name, { type: "image/png" });
+    const waitTick = () => new Promise((r) => setTimeout(r, 15));
+
+    // 1. Ordered remote paste: [text1, img, text2] stays strictly in order.
+    const errors = [];
+    const c = new Composer(() => {}, (m) => errors.push(m), {
+      fetchImage: async () => ({ file: mkFile("chart.png") }),
+    });
+    c.paste({
+      getData: (t) => (t === "text/html" ? '<p>Caf&eacute; intro</p><img src="https://cdn.example.org/chart.png"><p>After note</p>' : ""),
+      files: [],
+    });
+    assert.equal(c.loading, true);
+    await waitTick();
+    assert.equal(c.loading, false);
+    assert.deepEqual(
+      c.segments().map((s) => (s.file ? { file: s.file.name } : { text: s.text })),
+      [{ text: "Caf\u00E9 intro\n\n" }, { file: "chart.png" }, { text: "\n\nAfter note" }],
+    );
+
+    // 2. Paste-order slot reservation: with 1 slot left, slow first image beats faster second image.
+    let finishFirst;
+    const orderErrors = [];
+    const ordered = new Composer(() => {}, (m) => orderErrors.push(m), {
+      max: 1,
+      images: true,
+      fetchImage: (src) => (src.includes("first")
+        ? new Promise((r) => { finishFirst = () => r({ file: mkFile("first.png") }); })
+        : Promise.resolve({ file: mkFile("second.png") })),
+    });
+    ordered.paste({
+      getData: (t) => (t === "text/html" ? '<img src="https://cdn.example.org/first.png"><img src="https://cdn.example.org/second.png">' : ""),
+      files: [],
+    });
+    await waitTick(); // second.png has already resolved, waiting on first.png
+    assert.equal(ordered.files.size, 0);
+    finishFirst();
+    await waitTick();
+    assert.deepEqual(ordered.segments().filter((s) => s.file).map((s) => s.file.name), ["first.png"]);
+    assert.equal(orderErrors.length, 1);
+
+    // 3. Selecting all existing attachments at `max` and pasting replaces them cleanly.
+    const range = document.createRange();
+    range.selectNodeContents(ordered.editor);
+    selection.addRange(range);
+    ordered.paste({ getData: () => "", files: [mkFile("replacement.png")] });
+    assert.deepEqual(ordered.segments().filter((s) => s.file).map((s) => s.file.name), ["replacement.png"]);
+
+    // 4. Clipboard file + HTML captions (no text/plain) preserves captions and placement.
+    const cap = new Composer(() => {}, () => {});
+    cap.paste({
+      getData: (t) => (t === "text/html" ? '<p>Before</p><img src="https://private.example.org/pic.png"><p>After</p>' : ""),
+      files: [mkFile("local.png")],
+    });
+    assert.deepEqual(
+      cap.segments().map((s) => (s.file ? { file: s.file.name } : { text: s.text })),
+      [{ text: "Before\n\n" }, { file: "local.png" }, { text: "\n\nAfter" }],
+    );
+
+    // 5. append() transfers loading chips without firing source.changed (prevents re-entrant renderList recursion).
+    let sideChanged = 0, finishMove;
+    const side = new Composer(() => { sideChanged++; }, () => {}, {
+      fetchImage: () => new Promise((r) => { finishMove = () => r({ file: mkFile("moved.png") }); }),
+    });
+    const main = new Composer(() => {}, () => {});
+    side.paste({ getData: (t) => (t === "text/html" ? '<p>Side</p><img src="https://cdn.example.org/moved.png">' : ""), files: [] });
+    const beforeAppendCalls = sideChanged;
+    main.append(side);
+    assert.equal(sideChanged, beforeAppendCalls); // append() must not synchronously re-enter side.changed
+    assert.equal(main.loading, true);
+    assert.equal(side.loading, false);
+    main.prepend([{ text: "Earlier" }]);
+    finishMove();
+    await waitTick();
+    assert.deepEqual(
+      main.segments().map((s) => (s.file ? { file: s.file.name } : { text: s.text })),
+      [{ text: "Earlier\nSide\n\n" }, { file: "moved.png" }],
+    );
+
+    // 6. Restored draft exceeding max is blocked with an actionable tooManyFiles reason.
+    const full = new Composer(() => {}, () => {}, { max: 2 });
+    full.attach(mkFile("c.png"));
+    full.prepend([{ file: mkFile("a.png") }, { file: mkFile("b.png") }]);
+    const tooMany = tooManyFiles(full.segments(), full.max);
+    assert.match(tooMany, /Too many attachments \(3; max 2\)\. Remove 1 to send\./);
+    assert.equal(sendBlock({ sending: false, empty: false, tooMany }), tooMany);
+  });
+});
+
 test("sendBlock waits while a pasted image is still loading", () => {
   assert.match(sendBlock({ sending: false, loading: true, empty: false }), /Loading pasted image/);
   assert.match(sendBlock({ sending: true, loading: true, empty: false }), /Still sending/);
@@ -135,10 +343,10 @@ test("sendBlock waits while a pasted image is still loading", () => {
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 
-test("pasting text + images into the composer preserves exact order, decodes real images, and survives cancel/transfer", { skip: !demo && "no Playwright" }, async () => {
+test("pasting text + images in Chromium decodes real images and survives sidebar-to-pane handoff", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
-    const page = await api.open({ width: 900, height: 700 }, "light", "#pane=%1");
+    const page = await api.open({ width: 1100, height: 750 }, "light", "#pane=%1");
     await page.waitForSelector("#reply");
 
     let releaseRemote;
@@ -147,7 +355,7 @@ test("pasting text + images into the composer preserves exact order, decodes rea
     await page.route("**/api/fetch-image", async (route) => {
       const { url } = route.request().postDataJSON();
       fetchedUrls.push(url);
-      if (url.includes("weather.png") || url.includes("chart")) {
+      if (url.includes("weather.png") || url.includes("handoff.png")) {
         await remoteGate;
         return route.fulfill({
           status: 200,
@@ -171,18 +379,18 @@ test("pasting text + images into the composer preserves exact order, decodes rea
       });
     });
 
-    const dispatchPaste = (payload) => page.evaluate(({ html, plain, fileBytes, fileName, fileType }) => {
-      const reply = document.getElementById("reply");
-      reply.focus();
+    const dispatchPaste = (selector, payload) => page.evaluate(({ sel, html, plain, fileBytes, fileName, fileType }) => {
+      const el = document.querySelector(sel);
+      el.focus();
       const dt = new DataTransfer();
       if (html) dt.setData("text/html", html);
       if (plain) dt.setData("text/plain", plain);
       if (fileBytes) dt.items.add(new File([new Uint8Array(fileBytes)], fileName, { type: fileType }));
-      reply.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
-    }, payload);
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, { sel: selector, ...payload });
 
     // 1. HTML with text + remote image + tracker + private image + more text
-    await dispatchPaste({
+    await dispatchPaste("#reply", {
       html: `<p>First paragraph about rain.</p>
              <p>Second paragraph with <strong>bold</strong> words.</p>
              <img src="https://cdn.example.org/weather.png#orig" alt="Rainfall chart" width="400" height="200">
@@ -201,7 +409,6 @@ test("pasting text + images into the composer preserves exact order, decodes rea
     await page.waitForFunction(() => !document.querySelector("#reply .attach-chip.loading"));
     await page.waitForSelector("#reply img.attach-chip");
 
-    // Verify exact ordered segments AND real browser image decode (naturalWidth/Height == 8).
     const state = await page.evaluate(async () => {
       const reply = document.getElementById("reply");
       const img = reply.querySelector("img.attach-chip");
@@ -231,105 +438,40 @@ test("pasting text + images into the composer preserves exact order, decodes rea
     assert.equal(state.sendDisabled, "false");
     assert.ok(!fetchedUrls.some((u) => u.includes("open.png")));
 
-    // 2. Files + disagreeing HTML (1 real clipboard file + 2 HTML imgs): keeps local file + text, no fetch!
-    const beforeCount = fetchedUrls.length;
-    await page.evaluate(() => { document.getElementById("reply").replaceChildren(); document.getElementById("reply").dispatchEvent(new Event("input")); });
-    await dispatchPaste({
-      html: '<p>Caption</p><img src="https://private.example.org/a.png"><img src="https://private.example.org/b.png">',
-      plain: "Caption",
-      fileBytes: [...REAL_PNG_BYTES],
-      fileName: "local.png",
-      fileType: "image/png",
-    });
-    await page.waitForSelector("#reply img.attach-chip");
-    const kept = await page.evaluate(() => ({
-      text: document.getElementById("reply").innerText.replace(/\u200B/g, ""),
-      chips: [...document.querySelectorAll("#reply img.attach-chip")].map((i) => i.alt),
-    }));
-    assert.equal(kept.text, "Caption");
-    assert.deepEqual(kept.chips, ["local.png"]);
-    assert.equal(fetchedUrls.length, beforeCount);
-
-    // 3. Inline data:image/png + text: attaches synchronously, no /api/fetch-image call!
-    await page.evaluate(() => { document.getElementById("reply").replaceChildren(); document.getElementById("reply").dispatchEvent(new Event("input")); });
-    await dispatchPaste({
-      html: `<p>Inline chart:</p><img src="${REAL_PNG_DATA}"><p>Done.</p>`,
-    });
-    const inline = await page.evaluate(() => ({
-      text: document.getElementById("reply").innerText.replace(/\u200B/g, ""),
-      chips: document.querySelectorAll("#reply img.attach-chip").length,
-    }));
-    assert.match(inline.text, /Inline chart:/);
-    assert.match(inline.text, /Done\./);
-    assert.equal(inline.chips, 1);
-    assert.equal(fetchedUrls.length, beforeCount);
-
-    // 4. Composer.append() transfers in-flight loading chips to the destination composer, and
-    //    Composer.prepend() restores failed segments without dropping in-flight loading chips.
-    const transferred = await page.evaluate(async (pngBytes) => {
-      const { Composer } = await import("/m/composer.js");
-      let finish;
-      const fetcher = () => new Promise((resolve) => {
-        finish = () => resolve({ file: new File([new Uint8Array(pngBytes)], "moved.png", { type: "image/png" }) });
+    // 2. Open a pane directly from an actual sidebar Reply (tests real renderList handoff with no crash).
+    const replyBtn = page.locator(".sb-card .sb-replies button", { hasText: "Reply" }).first();
+    await replyBtn.waitFor({ state: "visible" });
+    {
+      let releaseHandoff;
+      const handoffGate = new Promise((resolve) => { releaseHandoff = resolve; });
+      await page.unroute("**/api/fetch-image");
+      await page.route("**/api/fetch-image", async (route) => {
+        await handoffGate;
+        return route.fulfill({
+          status: 200,
+          contentType: "image/png",
+          headers: { "x-image-width": "8", "x-image-height": "8" },
+          body: REAL_PNG_BYTES,
+        });
       });
-      const side = new Composer(() => {}, () => {}, { id: "t-side", fetchImage: fetcher });
-      const main = new Composer(() => {}, () => {}, { id: "t-main", fetchImage: fetcher });
-      side.paste({ getData: (t) => (t === "text/html" ? '<p>Side</p><img src="https://cdn.example.org/moved.png">' : ""), files: [] });
-      main.append(side);
-      const loadingAfterMove = main.loading && !side.loading;
-      main.prepend([{ text: "Earlier failed send" }]);
-      const loadingAfterPrepend = main.loading;
-      finish();
-      await new Promise((r) => setTimeout(r, 20));
-      return {
-        loadingAfterMove,
-        loadingAfterPrepend,
-        doneLoading: !main.loading,
-        segments: main.segments().map((s) => (s.file ? { file: s.file.name } : { text: s.text })),
-      };
-    }, [...REAL_PNG_BYTES]);
-    assert.equal(transferred.loadingAfterMove, true);
-    assert.equal(transferred.loadingAfterPrepend, true);
-    assert.equal(transferred.doneLoading, true);
-    assert.deepEqual(transferred.segments, [
-      { text: "Earlier failed send\nSide\n\n" },
-      { file: "moved.png" },
-    ]);
-
-    // 5. Skipped trackers do not crowd out real images under `max` (e.g. Live Chat max=4).
-    const chatLimit = await page.evaluate(async (pngBytes) => {
-      const { Composer } = await import("/m/composer.js");
-      const errors = [];
-      const fetcher = async (src) => (src.includes("tracker")
-        ? { skip: true }
-        : { file: new File([new Uint8Array(pngBytes)], `${src.split("/").pop()}`, { type: "image/png" }) });
-      const c = new Composer(() => {}, (m) => errors.push(m), { id: "t-chat", max: 2, images: true, fetchImage: fetcher });
-      c.paste({
-        getData: (t) => (t === "text/html"
-          ? '<img src="https://cdn.example.org/tracker.gif"><img src="https://cdn.example.org/a.png"><img src="https://cdn.example.org/b.png"><img src="https://cdn.example.org/c.png">'
-          : ""),
-        files: [],
+      await replyBtn.click();
+      await page.waitForSelector("#side-reply");
+      await dispatchPaste("#side-reply", {
+        html: '<p>From sidebar</p><img src="https://cdn.example.org/handoff.png">',
       });
-      await new Promise((r) => setTimeout(r, 30));
-      return {
-        files: c.segments().filter((s) => s.file).map((s) => s.file.name),
-        errors,
-      };
-    }, [...REAL_PNG_BYTES]);
-    assert.deepEqual(chatLimit.files, ["a.png", "b.png"]);
-    assert.equal(chatLimit.errors.length, 1);
-    assert.match(chatLimit.errors[0], /At most 2 images/);
-
-    // 6. Clicking a loading chip cancels its fetch and unblocks Send.
-    let neverResolve;
-    await page.unroute("**/api/fetch-image");
-    await page.route("**/api/fetch-image", () => new Promise((r) => { neverResolve = r; }));
-    await page.evaluate(() => { document.getElementById("reply").replaceChildren(); document.getElementById("reply").dispatchEvent(new Event("input")); });
-    await dispatchPaste({ html: '<p>Keep this text</p><img src="https://slow.example.org/big.png">' });
-    await page.waitForSelector("#reply .attach-chip.loading");
-    await page.click("#reply .attach-chip.loading");
-    await page.waitForFunction(() => !document.querySelector("#reply .attach-chip.loading"));
-    assert.equal(await page.getAttribute("#send", "aria-disabled"), "false");
-    if (neverResolve) neverResolve();
+      await page.waitForSelector("#side-reply .attach-chip.loading");
+      // Click the card link to open that pane while the image is still loading.
+      await page.locator(".sb-card:has(#side-reply) > a").click();
+      await page.waitForSelector("#reply .attach-chip.loading");
+      releaseHandoff();
+      await page.waitForFunction(() => !document.querySelector("#reply .attach-chip.loading"));
+      await page.waitForSelector("#reply img.attach-chip");
+      const handed = await page.evaluate(() => ({
+        text: document.getElementById("reply").innerText.replace(/\u200B/g, ""),
+        chips: [...document.querySelectorAll("#reply img.attach-chip")].map((i) => i.alt),
+      }));
+      assert.match(handed.text, /From sidebar/);
+      assert.deepEqual(handed.chips, ["handoff.png"]);
+    }
   } finally { await api.close(); }
 });

@@ -15,22 +15,27 @@ const VOID_TAGS = new Set(["AREA", "BASE", "BR", "COL", "EMBED", "HR", "IMG", "I
 const PARA_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "PRE", "HR"]);
 const LINE_TAGS = new Set(["DIV", "LI", "TR", "TABLE", "SECTION", "ARTICLE", "HEADER", "FOOTER", "FIGURE", "FIGCAPTION", "DT", "DD", "UL", "OL"]);
 const MIME_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
-const ENTITIES = {
-  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ensp: " ", emsp: " ", thinsp: " ",
-  ndash: "\u2013", mdash: "\u2014", lsquo: "\u2018", rsquo: "\u2019", ldquo: "\u201C", rdquo: "\u201D",
-  hellip: "\u2026", copy: "\u00A9", reg: "\u00AE", trade: "\u2122", bull: "\u2022", middot: "\u00B7",
-  rarr: "\u2192", larr: "\u2190", uarr: "\u2191", darr: "\u2193", times: "\u00D7", divide: "\u00F7",
-  plusmn: "\u00B1", deg: "\u00B0", euro: "\u20AC", pound: "\u00A3", yen: "\u00A5", cent: "\u00A2",
-  sect: "\u00A7", laquo: "\u00AB", raquo: "\u00BB",
-};
+const ENTITIES = Object.assign(Object.create(null), {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", ensp: " ", emsp: " ", thinsp: " ",
+  ndash: "\u2013", mdash: "\u2014", lsquo: "\u2018", rsquo: "\u2019", sbquo: "\u201A",
+  ldquo: "\u201C", rdquo: "\u201D", bdquo: "\u201E", dagger: "\u2020", Dagger: "\u2021",
+  bull: "\u2022", hellip: "\u2026", permil: "\u2030", lsaquo: "\u2039", rsaquo: "\u203A",
+  euro: "\u20AC", trade: "\u2122", larr: "\u2190", uarr: "\u2191", rarr: "\u2192", darr: "\u2193",
+  minus: "\u2212", infin: "\u221E", approx: "\u2248", ne: "\u2260", le: "\u2264", ge: "\u2265",
+  OElig: "\u0152", oelig: "\u0153", Scaron: "\u0160", scaron: "\u0161", Yuml: "\u0178",
+  fnof: "\u0192", circ: "\u02C6", tilde: "\u02DC",
+});
+"nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
+  .split(" ")
+  .forEach((name, i) => { ENTITIES[name] = i === 0 ? " " : String.fromCharCode(160 + i); });
 
 function decodeEntities(text) {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (full, body) => {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (full, body) => {
     if (body[0] === "#") {
       const code = body[1]?.toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
       return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
     }
-    return ENTITIES[body.toLowerCase()] ?? full;
+    return ENTITIES[body] ?? ENTITIES[body.toLowerCase()] ?? full;
   });
 }
 function parseAttrs(raw) {
@@ -182,23 +187,35 @@ function tinyRasterBytes(bytes, mime) {
   }
   return false;
 }
-function percentDecodeBytes(str) {
-  const out = [];
+function percentDecodeBytes(str, maxBytes) {
+  let len = 0;
   for (let i = 0; i < str.length; i++) {
     if (str[i] === "%") {
-      const hex = str.slice(i + 1, i + 3);
-      if (!/^[0-9a-f]{2}$/i.test(hex)) return null;
-      out.push(parseInt(hex, 16));
+      if (!/^[0-9a-f]{2}$/i.test(str.slice(i + 1, i + 3))) return null;
       i += 2;
-    } else {
-      const code = str.charCodeAt(i);
-      if (code > 0xff) return null;
-      out.push(code);
+    } else if (str.charCodeAt(i) > 0xff) {
+      return null;
     }
+    if (++len > maxBytes) return "tooLarge";
   }
-  return new Uint8Array(out);
+  const out = new Uint8Array(len);
+  for (let i = 0, w = 0; i < str.length; i++) {
+    if (str[i] === "%") { out[w++] = parseInt(str.slice(i + 1, i + 3), 16); i += 2; }
+    else out[w++] = str.charCodeAt(i);
+  }
+  return out;
 }
-export function decodeDataImage(src) {
+function base64DecodedLength(str) {
+  let chars = 0, pad = 0;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    if (c === 32 || c === 9 || c === 10 || c === 13) continue;
+    if (c === 61) pad++;
+    chars++;
+  }
+  return Math.floor((chars * 3) / 4) - pad;
+}
+export function decodeDataImage(src, maxBytes = MAX_FILE_BYTES) {
   const comma = src.indexOf(",");
   if (!/^data:/i.test(src) || comma < 0) return null;
   const meta = src.slice(5, comma).split(";").map((s) => s.trim().toLowerCase());
@@ -209,11 +226,14 @@ export function decodeDataImage(src) {
   let bytes;
   try {
     if (base64) {
+      if (base64DecodedLength(payload) > maxBytes) return { tooLarge: true };
       const bin = atob(payload.replace(/\s+/g, ""));
+      if (bin.length > maxBytes) return { tooLarge: true };
       bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     } else {
-      bytes = percentDecodeBytes(payload);
+      bytes = percentDecodeBytes(payload, maxBytes);
+      if (bytes === "tooLarge") return { tooLarge: true };
     }
   } catch { return null; }
   if (!bytes?.length) return null;
@@ -257,9 +277,24 @@ async function readBoundedBlob(response, mime, maxBytes) {
   }
   return new Blob(chunks, { type: mime });
 }
+async function readErrorDetail(response) {
+  const ct = (response.headers?.get?.("content-type") || "").toLowerCase();
+  if (!ct.includes("application/json")) {
+    await response.body?.cancel?.().catch(() => {});
+    return null;
+  }
+  try {
+    const blob = await readBoundedBlob(response, "application/json", 4096);
+    const body = JSON.parse(await blob.text());
+    return typeof body?.detail === "string" ? body.detail : null;
+  } catch {
+    return null;
+  }
+}
 export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin = globalThis.location?.origin || "", maxBytes = MAX_FILE_BYTES, timeout = FETCH_TIMEOUT_MS } = {}) {
   if (/^data:/i.test(src)) {
-    const decoded = decodeDataImage(src);
+    const decoded = decodeDataImage(src, maxBytes);
+    if (decoded?.tooLarge) { const err = new Error("image too large"); err.status = 413; throw err; }
     if (!decoded) throw new Error("invalid data image");
     return decoded;
   }
@@ -282,7 +317,7 @@ export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin 
           signal: ctl.signal,
         });
     if (!response.ok) {
-      const detail = await response.json().then((body) => body?.detail, () => null);
+      const detail = await readErrorDetail(response);
       const error = new Error(detail || `HTTP ${response.status}`);
       error.status = response.status;
       throw error;
@@ -419,11 +454,32 @@ export class Composer {
     range.collapse(true);
     selection?.removeAllRanges(); selection?.addRange(range);
   }
+  activeRange() {
+    const selection = typeof window !== "undefined" ? window.getSelection?.() : null;
+    if (this.caret && this.editor?.contains?.(this.caret.startContainer)) return this.caret;
+    if (selection?.rangeCount && this.editor?.contains?.(selection.anchorNode)) return selection.getRangeAt(0);
+    return null;
+  }
+  selectedFileCount() {
+    const range = this.activeRange?.();
+    if (!range || range.collapsed || typeof range.intersectsNode !== "function") return 0;
+    let count = 0;
+    for (const [chip] of this.files) if (range.intersectsNode(chip)) count++;
+    return count;
+  }
+  clearSelection() {
+    const range = this.activeRange?.();
+    if (!range || range.collapsed) return;
+    range.deleteContents();
+    this.caret = range.cloneRange();
+    this.edited();
+  }
   // A multi-select or multi-paste: attach in order what fits under `max`, and say so
   // for the rest, rather than dropping them silently.
   attachMany(files) {
     for (const file of files) {
-      if (this.files.size >= this.max) { this.error(limitMessage(this.max, this.images)); return; }
+      const surviving = this.files.size - (this.selectedFileCount?.() || 0);
+      if (surviving >= this.max) { this.error(limitMessage(this.max, this.images)); return; }
       this.attach(file);
     }
   }
@@ -434,7 +490,8 @@ export class Composer {
     return true;
   }
   attach(file) {
-    if (this.files.size >= this.max) { this.error(limitMessage(this.max, this.images)); return false; }
+    const surviving = this.files.size - (this.selectedFileCount?.() || 0);
+    if (surviving >= this.max) { this.error(limitMessage(this.max, this.images)); return false; }
     if (!this.validFile(file)) return false;
     this.insert(this.chip(file));
     return true;
@@ -465,27 +522,38 @@ export class Composer {
     const files = clipboardImages(data);
     const html = data.getData?.("text/html") || "";
     const plain = data.getData?.("text/plain") || "";
+    const parts = html ? extractHtmlParts(html) : null;
     // Always preserve real clipboard files when supplied: never discard them on an HTML mismatch.
     if (files.length) {
-      if (plain.trim() && !(files.length === 1 && plain.trim() === files[0].name)) {
-        this.insert(document.createTextNode(plain));
+      this.clearSelection();
+      const htmlImages = parts ? parts.filter((p) => p.src) : [];
+      if (files.length === 1 && htmlImages.length === 1 && parts.some((p) => p.text?.trim())) {
+        for (const part of parts) {
+          if (part.text) this.insert(document.createTextNode(part.text));
+          else this.attach(files[0]);
+        }
+        return;
+      }
+      const caption = plain.trim() ? plain : (parts ? parts.filter((p) => p.text).map((p) => p.text).join("") : "");
+      if (caption.trim() && !(files.length === 1 && caption.trim() === files[0].name)) {
+        this.insert(document.createTextNode(caption));
       }
       this.attachMany(files);
       return;
     }
-    const parts = html ? extractHtmlParts(html) : null;
-    if (parts) { this.pasteHtmlParts(parts); return; }
+    if (parts) { this.clearSelection(); this.pasteHtmlParts(parts); return; }
     this.insert(document.createTextNode(plain));
   }
   pasteHtmlParts(parts) {
     const queue = [];
-    let candidates = 0, capped = false, failed = 0;
+    let candidates = 0, capped = false, failed = 0, tooLarge = 0;
     for (const part of parts) {
       if (part.text) { this.insert(document.createTextNode(part.text)); continue; }
       if (this.files.size >= this.max || candidates >= MAX_PASTE_CANDIDATES) { capped = true; continue; }
       if (/^data:/i.test(part.src)) {
         const decoded = decodeDataImage(part.src);
         if (decoded?.skip) continue;
+        if (decoded?.tooLarge) { tooLarge++; continue; }
         if (decoded?.file) {
           if (this.files.size >= this.max) { capped = true; continue; }
           if (this.validFile(decoded.file)) this.insert(this.chip(decoded.file));
@@ -506,62 +574,76 @@ export class Composer {
         : `At most ${MAX_PASTE_CANDIDATES} pasted images at once; the rest were not attached.`);
     }
     if (!queue.length) {
+      if (tooLarge) this.reportTooLarge(tooLarge);
       if (failed) this.reportPasteFailed(failed);
       return;
     }
-    let next = 0, tooLarge = 0, limitHit = false;
-    const dropRest = () => {
-      for (const item of queue) {
-        const owner = item.owner;
+    let next = 0, commitAt = 0, limitHit = false;
+    const dropFrom = (start) => {
+      for (let i = start; i < queue.length; i++) {
+        const item = queue[i], owner = item.owner;
         if (owner.pending.has(item.placeholder)) owner.drop(item.placeholder);
+      }
+    };
+    // Commit settled jobs strictly in paste order so earlier images always keep slots over
+    // faster-finishing later ones when space runs out.
+    const commitInOrder = () => {
+      while (commitAt < queue.length && queue[commitAt].settled) {
+        const job = queue[commitAt++];
+        const owner = job.owner;
+        if (!owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) continue;
+        if (job.aborted) { owner.pending.delete(job.placeholder); continue; }
+        owner.pending.delete(job.placeholder);
+        if (job.error) {
+          owner.failPlaceholder(job);
+          if (job.error?.status === 413) tooLarge++; else failed++;
+          continue;
+        }
+        if (job.result?.skip) { owner.drop(job.placeholder); continue; }
+        const file = job.result?.file;
+        if (!file) { owner.failPlaceholder(job); failed++; continue; }
+        if (owner.files.size >= owner.max) {
+          limitHit = true;
+          owner.drop(job.placeholder);
+          dropFrom(commitAt);
+          continue;
+        }
+        if (!owner.validFile(file)) { owner.drop(job.placeholder); continue; }
+        job.placeholder.replaceWith(owner.chip(file));
+        owner.edited();
+        if (owner.files.size >= owner.max && queue.slice(commitAt).some((q) => q.owner.pending.has(q.placeholder))) {
+          limitHit = true;
+          dropFrom(commitAt);
+        }
       }
     };
     const worker = async () => {
       while (next < queue.length) {
         const job = queue[next++];
         const startOwner = job.owner;
-        if (!startOwner.pending.has(job.placeholder) || !startOwner.editor.contains(job.placeholder)) continue;
-        if (startOwner.files.size >= startOwner.max) {
-          limitHit = true;
-          startOwner.drop(job.placeholder);
-          continue;
+        if (!startOwner.pending.has(job.placeholder) || !startOwner.editor.contains(job.placeholder)) {
+          job.settled = true; commitInOrder(); continue;
         }
         try {
-          const result = await startOwner.fetchImage(job.src, { signal: job.ctl.signal });
-          const owner = job.owner;
-          if (!owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) continue;
-          owner.pending.delete(job.placeholder);
-          if (result?.skip) { owner.drop(job.placeholder); continue; }
-          const file = result?.file;
-          if (!file) { owner.failPlaceholder(job); failed++; continue; }
-          if (owner.files.size >= owner.max) {
-            limitHit = true;
-            owner.drop(job.placeholder);
-            dropRest();
-            continue;
-          }
-          if (!owner.validFile(file)) { owner.drop(job.placeholder); continue; }
-          job.placeholder.replaceWith(owner.chip(file));
-          owner.edited();
-          if (owner.files.size >= owner.max && queue.some((q) => q.owner.pending.has(q.placeholder))) {
-            limitHit = true;
-            dropRest();
-          }
+          job.result = await startOwner.fetchImage(job.src, { signal: job.ctl.signal });
         } catch (error) {
-          const owner = job.owner;
-          if (job.ctl.signal.aborted || !owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) continue;
-          owner.pending.delete(job.placeholder);
-          owner.failPlaceholder(job);
-          if (error?.status === 413) tooLarge++; else failed++;
+          if (job.ctl.signal.aborted) job.aborted = true;
+          else job.error = error;
         }
+        job.settled = true;
+        commitInOrder();
       }
     };
     Promise.all(Array.from({ length: Math.min(PASTE_CONCURRENCY, queue.length) }, worker)).then(() => {
+      commitInOrder();
       const owner = queue[0].owner;
       if (limitHit && !capped) owner.error(limitMessage(owner.max, owner.images));
-      if (tooLarge) owner.error(tooLarge === 1 ? "A pasted image was too large; not attached." : `${tooLarge} pasted images were too large; not attached.`);
+      if (tooLarge) owner.reportTooLarge(tooLarge);
       if (failed) owner.reportPasteFailed(failed);
     });
+  }
+  reportTooLarge(count) {
+    this.error(count === 1 ? "A pasted image was too large; not attached." : `${count} pasted images were too large; not attached.`);
   }
   failPlaceholder({ placeholder, alt }) {
     if (alt) placeholder.before(document.createTextNode(alt));
@@ -613,7 +695,7 @@ export class Composer {
     };
     transfer(other.editor);
     this.editor.append(...other.editor.childNodes);
-    other.edited();
+    other.editor.replaceChildren();
     this.edited();
   }
   // Put restored segments ahead of whatever was typed or is still loading since Send.
@@ -690,13 +772,21 @@ export function quoteOf(selected, max = 280) {
   return line.length ? `"${cut ? `${line.slice(0, max).join("").trimEnd()}…` : line.join("")}" ` : "";
 }
 
+export function tooManyFiles(segments, max = MAX_FILES) {
+  const count = segments.filter((s) => s.file).length;
+  if (count <= max) return "";
+  const extra = count - max;
+  return `Too many attachments (${count}; max ${max}). Remove ${extra} to send.`;
+}
+
 // Why a Send can't go now, or "" when it can: one answer for both the greyed look and what
 // a tap on it says. A greyed Send with no reason left the user relaunching the app to learn
 // it was waiting on a send that would never finish.
-export function sendBlock({ sending, loading = false, available = true, online = true, secret = false, empty }) {
+export function sendBlock({ sending, loading = false, available = true, online = true, secret = false, empty, tooMany = "" }) {
   if (sending) return "Still sending the last message…";
   if (loading) return "Loading pasted image…";
   if (!available) return online ? "This pane is not available right now." : "Reconnecting to tmux-rc…";
+  if (tooMany) return tooMany;
   return empty ? (secret ? "Type the password first." : "Nothing to send yet.") : "";
 }
 // Grey `button` for `why` ("" clears it). Not `disabled`, which swallows the tap that should

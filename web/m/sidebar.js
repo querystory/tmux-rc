@@ -11,7 +11,7 @@
 // borrow its answers and inline Reply: render.answers, so there is one of each.
 import { dismissable } from "/m/header-picker.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
-import { Composer, enterSubmits, sendBlock, block } from "/m/composer.js";
+import { Composer, enterSubmits, sendBlock, block, tooManyFiles } from "/m/composer.js";
 import { needsYou, isSnoozed, snoozeRemaining, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, paneActivity, paneHeadline, markLine, paneMeta, questionItems, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
 import { paneLinks, askLink, askPrs } from "/pr-links.js";
 
@@ -221,7 +221,8 @@ export function setupSidebar(ctx) {
       event.preventDefault();
       const id = node._p.pane_id, value = drafts.get(id);
       // Sent: close the Reply, unless more was typed (or is loading) while it went.
-      const why = sendBlock({ sending: ctx.sending(), loading: !!value?.loading, empty: !value?.segments().length });
+      const segments = value?.segments() || [];
+      const why = sendBlock({ sending: ctx.sending(), loading: !!value?.loading, empty: !segments.length, tooMany: tooManyFiles(segments, value?.max) });
       if (why) ctx.notice(why, 4000);
       else if (await ctx.compose(id, value) && !value.segments().length && !value.loading) done(id);
     };
@@ -295,7 +296,8 @@ export function setupSidebar(ctx) {
     form.hidden = replyTo !== p.pane_id || !!p.secret;
     if (form.hidden) return form.querySelector("#side-reply")?.remove();
     if (!form.contains(draft().editor)) form.prepend(draft().editor);
-    block(form.querySelector("button[type=submit]"), sendBlock({ sending: ctx.sending(), loading: !!draft()?.loading, empty: !draft().segments().length }));
+    const segments = draft().segments();
+    block(form.querySelector("button[type=submit]"), sendBlock({ sending: ctx.sending(), loading: !!draft()?.loading, empty: !segments.length, tooMany: tooManyFiles(segments, draft().max) }));
   }
   // On a phone, or at a password prompt, Reply opens the pane: its composer sits above the
   // keyboard (and at a password prompt is the password field), scrolled to the question.

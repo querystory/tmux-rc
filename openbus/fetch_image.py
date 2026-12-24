@@ -28,6 +28,7 @@ _OCTET_MIMES = frozenset({"", "application/octet-stream", "binary/octet-stream"}
 _HEADERS = {
     "Accept": "image/png,image/jpeg,image/webp,image/gif,*/*;q=0.5",
     "Accept-Encoding": "identity",
+    "Connection": "close",
     "User-Agent": "Mozilla/5.0 (compatible; tmux-rc)",
 }
 
@@ -174,21 +175,22 @@ async def _fetch_inner(
     transport: httpx.AsyncBaseTransport | None,
 ) -> tuple[bytes, str, int, int]:
     current = url
-    async with httpx.AsyncClient(
-        follow_redirects=False, trust_env=False, transport=transport,
-    ) as client:
-        for hops in range(MAX_REDIRECTS + 1):
-            client.cookies.clear()
-            scheme, host, port, path, query = _parse_url(current)
-            ips = await _resolve_public(host, port, resolve=resolve)
-            default_port = 443 if scheme == "https" else 80
-            bracketed = f"[{host}]" if ":" in host else host
-            host_header = bracketed if port == default_port else f"{bracketed}:{port}"
-            headers = {**_HEADERS, "Host": host_header}
-            extensions = {"sni_hostname": host} if scheme == "https" else {}
-            redirect = None
-            data: bytes | None = None
-            last_connect_err: Exception | None = None
+    for hops in range(MAX_REDIRECTS + 1):
+        scheme, host, port, path, query = _parse_url(current)
+        ips = await _resolve_public(host, port, resolve=resolve)
+        default_port = 443 if scheme == "https" else 80
+        bracketed = f"[{host}]" if ":" in host else host
+        host_header = bracketed if port == default_port else f"{bracketed}:{port}"
+        headers = {**_HEADERS, "Host": host_header}
+        extensions = {"sni_hostname": host} if scheme == "https" else {}
+        redirect = None
+        data: bytes | None = None
+        last_connect_err: Exception | None = None
+        # Fresh client per hop: no cookies and no TLS/TCP connection reuse across hostnames
+        # that happen to resolve to the same IP.
+        async with httpx.AsyncClient(
+            follow_redirects=False, trust_env=False, transport=transport,
+        ) as client:
             for ip in ips[:2]:
                 ip_host = f"[{ip}]" if ":" in ip else ip
                 authority = ip_host if port == default_port else f"{ip_host}:{port}"
@@ -218,14 +220,14 @@ async def _fetch_inner(
                     raise FetchImageError(504, "timed out fetching image") from None
                 except httpx.RequestError:
                     raise FetchImageError(502, "could not fetch image") from None
-            if last_connect_err is not None:
-                if isinstance(last_connect_err, httpx.ConnectTimeout):
-                    raise FetchImageError(504, "timed out fetching image")
-                raise FetchImageError(502, "could not connect to image host")
-            if redirect is not None:
-                current = redirect
-                continue
-            if data is None:
-                raise FetchImageError(502, "could not fetch image")
-            return await asyncio.to_thread(_validate_image, data, cap)
+        if last_connect_err is not None:
+            if isinstance(last_connect_err, httpx.ConnectTimeout):
+                raise FetchImageError(504, "timed out fetching image")
+            raise FetchImageError(502, "could not connect to image host")
+        if redirect is not None:
+            current = redirect
+            continue
+        if data is None:
+            raise FetchImageError(502, "could not fetch image")
+        return await asyncio.to_thread(_validate_image, data, cap)
     raise FetchImageError(502, "too many redirects")

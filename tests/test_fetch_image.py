@@ -183,8 +183,20 @@ def test_redirect_loop_is_capped():
 
 
 def test_corrupt_and_compressed_and_non_raster_responses_are_rejected():
-    valid_jpeg = _img_bytes("JPEG", (32, 32))
-    truncated_jpeg = valid_jpeg[: len(valid_jpeg) // 2]
+    # Build a textured 64x64 JPEG so truncating inside its scan data keeps the header intact:
+    # Pillow can open and verify() it, and only full pixel decode (load()) rejects it.
+    img = Image.new("RGB", (64, 64))
+    img.putdata([((x * 17 + y * 31) % 256, (x * 7) % 256, (y * 13) % 256)
+                 for y in range(64) for x in range(64)])
+    jpeg_buf = io.BytesIO()
+    img.save(jpeg_buf, "JPEG", quality=95)
+    valid_jpeg = jpeg_buf.getvalue()
+    truncated_jpeg = valid_jpeg[:-25]
+    with Image.open(io.BytesIO(truncated_jpeg)) as check:
+        check.verify()
+    with Image.open(io.BytesIO(truncated_jpeg)) as check, pytest.raises(OSError):
+        check.load()
+
     valid_png = _img_bytes("PNG", (32, 32))
     # Flip a byte inside the PNG IDAT data/CRC region to corrupt checksum/payload.
     corrupt_png = bytearray(valid_png)
