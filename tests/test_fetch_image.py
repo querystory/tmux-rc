@@ -293,7 +293,7 @@ def test_overall_deadline_bounds_slow_dns():
     assert exc.value.status == 504
 
 
-def test_abandoned_decodes_keep_their_slot_and_queued_ones_never_run(monkeypatch):
+def test_abandoned_decodes_hold_their_slots_until_they_end(monkeypatch):
     release, started = threading.Event(), []
 
     def slow_decode(data, _cap):
@@ -314,12 +314,18 @@ def test_abandoned_decodes_keep_their_slot_and_queued_ones_never_run(monkeypatch
         )
 
     async def scenario():
-        timed_out = await asyncio.gather(*(fetch(0.5) for _ in range(6)), return_exceptions=True)
-        assert [error.status for error in timed_out] == [504] * 6
+        timed_out = await asyncio.gather(
+            *(fetch(0.5) for _ in range(fetch_image.MAX_ACTIVE)), return_exceptions=True)
+        assert [error.status for error in timed_out] == [504] * fetch_image.MAX_ACTIVE
         assert len(started) == 2
+        with pytest.raises(fetch_image.FetchImageError) as refused:
+            await fetch(5)  # before downloading: the abandoned ones still hold their bytes
+        assert refused.value.status == 503
         release.set()
+        for _ in range(fetch_image.MAX_ACTIVE):  # every slot comes back
+            assert await asyncio.to_thread(fetch_image._SLOTS.acquire, timeout=5)
+        fetch_image._SLOTS.release(fetch_image.MAX_ACTIVE)
         assert (await fetch(5))[1] == "image/png"
-        assert len(started) == 3
 
     try:
         asyncio.run(scenario())

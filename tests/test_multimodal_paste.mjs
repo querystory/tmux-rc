@@ -343,7 +343,14 @@ test("images the browser cannot decode fall back to alt text, except those the s
     });
     await assert.rejects(fetchPastedImage(`${origin}/scratch/demo/cut.png`, { origin, fetchImpl }), /cannot decode/);
     await assert.rejects(fetchPastedImage(`blob:${origin}/some-id`, { origin, fetchImpl }), /cannot decode/);
+    // A few bytes can declare more pixels than a phone tab can hold: refused before decoding.
     checked.length = 0;
+    const huge = Buffer.from(REAL_PNG_BYTES);
+    huge.writeUInt32BE(10000, 16); huge.writeUInt32BE(10000, 20);
+    const hugeImpl = async () => new Response(huge, { headers: { "content-type": "image/png" } });
+    await assert.rejects(fetchPastedImage(`data:image/png;base64,${huge.toString("base64")}`), { status: 413 });
+    await assert.rejects(fetchPastedImage(`${origin}/scratch/demo/huge.png`, { origin, fetchImpl: hugeImpl }), { status: 413 });
+    assert.deepEqual(checked, []);
     assert.ok((await fetchPastedImage("https://cdn.example.org/pic.png", { origin, fetchImpl })).file);
     assert.deepEqual(checked, []);
 

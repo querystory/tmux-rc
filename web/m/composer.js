@@ -11,6 +11,7 @@ const MAX_PASTE_CANDIDATES = 24;
 const MAX_FILE_BYTES = 50 * 2 ** 20;
 const PASTE_CONCURRENCY = 4;
 const DECODE_CONCURRENCY = 2; // a decode holds every pixel, so fewer than downloads
+const MAX_PIXELS = 40_000_000; // as fetch_image.py
 const FETCH_TIMEOUT_MS = 15000;
 const GENERIC_MIMES = new Set(["", "application/octet-stream", "binary/octet-stream"]); // as fetch_image.py
 const RAW_SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "TITLE"]);
@@ -381,7 +382,11 @@ async function readErrorDetail(response) {
 }
 // A header can be fine on a file that is cut off or corrupt, which would attach as a broken
 // image. The server has already decoded what /api/fetch-image returns; the browser checks the rest.
+// The byte limit says nothing about decoded size, so the pixels are capped before decoding.
 async function checkDecodes(file) {
+  const dims = rasterDimensions(new Uint8Array(await file.arrayBuffer()), file.type);
+  if (!dims) throw new Error("cannot decode image");
+  if (dims[0] * dims[1] > MAX_PIXELS) { const err = new Error("image dimensions too large"); err.status = 413; throw err; }
   if (globalThis.createImageBitmap) (await createImageBitmap(file)).close(); // absent in Node
 }
 // Every paste in every composer shares these: a per-paste bound would let repeated pastes

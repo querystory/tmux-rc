@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import socket
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from ipaddress import ip_address
 from urllib.parse import urljoin, urlsplit
@@ -17,10 +18,13 @@ MAX_REDIRECTS = 5
 MAX_PIXELS = 40_000_000
 MAX_FETCH_BYTES = 20 * 2**20
 TIMEOUT_S = 10.0
-# Cancelling a request cannot stop a decode already running in a thread. In a pool of their
-# own, abandoned decodes keep their worker until they end (so at most this many pixel buffers
-# exist), ones still queued are dropped, and the daemon's shared executor is never filled.
+# Cancelling a request cannot stop a decode already running in a thread, so decodes get a
+# pool of their own rather than filling the daemon's shared executor. Each fetch holds one of
+# MAX_ACTIVE slots from before its download until its bytes are let go, which for an abandoned
+# decode is when the worker reaches the end of it: that bounds what all requests can buffer.
+MAX_ACTIVE = 8
 _DECODERS = ThreadPoolExecutor(2, thread_name_prefix="image-decode")
+_SLOTS = threading.BoundedSemaphore(MAX_ACTIVE)
 
 _MIMES = {
     "PNG": "image/png",
@@ -165,20 +169,36 @@ async def fetch(
 ) -> tuple[bytes, str, int, int]:
     """Fetch a public http(s) image with DNS pinning, redirect validation and size cap."""
     cap = min(max_bytes, MAX_FETCH_BYTES)
+    if not _SLOTS.acquire(blocking=False):
+        raise FetchImageError(503, "too many images loading; try again")
+    decode = None
     try:
         async with asyncio.timeout(budget):
-            return await _fetch_inner(url, cap, budget, resolve, transport)
+            data = await _download(url, cap, budget, resolve, transport)
+            decode = _DECODERS.submit(_decode_and_release, data, cap)
+            # Shielded: a cancelled future's queued work never runs, so would not free its slot.
+            return await asyncio.shield(asyncio.wrap_future(decode))
     except TimeoutError:
         raise FetchImageError(504, "timed out fetching image") from None
+    finally:
+        if decode is None:
+            _SLOTS.release()
 
 
-async def _fetch_inner(
+def _decode_and_release(data: bytes, cap: int) -> tuple[bytes, str, int, int]:
+    try:
+        return _validate_image(data, cap)
+    finally:
+        _SLOTS.release()
+
+
+async def _download(
     url: str,
     cap: int,
     budget: float,
     resolve,
     transport: httpx.AsyncBaseTransport | None,
-) -> tuple[bytes, str, int, int]:
+) -> bytes:
     current = url
     for hops in range(MAX_REDIRECTS + 1):
         scheme, host, port, path, query = _parse_url(current)
@@ -237,6 +257,5 @@ async def _fetch_inner(
             continue
         if data is None:
             raise FetchImageError(502, "could not fetch image")
-        return await asyncio.get_running_loop().run_in_executor(
-            _DECODERS, _validate_image, data, cap)
+        return data
     raise FetchImageError(502, "too many redirects")
