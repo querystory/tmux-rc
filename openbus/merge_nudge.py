@@ -11,8 +11,9 @@ silent for the same set (restarts re-notifying old asks was a standing complaint
 
 A hold is the user's "not yet" on one PR, kept while its head stays put: "held" with a reason
 (its session was sent the reason to fix, and to turn into a rule), or "later" until a time. A
-held PR leaves the batch; a later one rejoins it when its time comes, which re-tells, since the
-batch grew. The holds are also the record of every no, newest last, so the view can show it."""
+held PR leaves the batch; a later one joins it when its time comes, however new its review, which
+re-tells, since the batch grew. The holds are also the record of every no, newest last, so the
+view can show it."""
 from __future__ import annotations
 
 import logging
@@ -41,11 +42,22 @@ def _hours(said: str) -> float:
 
 HOURS = _hours(os.environ.get("TMUXRC_MERGE_NUDGE_HOURS") or "12")
 EVERY = 300  # seconds between two looks
-KEEP = 500  # holds kept in the record
+KEEP = 500  # superseded holds kept in the record, besides each PR's latest, which may still stand
 
 
 def _key(p: dict) -> str:
     return f"{p['repo'].lower()}#{p['number']}"
+
+
+def _kept(holds: list[dict]) -> list[dict]:
+    latest = {h["pr"]: i for i, h in enumerate(holds)}
+    older = [i for i, h in enumerate(holds) if latest[h["pr"]] != i][-KEEP:]
+    return [holds[i] for i in sorted([*latest.values(), *older])]
+
+
+def _last(holds: list[dict], p: dict) -> dict | None:
+    """The latest hold made on the PR's head, over or not."""
+    return next((h for h in reversed(holds) if h["pr"] == _key(p) and h["head"] == p["head"]), None)
 
 
 class Nudge:
@@ -67,7 +79,7 @@ class Nudge:
         with self._lock:  # out of what was told, too: back, however soon, it is news again
             if until is not None and until <= self.clock():
                 raise ValueError("that time has passed")
-            self._change(lambda data: {**data, "holds": [*data.get("holds", []), held][-KEEP:],
+            self._change(lambda data: {**data, "holds": _kept([*data.get("holds", []), held]),
                                        "told": [t for t in data.get("told", [])
                                                 if t != f"{pr}@{head}"]})
             # Out of the Needs-you item now; the push is the next check's alone.
@@ -79,8 +91,7 @@ class Nudge:
         on its head, until its time comes."""
         now, holds = self.clock(), load(self.store, {}).get("holds", [])
         for p in report["prs"]:
-            h = next((h for h in reversed(holds) if h["pr"] == _key(p) and h["head"] == p["head"]),
-                     None)
+            h = _last(holds, p)
             p["held"] = h if h and (h["until"] or now + 1) > now else None
         return report
 
@@ -104,8 +115,9 @@ class Nudge:
 
     def _check(self, report: dict) -> None:
         now, data = self.clock(), load(self.store, {})
+        # Not held, yet with a hold on its head: a Later that is over, due when it said.
         due = [p for p in report["prs"] if p["group"] == p["state"] == "ready" and not p["held"]
-               and now - p["since"] >= HOURS * 3600]
+               and (now - p["since"] >= HOURS * 3600 or _last(data.get("holds", []), p))]
         batch = sorted(f"{_key(p)}@{p['head']}" for p in due)
         self._show(due)
         if batch == data.get("told"):

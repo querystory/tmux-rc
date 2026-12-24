@@ -135,3 +135,27 @@ def test_a_later_already_over_changes_nothing(tmp_path):
     assert (tmp_path / "n.json").read_text() == saved
     _look(nudge, _pr(1))
     assert len(sent) == 1
+
+
+def test_a_later_on_a_new_pr_is_due_at_the_time_chosen(tmp_path):
+    now = [20 * H]
+    nudge, sent = _nudge(tmp_path, now)
+    nudge.hold("example-org/shop", 1, "a", "", 23 * H)
+    _look(nudge, _pr(1, since=19 * H))
+    assert sent == []
+    now[0] = 23 * H  # four hours old, not twelve
+    _look(nudge, _pr(1, since=19 * H), _pr(2, since=19 * H))
+    assert [m["body"] for m in sent] == ["#1 Change 1"]
+
+
+def test_the_record_drops_only_superseded_holds(tmp_path, monkeypatch):
+    monkeypatch.setattr(merge_nudge, "KEEP", 2)
+    nudge, _ = _nudge(tmp_path, [20 * H])
+    for n in (1, 2, 3, 4):
+        nudge.hold("example-org/shop", n, "a", f"no {n}", None)
+    for i in range(5):
+        nudge.hold("example-org/shop", 2, "a", f"again {i}", None)
+    prs = nudge.annotate({"prs": [_pr(n) for n in (1, 2, 3, 4)]})["prs"]
+    assert [p["held"]["reason"] for p in prs] == ["no 1", "again 4", "no 3", "no 4"]
+    holds = merge_nudge.load(nudge.store, {})["holds"]
+    assert [h["reason"] for h in holds] == ["no 1", "no 3", "no 4", "again 2", "again 3", "again 4"]

@@ -59,16 +59,20 @@ export function later(said, now = new Date()) {
   if (t?.[3] === "pm" && h < 12) h += 12; else if (t?.[3] === "am" && h === 12) h = 0;
   at.setHours(h, +(t?.[2] || 0), 0, 0);
   if (tomorrow) at.setDate(at.getDate() + 1);
-  if (day >= 0) at.setDate(at.getDate() + ((day - at.getDay() + 7) % 7 || 7));
+  if (day >= 0) { // today counts while its time is ahead, unless "next" was said
+    const ahead = (day - at.getDay() + 7) % 7;
+    at.setDate(at.getDate() + (ahead || (at <= now || /\bnext\b/.test(s) ? 7 : 0)));
+  }
   else if (at <= now) at.setDate(at.getDate() + 1);
   return at / 1000;
 }
 const when = (until) => new Date(until * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 // What a hold sends the PR's session: every no fixes the PR and becomes a rule, so it doesn't recur.
 const RULE = "turn the reason into one general rule, worded as what to do (not what to avoid), with a one-line why, in the \"What the user says no to\" section of this repository's AGENTS.md, in its own small PR; if a rule there already covers it, sharpen that one instead. A lesson for every repository goes in that section of ~/.config/agents/AGENTS.md, edited in place.";
+const oneLine = (s) => s.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim(); // all a send takes (sendIntent)
 export const task = (p, reason, until) => until
-  ? `The user wants ${p.url} left unmerged until ${new Date(until * 1000).toString()}: ${reason}. If that reason is a general one (say, risky changes wait for a quiet hour), ${RULE}`
-  : `The user held ${p.url} (#${p.number}): ${reason}. Fix it, push, rerun qs-review. Then ${RULE}`;
+  ? `The user wants ${p.url} left unmerged until ${new Date(until * 1000).toString()}: ${oneLine(reason)}. If that reason is a general one (say, risky changes wait for a quiet hour), ${RULE}`
+  : `The user held ${p.url} (#${p.number}): ${oneLine(reason)}. Fix it, push, rerun qs-review. Then ${RULE}`;
 // `pane` gives a live agent pane by id; `send` opens the send sheet on one, `deliver` sends to one
 // as that sheet's Send does, `mergeTo` is who a repository's merges go to, `logo` draws a pane's icon.
 export function setupPrs({ licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, deliver, mergeTo, logo, opened }) {

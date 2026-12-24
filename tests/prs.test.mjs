@@ -9,6 +9,7 @@ const entry = inline(read("m/pr-entry.js"));
 const { span, footprint, chips, diffLines, total, setupPrEntries } = await import(entry);
 const { find, SORTS, stale, within, bySession, later, task } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
 const { askPrs } = await import("../web/pr-links.js");
+const { sendIntent } = await import("../web/m/pane-model.js");
 
 test("the folded line counts what it holds, finished work first", () => {
   const prs = ["wait", "ready", "notlive", "fix", "ready", "wait"].map((state) => ({ state }));
@@ -99,10 +100,25 @@ test("a Later reads the simple times people type, and anything else as the next 
   assert.deepEqual(hm(at("22:15")), [24, 22, 15]);
   assert.deepEqual(hm(at("saturday at 10 pm")), [26, 22, 0]);
   assert.deepEqual(hm(at("tomorrow, at 9am.")), [25, 9, 0]);
+  assert.deepEqual(hm(at("this Thursday at 10pm")), [24, 22, 0]); // today, still ahead
+  assert.deepEqual(hm(at("next Thursday at 10pm")), [31, 22, 0]);
+  assert.deepEqual(hm(at("Thursday at 9am")), [31, 9, 0]); // passed today
 });
 
 test("a hold's task fixes the PR and turns the reason into a rule", () => {
   const p = { url: "https://github.com/example-org/shop/pull/7", number: 7 };
   assert.match(task(p, "too big"), /^The user held .*#7\): too big\. Fix it, push, rerun qs-review\. Then turn the reason into one general rule/);
   assert.match(task(p, "risky", 1798000000), /left unmerged until .*: risky\. If that reason is a general one/);
+});
+
+test("a hold's task is one line the app may send, however long the reason; a page may not", () => {
+  const p = { url: "https://github.com/example-org/shop/pull/7", number: 7 }, panes = [{ pane_id: "%1", tool: "claude" }, { pane_id: "%2", tool: null }];
+  const send = (text, pane, most) => sendIntent({ intent: "send", pane, text }, panes, most);
+  for (const until of [null, 1798000000]) {
+    const text = task(p, `Split it.\nThen${" again".repeat(330)}`, until);
+    assert.match(text, /Split it\. Then again/);
+    assert.equal(send(text, "%1", 4000)?.text, text);
+    assert.equal(send(text, "%1"), null);
+  }
+  assert.equal(send("hi", "%2", 4000), null); // still never to a shell
 });
