@@ -12,6 +12,26 @@ import pytest
 
 import openbus.llm as L
 
+_SETTLE = L._settle  # the real one: conftest stubs it for every other test
+
+
+def test_the_first_call_back_freezes_the_heap_once(monkeypatch):
+    """The client library a first call imports stays for good: frozen once that call is back,
+    no later full collection walks it. A failed call freezes nothing."""
+    frozen = []
+    monkeypatch.setattr(L.gc, "freeze", lambda: frozen.append(1))
+    monkeypatch.setattr(L, "_settle", _SETTLE)
+    _SETTLE.cache_clear()
+
+    def fail():
+        raise OSError("no route")
+    with pytest.raises(OSError):
+        L._with_deadline(fail, "test")
+    assert frozen == []
+    assert [L._with_deadline(lambda: "back", "test") for _ in range(2)] == ["back"] * 2
+    assert frozen == [1]
+    _SETTLE.cache_clear()
+
 
 def _clear():
     L._backoff.update(delay=0.0, until=0.0)

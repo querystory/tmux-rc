@@ -10,6 +10,7 @@ summaries and the digest; Live Mode keeps its own providers.
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 import logging
@@ -222,7 +223,20 @@ def _with_deadline(request, backend: str, deadline: float | None = None, slots=N
     except RuntimeError:
         slots.release()
         raise
-    return future.result(timeout=deadline or _DEADLINE_S)
+    result = future.result(timeout=deadline or _DEADLINE_S)
+    _settle()
+    return result
+
+
+@cache  # once: what is left to freeze later is the daemon's own changing state
+def _settle() -> None:
+    """Freeze the heap once the first model call has come back. That call imports the client
+    library and what it pulls in on the way (google-genai, google-auth, cryptography, httpx:
+    some 160 modules, about 50,000 objects), all kept for good, and every full collection
+    walks what is not frozen while it stops every thread: on a large fleet a third of each
+    0.1-0.5s pause, every few seconds, was that library."""
+    gc.collect()
+    gc.freeze()
 
 
 _client_lock = threading.Lock()
