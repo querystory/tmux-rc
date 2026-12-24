@@ -1401,3 +1401,39 @@ def test_picker_reads_the_cli_catalog(repo, icon, output, expected):
                                        "request": {"subtype": "initialize"}}
     else:
         assert not request
+
+
+def test_runs_cache_returns_fresh_copies_and_invalidates_on_store_change(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path / "scratch"))
+    (tmp_path / "scratch").mkdir()
+    loads = []
+    real_load = sbs.scratch.load
+    monkeypatch.setattr(sbs.scratch, "load", lambda path, empty: loads.append(path)
+                        or real_load(path, empty))
+    # Missing store never reads disk.
+    assert sbs.runs() == []
+    assert sbs.stamp()
+    assert loads == []
+    # Populating runs.json reads once, then serves cached data for runs() and stamp().
+    initial = [{"id": "r1", "prompt": "Bake rye",
+                "entries": [{"branch": "side-by-side-r1-1-claude", "made": {"loaf": 1}}]}]
+    sbs.scratch.save(sbs.store(), initial)
+    first = sbs.runs()
+    assert first == initial and len(loads) == 1
+    first.append({"id": "extra"})
+    first[0]["prompt"] = "Mutated"
+    first[0]["entries"][0]["made"]["loaf"] = 999
+    assert sbs.runs() == initial
+    assert sbs.stamp()
+    assert len(loads) == 1
+    # Modifying via change() invalidates immediately.
+    sbs.change("r1", lambda r: r.update(pick=0))
+    updated = sbs.runs()
+    assert updated[0]["pick"] == 0 and len(loads) == 2
+    assert sbs.runs()[0]["pick"] == 0 and len(loads) == 2
+    # Replacing or removing runs.json externally invalidates immediately.
+    sbs.store().write_text(json.dumps([{**initial[0], "prompt": "Bake sourdough"}]))
+    assert sbs.runs()[0]["prompt"] == "Bake sourdough" and len(loads) == 3
+    sbs.store().unlink()
+    assert sbs.runs() == [] and len(loads) == 3

@@ -23,6 +23,7 @@ DAEMON_PANES = scratch.daemon_panes  # the real one: the fixture stubs it for ev
 def _fresh_cache(monkeypatch):
     monkeypatch.setattr(scratch, "_missed", {})
     monkeypatch.setattr(scratch, "_found", {})
+    monkeypatch.setattr(scratch, "_item_cache", scratch.OrderedDict())
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
@@ -835,3 +836,102 @@ def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
     _entry(index, "freehand", "garden", source, "2026-12-01T10:00:00Z", "2026-12-01T10:30:00Z")
     found = agent_history.writers(scratch._MENTION, {"garden-chart": at})
     assert found["garden-chart"]["session_id"] == "garden"
+
+
+def test_unchanged_folders_reuse_cached_items_without_rereading_meta(tmp_path, monkeypatch):
+    _folder(tmp_path, "orchard", 1000, {"title": "Orchard", "description": "Pears"})
+    meadow = tmp_path / "meadow"
+    meadow.mkdir()
+    (meadow / "index.md").write_text("# Meadow notes\n")
+    _folder(tmp_path, "brook", 2000, None, page="<title>Brook map</title>")
+    reads = []
+    real_meta = scratch._meta
+    monkeypatch.setattr(scratch, "_meta", lambda folder: reads.append(folder.name)
+                        or real_meta(folder))
+    first = {i["name"]: i for i in scratch.items(tmp_path)}
+    assert sorted(reads) == ["brook", "meadow", "orchard"]
+    reads.clear()
+    # Mutating a returned item must not corrupt the cached copy.
+    first["orchard"]["title"] = "Corrupted"
+    first["orchard"]["pane"] = "%999"
+    first["orchard"]["state"] = "stopped"
+    second = {i["name"]: i for i in scratch.items(tmp_path)}
+    assert reads == []
+    assert second["orchard"]["title"] == "Orchard"
+    assert second["orchard"]["pane"] is None and "state" not in second["orchard"]
+    assert (second["meadow"]["title"], second["brook"]["title"]) == ("Meadow notes", "Brook map")
+
+
+def test_item_cache_invalidates_on_meta_folder_thumb_page_and_symlink_changes(tmp_path):
+    root, outside = tmp_path / "scratch", tmp_path / "outside"
+    root.mkdir()
+    _folder(tmp_path, "outside", 1000, {"title": "SECRET"})
+    orchard = _folder(root, "orchard", 1000, {"title": "Orchard v1"})
+    meadow = root / "meadow"
+    meadow.mkdir()
+    (meadow / "index.md").write_text("# Morning dew\n")
+    brook = _folder(root, "brook", 2000, None, page="<title>Spring</title>")
+    by_name = lambda: {i["name"]: i for i in scratch.items(root)}  # noqa: E731
+    assert by_name()["orchard"]["title"] == "Orchard v1"
+    # Direct edit of meta.json invalidates.
+    (orchard / "meta.json").write_text(json.dumps({"title": "Orchard v2", "pane": "%2"}))
+    assert by_name()["orchard"]["title"] == "Orchard v2"
+    # annotate() preserves meta.json mtime: inode/size/ctime change still invalidates.
+    assert scratch.annotate(orchard / "meta.json", root, "description", "Added note")
+    assert by_name()["orchard"]["description"] == "Added note"
+    # Adding and removing thumb.webp invalidates immediately.
+    thumb = orchard / "thumb.webp"
+    thumb.write_bytes(b"RIFF")
+    assert by_name()["orchard"]["thumb"]
+    thumb.unlink()
+    assert not by_name()["orchard"]["thumb"]
+    # Editing Markdown or HTML pages (even with preserved mtime) invalidates title extraction.
+    md_mtime = (meadow / "index.md").stat().st_mtime
+    (meadow / "index.md").write_text("# Evening mist over hills\n")
+    os.utime(meadow / "index.md", (md_mtime, md_mtime))
+    html_mtime = (brook / "index.html").stat().st_mtime
+    (brook / "index.html").write_text("<title>Autumn harvest</title>")
+    os.utime(brook / "index.html", (html_mtime, html_mtime))
+    items = by_name()
+    assert (items["meadow"]["title"], items["brook"]["title"]) == ("Evening mist over hills",
+                                                                   "Autumn harvest")
+    # Replacing a folder with a new directory under the same name (new inode) invalidates.
+    old_inode = items["orchard"]["inode"]
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    (staged / "index.html").write_text("<title>Rebuilt</title>")
+    (staged / "meta.json").write_text(json.dumps({"title": "Rebuilt orchard"}))
+    for path in staged.iterdir():
+        os.utime(path, (1000, 1000))
+    shutil.rmtree(orchard)
+    staged.rename(orchard)
+    rebuilt = by_name()["orchard"]
+    assert rebuilt["inode"] != old_inode and rebuilt["title"] == "Rebuilt orchard"
+    # Swapping meta.json for a symlink outside scratch never serves cached or outside data.
+    (orchard / "meta.json").unlink()
+    (orchard / "meta.json").symlink_to(outside / "meta.json")
+    assert by_name()["orchard"]["title"] == "Rebuilt"
+
+
+def test_pending_folder_is_not_cached_across_60s_transition(tmp_path, monkeypatch):
+    t0 = 1_700_000_000.0
+    now = [t0 + 10]
+    monkeypatch.setattr(scratch.time, "time", lambda: now[0])
+    draft = tmp_path / "draft"
+    draft.mkdir()
+    (draft / "meta.json").write_text(json.dumps({"title": "Draft"}))
+    (draft / "chart.svg").write_text("<svg/>")
+    os.utime(draft / "chart.svg", (t0, t0))
+    item, = scratch.items(tmp_path)
+    assert item["pending"] is True and item["href"] == "draft/"
+    now[0] = t0 + 65
+    item, = scratch.items(tmp_path)
+    assert item["pending"] is False and item["href"] == "draft/chart.svg"
+
+
+def test_item_cache_is_bounded(tmp_path, monkeypatch):
+    monkeypatch.setattr(scratch, "_ITEM_CACHE_MAX", 2)
+    for name in ("one", "two", "three"):
+        _folder(tmp_path, name, 1000, {"title": name})
+    assert len(scratch.items(tmp_path)) == 3
+    assert len(scratch._item_cache) == 2

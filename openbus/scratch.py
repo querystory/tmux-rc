@@ -25,7 +25,7 @@ import stat
 import subprocess
 import threading
 import time
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from contextlib import suppress
 from datetime import datetime
 from html import escape, unescape
@@ -53,6 +53,9 @@ _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors,
 _missed: dict[tuple, float] = {}  # when each (name, inode, update mark) was last not found
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
 _found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
+_ITEM_CACHE_MAX = 4096
+_ITEM_LOCK = threading.Lock()
+_item_cache: OrderedDict[tuple[str, str], tuple[tuple, dict]] = OrderedDict()
 _reconciled = [0.0]
 DAEMONS = 10  # seconds daemon_panes() keeps what it last read
 _daemons: list = [float("-inf"), set()]  # when, and which panes Codex's daemons claim
@@ -178,7 +181,19 @@ def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
     return out
 
 
-def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | None:
+def _lstat(path: Path) -> os.stat_result | None:
+    try:
+        return os.lstat(path)
+    except (OSError, ValueError):
+        return None
+
+
+def _stat_key(st: os.stat_result | None) -> tuple | None:
+    return st and (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _item(root: Path, folder: Path, files: list[tuple[float, str]],
+          folder_st: os.stat_result | None = None) -> dict | None:
     """One card's data; None for a folder with nothing to open. Its sidecars and anything
     hidden (a sidecar half-written, a .git) are not the page and do not date it. A folder
     whose meta.json came first is `pending` until its index lands: its page is in progress
@@ -188,15 +203,34 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
     the one meta.json names if it was open when meta.json was last written."""
     sidecars = {str(folder / name) for name in SIDECARS}  # its own, not a page's images/thumb.webp
     files = [(at, f) for at, f in files if f not in sidecars]
-    meta, thumb, names = _meta(folder), folder / "thumb.webp", {f for _, f in files}
-    read, meta = meta is not None, meta or {}
-    if not (files or meta):
-        return None
-    files = files or [((folder / "meta.json").stat().st_mtime, None)]
+    names = {f for _, f in files}
     # The folder's own page, served at folder/: index.html, or an index.md (rendered).
     index = next((i for i in (folder / "index.html", folder / "index.md") if str(i) in names),
                  None)
-    page = index or (max(files)[1] and Path(max(files)[1]))
+    page = index or (Path(max(files)[1]) if files else None)
+    folder_st = folder_st or os.lstat(folder)
+    meta_st, thumb_st = _lstat(folder / "meta.json"), _lstat(folder / "thumb.webp")
+    page_st = _lstat(page) if page is not None else None
+    # Symlinks are never cached: their targets can change independently or escape the folder.
+    cacheable = not any(st is not None and stat.S_ISLNK(st.st_mode)
+                        for st in (folder_st, meta_st, thumb_st, page_st))
+    cache_key = (str(root), str(folder))
+    fp = (folder_st.st_dev, folder_st.st_ino,
+          _stat_key(meta_st), _stat_key(thumb_st), _stat_key(page_st),
+          frozenset(files)) if cacheable else None
+    if fp is not None:
+        with _ITEM_LOCK:
+            if (hit := _item_cache.get(cache_key)) is not None and hit[0] == fp:
+                _item_cache.move_to_end(cache_key)
+                return dict(hit[1])
+
+    meta, thumb = _meta(folder), folder / "thumb.webp"
+    read, meta = meta is not None, meta or {}
+    if not (files or meta):
+        with _ITEM_LOCK:
+            _item_cache.pop(cache_key, None)
+        return None
+    files = files or [((folder / "meta.json").stat().st_mtime, None)]
     pending = not index and bool(meta) and not any(  # a page not at its index: published
         f.endswith((".html", ".htm", ".md")) for f in names) and (
         not page or time.time() - max(files)[0] < 60)
@@ -211,7 +245,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
         title = m and unescape(m.group(1)).strip()
     created = _when(meta.get("created")) or min(files)[0]
     named = (folder / "meta.json").stat().st_mtime if meta else created
-    return {"name": folder.name, "title": title or folder.name,
+    item = {"name": folder.name, "title": title or folder.name,
             "description": meta.get("description", ""), "pane": meta.get("pane"),
             "server": meta.get("server"),  # the pane's tmux server, as _open noted it
             "icon": meta.get("icon"),  # a Lucide name, drawn only if the app ships it
@@ -223,7 +257,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "stamped": _when(meta.get("created")),  # the agent's own word, never a guess
             # when meta.json last named its pane (a reviser's, too), and what an update dates from
             "named": named, "since": named if updating else created,
-            "inode": folder.stat().st_ino,  # the folder until replaced, however rewritten
+            "inode": folder_st.st_ino,  # the folder until replaced, however rewritten
             "page": page, "pending": pending, "files": len(files),
             "listing": hash(frozenset(files)),  # its files and their mtimes: any one's change
             "revising": meta.get("updating", ""),  # its mark, pending a moment or not
@@ -231,15 +265,24 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet
             "thumb": inside(thumb, folder) and thumb.is_file() and thumb.stat().st_mtime}
+    with _ITEM_LOCK:
+        if fp is not None and not pending and read:
+            _item_cache[cache_key] = (fp, item)
+            _item_cache.move_to_end(cache_key)
+            while len(_item_cache) > _ITEM_CACHE_MAX:
+                _item_cache.popitem(last=False)
+        else:
+            _item_cache.pop(cache_key, None)
+    return dict(item)
 
 
 def read(root: Path, folder: Path, files: list | None = None) -> dict | None:
     """A folder's card, None for one hidden, a symlink, gone (deleted or rebuilt mid-scan,
     which leaves it out, not the whole gallery) or named in bytes no link can carry."""
     try:
-        if not (folder.name.startswith(".") or folder.is_symlink()) and folder.is_dir():
+        if not folder.name.startswith(".") and (st := _lstat(folder)) and stat.S_ISDIR(st.st_mode):
             return _item(root, folder, _files(root, folder)[folder.name]
-                         if files is None else files)
+                         if files is None else files, st)
     except (OSError, UnicodeError):
         pass
     return None

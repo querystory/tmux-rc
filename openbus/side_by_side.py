@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import functools
 import hashlib
 import json
@@ -65,6 +66,9 @@ REVIEW = ("Review what {n} agents made of one task: each got the same prompt, in
 # Of a prompt, in bytes; with room for the report's folder, a path in the user's home.
 LONGEST = PROMPT_BYTES - len((PROMPT + REPORT).encode()) - 512
 _LOCK = threading.RLock()  # the store's read-modify-write
+_RUNS_LOCK = threading.Lock()
+_UNSET = object()
+_runs_cache: list = [_UNSET, []]  # [stat key, parsed runs]
 
 
 def root() -> Path:
@@ -77,8 +81,27 @@ def store() -> Path:
     return root() / "runs.json"
 
 
+def _runs_cached() -> list[dict]:
+    """The parsed runs.json, re-read only when its file's stat changes. Read-only: callers
+    that mutate must use runs()."""
+    path = store()
+    try:
+        st = path.stat()
+        key: tuple | None = (str(path), st.st_dev, st.st_ino, st.st_mode,
+                             st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    except OSError:
+        key = None
+    with _RUNS_LOCK:
+        if _runs_cache[0] == key:
+            return _runs_cache[1]
+    data = [] if key is None else scratch.load(path, [])
+    with _RUNS_LOCK:
+        _runs_cache[:] = [key, data]
+    return data
+
+
 def runs() -> list[dict]:
-    return scratch.load(store(), [])
+    return copy.deepcopy(_runs_cached())
 
 
 def everyone(run: dict) -> list[dict]:
@@ -92,7 +115,7 @@ reading: set[str] = set()  # the runs a quick read (quick_read.py) is out for
 def stamp() -> str:
     """Changes with the record, so a client elsewhere knows to read it again."""
     # An exit capture, a page or its thumbnail changes what listing() says.
-    seen, pages = [*reading], [d for r in runs() for e in everyone(r) for d in _folders(e)]
+    seen, pages = [*reading], [d for r in _runs_cached() for e in everyone(r) for d in _folders(e)]
     for p in [store(), *root().glob("*/*.exit"), *pages]:
         with contextlib.suppress(OSError):  # gone as it is read, or not readable
             seen += [(str(f), at.st_mtime_ns, at.st_ctime_ns)  # a copy can keep the first
@@ -562,11 +585,17 @@ def _window(launcher: dict, model: str | None, entry: dict, tag: str, repo: str,
         return {"error": f"Its window did not open: {type(e).__name__}", **capture}
 
 
+def _save(listed: list[dict]) -> None:
+    scratch.save(store(), listed)
+    with _RUNS_LOCK:
+        _runs_cache[:] = [_UNSET, []]
+
+
 def _update(edit) -> None:
     with _LOCK:
         listed = runs()
         edit(listed)
-        scratch.save(store(), listed)
+        _save(listed)
 
 
 def change(run_id: str, edit) -> dict:
@@ -574,7 +603,7 @@ def change(run_id: str, edit) -> dict:
         listed = runs()
         run = _find(listed, run_id)
         edit(run)
-        scratch.save(store(), listed)
+        _save(listed)
         return run
 
 
