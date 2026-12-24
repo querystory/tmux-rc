@@ -251,7 +251,13 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     assert.equal(await line.locator(".pr-hold").count(), 0);
     await line.getByRole("button", { name: "Later" }).click();
     await line.locator("input[name=when]").fill("tonight");
-    const again = " again".repeat(330); // its reason, however long, reaches the PR's session on one line
+    // Its reason, up to the server's 2,000 characters (not UTF-16 units), reaches the PR's session on
+    // one line; one longer stays in the box, unsent.
+    await line.locator("textarea").fill("\u{1F600}".repeat(2001));
+    await line.locator(".pr-hold [type=submit]").click();
+    await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("2,000"));
+    assert.equal(await line.locator("textarea").inputValue(), "\u{1F600}".repeat(2001));
+    const again = `${" again".repeat(330)}${"\u{1F600}".repeat(6)}`; // 2,000 characters in all
     await line.locator("textarea").fill(`Split it.\nThen${again}`);
     await line.locator(".pr-hold [type=submit]").click();
     await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Sent to"));
