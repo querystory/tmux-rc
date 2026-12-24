@@ -403,8 +403,8 @@ def test_the_foot_of_a_page_is_in_its_shot(tmp_path, page):
     # snapping to it, or in a component the anchor is slotted into
     "<body style='margin:0'>{}",
     "<body style='margin:0'><div style='height:800px;overflow:auto'>{}</div>",
-    ("<body style='margin:0'><div style='height:800px;overflow:auto;scroll-snap-type:y "
-     "mandatory'>{}</div><style>#on{{scroll-snap-align:start}}</style>"),
+    ("<body style='margin:0'><div id=p style='height:800px;overflow:auto'>{}</div><style>"
+     "#p{{scroll-snap-type:y mandatory!important}}#on{{scroll-snap-align:start}}</style>"),
     ("<body style='margin:0'><x-p>{}</x-p><script>customElements.define('x-p', class extends "
      "HTMLElement {{constructor() {{ super(); this.attachShadow({{mode: 'open'}}).innerHTML = "
      "'<div style=\"height:800px;overflow:auto\"><slot></slot></div>' }} }})</script>")])
