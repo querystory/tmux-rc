@@ -34,7 +34,9 @@ from collections import deque
 READS = frozenset({"capture-pane", "display-message", "list-panes", "list-windows",
                    "list-sessions", "show-options", "show-environment", "has-session"})
 _SERVER_WIDE = frozenset({"#{pid}", "#{version}", "#{socket_path}"})  # the same from any client
-_PEOPLE = "#{client_control_mode} #{client_activity} #{session_id}"
+# Each client: a person's or a pipe's, last active, its session and how that one ends.
+_PEOPLE = ("#{client_control_mode} #{client_activity} #{session_id} #{exit-unattached} "
+           "#{destroy-unattached}")
 RETRY_SECONDS = 5.0  # after a client that would not start, or had to leave, fork until then
 
 
@@ -92,6 +94,13 @@ class _Call:
         self.done = threading.Event()
 
 
+def _forsake(pending: deque[_Call]) -> None:
+    while pending:
+        call = pending.popleft()
+        call.gone = True  # fork it
+        call.done.set()
+
+
 class Client:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -100,25 +109,16 @@ class Client:
         self._socket: str | None = None
         self._retry = 0.0
         self.name = ""  # tmux's name for this client, while one is attached
-        self.session = ""  # the session it is attached to
+        self.session = self._session_id = ""  # the session it is attached to
 
     def run(self, args: list[str], timeout: float = 10.0) -> str | None:
         """The command's stdout, as a forked tmux prints it; None when it must fork."""
         if os.environ.get("TMUXRC_TMUX_CONTROL") == "0" or not eligible(args):
             return None
-        call = _Call()
-        line = f"{' '.join(map(_quote, args))}\ndisplay-message -p {call.marker.decode()}\n"
         with self._lock:
             if not (proc := self._attached()):
                 return None
-            self._pending.append(call)
-            try:  # never blocks: a server that stops reading is a client to drop
-                data = line.encode()
-                while data:
-                    data = data[os.write(proc.stdin.fileno(), data):]
-            except OSError:
-                self._drop(proc)
-                return None
+            call = self._send(proc, args)
         if not call.done.wait(timeout):
             with self._lock:
                 self._drop(proc)  # where the stream stands is unknown now
@@ -136,6 +136,18 @@ class Client:
             alive = self._proc is not None and self._proc.poll() is None
             return (self.name, self.session) if alive else ("", "")
 
+    def _send(self, proc: subprocess.Popen, args: list[str]) -> _Call:
+        call = _Call()
+        self._pending.append(call)
+        line = f"{' '.join(map(_quote, args))}\ndisplay-message -p {call.marker.decode()}\n"
+        try:  # never blocks: a server that stops reading is a client to drop
+            data = line.encode()
+            while data:
+                data = data[os.write(proc.stdin.fileno(), data):]
+        except OSError:
+            self._drop(proc)  # its reader answers the call: gone
+        return call
+
     def _attached(self) -> subprocess.Popen | None:
         sock = os.environ.get("TMUXRC_TMUX_SOCKET")
         if self._proc is not None and (self._proc.poll() is not None or sock != self._socket):
@@ -146,29 +158,42 @@ class Client:
         return self._proc
 
     def _start(self, sock: str | None) -> None:
+        """Attach beside the most recently active real terminal, only where that changes
+        nothing tmux decides: its session must already be tmux's current one (the last
+        used, which attaching makes it), and neither exit-unattached nor destroy-unattached
+        may apply (a daemon that stalls must not keep a server or session alive)."""
         base = ["tmux", "-N", *(["-L", sock] if sock else [])]  # -N: never start a server
-        try:  # the most recently active real terminal's session, if any
-            clients = subprocess.run([*base, "list-clients", "-F", _PEOPLE], capture_output=True,
-                                     text=True, timeout=10, check=False)
-            people = sorted(row.split(" ")[1:] for row in clients.stdout.splitlines()
-                            if row.startswith("0 ") and row.count(" ") == 2)
+        try:
+            out = subprocess.run([*base, "list-clients", "-F", _PEOPLE, ";", "display-message",
+                                  "-p", "#{session_id}"], capture_output=True, text=True,
+                                 timeout=10, check=False).stdout.splitlines()
+            clients = [row.split(" ") for row in out[:-1] if row.count(" ") == 4]
+            people = sorted(c[1:] for c in clients if c[0] == "0")
             if not people:
+                return
+            _, session, *ends = people[-1]
+            if session != out[-1] or set(ends) - {"0", "off"}:  # booleans print 0
                 return
             proc = subprocess.Popen(
                 [*base, "-C", "attach-session", "-E", "-f", "no-output,ignore-size,read-only",
-                 "-t", people[-1][1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                 "-t", session], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError):
             return
         os.set_blocking(proc.stdin.fileno(), False)
         self._proc, self._socket, self._pending = proc, sock, deque()
-        self.name, self.session = f"client-{proc.pid}", ""
+        self.name, self.session, self._session_id = f"client-{proc.pid}", "", session
         threading.Thread(target=self._read, args=(proc, self._pending), daemon=True,
                          name="tmux-control").start()
+        # The terminal may have left before the attach: from here on its leaving is told.
+        check = self._send(proc, ["list-clients", "-t", session, "-F", "#{client_control_mode}"])
+        if not check.done.wait(10) or check.gone or check.cut or b"0\n" not in check.out:
+            self._drop(proc)
 
     def _drop(self, proc: subprocess.Popen) -> None:
         if proc is self._proc:
             self._proc, self.name, self.session = None, "", ""
+            self._retry = time.monotonic() + RETRY_SECONDS
         proc.kill()  # its reader then fails whatever is still pending
 
     def _read(self, proc: subprocess.Popen, pending: deque[_Call]) -> None:
@@ -195,22 +220,27 @@ class Client:
             elif line.startswith((b"%end ", b"%error ")) or not line.startswith(b"%"):
                 if pending:  # pane text that read as a reply's end cut the reply short
                     pending[0].cut = True
-            elif line.startswith(b"%session-changed "):  # attached: "$id name"
-                self.session = line.split(b" ", 2)[2].decode(errors="replace")
+            elif line.startswith(b"%session-changed "):  # attached, or moved: "$id name"
+                said = line[17:].decode(errors="replace")
+                self._session_id, _, self.session = said.partition(" ")
             elif line.startswith(b"%session-renamed "):
-                self.session = line.split(b" ", 1)[1].decode(errors="replace")
+                self._renamed(line[17:].decode(errors="replace"))
             elif line.startswith((b"%client-detached ", b"%client-session-changed ")) and (
                     not line.split(b" ")[1].startswith(b"client-")):  # a terminal, not a pipe
                 proc.kill()  # a person left or moved: come back beside whoever is left
         proc.wait()
-        with self._lock:  # no call joins this queue after it is emptied
-            if proc is self._proc:
-                self._drop(proc)
-                self._retry = time.monotonic() + RETRY_SECONDS
-        while pending:
-            call = pending.popleft()
-            call.gone = True  # fork it
-            call.done.set()
+        _forsake(pending)
+        with self._lock:  # no call joins this queue after this
+            self._drop(proc)
+        _forsake(pending)
+
+    def _renamed(self, said: str) -> None:
+        """Its session's new name, from "$id name", or a bare name from an older tmux."""
+        sid, _, name = said.partition(" ")
+        if not (sid.startswith("$") and name):
+            self.session = said
+        elif sid == self._session_id:
+            self.session = name
 
 
 client = Client()

@@ -47,7 +47,7 @@ def server(monkeypatch):
             capture_output=True, text=True, check=True).stdout.strip())
         return made[-1]
 
-    pane = session("a", "printf 'one\\ntwo %end 1 2 1\\n'; sleep 60")
+    pane = session("a", "printf 'one\\ntwo %%end 1 2 1\\n'; sleep 60")
     assert until(lambda: "one" in T._run(["capture-pane", "-p", "-t", pane]))
     yield pane, client, session
     for p in made:  # no kill-server
@@ -55,11 +55,11 @@ def server(monkeypatch):
 
 
 @contextmanager
-def person(session):
+def person(session, **env):
     """A desk terminal: a real tmux client on a pseudo-terminal, stopped by its own PID."""
     pid, fd = pty.fork()
     if pid == 0:
-        os.environ["TERM"] = "xterm-256color"
+        os.environ.update(TERM="xterm-256color", **env)
         os.execvp("tmux", ["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "attach", "-t",
                            session])
     try:
@@ -124,13 +124,17 @@ def test_it_sits_beside_a_person_and_leaves_with_them(server, monkeypatch):
     with person("b"):
         T.list_panes()
         assert client.own()[1] == "b"
-        assert {p.session: p.is_attached for p in T.list_panes()} == {"a": False, "b": True}
+        raw = T._run(["display-message", "-p", "-t", "b:", "#{session_attached}"]).strip()
+        assert raw == "2"  # the person and the client
+        assert {p.session: p.session_attached for p in T.list_panes()} == {"a": "0", "b": "1"}
         loop = "#{L:#{client_activity} #{client_name} #{client_session},}"
-        clients = T._run(["display-message", "-p", "-t", pane, loop]).strip()
-        assert client.name in clients and fit._in_use(clients) == {"b"}
+        assert client.name in T._run(["display-message", "-p", "-t", pane, loop])
+        now = int(time.time())  # a desk terminal long idle, the client just busy: none in use
+        stale = now - fit.ACTIVE_CLIENT_SECONDS - 1
+        assert fit._in_use(f"{now} {client.name} b,{stale} /dev/pts/9 b,") == set()
         T._run(["rename-session", "-t", "b", "c"])
         assert until(lambda: client.own()[1] == "c")
-        assert {p.session: p.is_attached for p in T.list_panes()} == {"a": False, "c": True}
+        assert {p.session: p.session_attached for p in T.list_panes()} == {"a": "0", "c": "1"}
     assert until(lambda: client.own() == ("", ""))  # the person left: so does it
     with person("a"):  # and it comes back beside the next one
         assert T._run(["display-message", "-p", "-t", pane, "#{pane_id}"]).strip() == pane
@@ -139,15 +143,15 @@ def test_it_sits_beside_a_person_and_leaves_with_them(server, monkeypatch):
 
 def test_attaching_leaves_the_session_environment_alone(server, monkeypatch):
     pane, client, _ = server
-    T._run(["set-environment", "-t", "a", "SSH_AUTH_SOCK", "/agent"])
-    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
-    monkeypatch.setenv("TMUXRC_TMUX_CONTROL", "1")
-    with person("a"):
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)  # the daemon has no agent socket
+    with person("a", SSH_AUTH_SOCK="/agent"):  # the person logged in with one
+        def agent():
+            return T._run(["show-environment", "-t", "a", "SSH_AUTH_SOCK"]).strip()
+        assert agent() == "SSH_AUTH_SOCK=/agent"
+        monkeypatch.setenv("TMUXRC_TMUX_CONTROL", "1")
         T._run(["display-message", "-p", "-t", pane, "x"])
         assert client.own()[1] == "a"
-        monkeypatch.setenv("TMUXRC_TMUX_CONTROL", "0")
-        assert T._run(["show-environment", "-t", "a", "SSH_AUTH_SOCK"]).strip() == \
-            "SSH_AUTH_SOCK=/agent"
+        assert agent() == "SSH_AUTH_SOCK=/agent"
 
 
 def test_focus_is_the_session_tmux_calls_current(server, monkeypatch):
@@ -160,3 +164,25 @@ def test_focus_is_the_session_tmux_calls_current(server, monkeypatch):
         asked = T._run(["display-message", "-p", "#{pane_id}"]).strip()  # never the client's
         assert T.active_pane_id() == asked
         assert T.active_pane_id() == asked
+
+
+def test_a_tie_asks_tmux_at_most_once_a_second(monkeypatch):
+    clock, answer, asked = [100.0], ["%1"], []
+
+    def run(args):
+        if args[0] == "list-sessions":  # two sessions used in the same second
+            return "50 %1\n50 %2\n40 %3\n"
+        asked.append(args)
+        return answer[0] + "\n"
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.delenv("TMUX_PANE", raising=False)
+    monkeypatch.setattr(T, "_run", run)
+    monkeypatch.setattr(T.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(T, "_tie", ((), 0.0, None))
+    assert T.active_pane_id() == "%1"
+    answer[0] = "%2"  # tmux's pick moves inside the tied second
+    clock[0] += 0.5
+    assert T.active_pane_id() == "%1"  # remembered
+    clock[0] += 0.6
+    assert T.active_pane_id() == "%2"  # a second on: asked again
+    assert len(asked) == 2
