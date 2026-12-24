@@ -18,6 +18,7 @@ import sqlite3
 import subprocess
 import threading
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
@@ -65,8 +66,9 @@ FAST_POLL = 0.1
 # rather than the screen the key was typed on (request_reparse).
 SETTLE_SECONDS = 0.3
 # Full-text snapshots per pane (the timeline). Snapshots append on real content change
-# only; each is <=~24KB (200 lines), so 200 of them is ~5MB/pane worst case — memory is
-# cheap and none of this reaches the model, so keep enough to scroll back meaningfully.
+# only; each is <=~24KB (200 lines), so keeping 200 raw strings per pane across a large
+# fleet inflates the heap by ~1GB. Keep the hot tail uncompressed and zlib-compress older
+# entries (~8-12x smaller, level 1).
 SNAPSHOT_HISTORY = 200
 # Restart checkpoints (docs/design/activity-clock-persistence.md): the tail of the
 # activity log stored with each card.
@@ -126,6 +128,9 @@ SUMMARY_UNVIEWED_SECONDS = max(
     SUMMARY_REFRESH_SECONDS, float(os.environ.get("TMUXRC_SUMMARY_UNVIEWED_S") or 0))
 EVENTS_LOG_MAX = 300  # per-pane activity-log cache served to the UI (~45KB/pane worst case)
 PRIOR_FRAMES = 2  # recent captures sent alongside the current one, for continuity
+# Uncompressed hot tail per pane: current capture + PRIOR_FRAMES + 1 spare, so hot-path
+# readers (last, prior, live, restore) never decompress. Older entries store zlib bytes.
+SNAPSHOT_HOT = PRIOR_FRAMES + 2
 # When a pane has been idle this long with accumulated events, summarize the recent
 # activity burst once (a {from,to,text} span). The UI collapses events in that time
 # range under the summary. Generated once per idle period; reset when the pane works.
@@ -339,6 +344,27 @@ def _server_alive(server: str, current: str) -> bool:
     return True
 
 
+def _snap_text(snap: dict) -> str:
+    """Return a snapshot's text, decompressing older ring entries on demand."""
+    if "text" in snap:
+        return snap["text"]
+    return zlib.decompress(snap["z"]).decode()
+
+
+def _append_snapshot(hist: list[dict], snap_id: str, text: str, ts: float) -> None:
+    """Append a hot snapshot, compress entries aging past SNAPSHOT_HOT, and enforce cap."""
+    hist.append({"id": snap_id, "text": text, "ts": ts})
+    del hist[:-SNAPSHOT_HISTORY]
+    # Replace (never mutate in place) entries aging past the hot tail so a concurrent
+    # reader on the event-loop thread never sees a half-mutated dict.
+    for i in range(len(hist) - SNAPSHOT_HOT - 1, -1, -1):
+        old = hist[i]
+        if "text" not in old:
+            break
+        hist[i] = {"id": old["id"], "ts": old["ts"],
+                   "z": zlib.compress(old["text"].encode(), 1)}
+
+
 class Watcher:
     """Holds current pane state + snapshot history, refreshed by an async loop."""
 
@@ -356,7 +382,7 @@ class Watcher:
         self._events_seq: dict[
             str, int
         ] = {}  # pane_id -> monotonic count of events ever appended (refetch signal)
-        self.snapshots: dict[str, list[dict]] = {}  # pane_id -> [{id, text, ts}]
+        self.snapshots: dict[str, list[dict]] = {}  # pane_id -> [{id, ts, text|z}]
         self._prev_fp: dict[str, str] = {}  # pane_id -> fingerprint at last parse
         # pane_id -> (agent reply, Codex turn open) at last parse
         self._parsed_reply: dict[str, tuple] = {}
@@ -605,11 +631,11 @@ class Watcher:
             return not self._undeleted
 
     def snapshot_text(self, pane_id: str, snap_id: str) -> str | None:
-        for s in self.snapshots.get(pane_id, []):
+        for s in list(self.snapshots.get(pane_id, ())):
             if s["id"] == snap_id:
                 # Snapshots hold LLM-facing dim-marked text; the phone renders raw
                 # terminal text, so the markers come off here.
-                return tmux.strip_dim(s["text"])
+                return tmux.strip_dim(_snap_text(s))
         return None
 
     async def _loop(self) -> None:
@@ -1868,7 +1894,8 @@ class Watcher:
         hold = False
         if phase and parsed is not None and parsed == self._seen_fp.get(pane.id) \
                 and not (self._state.get(pane.id) or {}).get("question"):
-            last = (self.snapshots.get(pane.id) or [{"text": ""}])[-1]["text"]
+            hist = self.snapshots.get(pane.id)
+            last = _snap_text(hist[-1]) if hist else ""
             if phase == "redraw":
                 hold, moved = True, False
             elif _reflowed(text, last):
@@ -1906,9 +1933,12 @@ class Watcher:
 
         # Record a snapshot whenever content changed (bounded ring buffer, for timeline).
         if moved:
-            hist = self.snapshots.setdefault(pane.id, [])
-            hist.append({"id": f"{int(now * 1000)}", "text": text, "ts": now})
-            del hist[:-SNAPSHOT_HISTORY]
+            _append_snapshot(
+                self.snapshots.setdefault(pane.id, []),
+                f"{int(now * 1000)}",
+                text,
+                now,
+            )
 
         # Decide whether to PARSE (call the LLM). Parse on real content change vs. the
         # last parse, or on a FORCED reparse (the phone just sent input — an answered
@@ -1960,7 +1990,7 @@ class Watcher:
         # slow line-by-line output doesn't make it re-decide each frame (anti-flicker)
         # and it can describe what just happened. Cheap — prompt tokens are cheap.
         hist = self.snapshots.get(pane.id, [])
-        prior = [s["text"] for s in hist[-(PRIOR_FRAMES + 1) : -1]]
+        prior = [_snap_text(s) for s in hist[-(PRIOR_FRAMES + 1) : -1]]
         # Feed back events we already reported so the model emits only NEW ones instead
         # of restating ongoing work in slightly different words each parse (the source
         # fix for near-duplicate log entries — dedup at the model, not the client).
