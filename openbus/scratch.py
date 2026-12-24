@@ -847,12 +847,12 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
 
 
 @functools.lru_cache(maxsize=4096)
-def _claims(folder: str, mtime: int, _inode: int) -> dict:
+def _claims(folder: str, _mtime: int, _inode: int) -> dict:
     """Keyed on its inode too: an author noted (rewrite) keeps meta.json's mtime."""
     meta = _meta(Path(folder)) or {}
     return {"name": Path(folder).name, "pane": meta.get("pane"), "server": meta.get("server"),
             "created": _when(meta.get("created")), "session": meta.get("agent_session"),
-            "named": mtime / 1e9, "updating": bool(meta.get("updating"))}
+            "updating": bool(meta.get("updating"))}
 
 
 def stopped(i: dict, states: list[dict]) -> bool:
@@ -878,19 +878,15 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pan
     long as they exist: matched as the gallery's cards are (resolve), so one made before a
     restore still finds the session in its new pane. Only the folders that may be its are
     read (makers): those naming the pane, its sessions or a move to it, being updated (its
-    reviser is known only in memory), or with an author still to be searched for. Reading
+    reviser is known only in memory), or with no author saved, for resolve to search. Reading
     every folder took seconds on a busy daemon, and an author search is never waited on:
     a page it finds joins at the next ask."""
     claims = makers(root) if root.is_dir() else []  # scratch unmounted: none, not a 500
-    for c in claims:  # its author as the gallery knows it, searched as it is (_due)
-        key = c["name"], c["inode"], ""
-        c["session"] = c["session"] or _found.get(key)
-        c["due"] = key not in _missed or time.time() - (c["created"] or c["named"]) < _FRESH
     ids = sorted({c["session"] for c in claims if c["session"]})
     mine = {sid for sid, e in (agent_history.get_many(ids) or {}).items() if pane_of(e) == pane}
     moved = {n for n, p in _bound(states).items() if p == pane}
     names = moved | {c["name"] for c in claims if c["pane"] == pane or c["updating"]
-                     or (c["session"] in mine if c["session"] else c["due"])}
+                     or not c["session"] or c["session"] in mine}
     files = _files(root, *(root / n for n in names)) if names else {}  # one find for them all
     listed = sorted(filter(None, (read(root, root / n, files.get(n, [])) for n in names)),
                     key=lambda i: -i["updated"])

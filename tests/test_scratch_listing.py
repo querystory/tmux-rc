@@ -834,11 +834,10 @@ def test_a_panes_pages_never_wait_for_the_author_search(tmp_path, monkeypatch):
         "s1": {"session_id": "s1", "running": {"tmux_pane": "%9"}}} if "s1" in ids else {})
     _folder(tmp_path, "mine", time.time() - 60, {"pane": "%9"})
     _folder(tmp_path, "late", time.time() - 30, {"pane": "%4"})  # its writer runs in %9
-    _folder(tmp_path, "old", time.time() - 60, {"pane": "%4", "created": "2020-01-01T00:00:00"})
+    _folder(tmp_path, "theirs", time.time() - 60, {"pane": "%4", "agent_session": "s2"})
     read, real = [], scratch.read
     monkeypatch.setattr(scratch, "read", lambda root, f, files=None: read.append(f.name)
                         or real(root, f, files))
-    scratch._missed[("old", (tmp_path / "old").stat().st_ino, "")] = time.time()  # searched
     states = [{"pane_id": p, "session": "s", "window_name": "w"} for p in ("%9", "%4")]
 
     def links() -> list[str]:
@@ -851,7 +850,7 @@ def test_a_panes_pages_never_wait_for_the_author_search(tmp_path, monkeypatch):
     _searched()
     assert links() == ["late/", "mine/"]
     assert {c["name"]: c["session"] for c in scratch.makers(tmp_path)}["late"] == "s1"  # saved
-    assert "old" not in read  # another pane's, its author long known not to be found
+    assert "theirs" not in read  # another session's, in another pane
 
 
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
