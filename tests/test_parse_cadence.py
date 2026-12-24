@@ -824,33 +824,60 @@ def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):
 
 
 def test_watcher_tick_scans_claude_sessions_once_across_panes(monkeypatch, tmp_path):
-    """A multi-pane tick resolves each pane's transcript once and scans claude/sessions
-    once across all worker threads."""
+    """A multi-pane tick resolves each pane's transcript once and shares one claude/sessions
+    scan across worker threads and the _finish stale-check pass for old idle Claude panes."""
     import os
+    from pathlib import Path
 
     w, _calls = _harness(monkeypatch, ["$ idle prompt"])
-    (tmp_path / "claude/sessions").mkdir(parents=True)
+    monkeypatch.setattr(W, "classify", lambda pane, text, **_kw: {
+        "activity": "idle", "events": [], "label": pane.label, "tool": "claude"})
+    sessions_dir = tmp_path / "claude/sessions"
+    sessions_dir.mkdir(parents=True)
+    old_tty = tmp_path / "tty"
+    old_tty.write_text("", encoding="utf-8")
+    os.utime(old_tty, (1, 1))  # old atime so stale.check reaches transcript.claude_session()
     panes = []
     for i in range(6):
         p = _Pane(pid=f"%{i + 1}", label=f"w{i}")
         p.pid = str(910000 + i)
         p.is_attached = True
-        p.window_activity = ""
+        p.window_activity = "1"
+        p.tty = str(old_tty)
         p.cwd = "/x"
         p.secret = False
         panes.append(p)
     monkeypatch.setattr(W.tmux, "server_running", lambda: True)
     monkeypatch.setattr(W.tmux, "list_panes", lambda: panes)
     monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
-    scans, lookups = [], []
+    scans, read_lookups, stale_lookups = [], [], []
     real_scandir = os.scandir
     real_claude = W.transcript.claude_session
-    monkeypatch.setattr(os, "scandir", lambda p: scans.append(p) or real_scandir(p))
+    real_stale = W.stale.check
+
+    def spy_scandir(p):
+        if Path(p) == sessions_dir:
+            scans.append(Path(p))
+        return real_scandir(p)
+
+    monkeypatch.setattr(os, "scandir", spy_scandir)
     monkeypatch.setattr(W.transcript, "claude_session",
-                        lambda p: lookups.append(p.id) or real_claude(p))
+                        lambda p: read_lookups.append(p.id) or real_claude(p))
+    monkeypatch.setattr(W.stale, "check",
+                        lambda s, p: stale_lookups.append(p.id) or real_stale(s, p))
     try:
+        w._tick()
+        assert len(stale_lookups) >= len(panes)
+        assert len(read_lookups) >= 2 * len(panes)
+        assert scans == [sessions_dir]
+        # Steady-state tick (prepublish=False): _read_pane and the post-loop _finish pass
+        # still share a single claude/sessions scan across all 6 old idle Claude panes.
+        scans.clear()
+        read_lookups.clear()
+        stale_lookups.clear()
         w._tick()
     finally:
         w._pool.shutdown(wait=True)
-    assert len(lookups) == len(panes)
-    assert scans == [tmp_path / "claude/sessions"]
+    assert len(stale_lookups) == len(panes)
+    assert len(read_lookups) == 2 * len(panes)
+    assert scans == [sessions_dir]

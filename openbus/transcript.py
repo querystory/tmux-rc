@@ -83,15 +83,23 @@ def _started(pid: int) -> str | None:
 
 
 @lru_cache(maxsize=4096)  # more than an account leaves behind: a look goes through them all
-def _registration(path: str, _stat: tuple) -> tuple[dict, int, frozenset[int]] | None:
+def _registration_cached(path: str, _stat: tuple) -> tuple[dict, int, frozenset[int]] | None:
     """Claude registers each running process in sessions/<pid>.json: one registration, its
     pid and the processes above it. All as the file stands, since the next Claude to get
     that pid, under another pane, writes it anew."""
+    raw = Path(path).read_text(encoding="utf-8")  # OSError escapes so transient reads retry
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(raw)
         pid, sid = int(data["pid"]), str(data["sessionId"])
         return (data, pid, frozenset(tmux.ancestors(pid))) if _UUID_RE.fullmatch(sid) else None
-    except (OSError, ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _registration(path: str, stat: tuple) -> tuple[dict, int, frozenset[int]] | None:
+    try:
+        return _registration_cached(path, stat)
+    except OSError:
         return None
 
 
@@ -103,7 +111,11 @@ def _claude_transcript(claude: Path, sid: str) -> Path | None:
     """The session's transcript, looked for in every project's folder only until found."""
     with _transcripts_lock:
         path = _transcripts.get((claude, sid))
-    if path is None or not path.exists():
+    try:
+        exists = path is not None and path.exists()
+    except OSError:
+        exists = False
+    if not exists:
         path = next((claude / "projects").glob(f"*/{sid}.jsonl"), None)
         with _transcripts_lock:
             _transcripts.pop((claude, sid), None)
@@ -414,11 +426,11 @@ def read_pane(pane: Pane, text: str) -> PaneTranscript:
         return PaneTranscript(last_reply(pane, text), turn_live(pane, text),
                               turn(pane, text), model(pane, text))
     claude = _claude_file(pane)
+    codex = _codex_file(pane, text)
     if claude:
         stamp = _stamp(claude)
-        return PaneTranscript(_reply(claude, stamp), None, _turn(claude, stamp),
-                              _format_model(_claude_model(claude, stamp)))
-    codex = _codex_file(pane, text)
+        return PaneTranscript(_reply(claude, stamp), _follow(codex)[0] if codex else None,
+                              _turn(claude, stamp), _format_model(_claude_model(claude, stamp)))
     if not codex:
         return PaneTranscript(None, None, None, None)
     stamp = _stamp(codex)

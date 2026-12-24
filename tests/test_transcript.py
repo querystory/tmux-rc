@@ -251,7 +251,7 @@ def test_read_pane_resolves_claude_and_codex_once(homes, monkeypatch):
     state = transcript.read_pane(pane, "")
     assert state == transcript.PaneTranscript("Baked.", None, transcript._turn(
         cpath, transcript._stamp(cpath)), "Opus 5.5")
-    assert calls == {"claude": 1, "codex": 0, "follow": 0}
+    assert calls == {"claude": 1, "codex": 1, "follow": 0}
 
     # Codex pane: checks Claude once, Codex once, and follows the rollout once for both
     # turn_live and model.
@@ -269,6 +269,16 @@ def test_read_pane_resolves_claude_and_codex_once(homes, monkeypatch):
     assert xstate.turn == transcript._turn(xpath, transcript._stamp(xpath))
     assert calls == {"claude": 1, "codex": 1, "follow": 1}
 
+    # Suspended Claude behind active Codex in the same pane still reports Codex's turn_live.
+    monkeypatch.setattr(transcript, "_programs",
+                        lambda pid: {"codex"} if pid in ("7", str(os.getppid())) else set())
+    calls.update(claude=0, codex=0, follow=0)
+    both = transcript.read_pane(pane, status)
+    assert both == transcript.PaneTranscript(
+        "Baked.", turn_live=True, turn=transcript._turn(cpath, transcript._stamp(cpath)),
+        model="Opus 5.5")
+    assert calls == {"claude": 1, "codex": 1, "follow": 1}
+
     # A non-agent pane checks Claude once and Codex once.
     calls.update(claude=0, codex=0, follow=0)
     assert transcript.read_pane(_pane("999999999"), "") == (None, None, None, None)
@@ -283,12 +293,19 @@ def test_session_scan_shares_one_directory_scan_across_panes_and_threads(homes, 
     """During a watcher tick, every pane shares one scan of claude/sessions per config dir,
     while live process checks still run per pane and the next tick picks up new files."""
     pid = os.getpid()
-    _write(homes / f"claude/sessions/{pid}.json", [_registration()])
+    sessions_dir = homes / "claude/sessions"
+    _write(sessions_dir / f"{pid}.json", [_registration()])
     path = homes / f"claude/projects/-x/{SID}.jsonl"
     _write(path, [_say("assistant", "ready")])
     scans, reads, globs = [], [], []
     real_scandir, real_read, real_glob = os.scandir, Path.read_text, Path.glob
-    monkeypatch.setattr(os, "scandir", lambda p: scans.append(p) or real_scandir(p))
+
+    def spy_scandir(p):
+        if Path(p) == sessions_dir:
+            scans.append(Path(p))
+        return real_scandir(p)
+
+    monkeypatch.setattr(os, "scandir", spy_scandir)
     monkeypatch.setattr(Path, "read_text", lambda p, **k: reads.append(p) or real_read(p, **k))
     monkeypatch.setattr(Path, "glob", lambda p, g: globs.append(g) or real_glob(p, g))
 
@@ -300,6 +317,22 @@ def test_session_scan_shares_one_directory_scan_across_panes_and_threads(homes, 
     assert results[0] == path and all(r is None for r in results[1:])
     assert (len(scans), len(reads), len(globs)) == (1, 1, 1)
 
+    # A brand-new session written after tick 1 is discovered on tick 2.
+    sid2 = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+    path2 = homes / f"claude/projects/-x/{sid2}.jsonl"
+    _write(path2, [_say("assistant", "second")])
+    with transcript.session_scan():
+        assert transcript._claude_file(_pane("880001")) is None
+    _write(sessions_dir / "880001.json",
+           [{"pid": pid, "sessionId": sid2, "procStart": transcript._started(pid)}])
+    real_ancestors = transcript.tmux.ancestors
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(transcript.tmux, "ancestors",
+                   lambda p: [p, 880001] if p == pid else real_ancestors(p))
+        with transcript.session_scan():
+            assert transcript._claude_file(_pane("880001")) == path2
+    (sessions_dir / "880001.json").unlink()
+
     # An exited or reparented process is still dropped inside a cached scan.
     with transcript.session_scan():
         assert transcript._claude_file(panes[0]) == path
@@ -310,11 +343,21 @@ def test_session_scan_shares_one_directory_scan_across_panes_and_threads(homes, 
             mp.setattr(transcript.tmux, "ancestors", lambda _pid: [])
             assert transcript._claude_file(panes[0]) is None
 
-    # A moved transcript is found again; empty or non-numeric pids skip _home entirely.
+    # A moved or temporarily inaccessible cached transcript path falls back to glob.
     moved = homes / f"claude/projects/-y/{SID}.jsonl"
     moved.parent.mkdir()
     path.rename(moved)
     assert transcript._claude_file(panes[0]) == moved
+    real_exists = Path.exists
+    with pytest.MonkeyPatch.context() as mp:
+        def deny_once(p):
+            if p == moved:
+                raise PermissionError("denied")
+            return real_exists(p)
+        mp.setattr(Path, "exists", deny_once)
+        assert transcript._claude_file(panes[0]) == moved
+
+    # Empty or non-numeric pids skip _home entirely.
     monkeypatch.setattr(transcript, "_home", lambda *_: (_ for _ in ()).throw(AssertionError()))
     assert transcript.claude_session(_pane("")) is None
     assert transcript.claude_session(_pane("not-a-pid")) is None
@@ -322,12 +365,26 @@ def test_session_scan_shares_one_directory_scan_across_panes_and_threads(homes, 
 
 def test_reused_pid_registration_and_failed_scan_recovery(homes, monkeypatch):
     """Overwriting a registration for a reused pid under another pane is seen on the next
-    look, and a failing scan wakes waiting threads without poisoning the scope."""
+    look, transient read errors are not cached, and a failing scan wakes a blocked waiter."""
     pid, above = os.getpid(), [70]
     file = homes / f"claude/sessions/{pid}.json"
     _write(file, [{**_registration(), "pid": str(pid)}])
     monkeypatch.setattr(transcript.tmux, "ancestors", lambda p: [p, *above])
-    assert transcript.claude_session(_pane("70"))
+
+    # A transient OSError reading a registration is retried on the next call (not cached).
+    real_read, failed_once = Path.read_text, [False]
+
+    def flaky_read(p, **kw):
+        if p == file and not failed_once[0]:
+            failed_once[0] = True
+            raise OSError("transient read error")
+        return real_read(p, **kw)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, "read_text", flaky_read)
+        assert transcript.claude_session(_pane("70")) is None
+        assert transcript.claude_session(_pane("70"))["pid"] == str(pid)
+
     assert transcript.claude_session(_pane("80")) is None
     above[:] = [80]
     assert transcript.claude_session(_pane("70")) is None
@@ -335,27 +392,35 @@ def test_reused_pid_registration_and_failed_scan_recovery(homes, monkeypatch):
     assert transcript.claude_session(_pane("80"))["pid"] == pid
     assert transcript.claude_session(_pane("70")) is None
 
-    # If the first thread's scan fails, a waiter wakes and retries cleanly.
-    entered, release = threading.Event(), threading.Event()
-    calls, real_scan = [0], transcript._scan_sessions
+    # If the first thread's scan fails while a second thread is blocked waiting on it,
+    # the waiter wakes and retries cleanly without deadlocking or poisoning the scope.
+    entered, waiter_blocked, release = threading.Event(), threading.Event(), threading.Event()
+    calls, real_scan, real_event = [0], transcript._scan_sessions, threading.Event
+
+    class _TrackWait(real_event):
+        def wait(self, timeout=None):
+            waiter_blocked.set()
+            return super().wait(timeout)
 
     def flaky_scan(claude):
         calls[0] += 1
         if calls[0] == 1:
             entered.set()
-            release.wait(timeout=5)
+            assert release.wait(timeout=5)
             raise RuntimeError("transient")
         return real_scan(claude)
 
     monkeypatch.setattr(transcript, "_scan_sessions", flaky_scan)
+    monkeypatch.setattr(transcript.threading, "Event", _TrackWait)
     with transcript.session_scan(), ThreadPoolExecutor(max_workers=2) as pool:
         f1 = pool.submit(contextvars.copy_context().run, transcript.claude_session, _pane("80"))
         assert entered.wait(timeout=5)
         f2 = pool.submit(contextvars.copy_context().run, transcript.claude_session, _pane("80"))
+        assert waiter_blocked.wait(timeout=5)
         release.set()
         with pytest.raises(RuntimeError, match="transient"):
-            f1.result()
-        assert f2.result()["pid"] == pid
+            f1.result(timeout=5)
+        assert f2.result(timeout=5)["pid"] == pid
 
 
 def test_plan_usage_agent_short_circuits_on_first_match(monkeypatch):

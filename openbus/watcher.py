@@ -1105,22 +1105,22 @@ class Watcher:
                     s["tmux_active"] = p.id == focused
                     self._finish(s, p)  # a restored name shows from the first publish
                     self._publish_states(states, record_history=False)
-        # Mark the pane tmux currently has focused, so the phone can default its
-        # selection to the pane the user is actually on (not just the top-sorted one).
-        focused = tmux.active_pane_id()
-        for s in states:
-            s["tmux_active"] = s.get("pane_id") == focused
-        # One-time scrollback bootstrap (staggered), then merge its products into the
-        # outgoing states. Every state also advertises events_seq (monotonic append
-        # counter, not length — see _events_seq) so the client knows when to
-        # (re)fetch /api/panes/{id}/events.
-        if self.use_llm:
-            for s, p in zip(states, panes, strict=True):  # a switch is no stale read's
-                with self._pane_lock(p.id):
-                    self._boot_for(s)
-            self._maybe_bootstrap(panes)
-        for s, p in zip(states, panes, strict=True):
-            self._finish(s, p)
+            # Mark the pane tmux currently has focused, so the phone can default its
+            # selection to the pane the user is actually on (not just the top-sorted one).
+            focused = tmux.active_pane_id()
+            for s in states:
+                s["tmux_active"] = s.get("pane_id") == focused
+            # One-time scrollback bootstrap (staggered), then merge its products into the
+            # outgoing states. Every state also advertises events_seq (monotonic append
+            # counter, not length — see _events_seq) so the client knows when to
+            # (re)fetch /api/panes/{id}/events.
+            if self.use_llm:
+                for s, p in zip(states, panes, strict=True):  # a switch is no stale read's
+                    with self._pane_lock(p.id):
+                        self._boot_for(s)
+                self._maybe_bootstrap(panes)
+            for s, p in zip(states, panes, strict=True):
+                self._finish(s, p)
         # Keep tmux's natural order (session/window/pane, as list-panes emits it) —
         # the UI's dock, list, and swipe direction all key off this array order, and
         # it must match the window numbers the user sees in tmux's own status bar.
