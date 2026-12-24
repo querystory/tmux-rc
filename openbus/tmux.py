@@ -385,25 +385,34 @@ def prefix_key() -> str:
         return "C-b"
 
 
+_tie: tuple[str, str | None] = ("", None)  # a tied session listing, and tmux's answer to it
+
+
 def active_pane_id() -> str | None:
     """The pane id tmux currently has focused (active window's active pane), so the
     phone can default its selection to the pane the user is actually on.
 
     Asked of no client, tmux answers with the session last used (cmd_find_from_nothing).
     The listing names it without a fork when one session is ahead by a whole second, the
-    finest grain tmux prints; a tie still asks tmux, run inside a pane too ($TMUX)."""
+    finest grain tmux prints. A tie asks tmux once per listing, so a switch inside the
+    tied second shows a second late; run inside a pane ($TMUX), tmux is always asked."""
+    global _tie  # noqa: PLW0603 - the one answer kept between calls
+    listing = ""
     if not (os.environ.get("TMUX") or os.environ.get("TMUX_PANE")):
         with suppress(subprocess.CalledProcessError):
-            out = _run(["list-sessions", "-F", "#{session_activity} #{pane_id}"])
-            last = sorted((int(t), p) for t, _, p in (r.partition(" ") for r in out.split("\n"))
+            listing = _run(["list-sessions", "-F", "#{session_activity} #{pane_id}"])
+            last = sorted((int(t), p) for t, _, p in (r.partition(" ") for r in listing.split("\n"))
                           if t.isdigit())[-2:]
             if last and (len(last) == 1 or last[0][0] < last[1][0]):
                 return last[-1][1]
+            if listing and listing == _tie[0]:
+                return _tie[1]
     try:
-        out = _run(["display-message", "-p", "#{pane_id}"]).strip()
-        return out or None
+        out = _run(["display-message", "-p", "#{pane_id}"]).strip() or None
     except subprocess.CalledProcessError:
         return None
+    _tie = (listing, out)
+    return out
 
 
 def list_panes() -> list[Pane]:

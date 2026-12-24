@@ -82,12 +82,15 @@ def test_the_client_is_no_person(server, monkeypatch):
     assert name in clients and fit._in_use(clients) == set()
 
 
-def test_focus_is_the_session_last_used(server, monkeypatch):
+def test_focus_is_the_session_tmux_calls_current(server, monkeypatch):
     _, pane, _ = server
-    monkeypatch.setenv("TMUXRC_TMUX_CONTROL", "0")
-    assert T.active_pane_id() == pane
+    asked = T._run(["display-message", "-p", "#{pane_id}"]).strip()
+    assert T.active_pane_id() == asked == pane
+    T._run(["new-session", "-d", "-s", "b", "sleep 60"])  # likely the same second: a tie
+    asked = T._run(["display-message", "-p", "#{pane_id}"]).strip()
     monkeypatch.setenv("TMUXRC_TMUX_CONTROL", "1")
-    assert T.active_pane_id() == pane
+    assert T.active_pane_id() == asked
+    assert T.active_pane_id() == asked  # a tie unchanged: the same answer, from memory
 
 
 def test_a_closed_session_reconnects(server, monkeypatch):
