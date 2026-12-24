@@ -465,7 +465,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     }
     current.bargeIn.quiet();
     if (fresh) {  // a new socket: a new recording, which owes nothing to the old one's markers
-      current.marks = []; volume(current, 1); current.discard = 0; current.opening = [];
+      current.marks = []; current.clearPending?.(); current.clearFrame?.();  // its mic audio too
+      volume(current, 1); current.discard = 0; current.opening = [];
     } else {
       unduck(current); tellMarks(current, false);  // a mute: no mic frame placed it
       reopen(current);
@@ -640,6 +641,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const mute = current.capture.createGain(); mute.gain.value = 0;
     const rate = current.capture.sampleRate;
     let pending = new Float32Array(0), resample, energy = 0, counted = 0;
+    current.clearFrame = () => { energy = counted = 0; };  // a partial detector frame
     current.bargeIn = bargeIn(); current.rendered = [];
     // A fresh downsampler too: its filter history would carry ~1 ms of pre-mute audio.
     current.clearPending = () => {

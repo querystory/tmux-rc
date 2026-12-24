@@ -1322,14 +1322,25 @@ const clock = audio.reduce((ms, m) => ms + Buffer.from(m.data, 'base64').length 
 assert.ok(duck.mic_ms <= clock && clock - duck.mic_ms < 60,  // within the batch sent with it
           `on the recording's clock (${duck.mic_ms} vs ${clock})`);
 frames(0.001, 30);
+// A duck, then the socket drops before its batch is sent: the new recording gets neither
+// that duck, nor a release for the reconnect, nor the old call's pending audio.
+ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+for (let i = 0; i < 3; i++) tap.port.onmessage({data: new Float32Array(128).fill(0.3)});
 sockets[0].onclose({code: 1006}); [...timers].forEach((fn) => fn());
 sockets.at(-1).onmessage({data: JSON.stringify({type: 'status', status: 'listening',
                                                 frame_ms: 40, talk_over: 'phone'})});
-const fresh = sockets.at(-1); for (let i = 0; i < 5; i++) fresh.onmessage({data: JSON.stringify(
+const fresh = sockets.at(-1);
+frames(0.001, 4);  // a quiet first batch on the new socket
+const opening = fresh.sent.map((m) => JSON.parse(m));
+assert.ok(!opening.some((m) => m.action === 'talk_over'), 'no old marker, no reconnect release');
+const firstAudio = opening.find((m) => m.action === 'audio');
+assert.ok(Buffer.from(firstAudio.data, 'base64').every((b, i) => i % 2 || Math.abs(
+  Buffer.from(firstAudio.data, 'base64').readInt16LE(i)) < 100), 'no old speech in it');
+for (let i = 0; i < 5; i++) fresh.onmessage({data: JSON.stringify(
   {type: 'audio', data: tone(3000), sample_rate: 16000})}); playNow(5);
 frames(0.001, 10); frames(0.2, 2);
 const first = fresh.sent.map((m) => JSON.parse(m)).find((m) => m.action === 'talk_over');
-assert.equal(first.act, 'duck', 'no old marker or reconnect release in the new recording');
+assert.equal(first.act, 'duck', 'the new recording starts with its own duck');
 assert.ok(first && first.mic_ms < 1000, `a new socket's mic clock starts over (${first?.mic_ms})`);
 // Stopped, the mic stalls, the user mutes: a delayed chunk of the old reply stays dropped.
 frames(0.001, 20); ctx.currentTime += 10;
