@@ -1150,24 +1150,21 @@ const playNow = (n) => { ctx.currentTime = ctx.sources.at(-n).startedAt + 0.01; 
 const mic = (level, ms) => { for (let i = 0; i < ms * 16 / 128; i++) tap.port.onmessage(
   {data: new Float32Array(128).fill(level)}); };
 ctx.currentTime = 0; mic(0.001, 400);
-// A caption trims the queue: the voiced chunk kept can still be ducked; the silence kept
-// arms nothing once it ends.
-ctx.currentTime = 1; for (let i = 0; i < 5; i++) say(3000);
-for (let i = 0; i < 20; i++) say(0);
-ctx.currentTime = 1.05;
-sockets[0].onmessage({data: JSON.stringify({type: 'user_speaking'})});  // keeps to 1.35 s
-ctx.currentTime = 1.37; mic(0.2, 24);  // the chunk begun at 1.3 still plays, to 1.4
-assert.equal(duck.gain.value, 0.2, 'the kept voice ducks');
-mic(0.001, 200);
-ctx.currentTime = 1.5; mic(0.05, 400); mic(0.001, 320);  // past the voice: nothing to stop
-let count = ctx.sources.length; say(3000);
-assert.equal(ctx.sources.length, count + 1, 'the next reply plays');
+// A caption, with the phone's own detector on, trims nothing: it cannot tell a fresh reply
+// from the cut one.
+ctx.currentTime = 1; for (let i = 0; i < 10; i++) say(3000);
+sockets[0].onmessage({data: JSON.stringify({type: 'user_speaking'})});
+assert.ok(ctx.sources.slice(-10).every((s) => !s.stopped), 'a late caption trims nothing');
+let count;
 // An answer queued behind half a second of silence is not cut by the question still being
 // finished while that silence plays.
 ctx.currentTime = 3; for (let i = 0; i < 5; i++) say(0);
 for (let i = 0; i < 5; i++) say(3000);
-for (let t = 3; t < 3.55; t += 0.024) { ctx.currentTime = t; mic(0.2, 24); }  // on into it
-assert.ok(ctx.sources.slice(-5).every((s) => !s.stopped), 'the queued answer survives');
+const answerAt = ctx.sources.at(-5).startedAt;
+for (let t = answerAt - 0.5; t < answerAt + 0.07; t += 0.024) { ctx.currentTime = t; mic(0.2, 24); }
+assert.ok(ctx.currentTime > answerAt, 'the answer is playing');
+assert.ok(ctx.sources.slice(-5).every((s) => !s.stopped), 'and is not cut');
+assert.equal(duck.gain.value, 0.2, 'only ducked while the user finishes');
 mic(0.001, 320);
 // The echo of Live's voice, learned at full volume.
 const leak = (level) => 0.5 * level / 0x8000;  // a poor echo canceller
@@ -1246,17 +1243,45 @@ say(0); mic(0.001, 400);
 count = ctx.sources.length; say(3000);
 assert.equal(ctx.sources.length, count + 1, 'after a short pause too');
 mic(0.001, 400);
-// A trim that leaves only silence playing: talking over that silence stops nothing, and the
-// next reply plays.
-ctx.currentTime = 50; for (let i = 0; i < 4; i++) say(0);
-for (let i = 0; i < 10; i++) say(3000);
-playNow(14);
-sockets[0].onmessage({data: JSON.stringify({type: 'user_speaking'})});  // keeps 0.3 s
-assert.ok(ctx.sources.slice(-10).every((s) => s.stopped), 'the voice is trimmed');
-assert.ok(ctx.sources.slice(-14, -10).every((s) => !s.stopped), 'its leading silence plays on');
-ctx.currentTime += 0.05; mic(0.2, 400); mic(0.001, 320);
-count = ctx.sources.length; ctx.currentTime += 1; say(3000);
-assert.equal(ctx.sources.length, count + 1, 'the reply after a trim to silence plays');
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_gaps_stalls_and_a_muted_track_are_read_for_what_they_are():
+    """A gap in the voice's audio is a pause; speech before a mic stall does not add to
+    speech after it; zeros from a track the browser muted are not the user falling quiet; and
+    each act the phone takes is reported with where in the mic stream it happened."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
+const ctx = contexts[0], tap = worklets[0], track = streams[0].getAudioTracks()[0];
+let wall = 1e6; sandbox.Date = class extends Date { static now() { return wall; } };
+const tone = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
+const say = (level) => sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone(level), sample_rate: 16000})});
+const frames = (level, n) => { for (let i = 0; i < n * 3; i++) tap.port.onmessage(
+  {data: new Float32Array(128).fill(level)}); wall += n * 24; };  // n frames, 24 ms each
+const playNow = (n) => { ctx.currentTime = ctx.sources.at(-n).startedAt + 0.01; };
+ctx.currentTime = 0; frames(0.001, 20);
+// The voice stops sending instead of sending silence; its answer comes 600 ms after the user.
+for (let i = 0; i < 5; i++) say(3000); playNow(5);
+frames(0.2, 12); frames(0.001, 15);  // stopped; the user finishes
+wall += 600; let count = ctx.sources.length; say(3000);
+assert.equal(ctx.sources.length, count + 1, 'the answer after a gap opens whole');
+const acts = sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over');
+assert.deepEqual(acts.map((m) => m.act), ['duck', 'stop', 'ended']);
+assert.ok(acts.every((m) => Number.isInteger(m.mic_ms) && m.mic_ms > 0), 'each with its mic time');
+// 192 ms of speech, a 3 s stall, 72 ms more: neither burst stops Live.
+ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+frames(0.2, 8); wall += 3000; frames(0.2, 3); frames(0.001, 15);
+assert.ok(ctx.sources.slice(-5).every((s) => !s.stopped), 'two short bursts across a stall');
+// A browser-muted track: its zeros do not release a held reply.
+ctx.currentTime += 10; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+frames(0.2, 12); say(0); frames(0.001, 2); count = ctx.sources.length; say(3000);  // held
+track.muted = true; frames(0, 20);
+assert.equal(ctx.sources.length, count, 'zeros from a muted track are not quiet');
+track.muted = false;
 """)
 
 

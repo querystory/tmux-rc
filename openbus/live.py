@@ -1646,8 +1646,10 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
                 await _transcript(websocket, meter, "user", text, new_segment=True,
                                   images=len(images))
         elif action == "talk_over":  # the phone ducked or stopped Live itself: for the record
+            mic_ms = data.get("mic_ms")
             if (act := data.get("act")) in ("duck", "release", "stop", "ended"):
-                meter.rec.event("talk_over", act=act)
+                meter.rec.event("talk_over", act=act, **(
+                    {"mic_ms": mic_ms} if type(mic_ms) is int and mic_ms >= 0 else {}))
         elif action == "resume" and hasattr(session, "restore"):  # a chat's reconnect
             logger.info("[live] chat context restored: %d rows",
                         session.restore(data.get("transcript")))

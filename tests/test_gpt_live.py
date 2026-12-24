@@ -120,7 +120,8 @@ def test_shared_audio_forwarder_reaches_the_adapter():
 def test_the_phones_own_talk_over_goes_into_the_recording():
     """The phone ducks and stops Live itself; it says so, and the recording keeps it, so a
     call shows how fast that was. Anything else under the name is ignored."""
-    script = [{"action": "talk_over", "act": "duck"}, {"action": "talk_over", "act": "stop"},
+    script = [{"action": "talk_over", "act": "duck", "mic_ms": 1200},
+              {"action": "talk_over", "act": "stop", "mic_ms": "x"},
               {"action": "talk_over", "act": "<b>"}, {"action": "stop"}]
 
     class Mic(Browser):
@@ -130,7 +131,8 @@ def test_the_phones_own_talk_over_goes_into_the_recording():
     s, kept = session(), []
     s.meter.rec.event = lambda kind, **fields: kept.append((kind, fields))
     asyncio.run(L._forward_client(Mic(), s, s.meter))
-    assert [f for k, f in kept if k == "talk_over"] == [{"act": "duck"}, {"act": "stop"}]
+    assert [f for k, f in kept if k == "talk_over"] == [{"act": "duck", "mic_ms": 1200},
+                                                         {"act": "stop"}]
 
 
 def test_typed_turn_goes_to_the_backend():
@@ -444,7 +446,7 @@ def test_each_of_the_users_words_tells_the_phone_they_are_speaking():
     said = {"type": "session.input_transcript.delta", "delta": "stop", "start_ms": 0}
     voice = {"type": "session.output_transcript.delta", "delta": "okay", "start_ms": 0}
     s = session([said, {"type": "session.output_audio.delta", "delta": "AAA="}, voice,
-                 {**said, "delta": " "}, {**said, "delta": "now"}])
+                 {**said, "delta": " "}, {**said, "delta": None}, {**said, "delta": "now"}])
     asyncio.run(drain(s))
     assert [m["type"] for m in s.browser.messages] == [  # the voice's own words cue nothing
         "transcript", "user_speaking", "audio", "transcript", "transcript", "transcript",

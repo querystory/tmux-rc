@@ -187,3 +187,11 @@ test("an even phrase late in a long request with pauses is still speech", () => 
   }
   assert.deepEqual(acts, ["duck", "stop"]);
 });
+
+test("Live's echo is not learned as the room's noise", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 60; i++) heard(0.035, 0.14);  // over a second of Live echoing back
+  for (let i = 0; i < 20; i++) { const act = heard(0.065, 0.02); if (act) acts.push(act); }
+  assert.deepEqual(acts, ["duck", "stop"]);  // speech over a quieter stretch is still heard
+});

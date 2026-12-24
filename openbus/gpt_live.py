@@ -384,6 +384,8 @@ class Session:
                 "session.input_transcript.delta",
                 "session.output_transcript.delta",
             ):
+                if not isinstance(event.get("delta"), str):
+                    continue  # a malformed caption: nothing to show, record or act on
                 role = "user" if kind == "session.input_transcript.delta" else "model"
                 start = event.get("start_ms", 0)
                 # Display grouping only: never use transcript timing to trigger tools.

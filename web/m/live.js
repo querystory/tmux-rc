@@ -17,6 +17,7 @@ const DUCK_GAIN = 0.2; // Live's voice while the user may be starting to talk (-
 const ECHO_TAIL_S = 0.15; // How long Live's voice can still be coming back into the mic.
 const SILENT_PEAK = 100; // Of 32768: a chunk of a voice's own silence, between its sentences.
 const HOLD_MAX_S = 2; // The most held while waiting on the mic: a network burst, not a backlog.
+const PAUSE_GAP_S = 0.3; // No audio from the voice this long is a pause in it.
 const DISCARD_MAX_S = 1.5; // After the user stops, the longest a stopped reply is still dropped.
 const DISCARD_CAP_S = 4; // Mic time since the stop after which a cut reply is dropped no more.
 const MIN_FRAME_SAMPLES = 4096; // Batch mic samples so each WebSocket frame is worth its JSON overhead.
@@ -369,7 +370,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function silence(current) {
     current.queued.forEach((source) => { try { source.stop(); } catch {} });
     current.queued.clear(); current.playAt = 0;
-    forget(current, current.play?.currentTime, true);
+    forget(current, current.play?.currentTime);
   }
   // The phone's own read of the user talking over Live (bargein.js), for a voice with no
   // interruption event of its own (the server says so: talk_over "phone"). Stopped, the reply
@@ -387,6 +388,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // stale; from now, a hold can be trusted again.
     if (Date.now() - (current.heardAt ?? Date.now()) > HOLD_MAX_S * 1000) {
       current.opening = []; current.openingS = 0; current.paused = 0; current.cutFor = 0;
+      current.bargeIn.quiet(); volume(current, 1);  // speech before the stall is not this speech
     }
     current.heardAt = Date.now(); current.holdOff = false;
     if (current.discard) current.cutFor += seconds;  // time since the stop, heard by the mic
@@ -405,7 +407,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // Into the call's recording, so a call shows how fast the phone acted (what played is
     // never on the server's side of the wire).
     if (act && current.ws?.readyState === WebSocket.OPEN) {
-      try { current.ws.send(JSON.stringify({ action: "talk_over", act })); } catch {}
+      // mic_ms: where in the captured mic stream it happened, the clock mic.wav keeps.
+      const mic_ms = Math.round(current.micSamples * 1000 / current.capture.sampleRate);
+      try { current.ws.send(JSON.stringify({ action: "talk_over", act, mic_ms })); } catch {}
     }
   }
   // The user has finished (or muted): drop the cut reply only until its voice falls silent,
@@ -445,21 +449,21 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // queued beyond what is playing, the backlog a stall leaves. What is playing, and audio
   // that keeps pace, plays on; while muted, nothing the user says reaches the model.
   function catchUp(current) {
-    if (current.muted || !current.play) return;
+    // With the phone's own detector on, a late caption cannot tell a fresh reply from the cut
+    // one; the detector, which hears the user as they speak, decides instead.
+    if (current.muted || !current.play || current.talkOver) return;
     const keep = current.play.currentTime + CATCH_UP_S;
     current.queued.forEach((source) => {
       if (source.at > keep) { try { source.stop(); } catch {} current.queued.delete(source); }
     });
-    forget(current, keep);
     current.playAt = Math.max(current.play.currentTime,
       ...[...current.queued].map((source) => source.at + source.buffer.duration));
   }
-  // Voice cancelled from `at` on was never heard, so never echoes; what plays on still does,
-  // cut at `at` too when everything playing was stopped (`cut`).
-  function forget(current, at, cut = false) {
+  // Everything stopped at `at`: what was heard until then still echoes a moment, the rest never.
+  function forget(current, at) {
     if (!current.rendered) return;
     current.rendered = current.rendered.filter((s) => s.at <= at)
-      .map((s) => (cut ? { ...s, end: Math.min(s.end, at) } : s));
+      .map((s) => ({ ...s, end: Math.min(s.end, at) }));
   }
   async function keepAwake(current) {
     if (run !== current || document.hidden || !navigator.wakeLock || current.wakePending ||
@@ -552,6 +556,13 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const pcm = new Int16Array(bytes.buffer);
     if (!pcm.length) return;  // nothing to play, and no buffer can hold nothing
     const silent = pcm.every((s) => Math.abs(s) < SILENT_PEAK);
+    // A gap between chunks is a pause too: the voice may stop sending instead of sending silence.
+    const arrived = Date.now(), gap = current.lastChunk ? (arrived - current.lastChunk) / 1000 : 0;
+    current.lastChunk = arrived;
+    if (gap > PAUSE_GAP_S && current.discard) {
+      if (current.discard !== Infinity) current.discard = 0;  // the user done: a fresh answer
+      else if (!current.holdOff) current.paused += gap;
+    }
     if (current.discard) {
       // GPT-Live does not talk over a speaking user, and its own stop comes within about two
       // seconds of theirs: whatever it sends once the mic has listened DISCARD_CAP_S past the
@@ -609,8 +620,12 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // A fresh downsampler too: its filter history would carry ~1 ms of pre-mute audio.
     current.clearPending = () => { pending = new Float32Array(0); resample = rate !== CAPTURE_RATE && downsampler(rate, CAPTURE_RATE); };
     current.clearPending();
+    current.micSamples = 0;
     tap.port.onmessage = ({ data }) => {
-      if (run === current && current.listening && !current.muted && current.talkOver) {
+      current.micSamples += data.length;
+      // A track the browser muted sends zeros, which are not the user falling quiet.
+      const heard = !current.stream?.getAudioTracks().some((track) => track.muted);
+      if (run === current && current.listening && !current.muted && current.talkOver && heard) {
         for (const v of data) energy += v * v;
         if ((counted += data.length) >= rate * FRAME_S) {  // as long as the blocks made it
           talkedOver(current, Math.sqrt(energy / counted), counted / rate); energy = counted = 0;

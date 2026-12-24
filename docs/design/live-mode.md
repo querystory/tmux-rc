@@ -69,7 +69,8 @@ talk over a speaking user, whatever it sends once the mic has listened 4 s past 
 even if the mic still hears sound, so a noise mistaken for talking cannot silence Live for longer.
 What is held is capped at 2 s of audio and dropped past it, and nothing held or paused
 survives a stall of the mic longer than 2 s; after a shorter one, what was held within the
-cap plays once the mic hears the user stop. A cough only ducks Live for a moment,
+cap plays once the mic hears the user stop. A cough shorter than the quarter second only ducks Live for a moment (a longer one stops it,
+as speech would),
 and a muted phone hears nothing. The caption path stays as a backup.
 
 Each fleet update replaces the backend's instructions (`session.update`): its prompt is
