@@ -75,12 +75,18 @@ CHECKPOINT_EVENTS = 100
 # A dead tmux server's checkpoints are the only record of what it ran (after a reboot,
 # say). Keep them all until the server's newest activity is this old.
 DEAD_SERVER_RETENTION = 30 * 86400
+# Periodic reconciliation capture for silent panes: catches out-of-band terminal resets
+# (`tmux send-keys -R`) that clear/redraw a pane without bumping #{window_activity}.
+IDLE_RECAPTURE_SECONDS = 30.0
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
 CARD_VERSION = 217
-# LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
-# PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
+# LLM parse cadence. We poll pane metadata every tick and reuse the previous capture on
+# settled silent panes between periodic reconciliations (IDLE_RECAPTURE_SECONDS),
+# capturing whenever activity, geometry/mode, tty echo state, or input may have changed
+# the screen; we only PARSE when the content fingerprint CHANGED vs. the last parse (or
+# on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
 # screen drifting slowly, line by line, still eventually differs from what we last
 # parsed and re-parses on content alone. No time-based heartbeat: an unchanged screen
@@ -379,9 +385,10 @@ class Watcher:
         self._parsed_reply: dict[str, tuple] = {}
         self._parsed_turn: dict[str, str | None] = {}  # pane_id -> transcript turn at last parse
         self._seen_fp: dict[str, str] = {}  # pane_id -> fingerprint at last CAPTURE
-        # pane_id -> (capture_key, cap_wall_time, quiet_reader, secret, text) from the
+        # pane_id -> (capture_key, cap_wall_time, quiet_reader, secret_ok, text) from the
         # last real capture_pane, used to skip capture on silent panes.
         self._captured: dict[str, tuple] = {}
+        self._listed_at: float | None = None  # monotonic ts of current tick's list_panes
         self._collection_failed = False
         # Last tick's answer to "is a tmux server running at all?" — lets the UI tell a
         # host after a reboot (no server) from a server with nothing in it.
@@ -980,6 +987,7 @@ class Watcher:
         held = self._held()  # before the listing: a window a move opens after it is no closed one
         # Multi-pane: watch every pane (or just the configured target if set). Each
         # pane's per-tick work is keyed by pane.id, so panes are fully independent.
+        listed_at = time.monotonic()
         if self.target:
             p = tmux.find_pane(self.target)
             if p is None and not self._warned_no_target:
@@ -1080,48 +1088,52 @@ class Watcher:
             for gone in self._repositories.keys() - {p.id for p in panes}:  # closed since last tick
                 self._repositories.pop(gone, None)  # must not count toward the known-repo cap
             list(self._pool.map(self._repository_for, panes))  # concurrently: each may take 2s
-        ticks = {self._pool.submit(self._tick_pane, p): (i, p) for i, p in enumerate(panes)}
-        for future in as_completed(ticks):
-            index, p = ticks[future]
-            try:
-                s = future.result()
-            except subprocess.CalledProcessError as e:
-                # rc=124 is tmux.py's timeout marker: a wedged/slow tmux SERVER, not a
-                # closed pane — labeling it "vanished" would misdirect exactly the
-                # incident class the timeouts exist to expose. "can't find pane" is
-                # the expected pane-closed race (gone between list-panes and
-                # capture-pane): routine, and next tick's gc evicts it. Any other
-                # failure (no server, a bad command) is real and keeps its warning.
-                if e.returncode == 124:
-                    logger.warning("tmux timed out mid-tick on pane %s", p.id)
-                elif "can't find pane" in (e.stderr or ""):
-                    logger.info("pane %s vanished mid-tick", p.id)
-                else:
-                    logger.warning("tmux failed mid-tick on pane %s: %s", p.id, e.stderr)
-                s = None
-            except Exception:  # isolate per-pane failures
-                logger.warning("pane tick failed: %s", p.id, exc_info=True)
-                s = None
-            # A heartbeat per pane, not per tick: a tick that parses several changed
-            # screens runs one model call after another and can outlast the stale window
-            # while it is still making progress. Stale means the loop stopped moving.
-            self._last_tick = time.time()
-            if not isinstance(s, dict):
-                history_complete = collected = False
-                s = {
-                    "pane_id": p.id,
-                    "tool": "unknown",
-                    "activity": "unknown",
-                    "updated_at": time.time(),
-                }
-                _stamp_identity(s, p)  # no tmux_label yet ⇒ stamps label too
-            if not self._parse_valid.get(p.id, True):
-                unread.add(p.id)
-            states[index] = s
-            if prepublish:
-                s["tmux_active"] = p.id == focused
-                self._finish(s, p)  # a restored name shows from the first publish
-                self._publish_states(states, record_history=False)
+        self._listed_at = listed_at
+        try:
+            ticks = {self._pool.submit(self._tick_pane, p): (i, p) for i, p in enumerate(panes)}
+            for future in as_completed(ticks):
+                index, p = ticks[future]
+                try:
+                    s = future.result()
+                except subprocess.CalledProcessError as e:
+                    # rc=124 is tmux.py's timeout marker: a wedged/slow tmux SERVER, not a
+                    # closed pane — labeling it "vanished" would misdirect exactly the
+                    # incident class the timeouts exist to expose. "can't find pane" is
+                    # the expected pane-closed race (gone between list-panes and
+                    # capture-pane): routine, and next tick's gc evicts it. Any other
+                    # failure (no server, a bad command) is real and keeps its warning.
+                    if e.returncode == 124:
+                        logger.warning("tmux timed out mid-tick on pane %s", p.id)
+                    elif "can't find pane" in (e.stderr or ""):
+                        logger.info("pane %s vanished mid-tick", p.id)
+                    else:
+                        logger.warning("tmux failed mid-tick on pane %s: %s", p.id, e.stderr)
+                    s = None
+                except Exception:  # isolate per-pane failures
+                    logger.warning("pane tick failed: %s", p.id, exc_info=True)
+                    s = None
+                # A heartbeat per pane, not per tick: a tick that parses several changed
+                # screens runs one model call after another and can outlast the stale window
+                # while it is still making progress. Stale means the loop stopped moving.
+                self._last_tick = time.time()
+                if not isinstance(s, dict):
+                    history_complete = collected = False
+                    s = {
+                        "pane_id": p.id,
+                        "tool": "unknown",
+                        "activity": "unknown",
+                        "updated_at": time.time(),
+                    }
+                    _stamp_identity(s, p)  # no tmux_label yet ⇒ stamps label too
+                if not self._parse_valid.get(p.id, True):
+                    unread.add(p.id)
+                states[index] = s
+                if prepublish:
+                    s["tmux_active"] = p.id == focused
+                    self._finish(s, p)  # a restored name shows from the first publish
+                    self._publish_states(states, record_history=False)
+        finally:
+            self._listed_at = None
         # Mark the pane tmux currently has focused, so the phone can default its
         # selection to the pane the user is actually on (not just the top-sorted one).
         focused = tmux.active_pane_id()
@@ -1852,23 +1864,32 @@ class Watcher:
 
     def _reuse_capture(
         self, pane, since: float, now: float, captured: float,
-        cap_key: tuple[str, str, str, str, str] | None, quiet: bool | None,
+        cap_key: tuple[str, str, str, str, str] | None,
     ) -> tuple[str, bool | None] | None:
         """Return `(text, cached_secret)` to skip capture_pane on a silent pane, or None.
 
         Skip only when every observable tmux and tty invariant proves the screen cannot
         have changed since the last real capture:
+        - Inventory row is fresh (`captured - _listed_at < POLL_SECONDS`, not delayed
+          behind slow LLM parses on other panes).
         - We hold a valid, confirmed, parsed card with a frame and snapshot.
-        - No forced reparse (`_forced_this_tick` / `since`) or pending fit resize.
+        - No forced reparse (`_forced_this_tick` / `since` newer than last REAL capture
+          or `parsed_at`) and no pending fit resize.
         - `window_activity`, geometry (`width`, `height`), `in_mode` and `dead` all match.
-        - Both `now > activity + 2` and `prev_cap_at > activity + 1` (and
-          `now >= prev_cap_at`): tmux tracks `window_activity` at 1-second resolution, so
-          requiring the previous capture to have started strictly after `activity + 1`
-          guarantees tmux's clock had already rolled past `activity` before that capture —
-          any subsequent byte would have bumped `window_activity`.
-        - Previously not at a password prompt, and the tty's `quiet_reader` state is
-          readable (when `tty` is set) and unchanged."""
-        if cap_key is None or pane.id in self._forced_this_tick:
+        - Both `now > activity + 2` and `prev_cap_at > activity + 1`, plus
+          `0 <= now - prev_cap_at < IDLE_RECAPTURE_SECONDS`: tmux tracks `window_activity`
+          at 1-second resolution (requiring the prior capture to have started after
+          `activity + 1` catches same-second bursts), and periodic reconciliation catches
+          out-of-band terminal resets (`tmux send-keys -R`).
+        - Previously confirmed not at a password prompt (`prev_secret_ok`, so a failed
+          check retries), and the tty's `quiet` state is readable (when `tty` is set) and
+          unchanged — probed only after cheap in-memory checks pass so active panes are
+          never probed twice."""
+        if (
+            cap_key is None
+            or pane.id in self._forced_this_tick
+            or (self._listed_at is not None and captured - self._listed_at >= POLL_SECONDS)
+        ):
             return None
         prev = self._captured.get(pane.id)
         cached = self._state.get(pane.id)
@@ -1885,30 +1906,44 @@ class Watcher:
             or fit.just_resized(pane.id, captured, consume=False)
         ):
             return None
-        prev_key, prev_cap_at, prev_quiet, prev_secret, prev_text = prev
+        prev_key, prev_cap_at, prev_quiet, prev_secret_ok, prev_text = prev
         act_ts = float(cap_key[0])
-        tty = getattr(pane, "tty", "")
         if (
             cap_key != prev_key
-            or prev_secret
+            or not prev_secret_ok
             or cached.get("secret")
-            or quiet != prev_quiet
-            or (tty and quiet is None)
-            or not (now >= prev_cap_at and now > act_ts + 2.0 and prev_cap_at > act_ts + 1.0)
+            or prev_cap_at < since
+            or not (
+                0 <= now - prev_cap_at < IDLE_RECAPTURE_SECONDS
+                and now > act_ts + 2.0
+                and prev_cap_at > act_ts + 1.0
+            )
         ):
             return None
+        tty = getattr(pane, "tty", "")
+        quiet = (pane.quiet if hasattr(pane, "quiet")
+                 else tmux.quiet_reader(tty, getattr(pane, "pid", "") or ""))
+        if quiet != prev_quiet or (tty and quiet is None):
+            return None
         # When `tty` is set, `quiet` is a verified bool matching `prev_quiet` and
-        # `prev_secret` is False — skip Pane.secret's tmux subprocesses too.
+        # `prev_secret_ok` confirmed no password prompt — skip Pane.secret's tmux calls.
         return prev_text, (False if tty else None)
 
     def _remember_capture(
-        self, pane_id: str, cap_key: tuple[str, str, str, str, str] | None,
-        cap_at: float, quiet: bool | None, state: dict, text: str, *, hold: bool,
+        self, pane, cap_key: tuple[str, str, str, str, str] | None,
+        cap_at: float, state: dict, text: str, *, hold: bool,
     ) -> None:
         if hold or cap_key is None:
-            self._captured.pop(pane_id, None)
-        else:
-            self._captured[pane_id] = (cap_key, cap_at, quiet, bool(state.get("secret")), text)
+            self._captured.pop(pane.id, None)
+            return
+        tty = getattr(pane, "tty", "")
+        # `pane.quiet` and `pane.secret_state` are cached_properties already populated by
+        # `_stamp_identity`, so reading them here adds zero syscalls/subprocesses.
+        quiet = (pane.quiet if hasattr(pane, "quiet")
+                 else tmux.quiet_reader(tty, getattr(pane, "pid", "") or ""))
+        secret_ok = ((getattr(pane, "secret_state", None) is False)
+                     if tty else (not bool(state.get("secret"))))
+        self._captured[pane.id] = (cap_key, cap_at, quiet, secret_ok, text)
 
     def _read_pane(self, pane, since: float) -> dict:
         # Dim-marked so the parser can tell drafts/suggestions/chrome from output.
@@ -1920,8 +1955,8 @@ class Watcher:
         generation = self.pane_input_generation(pane.id)  # read first: later input wins
         captured = time.monotonic()  # and what _confirmed's second capture waits out
         cap_key = _capture_key(pane)
-        quiet = tmux.quiet_reader(getattr(pane, "tty", ""), getattr(pane, "pid", "") or "")
-        reused = self._reuse_capture(pane, since, now, captured, cap_key, quiet)
+        prev_cap = self._captured.get(pane.id)
+        reused = self._reuse_capture(pane, since, now, captured, cap_key)
         if reused is not None:
             text, cached_secret = reused
             fp = self._seen_fp[pane.id]
@@ -2009,8 +2044,13 @@ class Watcher:
         # never re-parsed on a timer — that was pure duplicate cost (see the parse-cadence
         # note at the top of this module).
         cached = self._state.get(pane.id)
-        forced = pane.id in self._forced_this_tick or (  # drained snapshot (see _tick)
-            (cached or {}).get("parsed_at", 0) < since)
+        # A skipped-capture transcript parse bumps parsed_at without reading a new screen,
+        # so an input-driven read (`since > 0`) also requires a real capture at >= since.
+        forced = (
+            pane.id in self._forced_this_tick
+            or ((cached or {}).get("parsed_at") or 0) < since
+            or (since > 0 and prev_cap is not None and prev_cap[1] < since)
+        )
         # A card checkpointed before frames were kept is read again: a frame taken off
         # today's screen would vouch for a question parsed from an older one.
         # So is an ask whose agent has moved on (a second, identical approval), once per turn
@@ -2043,7 +2083,7 @@ class Watcher:
             # pane keeps a stale spoken name and focus reads stale.
             _stamp_identity(cached, pane, secret=cached_secret)
             if not skipped:
-                self._remember_capture(pane.id, cap_key, now, quiet, cached, text, hold=hold)
+                self._remember_capture(pane, cap_key, now, cached, text, hold=hold)
             if ran:
                 cached["model"] = ran
             # Idle a while with unsummarized activity → summarize the burst once, so the
@@ -2284,7 +2324,7 @@ class Watcher:
         # per-session focus — see _stamp_identity.
         _stamp_identity(state, pane, secret=cached_secret)
         if not skipped:
-            self._remember_capture(pane.id, cap_key, now, quiet, state, text, hold=hold)
+            self._remember_capture(pane, cap_key, now, state, text, hold=hold)
         if ran:
             state["model"] = ran
         state["snapshot_id"] = self.snapshots[pane.id][-1]["id"]  # recorded on first sight

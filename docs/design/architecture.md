@@ -132,7 +132,7 @@ feed the LLM economically, not to drive the eyes (that's live mode's job, below)
 
 ```mermaid
 flowchart TD
-  tick["every tick"] --> cap["capture-pane (all panes)"]
+  tick["every tick"] --> cap["poll pane metadata<br/>capture-pane (active panes + periodic idle reconcile)"]
   cap --> fp["fingerprint:<br/>strip volatile churn<br/>(timers, spinners, token counts)"]
   fp --> changed{"changed vs<br/>last fingerprint?"}
   changed -->|no, and no heartbeat due| reuse["reuse cached card<br/>(just tick idle timer)"]

@@ -125,8 +125,8 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
 
 def quiet_reader(tty: str, shell_pid: str) -> bool | None:
     """Whether `tty` has a non-shell reader with ECHO off, or None if unreadable.
-    Pure local ioctl + /proc stat (no tmux subprocess), so the watcher can check if a
-    silent pane's password-prompt state could have changed without re-capturing it."""
+    Uses a local termios ioctl plus tcgetpgrp or /proc/<pid>/stat on Linux (falling
+    back to `ps -o tpgid=` where /proc is absent, e.g. macOS), with no tmux calls."""
     if not tty or not shell_pid:
         return None
     try:
@@ -135,11 +135,13 @@ def quiet_reader(tty: str, shell_pid: str) -> bool | None:
         return None
 
 
-def _password_prompt(pane_id: str, tty: str, shell_pid: str) -> bool:
+def _password_prompt(
+    pane_id: str, tty: str, shell_pid: str, *, quiet: bool | None = None,
+) -> bool:
     """A quiet reader (above) and the cursor's row ends in a password prompt (see
     Pane.secret). Raises one of _UNREADABLE when it can't tell; each caller picks its
     own default."""
-    if not _quiet_reader(tty, shell_pid):
+    if not (_quiet_reader(tty, shell_pid) if quiet is None else quiet):
         return False
     # The cursor's whole line: a narrow pane wraps a long prompt over several rows, which
     # -J joins. From the top of the screen and a few rows of history, so a prompt's start
@@ -194,7 +196,26 @@ class Pane:
     in_mode: str = ""
     dead: str = ""
 
+    @cached_property  # once per listing: shared by secret_state and watcher's skip guard
+    def quiet(self) -> bool | None:
+        return quiet_reader(self.tty, self.pid)
+
     @cached_property  # once per listing, i.e. per watcher tick; the send path rereads
+    def secret_state(self) -> bool | None:
+        """Password-prompt state for this pane, or None when the check could not be read
+        (unreadable tty or tmux timeout/error). `secret` collapses None to False for the
+        composer UI; the watcher requires `secret_state is False` before caching a
+        negative so a failed check retries on the next tick."""
+        if not self.tty or not self.pid or self.quiet is None:
+            return None
+        if not self.quiet:
+            return False
+        try:
+            return _password_prompt(self.id, self.tty, self.pid, quiet=True)
+        except _UNREADABLE:
+            return None
+
+    @property
     def secret(self) -> bool:
         """Is the pane at a password prompt? Two deterministic signals, both required.
         The tty's ECHO is off — sudo, ssh, getpass and `read -s` all turn it off, but so
@@ -206,10 +227,7 @@ class Pane:
         daemon's own user owns, plus two tmux calls only when echo is off. Unknown
         reads as no: this only picks the composer, and the send path decides for
         itself."""
-        try:
-            return _password_prompt(self.id, self.tty, self.pid)
-        except _UNREADABLE:
-            return False
+        return bool(self.secret_state)
 
     @property
     def display_title(self) -> str | None:
