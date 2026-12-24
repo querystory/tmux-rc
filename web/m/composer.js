@@ -32,12 +32,22 @@ function decodeEntities(text, inAttr = false) {
       if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return "\uFFFD";
       return String.fromCodePoint(code).replace(/\u00A0/g, " ");
     }
-    if (!semi) {
-      if (!LEGACY_NO_SEMI.has(body)) return full;
-      if (inAttr && text[offset + full.length] === "=") return full;
+    if (!_htmlUnescape) return full;
+    if (semi) {
+      const decoded = _htmlUnescape(full);
+      if (decoded !== full) return decoded.replace(/\u00A0/g, " ");
     }
-    const token = semi ? full : `${full};`;
-    return _htmlUnescape ? _htmlUnescape(token).replace(/\u00A0/g, " ") : full;
+    // WHATWG §13.2.5.73 legacy semicolon-less prefix match (e.g. &copy2026; -> ©2026; in text;
+    // in attributes, refused when followed by ASCII alphanumeric or '=').
+    for (let len = Math.min(body.length, 6); len >= 2; len--) {
+      const prefix = body.slice(0, len);
+      if (!LEGACY_NO_SEMI.has(prefix)) continue;
+      const tail = body.slice(len) + semi;
+      const next = tail[0] || text[offset + full.length] || "";
+      if (inAttr && (next === "=" || /[a-z0-9]/i.test(next))) return full;
+      return _htmlUnescape(`&${prefix};`).replace(/\u00A0/g, " ") + tail;
+    }
+    return full;
   });
 }
 function parseAttrs(raw) {
@@ -363,6 +373,7 @@ export class Composer {
     this.fetchImage = fetchImage;
     this.files = new Map();
     this.pending = new Map(); // loading placeholder chip -> { ctl, owner, placeholder, src, alt }
+    this.anchors = new Set(); // rollback anchors for tentative image-only pastes
     this.editor = document.createElement("div");
     this.editor.id = id;
     this.editor.contentEditable = "true";
@@ -428,7 +439,8 @@ export class Composer {
         chip.parentNode.append(document.createElement("br"));
       }
     }
-    if (!this.segments().length && !this.pending.size) this.editor.replaceChildren();
+    for (const a of this.anchors) if (!this.editor.contains(a)) this.anchors.delete(a);
+    if (!this.segments().length && !this.pending.size && !this.anchors.size) this.editor.replaceChildren();
     this.changed();
   }
   saveCaret() {
@@ -535,17 +547,49 @@ export class Composer {
     if (parts) { this.pasteHtmlParts(parts); return; }
     this.insert(document.createTextNode(plain));
   }
+  snapshotRange(range) {
+    if (!range || range.collapsed || typeof range.cloneContents !== "function") return null;
+    const selectedFiles = [];
+    const collect = (node) => {
+      for (const child of node.childNodes) {
+        if (this.files.has(child)) {
+          if (range.intersectsNode?.(child)) selectedFiles.push(this.files.get(child));
+        } else if (!this.pending.has(child)) collect(child);
+      }
+    };
+    collect(this.editor);
+    const frag = range.cloneContents();
+    let idx = 0;
+    const fileOf = (node) => (node.className?.includes("attach-chip") && !node.className?.includes("loading")
+      ? selectedFiles[idx++] ?? null : null);
+    const segs = this.segmentsOf(frag, fileOf);
+    return segs.length ? segs : null;
+  }
   pasteHtmlParts(parts) {
-    // If an image-only HTML paste replaces a non-collapsed text selection, keep a copy of the
-    // replaced selection so it can be restored if every pasted image fails/skips with no alt.
-    const hasText = parts.some((p) => p.text);
+    // If an image-only HTML paste (including layout-only whitespace like \n\n between images)
+    // replaces a non-collapsed selection, keep its segments (including File objects) and an
+    // independent anchor node so the selection rolls back if every pasted image fails/skips.
+    const hasText = parts.some((p) => p.text?.trim());
     const active = !hasText ? this.activeRange() : null;
-    let savedSelection = active && !active.collapsed && typeof active.cloneContents === "function"
-      ? active.cloneContents() : null;
+    let savedSegments = this.snapshotRange(active);
+    let anchor = null;
+    const tentativeNodes = [];
+    const placeAnchorBefore = (node) => {
+      if (!savedSegments || anchor) return;
+      anchor = spacer();
+      node.before(anchor);
+      this.anchors.add(anchor);
+    };
     const queue = [];
     let candidates = 0, capped = false, failed = 0, tooLarge = 0, attachedAny = false;
     for (const part of parts) {
-      if (part.text) { this.insert(document.createTextNode(part.text)); continue; }
+      if (part.text) {
+        const node = document.createTextNode(part.text);
+        if (savedSegments) tentativeNodes.push(node);
+        this.insert(node);
+        placeAnchorBefore(node);
+        continue;
+      }
       const surviving = this.files.size - this.selectedFileCount();
       if (surviving >= this.max || candidates >= MAX_PASTE_CANDIDATES) { capped = true; continue; }
       if (/^data:/i.test(part.src)) {
@@ -567,12 +611,14 @@ export class Composer {
         const job = this.loadingChip(part.src, part.alt);
         job.isData = true;
         this.insert(job.placeholder);
+        placeAnchorBefore(job.placeholder);
         queue.push(job);
         candidates++;
         continue;
       }
       const job = this.loadingChip(part.src, part.alt);
       this.insert(job.placeholder);
+      placeAnchorBefore(job.placeholder);
       queue.push(job);
       candidates++;
     }
@@ -581,31 +627,43 @@ export class Composer {
         ? limitMessage(this.max, this.images)
         : `At most ${MAX_PASTE_CANDIDATES} pasted images at once; the rest were not attached.`);
     }
+    const rollbackOrClean = (owner) => {
+      if (!anchor) return;
+      const alive = owner.editor.contains(anchor);
+      owner.anchors.delete(anchor);
+      this.anchors.delete(anchor);
+      if (!attachedAny && savedSegments && alive) {
+        for (const n of tentativeNodes) if (owner.editor.contains(n)) n.remove();
+        const restored = owner.adopt(savedSegments).flatMap((s) => s.chip ? [s.chip, spacer()] : [document.createTextNode(s.text)]);
+        anchor.before(...restored);
+        anchor.remove();
+        anchor = null; savedSegments = null;
+        owner.edited();
+        return;
+      }
+      if (alive) anchor.remove();
+      anchor = null; savedSegments = null;
+      owner.edited();
+    };
     if (!queue.length) {
+      rollbackOrClean(this);
       if (tooLarge) this.reportTooLarge(tooLarge);
       if (failed) this.reportPasteFailed(failed);
       return;
     }
     let next = 0, commitAt = 0, inFlight = 0, limitHit = false, reported = false;
-    const restoreSaved = (placeholder) => {
-      if (!savedSelection || attachedAny) return;
-      placeholder.before(savedSelection);
-      savedSelection = null;
-    };
     const dropFrom = (start) => {
       for (let i = start; i < queue.length; i++) {
         const item = queue[i], owner = item.owner;
         item.result = null;
-        if (owner.pending.has(item.placeholder)) {
-          if (i === queue.length - 1) restoreSaved(item.placeholder);
-          owner.drop(item.placeholder);
-        }
+        if (owner.pending.has(item.placeholder)) owner.drop(item.placeholder);
       }
     };
     const finishIfDone = () => {
       if (reported || commitAt < queue.length || inFlight > 0) return;
       reported = true;
       const owner = queue[0].owner;
+      rollbackOrClean(owner);
       if (limitHit && !capped) owner.error(limitMessage(owner.max, owner.images));
       if (tooLarge) owner.reportTooLarge(tooLarge);
       if (failed) owner.reportPasteFailed(failed);
@@ -614,7 +672,6 @@ export class Composer {
     // ahead of commitAt to the remaining attachment slots (at most PASTE_CONCURRENCY).
     const commitInOrder = () => {
       while (commitAt < queue.length && queue[commitAt].settled) {
-        const isLast = commitAt === queue.length - 1;
         const job = queue[commitAt++];
         const owner = job.owner;
         const result = job.result;
@@ -624,39 +681,27 @@ export class Composer {
         owner.pending.delete(job.placeholder);
         if (job.error) {
           if (job.alt) attachedAny = true;
-          else if (isLast) restoreSaved(job.placeholder);
           owner.failPlaceholder(job);
           if (job.error?.status === 413) tooLarge++; else failed++;
           continue;
         }
-        if (result?.skip) {
-          if (isLast) restoreSaved(job.placeholder);
-          owner.drop(job.placeholder);
-          continue;
-        }
+        if (result?.skip) { owner.drop(job.placeholder); continue; }
         const file = result?.file;
         if (!file) {
           if (job.alt) attachedAny = true;
-          else if (isLast) restoreSaved(job.placeholder);
           owner.failPlaceholder(job);
           failed++;
           continue;
         }
         if (owner.files.size >= owner.max) {
           limitHit = true;
-          if (isLast) restoreSaved(job.placeholder);
           owner.drop(job.placeholder);
           dropFrom(commitAt);
           commitAt = queue.length;
           break;
         }
-        if (!owner.validFile(file)) {
-          if (isLast) restoreSaved(job.placeholder);
-          owner.drop(job.placeholder);
-          continue;
-        }
+        if (!owner.validFile(file)) { owner.drop(job.placeholder); continue; }
         attachedAny = true;
-        savedSelection = null;
         job.placeholder.replaceWith(owner.chip(file));
         owner.edited();
         if (owner.files.size >= owner.max && queue.slice(commitAt).some((q) => q.owner.pending.has(q.placeholder))) {
@@ -761,6 +806,7 @@ export class Composer {
       }
     };
     transfer(other.editor);
+    for (const a of other.anchors) { other.anchors.delete(a); this.anchors.add(a); }
     this.editor.append(...other.editor.childNodes);
     other.editor.replaceChildren();
     this.edited();
@@ -779,7 +825,8 @@ export class Composer {
   adopt(segments) { return segments.map((s) => s.file ? { chip: this.chip(s.file) } : s); }
   // The containers whose last <br> is filler: it draws no line.
   block(node) { return node === this.editor || node.nodeName === "DIV"; }
-  segments() {
+  segments() { return this.segmentsOf(this.editor, (node) => this.files.get(node)); }
+  segmentsOf(root, fileOf) {
     const segments = [];
     let text = "", started = false, pending = 0;
     const flush = () => { if (text) { segments.push({ text }); text = ""; } };
@@ -787,8 +834,9 @@ export class Composer {
     const walk = (node) => {
       [...node.childNodes].forEach((child, index, children) => {
         const value = child.nodeType === Node.TEXT_NODE && child.nodeValue.replace(ZW, "");
+        const file = !value && fileOf(child);
         if (value) { content(); text += value; }
-        else if (this.files.has(child)) { content(); flush(); segments.push({ file: this.files.get(child), chip: child }); }
+        else if (file) { content(); flush(); segments.push({ file, chip: child }); }
         else if (this.pending.has(child)) return;
         else if (child.nodeName === "BR") {
           const filler = this.block(node) && index === children.length - 1;
@@ -796,7 +844,7 @@ export class Composer {
         } else { if (child.nodeName === "DIV" && started) pending++; walk(child); }
       });
     };
-    walk(this.editor); text += "\n".repeat(pending); flush();
+    walk(root); text += "\n".repeat(pending); flush();
     return segments;
   }
   replace(segments) {

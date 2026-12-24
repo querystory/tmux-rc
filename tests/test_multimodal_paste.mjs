@@ -60,7 +60,9 @@ function withDom(fn) {
       const frag = new FakeNode(11, "#document-fragment");
       if (!this.collapsed && this.startContainer === this.endContainer) {
         for (const k of this.startContainer.childNodes.slice(this.startOffset, this.endOffset)) {
-          frag.append(new FakeNode(k.nodeType, k.nodeName, k.nodeValue));
+          const copy = new FakeNode(k.nodeType, k.nodeName, k.nodeValue);
+          if (k.className) copy.className = k.className;
+          frag.append(copy);
         }
       }
       return frag;
@@ -119,7 +121,7 @@ test("extractHtmlParts preserves text/image order, decodes full HTML5 entities, 
   const html = `
     <!--StartFragment-->
     <style>.hidden { color: red; }</style>
-    <p>Ji&rcaron;&iacute; at Caf&eacute &amp; &Eacute;clair: <strong>pi&ntilde;ata</strong> &#128;5 (&#x80;5) &copy 2026 &mdash; 10&deg;C (&uuml;ber).</p>
+    <p>Ji&rcaron;&iacute; at Caf&eacute &amp; &Eacute;clair: <strong>pi&ntilde;ata</strong> &#128;5 (&#x80;5) Copyright &copy2026; &mdash; 10&deg;C (&uuml;ber).</p>
     <div style="display:none"><img src="https://cdn.example.org/hidden.png"><p>secret</p></div>
     <table><tr><td>
       <p>Chart below:</p>
@@ -133,7 +135,7 @@ test("extractHtmlParts preserves text/image order, decodes full HTML5 entities, 
   `;
   const parts = extractHtmlParts(html, { origin: "http://127.0.0.1:18030" });
   assert.deepEqual(parts, [
-    { text: "Ji\u0159\u00ED at Caf\u00E9 & \u00C9clair: pi\u00F1ata \u20AC5 (\u20AC5) \u00A9 2026 \u2014 10\u00B0C (\u00FCber).\n\nChart below:\n\n" },
+    { text: "Ji\u0159\u00ED at Caf\u00E9 & \u00C9clair: pi\u00F1ata \u20AC5 (\u20AC5) Copyright \u00A92026; \u2014 10\u00B0C (\u00FCber).\n\nChart below:\n\n" },
     { src: "https://cdn.example.org/rain.png", alt: "Rain chart" },
     { text: " *\n\nLook at " },
     { src: REAL_PNG_DATA, alt: "dot" },
@@ -380,11 +382,12 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
     assert.deepEqual(unblock.segments().filter((s) => s.file).map((s) => s.file.name), ["manual.png"]);
     assert.ok(unblockErrors.some((e) => /At most 1 images/.test(e)));
 
-    // 2d. Image-only HTML paste over selected text restores the selected text when the image fails with no alt.
+    // 2d. Image-only HTML paste over selected text+attachment restores BOTH text and registered chip on failure.
     const keepSel = new Composer(() => {}, () => {}, {
       fetchImage: () => Promise.reject(new Error("415")),
     });
-    keepSel.insert(document.createTextNode("Keep selected text"));
+    keepSel.insert(document.createTextNode("Keep "));
+    keepSel.attach(mkFile("orig.png"));
     const selRange = document.createRange();
     selRange.selectNodeContents(keepSel.editor);
     selection.addRange(selRange);
@@ -394,7 +397,36 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
     });
     await waitTick();
     assert.equal(keepSel.loading, false);
-    assert.deepEqual(keepSel.segments(), [{ text: "Keep selected text" }]);
+    assert.deepEqual(
+      keepSel.segments().map((s) => (s.file ? { file: s.file.name } : { text: s.text })),
+      [{ text: "Keep " }, { file: "orig.png" }],
+    );
+
+    // 2e. Paste two remote images in separate paragraphs over selected text, cancel #2, fail #1 ->
+    //     layout-only \n\n is discarded and the selected text is restored.
+    let failOne;
+    const cancelRestore = new Composer(() => {}, () => {}, {
+      fetchImage: (src, { signal }) => (src.includes("one")
+        ? new Promise((_r, rej) => { failOne = () => rej(new Error("415")); })
+        : new Promise((_r, rej) => { signal.addEventListener("abort", () => rej(new Error("aborted"))); })),
+    });
+    cancelRestore.insert(document.createTextNode("Original note"));
+    const r2 = document.createRange();
+    r2.selectNodeContents(cancelRestore.editor);
+    selection.addRange(r2);
+    cancelRestore.paste({
+      getData: (t) => (t === "text/html"
+        ? '<p><img src="https://private.example.org/one.png"></p><p><img src="https://private.example.org/two.png"></p>'
+        : ""),
+      files: [],
+    });
+    const chips = [...cancelRestore.pending.keys()];
+    assert.equal(chips.length, 2);
+    cancelRestore.drop(chips[1]); // cancel second loading chip
+    failOne();
+    await waitTick();
+    assert.equal(cancelRestore.loading, false);
+    assert.deepEqual(cancelRestore.segments(), [{ text: "Original note" }]);
 
     // 3. Selecting all existing attachments at `max` and pasting replaces them cleanly;
     //    rejected paste (e.g. HEIC in Live Chat) leaves selected text intact.
