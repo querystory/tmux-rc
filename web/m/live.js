@@ -16,7 +16,7 @@ const CATCH_UP_S = 0.3; // Voice queued this far past now is backlog the user's 
 const DUCK_GAIN = 0.2; // Live's voice while the user may be starting to talk (-14 dB).
 const ECHO_TAIL_S = 0.15; // How long Live's voice can still be coming back into the mic.
 const SILENT_PEAK = 100; // Of 32768: a chunk of a voice's own silence, between its sentences.
-const PAUSE_S = 0.3; // The cut reply's voice silent this long has ended: what follows is new.
+const OPENING_MAX_S = 0.6; // Held after a pause while the user may still talk: an answer's start.
 const DISCARD_MAX_S = 1.5; // After the user stops, the longest a stopped reply is still dropped.
 const MIN_FRAME_SAMPLES = 4096; // Batch mic samples so each WebSocket frame is worth its JSON overhead.
 const MAX_SOCKET_BACKLOG = 65536; // Drop mic audio once this much is unsent, instead of piling up latency.
@@ -383,6 +383,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const played = Math.max(0, ...heard.map((s) => s.level));
     const voiced = heard.some((s) => s.voiced && now < s.end);  // Live talking this moment
     const act = current.bargeIn(level, played, seconds, voiced);
+    // Voice that came while the user still talks is the cut reply going on, not an answer.
+    if (current.opening?.length && current.bargeIn.talking()) { current.opening = []; current.paused = 0; }
     if (act === "duck") volume(current, DUCK_GAIN);
     else if (act === "release") volume(current, 1);
     else if (act === "stop") {
@@ -530,12 +532,14 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const silent = pcm.every((s) => Math.abs(s) < SILENT_PEAK);
     if (current.discard) {
       if (current.discard === Infinity) {  // the user still talking
-        // GPT-Live stops its reply for the user and answers once they finish: words after a
-        // pause longer than a breath between sentences may be that answer, so they are held
-        // until the mic says the user has stopped, and then play whole.
-        if (silent) current.paused += pcm.length / sampleRate;
-        else if (current.paused >= PAUSE_S || current.opening.length) current.opening.push([data, sampleRate]);
-        else current.paused = 0;
+        // GPT-Live stops its reply for the user and answers once they finish: voice after a
+        // pause may be that answer, so it is held, pauses and all, until the mic says the user
+        // has stopped, and then plays whole; more than a moment of it is the old reply.
+        if (current.opening.length) {
+          current.opening.push([data, sampleRate]);
+          if ((current.held += pcm.length / sampleRate) > OPENING_MAX_S) { current.opening = []; current.paused = 0; }
+        } else if (silent) current.paused += pcm.length / sampleRate;
+        else if (current.paused) { current.opening.push([data, sampleRate]); current.held = pcm.length / sampleRate; }
         return;
       } else if (current.play.currentTime < current.discard && !silent) return;
       current.discard = 0;

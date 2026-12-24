@@ -1198,9 +1198,24 @@ mic(0.001, 400);
 // A paused sentence of the old reply resuming while the user talks on stays quiet.
 ctx.currentTime = 35; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 mic(0.2, 300); for (let i = 0; i < 4; i++) say(0);
-count = ctx.sources.length; say(3000); mic(0.2, 400);
+count = ctx.sources.length; say(3000); mic(0.2, 100);
+for (let i = 0; i < 22; i++) say(3000);  // 2.2 s more of it while the user talks on
+mic(0.2, 300);
 assert.equal(ctx.sources.length, count, 'not while the user is talking');
-mic(0.001, 320); mic(0.001, 400);
+mic(0.001, 400);
+assert.equal(ctx.sources.length, count, 'nor once they stop');
+mic(0.001, 400);
+// A short pause, and the answer's first chunk before the mic has confirmed the quiet: kept,
+// with the pauses inside it.
+ctx.currentTime = 42; for (let i = 0; i < 5; i++) say(3000); playNow(5);
+mic(0.2, 300); say(0); mic(0.001, 144);
+count = ctx.sources.length;
+say(3000); say(0, 800); say(3000);  // a word, 50 ms of silence, a word
+mic(0.001, 300);
+const answer = ctx.sources.slice(count);
+assert.equal(answer.length, 3, 'the answer opens whole');
+assert.ok(Math.abs(answer[2].startedAt - answer[0].startedAt - 0.15) < 1e-9, 'its pause kept');
+mic(0.001, 400);
 // A short pause in the cut reply, then the user stops: the answer after it plays.
 ctx.currentTime = 38; for (let i = 0; i < 5; i++) say(3000); playNow(5);
 mic(0.2, 300); say(0); mic(0.001, 400);

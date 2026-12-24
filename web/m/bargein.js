@@ -45,5 +45,6 @@ export function bargeIn() {
     return undefined;
   };
   frame.quiet = () => { state = "idle"; speech = gap = idle = 0; };
+  frame.talking = () => state !== "idle" && gap === 0;  // the user audible this very frame
   return frame;
 }
