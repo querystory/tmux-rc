@@ -21,7 +21,8 @@ def entry(root, harness, sid, size=10**5, parent=None, typed=0, **meta):
     sessions = root / "sessions" / "2026" / "12" / "01"  # Codex's layout, which it globs
     source = sessions / f"rollout-{sid}.jsonl" if harness == "codex" else root / f"{sid}.jsonl"
     source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_bytes(b"x" * size)
+    with source.open("wb") as f:
+        f.truncate(size)  # sparse: a fixture of megabyte transcripts takes no disk
     when = (datetime.now(UTC) - timedelta(hours=size % 97 + 1)).isoformat()
     meta = {"harness": harness, "session_id": sid, "source": str(source), "started": when,
             "last_active": when, **({"parent_session": parent} if parent else {}), **meta}
