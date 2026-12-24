@@ -1742,40 +1742,309 @@ def test_voice_reaches_one_pane_per_request(monkeypatch):
     assert L._other_pane(text, 1, _FC(args={"pane_id": "%2", "text": "x"})) is None
 
 
+def test_a_refused_send_stays_refused_past_the_users_protest(monkeypatch):
+    """A refused send once went to the second window seconds later: the user's "why?" started
+    a new request, which reset the limit. The refused words stay held from that window,
+    and an aside in a later request that reaches it
+    frees them no more; new words to that window, and the held words to the first one, still
+    go, and so do they to that window once the user asks for it there and the model marks the
+    send confirmed, even after a queued duplicate from the refused request. Delivered, they
+    are free again."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[:2]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def turn(said, *sends):
+        meter.answered = True  # the model's last turn ended
+        _run(L._transcript(ws, meter, "user", said))
+        for pane, text, *sure in sends:
+            args = {"pane_id": pane, "text": text, **({"confirmed": True} if sure else {})}
+            _run(L._handle_tool_call(ws, session, _FC(args=args), _Watcher(), meter))
+
+    turn("tell the kettle to boil", ("%1", "boil the water"), ("%2", "Paint the fence"))
+    turn("why?", ("%2", "Paint the fence"))
+    turn("now ask the painter", ("%2", "which colour?"), ("%2", "Paint the fence"))
+    turn("fine, the kettle then", ("%1", "Paint the fence"))
+    meter.answered = True
+    _run(L._transcript(ws, meter, "user", "no, tell the painter that"))
+    late = _FC(args={"pane_id": "%2", "text": "Paint the fence"})  # the first request's, queued
+    _run(L._handle_tool_call(ws, session, late, _Watcher(), meter, 1))
+    sure = _FC(args={"pane_id": "%2", "text": "Paint the fence", "confirmed": True})
+    _run(L._handle_tool_call(ws, session, sure, _Watcher(), meter))  # the answer's own call
+    turn("again", ("%2", "Paint the fence"))
+    for task in list(L._tasks):
+        task.cancel()
+    assert [t for t in typed if t[1] not in ("Enter", "C-m")] == [
+        ("%1", "boil the water"), ("%2", "which colour?"), ("%1", "Paint the fence"),
+        ("%2", "Paint the fence"), ("%2", "Paint the fence")]
+
+
 def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     """Voice types at once into the window on screen or one idle a minute, but a send to a
     window idle for hours that the session has not reached is refused, with no card, so the
-    model asks the user aloud: every call there is refused until they speak (an Enter after
-    the refused text too, however fresh the window looks by then), and the next send after
-    their yes goes hands-free."""
+    model asks the user aloud: every call there is refused until their yes (an Enter after
+    the refused text too, however fresh the window looks by then, or open on their screen),
+    and the next send the model marks as confirmed goes hands-free. Their speaking alone
+    opens nothing: a protest once counted as a yes, and a late caption of the refused request
+    is none for its own calls. A confirmed answer ahead of its caption is told to come
+    again, and a yes to one refused text is none to another."""
     class Idle(_Watcher):
-        def __init__(self, idle):
+        def __init__(self, idle, active=False):
             super().__init__()
-            self.idle = idle
+            self.idle, self.active = idle, active
 
         def digest(self):
-            return [{**d, "idle_seconds": self.idle} if d["pane_id"] == "%2" else d
-                    for d in super().digest()]
+            return [{**d, "idle_seconds": self.idle, "tmux_active": self.active}
+                    if d["pane_id"] == "%2" else d for d in super().digest()]
 
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     shell = _FC(args={"pane_id": " %2 ", "text": "ls"})  # as sent, spaces and all
-    assert not L._stale(meter, shell, Idle(60))
-    assert not L._stale(meter, _FC(args={"pane_id": "%1", "text": "x"}), Idle(7200))  # ACTIVE
+    assert not L._stale(meter, 1, shell, Idle(60))
+    assert not L._stale(meter, 1, _FC(args={"pane_id": "%1", "text": "x"}), Idle(7200))
     text = L._Meter("s1", "tester", P._DEFAULT[0], text=True)  # typed: every send has a card
-    assert not L._stale(text, shell, Idle(7200))
+    assert not L._stale(text, 1, shell, Idle(7200))
     typed, ws, session = [], _WS(), _Session()
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
     enter = _FC("press_key", {"pane_id": "%2", "key": "Enter"})
-    for fc, idle in ((shell, 7200), (enter, 5)):  # output since makes it fresh: still held
-        _run(L._handle_tool_call(ws, session, fc, Idle(idle), meter))
-    _run(L._transcript(ws, meter, "user", "yes, there"))
-    _run(L._handle_tool_call(ws, session, shell, Idle(7200), meter))
-    refused, held, sent = (p for _, p in session.responses)
-    assert refused["status"] == held["status"] == "rejected"
+    sure = _FC(args={**shell.args, "confirmed": True})
+    date = _FC(args={"pane_id": "%2", "text": "date"})
+    for fc, watcher in ((shell, Idle(7200)), (enter, Idle(5)), (enter, Idle(5, active=True)),
+                        (date, Idle(7200))):
+        _run(L._handle_tool_call(ws, session, fc, watcher, meter))  # request 1
+    meter.answered = True  # the model asked; its answer's call lands before its caption
+    _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))  # request 2
+    _run(L._transcript(ws, meter, "user", "check the shell"))  # request 1's caption, late
+    _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter, 1))
+    _run(L._transcript(ws, meter, "user", "why?"))
+    assert L._stale(meter, 2, shell, Idle(7200))  # a protest: not marked as a yes
+    pwd = _FC(args={"pane_id": "%2", "text": "pwd"})
+    assert L._stale(meter, 2, pwd, Idle(7200, active=True))  # opened since: still their yes
+    _run(L._handle_tool_call(ws, session, shell, Idle(7200, active=True), meter))
+    _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))
+    _run(L._handle_tool_call(ws, session, enter, Idle(7200), meter))  # date's is still held
+    _run(L._handle_tool_call(ws, session, date, Idle(7200), meter))  # ls's yes is not date's
+    refused, held, opened, other, early, late, old, sent, entered, unasked = (
+        p for _, p in session.responses)
+    assert other == late == old == unasked == refused and early != refused
+    assert held == opened and held["reason"].startswith("a text this request")
+    assert entered == refused  # date's hold, after ls went
     assert refused["reason"].startswith("idle 2h; confirm with the user first")
+    assert "confirmed true" in refused["reason"]
+    assert early["reason"].startswith("their yes is not heard yet")
     assert sent["status"] == "sent" and typed == [("%2", "ls", True, True)]
     assert not any(m["type"] == "propose" for m in ws.sent)
+
+
+def test_a_yes_to_a_replacement_frees_only_it(monkeypatch):
+    """At a long-idle window the user turns down what was refused and asks for something else:
+    the replacement goes once confirmed (its call may beat its caption), each refused text
+    stays held on its own, exactly as typed, and keys there wait while any is held, so an
+    Enter cannot submit what is already at the prompt."""
+    class Idle(_Watcher):
+        def digest(self):
+            return [{**d, "idle_seconds": 7200} if d["pane_id"] == "%2" else d
+                    for d in super().digest()]
+
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[:2]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}), Idle(),
+                                 meter))
+        return session.responses[-1][1]["status"]
+
+    for text in ("cat README.md", "cat readme.md", "cat 'a  b'"):
+        assert send(text=text) == "rejected"
+    meter.answered = True  # the model asked; the user's answer is the next request
+    assert send(text="pwd", confirmed=True) == "rejected"  # ahead of its caption
+    _run(L._transcript(ws, meter, "user", "no, just pwd"))
+    assert send(text="pwd", confirmed=True) == "sent"
+    assert send(text="cat README.md", press_enter=False) == "rejected"
+    assert send("press_key", key="Enter") == "rejected"
+    assert send(text="cat readme.md", confirmed=True) == "sent"
+    assert send(text="cat 'a b'") == "sent"  # never refused
+    assert send(text="cat README.md") == send(text="cat 'a  b'") == "rejected"
+    assert send(text="cat 'a  b'", press_enter=False, confirmed=True) == "sent"
+    assert send("press_key", key="Enter") == "rejected"  # cat README.md is still held
+    for task in list(L._tasks):
+        task.cancel()
+    assert [t[1] for t in typed if t[1] not in ("Enter", "C-m")] == [
+        "pwd", "cat readme.md", "cat 'a b'", "cat 'a  b'"]
+
+
+def test_a_confirmed_key_goes_but_not_behind_its_refused_text(monkeypatch):
+    """A key refused at a long-idle window goes once confirmed after the user's yes, even
+    after an unmarked retry in the same request; a key behind texts refused in its own
+    request waits, however marked, until each of them goes, a confirmed retry that beat its
+    caption included. A text first refused in the answer's request needs its own yes."""
+    class Idle(_Watcher):
+        def digest(self):
+            return [{**d, "idle_seconds": 7200} if d["pane_id"] == "%2" else d
+                    for d in super().digest()]
+
+    ws, session, typed = _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    meter = None
+
+    def send(name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}), Idle(),
+                                 meter))
+        return session.responses[-1][1]["status"]
+
+    def turn(said=None):  # the model's turn over, then the user's words, if any yet
+        meter.answered = True
+        if said:
+            _run(L._transcript(ws, meter, "user", said))
+
+    enter = {"name": "press_key", "key": "Enter", "confirmed": True}
+    meter = L._Meter("s", "a", P._DEFAULT[0])
+    assert send("press_key", key="Escape") == "rejected"
+    turn("yes, that one")
+    assert send("press_key", key="Escape") == "rejected"
+    assert send("press_key", key="Escape", confirmed=True) == "sent"
+    meter = L._Meter("s", "a", P._DEFAULT[0])
+    assert send(text="date") == "rejected"
+    turn("yes, that one")
+    assert send(text="date", press_enter=False) == send(text="ls") == "rejected"
+    assert send(text="ls", confirmed=True) == "rejected"  # new here: it needs its own yes
+    assert send(text="pwd", confirmed=True, press_enter=False) == "sent"  # the window's yes
+    assert send(**enter) == "rejected"  # behind date and ls
+    turn()  # ls's answer, its confirmed call ahead of its caption; date's was heard
+    assert send(text="ls", press_enter=False, confirmed=True) == "rejected"  # not heard yet
+    assert send(**enter) == "rejected"  # behind ls
+    turn("yes, ls too")
+    assert send(text="date", press_enter=False) == send(text="ls") == "rejected"
+    assert send(text="ls", press_enter=False, confirmed=True) == "sent"
+    assert send(**enter) == "rejected"  # behind date, still
+    assert send(text="date", press_enter=False, confirmed=True) == "sent"
+    assert send(**enter) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == ["Escape", "pwd", "ls", "date", "Enter"]
+
+
+def test_an_enter_behind_a_misquoted_relay_waits(monkeypatch):
+    """A relay refused for not carrying the user's words holds its request's separate keys
+    back, a draft typed meanwhile notwithstanding; its correction types and submits."""
+    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0)
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1:3]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    _run(L._transcript(ws, meter, "user", "tell the shell to water the ferns"))
+
+    def send(name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}),
+                                 _Watcher(), meter))
+        return session.responses[-1][1]["status"]
+
+    relay = "From the user (via voice): {}"
+    assert send(text=relay.format("prune the roses"), press_enter=False) == "rejected"
+    assert send(text="pwd", press_enter=False) == "sent"
+    assert send("press_key", key="Enter") == "rejected"
+    assert send(text=relay.format("water the ferns")) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == [("pwd", False), (relay.format("water the ferns"), True)]
+
+
+def test_holds_outlast_many_refusals_and_cover_images(monkeypatch):
+    """A held send is never aged out by later refusals, and an image is held by its number
+    and caption as delivered, apart from any text."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(pane, name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": pane, **args}),
+                                 _Watcher(), meter))
+        return session.responses[-1][1]["status"]
+
+    assert send("%1", text="boil") == "sent"
+    for n in range(L.REQUESTS_KEPT + 2):
+        assert send("%2", text=f"note {n}") == "rejected"
+    meter.answered = True
+    _run(L._transcript(ws, meter, "user", "why?"))
+    assert send("%2", text="note 0") == "rejected"
+    image = {"pane_id": "%2", "image_number": 1}
+    assert L._said(meter, _FC("send_image_to_pane", image)) == L._said(
+        meter, _FC("send_image_to_pane", {**image, "caption": ""}))  # delivered alike
+    assert L._said(meter, _FC("send_image_to_pane", image))[0] != "image 1 ''"  # not a text
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == ["boil"]
+
+
+def test_a_picker_that_turns_text_away_still_takes_its_keys(monkeypatch):
+    """A window showing choices turns a message with its Enter away and says to move with
+    keys: those keys go in the same request, as no gate refused the message."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.PICKS)
+    for args in ({"text": "the second one"}, {"key": "Down"}, {"key": "Enter"}):
+        name = "type_in_pane" if "text" in args else "press_key"
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}),
+                                 _Watcher(), meter))
+    for task in list(L._tasks):
+        task.cancel()
+    assert [r["status"] for _, r in session.responses] == ["rejected", "sent", "sent"]
+    assert typed == ["Down", "Enter"]
+
+
+def test_a_refused_image_waits_for_its_confirmed_yes(monkeypatch):
+    """An image refused for a second window stays held, with no caption or an empty one
+    alike, until a confirmed send after the user's yes delivers it; one that cannot be sent
+    at all holds no key there."""
+    meter, ws, events, _ = _forwarding(monkeypatch, ok=True, text=False)
+    session = _Session()
+
+    def send(pane, name="send_image_to_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": pane, **args}),
+                                 _Watcher(), meter))
+        return session.responses[-1][1]["status"]
+
+    def turn(said):
+        meter.answered = True
+        _run(L._transcript(ws, meter, "user", said))
+
+    assert send("%1", "type_in_pane", text="look at this") == "sent"
+    assert send("%2", image_number=1) == send("%2", image_number=99) == "rejected"
+    turn("why?")
+    assert send("%2", image_number=1, caption="") == send("%2", image_number=99) == "rejected"
+    assert send("%2", "press_key", key="Escape", confirmed=True) == "sent"
+    turn("yes, send it to the shell")
+    assert send("%2", image_number=1, caption="", confirmed=True) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert [e[:2] for e in events if e[0] == "attach"] == [("attach", "%2")]
+    assert [e[1][:2] for e in events if e[0] == "keys"][-1] == ("%2", "Escape")
+
+
+def test_a_spoken_yes_goes_in_a_later_gpt_live_delegation(monkeypatch):
+    """GPT-Live names each request by its delegation and marks no end to the user's words: a
+    send refused in one delegation goes, confirmed, in a later one after the user speaks,
+    never in its own."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[:2]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    send = lambda request, **sure: _run(L._handle_tool_call(  # noqa: E731
+        ws, session, _FC(args={"pane_id": "%2", "text": "Paint the fence", **sure}), _Watcher(),
+        meter, request))
+    _run(L._handle_tool_call(ws, session, _FC(args={"pane_id": "%1", "text": "boil"}),
+                             _Watcher(), meter, "d1"))
+    _run(L._transcript(ws, meter, "user", "tell the painter too"))  # captioned before
+    send("d1")
+    for part in ("yes, ", "the painter"):
+        _run(L._transcript(ws, meter, "user", part))
+    send("d1", confirmed=True)
+    send("d2", confirmed=True)
+    for task in list(L._tasks):
+        task.cancel()
+    assert [t for t in typed if t[1] not in ("Enter", "C-m")] == [
+        ("%1", "boil"), ("%2", "Paint the fence")]
 
 
 def test_a_bare_yes_answers_only_this_conversations_question_in_both_modes():

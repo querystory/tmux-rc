@@ -54,13 +54,26 @@ where a send leaves the daemon:
   so there a request starts at the user's first words or tool call after the model's turn
   ended or was talked over, not at every transcript fragment. A response that called a
   tool does not end the turn: its result starts a continuation of the same request, which
-  keeps that request's one pane;
+  keeps that request's one pane. A refused text stays held from that window by its words,
+  not by its request: the user's next utterance can start a new request, and a "why?"
+  once let the same text through seconds after its refusal. Keys to a window wait while a
+  text refused there is held (exactly as typed), so an Enter cannot submit what is already
+  at its prompt; a key the model marks confirmed in a later request goes, unless its own
+  request had a text refused there that has not been delivered since. It goes there only on the user's yes,
+  as below;
 - a send to a window idle for more than about an hour, not on the user's screen and not
   reached earlier in this session, is refused once with its idle age and a reason that
-  sends the model to ask the user. Every call to that window stays refused until the user
-  next speaks, so an Enter queued behind the refused text cannot act alone; after they
-  speak, the next send there goes through. An agent parked on a question is waiting, not
-  idle, and passes;
+  sends the model to ask the user. Every call to that window stays refused until the user's
+  yes, so an Enter queued behind the refused text cannot act alone. Speaking alone opens
+  nothing (a protest or a cleared throat once did): a send from a later request than the
+  refused one, after their words, that the model marks `confirmed` goes, so whether the
+  words were a yes is the model's judgement, never a rule on wording. A confirmed send that
+  beats the user's caption is told to come again rather than to ask again. Opening the
+  window frees nothing either: a new instruction there after the question is the model's
+  to mark confirmed too, and each refused text stays held until it is itself confirmed.
+  The evidence of words is any transcript fragment since the refusal, because GPT-Live
+  marks no end to an utterance: the yes itself is the model's `confirmed`.
+  An agent parked on a question is waiting, not idle, and passes;
 - the bare-"yes" rule moves into the shared prompt, so voice and text say the same thing;
 - a fleet question is answered from the pane list when the list holds the evidence, and
   says what it does not know otherwise (the list carries each pane's associations, not a
