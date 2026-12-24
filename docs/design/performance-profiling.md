@@ -60,7 +60,7 @@ question first: is the load inside Python, in child forks, or in `tmux`?
 In the same window, sample `/proc/$PID/task/*/stat` to attribute self CPU to individual
 OS thread IDs (TIDs). Note that Linux `/proc/$PID/task/*/comm` only reflects Python's
 `Thread.name` starting in Python 3.14; on Python 3.12 and 3.13 every worker thread reports
-`python3` in `comm`. Pair the hot TIDs with `py-spy dump -p "$PID"` to map each OS TID
+`python3` in `comm`. Pair the hot TIDs with `uvx py-spy dump -p "$PID"` to map each OS TID
 back to its Python thread name (`MainThread`, `tick_*`, `asyncio_*`, background scanners)
 so you know whether CPU sits on the event loop or in a worker pool.
 
@@ -102,13 +102,16 @@ journal for its warnings, which separately report:
   paused).
 
 On plain `main` without that watchdog, collect equivalent latency data by registering a
-short-lived timed `gc.callbacks` hook (recording `start` → `stop` elapsed duration per
-generation) paired with an `asyncio.sleep` wakeup-drift probe on the event loop. Note
-that `gc.get_stats()` only reports collection *counts*, not pause *duration*, so it
-cannot by itself distinguish frequent short collections from multi-hundred-millisecond
-stalls. Correlating measured gen-2 pause durations with process RSS tells you whether
-latency spikes come from cyclic GC traversal, heap growth, or a blocking call on the
-event loop.
+short-lived timed `gc.callbacks` hook (recording `start` and `stop` timestamps per
+generation) paired with an `asyncio.sleep` wakeup-drift probe on the event loop — both
+timestamped on the **same `time.monotonic()` clock**. Comparing those intervals shows
+which event-loop stalls actually overlap a stop-the-world GC collection; for stalls that
+do **not** overlap GC, capture thread stacks (for example via `sys._current_frames()` or
+`uvx py-spy dump -p "$PID"`) to identify the non-GC blocker. Note that `gc.get_stats()`
+only reports collection *counts*, not pause *duration*, so it cannot by itself distinguish
+frequent short collections from multi-hundred-millisecond stalls. Correlating measured
+gen-2 pause durations with process RSS tells you whether GC stalls come from cyclic
+container traversal or heap growth.
 
 ### 4. Isolate hot functions with read-only `cProfile` microbenchmarks
 
@@ -149,10 +152,12 @@ stack up:
   shells out to `find` both for full-tree scans and for single-folder `scratch.read()`
   calls (invoked from `scratch`, `side_by_side`, and `push` when `files=None`); uncached
   `tmux` metadata helpers (`tmux.server_uid()`, `tmux.prefix_key()`, `tmux.show_env()`)
-  spawn additional short-lived `tmux` processes; `openbus/repository.py` shells out to
-  `git -C <cwd> remote get-url origin` per pane every `REPOSITORY_REFRESH_SECONDS`; and
-  passing bare command names (`tmux`, `find`, `git`) repeats `PATH` resolution on every
-  spawn.
+  spawn additional short-lived `tmux` processes; when LLM classification is enabled
+  (`self.use_llm`, skipped under `TMUXRC_NO_LLM=1`), `Watcher._tick()` runs
+  `_repository_for()` per `pane.id`, shelling out to `git -C <cwd> remote get-url origin`
+  for panes with a non-empty `cwd` on first sight, `cwd` change, or every
+  `REPOSITORY_REFRESH_SECONDS` (60s); and passing bare command names (`tmux`, `find`,
+  `git`) repeats `PATH` resolution on every spawn.
 
 Combined on the measured 200+ pane integration fleet, the daemon sustains roughly
 **70–100 `fork+exec` calls per second** continuously — consuming ~0.4+ CPU core in reaped
@@ -260,15 +265,20 @@ empirical facts make a Go rewrite the wrong lever here:
    associations, and agent accounts. A full port is no longer a quick sprint; it is a
    multi-month rewrite with substantial regression risk across subtle terminal and
    classification heuristics.
-2. **Profiling disproves the "Python compute" hypothesis.** On an integration snapshot
-   combining open PRs over a workload of 200+ panes, ~700 scratch folders, and ~6,600
-   Codex rollout files (measured across both a ~2.5-hour cumulative window and a 20-second
-   live window), total daemon + child usage exceeded ~1.0 CPU core (~0.6+ core inside
-   Python and ~0.4+ core in reaped child subprocesses) while `tmux` consumed another ~0.2
-   core alongside it. Because integration tips move as PRs land, treat those numbers as a
-   snapshot of that workload and re-run the four-step playbook above on your target
-   revision. The structural conclusion holds across revisions: the in-process CPU is
-   overwhelmingly algorithmic waste (repeated `/proc` walks, global cache invalidation
+2. **Profiling disproves the "Python compute" hypothesis.** As a historical point-in-time
+   baseline on disposable integration snapshot `2fce04486` (combining open PRs over a
+   workload of 200+ panes, ~700 scratch folders, and ~6,600 Codex rollout files):
+   - Over a **2h26m cumulative** uptime window, daemon + reaped child usage sustained
+     >1.0 CPU core (~0.6+ core in Python itself and ~0.4+ core in reaped child
+     subprocesses).
+   - Over a **20-second live** `/proc` + `py-spy` window on the same fleet, the daemon
+     sustained ~70–100 `fork+exec` calls/sec while `tmux` consumed another ~0.2 core
+     alongside it.
+
+   Because disposable integration snapshots move as PRs land, treat those numbers as a
+   point-in-time baseline for that build and re-run the four-step playbook above on your
+   target revision. The structural conclusion holds across revisions: the in-process CPU
+   is overwhelmingly algorithmic waste (repeated `/proc` walks, global cache invalidation
    over thousands of rollout files, uncached JSON polling, character-by-character scans
    with no fast path). Translating those same patterns into Go preserves the fork storm,
    preserves the `tmux` server load, preserves the kernel exec overhead, and preserves the
@@ -323,10 +333,15 @@ bulk of wasted work right away:
    worktrees, bare repositories, and subprocess timeouts without reimplementing Git's
    config semantics), and eliminate the fork volume instead by deduplicating lookups by
    `cwd` across panes sharing a working directory and lengthening the refresh TTL (for
-   example, 300s instead of 60s). Cache stable `tmux` metadata (`tmux.server_uid()`,
-   `tmux.prefix_key()`, `tmux.show_env()`) and resolve executable paths once instead of
-   repeating `PATH` lookups on every spawn. In `split_side_panel()`, short-circuit
-   immediately when a screen contains no vertical bar glyph at all.
+   example, 300s instead of 60s). Cache `tmux` metadata with explicit staleness bounds:
+   verify `tmux.server_uid()` against `/proc/<tmux-pid>/stat` process start ticks plus a short
+   TTL (re-querying immediately on server exit, restart, or socket change); give
+   `tmux.show_env()` a short TTL invalidated immediately by `set_env()` and on server
+   change; and give `tmux.prefix_key()` a short TTL invalidated on server change. Cache
+   resolved binary paths (`shutil.which(..., path=...)`) keyed on the effective `PATH` of
+   the call, so callers like `new_session()` that pass a login shell's `PATH` resolve
+   against that `PATH` rather than the daemon's own. In `split_side_panel()`,
+   short-circuit immediately when a screen contains no vertical bar glyph at all.
 5. **Tactical cache fixes (if landed before Tier 2's `watchfiles` observer).** Replacing
    `_codex_rollout()`'s full-archive glob with an incremental thread-ID index and keying
    scratch/`side_by_side` reads on exact `(mtime_ns, ino, size)` stat signatures stops the
