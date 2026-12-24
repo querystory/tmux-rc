@@ -31,8 +31,9 @@ def panes(monkeypatch):
                  "#{pane_id}", "-s", f"s{i}", "-x", "80", "-y", "20",
                  f"printf 'pane {i}\\n%.0s' $(seq {i % 30}); sleep 60"],
                 capture_output=True, text=True, check=True, timeout=10).stdout.strip())
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and "pane" not in T.capture_pane(made[-1]):
+        deadline = time.monotonic() + 10  # every pane that prints has printed
+        while time.monotonic() < deadline and not all(
+                "pane" in T.capture_pane(p) for i, p in enumerate(made) if i % 30):
             time.sleep(0.05)
         yield made
     finally:

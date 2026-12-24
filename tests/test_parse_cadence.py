@@ -883,3 +883,25 @@ def test_a_tick_reads_the_batched_screen_unless_it_is_stale(monkeypatch):
     w._waves = Waves(time.monotonic(), time.monotonic())
     w._tick_pane(pane, since=2.0)  # an input-driven read looks afresh
     assert seen == [pane.id] * 4
+
+
+def test_a_pass_reads_its_screens_in_one_batch_and_publishes_every_card(monkeypatch):
+    w, _ = _harness(monkeypatch, ["unused"])
+    panes = [W.tmux.Pane("work", str(i), f"agent-{i}", "0", f"%{i}", "bash", f"Task {i}",
+                         window_activity=str(1_000 + i)) for i in range(2)]
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: panes)
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%0")
+    monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
+    batches, alone = [], []
+
+    def capture_panes(ids, **_):  # %1 left out, as when a pane before it closed
+        batches.append(list(ids))
+        return {"%0": "$ batched 0"}
+    monkeypatch.setattr(W.tmux, "capture_panes", capture_panes)
+    monkeypatch.setattr(W.tmux, "capture_pane",
+                        lambda pid, mark_dim=False: alone.append(pid) or f"$ alone {pid}")
+    w._tick()
+    assert batches == [["%0", "%1"]] and alone == ["%1"]
+    assert len(w.states) == 2  # both cards published this pass
+    assert [w.snapshots[p][-1]["text"] for p in ("%0", "%1")] == ["$ batched 0", "$ alone %1"]

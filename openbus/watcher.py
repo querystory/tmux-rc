@@ -1884,7 +1884,7 @@ class Watcher:
         # (the confirmation wait, a resize begun before).
         if (read and read[4] == generation and not fit.resize_pending(pane.id)
                 and read[2] >= self._looked.get(pane.id, float("-inf"))
-                and time.monotonic() - read[3] < BATCH_AGE):
+                and time.monotonic() - read[2] < BATCH_AGE):  # from its start: it may be that old
             text, now, began, captured, _ = read
             looked = captured
         else:
