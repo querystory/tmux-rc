@@ -269,8 +269,23 @@ def test_said_at_keeps_an_unreadably_long_record_unknown(tmp_path, monkeypatch):
     path.write_text(json.dumps({"type": "assistant", "content": "x" * transcript._TAIL}) + "\n")
     monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
     reads = []
-    real = transcript._entries.__wrapped__
-    monkeypatch.setattr(transcript._entries, "__wrapped__",
-                        lambda *a: reads.append(1) or real(*a))
-    assert transcript.said_at(path) is None and transcript.said_at(path) is None
-    assert len(reads) <= 1  # read once, kept unknown until the file changes
+    real = transcript._read_entries
+    monkeypatch.setattr(transcript, "_read_entries", lambda *a: reads.append(1) or real(*a))
+    assert transcript.said_at(path) is None
+    transcript._entries.cache_clear()  # the shared reader evicted it meanwhile
+    assert transcript.said_at(path) is None
+    assert len(reads) == 1  # read once, kept unknown until the file changes
+
+
+def test_said_at_tries_a_read_that_fails_after_opening_again(tmp_path, monkeypatch):
+    path = tmp_path / "s.jsonl"
+    path.write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00Z"}) + "\n")
+    monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
+    real = transcript._read_entries
+
+    def failing(*a):
+        raise OSError("read failed")
+    monkeypatch.setattr(transcript, "_read_entries", failing)
+    assert transcript.said_at(path) is None
+    monkeypatch.setattr(transcript, "_read_entries", real)
+    assert transcript.said_at(path) is not None  # same stamp: nothing failed was kept

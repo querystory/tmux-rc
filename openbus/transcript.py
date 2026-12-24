@@ -57,12 +57,17 @@ UNREADABLE = "unreadable"  # a transcript line that isn't a JSON object
 @lru_cache(maxsize=8)
 def _entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
     try:
-        with path.open("rb") as f:
-            size = f.seek(0, os.SEEK_END)
-            f.seek(max(0, size - tail))
-            lines = f.read().splitlines()[size > tail:]  # a cut-short first line goes
+        return _read_entries(path, tail)
     except OSError:
         return ()
+
+
+def _read_entries(path: Path, tail: int = _TAIL) -> tuple[dict, ...]:
+    """The records in the file's last `tail` bytes; OSError when it can't be read."""
+    with path.open("rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - tail))
+        lines = f.read().splitlines()[size > tail:]  # a cut-short first line goes
     entries = []
     for line in lines:
         try:
@@ -200,15 +205,11 @@ def _said_at(path: Path, stamp: tuple) -> float | None:
         if (hit := _said.get(key)) is not None and hit[0] == stamp:
             _said.move_to_end(key)
             return hit[1]
-    try:  # a file that can't be read now is tried again next time, never kept
-        path.open("rb").close()
-    except OSError:
+    try:  # read here, not through _entries' LRU, which keeps a failed read as empty
+        entries = _read_entries(path)
+    except OSError:  # can't be read now: tried again next time, never kept
         return None
-    # Empty from a non-empty file: a read that failed earlier, which _entries' LRU kept, or a
-    # last record bigger than its tail. Read once more past the LRU; if that finds records,
-    # the LRU was wrong for everyone, so it starts over.
-    if (not (entries := _entries(path, stamp)) and stamp[1]
-            and (entries := _entries.__wrapped__(path, stamp))):
+    if entries and not _entries(path, stamp):  # that LRU kept a failure: everyone reads again
         _entries.cache_clear()
     said = _newest_said(entries)
     with _said_lock:  # a record too big to read stays unknown until the file changes
