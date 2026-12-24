@@ -207,17 +207,15 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 #question-snooze { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 4px 2px; color: var(--muted); font-size: 14px; }
 #question-snooze:hover { color: var(--fg); }
 #question h2 { font-size: 17px; white-space: pre-wrap; }
-/* Every answer is the same quiet tonal button, none preferred: side by side when short, stacked
-   when long. Only one the agent itself marks recommended takes the accent tint. The top sheen is
-   the surface colour, so it shows in light mode and fades out in dark. */
+/* Every answer is the same solid dark button, none preferred: side by side when short, stacked
+   when long. One the agent itself marks recommended gets a thin accent ring, not another fill. */
 #options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-#options button { flex: 1 1 0; min-width: fit-content; min-height: 46px; padding: 11px 16px; border: 1px solid color-mix(in srgb, var(--fg) 14%, var(--line)); border-radius: 10px;
-  background: var(--raised); font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface) 55%, transparent), 0 1px 2px rgb(0 0 0 / .05); }
-#options.stack button { flex-basis: 100%; padding: 11px 14px; text-align: left; font-size: 14.5px; font-weight: 500; }
-@media (hover: hover) { #options button:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--fg) 13%, var(--surface)); border-color: color-mix(in srgb, var(--fg) 24%, var(--line)); } }
-#options button:active:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--fg) 17%, var(--surface)); transform: scale(.985); }
-#options button.default { background: color-mix(in srgb, var(--accent-bg) 72%, var(--raised)); border-color: color-mix(in srgb, var(--accent) 36%, var(--line)); color: var(--accent); }
+#options button { flex: 1 1 0; min-width: fit-content; min-height: 46px; padding: 11px 16px; border-radius: 10px; background: var(--fg); color: var(--surface);
+  font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+#options.stack button { flex-basis: 100%; padding: 11px 14px; text-align: left; }
+@media (hover: hover) { #options button:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--fg) 88%, var(--surface)); } }
+#options button:active:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--fg) 80%, var(--surface)); transform: scale(.985); }
+#options button.default { outline: 2px solid var(--accent); outline-offset: 2px; }
 #prompt:empty { display: none; } /* a finished turn's offers alone: pills, no empty heading */
 .offer-choices button { min-height: 48px; background: var(--surface); border: 1px solid var(--line); padding: 11px 14px; text-align: left; overflow-wrap: anywhere; }
 .offer-choices button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--amber); }
