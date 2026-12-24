@@ -629,7 +629,8 @@ async def lifespan(app: FastAPI):
         logger.warning("Pane history unavailable; recording disabled", exc_info=True)
         app.state.history = None
     if use_llm and not llm_compatible.classifier_configured():
-        await asyncio.to_thread(llm.genai_types)  # the parse client's library, imported anyway
+        with suppress(Exception):  # broken, the first parse says so and falls back
+            await asyncio.to_thread(llm.genai_types)  # the parse client's library, to freeze
     # What is here before any work starts (code, mostly: with that library some 150,000
     # objects) stays for good, and every full collection, which stops every thread, walks
     # all that is not frozen: on a large fleet a 0.1-0.5s pause every few seconds.

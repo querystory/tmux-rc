@@ -63,9 +63,13 @@ def test_project_picks_vertex_else_api_key(monkeypatch):
         llm._build_client.cache_clear()
 
 
-@pytest.mark.parametrize(("no_llm", "want"), [("0", ["import", "freeze", "start"]),
-                                              ("1", ["freeze", "start"])])
-def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, no_llm, want):
+@pytest.mark.parametrize(("no_llm", "compatible", "want"), [
+    ("0", False, ["import", "freeze", "start"]),
+    ("1", False, ["freeze", "start"]),  # no model
+    ("0", True, ["freeze", "start"]),  # an OpenAI/Anthropic-compatible one: no Google library
+])
+def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, tmp_path, no_llm,
+                                                           compatible, want):
     """The library parsing imports is kept for good: imported at startup and frozen with the
     rest before the watcher starts, so no full collection walks it again."""
     seen = []
@@ -74,7 +78,8 @@ def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, no_llm, 
         pass
 
     monkeypatch.setenv("TMUXRC_NO_LLM", no_llm)
-    monkeypatch.setattr(server.llm_compatible, "classifier_configured", lambda: False)
+    monkeypatch.setenv("TMUXRC_HISTORY_DB", str(tmp_path / "history.sqlite3"))
+    monkeypatch.setattr(server.llm_compatible, "classifier_configured", lambda: compatible)
     monkeypatch.setattr(server.llm, "genai_types", lambda: seen.append("import"))
     monkeypatch.setattr(server.gc, "freeze", lambda: seen.append("freeze"))
     monkeypatch.setattr(server.Watcher, "start", lambda _self: seen.append("start"))
