@@ -235,6 +235,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "page": page, "pending": pending, "files": len(files),
             "listing": hash(frozenset(files)),  # its files and their mtimes: any one's change
             "revising": meta.get("updating", ""),  # its mark, pending a moment or not
+            "author": meta.get("agent_session"),  # a reviser's stand-in where no pane is sure
             "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet
@@ -599,7 +600,8 @@ def _search(todo: list[dict]) -> None:
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due})
+        hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due},
+                                     {i["name"] for i in due if i.get("codex")})
         for i in due:
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
@@ -884,6 +886,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     bind), whether that pane is `sure`, and `state` (progress), which only a pending one
     shows. Returns the panes by id. An author not known yet is searched for in the
     background, for the next load, unless `wait` (_writers)."""
+    claimed = [i["pane"] for i in listed]  # as meta.json names them, before _progress
     panes = _progress(listed, states)
     # Codex runs every session's tool calls through one app-server daemon, forked by the
     # first Codex pane with its TMUX_PANE, so a meta.json Codex wrote names that pane
@@ -893,20 +896,27 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # (a daemon on another CODEX_HOME may have exited since its sessions wrote).
     daemons = daemon_panes()
     sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
+    for i, named in zip(listed, claimed, strict=True):  # Codex's daemon names its own pane
+        i["codex"] = panes[named].get("tool") == "codex" if named in panes else named in daemons
     # Every page is its writer session's, wherever that session runs now: a pane id is only
     # a hint, as a tmux restart deals the old ids out to other panes, and an agent can write
     # one it noted before the restart (a subagent resumed days later). The named pane stands
     # only while nobody can say where the writer is.
     account = {p: a for a in profiles for p in a.get("panes", [])}
     searching = _writers(listed, wait=wait)
-    ids = sorted({i["session_id"] for i in listed if i["session_id"]})
+    # An update whose pane named cannot say who revises it (a Codex pane, its daemon's, or
+    # none open) stays with its author while that runs in a pane: the reviser search takes
+    # whoever last mentioned the path, which may be an agent only reading or discussing it.
+    authors = {i["author"] for i in listed if i["pane"] not in sure}
+    ids = sorted(({i["session_id"] for i in listed} | authors) - {None})
     running = agent_history.get_many(ids) or {} if ids else {}
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     moves = bound(states)
     for i in listed:
-        s = running.get(i["session_id"]) or {}
+        author = i["pane"] not in sure and open_in.get(i["author"]) and i["author"]
+        s = running.get(author or i["session_id"]) or {}
         # The writer's pane, if open; else the pane named, which stands when nobody can say
         # where the writer is: only the index knows it (no binary, a subagent), or the
         # process scan failed (`running_unknown`). A pending card follows its writer; one

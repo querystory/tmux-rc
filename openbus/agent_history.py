@@ -410,13 +410,13 @@ def mentions(pattern: str, files: list[str]) -> set[tuple[str, str]]:
     return hits
 
 
-def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:
+def writers(pattern: str, due: dict[str, float], codex=frozenset(), slack: float = 600) -> dict:
     """{name: the top-level session that wrote it} for each name in `due` (name -> when it
     appeared): the latest-started session active around that time whose transcript has a
     match of `pattern` (an ERE) ending in "/<name>". Latest, because a long-lived session
     that was merely open then (and passed the link on) started before the one that wrote
     it. One grep reads every transcript active at some name's time, and no other: Python's
-    re took seconds per gigabyte."""
+    re took seconds per gigabyte. Only a Codex session counts for a name in `codex`."""
     entries = sorted(_entries(), key=lambda e: -_when(e.get("started")))
     by_id = {e.get("session_id"): e for e in entries}
     wanted = {}
@@ -430,6 +430,6 @@ def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:
     found: dict[str, dict] = {}
     for source, (e, names) in wanted.items():  # the latest started wins
         for name in names - found.keys():
-            if (source, name) in hits:
+            if (source, name) in hits and (name not in codex or e.get("harness") == "codex"):
                 found[name] = _root(e, by_id)
     return found

@@ -314,7 +314,10 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   its program restarts (a respawn, a resume); a page from another machine names some other
   server. An orchestrator that hands out a subagent's link writes `meta.json` with
   its own `$TMUX_PANE`, since the subagent runs in that pane; a worker in another pane
-  rewrites it with its own when it starts.
+  rewrites it with its own when it starts. A folder only Codex's daemon could have named
+  is searched for among Codex sessions, never a Claude session that merely read or
+  discussed it; and while such a page is being updated, it stays with its author's pane
+  as long as that session runs, rather than wait on the search for a reviser.
 
 The reasoning behind the gallery, the sandbox, the sidecars and the archive is in the
 [design note](design/scratch-previews.md).
