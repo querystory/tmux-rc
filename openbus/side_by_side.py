@@ -855,25 +855,30 @@ def owners(states: list[dict], pane: str | None = None):
         for e in everyone(r):
             made |= set(e.get("made") or {})
             here |= set(e.get("made") or {}) if e.get("pane") == pane else set()
-    return lambda page: owner(page, states) if page["name"] in made and (
-        pane is None or page["name"] in here or page.get("pane") == pane) else None
+    tree: list[dict] = []  # the index's sessions and parents, listed once for this look
+
+    def look(page: dict) -> dict | None:
+        if page["name"] not in made or not (
+                pane is None or page["name"] in here or page.get("pane") == pane):
+            return None
+        tree[:] = tree or [agent_history.parents()]
+        return owner(page, states, tree[0])
+    return look
 
 
-def owner(page: dict, states: list[dict]) -> dict | None:
+def owner(page: dict, states: list[dict], tree: dict[str, str] | None = None) -> dict | None:
     """The open pane (its state) of the one entry whose record says it made this folder of
     scratch, the same folder (`made`, by inode), for the viewer to reply to when no open pane
     is found running its writer (an Antigravity pane, a Codex one whose status bar shows no
     session): only where the writer a transcript names is that entry's conversation, or a
     subagent under it. A pane stamp alone is never enough: a daemon or a reviser writes one."""
-    # The writer and every session above it: an entry sits in its parent's folder, all the
-    # way up to its harness's (index/<harness>/<session>/<sub>/<id>.md), so its path names
-    # the whole chain and one lookup does. Every lookup reads the index, thousands of entries.
-    sid = page["session_id"]
-    entry = (agent_history.indexed([sid]).get(sid) or {}) if sid else {}
-    above = Path(entry.get("entry", "")).parent.parts
-    harness = entry.get("harness")
-    top = len(above) - 1 - above[::-1].index(harness) if harness in above else len(above)
-    chain = {sid, *above[top + 1:]} - {"", None}
+    # The writer and every session above it, from where the index files each entry (`tree`,
+    # agent_history.parents): one listing of the index, which holds thousands of entries.
+    tree = agent_history.parents() if tree is None else tree
+    chain, sid = set(), page["session_id"]
+    while sid and sid not in chain:
+        chain.add(sid)
+        sid = tree.get(sid)
     claims = [e for r in runs() for e in everyone(r) if e.get("session") in chain
               and (e.get("made") or {}).get(page["name"]) == page["inode"]]
     # after a fresh Continue, its conversation is the new one: one lookup for those to check

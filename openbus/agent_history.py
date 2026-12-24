@@ -220,6 +220,16 @@ def live(claude_home: str | None = None) -> dict | None:
     return result
 
 
+def parents(root: Path | None = None) -> dict[str, str]:
+    """Each indexed session's parent session ("" for a top one), from where its entry is
+    filed (index/<harness>/<id>.md, a subagent's in its parent's folder): one listing of the
+    index, no entry opened."""
+    index = (root or Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
+             ) / "index"
+    return {p.stem: "" if p.parent.parent == index else p.parent.name
+            for p in index.glob("*/**/*.md")}
+
+
 def _entries(root: Path | None = None, only: set[str] | None = None):
     """Every index entry's front matter, read straight from the index (its documented
     contract, see agent-history/README.md) rather than via the binary: no `resolve` call
