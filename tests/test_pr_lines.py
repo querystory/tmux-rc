@@ -124,7 +124,7 @@ def test_numbers_go_when_they_can_no_longer_be_known(garden, gone):
 
 def test_no_clone_or_no_fetch_leaves_a_plain_link(garden, monkeypatch):
     assert PrLines().read([{"repo": REPO, "number": 7}], []) == {"pending": False, "prs": {}}
-    monkeypatch.setattr(pr_lines, "_git", lambda *_a, **_k: None)
+    monkeypatch.setattr(pr_lines, "git", lambda *_a, **_k: None)
     assert _read(PrLines(), garden, 7) == {}
 
 
