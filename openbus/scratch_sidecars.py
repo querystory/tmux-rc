@@ -362,11 +362,13 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
                     time.sleep(0.1)
                 time.sleep(0.5)  # what the page draws once loaded (a chart, a fetch-free table)
 
-                def layout():  # every element's place, two frames on (a resize drawn)
+                def layout():  # every element's place, two frames on (a resize drawn), from
+                    # the top: the clip starts at the window's, wherever a #fragment scrolled it
                     return call("Runtime.evaluate", tab, awaitPromise=True, returnByValue=True,
-                                expression="new Promise(r => requestAnimationFrame(() => "
-                                "requestAnimationFrame(() => r(JSON.stringify([...document."
-                                "querySelectorAll('*')].map(e => e.getBoundingClientRect()))))))"
+                                expression="scrollTo(0, 0), new Promise(r => "
+                                "requestAnimationFrame(() => requestAnimationFrame(() => r("
+                                "JSON.stringify([...document.querySelectorAll('*')].map(e => "
+                                "e.getBoundingClientRect()))))))"
                                 )["result"]
 
                 height = math.ceil(call("Page.getLayoutMetrics", tab)["cssContentSize"]["height"])
