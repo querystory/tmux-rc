@@ -881,3 +881,32 @@ def test_watcher_tick_scans_claude_sessions_once_across_panes(monkeypatch, tmp_p
     assert len(stale_lookups) == len(panes)
     assert len(read_lookups) == 2 * len(panes)
     assert scans == [sessions_dir]
+
+
+def test_accumulate_prs_sees_claude_session_started_mid_tick(monkeypatch, tmp_path):
+    """PR attribution during a tick (e.g. from _maybe_bootstrap) uses a fresh registration
+    scan so a Claude session started after the tick's shared index was built still tags its PR."""
+    import json
+
+    w, _calls = _harness(monkeypatch, ["$ idle"])
+    sessions_dir = tmp_path / "claude/sessions"
+    sessions_dir.mkdir(parents=True)
+    sid, pid = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a", 920002
+    pane = _Pane(pid="%1", label="w0")
+    pane.pid = "920001"
+    monkeypatch.setattr(W.transcript, "_started", lambda p: "start9" if p == pid else None)
+    monkeypatch.setattr(W.transcript.tmux, "ancestors", lambda p: [p, 920001])
+    try:
+        with W.transcript.session_scan():
+            # Populate the tick's shared index before the new Claude session exists.
+            assert W.transcript.claude_session(pane) is None
+            (sessions_dir / f"{pid}.json").write_text(
+                json.dumps({"pid": pid, "sessionId": sid, "procStart": "start9"}) + "\n",
+                encoding="utf-8",
+            )
+            w._accumulate_prs(pane.id, [{"repo": "example-org/app", "number": 42}], pane, "")
+            # The outer tick scan stays intact for subsequent lookups.
+            assert W.transcript.claude_session(pane) is None
+        assert w._prs[pane.id] == [{"repo": "example-org/app", "number": 42, "session": sid}]
+    finally:
+        w._pool.shutdown(wait=True)

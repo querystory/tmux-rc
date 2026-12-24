@@ -335,12 +335,27 @@ def test_session_scan_shares_one_directory_scan_across_panes_and_threads(homes, 
             assert transcript._claude_file(_pane("880001")) == path2
     (sessions_dir / f"{pid2}.json").unlink()
 
-    # An exited or reparented process is still dropped inside a cached scan, and a transient
-    # /proc ancestry failure on one scan recovers on the next without the file changing.
+    # A transient /proc ancestry failure on a brand-new registration's very first lookup
+    # must not be cached: the next scan finds it without rewriting the registration file.
+    sid3, pid3 = "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f", 880003
+    path3 = homes / f"claude/projects/-x/{sid3}.jsonl"
+    _write(path3, [_say("assistant", "recovered")])
+    _write(sessions_dir / f"{pid3}.json",
+           [{"pid": pid3, "sessionId": sid3, "procStart": "start3"}])
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(transcript.tmux, "ancestors", lambda p: [p])
+        mp.setattr(transcript, "_started",
+                   lambda p: "start3" if p == pid3 else real_started(p))
+        mp.setattr(transcript.tmux, "ancestors",
+                   lambda p: [p] if p == pid3 else real_ancestors(p))
         with transcript.session_scan():
-            assert transcript._claude_file(panes[0]) is None
+            assert transcript._claude_file(_pane("880004")) is None
+        mp.setattr(transcript.tmux, "ancestors",
+                   lambda p: [p, 880004] if p == pid3 else real_ancestors(p))
+        with transcript.session_scan():
+            assert transcript._claude_file(_pane("880004")) == path3
+    (sessions_dir / f"{pid3}.json").unlink()
+
+    # An exited or reparented process is still dropped inside a cached scan.
     with transcript.session_scan():
         assert transcript._claude_file(panes[0]) == path
         with pytest.MonkeyPatch.context() as mp:
