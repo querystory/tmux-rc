@@ -95,8 +95,9 @@ test("a Later reads the simple times people type, and anything else as the next 
   assert.deepEqual(hm(at("Saturday")), [26, 9, 0]); // the 24th is a Thursday
   assert.equal(later("in 3h", now), now / 1000 + 3 * 3600);
   assert.equal(later("in 2 days", now), now / 1000 + 2 * 86400);
-  for (const vague of ["in 1.5h", "after release 2", "25:00", "in 3 months", "10:30:45", "0pm", "10:30p", "10:30 p"]) assert.deepEqual(hm(at(vague)), [24, 22, 0], vague);
+  for (const vague of ["in 1.5h", "after release 2", "25:00", "in 3 months", "10:30:45", "0pm", "10:30p", "10:30 p", "10:30 pmish"]) assert.deepEqual(hm(at(vague)), [24, 22, 0], vague);
   assert.deepEqual(hm(at("22:15")), [24, 22, 15]);
+  assert.deepEqual(hm(at("saturday at 10 pm")), [26, 22, 0]);
 });
 
 test("a hold's task fixes the PR and turns the reason into a rule", () => {

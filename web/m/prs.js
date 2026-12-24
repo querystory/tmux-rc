@@ -40,17 +40,24 @@ export function bySession(prs, to) {
 }
 // When a Later ends, from what the user typed (merge_nudge.py keeps the hold), in seconds: "in 3h",
 // "tomorrow", a weekday, a time ("10pm", "after 22:30"), or, for anything else, the next 10pm.
-const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"], FILLER = new Set(["after", "at", "by", "on", "until", "this", "next", "tonight", "tomorrow"]);
 export function later(said, now = new Date()) {
-  const s = said.toLowerCase().trim(), wait = s.match(/^in (\d+) ?(m|mins?|minutes?|h|hrs?|hours?|d|days?)$/), at = new Date(now);
+  const s = said.toLowerCase().trim().replace(/\s+(am|pm)\b/g, "$1"), wait = s.match(/^in (\d+) ?(m|mins?|minutes?|h|hrs?|hours?|d|days?)$/), at = new Date(now);
   if (wait) return now / 1000 + wait[1] * { m: 60, h: 3600, d: 86400 }[wait[2][0]];
-  // A clock time is one with am/pm or minutes, a real one: a bare number may be anything.
-  const day = DAYS.indexOf(s.match(/\b(sun|mon|tue|wed|thu|fri|sat)(?:[a-z]*day)?\b/)?.[1]), m = s.match(/(?:^|\s)(\d{1,2})(?::(\d\d))?\s*(am|pm)\b/) || s.match(/(?:^|\s)(\d{1,2}):(\d\d)(?![:\w])(?!\s*[ap]\b)/);
-  const t = m && (m[3] ? +m[1] >= 1 && +m[1] <= 12 : +m[1] < 24) && +(m[2] || 0) < 60 ? m : null;
-  let h = t ? +t[1] : day >= 0 || s.includes("tomorrow") ? 9 : 22;
+  // Every word must be one it knows, or none counts: a fragment read as a time misleads. A clock
+  // time has am/pm or minutes, and is a real one.
+  let day = -1, t = null, known = true;
+  for (const w of s.split(/\s+/).filter(Boolean)) {
+    const c = w.match(/^(\d{1,2})(?::(\d\d))?(am|pm)?$/), d = DAYS.findIndex((x) => w === x || (w.startsWith(x) && w.endsWith("day")));
+    if (c && (c[2] || c[3]) && !t && (c[3] ? +c[1] >= 1 && +c[1] <= 12 : +c[1] < 24) && +(c[2] || 0) < 60) t = c;
+    else if (d >= 0) day = d; else known &&= FILLER.has(w);
+  }
+  if (!known) [day, t] = [-1, null];
+  const tomorrow = known && s.includes("tomorrow");
+  let h = t ? +t[1] : day >= 0 || tomorrow ? 9 : 22;
   if (t?.[3] === "pm" && h < 12) h += 12; else if (t?.[3] === "am" && h === 12) h = 0;
   at.setHours(h, +(t?.[2] || 0), 0, 0);
-  if (s.includes("tomorrow")) at.setDate(at.getDate() + 1);
+  if (tomorrow) at.setDate(at.getDate() + 1);
   if (day >= 0) at.setDate(at.getDate() + ((day - at.getDay() + 7) % 7 || 7));
   else if (at <= now) at.setDate(at.getDate() + 1);
   return at / 1000;
@@ -95,7 +102,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (p.state !== "ready") return "";
     const h = p.held, kind = holding.get(p.url)?.kind, later = kind === "later";
     return `${h ? `<p class="pr-held">${h.kind === "later" ? `Later: after ${esc(when(h.until))}` : "Held"}${h.reason ? `: ${esc(h.reason)}` : ""}</p>` : ""}<button type="button" data-act="held">Not yet</button><button type="button" data-act="later">Later</button>${kind
-      ? `<form class="pr-hold">${later ? '<input name="when" placeholder="When? Tonight, Saturday, after 10pm" aria-label="When">' : ""}<textarea name="reason" rows="2" aria-label="Why" placeholder="${later ? "Why (optional)" : "Why not? Its session gets this to fix"}"></textarea><div><button type="submit" class="primary">${later ? "Later" : "Hold"}</button><button type="button" data-act="unhold">Cancel</button></div></form>` : ""}`;
+      ? `<form class="pr-hold"><fieldset${sending.has(p.url) ? " disabled" : ""}>${later ? '<input name="when" placeholder="When? Tonight, Saturday, after 10pm" aria-label="When">' : ""}<textarea name="reason" rows="2" aria-label="Why" placeholder="${later ? "Why (optional)" : "Why not? Its session gets this to fix"}"></textarea><div><button type="submit" class="primary">${later ? "Later" : "Hold"}</button><button type="button" data-act="unhold">Cancel</button></div></fieldset></form>` : ""}`;
   }
   // The reason goes only to the session on the PR itself, never to a pane that merely listed it.
   async function holdPr(p, form) {
@@ -104,11 +111,10 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (!until && !reason) return notice("Say why not, so its session can fix it.", 4000);
     if (sending.has(p.url)) return;
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
-    const lock = (on) => { for (const field of form.elements) field.disabled = on; }; // what is sent is what was typed
-    sending.add(p.url); lock(true);
+    sending.add(p.url); render(); // its fields locked, in every redraw: what is sent is what was typed
     try { await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until }); }
-    catch (error) { lock(false); return notice(`Couldn't hold it: ${error.detail || error.message}`); }
-    finally { sending.delete(p.url); }
+    catch (error) { return notice(`Couldn't hold it: ${error.detail || error.message}`); }
+    finally { sending.delete(p.url); render(); }
     if (holding.get(p.url) === draft) holding.delete(p.url); // not one opened anew meanwhile
     if (live && reason) await deliver(live, task(p, reason, until)); else { notice(until ? `Held until ${when(until)}.` : "Held. No session of its own is open to fix it.", 6000); refresh(); }
   }
