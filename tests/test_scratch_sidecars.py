@@ -399,9 +399,12 @@ def test_the_foot_of_a_page_is_in_its_shot(tmp_path, page):
 
 
 @pytest.mark.skipif(not S.browser(), reason="no bundled headless shell here")
-def test_the_head_of_a_page_viewed_at_an_anchor_is_in_its_shot(tmp_path):
-    _page(tmp_path, "head", page="<body style='margin:0'><div style='height:300px;"
-          "background:#0a0'></div><p id=on>On</p><div style='height:9000px'></div>")
+@pytest.mark.parametrize("page", [  # the window scrolled to the anchor; a panel around it
+    "<body style='margin:0'>{}",
+    "<body style='margin:0'><div style='height:800px;overflow:auto'>{}</div>"])
+def test_the_head_of_a_page_viewed_at_an_anchor_is_in_its_shot(tmp_path, page):
+    _page(tmp_path, "head", page=page.format("<div style='height:300px;background:#0a0'></div>"
+                                             "<p id=on>On</p><div style='height:9000px'></div>"))
     png, *_ = S.capture(tmp_path, WEB_DIR, "head", "index.html#on", (390, 844), 1, dark=False)
     with Image.open(io.BytesIO(png)) as im:
         assert im.convert("RGB").getpixel((100, 100)) == (0, 170, 0)
