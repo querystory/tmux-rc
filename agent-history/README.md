@@ -37,7 +37,7 @@ Each entry is front matter of `key: value` lines whose values are JSON, which ke
 valid YAML and one greppable line per field: `harness`, `session_id`, `parent_session`,
 `source`, `source_missing`, `cwd`, `branches`, `entrypoint` (the harness's own word:
 Claude's `sdk-cli` and Codex's `exec` are headless), `title` (the user's name for the session over the generated one),
-`started`, `last_active`, `prs`, `resume_argv` (the command to run in `cwd`, for programs,
+`started`, `last_active`, `prs`, `subagents` (Antigravity's, whose `prs` it counts), `resume_argv` (the command to run in `cwd`, for programs,
 which must never go through a shell), `resume` (the same as a quoted line to paste), `messages`. Empty fields are omitted. The body
 is the human's messages, one `## <timestamp> · <how it was sent>` section each; a
 subagent's body is the task its parent gave it.
@@ -105,7 +105,10 @@ conversation: nothing on disk marks one. Subagents get no entry of their own (no
 in them), but the PRs they open go on the conversation that set them going, the first one
 to message them, so a restarted `agy` keeps its subagents' PRs. Its `prs` are read off
 `gh pr create` as Codex's are, but per step: a step's tool calls run at once and their
-results come back in any order, so its creates are weighed against all the URLs they printed. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
+results come back in any order, naming none, so its creates are weighed against all the
+URLs its commands printed. Where another command could have printed one (it names gh or
+GitHub), all must have succeeded; a command the transcript cut off makes the step's URLs
+nobody's, since what was cut may be a fallback. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
 its undocumented `--gemini_dir` flag gives one; docs/design/agent-accounts.md), indexed the
 same way from its own files, and a conversation copied to two is indexed from the copy
 written last, as a Claude session in two accounts is. Other folders are not followed.

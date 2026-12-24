@@ -109,8 +109,14 @@ func latestCopies(h harness, sessions [][]string) ([][]string, error) {
 			out = append(out, files)
 			continue
 		}
-		mine, err := newestMtime(files)
-		theirs, err2 := newestMtime(out[i])
+		own := func(files []string) []string {
+			if h.name == "antigravity" { // its subagents' transcripts don't date a copy
+				return files[:1]
+			}
+			return files
+		}
+		mine, err := newestMtime(own(files))
+		theirs, err2 := newestMtime(own(out[i]))
 		errs = append(errs, err, err2)
 		if mine.After(theirs) {
 			out[i] = files
@@ -205,7 +211,7 @@ func Render(s Session) []byte {
 		{"harness", s.Harness}, {"session_id", s.ID}, {"parent_session", s.Parent},
 		{"source", s.Source}, {"cwd", s.Cwd}, {"branches", s.Branches},
 		{"entrypoint", s.Entrypoint}, {"title", s.Title}, {"started", s.Started},
-		{"last_active", s.LastActive}, {"prs", s.PRs}, {"resume_argv", s.ResumeArgv},
+		{"last_active", s.LastActive}, {"prs", s.PRs}, {"subagents", s.Subagents}, {"resume_argv", s.ResumeArgv},
 		{"resume", ResumeLine(s.Cwd, s.ResumeArgv)},
 		{"messages", len(s.Messages)},
 	} {

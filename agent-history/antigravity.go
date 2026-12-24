@@ -30,16 +30,21 @@ func ReadAntigravity(files []string) (Session, error) {
 	s := Session{Harness: "antigravity", Source: path}
 	s.ID, _ = antigravityIdentity(path)
 	for i, f := range files {
-		// A step's tool calls run at once and their results come back in any order, so
-		// Codex's rule is applied to the step: its creates against the URLs they printed.
-		made, urls := 0, []string(nil)
+		// A step's commands run at once and their results come back in any order, naming
+		// none, so Codex's rule is applied to the step: its creates against the URLs its
+		// commands printed. A URL may also be from a command that looks PRs up (one naming
+		// gh or GitHub), unless every command succeeded: each create then printed its own.
+		// A cut-off command may hide anything, a create's fallback (||) included.
+		var calls, succeeded, made, lookups int
+		var urls []string
+		unsure := false
 		step := func() {
-			if len(urls) <= made {
+			if !unsure && len(urls) <= made && (lookups == 0 || succeeded == calls) {
 				for _, url := range urls {
 					s.opened(url)
 				}
 			}
-			made, urls = 0, nil
+			calls, succeeded, made, lookups, urls, unsure = 0, 0, 0, 0, nil, false
 		}
 		err := scanLines(f, func(line []byte) error {
 			var r struct {
@@ -53,16 +58,23 @@ func ReadAntigravity(files []string) (Session, error) {
 			switch {
 			case r.Type == "PLANNER_RESPONSE":
 				step()
-				var commands []string
 				for _, c := range r.Calls {
-					cmd := agyArg(c.Args.CommandLine)
-					made += len(prCreate.FindAllString(quoted.ReplaceAllString(cmd, ""), -1))
-					commands = append(commands, cmd)
+					var cmd string
+					if c.Args.CommandLine == "" { // not a command
+						continue
+					}
+					calls++
+					whole := json.Unmarshal([]byte(c.Args.CommandLine), &cmd) == nil
+					bare := quoted.ReplaceAllString(cmd, "")
+					n := len(prCreate.FindAllString(bare, -1))
+					made += n
+					unsure = unsure || !whole || n > 0 && strings.Contains(bare, "||")
+					if n == 0 && (strings.Contains(cmd, "gh") || strings.Contains(strings.ToLower(cmd), "github")) {
+						lookups++
+					}
 				}
-				if strings.Contains(strings.Join(commands, "\n"), "||") {
-					made = 0
-				}
-			case r.Type == "GENERIC" && made > 0 && strings.Contains(r.Content, "\nCommand exited with code 0.\n"):
+			case r.Type == "GENERIC" && calls > 0 && strings.Contains(r.Content, "\nCommand exited with code 0.\n"):
+				succeeded++
 				for _, url := range prURL.FindAllString(r.Content, -1) {
 					if url = strings.TrimSpace(url); !slices.Contains(urls, url) {
 						urls = append(urls, url)
@@ -96,45 +108,34 @@ func ReadAntigravity(files []string) (Session, error) {
 	s.Cwd, s.Title = note.cwd, note.title
 	// Even with no directory known: agy opens a conversation from any.
 	s.ResumeArgv = antigravityResume(s.ID)
+	s.Subagents = antigravitySubagents(files)
 	return s, nil
-}
-
-// agyArg decodes a tool call's argument, JSON the transcript cuts after 2KB with a
-// "<truncated n bytes>" note, possibly inside an escape.
-func agyArg(v string) (s string) {
-	if json.Unmarshal([]byte(v), &s) == nil {
-		return s
-	}
-	v, _, _ = strings.Cut(v, "<truncated ")
-	for end := len(v); end > max(len(v)-6, 0); end-- {
-		if json.Unmarshal([]byte(v[:end]+`"`), &s) == nil {
-			return s
-		}
-	}
-	return ""
 }
 
 // agySender names who sent a message the CLI hands a conversation.
 var agySender = regexp.MustCompile(`^\[Message\] timestamp=\S+ sender=([\w-]+)`)
 
-// antigravityParent is the conversation that set a subagent going: the first
-// conversation to message it, before it acts. Its first message may be from the system.
-func antigravityParent(transcript string, notes map[string]antigravityNote) (parent string) {
-	scanLines(transcript, func(line []byte) error {
+// antigravityParent is the conversation that set a subagent going: the first of
+// `conversations` to message it, before it acts. Its first message may be the system's.
+func antigravityParent(transcript string, conversations map[string][]string) (parent string, err error) {
+	err = scanLines(transcript, func(line []byte) error {
 		var r struct{ Type, Content string }
 		if json.Unmarshal(line, &r) != nil || r.Type == "PLANNER_RESPONSE" {
 			return io.EOF
 		}
 		_, body, _ := strings.Cut(r.Content, "<SYSTEM_MESSAGE>\n")
 		if m := agySender.FindStringSubmatch(body); m != nil {
-			if _, ok := notes[m[1]]; ok {
+			if conversations[m[1]] != nil {
 				parent = m[1]
 				return io.EOF
 			}
 		}
 		return nil
 	})
-	return parent
+	if errors.Is(err, io.EOF) || errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	return parent, err
 }
 
 func antigravityResume(id string) []string { return []string{"agy", "--conversation", id} }
@@ -180,11 +181,16 @@ func antigravityConversations(dir string) ([][]string, error) {
 	}
 	files, parents := map[string][]string{}, map[string]string{}
 	for _, c := range conversations {
-		if id := c.Name(); c.IsDir() {
-			files[id] = []string{filepath.Join(brain, id, ".system_generated", "logs", "transcript.jsonl")}
-			if notes[id].internal {
-				parents[id] = antigravityParent(files[id][0], notes)
-			}
+		if c.IsDir() {
+			files[c.Name()] = []string{filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")}
+		}
+	}
+	var errs []error
+	for id, f := range files {
+		if notes[id].internal {
+			var err error
+			parents[id], err = antigravityParent(f[0], files)
+			errs = append(errs, err)
 		}
 	}
 	var out [][]string
@@ -206,17 +212,28 @@ func antigravityConversations(dir string) ([][]string, error) {
 			out = append(out, f)
 		}
 	}
-	return out, err
+	return out, errors.Join(append(errs, err)...)
 }
 
 // antigravityStale says a conversation's entry is not of this transcript, or does not
-// hold the directory and title the notes now give. No date tells either: files moved may
+// hold the directory, title and subagents the notes now give: a subagent listed late
+// changes no file's time. No date tells either: files moved may
 // keep theirs, and the notes don't say when they learned them.
-func antigravityStale(transcript string) bool {
-	id, _ := antigravityIdentity(transcript)
-	note := antigravityNotes[antigravityRoot(transcript)][id]
+func antigravityStale(files []string) bool {
+	id, _ := antigravityIdentity(files[0])
+	note := antigravityNotes[antigravityRoot(files[0])][id]
 	e, err := ReadEntry(indexPath("antigravity", "", id))
-	return err != nil || e.Source != transcript || e.Cwd != note.cwd || e.Title != note.title
+	return err != nil || e.Source != files[0] || e.Cwd != note.cwd || e.Title != note.title ||
+		!slices.Equal(e.Subagents, antigravitySubagents(files))
+}
+
+// antigravitySubagents are the IDs of the subagents whose transcripts follow a conversation's.
+func antigravitySubagents(files []string) (ids []string) {
+	for _, f := range files[1:] {
+		id, _ := antigravityIdentity(f)
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 // readAntigravityNotes merges three files, the surest word on the directory last: the

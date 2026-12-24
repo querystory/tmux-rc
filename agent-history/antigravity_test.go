@@ -192,28 +192,65 @@ func TestAntigravityPRs(t *testing.T) {
 	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
 	pr := func(n int) string { return fmt.Sprintf("https://github.com/example-org/feeder/pull/%d", n) }
 	ok := func(out string) string { return "Command exited with code 0.\n\nCommand output:\n" + out }
-	create := `"gh pr create --title \"Hinges\" --body \"not gh pr create\""`
+	create := `"gh pr create --title \"Hinges\" --body \"not gh pr create, a || b\""`
+	failed := "Command exited with code 1.\n\nCommand output:\nalready exists:\n"
 	agyTranscript(t, agyID, agyTyped("2026-12-01T09:00:00Z", "build the feeder"),
-		// Results out of order, one with a pushed branch's link; and a cut-off line.
-		agyStep([]string{create, `"git push"`}, ok("remote: https://github.com/example-org/feeder/pull/new/hinges\r\n"), ok("Working...\r\n"+pr(1)+"\r\n")),
-		agyStep([]string{`"gh pr create --title \"` + strings.Repeat("x", 40) + `\\<truncated 99 bytes>`}, ok(pr(2)+"\n")),
-		agyStep([]string{`"gh pr view 3"`}, ok(pr(3)+"\n")),                                                       // looked at
-		agyStep([]string{create}, "Command exited with code 1.\n\nCommand output:\nalready exists:\n"+pr(4)+"\n"), // someone's
-		agyStep([]string{create, `"gh pr list"`}, ok(pr(5)+"\n"+pr(6)+"\n")),                                      // can't tell which
-		agyStep([]string{`"gh pr create || gh pr view"`}, ok(pr(7)+"\n")))                                         // maybe the fallback's
-	// A subagent's first word may be the system's; a subagent's subagent rolls up too.
+		// Results out of order, one with a pushed branch's link, one a failed script's.
+		agyStep([]string{create, `"git push"`, `"lint || true"`, `"./review"`}, ok("remote: https://github.com/example-org/feeder/pull/new/hinges\r\n"),
+			failed, ok("Working...\r\n"+pr(1)+"\r\n"), ok("")),
+		agyStep([]string{create, `"gh pr view 2 \"` + strings.Repeat("x", 40) + `\\<truncated 99 bytes>`}, failed, ok(pr(2)+"\n")), // cut off: may be anything
+		agyStep([]string{`"gh pr view 3"`}, ok(pr(3)+"\n")),                                                                        // looked at
+		agyStep([]string{create}, failed+pr(4)+"\n"),                                                                               // someone's
+		agyStep([]string{create, `"gh pr list"`}, ok(pr(5)+"\n"+pr(6)+"\n")),                                                       // can't tell which
+		agyStep([]string{`"gh pr create || gh pr view"`}, ok(pr(7)+"\n")),                                                          // maybe the fallback's
+		agyStep([]string{create, `"gh pr view 11 --json url"`}, failed, ok(pr(11)+"\n")))                                           // the view's
+	// A subagent's first word may be the system's; a subagent's subagent rolls up too, as
+	// does one whose parent the listing has yet to name.
 	agyTranscript(t, "helper", agyMessage("system", "you have started"), agyMessage(agyID, "add a perch"),
 		agyStep([]string{create}, ok(pr(8)+"\n")))
 	agyTranscript(t, "helper2", agyMessage("helper", "paint it"), agyStep([]string{create}, ok(pr(9)+"\n")))
 	agyTranscript(t, "stray", agyMessage("nobody", "hi"), agyStep([]string{create}, ok(pr(10)+"\n")))
-	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"`+agyID+`":{},
-		"helper":{"is_internal":true},"helper2":{"is_internal":true},"stray":{"is_internal":true}}}`)
-	if !reconcileAll(false, "antigravity") {
-		t.Fatal("reconcile failed")
+	late := agyTranscript(t, "late", agyMessage(agyID, "oil it"), agyStep([]string{create}, ok(pr(12)+"\n")))
+	old := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	must(t, os.Chtimes(late, old, old))
+	listing := func(late string) {
+		writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"helper":{"is_internal":true},
+			"helper2":{"is_internal":true},"stray":{"is_internal":true}`+late+`}}`)
 	}
+	listing("")
+	reconcile := func() []string {
+		t.Helper()
+		if !reconcileAll(false, "antigravity") {
+			t.Fatal("reconcile failed")
+		}
+		e, err := ReadEntry(indexPath("antigravity", "", agyID))
+		must(t, err)
+		return e.PRs
+	}
+	check(t, "prs", fmt.Sprint(reconcile()), fmt.Sprint([]string{pr(1), pr(8), pr(9)}))
+	// One listed later, its transcript older than its parent's, still counts.
+	listing(`,"late":{"is_internal":true}`)
+	check(t, "prs", fmt.Sprint(reconcile()), fmt.Sprint([]string{pr(1), pr(8), pr(9), pr(12)}))
+	// Another account's copy, resumed there, is the one indexed, though a subagent here is newer.
+	main := filepath.Join(antigravityDirs()[0], "brain", agyID, ".system_generated/logs/transcript.jsonl")
+	data, err := os.ReadFile(main)
+	must(t, err)
+	work := filepath.Join(os.Getenv("HOME"), ".gemini-work/antigravity-cli/brain", agyID, ".system_generated/logs/transcript.jsonl")
+	must(t, os.MkdirAll(filepath.Dir(work), 0o700))
+	must(t, os.WriteFile(work, data, 0o600))
+	must(t, os.Chtimes(main, old, old))
+	must(t, os.Chtimes(work, old.Add(time.Hour), old.Add(time.Hour)))
+	reconcile()
 	e, err := ReadEntry(indexPath("antigravity", "", agyID))
 	must(t, err)
-	check(t, "prs", fmt.Sprint(e.PRs), fmt.Sprint([]string{pr(1), pr(2), pr(8), pr(9)}))
+	check(t, "copy", e.Source, work)
+	must(t, os.RemoveAll(filepath.Join(os.Getenv("HOME"), ".gemini-work")))
+	// A subagent that can't be read fails the run rather than lose its PRs.
+	must(t, os.Chmod(filepath.Join(antigravityDirs()[0], "brain/helper"), 0))
+	t.Cleanup(func() { os.Chmod(filepath.Join(antigravityDirs()[0], "brain/helper"), 0o700) })
+	if reconcileAll(false, "antigravity") {
+		t.Error("an unreadable subagent was taken for none")
+	}
 }
 
 func TestRunningAntigravity(t *testing.T) {
