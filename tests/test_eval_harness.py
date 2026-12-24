@@ -191,6 +191,9 @@ def test_corpus_loads_and_is_well_formed():
     assert len(corpus) >= 10  # ~10-15 curated samples
     for s in corpus:
         assert s.capture.strip(), f"{s.name}: empty capture"
+        if s.bootstrap:  # a session-summary read: no badge fields, only the summary
+            assert s.expected.get("summary"), f"{s.name}: bootstrap without a summary"
+            continue
         assert s.expected.get("tool") in _VALID_TOOL, f"{s.name}: bad tool"
         # "unknown" only where the sample pins an unread parse, the one honest use of it.
         assert s.expected.get("activity") in _VALID_ACTIVITY or (
