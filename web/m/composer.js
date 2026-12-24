@@ -17,16 +17,27 @@ const VOID_TAGS = new Set(["AREA", "BASE", "BR", "COL", "EMBED", "HR", "IMG", "I
 const PARA_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "PRE", "HR"]);
 const LINE_TAGS = new Set(["DIV", "LI", "TR", "TABLE", "SECTION", "ARTICLE", "HEADER", "FOOTER", "FIGURE", "FIGCAPTION", "DT", "DD", "UL", "OL"]);
 const MIME_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
+// WHATWG HTML5 §13.2.5.80 Windows-1252 C1 numeric reference table (0x80–0x9F).
+const WIN1252 = "\u20AC\u0081\u201A\u0192\u201E\u2026\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\u008D\u017D\u008F\u0090\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u02DC\u2122\u0161\u203A\u0153\u009D\u017E\u0178";
+// Official WHATWG legacy named references allowed without a trailing semicolon.
+const LEGACY_NO_SEMI = new Set("amp AMP lt LT gt GT quot QUOT copy COPY reg REG nbsp iexcl cent pound curren yen brvbar sect uml ordf laquo not shy macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml".split(" "));
 let _htmlUnescape = null;
-function decodeEntities(text) {
+function decodeEntities(text, inAttr = false) {
   if (!_htmlUnescape && typeof MarkdownIt === "function") _htmlUnescape = new MarkdownIt().utils.unescapeAll;
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (full, body) => {
-    if (_htmlUnescape) return _htmlUnescape(full).replace(/\u00A0/g, " ");
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*)(;?)/gi, (full, body, semi, offset) => {
     if (body[0] === "#") {
       const code = body[1]?.toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full;
+      if (!Number.isFinite(code)) return full;
+      if (code >= 0x80 && code <= 0x9f) return WIN1252[code - 0x80];
+      if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return "\uFFFD";
+      return String.fromCodePoint(code).replace(/\u00A0/g, " ");
     }
-    return full;
+    if (!semi) {
+      if (!LEGACY_NO_SEMI.has(body)) return full;
+      if (inAttr && text[offset + full.length] === "=") return full;
+    }
+    const token = semi ? full : `${full};`;
+    return _htmlUnescape ? _htmlUnescape(token).replace(/\u00A0/g, " ") : full;
   });
 }
 function parseAttrs(raw) {
@@ -34,7 +45,7 @@ function parseAttrs(raw) {
   const re = /([^\s=/>"'`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
   let match;
   while ((match = re.exec(raw))) {
-    attrs[match[1].toLowerCase()] = decodeEntities(match[2] ?? match[3] ?? match[4] ?? "");
+    attrs[match[1].toLowerCase()] = decodeEntities(match[2] ?? match[3] ?? match[4] ?? "", true);
   }
   return attrs;
 }
@@ -525,34 +536,37 @@ export class Composer {
     this.insert(document.createTextNode(plain));
   }
   pasteHtmlParts(parts) {
+    // If an image-only HTML paste replaces a non-collapsed text selection, keep a copy of the
+    // replaced selection so it can be restored if every pasted image fails/skips with no alt.
+    const hasText = parts.some((p) => p.text);
+    const active = !hasText ? this.activeRange() : null;
+    let savedSelection = active && !active.collapsed && typeof active.cloneContents === "function"
+      ? active.cloneContents() : null;
     const queue = [];
-    let candidates = 0, capped = false, failed = 0, tooLarge = 0;
+    let candidates = 0, capped = false, failed = 0, tooLarge = 0, attachedAny = false;
     for (const part of parts) {
       if (part.text) { this.insert(document.createTextNode(part.text)); continue; }
       const surviving = this.files.size - this.selectedFileCount();
       if (surviving >= this.max || candidates >= MAX_PASTE_CANDIDATES) { capped = true; continue; }
       if (/^data:/i.test(part.src)) {
-        const decoded = decodeDataImage(part.src);
-        if (decoded?.skip) continue;
-        // If no earlier remote fetch is pending, handle inline right away; otherwise queue
-        // behind earlier images so paste order decides which images keep remaining slots.
+        // When no earlier remote image is queued, decode inline now; otherwise defer decoding
+        // into pump()'s bounded window so excess embedded images are never decoded up front.
         if (!queue.length) {
+          const decoded = decodeDataImage(part.src);
+          if (decoded?.skip) continue;
           if (decoded?.tooLarge) { tooLarge++; continue; }
           if (decoded?.file) {
             if (this.files.size - this.selectedFileCount() >= this.max) { capped = true; continue; }
-            if (this.validFile(decoded.file)) this.insert(this.chip(decoded.file));
+            if (this.validFile(decoded.file)) { this.insert(this.chip(decoded.file)); attachedAny = true; }
           } else {
-            if (part.alt) this.insert(document.createTextNode(part.alt));
+            if (part.alt) { this.insert(document.createTextNode(part.alt)); attachedAny = true; }
             failed++;
           }
           continue;
         }
         const job = this.loadingChip(part.src, part.alt);
+        job.isData = true;
         this.insert(job.placeholder);
-        job.settled = true;
-        if (decoded?.tooLarge) job.error = Object.assign(new Error("image too large"), { status: 413 });
-        else if (decoded?.file) job.result = decoded;
-        else job.error = new Error("invalid data image");
         queue.push(job);
         candidates++;
         continue;
@@ -573,11 +587,19 @@ export class Composer {
       return;
     }
     let next = 0, commitAt = 0, inFlight = 0, limitHit = false, reported = false;
+    const restoreSaved = (placeholder) => {
+      if (!savedSelection || attachedAny) return;
+      placeholder.before(savedSelection);
+      savedSelection = null;
+    };
     const dropFrom = (start) => {
       for (let i = start; i < queue.length; i++) {
         const item = queue[i], owner = item.owner;
         item.result = null;
-        if (owner.pending.has(item.placeholder)) owner.drop(item.placeholder);
+        if (owner.pending.has(item.placeholder)) {
+          if (i === queue.length - 1) restoreSaved(item.placeholder);
+          owner.drop(item.placeholder);
+        }
       }
     };
     const finishIfDone = () => {
@@ -588,10 +610,11 @@ export class Composer {
       if (tooLarge) owner.reportTooLarge(tooLarge);
       if (failed) owner.reportPasteFailed(failed);
     };
-    // Commit settled jobs strictly in paste order and bound how far downloads run ahead of
-    // commitAt to the remaining attachment slots (at most PASTE_CONCURRENCY).
+    // Commit settled jobs strictly in paste order and bound how far downloads/decodes run
+    // ahead of commitAt to the remaining attachment slots (at most PASTE_CONCURRENCY).
     const commitInOrder = () => {
       while (commitAt < queue.length && queue[commitAt].settled) {
+        const isLast = commitAt === queue.length - 1;
         const job = queue[commitAt++];
         const owner = job.owner;
         const result = job.result;
@@ -600,21 +623,40 @@ export class Composer {
         if (job.aborted) { owner.pending.delete(job.placeholder); continue; }
         owner.pending.delete(job.placeholder);
         if (job.error) {
+          if (job.alt) attachedAny = true;
+          else if (isLast) restoreSaved(job.placeholder);
           owner.failPlaceholder(job);
           if (job.error?.status === 413) tooLarge++; else failed++;
           continue;
         }
-        if (result?.skip) { owner.drop(job.placeholder); continue; }
+        if (result?.skip) {
+          if (isLast) restoreSaved(job.placeholder);
+          owner.drop(job.placeholder);
+          continue;
+        }
         const file = result?.file;
-        if (!file) { owner.failPlaceholder(job); failed++; continue; }
+        if (!file) {
+          if (job.alt) attachedAny = true;
+          else if (isLast) restoreSaved(job.placeholder);
+          owner.failPlaceholder(job);
+          failed++;
+          continue;
+        }
         if (owner.files.size >= owner.max) {
           limitHit = true;
+          if (isLast) restoreSaved(job.placeholder);
           owner.drop(job.placeholder);
           dropFrom(commitAt);
           commitAt = queue.length;
           break;
         }
-        if (!owner.validFile(file)) { owner.drop(job.placeholder); continue; }
+        if (!owner.validFile(file)) {
+          if (isLast) restoreSaved(job.placeholder);
+          owner.drop(job.placeholder);
+          continue;
+        }
+        attachedAny = true;
+        savedSelection = null;
         job.placeholder.replaceWith(owner.chip(file));
         owner.edited();
         if (owner.files.size >= owner.max && queue.slice(commitAt).some((q) => q.owner.pending.has(q.placeholder))) {
@@ -635,9 +677,24 @@ export class Composer {
           job.settled = true; next++; commitInOrder(); continue;
         }
         const slots = Math.max(0, owner.max - owner.files.size);
+        if (slots === 0) {
+          limitHit = true;
+          dropFrom(commitAt);
+          commitAt = queue.length;
+          break;
+        }
         const windowSize = Math.min(PASTE_CONCURRENCY, slots);
-        if (windowSize === 0 || inFlight >= windowSize || next - commitAt >= windowSize) break;
+        if (inFlight >= windowSize || next - commitAt >= windowSize) break;
         next++;
+        if (job.isData) {
+          const decoded = decodeDataImage(job.src);
+          if (decoded?.tooLarge) job.error = Object.assign(new Error("image too large"), { status: 413 });
+          else if (decoded) job.result = decoded;
+          else job.error = new Error("invalid data image");
+          job.settled = true;
+          commitInOrder();
+          continue;
+        }
         inFlight++;
         owner.fetchImage(job.src, { signal: job.ctl.signal }).then(
           (res) => { job.result = res; },

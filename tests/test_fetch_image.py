@@ -182,7 +182,7 @@ def test_redirect_loop_and_malformed_location_are_rejected():
     assert exc.value.status == 502
 
     bad_redirect = httpx.MockTransport(
-        lambda _req: httpx.Response(302, headers={"location": "http://[::1/bad"})
+        lambda _req: httpx.Response(302, headers={"location": "https://foo[bar]/"})
     )
     with pytest.raises(fetch_image.FetchImageError) as exc2:
         asyncio.run(fetch_image.fetch(
@@ -191,6 +191,7 @@ def test_redirect_loop_and_malformed_location_are_rejected():
             transport=bad_redirect,
         ))
     assert exc2.value.status == 502
+    assert "invalid redirect location" in exc2.value.detail
 
 
 def test_corrupt_and_compressed_and_non_raster_responses_are_rejected():

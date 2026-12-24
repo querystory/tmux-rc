@@ -34,7 +34,7 @@ function withDom(fn) {
       this.parentNode = null;
     }
     _attach(nodes, index) {
-      const flat = nodes.filter(Boolean);
+      const flat = nodes.flatMap((n) => (n?.nodeType === 11 ? [...n.childNodes] : n ? [n] : []));
       for (const n of flat) n.remove();
       for (const n of flat) n.parentNode = this;
       this.childNodes.splice(index, 0, ...flat);
@@ -56,6 +56,15 @@ function withDom(fn) {
     selectNodeContents(node) { this.startContainer = this.endContainer = node; this.startOffset = 0; this.endOffset = node.childNodes.length; }
     collapse(toStart) { if (toStart) { this.endContainer = this.startContainer; this.endOffset = this.startOffset; } else { this.startContainer = this.endContainer; this.startOffset = this.endOffset; } }
     cloneRange() { return Object.assign(new FakeRange(), this); }
+    cloneContents() {
+      const frag = new FakeNode(11, "#document-fragment");
+      if (!this.collapsed && this.startContainer === this.endContainer) {
+        for (const k of this.startContainer.childNodes.slice(this.startOffset, this.endOffset)) {
+          frag.append(new FakeNode(k.nodeType, k.nodeName, k.nodeValue));
+        }
+      }
+      return frag;
+    }
     setStart(node, offset) { this.startContainer = node; this.startOffset = offset; }
     setStartAfter(node) { this.startContainer = node.parentNode; this.startOffset = node.parentNode.childNodes.indexOf(node) + 1; }
     intersectsNode(node) {
@@ -110,7 +119,7 @@ test("extractHtmlParts preserves text/image order, decodes full HTML5 entities, 
   const html = `
     <!--StartFragment-->
     <style>.hidden { color: red; }</style>
-    <p>Ji&rcaron;&iacute; at Caf&eacute; &amp; &Eacute;clair: <strong>pi&ntilde;ata</strong> &mdash; 10&deg;C (&uuml;ber).</p>
+    <p>Ji&rcaron;&iacute; at Caf&eacute &amp; &Eacute;clair: <strong>pi&ntilde;ata</strong> &#128;5 (&#x80;5) &copy 2026 &mdash; 10&deg;C (&uuml;ber).</p>
     <div style="display:none"><img src="https://cdn.example.org/hidden.png"><p>secret</p></div>
     <table><tr><td>
       <p>Chart below:</p>
@@ -124,7 +133,7 @@ test("extractHtmlParts preserves text/image order, decodes full HTML5 entities, 
   `;
   const parts = extractHtmlParts(html, { origin: "http://127.0.0.1:18030" });
   assert.deepEqual(parts, [
-    { text: "Ji\u0159\u00ED at Caf\u00E9 & \u00C9clair: pi\u00F1ata \u2014 10\u00B0C (\u00FCber).\n\nChart below:\n\n" },
+    { text: "Ji\u0159\u00ED at Caf\u00E9 & \u00C9clair: pi\u00F1ata \u20AC5 (\u20AC5) \u00A9 2026 \u2014 10\u00B0C (\u00FCber).\n\nChart below:\n\n" },
     { src: "https://cdn.example.org/rain.png", alt: "Rain chart" },
     { text: " *\n\nLook at " },
     { src: REAL_PNG_DATA, alt: "dot" },
@@ -323,21 +332,69 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
     assert.deepEqual(started, ["https://cdn.example.org/first.png"]); // later candidates never fetched!
     assert.equal(orderErrors.length, 1);
 
-    // 2b. Mixed paste [remote, data:] with 1 slot left keeps earlier remote image ahead of embedded data:.
+    // 2b. Mixed paste [remote, data:, data:] with 1 slot left keeps earlier remote image AND
+    //     never decodes queued embedded data: images while remote is pending or after it wins.
     let finishRemote;
-    const mixed = new Composer(() => {}, () => {}, {
+    const origAtob2 = globalThis.atob;
+    let deferredAtobCalls = 0;
+    globalThis.atob = (...args) => { deferredAtobCalls++; return origAtob2(...args); };
+    try {
+      const mixed = new Composer(() => {}, () => {}, {
+        max: 1,
+        images: true,
+        fetchImage: () => new Promise((r) => { finishRemote = () => r({ file: mkFile("remote.png") }); }),
+      });
+      mixed.paste({
+        getData: (t) => (t === "text/html"
+          ? `<img src="https://cdn.example.org/remote.png"><img src="${REAL_PNG_DATA}"><img src="${REAL_PNG_DATA}">`
+          : ""),
+        files: [],
+      });
+      assert.equal(mixed.files.size, 0);
+      assert.equal(deferredAtobCalls, 0); // not decoded while remote is pending
+      finishRemote();
+      await waitTick();
+      assert.deepEqual(mixed.segments().filter((s) => s.file).map((s) => s.file.name), ["remote.png"]);
+      assert.equal(deferredAtobCalls, 0); // never decoded after remote took the only slot
+    } finally { globalThis.atob = origAtob2; }
+
+    // 2c. Zero-slot unblock: paste 2 remote images with 1 slot left, fill the slot manually,
+    //     let image #1 fail -> image #2 is dropped cleanly and loading becomes false.
+    let failFirst;
+    const unblockErrors = [];
+    const unblock = new Composer(() => {}, (m) => unblockErrors.push(m), {
       max: 1,
       images: true,
-      fetchImage: () => new Promise((r) => { finishRemote = () => r({ file: mkFile("remote.png") }); }),
+      fetchImage: (src) => (src.includes("one")
+        ? new Promise((_r, rej) => { failFirst = () => rej(new Error("403")); })
+        : Promise.resolve({ file: mkFile("two.png") })),
     });
-    mixed.paste({
-      getData: (t) => (t === "text/html" ? `<img src="https://cdn.example.org/remote.png"><img src="${REAL_PNG_DATA}">` : ""),
+    unblock.paste({
+      getData: (t) => (t === "text/html" ? '<img src="https://cdn.example.org/one.png"><img src="https://cdn.example.org/two.png">' : ""),
       files: [],
     });
-    assert.equal(mixed.files.size, 0); // embedded data: waits behind earlier remote image
-    finishRemote();
+    unblock.attach(mkFile("manual.png")); // fills the only slot while remote #1 is in flight
+    failFirst();
     await waitTick();
-    assert.deepEqual(mixed.segments().filter((s) => s.file).map((s) => s.file.name), ["remote.png"]);
+    assert.equal(unblock.loading, false); // Send is unblocked!
+    assert.deepEqual(unblock.segments().filter((s) => s.file).map((s) => s.file.name), ["manual.png"]);
+    assert.ok(unblockErrors.some((e) => /At most 1 images/.test(e)));
+
+    // 2d. Image-only HTML paste over selected text restores the selected text when the image fails with no alt.
+    const keepSel = new Composer(() => {}, () => {}, {
+      fetchImage: () => Promise.reject(new Error("415")),
+    });
+    keepSel.insert(document.createTextNode("Keep selected text"));
+    const selRange = document.createRange();
+    selRange.selectNodeContents(keepSel.editor);
+    selection.addRange(selRange);
+    keepSel.paste({
+      getData: (t) => (t === "text/html" ? '<img src="https://private.example.org/auth.png">' : ""),
+      files: [],
+    });
+    await waitTick();
+    assert.equal(keepSel.loading, false);
+    assert.deepEqual(keepSel.segments(), [{ text: "Keep selected text" }]);
 
     // 3. Selecting all existing attachments at `max` and pasting replaces them cleanly;
     //    rejected paste (e.g. HEIC in Live Chat) leaves selected text intact.
