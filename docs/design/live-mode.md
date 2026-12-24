@@ -57,7 +57,7 @@ A caption comes only once the words are transcribed, so the phone also listens f
 (`web/m/bargein.js`). Its echo-cancelled mic counts as the user talking when a 20 ms frame is
 well above both the room's noise floor and the share of Live's own voice that comes back
 through the speaker. The echo share is learned while the user is silent; the floor too, and
-also from a level that stays steady, or lasts 10 s without a pause, so a fan that starts
+also from a level that stays steady, or stays loud for 10 s without a single quiet moment, so a fan that starts
 mid-call becomes the room. A fixed loudness bar was tried and
 dropped: it never heard a quiet speaker. The first such frame ducks Live; a quarter second
 more stops everything playing. The reply that was cut keeps streaming in, because GPT-Live

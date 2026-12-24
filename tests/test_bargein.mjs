@@ -115,3 +115,14 @@ test("a fluctuating noise that outlasts any speech becomes the room", () => {
   assert.deepEqual(acts.map(([act]) => act), ["duck", "stop", "ended"]);
   assert.ok(acts[2][1] * FRAME_S < 12, `ended at ${acts[2][1] * FRAME_S} s`);
 });
+
+test("a long request with short pauses between its words is speech, not the room", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 25; i++) heard(0.001, 0);
+  for (let i = 0; i < 20; i++) { const act = heard(0.05, 0.01); if (act) acts.push(act); }
+  for (let i = 0; i < 1000; i++) {  // twenty seconds: words of 0.06/0.025, 180 ms pauses
+    const t = i % 30, level = t < 21 ? (Math.floor(t / 5) % 2 ? 0.025 : 0.06) : 0.001;
+    const act = heard(level, 0, FRAME_S, false); if (act) acts.push(act);
+  }
+  assert.deepEqual(acts, ["duck", "stop"]);
+});
