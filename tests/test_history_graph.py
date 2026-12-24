@@ -17,7 +17,7 @@ TASKS = ("Fix the login form", "Add dark tiles", "Speed up search", "Write the i
          "Plan the spring release", "Tidy the settings page")
 
 
-def entry(root, harness, sid, size=10**5, parent=None, typed=0, ran=0, **meta):
+def entry(root, harness, sid, size=10**5, parent=None, typed=0, ran=0, age=None, **meta):
     """One index entry with `typed` messages a person typed and `ran` a program sent, and a
     transcript of `size` bytes where its harness keeps one."""
     sessions = root / "sessions" / "2026" / "12" / "01"  # Codex's layout, which it globs
@@ -25,7 +25,7 @@ def entry(root, harness, sid, size=10**5, parent=None, typed=0, ran=0, **meta):
     source.parent.mkdir(parents=True, exist_ok=True)
     with source.open("wb") as f:
         f.truncate(size)  # sparse: a fixture of megabyte transcripts takes no disk
-    when = (datetime.now(UTC) - timedelta(hours=size % 97 + 1)).isoformat()
+    when = (datetime.now(UTC) - timedelta(hours=age or size % 97 + 1)).isoformat()
     meta = {"harness": harness, "session_id": sid, "source": str(source), "started": when,
             "last_active": when, **({"parent_session": parent} if parent else {}), **meta}
     path = root / "index" / harness / (parent or "") / f"{sid}.md"
@@ -183,31 +183,60 @@ def test_a_numbered_heading_takes_no_other_areas_name():
         "Warehouse East", "Warehouse East 3", "Warehouse East 2", "Warehouse East 4"]
 
 
+def git(*args):
+    return subprocess.run(["git", *map(str, args)], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def checkout(path, origin=None):
+    """A git repository at `path`, its origin set for its main worktree only."""
+    path.mkdir(parents=True)
+    git("init", "-q", path)
+    git("-C", path, "config", "extensions.worktreeConfig", "true")
+    if origin:
+        git("-C", path, "config", "--worktree", "remote.origin.url", origin)
+    return path
+
+
 def test_repositories_are_told_apart_by_identity_not_name(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
     monkeypatch.setattr(history_graph, "_temp", set)  # these checkouts sit under /tmp
-    for org in ("org-a", "org-b"):
-        checkout = tmp_path / org / "web"
-        checkout.mkdir(parents=True)
-        subprocess.run(["git", "init", "-q", str(checkout)], check=True)
-        subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin",
-                        f"https://github.com/{org}/web.git"], check=True)
-        entry(tmp_path, "claude", org, cwd=str(checkout), typed=1, branches=["idea"])
+    a = checkout(tmp_path / "org-a" / "web", "git@SSH.GITHUB.COM:org-a/web.git")
+    for org, origin in (("org-b", "org-b/web"), ("org-c", "org-b/web")):  # two clones of one
+        checkout(tmp_path / org / "web", f"https://github.com/{origin}.git")
+    for sid in ("org-a", "org-b", "org-c"):
+        entry(tmp_path, "claude", sid, cwd=str(tmp_path / sid / "web"), typed=1,
+              branches=["idea"])
     # A worktree of org-a's checkout that fetches from a fork is still org-a's repository.
     fork = tmp_path / "org-a" / "web-fork"
-    subprocess.run(["git", "-C", str(tmp_path / "org-a" / "web"), "worktree", "add", "-q",
-                    "--orphan", "-b", "fork", str(fork)], check=True)
-    subprocess.run(["git", "-C", str(fork), "config", "extensions.worktreeConfig", "true"],
-                   check=True)
-    subprocess.run(["git", "-C", str(fork), "config", "--worktree", "remote.origin.url",
-                    "https://github.com/someone/web-fork.git"], check=True)
+    git("-C", a, "worktree", "add", "-q", "--orphan", "-b", "fork", fork)
+    git("-C", fork, "config", "--worktree", "remote.origin.url",
+        "https://github.com/someone/web-fork.git")
+    assert git("-C", fork, "remote", "get-url", "origin") != git("-C", a, "remote", "get-url",
+                                                                   "origin")
     entry(tmp_path, "claude", "forked", cwd=str(fork), typed=1, branches=["idea"])
-    # A removed worktree's session finds its checkout through its PR.
+    # Removed worktrees find their checkout through their PR, unless two clones share it.
     entry(tmp_path, "claude", "gone", cwd="/srv/removed/wt-1", typed=1, branches=["idea"],
           prs=["https://github.com/Org-A/web/pull/5"])
+    entry(tmp_path, "claude", "unsure", cwd="/srv/removed/wt-2", typed=1, branches=["idea"],
+          prs=["https://github.com/org-b/web/pull/6"])
     entry(tmp_path, "antigravity", "nowhere", typed=1)  # Antigravity may know no folder
     nodes = history_graph.sessions(7)
-    assert sorted(n["repo"] for n in nodes) == ["no folder", "web", "web", "web", "web"]
-    assert set(history_graph._edges(nodes)) == {  # org-b's "idea" is another repository's
+    assert sorted(n["repo"] for n in nodes) == ["no folder"] + ["web"] * 6
+    assert set(history_graph._edges(nodes)) == {  # "idea" elsewhere is another repository's
         ("claude:/forked", "claude:/gone"), ("claude:/forked", "claude:/org-a"),
         ("claude:/gone", "claude:/org-a")}
+
+
+def test_a_removed_worktree_joins_a_job_whose_checkout_only_an_old_root_names(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    monkeypatch.setattr(history_graph, "_temp", set)
+    d = checkout(tmp_path / "org-d" / "web", "https://github.com/org-d/web.git")
+    run = {"entrypoint": "exec", "branches": ["rv"], "ran": 1}
+    entry(tmp_path, "codex", "old", cwd=str(d), age=24 * 30, **run)  # outside the window
+    entry(tmp_path, "codex", "kid", parent="old", cwd="/srv/elsewhere")  # names no checkout
+    entry(tmp_path, "codex", "away", cwd="/srv/removed/wt-3",
+          prs=["https://github.com/org-d/web/pull/3"], **run)
+    nodes = history_graph.sessions(7)
+    assert [n["runs"] for n in nodes] == [2]  # the child and the removed worktree's run

@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import agent_history
-from .worktrees import _git
+from .worktrees import _git, repo_name
 
 W, PAD, TOP, BOX_H, GAP = 1500, 60, 150, 60, 4
 CAP = 12  # a key more sessions share links each only to the biggest, or it draws a hairball
@@ -43,15 +43,15 @@ def _repo(cwd: str) -> tuple[str, str, str] | None:
 
 @functools.cache  # per folder: a thousand gone batch folders share one surviving parent
 def _checkout(folder: Path) -> tuple[str, str, str] | None:
-    """Named by its common dir's folder, so every worktree of one repository shows one name
-    whatever remote each fetches from."""
+    """Named once per repository, from its main checkout (GitHub's name, else the folder),
+    so every worktree shows one name whatever remote each fetches from."""
     common = _git("-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common:
         return None
     origin = _git("-C", str(folder), "remote", "get-url", "origin") or ""
     top = Path(common.strip())
-    name = (top.parent if top.name == ".git" else top).name.removesuffix(".git")
-    return common.strip(), name, _remote(origin.strip())
+    main = top.parent if top.name == ".git" else top
+    return common.strip(), repo_name(str(main), top), _remote(origin.strip())
 
 
 def _remote(url: str) -> str:
@@ -59,12 +59,12 @@ def _remote(url: str) -> str:
     it names no repository."""
     if "://" in url:
         try:
-            host, path = urlsplit(url).hostname or "", urlsplit(url).path
+            host, path = (urlsplit(url).hostname or "").lower(), urlsplit(url).path
         except ValueError:  # a malformed remote is no alias
             return ""
     else:
         host, _, path = url.partition(":")
-        host = host.rpartition("@")[2]
+        host = host.rpartition("@")[2].lower()
     parts = path.strip("/").removesuffix(".git").split("/")
     host = "github.com" if host == "ssh.github.com" else host  # GitHub's SSH over 443
     return f"{host}/{parts[0]}/{parts[1]}".lower() if host and len(parts) > 1 else ""
@@ -106,8 +106,8 @@ def _place(e: dict, known: dict) -> tuple[str, str, list[str], list[str]]:
     """(repository's identity, its name, branches other than trunk, PRs) of an index entry.
     The identity, a git common dir, tells apart two repositories of one name; only the name
     is drawn. A removed sibling worktree has no checkout above it, but PRs all on one
-    repository name it, and `known` ({origin: (common dir, name)} of the checkouts seen)
-    finds that repository's checkout."""
+    repository name it, and `known` ({origin: {(common dir, name)}} of the checkouts seen)
+    finds that repository's checkout when exactly one has that origin."""
     prs, cwd = e.get("prs") or [], e.get("cwd") or ""
     found = _repo(cwd) if cwd else None
     named = {_remote(p) for p in prs} - {""}
