@@ -1073,7 +1073,7 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pan
     claims = makers(root) if root.is_dir() else []  # scratch unmounted: none, not a 500
     ids = sorted({c["session"] for c in claims if c["session"]})
     mine = {sid for sid, e in (agent_history.get_many(ids) or {}).items() if pane_of(e) == pane}
-    moved = {n for n, p in _bound(states).items() if p == pane}
+    moved = {n for n, p in bound(states).items() if p == pane}
     names = moved | {c["name"] for c in claims if c["pane"] == pane or c["updating"]
                      or not c["session"] or c["session"] in mine}
     if names and _active_index(root) is not None:

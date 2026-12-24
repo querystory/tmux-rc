@@ -1089,7 +1089,7 @@ def test_a_panes_pages_never_wait_for_the_author_search(tmp_path, monkeypatch):
     the pages known answer at once, one the search finds joins at the next ask, and only
     folders that may be the pane's are read."""
     found = threading.Event()
-    monkeypatch.setattr(agent_history, "writers", lambda _pattern, due: (
+    monkeypatch.setattr(agent_history, "writers", lambda _pattern, due, *_rest: (
         found.wait(5), {n: {"session_id": "s1"} for n in ("late", "bare") if n in due})[1])
     monkeypatch.setattr(agent_history, "get_many", lambda ids: {
         "s1": {"session_id": "s1", "running": {"tmux_pane": "%9"}}} if "s1" in ids else {})
