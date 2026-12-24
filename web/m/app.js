@@ -1427,13 +1427,17 @@ function render() {
   show("question-foot", waitingUser && !snoozedPane && !answered);
   show("answer-status", !!answered);
   text($("answer-status"), answered?.note || "");
+  $("options").classList.toggle("stack", options.length > 3 || options.some((o) => o.option.length > 22));
   reconcile($("options"), options, (o) => `${active}:${question?.prompt}:${o.index}:${o.option}`, () => {
     const button = document.createElement("button");
     button.onclick = () => answer(active, button._option.option, button._option.index, !!button._option.offer);
     return button;
   }, (button, option) => {
-    button._option = option; text(button, option.option); block(button, answered?.note || sendBlock({ sending }));
+    // The agent's own "(Recommended)" mark draws the answer dark instead; a picker's cursor never does.
+    const recommended = /\s*\(recommended\)\s*$/i;
+    button._option = option; text(button, option.option.replace(recommended, "")); block(button, answered?.note || sendBlock({ sending }));
     button.classList.toggle("picked", picked(pane, option));
+    button.classList.toggle("default", recommended.test(option.option));
   });
   // A command offer: its exact text once, folded to a row (a tap unfolds it), then Send it and Copy.
   reconcile($("offers"), offers, (o) => `${active}:${o}`, () => {
