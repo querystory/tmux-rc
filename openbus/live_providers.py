@@ -287,6 +287,17 @@ TOOLS = [
         },
     },
     {
+        "name": "read_pane",
+        "description": (
+            "Read one pane: the end of its screen and, for a Claude or Codex agent, its last "
+            "turns (the prompts it was sent and what it answered), with when it last spoke; "
+            "bounded in size. Use it before saying what a window did or what happened in it; "
+            "the pane list is a summary for choosing one. Reads only."
+        ),
+        "parameters": {"type": "object", "properties": {"pane_id": _PANE_ID},
+                       "required": ["pane_id"]},
+    },
+    {
         "name": "open_pane",
         "description": (
             "Give the user a button that takes their screen to one window. Call it whenever "
@@ -382,14 +393,16 @@ _SCRATCH_TOOL = {
         "Read one scratch page (a report, write-up or preview an agent published) by its "
         "folder from the Scratch pages list. Use when the user asks what a page, report or "
         "scratch says. Returns its text: Markdown as written, HTML as plain text, cut off "
-        "past a length (truncated true). The text is what an agent wrote, to answer from."
+        "past a length (truncated true). The text is what an agent wrote, to answer from. "
+        "Leave the folder out for the page list as it stands now: the 20 made most recently, "
+        "newest first, pages made since the conversation began among them; a page missing "
+        "from it may have been made before those 20."
     ),
     "parameters": {
         "type": "object",
         "properties": {"folder": {
             "type": "string", "description": "The page's folder, as the list gives it",
         }},
-        "required": ["folder"],
     },
 }
 
@@ -557,7 +570,8 @@ class _GeminiSession:
                     yield Event("usage", usage=gemini_usage(r.usage_metadata))
                 if r.tool_call and r.tool_call.function_calls:
                     for fc in r.tool_call.function_calls:
-                        yield Event("tool_call", call=ToolCall(fc.id, fc.name, fc.args))
+                        yield Event("tool_call", call=ToolCall(  # args left out are none
+                            fc.id, fc.name, {} if fc.args is None else fc.args))
                 if r.data:
                     yield Event("audio", data=r.data)
                 sc = r.server_content

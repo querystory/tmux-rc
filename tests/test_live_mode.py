@@ -2146,3 +2146,67 @@ def test_a_cancelled_draft_still_queued_drops_its_staged_file(tmp_path, monkeypa
     asyncio.run(main())
     assert not staged.exists()
     assert not sent
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(
+        monkeypatch, tmp_path, agent):
+    """Asked what a window did, Live had only its one-line summary. read_pane gives its screen
+    and its agent's last messages, each apart with its own timestamp (or "unknown" where it
+    has none), read by the transcript reader from a Claude or Codex file, each capped and the
+    newest kept within the bound; a pane without one gives its screen alone. The pane is the
+    asked id exactly, never a window named like it."""
+    monkeypatch.setattr(L.time, "time", lambda: 1767326400.0)  # 2026-01-02T04:00:00Z
+    log = tmp_path / "t.jsonl"
+    def entry(i):  # turn i, spoken at 03:i0 and, for an agent, once more at 03:i5
+        who = "user" if i % 2 == 0 else "assistant"
+        text = "w" * 2000 + f" end of turn {i}"
+        def record(minute, said):
+            if agent == "codex":
+                kind = "user_message" if who == "user" else "agent_message"
+                return {"timestamp": f"2026-01-02T03:{minute:02d}:{minute:02d}.5Z",
+                        "type": "event_msg",
+                        "payload": {"type": kind, "message": said}}
+            return {"type": who, "timestamp": f"2026-01-02T03:{minute:02d}:{minute:02d}.5Z",
+                    "origin": {"kind": "human"}, "message": {"role": who, "content":
+                    said if who == "user" else [{"type": "text", "text": said}]}}
+        said = [record(i * 4, text)] + ([record(i * 4 + 2, f"and again {i}")] if who ==
+                                        "assistant" else [])
+        return "\n".join(map(json.dumps, said))
+    undated = {"type": "user", "timestamp": "2026-01-02T03:59:00", "origin": {"kind": "human"},
+               "message": {"role": "user", "content": "the undated one"}}  # no offset
+    log.write_text("\n".join([*map(entry, range(12)), json.dumps(undated)]) + "\n")
+    other = tmp_path / "o.jsonl"  # a window named like the asked one's id, listed first
+    other.write_text(json.dumps({"type": "user", "origin": {"kind": "human"},
+                                 "message": {"role": "user", "content": "not this one"}}) + "\n")
+    def pane(pid, name):
+        return L.tmux.Pane(session="w", window_index="1", window_name=name, pane_index="0",
+                           id=pid, current_command="claude", title="")
+    panes = [pane("%3", "%1"), pane("%1", "api"), pane("%2", "docs")]
+    monkeypatch.setattr(L.tmux, "list_panes", lambda: panes)
+    monkeypatch.setattr(L.transcript, "_path",
+                        lambda p, _screen: {"%1": log, "%3": other}.get(p.id))
+    session = _Session()
+    _run(L._handle_tool_call(_WS(), session, _FC("read_pane", {"pane_id": "%1"}), _Watcher(),
+                             L._Meter("s", "a", P._DEFAULT[0])))
+    got = session.responses[0][1]
+    said = got["conversation"]
+    assert got["status"] == "ok" and got["screen"] == "one\ntwo\nthree"
+    assert "not this one" not in json.dumps(got)
+    assert got["now"] == "2026-01-02T04:00:00.000000+00:00"
+    # Each message apart, with its own time: the newest that fit (four capped turns and their
+    # short follow-ups, then an undated message, kept with its time unknown), in order.
+    assert said[-1] == {"who": "user", "text": "the undated one", "at": "unknown"}
+    assert [(t["text"].rsplit(" ", 1)[-1], t["at"]) for t in said[:-1]] == [
+        (str(turn), f"2026-01-02T03:{m:02d}:{m:02d}.5Z")
+        for turn, m in [(7, 28), (7, 30), (8, 32), (9, 36), (9, 38), (10, 40), (11, 44), (11, 46)]]
+    assert all(len(t["text"]) <= L.PANE_TURN_CHARS for t in said)
+    assert len(got["screen"]) + sum(len(t["text"]) for t in said) <= L.SCRATCH_TEXT_CHARS
+    assert [L._stamp(x) for x in ("2026-01-02T03:04:05", "2026-01-02", 1e400, "x")] == [
+        "unknown"] * 4  # no time of day, no offset, or not a date: unknown, its text kept
+    assert L._stamp("2026-01-02 03:04:05+00:00") == "2026-01-02 03:04:05+00:00"
+    assert L._stamp("2026-01-02\ud80003:04:05+00:00") == "unknown"  # a lone surrogate
+    assert L._read_pane({"pane_id": "%2"}, _Watcher(), {})["conversation"] == []
+    monkeypatch.setattr(L.transcript, "turns", lambda *_a, **_k: (_ for _ in ()).throw(TypeError))
+    assert L._read_pane({"pane_id": "%1"}, _Watcher(), {})["conversation"] == []  # damaged
+    assert L._read_pane({"pane_id": "%9"}, _Watcher(), {})["status"] == "rejected"
