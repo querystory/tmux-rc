@@ -237,7 +237,7 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
       await p.route("**/compose", async (route) => { await delivered; await route.continue(); });
       await p.route("**/api/prs/hold", async (route) => {
         const body = route.request().postDataJSON();
-        held.push(body); await route.fulfill({ json: { ...body, kind: body.until ? "later" : "held" } });
+        held.push(body); await route.fulfill({ json: { ...body, kind: body.until ? "later" : "held", at: Date.now() / 1000 } }); // as the route answers
       });
     });
     const line = page.locator(".prs-view article", { hasText: "#412" });
@@ -269,6 +269,8 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     await line.locator(".pr-hold [type=submit]").click();
     const until = () => held[0].until, shown = async () => line.locator(".pr-held").textContent(), want = async () => `Later: after ${await page.evaluate((u) => new Date(u * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), until())}: Split it.\nThen${again}`;
     await line.locator(".pr-held", { hasText: "Later: after" }).waitFor({ timeout: 5000 }); // over the demo's own hold: shown while the task waits, and after the board is read again
+    assert.equal(await shown(), await want());
+    await page.getByRole("searchbox", { name: "Find a pull request" }).dispatchEvent("input"); // redrawn, and then a reading that predates the save
     assert.equal(await shown(), await want());
     const reread = page.waitForResponse((r) => r.url().endsWith("/api/prs"));
     release();

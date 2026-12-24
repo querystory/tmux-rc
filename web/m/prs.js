@@ -91,6 +91,16 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   const holding = new Map(); // url -> the open hold form: its kind, "held" (Not yet) or "later", the head it holds and what is typed
   const sending = new Set(); // the urls whose hold is on its way
   const kept = new Map(); // url -> the hold just saved, drawn until a reading of the board has it (one begun before the save does not)
+  // Each reading of the board, and the one on screen as a hold saves, with those holds on it: while
+  // its head stands, and a Later until its time, as the board would say.
+  function keep(d) {
+    for (const p of d?.prs || []) {
+      const h = kept.get(p.url);
+      if (h && (h.head !== p.head || p.held?.at >= h.at || (h.until ?? Infinity) * 1000 <= Date.now())) kept.delete(p.url);
+      else if (h) p.held = h;
+    }
+    return d;
+  }
 
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
   // Merge pins the commit the page judged, so a push since fails the merge instead of landing unread.
@@ -119,7 +129,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
     sending.add(p.url); render(); // its fields locked, in every redraw: what is sent is what was typed
     let saved = false;
-    try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until })); saved = true; }
+    try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until })); keep(data); saved = true; }
     catch (error) { notice(`Couldn't hold it: ${error.detail || error.message}`); }
     finally {
       sending.delete(p.url);
@@ -187,7 +197,6 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     text($(".pr-behind"), stale(data?.prs || []));
   }
   function render() {
-    for (const p of data?.prs || []) { const h = kept.get(p.url); if (h?.head !== p.head || p.held?.at >= h.at) kept.delete(p.url); else p.held = h; }
     const old = new Map(nodes), query = input.value.trim(), found = data ? find(data.prs.toSorted(SORTS[sort.value][1]), query, (p) => { const live = pane(p.pane); return live ? paneName(live) : ""; }) : [];
     if (query && !folded) { folded = folds.map((d) => d.open); for (const d of folds) d.open = true; } // a match is never behind a fold
     else if (!query && folded) { folds.forEach((d, i) => { d.open = folded[i]; }); folded = null; }
@@ -218,7 +227,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (!card.isConnected || document.hidden) return;
     if (asking) { again = true; return; } // asked while an answer is on its way, which may predate a send: once more after it
     asking = true;
-    try { data = await request("/api/prs"); entries.states(data.states); failed = false; } catch { failed = true; } finally { asking = false; }
+    try { data = keep(await request("/api/prs")); entries.states(data.states); failed = false; } catch { failed = true; } finally { asking = false; }
     render();
     if (again) { again = false; return refresh(); }
     timer = setTimeout(refresh, data?.complete || failed ? POLL_MS : FIRST_MS);
