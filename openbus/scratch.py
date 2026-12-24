@@ -904,10 +904,11 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # only while nobody can say where the writer is.
     account = {p: a for a in profiles for p in a.get("panes", [])}
     searching = _writers(listed, wait=wait)
-    # An update whose pane named cannot say who revises it (a Codex pane, its daemon's, or
-    # none open) stays with its author while that runs in a pane: the reviser search takes
-    # whoever last mentioned the path, which may be an agent only reading or discussing it.
-    authors = {i["author"] for i in listed if i["pane"] not in sure}
+    # An update's reviser is the pane named, when that pane is sure (the agent's own); else
+    # its author while that runs in a pane (Codex's daemon names its own pane); else the
+    # search's, if in a pane. The search takes whoever last mentioned the path, and agents
+    # that only read or discuss a folder mention it too: an orchestrator mapping all work.
+    authors = {i["author"] for i in listed if i["updating"] and i["pane"] not in sure}
     ids = sorted(({i["session_id"] for i in listed} | authors) - {None})
     running = agent_history.get_many(ids) or {} if ids else {}
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
@@ -915,8 +916,11 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     moves = bound(states)
     for i in listed:
-        author = i["pane"] not in sure and open_in.get(i["author"]) and i["author"]
-        s = running.get(author or i["session_id"]) or {}
+        sid = i["session_id"]
+        if i["updating"]:
+            sid = None if i["pane"] in sure else next(
+                (a for a in (i["author"], sid) if open_in.get(a)), None)
+        s = running.get(sid) or {}
         # The writer's pane, if open; else the pane named, which stands when nobody can say
         # where the writer is: only the index knows it (no binary, a subagent), or the
         # process scan failed (`running_unknown`). A pending card follows its writer; one

@@ -765,6 +765,21 @@ def test_a_codex_revision_its_reviser_not_found_yet_stays_with_its_running_autho
     # Integration: #988's made_by answers in the background; the listing above is the check.
 
 
+def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_path,
+                                                                            monkeypatch):
+    # The agent in %29 revises its page and names its own pane; a Codex session in %9 that
+    # maps everyone's work mentioned the folder later: the page stays in %29.
+    monkeypatch.setattr(agent_history, "writers", lambda *_: {"page": {"session_id": "c"}})
+    monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
+        "c": {"session_id": "c", "harness": "codex", "running": {"harness": "codex"}}})
+    _folder(tmp_path, "page", time.time(), {"pane": "%29", "agent_session": "a",
+                                            "updating": "the intro"})
+    states = [{"pane_id": "%29", "tool": "antigravity", "session": "s", "activity": "running"},
+              {"pane_id": "%9", "tool": "codex", "session": "s"}]
+    items, _ = _resolved(tmp_path, states, pane_of=lambda _e: "%9")
+    assert (items["page"]["pane"], items["page"]["state"]) == ("%29", "working")
+
+
 def test_one_find_lists_scratch_and_none_means_an_empty_gallery(tmp_path, monkeypatch):
     _folder(tmp_path, "a", 1000)
     _folder(tmp_path, "b", 1000).joinpath(".git").mkdir()

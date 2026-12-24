@@ -316,8 +316,10 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   its own `$TMUX_PANE`, since the subagent runs in that pane; a worker in another pane
   rewrites it with its own when it starts. A folder only Codex's daemon could have named
   is searched for among Codex sessions, never a Claude session that merely read or
-  discussed it; and while such a page is being updated, it stays with its author's pane
-  as long as that session runs, rather than wait on the search for a reviser.
+  discussed it. A page being updated stays in the pane its `meta.json` names when that is
+  the agent's own (not Codex's), else with its author while that session runs in a pane:
+  the search takes whoever last mentioned the folder, and an agent that maps everyone's
+  work mentions every folder.
 
 The reasoning behind the gallery, the sandbox, the sidecars and the archive is in the
 [design note](design/scratch-previews.md).
