@@ -864,7 +864,9 @@ def owner(page: dict, states: list[dict]) -> dict | None:
     chain, sid = set(), page["session_id"]
     while sid and sid not in chain:  # up through the subagents, each indexed under its parent
         chain.add(sid)
-        sid = Path((agent_history.indexed([sid]).get(sid) or {}).get("entry", "")).parent.name
+        rec = agent_history.indexed([sid]).get(sid) or {}
+        up = Path(rec.get("entry", "")).parent.name  # a top entry sits in its harness's folder
+        sid = up if up != rec.get("harness") else ""
     claims = [e for r in runs() for e in everyone(r) if e.get("session") in chain
               and (e.get("made") or {}).get(page["name"]) == page["inode"]
               and not (e.get("fresh") and began(e["session"]) < e["fresh"])]
