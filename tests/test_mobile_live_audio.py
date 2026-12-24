@@ -1189,10 +1189,14 @@ ctx.currentTime = 5;  // 5 to 11, in seconds-long chunks: what played at 5.3 is 
 const second = Buffer.from(new Int16Array(16000).fill(3000).buffer).toString('base64');
 for (let i = 0; i < 6; i++) sockets[0].onmessage({data: JSON.stringify(
   {type: 'audio', data: second, sample_rate: 16000})});
-const audio = () => sockets[0].sent.filter((m) => JSON.parse(m).action === 'audio').length;
-const before = audio();
+const audio = () => sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'audio');
+const before = audio().length;
 ctx.currentTime = 7.7; mic(0.3, 5.3, 288);
-assert.ok(audio() > before, 'the speech is sent');
+const pcm = audio().slice(before).flatMap((m) => [...new Int16Array(
+  Uint8Array.from(Buffer.from(m.data, 'base64')).buffer)]);
+const speech = pcm.filter((v) => v === 9830).length;  // 0.3 as PCM; the rest is the room's
+assert.ok(speech >= 288 * 16 - 640 && pcm.every((v) => v === 9830 || v === 32),
+          `the speech is sent whole: ${speech}`);  // all but what waits for the next 40 ms batch
 assert.ok(!ctx.sources.at(-1).stopped, 'the reply plays on');
 // Another reply with a 0.1 s pause, its second part already queued; the user's speech over
 // its first part is handed over in the pause.
