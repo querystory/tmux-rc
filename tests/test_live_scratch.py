@@ -4,6 +4,8 @@ pages only."""
 
 import json
 import os
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -29,7 +31,7 @@ def _folder(root, name, page, body, meta=None, at=1000.0):
 @pytest.fixture
 def root(monkeypatch, tmp_path):
     monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path))
-    monkeypatch.setattr(scratch, "_writers", lambda todo: None)  # no transcript search
+    monkeypatch.setattr(scratch, "_writers", lambda _todo, **_: set())  # no transcript search
     monkeypatch.setattr(L, "_audit", lambda *a, **k: None)
     return tmp_path
 
@@ -49,10 +51,52 @@ def test_prompt_lists_pages_with_the_pane_that_made_them(root):
     pages = prompt.split("# Scratch pages (newest first)\n\n")[1].splitlines()
     assert pages[0].startswith('- folder "flaky-report": "Flaky tests" — "Which tests fail and '
                                'why" — made in "work · claude in dev" (id=%1) — ')
-    assert pages[0].endswith(" ago")
+    # No creation stamp of its own: a rewrite would move its file times, so only its last
+    # write is known.
+    assert pages[0].endswith(" — created unknown, updated 1970-01-01T00:33:20.000000+00:00")
     # A title's or name's newline can't forge a line of its own; no pane, no maker claimed.
     assert pages[1].startswith('- folder "old\\u2028mock": "Login mock - folder forged" — ')
-    assert len(pages) == 2 and "made" not in pages[1]
+    assert len(pages) == 2 and "made in" not in pages[1]
+
+
+def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(root):
+    """An overview led with pages a timer refreshes, which the list showed only by their last
+    update, the same as pages just made. Each now says when it was created too."""
+    now = time.time()
+    _folder(root, "price-board", "index.md", "# Prices", {"created": "2026-01-02T03:04:05Z"},
+            at=now - 120)
+    (root / "launch-notes").mkdir()  # its meta.json only: the page not written yet
+    (root / "launch-notes" / "meta.json").write_text(json.dumps({"title": "Launch notes"}))
+    pages = L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1]
+    refreshed, making = pages.splitlines()[1], pages.splitlines()[0]
+    assert refreshed.startswith('- folder "price-board"') and " — created " in refreshed
+    assert " — created 2026-01-02T03:04:05.000000+00:00 (" in refreshed  # its stamp, not a file's
+    assert refreshed.endswith(", updated " + L._iso(now - 120))
+    assert making.endswith(", still being made")
+    assert _read({"folder": "launch-notes"})["reason"].startswith("still being made")
+    listed = _read({})  # no folder: the list as it stands now
+    assert listed["status"] == "ok" and listed["pages"][0].startswith('- folder "launch-notes"')
+    session = _Session()  # not even an object: refused, never read as "no folder"
+    _run(L._handle_tool_call(_WS(), session, _FC("read_scratch", []), _W(), _METER))
+    assert session.responses[0][1]["status"] == "rejected"
+    assert _read({"folder": None})["status"] == "rejected"
+    session = _Session()  # None (a provider's undecodable arguments): refused too
+    _run(L._handle_tool_call(_WS(), session, _FC("read_scratch", None), _W(), _METER))
+    assert session.responses[0][1]["status"] == "rejected"
+
+
+def test_gemini_arguments_left_out_are_none():
+    """Gemini gives a call with no arguments None; its adapter makes that {}, which the page
+    lookup reads as no folder."""
+    call = SimpleNamespace(id="c1", name="read_scratch", args=None)
+    class SDK:
+        async def receive(self):
+            yield SimpleNamespace(usage_metadata=None, data=None, server_content=None,
+                                  tool_call=SimpleNamespace(function_calls=[call]))
+    async def first():
+        async for ev in live_providers._GeminiSession(SDK(), images=False).events():
+            return ev
+    assert _run(first()).call.args == {}
 
 
 def test_without_scratch_there_is_no_list_and_no_tool(monkeypatch, tmp_path):
@@ -105,3 +149,39 @@ def test_read_scratch_refuses_what_is_not_one_folder(root, monkeypatch):
         raise PermissionError
     monkeypatch.setattr(L.scratch_sidecars, "text", unreadable)
     assert _read({"folder": "notes"}) == {"status": "error", "reason": "the page could not be read"}
+
+
+def test_pages_refreshed_since_cannot_crowd_a_new_page_out_of_the_lookup(root):
+    """The list Live gets at connect is the most recently updated; looked up mid-conversation
+    it is the most recently created, so twenty older pages rewritten since do not push a new
+    report past the cap."""
+    now = time.time()
+    _folder(root, "new-report", "index.md", "# New", {"created": "2026-12-23T12:00:00Z"},
+            at=now - 600)
+    for i in range(L.SCRATCH_INDEX + 1):
+        _folder(root, f"board-{i}", "index.md", "# Board", {"created": "2026-01-01T00:00:00Z"},
+                at=now - i)
+    connect = L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1]
+    assert "new-report" not in connect  # by update, it is past the cap
+    assert _read({})["pages"][0].startswith('- folder "new-report"')
+
+
+def test_a_page_dated_past_what_a_date_holds_reads_as_unknown(root):
+    _folder(root, "far", "index.md", "# Far", {"created": "9999-12-31T23:59:59.999999Z"})
+    _folder(root, "epoch", "index.md", "# Epoch", {"created": "1970-01-01T00:00:00Z"})
+    prompt = L._system_prompt(_W())
+    assert '"far"' in prompt and "created unknown" in prompt
+    assert "created 1970-01-01T00:00:00.000000+00:00 (" in prompt  # a stamp of 0 is a stamp
+
+
+def test_an_edit_seconds_after_publishing_shows_and_an_earlier_file_time_does_not(root):
+    _folder(root, "fixed", "index.md", "# Fixed", {"created": "2026-01-02T03:04:05Z"},
+            at=1767323075.0)  # 30 s after its creation stamp
+    _folder(root, "stamped", "index.md", "# Stamped", {"created": "2026-01-02T03:04:05Z"},
+            at=1767323044.0)  # written a second before it stamped its creation
+    lines = L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1].splitlines()
+    fixed = next(line for line in lines if '"fixed"' in line)
+    stamped = next(line for line in lines if '"stamped"' in line)
+    assert " — created 2026-01-02T03:04:05.000000+00:00 (" in fixed
+    assert fixed.endswith(", updated 2026-01-02T03:04:35.000000+00:00")
+    assert ", updated" not in stamped

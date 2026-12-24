@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime
 from functools import lru_cache
@@ -111,10 +112,11 @@ def _codex_index(home: Path, _names: tuple, _config: tuple) -> tuple[dict, list]
     return codex_names(home), codex_status_line(home)
 
 
-def _codex_file(pane: Pane, text: str) -> Path | None:
-    """Codex's app-server, not the pane's process, holds the rollout, so the thread is the
-    id on the status bar, else the thread the pane's title names, as live._codex_pane finds
-    it: a bar cut to a phone's width, or configured without `session-id`, shows no id.
+def codex_session(pane: Pane, text: str) -> tuple[Path, str] | None:
+    """The Codex thread the pane shows, with its config dir, or None. Codex's app-server,
+    not the pane's process, holds the rollout, so the thread is the id on the status bar,
+    else the thread the pane's title names, as live._codex_pane finds it: a bar cut to a
+    phone's width, or configured without `session-id`, shows no id.
     A shell can print a captured footer, so Codex must also be running in the pane; for a
     title, which outlives Codex, in front of it (_host_tool), as no other pane is walked."""
     ids = {s for s in codex_status_segments(text) if _UUID_RE.fullmatch(s)}
@@ -125,7 +127,21 @@ def _codex_file(pane: Pane, text: str) -> Path | None:
     names, shown = _codex_index(home, _stamp(home / "session_index.jsonl"),
                                 _stamp(home / "config.toml"))
     sid = ids.pop() if one else codex_thread(names, pane.title, shown, text)
-    return sid and _codex_rollout(home, sid, _stamp(home / "sessions" / time.strftime("%Y/%m/%d")))
+    return (home, sid) if sid else None
+
+
+def _codex_file(pane: Pane, text: str) -> Path | None:
+    if not (found := codex_session(pane, text)):
+        return None
+    today = found[0] / "sessions" / time.strftime("%Y/%m/%d")
+    return _codex_rollout(*found, _stamp(today))
+
+
+def latest(rollout: Path, thread: str) -> Path:
+    """Where a Codex thread goes on: resumed, it continues in a new rollout."""
+    home = rollout.parents[4]
+    today = home / "sessions" / time.strftime("%Y/%m/%d")
+    return _codex_rollout(home, thread, _stamp(today)) or rollout
 
 
 def _text(blocks) -> str | None:
@@ -188,7 +204,23 @@ def last_reply(pane: Pane, text: str) -> str | None:
     """The agent's latest message in its current turn: a new user message clears it, so
     a reply from an earlier turn is never mistaken for what is on screen now."""
     path = _path(pane, text)
-    return path and _reply(path, _stamp(path))
+    return path and reply(path)
+
+
+def reply(path: Path) -> str | None:
+    """The same, of a transcript: the agent's closing message once it has finished."""
+    return _reply(path, _stamp(path))
+
+
+def told(path: Path) -> str:
+    """What the agent told the user in all its turns, whole: links anywhere in one count."""
+    return _told(path, _stamp(path))
+
+
+@lru_cache(maxsize=1024)
+def _told(path: Path, _stat: tuple) -> str:
+    return "\n".join(said for who, said in turns(path, 50, sys.maxsize, reader=True)
+                     if who == "assistant")
 
 
 def turn(pane: Pane, text: str) -> str | None:
@@ -329,22 +361,35 @@ def _typed(e: dict) -> bool:
         or e.get("promptSource") == "sdk"
 
 
-def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[tuple[str, str]]:
+def turns(path: Path, n: int, chars: int = 2000, reader: bool = False,
+          dated: bool = False) -> list[tuple]:
     """A Claude or Codex conversation's last `n` turns, oldest first, each as (who, text): "user"
     for a prompt a person typed, "message" for other text sent in (a peer's message, a
     task notification), "assistant" for the agent's words. Tool calls and results carry
     no text and drop out; one speaker's run of entries is one turn, its last `chars` kept.
     `reader` is the Old sessions reader's form: only the person and the agent, each tool
     call folded to one line of its name and first argument, read back past the usual tail
-    (up to _READ_MAX, uncached) until `n` turns are found or the file begins."""
-    stamp, tail = _stamp(path), _TAIL
+    (up to _READ_MAX, uncached) until `n` turns are found or the file begins. `dated` reads
+    back the same way (a long tool result can bury the request), and keeps
+    each message apart, as (who, text, its timestamp as written or None): one speaker's run
+    can span hours, and a recap dates each statement by its own message."""
+    stamp, tail, out = _stamp(path), _TAIL, None
     while True:
-        out = _turns(_entries(path, stamp) if tail == _TAIL
-                     else _entries.__wrapped__(path, stamp, tail), reader)
-        if not reader or len(out) >= n or tail >= min(stamp[1], _READ_MAX):
+        try:
+            more = _turns(_entries(path, stamp) if tail == _TAIL
+                          else _entries.__wrapped__(path, stamp, tail), reader, merge=not dated)
+        except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
+            if out is None:
+                raise
+            more = None  # a damaged older record: keep what the shorter read found
+        done = more is None or not (reader or dated) or len(more) >= n or \
+            tail >= min(stamp[1], _READ_MAX)
+        # a longer read finds no fewer, unless the file went (archived) between the reads
+        out = out if more is None or (out and len(more) < len(out)) else more
+        if done:
             return [(who, text[-chars:] if len(text) <= chars or not reader  # the reader says so
-                     else _clip(text, chars) if who == "assistant" else "..." + text[-chars:])
-                    for who, text in out[-n:]]
+                     else _clip(text, chars) if who == "assistant" else "..." + text[-chars:],
+                     *([at] if dated else [])) for who, text, at in out[-n:]]
         tail *= 8
 
 
@@ -394,7 +439,7 @@ def _unclosed(text: str) -> str:
     return fence + "\n" * bool(fence) or span
 
 
-def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
+def _turns(entries: tuple[dict, ...], reader: bool, merge: bool = True) -> list[list]:
     out: list[list[str]] = []
     for e in entries:
         who, content = _spoken(e)
@@ -405,10 +450,10 @@ def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
             text = "\n\n".join(filter(None, (_text([x]) or _tool_line(x) for x in content)))
         if not text or (reader and who == "message"):
             continue
-        if out and out[-1][0] == who:
+        if merge and out and out[-1][0] == who:
             out[-1][1] += "\n\n" + text
         else:
-            out.append([who, text])
+            out.append([who, text, e.get("timestamp")])  # Claude's and Codex's both carry one
     return out
 
 

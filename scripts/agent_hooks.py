@@ -22,6 +22,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from openbus import google_quota
+
 BIN = Path.home() / ".local/bin"
 GUARD_SRC = Path(__file__).resolve().parent / "agent_guard.py"
 GUARD = BIN / "tmux-rc-agent-guard"
@@ -35,6 +37,17 @@ HOOKS = {
     "SessionEnd":   (None, HISTORY_CMD, "agent-history hook"),
     "SubagentStop": (None, HISTORY_CMD, "agent-history hook"),
 }
+# opencode and Freehand take their hooks in their own config (agent-history/README.md):
+# without one, their sessions still arrive, only up to hours late with a reconcile.
+OTHER_HOOKS = {"opencode": ("opencode/plugin/*.[jt]s", "opencode/plugins/*.[jt]s"),
+               "freehand": ("config.json",)}
+
+
+def hook_dir(harness: str) -> Path:
+    """Where a harness's hook patterns are rooted: either's config home may be moved."""
+    if harness == "freehand":
+        return Path(os.environ.get("FREEHAND_HOME") or Path.home() / ".freehand")
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 
 
 def settings_files() -> list[Path]:
@@ -96,20 +109,32 @@ def check() -> int:
             if tools := missing(settings, event, matcher, marker):
                 tail = f" for {', '.join(tools)}" if matcher else ""
                 problems.append(f"{path}: no {event} hook ({marker}){tail}")
-    # The digest timer is its own install: without it the dashboard's Digest card just
-    # never appears, which reads as a missing feature rather than a missing setup step.
-    units = (("is-active", "tmux-rc.service", "running", "install-units"),
-             ("is-enabled", "tmux-rc-digest.timer", "enabled", "install-digest"))
-    for verb, unit, state, fix in units:
-        query = ["systemctl", "--user", verb, "--quiet", unit]
-        if not shutil.which("systemctl") or subprocess.run(query, check=False).returncode:
-            problems.append(f"{unit} is not {state} (make {fix})")
+    for harness, patterns in OTHER_HOOKS.items():
+        hook = f"agent-history hook {harness}"
+        files = [f for p in patterns for f in hook_dir(harness).glob(p)]
+        if shutil.which(harness) and not any(hook in f.read_text() for f in files):
+            problems.append(f"{harness} never runs `{hook}` (agent-history/README.md)")
+    def unit_is(verb: str, unit: str) -> bool:
+        return bool(shutil.which("systemctl")) and not subprocess.run(
+            ["systemctl", "--user", verb, "--quiet", unit], check=False).returncode
+
+    if not unit_is("is-active", "tmux-rc.service"):
+        problems.append("tmux-rc.service is not running (make install-units)")
+    # Said, or the Digest card that never appears reads as a missing feature. Never a
+    # problem: the digest is made of GitHub pull requests, and not everyone uses GitHub.
+    if not unit_is("is-enabled", "tmux-rc-digest.timer"):
+        print("optional: tmux-rc-digest.timer is not enabled (make install-digest; needs gh "
+              "signed in, docs/getting-started.md)")
     for p in problems:
         print(f"MISSING  {p}")
+    # Advice, not a missing setup step, so it fails nothing (docs/agent-setup.md, agy).
+    if google_quota.credits_off():
+        print("WARN     agy leaves Google One AI credits unused on its personal login: set "
+              f'"useG1Credits": true in {google_quota.settings()}')
     if problems:
         print("Fix with `make install-agent-hooks`, or the make target named beside a unit.")
         return 1
-    print("ok: agent hooks, guard, agent-history, tmux-rc.service and the digest timer are set up")
+    print("ok: nothing tmux-rc needs on this host is missing")
     return 0
 
 

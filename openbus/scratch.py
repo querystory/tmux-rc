@@ -2,10 +2,11 @@
 each card saying who made it and linking to that pane while it is still open
 (docs/deploy/previews.md).
 
-Who made a folder comes from its meta.json "pane" while that pane lives, unless Codex may
-have written it: a Codex pane, or the pane a Codex app-server daemon was started from
-(daemon_panes), which every Codex session names as its own. Otherwise the
-agent transcripts are searched for the folder's path, once per folder: a found author
+Who made a folder is the agent session whose transcript wrote its path, found where that
+session runs now; its meta.json "pane" stands only until that session is found, or while
+nobody can say where it runs. Never at all once Codex may have written it: a Codex pane, or
+the pane a Codex app-server daemon was started from (daemon_panes), which every Codex
+session names as its own. The transcripts are searched once per folder: a found author
 never changes, so its session id goes into the folder's meta.json (marked generated, like
 a description) and is never searched for again; a miss is retried after a while, since
 agent-history indexes a session only some time after it starts."""
@@ -14,6 +15,7 @@ import contextlib
 import ctypes
 import errno
 import fcntl
+import functools
 import json
 import logging
 import os
@@ -42,6 +44,9 @@ _MENTION = r"(scratch|SCRATCH_[A-Z_]+)/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
 _RETRY = 600
 _FRESH = 86400  # a miss is retried while its folder is this young: after that, never found
 _LOCK = threading.Lock()
+SEARCHER = "scratch-writers"  # the author search's thread
+_QUEUE = threading.Lock()
+_queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
 _ACT = threading.Lock()  # one Archive, Restore or Delete batch at a time
 _BIND = threading.Lock()  # one bind() read-merge-replace at a time
 _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors, descriptions)
@@ -135,7 +140,8 @@ def _meta(folder: Path) -> dict | None:
         return None
     if not isinstance(meta, dict):
         return None
-    return {k: v.strip() for k, v in meta.items() if isinstance(v, str) and v.strip()}
+    return {k: v.strip().encode(errors="replace").decode()  # a lone surrogate: no JSON reply
+            for k, v in meta.items() if isinstance(v, str) and v.strip()}
 
 
 def _when(stamp: str | None) -> float | None:
@@ -219,7 +225,8 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "named": named, "since": named if updating else created,
             "inode": folder.stat().st_ino,  # the folder until replaced, however rewritten
             "page": page, "pending": pending, "files": len(files),
-            "revising": bool(meta.get("updating")),  # its mark, pending a moment or not
+            "listing": hash(frozenset(files)),  # its files and their mtimes: any one's change
+            "revising": meta.get("updating", ""),  # its mark, pending a moment or not
             "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet
@@ -227,13 +234,13 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
 
 
 def read(root: Path, folder: Path, files: list | None = None) -> dict | None:
-    """A folder's card, None for one hidden, a symlink, or gone (deleted or rebuilt mid-scan,
-    which leaves it out, not the whole gallery)."""
+    """A folder's card, None for one hidden, a symlink, gone (deleted or rebuilt mid-scan,
+    which leaves it out, not the whole gallery) or named in bytes no link can carry."""
     try:
         if not (folder.name.startswith(".") or folder.is_symlink()) and folder.is_dir():
             return _item(root, folder, _files(root, folder)[folder.name]
                          if files is None else files)
-    except OSError:
+    except (OSError, UnicodeError):
         pass
     return None
 
@@ -393,10 +400,11 @@ def listing(root: Path, *, archived: bool = False) -> list[dict]:
 def tag(listed: list[dict], states: list[dict] = ()) -> str:
     """What the open gallery compares to see that it changed: a folder came, went or
     changed (its page too, say renamed to its index), its thumbnail, title or description
-    landed, an update began or ended, a page was moved to a pane (bind), or a page in
-    progress or being updated stopped (by `states`, the panes: its agent's pane closed or
-    went quiet, or it got too old), or may have started again. Only that: working and quiet
-    look the same. In no particular order, as the gallery sorts after listing."""
+    landed, its author was found or not, an update began or ended, a page was moved to a pane
+    (bind), or a page in progress or being updated stopped (by `states`, the panes: its agent's
+    pane closed or went quiet, or it got too old), or may have started again. Only that:
+    working and quiet look the same. In no particular order, as the gallery sorts after
+    listing."""
     panes = {s.get("pane_id"): s for s in states}
 
     def stopped(i: dict) -> bool:  # as its card last read it (resolve), else by its meta.json
@@ -407,7 +415,8 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                         i["since"]) == "stopped"
     return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb"],
                               i["title"], i["description"], i["updating"], i["publish"],
-                              i["publish_failed"]) for i in listed),
+                              i["publish_failed"], i["session_id"] or i["missed"])
+                             for i in listed),
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
                      *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes)))
@@ -419,26 +428,54 @@ def items(root: Path) -> list[dict]:
     if not root.is_dir():  # an archive not made yet
         return []
     files = _files(root, root)
-    return sorted(filter(None, (read(root, f, files[f.name]) for f in root.iterdir())),
-                  key=lambda i: -i["updated"])
+    listed = sorted(filter(None, (read(root, f, files[f.name]) for f in root.iterdir())),
+                    key=lambda i: -i["updated"])
+    _due(listed)  # the authors found, for tag
+    return listed
+
+
+def changes(root: Path) -> dict[str, float]:
+    """When each folder of scratch last changed (_newest), gone or unreadable ones left out.
+    One level only: cheap enough for every scan (push.reread)."""
+    out = {}
+    with suppress(OSError):  # no scratch: nothing changed
+        for d in os.scandir(root):
+            with suppress(OSError):  # gone mid-scan
+                if not d.name.startswith(".") and d.is_dir(follow_symlinks=False):
+                    out[d.name] = _newest(d.path) or 0.0
+    return out
+
+
+def _newest(folder: str | Path) -> float | None:
+    """The time of the newest entry at a folder's top (its page, meta.json, a folder of its
+    assets): its thumbnail aside (made after, no edit), nor anything hidden; None for none."""
+    times = []
+    for e in os.scandir(folder):
+        if not e.name.startswith(".") and e.name != "thumb.webp":
+            with suppress(OSError):  # gone meanwhile
+                times.append(e.stat(follow_symlinks=False).st_mtime)
+    return max(times, default=None)
 
 
 def opened(root: Path, visits: list[tuple[str, float]], n: int,
            states: list[dict] = ()) -> list[dict]:
-    """The first `n` folders of these visits, (name, when), still in scratch: the title and
-    link the gallery gives each, whether its page is still in progress (not stopped), and
-    when it was opened."""
-    found = list(islice(((item, at) for name, at in visits
+    """The first `n` folders of scratch by when each was last opened (`visits`, (name,
+    when)) or changed (changes): the title and link the gallery gives each, whether its page
+    is still in progress or being updated (not stopped), and that time."""
+    seen = dict(visits)
+    at = {name: max(when, seen.get(name, 0)) for name, when in changes(root).items()}
+    found = list(islice(((item, t) for name, t in sorted(at.items(), key=lambda a: -a[1])
                          if (item := read(root, root / name))), n))
     _progress([i for i, _ in found], states)
     return [_link(i, at) for i, at in found]
 
 
 def _link(i: dict, at: float) -> dict:
-    """A page as the app links it: its title and link, `at`, and whether it is still being
-    made (not stopped)."""
+    """A page as the app links it: its title and link, `at`, whether it is still being made,
+    and what its update mark says, a new page's too, while it is (not stopped)."""
+    live = i.get("state") != "stopped"  # unresolved: not stopped
     return {"title": i["title"], "href": i["href"], "at": at,
-            "pending": i["pending"] and i["state"] != "stopped"}
+            "pending": i["pending"] and live, "updating": i["revising"] if live else ""}
 
 
 def named(root: Path, name: str) -> dict | None:
@@ -454,7 +491,8 @@ def maker(root: Path, name: str, states: list[dict],
     that is sure, never a Codex meta.json's pane that no transcript confirms."""
     if not (item := named(root, name)):
         return None
-    panes = resolve([item], states, [], pane_of)
+    # waits for the author's search: a message must not go to the wrong agent
+    panes = resolve([item], states, [], pane_of, wait=True)
     return panes.get(item["pane"]) if item["sure"] else None
 
 
@@ -467,32 +505,80 @@ def about(root: Path, name: str) -> str | None:
     return f"Re scratch {name}: "
 
 
-def _writers(todo: list[dict]) -> None:
-    """Fill in each item's missing `session_id` from the transcripts, saving the author found
-    (an update's reviser is searched for from its mark, and kept only in memory)."""
+def _key(i: dict) -> tuple:
+    return i["name"], i["inode"], i["updating"] and i["since"]
+
+
+def _due(todo: list[dict]) -> list[dict]:
+    """Those of `todo` whose author is still to be searched for, the authors already found
+    filled in. Searched once, then again only while young: an old miss's retry grepped weeks
+    of transcripts for seconds, every _RETRY."""
     now = time.time()
-    keys = {i["name"]: (i["name"], i["inode"], i["updating"] and i["since"]) for i in todo}
-    with _LOCK:  # a second request waits for the first's search instead of repeating it
-        for i in todo:
-            i["session_id"] = i["session_id"] or _found.get(keys[i["name"]])
-        # Searched once, then again only while young: an old miss's retry grepped weeks of
-        # transcripts for seconds, every _RETRY, holding up the gallery's every load.
-        due = {i["name"]: i["since"] for i in todo if not i["session_id"] and (
-            (key := keys[i["name"]]) not in _missed
-            or (now - _missed[key] > _RETRY and now - i["since"] < _FRESH))}
-        if due and now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
+    for i in todo:
+        i["session_id"] = i["session_id"] or _found.get(_key(i))
+        i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
+    return [i for i in todo if not i["session_id"] and (
+        (key := _key(i)) not in _missed
+        or (now - _missed[key] > _RETRY and now - i["since"] < _FRESH))]
+
+
+def _writers(todo: list[dict], *, wait: bool) -> set[str]:
+    """Fill in each item's missing `session_id`, searching the transcripts for it: in the
+    background unless `wait`, for a later load to show. The search takes seconds on an idle
+    machine and a minute on a busy one, and a page held for it was blank that long. Returns
+    the names nothing is known of yet, their first search still to answer."""
+    if not (due := _due(todo)):
+        return set()
+    if wait:
+        _search(due)
+        return set()
+    first = {i["name"] for i in due if _key(i) not in _missed}
+    with _QUEUE:
+        idle = not _queued
+        for i in due:  # copies: the caller goes on reading its own
+            _queued.setdefault(_key(i), dict(i))
+    if idle:
+        threading.Thread(target=_work, daemon=True, name=SEARCHER).start()
+    return first
+
+
+def _work() -> None:
+    """Search for the folders queued, those that came meanwhile together in the next search.
+    One of a name at a time: an archived folder and a new one can share theirs, and a search
+    answers by name."""
+    while True:
+        with _QUEUE:
+            todo = dict({i["name"]: (key, i) for key, i in _queued.items()}.values())
+        try:
+            _search(list(todo.values()))
+        except Exception:  # the next load asks again
+            logger.warning("scratch: author search failed", exc_info=True)
+        with _QUEUE:
+            for key in todo:
+                del _queued[key]
+            if not _queued:
+                return
+
+
+def _search(todo: list[dict]) -> None:
+    """Search the transcripts for each item's author, saving the one found (an update's
+    reviser is searched for from its mark, and kept only in memory)."""
+    with _LOCK:  # a second search waits for the first's answers instead of repeating it
+        if not (due := _due(todo)):
+            return
+        now = time.time()
+        if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        hits = agent_history.writers(_MENTION, due) if due else {}
-        for i in todo:
+        hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due})
+        for i in due:
             if hit := hits.get(i["name"]):
-                i["session_id"] = hit["session_id"]
-                _found[keys[i["name"]]] = i["session_id"]
+                i["session_id"] = _found[_key(i)] = hit["session_id"]
                 if not i["updating"]:  # not into a folder rebuilt during the search
                     annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
                              i["session_id"], i["inode"])
-            elif i["name"] in due:
-                _missed[keys[i["name"]]] = now
+            else:
+                _missed[_key(i)] = now
 
 
 def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
@@ -550,6 +636,7 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
                 return False
             fresh = not os.path.lexists(meta)
             was = None if fresh else meta.stat(follow_symlinks=False)
+            newest = _newest(meta.parent) if fresh else None  # read before anything is staged
             current = {} if fresh else None if meta.is_symlink() else json.loads(
                 meta.read_text())
             if not isinstance(current, dict) or (data := change(current)) is None:
@@ -560,6 +647,8 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
                 tmp.write_text(text)
                 if was:
                     os.utime(tmp, ns=(was.st_atime_ns, was.st_mtime_ns))
+                elif newest is not None:  # one made here dates from its page: no edit for
+                    os.utime(tmp, (newest, newest))  # Recent scratch (changes)
             replace(meta, root, write, exclusive=fresh)
     except (OSError, ValueError):
         return False
@@ -688,11 +777,12 @@ def _read(i: dict, panes: dict, pane: str | None, named: str | None) -> None:
 
 
 def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
-            pane_of=lambda _entry: None) -> dict:
+            pane_of=lambda _entry: None, *, wait: bool = False) -> dict:
     """Who made each item: `who` (agent and account), `where` (session:pane name, or the
     agent session's title), `pane` when that pane is still open (the one it was moved to,
     bind), whether that pane is `sure`, and `state` (progress), which only a pending one
-    shows. Returns the panes by id."""
+    shows. Returns the panes by id. An author not known yet is searched for in the
+    background, for the next load, unless `wait` (_writers)."""
     panes = _progress(listed, states)
     # Codex runs every session's tool calls through one app-server daemon, forked by the
     # first Codex pane with its TMUX_PANE, so a meta.json Codex wrote names that pane
@@ -702,34 +792,46 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # (a daemon on another CODEX_HOME may have exited since its sessions wrote).
     daemons = daemon_panes()
     sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
+    # Every page is its writer session's, wherever that session runs now: a pane id is only
+    # a hint, as a tmux restart deals the old ids out to other panes, and an agent can write
+    # one it noted before the restart (a subagent resumed days later). The named pane stands
+    # only while nobody can say where the writer is.
     account = {p: a for a in profiles for p in a.get("panes", [])}
-    todo = [i for i in listed if i["pane"] not in sure]
-    _writers(todo)
-    ids = sorted({i["session_id"] for i in todo if i["session_id"]})
+    searching = _writers(listed, wait=wait)
+    ids = sorted({i["session_id"] for i in listed if i["session_id"]})
     running = agent_history.get_many(ids) or {} if ids else {}
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     bound = _bound(states)
     for i in listed:
-        s = running.get(i["session_id"]) or {} if i["pane"] not in sure else {}
+        s = running.get(i["session_id"]) or {}
         # The writer's pane, if open; else the pane named, which stands when nobody can say
         # where the writer is: only the index knows it (no binary, a subagent), or the
         # process scan failed (`running_unknown`). A pending card follows its writer; one
         # found but gone from every pane has stopped, however recent the folder; one alive
         # that no pane shows (Codex without `session-id` in its status bar) works on by time.
         # A daemon's pane never stands for a writer found: it names whoever started Codex.
-        stand = None if s and i["pane"] in daemons else i["pane"]
-        at = stand if s.get("running_unknown") else open_in.get(s.get("session_id"), stand)
-        i["sure"] = i["pane"] in sure or (bool(at) and at == open_in.get(s.get("session_id")))
+        # Nor does an unsure pane while its writer is first searched for: it may be another's.
+        unknown = i["name"] in searching and i["pane"] not in sure
+        stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
+        # A writer alive in no pane found (a lookup that missed) leaves a sure pane named
+        # standing, as a link only: no reply goes there, and progress reads as for no pane.
+        missed = (s.get("running") and not open_in.get(s["session_id"]) and i["pane"] in sure
+                  and i["name"] not in bound)  # a pane the page was moved to stands as chosen
+        located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
+        at = open_in[s["session_id"]] if located else stand
+        i["sure"] = bool(at) if located else i["pane"] in sure and not missed
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
-        if at != i["pane"]:
-            named = at or (None if s.get("running") else i["pane"])
+        if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
+            named = at or (None if unknown or s.get("running") else i["pane"])
             i["pane"] = at
             _read(i, panes, at, named)
+        if missed:
+            _read(i, panes, None, None)
         if (pane := panes.get(i["pane"])) is not None:
-            if s:  # its session, found in a new pane: its page comes along as that pane does
+            if s and not missed:  # its session, found in a new pane: its page comes along
                 _read(i, panes, i["pane"], i["pane"])
             _author(i, pane.get("tool"), account.get(i["pane"]) or {})
             i["where"] = where(pane)
@@ -744,16 +846,46 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     return panes
 
 
+@functools.lru_cache(maxsize=4096)
+def _claims(folder: str, _mtime: int) -> dict:
+    meta = _meta(Path(folder)) or {}
+    return {"name": Path(folder).name, "pane": meta.get("pane"), "server": meta.get("server"),
+            "created": _when(meta.get("created"))}
+
+
+def stopped(i: dict, states: list[dict]) -> bool:
+    """Whether a page in progress never will land, by the panes as they are (progress)."""
+    if i["pending"]:
+        _progress([i], states)
+    return i.get("state") == "stopped"
+
+
+def makers(root: Path) -> list[dict]:
+    """Every folder with what its meta.json says made it, each read again only once rewritten:
+    for a look at all of them as often as a pane's state changes."""
+    found = []
+    for d in os.scandir(root):
+        with suppress(OSError):
+            found.append(_claims(d.path, os.stat(f"{d.path}/meta.json").st_mtime_ns)
+                         | {"inode": d.inode()})
+    return found
+
+
 def made_by(root: Path, pane: str, *who) -> list[dict]:
     """The pages this pane's session made, newest first, linked from its overview for as
     long as they exist: matched as the gallery's cards are (resolve, `who` as for it), so
     one made before a restore still finds the session in its new pane."""
     listed = items(root)
-    resolve(listed, *who)
-    # Each with its thumbnail, if one shows this page (a pending folder's is an earlier
-    # page's, as on its card), named by when it was shot so a new shot is fetched anew.
-    return [{**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
-             if i["thumb"] and not i["pending"] else None} for i in listed if i["pane"] == pane]
+    resolve(listed, *who, wait=True)  # the app keeps this list a minute: whole, or not yet
+    return [thumbed(i) for i in listed if i["pane"] == pane]
+
+
+def thumbed(i: dict) -> dict:
+    """A page as the app links it, with its thumbnail if one shows this page (a pending
+    folder's is an earlier page's, as on its card), named by when it was shot so a new shot
+    is fetched anew."""
+    return {**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
+            if i["thumb"] and not i["pending"] else None}
 
 
 def page(root: Path, states: list[dict], profiles: list[dict], style: Path,

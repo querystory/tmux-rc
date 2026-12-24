@@ -24,15 +24,16 @@ stay in the backend prompt; the voice prompt covers conversation and delegation.
 
 Configure `OPENAI_API_KEY` in `~/.config/tmux-rc/openai.env`, outside every checkout.
 Set `TMUXRC_LIVE_MODE=1` in the daemon environment (or root `.env`) and restart the
-daemon to load both settings. GPT-Live 1.1 then appears first in the picker as the default
+daemon to load both settings. GPT-Live 1.2 then appears first in the picker as the default
 voice model; picking another entry by its label still wins — but it is NOT a `TMUXRC_LIVE_MODELS` entry and cannot be
 one: the seam opens a *connection* and hands it to the shared coroutines, whereas this
-adapter owns the whole *session*. So it is routed by label ahead of the table lookup and
-put first in `/api/version`'s menu under the same "only if its key is set" rule the table
+adapter owns the whole *session*. So, unless a table entry claims its label (that entry then
+owns the name, even without its key), it is put first in `/api/version`'s menu under the same "only if its key is set" rule the table
 entries follow; the two lists have to agree on what is selectable, or the socket would
 refuse the one pick the menu just offered.
-GPT-Live 1 is not offered: OpenAI shuts it down on 2027-06-01, and 1.1 speaks the same
-session protocol at the same price, with more accurate transcription and a steadier accent.
+Only the newest GPT-Live is offered: 1.2 speaks the same session protocol as 1.1 at the same
+audio price, and OpenAI describes it as better at following instructions. Its live video is
+WebRTC only, so this WebSocket adapter does not use it.
 `TMUXRC_GPT_LIVE_VOICE` chooses the voice (default `marin`).
 `TMUXRC_GPT_LIVE_BACKEND` chooses the Responses model; changing it requires explicit
 input/cached/output prices (see `.env.example`). This adapter reaches OpenAI directly —
@@ -203,10 +204,14 @@ The shared handler:
 
 Deliberately **absent**: pane switching (the model doesn't need focus to act —
 `send_keys` targets any pane), pane creation ("open claude in a new pane in ~/src/x" is
-the obvious v0.2; `POST /api/windows` already opens configured launchers),
+the obvious v0.2; `POST /api/windows` already opens configured launchers), and
 kill/destroy (destructive, needs the risk tiers in
-[the control plane](agentic-control-plane.md)), and any read tool for pane state (state
-is pushed, not pulled). Scratch pages are the one thing pulled; see below.
+[the control plane](agentic-control-plane.md)). Pane state is pushed as summaries; three
+things are pulled on demand: a scratch page (below), the page list as it stands
+(read_scratch with no folder, newest made first), and one pane with read_pane: the end of
+its screen and, for a Claude or Codex agent, its last turns with each one's time, from its
+transcript, within 8,000 characters. That is for saying what a window did rather than
+guessing from its summary.
 
 ## Scratch pages: an index pushed, a page pulled
 
@@ -769,7 +774,7 @@ reaches the pane before Send, and the approval is bound to the pane's process li
 Delivery is not a second implementation: the tool calls the same function as the pane
 composer's image endpoint (`server.attach_image`), so the agent gets the image in the form a
 manual paste produces (inline via the clipboard, or the staged path when the session is
-locked), followed by the caption and Enter. Rejected alternative: a loopback HTTP call to the
+locked or the pane runs Freehand), followed by the caption and Enter. Rejected alternative: a loopback HTTP call to the
 endpoint, which would add an auth hop and lose the pane-identity binding. In a voice
 session the tool acts without a card, like that session's other actions. The audit record carries the image type, size
 and target, never the bytes.
