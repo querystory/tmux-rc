@@ -1820,7 +1820,8 @@ def test_a_picker_that_turns_text_away_still_takes_its_keys(monkeypatch):
 
 def test_a_refused_image_waits_for_its_confirmed_yes(monkeypatch):
     """An image refused for a second window stays held, with no caption or an empty one
-    alike, until a confirmed send after the user's yes delivers it."""
+    alike, until a confirmed send after the user's yes delivers it; one that cannot be sent
+    at all holds no key there."""
     meter, ws, events, _ = _forwarding(monkeypatch, ok=True, text=False)
     session = _Session()
 
@@ -1834,14 +1835,16 @@ def test_a_refused_image_waits_for_its_confirmed_yes(monkeypatch):
         _run(L._transcript(ws, meter, "user", said))
 
     assert send("%1", "type_in_pane", text="look at this") == "sent"
-    assert send("%2", image_number=1) == "rejected"
+    assert send("%2", image_number=1) == send("%2", image_number=99) == "rejected"
     turn("why?")
-    assert send("%2", image_number=1, caption="") == "rejected"
+    assert send("%2", image_number=1, caption="") == send("%2", image_number=99) == "rejected"
+    assert send("%2", "press_key", key="Escape", confirmed=True) == "sent"
     turn("yes, send it to the shell")
     assert send("%2", image_number=1, caption="", confirmed=True) == "sent"
     for task in list(L._tasks):
         task.cancel()
     assert [e[:2] for e in events if e[0] == "attach"] == [("attach", "%2")]
+    assert [e[1][:2] for e in events if e[0] == "keys"][-1] == ("%2", "Escape")
 
 
 def test_a_spoken_yes_goes_in_a_later_gpt_live_delegation(monkeypatch):
