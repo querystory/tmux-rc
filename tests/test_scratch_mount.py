@@ -197,7 +197,7 @@ import sys
 from types import SimpleNamespace
 from fastapi.testclient import TestClient
 from openbus import server
-watcher = server.app.state.watcher = SimpleNamespace(states=[])
+watcher = server.app.state.watcher = SimpleNamespace(states=[], booted=lambda: True)
 server.app.state.history = server.History(server.Path(sys.argv[1]))
 running, showing, opened = {}, {}, []
 server.agent_history.get_many = lambda ids: {i: running[i] for i in ids if i in running}

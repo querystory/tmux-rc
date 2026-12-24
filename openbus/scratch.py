@@ -1067,7 +1067,8 @@ def makers(root: Path) -> list[dict]:
     return found
 
 
-def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pane_of,
+def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict],
+            pane_of=lambda _entry: None,
             owner=lambda _item: None) -> dict:
     """The pages this pane's session made, newest first, linked from its overview for as
     long as they exist: matched as the gallery's cards are (resolve), so one made before a
