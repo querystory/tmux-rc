@@ -245,14 +245,17 @@ def test_model_reads_the_opening_of_the_current_turn(monkeypatch):
 
 
 def test_turn_opening_keeps_its_marks_from_the_row_the_user_sent():
-    # A dim queued row, its close on the blank row after it: the opening starts at the
-    # request all the same and keeps the dim, balanced.
+    # A dim run that begins in the opening and goes on past it, its close on a blank screen
+    # row: the opening starts at the request, is closed where it is cut, and the rows after
+    # the gap are reopened. A slice wholly inside a run is opened in it too.
     dim, undim = tmux.DIM_OPEN, tmux.DIM_CLOSE
-    head = ["❯ run the tests", f"{dim}queued: push it", undim, *[f"out {i}" for i in range(300)]]
-    screen = [f"{dim}row {i}" if i == 0 else f"row {i}" for i in range(150)] + [undim]
-    view = classify._model_view("\n".join([*head, tmux.VISIBLE_SCREEN, *screen]))
-    assert view.startswith(f"❯ run the tests\n{dim}queued: push it\n{undim}\nout 0\n")
-    assert "\nout 18\nout " not in view and view.count(dim) == view.count(undim) == 2
+    head = ["❯ run the tests", f"{dim}queued: push it", *[f"out {i}" for i in range(300)]]
+    screen = [f"row {i}" for i in range(150)]
+    view = classify._model_view("\n".join([*head, tmux.VISIBLE_SCREEN, undim, *screen]))
+    assert view.startswith(f"❯ run the tests\n{dim}queued: push it\nout 0\n")
+    assert f"\nout 17{undim}\n{dim}out 250\n" in view  # 200 history rows less the screen's
+    assert view.count(dim) == view.count(undim) == 2
+    assert tmux._balanced(f"{dim}a\n", "b") == f"{dim}b{undim}"
 
 
 def test_real_tall_pane_moves_its_top_rows_into_history(tmp_path, monkeypatch):

@@ -881,11 +881,17 @@ def _reopened(cut: str) -> str:
     return _OPENS[_CLOSES.index(first[1])] + cut if first and first[1] in _CLOSES else cut
 
 
-def _balanced(cut: str) -> str:
-    """A slice of marked text reopened (_reopened), and closed if it ends inside a run."""
-    cut = _reopened(cut)
-    end, last = max((cut.rfind(m), m) for m in _MARKERS)
-    return cut + _CLOSES[_OPENS.index(last)] if end >= 0 and last in _OPENS else cut
+def _open_run(s: str) -> str:
+    """The open marker of the run marked text `s` ends inside, else ""."""
+    end, last = max((s.rfind(m), m) for m in _MARKERS)
+    return last if end >= 0 and last in _OPENS else ""
+
+
+def _balanced(before: str, cut: str) -> str:
+    """A slice of marked text that follows `before`, opened in the run `before` ends inside
+    and closed in the one it ends inside itself."""
+    cut = _open_run(before) + cut
+    return cut + _CLOSES[_OPENS.index(run)] if (run := _open_run(cut)) else cut
 
 
 def _mark_dim(text: str) -> str:
@@ -971,14 +977,15 @@ def llm_view(text: str, turn: int = 0) -> str:
     head, mark, screen = text.rpartition(VISIBLE_SCREEN)
     head, panel, side = head.rpartition(SIDE_PANEL)
     head, side = (head, side) if panel else (side, "")
-    room = max(0, LLM_ROWS - sum(map(bool, map(str.strip, screen.split("\n")))))
+    room = max(0, LLM_ROWS - sum(bool(strip_dim(row).strip()) for row in screen.split("\n")))
     rows = head.split("\n")
     inked = [i for i, row in enumerate(rows) if strip_dim(row).strip()]
     start, opening = len(inked) - min(turn, len(inked)), ""
     if start + TURN_ROWS >= len(inked) - room:  # the turn's opening reaches the cut: no gap
         room = max(room, len(inked) - start)
     else:
-        opening = _balanced("\n".join(rows[inked[start]:inked[start + TURN_ROWS - 1] + 1])) + "\n"
+        cut = rows[inked[start]:inked[start + TURN_ROWS - 1] + 1]
+        opening = _balanced("\n".join(rows[:inked[start]]), "\n".join(cut)) + "\n"
     if len(inked) <= room:
         return text
     kept = "\n".join(rows[inked[-room]:] if room else [""])
