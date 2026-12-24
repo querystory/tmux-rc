@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import subprocess
+import time
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
@@ -222,6 +223,7 @@ def live(claude_home: str | None = None) -> dict | None:
 
 _ENTRIES = "*/**/*.md"  # every entry under the index, subagents' under their parent's
 _WALKED: dict[Path, tuple] = {}  # the index's harness dirs as walked, its entries by id (_paths)
+_REWALK = 60  # seconds a walk answers at most: a copy into a parent dir already there stamps none
 
 
 def _entries(root: Path | None = None, only: set[str] | None = None):
@@ -250,8 +252,9 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
 def _paths(index: Path, only: set[str]) -> list[Path]:
     """The index entries of the sessions `only` names, by the last walk's map while it still
     holds every one of them where it was and no harness dir has changed since (a new session
-    or a copy's new parent dir changes one): the gallery asks for the same few on every load,
-    and a walk opens thousands of folders. A copied session's subagents share their ids."""
+    or a copy's new parent dir changes one), for at most _REWALK: the gallery asks for the
+    same few on every load, and a walk opens thousands of folders. A copied session's
+    subagents share their ids."""
     stamp, known = _WALKED.get(index, (None, {}))
     now = _stamp(index)
     if not (now == stamp and only <= known.keys()
@@ -264,11 +267,13 @@ def _paths(index: Path, only: set[str]) -> list[Path]:
     return [p for s in only for p in known.get(s, ())]
 
 
-def _stamp(index: Path) -> list | None:
-    """When each harness dir of the index last gained or lost an entry; None for no index."""
+def _stamp(index: Path) -> tuple:
+    """The current minute and when each harness dir of the index last gained or lost an
+    entry (None for no index)."""
+    dirs = None
     with suppress(OSError):
-        return sorted((e.name, e.stat().st_mtime_ns) for e in os.scandir(index))
-    return None
+        dirs = sorted((e.name, e.stat().st_mtime_ns) for e in os.scandir(index))
+    return int(time.monotonic() // _REWALK), dirs
 
 
 def family(session_id: str, root: Path) -> list[dict]:
