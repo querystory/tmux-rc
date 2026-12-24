@@ -1271,7 +1271,9 @@ async function findMaker(href) {
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
   const at = folder ? { folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
   if (viewerDrafts.get(pageKey(at))?.unsent("")) useMaker(at); // a draft of its own shows now; Send waits for its pane
-  const to = folder ? { ...await makerOf(folder, archived ? "?archived=1" : "").catch(() => ({})), ...at } : {};
+  // A 503 is a daemon still starting (no panes yet to find the maker in): asked again, not "no pane".
+  const ask = () => makerOf(folder, archived ? "?archived=1" : "").catch((e) => e.status === 503 && viewer.querySelector("iframe") === frame ? new Promise((r) => setTimeout(r, 2000)).then(ask) : {});
+  const to = folder ? { ...await ask(), ...at } : {};
   if (viewer.querySelector("iframe") !== frame) return; // another visit meanwhile, if to the same page
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
   const own = folder && viewerDrafts.get(pageKey(at));

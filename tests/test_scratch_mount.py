@@ -164,11 +164,12 @@ print(int(bare and all("publishing" not in pub(f"rev/version{q}") for q in ("?ar
           and {**pub(), "version": 0}
           == {"version": 0, "publishing": True, "publish": "https://pub.example/sub/",
               "publish_failed": "denied"}))
-# A pane's pages: a starting daemon (no panes yet) has no answer, a 503, never "none made";
-# once booted, a pane it doesn't show gets a plain answer, cached as any
-ask = lambda: c.get("/api/panes/%251/scratch").status_code
+# A pane's pages, and a page's maker for the viewer: a starting daemon (no panes yet) has no
+# answer, a 503, never "none made" or "its agent is gone"; an archived page's title still
+# answers. Once booted, a pane it doesn't show gets a plain answer, cached as any
+ask = lambda q="panes/%251/scratch": c.get(f"/api/{q}").status_code
 server.app.state.watcher.booted = lambda: False
-starting = ask()
+starting = ask() + ask("scratch/sub/pane") + ask("scratch/sub/pane?archived=1")
 server.app.state.watcher.booted = lambda: True
 server.app.state.watcher.states = [{"pane_id": "%1"}]
 (rev.parent / "mine").mkdir()
@@ -337,7 +338,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1206, 200, 1, 200]  # 1206: 503 + 503 + 200
 
 
 def test_scratch_is_off_unless_configured(tmp_path):
