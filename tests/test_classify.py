@@ -100,7 +100,7 @@ def _llm(payload):
 def test_bootstrap_shapes_result_and_flags_history():
     r = bootstrap(
         _pane(),
-        "…",
+        "… gh pr create: #245",
         _llm(
             {
                 "name": "  tmux-rc overhaul  ",
@@ -598,7 +598,7 @@ def test_working_prs_are_validated_bounded_and_deduped():
         {"repo": "example-org/example-app", "number": 0},
         "junk",
     ] + [{"repo": "querystory/tmux-rc", "number": n} for n in range(1, 12)]
-    r = classify(_pane(), "shipped example-org/example-app#4955, #1 to #11", _llm(
+    r = classify(_pane(), "shipped example-org/example-app#4955, " + " ".join(f"#{n}" for n in range(1, 12)), _llm(
         {"activity": "running", "working_prs": raw}), repository="querystory/tmux-rc")
     assert r["working_prs"][0] == {"repo": "example-org/example-app", "number": 4955}
     assert len(r["working_prs"]) == 8
