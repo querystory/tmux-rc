@@ -232,7 +232,7 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     both = [*states, {"pane_id": "%5", "birth": "7"}]  # its pages follow it, off the old pane
     def listed(pane):
         return [m["href"] for m in scratch.made_by(scratch_dir, pane, both, [],
-                                                   owner=sbs.owners(both, pane))]
+                                                   owner=sbs.owners(both, pane))["pages"]]
     assert "rye/" not in listed(claude["pane"]) and "rye/" in listed("%5")
     (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
     page(scratch_dir / "rye", 4, pane=claude["pane"], agent_session="conv-1")  # another folder
