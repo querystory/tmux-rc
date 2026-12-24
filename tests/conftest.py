@@ -49,6 +49,7 @@ def _vertex_project(monkeypatch):
 def _no_agent_transcripts(monkeypatch, tmp_path):
     """The watcher reads agent transcripts from these homes; never the dev's real ones."""
     monkeypatch.setattr(transcript, "_home", lambda pane, tool: tmp_path / tool)
+    monkeypatch.setattr(transcript, "_last", {})  # no test reuses another's resolution
 
 
 @pytest.fixture(autouse=True)

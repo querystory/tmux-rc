@@ -879,7 +879,7 @@ def test_watcher_tick_scans_claude_sessions_once_across_panes(monkeypatch, tmp_p
     finally:
         w._pool.shutdown(wait=True)
     assert len(stale_lookups) == len(panes)
-    assert len(read_lookups) == 2 * len(panes)
+    assert len(read_lookups) == len(panes)  # the stale check's: an unchanged screen's read reuses
     assert scans == [sessions_dir]
 
 
@@ -910,3 +910,23 @@ def test_accumulate_prs_sees_claude_session_started_mid_tick(monkeypatch, tmp_pa
         assert w._prs[pane.id] == [{"repo": "example-org/app", "number": 42, "session": sid}]
     finally:
         w._pool.shutdown(wait=True)
+
+
+def test_a_silent_screen_reuses_its_transcripts_until_screen_process_or_time_moves(monkeypatch):
+    found = []
+    monkeypatch.setattr(W.transcript, "_claude_file", lambda p: found.append(p.id) or None)
+    monkeypatch.setattr(W.transcript, "_codex_file", lambda p, text: None)
+    monkeypatch.setattr(W.transcript, "_last", {})
+    clock = [100.0]
+    monkeypatch.setattr(W.transcript.time, "monotonic", lambda: clock[0])
+    pane = _Pane()
+    pane.pid = "10"
+    for _ in range(3):
+        W.transcript.read_pane(pane, "$ same")
+    assert found == ["%1"]  # worked out once for an unchanged screen
+    W.transcript.read_pane(pane, "$ moved")
+    pane.pid = "11"
+    W.transcript.read_pane(pane, "$ moved")
+    clock[0] += W.transcript.REUSE_SECONDS
+    W.transcript.read_pane(pane, "$ moved")
+    assert found == ["%1"] * 4  # screen, process and time each make it look again

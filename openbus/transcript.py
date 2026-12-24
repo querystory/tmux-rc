@@ -416,14 +416,39 @@ class PaneTranscript(NamedTuple):
 _READERS = (last_reply, turn_live, turn, model)
 
 
+# pane id -> (its process, its screen's hash, when, the transcripts found then): _resolved.
+_last: dict[str, tuple[str | None, int, float, Path | None, Path | None]] = {}
+_last_lock = threading.Lock()
+REUSE_SECONDS = 30.0
+
+
+def _resolved(pane: Pane, text: str) -> tuple[Path | None, Path | None]:
+    """The pane's Claude and Codex transcripts, worked out again (process walks, config
+    dirs, session registries, thread ids) only when its screen changed, its process did,
+    or REUSE_SECONDS passed: on a silent pane every input to that work is as it was, since
+    an agent starting, ending, resuming or clearing redraws the screen. The files' own
+    contents are still read through their stamps on every call."""
+    now = time.monotonic()
+    with _last_lock:
+        last = _last.get(pane.id)
+    screen = hash(text)
+    if last and last[0] == pane.pid and last[1] == screen and now - last[2] < REUSE_SECONDS:
+        return last[3], last[4]
+    found = _claude_file(pane), _codex_file(pane, text)
+    with _last_lock:
+        if len(_last) > 4096:  # panes long closed: those still open come back
+            _last.clear()
+        _last[pane.id] = (pane.pid, screen, now, *found)
+    return found
+
+
 def read_pane(pane: Pane, text: str) -> PaneTranscript:
     """Resolve the pane's transcript once and read its reply, live turn, turn token and
     model together (Watcher._read_pane asks for all four on every tick)."""
     if (last_reply, turn_live, turn, model) != _READERS:
         return PaneTranscript(last_reply(pane, text), turn_live(pane, text),
                               turn(pane, text), model(pane, text))
-    claude = _claude_file(pane)
-    codex = _codex_file(pane, text)
+    claude, codex = _resolved(pane, text)
     if claude:
         stamp = _stamp(claude)
         return PaneTranscript(_reply(claude, stamp), _follow(codex)[0] if codex else None,
