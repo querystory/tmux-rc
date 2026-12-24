@@ -114,8 +114,9 @@ parse, so some constructs are misread. It errs toward linking nothing, and a mis
 is bounded where it is used: tmux-rc takes a PR's opener to be the earliest-started
 session that lists it, and, when it knows when the PR was opened, only one that began
 before. Subagents are matched to their conversation across accounts, as moving a
-conversation leaves theirs behind, so a transcript that can't be read leaves every
-Antigravity entry as it is until one can. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
+conversation leaves theirs behind. So when an account's folder or notes can't be read, or
+a subagent's transcript can't (its conversation unknown), every Antigravity entry is left as
+it is until they can; an account with no folder is skipped whatever its notes. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
 its undocumented `--gemini_dir` flag gives one; docs/design/agent-accounts.md), indexed the
 same way from its own files, and a conversation copied to two is indexed from the copy
 written last, as a Claude session in two accounts is. Other folders are not followed.

@@ -256,6 +256,8 @@ func TestAntigravityPRs(t *testing.T) {
 	// A subagent that can't be read, its parent unknown, fails the run, and the entries
 	// stand as they are.
 	helper := filepath.Join(antigravityDirs()[0], "brain/helper/.system_generated/logs/transcript.jsonl")
+	kept, err := os.ReadFile(helper)
+	must(t, err)
 	must(t, os.Remove(helper))
 	must(t, os.Mkdir(helper, 0o700)) // a read error even as root
 	must(t, os.Chtimes(work, old.Add(2*time.Hour), old.Add(2*time.Hour)))
@@ -265,6 +267,23 @@ func TestAntigravityPRs(t *testing.T) {
 	e, err = ReadEntry(indexPath("antigravity", "", agyID))
 	must(t, err)
 	check(t, "prs kept", fmt.Sprint(e.PRs), want)
+	must(t, os.Remove(helper))
+	must(t, os.WriteFile(helper, kept, 0o600))
+	check(t, "prs", fmt.Sprint(reconcile()), want)
+	// So does an account whose folder can't be listed, which may hold a newer copy; one
+	// with no folder holds none, whatever its notes.
+	bad := filepath.Join(os.Getenv("HOME"), ".gemini-bad/antigravity-cli")
+	must(t, os.MkdirAll(filepath.Join(bad, "cache"), 0o700))
+	must(t, os.WriteFile(filepath.Join(bad, "cache/conversation_metadata.json"), []byte("{"), 0o600))
+	check(t, "prs", fmt.Sprint(reconcile()), want)
+	must(t, os.WriteFile(filepath.Join(bad, "brain"), nil, 0o600))
+	must(t, os.Chtimes(main, old.Add(3*time.Hour), old.Add(3*time.Hour)))
+	if reconcileAll(false, "antigravity") {
+		t.Error("an account that can't be listed was taken for an empty one")
+	}
+	e, err = ReadEntry(indexPath("antigravity", "", agyID))
+	must(t, err)
+	check(t, "copy kept", e.Source, work)
 }
 
 func TestRunningAntigravity(t *testing.T) {

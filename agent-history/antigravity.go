@@ -234,18 +234,18 @@ type agyCopy struct {
 
 // antigravityConversations lists an account's conversations.
 func antigravityConversations(dir string) ([]agyCopy, error) {
-	notes, err := readAntigravityNotes(dir)
-	if err != nil {
-		return nil, err
-	}
-	antigravityNotes[dir] = notes
 	// Not find: beside its transcript, a conversation's folder holds whatever the agent
 	// made there, whole dependency trees included.
 	brain := filepath.Join(dir, "brain")
 	conversations, err := os.ReadDir(brain)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) { // none, so nothing its notes say matters
 		return nil, nil
 	}
+	notes, err2 := readAntigravityNotes(dir)
+	if err = errors.Join(err, err2); err != nil {
+		return nil, err
+	}
+	antigravityNotes[dir] = notes
 	var out []agyCopy
 	for _, c := range conversations {
 		if c.IsDir() {
