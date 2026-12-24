@@ -131,6 +131,55 @@ def _passed(turns: list[dict]) -> bool:
                for t in turns for k in ("target", "sends", "answered", "relay", "snoozed"))
 
 
+# The checks score() reads; any other key in a turn would pass unchecked, so it is refused.
+_CHECKS = {"to", "carries", "omits", "answer", "sent", "unsaid", "whole", "snoozes"}
+
+
+def _utf8(text: str) -> bool:
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _invalid(every: list) -> str | None:
+    """What makes a case file unplayable or unscorable, or None: names unique, non-blank
+    strings; turns a non-empty list, each with a say the daemon takes, sends a count or a
+    [min, max] pair, and only checks score() reads, each a list of strings (an answer's
+    entry may be a non-empty list of alternative wordings)."""
+    count = lambda x: isinstance(x, int) and not isinstance(x, bool) and x >= 0  # noqa: E731
+    words = lambda x: isinstance(x, str) and bool(x.strip())  # noqa: E731
+    if not isinstance(every, list) or not every:
+        return 'the file needs {"cases": [...]}, a non-empty list'
+    names = [c.get("name") if isinstance(c, dict) else None for c in every]
+    for c, name in zip(every, names, strict=True):
+        if not words(name) or names.count(name) > 1:
+            return f"case {name!r}: needs a name of its own"
+        if not isinstance(c.get("turns"), list) or not c["turns"]:
+            return f"case {name}: needs a list of turns"
+        for n, t in enumerate(c["turns"], 1):
+            where = f"case {name}, turn {n}"
+            if not isinstance(t, dict) or not words(t.get("say")):
+                return f"{where}: needs a say"
+            if not all(map(_utf8, (name, t["say"]))):
+                return f"{where}: broken Unicode (a lone surrogate) the provider cannot send"
+            if len(t["say"].strip()) > live.TYPED_TURN_CHARS:
+                return f"{where}: say is longer than the daemon takes"
+            sends = t.get("sends")
+            if not (count(sends) or (isinstance(sends, list) and len(sends) == 2
+                    and all(map(count, sends)) and sends[0] <= sends[1])):
+                return f"{where}: sends must be a count or [min, max]"
+            if extra := set(t) - _CHECKS - {"say", "sends"}:
+                return f"{where}: {sorted(extra)} are not checks the scorer reads"
+            for key in _CHECKS & set(t) - {"snoozes"}:  # a {pane: hours} map, not a list
+                if not (isinstance(t[key], list) and all(
+                        words(x) or (key == "answer" and isinstance(x, list) and x
+                        and all(map(words, x))) for x in t[key])):
+                    return f"{where}: {key} must be a list of strings"
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="python -m research.eval.live")
     ap.add_argument("--model", default=gpt_live.BACKEND,
@@ -139,14 +188,24 @@ def main() -> int:
     ap.add_argument("--runs", type=int, default=1)
     ap.add_argument("--case", help="run only this case")
     ap.add_argument("--prompt", type=Path, help="candidate live_prompt.txt (A/B)")
+    ap.add_argument("--cases", type=Path, help="a case file kept outside the repo (real "
+                    "sessions' moments, which never belong in cases.json); read only")
     ap.add_argument("--json", type=Path, help="write every turn's outcome here")
     args = ap.parse_args()
     if args.runs < 1:
         ap.error("--runs must be at least 1")
     use_daemon_google()  # before the keys: a Gemini key there must not outrank its project
+    try:  # read once: what is checked is run
+        if args.cases and args.json and args.json.exists() and args.json.samefile(args.cases):
+            ap.error("--json would overwrite the --cases file")
+        every = cases(args.cases) if args.cases else cases()
+    except (OSError, ValueError) as e:  # missing, unreadable, or not JSON (where it says)
+        ap.error(f"{args.cases or 'cases.json'}: {e}")
+    if problem := _invalid(every):  # before any model session: a bad case would cost a run
+        ap.error(problem)
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
 
-    selected = [c for c in cases() if args.case in (None, c["name"])]
+    selected = [c for c in every if args.case in (None, c["name"])]
     if not selected:
         ap.error(f"no case named {args.case}")
     model = LiveModel(args.model, args.model, _backend(args.model), _rates(args.model))

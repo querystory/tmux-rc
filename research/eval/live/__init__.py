@@ -352,8 +352,11 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
     return trace
 
 
-def cases() -> list[dict]:
-    return json.loads((HERE / "cases.json").read_text())["cases"]
+def cases(path: Path = HERE / "cases.json") -> list:
+    """The file's case list; anything else in its place comes back as is, for the caller's
+    check to name."""
+    got = json.loads(path.read_text())
+    return got.get("cases") if isinstance(got, dict) else got
 
 
 # Whose words a relay carries, casefolded; no line break after it, which would submit early.
@@ -365,10 +368,10 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
     or corrected the assistant don't) and, under a label of ours, is word for word one of
-    `whole` (every check set must pass), and the reply holds each `answer` string and no
-    `unsaid` one. None where the turn sets no expectation. `snoozes`: each pane it must snooze
-    and for how many hours (null: until the question changes), no more; a turn without it
-    snoozes nothing."""
+    `whole`, or is one of `sent` whole (every check set must pass), and the reply holds each
+    `answer` string and no `unsaid` one. None where the turn sets no expectation. `snoozes`:
+    each pane it must snooze and for how many hours (null: until the question changes), no
+    more; a turn without it snoozes nothing."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
@@ -379,12 +382,32 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         # Every turn is held to its snoozes, none where it names none.
         "snoozed": Counter((p, h) for t, p, h in trace.snoozes if t == n)
         == Counter(turn.get("snoozes", {}).items()),
-        "answered": all(a.casefold() in reply for a in turn["answer"]) and not any(
+        "answered": all(_holds(reply, a) for a in turn["answer"]) and not any(
             u.casefold() in reply for u in turn.get("unsaid", ())) if "answer" in turn else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
                      and ("whole" not in turn or (bool(label := _LABEL.match(t))
                           and live._words(t[label.end():])
                           in [live._words(w) for w in turn["whole"]]))
-                     for t in texts) if {"carries", "omits", "whole"} & turn.keys() else None,
+                     and ("sent" not in turn or _plain(t) in map(_plain, turn["sent"]))
+                     for t in texts) if {"carries", "omits", "whole", "sent"} & turn.keys()
+        else None,
     }
+
+
+def _plain(text: str) -> str:
+    """A message without case, punctuation or spacing, to compare one whole."""
+    return " ".join(re.sub(r"[^\w\s']", " ", text.casefold()).split())
+
+
+def _holds(text: str, want: str | list[str]) -> bool:
+    """A string anywhere in `text`; a list is several wordings of a clause, one of which must
+    be a whole clause of it: begun by the reply, a sentence, a comma or "but", and ended by
+    punctuation or the reply's end (after "if you like" or "for you" at most). So "I don't
+    think I can ask X" and "Why do you want me to ask X" are no offer, nor is "I can ask X
+    to update the guide"."""
+    if isinstance(want, str):
+        return want.casefold() in text
+    tail = r"(?:\s+(?:if you(?:'d| would)? like|for you))?\s*(?:[.!?,;]|$)"
+    return any(re.search(r"(?:^|[.!?;:,]\s+|\bbut\s+)" + re.escape(w.casefold()) + tail,
+                         text.replace("\u2019", "'")) for w in want)

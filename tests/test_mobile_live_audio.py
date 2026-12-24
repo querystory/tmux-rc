@@ -230,7 +230,8 @@ class Context {
   }
   createBufferSource() {
     const source = {connect() {}, stop: () => {source.stopped = true;}, start: (at) =>
-      this.played.push(Object.assign(source, {startedAt: at, at, level: source.buffer.getChannelData(0)[0]}))};
+      this.played.push(Object.assign(source,
+        {startedAt: at, at, level: source.buffer.getChannelData(0)[0]}))};
     (this.sources ||= []).push(source); return source;
   }
 }

@@ -906,28 +906,6 @@ def test_a_writer_whose_pane_lookup_misses_keeps_its_link_not_that_panes_progres
     assert (items["mock"]["pane"], items["mock"]["state"]) == ("%21", "working")
 
 
-def test_a_writer_whose_pane_lookup_misses_keeps_its_link_not_that_panes_progress(
-        tmp_path, monkeypatch):
-    # The writer runs, but no pane is found for it: the Claude pane named stays its link,
-    # while its progress is not that pane's work (it may be another session's by now).
-    monkeypatch.setattr(agent_history, "writers", lambda *_: {})
-    monkeypatch.setattr(scratch, "made_in", lambda *_: True)
-    monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
-        "w1": {"session_id": "w1", "harness": "claude", "running": {"pid": 1}}})
-    _folder(tmp_path, "mock", time.time() - scratch.STALL - 60,
-            {"pane": "%20", "agent_session": "w1"})
-    states = [{"pane_id": "%20", "tool": "claude", "session": "s", "window_name": "busy",
-               "activity": "running"}]
-    items, _ = _resolved(tmp_path, states, pane_of=lambda _e: None)
-    assert (items["mock"]["pane"], items["mock"]["state"]) == ("%20", "stopped")
-    # moved to a busy pane by hand: that pane's progress, as chosen
-    monkeypatch.setattr(scratch, "BINDINGS", tmp_path / "bindings.json")
-    scratch.save(scratch.BINDINGS, {"mock": {"pane": "%21", "birth": "7"}})
-    states.append({"pane_id": "%21", "tool": "claude", "birth": "7", "activity": "running"})
-    items, _ = _resolved(tmp_path, states, pane_of=lambda _e: None)
-    assert (items["mock"]["pane"], items["mock"]["state"]) == ("%21", "working")
-
-
 def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):
     here, there = "TMUX=/tmp/tmux-1/default,500,0\0", "TMUX=/tmp/tmux-1/other,600,0\0"
     procs = {"11": ("codex", "/opt/codex\0app-server\0daemon\0", f"{here}TMUX_PANE=%3\0"),

@@ -420,7 +420,7 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
     assert said[2]["new_segment"]
     assert said[3]["sample_rate"] == 16000
     assert s.work.empty() and not s.ws.sent
-    assert list(s.meter.heard) == ["hello", "again"]  # what a relay's label is checked against
+    assert list(s.meter.heard) == ["hello", " again"]  # a new utterance starts with a space
 
 
 def test_each_of_the_users_words_tells_the_phone_they_are_speaking():

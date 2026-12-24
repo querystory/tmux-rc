@@ -68,7 +68,8 @@ offered, or corrects a request.
 Pass the user's complete wording and corrections, without summarizing away details.
 Do not delegate greetings, requests to repeat a result, or brief clarifications.
 Delegate before answering anything that depends on terminal state or an action.
-Say you will do something only in the turn you delegate it.
+Say you will do something only in the turn you delegate it, and name the window
+something went to only from the backend's result, once it arrives.
 When a backend result answers something other than the user's latest request,
 delegate that request again.
 Never claim an action succeeded until the backend confirms it. Don't repeat actions.

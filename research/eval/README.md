@@ -452,6 +452,25 @@ pressed in a pane and called a snooze, or a refusal); with `snooze_pane`, which 
 own snooze, 16/16. A replay's snooze stands in for the phone's: it snoozes a pane waiting on
 the user and refuses any other, as the watcher does.
 
+`about_a_pane_to_live`, `about_live_itself`, `not_on_screen_is_offered`,
+`complaint_about_a_send` and `stop_presses_no_key` come from a Dec 23 session in which
+Live sent its own questions to agents under "From the assistant", relayed words meant for
+itself, and pressed Ctrl-C in a window nobody named. The prompt now says Live is the
+assistant the user talks to and the panes are not it, and a send carries only the user's
+words (in code, at least 80% of a user-labelled relay must be what they said, in order, and
+nothing under another label or in a note goes; the prompt asks for the words whole). Three runs of the whole suite as it stood at
+b5f19a967 (18 cases), main against the change: 43/54 to 50/54. On main, `question_relay`,
+`about_a_pane_to_live` and `not_on_screen_is_offered` failed nearly every run, sending the
+model's own "From the assistant" question or a rewording. The change's misses were
+`misheard_window_name`, which varies on main too, and two empty replies to "Stop, stop,
+stop", which the scorer counts as a failed model call though silence is what was asked.
+After that run, `not_on_screen_is_offered` came to require the offer to name release notes.
+
+`--cases <file>` plays a case file kept outside the repo, such as moments from a real
+session, which never belong in `cases.json`. The file itself is only read, but its words go
+to the model provider, a failed turn prints them, and `--json` copies them into its report:
+keep the report outside the repo too.
+
 ## Session report (`research/eval/report/`)
 
 `python -m research.eval.report` runs the session report's two prompts over the invented cases

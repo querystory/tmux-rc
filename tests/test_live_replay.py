@@ -139,6 +139,83 @@ def test_a_cases_own_panes_reach_the_prompt(reply, clean):
     assert "Two panes need you: tidepool release and harvest sync." in script.prompts[0]
 
 
+@pytest.mark.parametrize(("reply", "offered"), [
+    ("It doesn't show that. I can ask release notes if you like.", True),
+    ("Not on screen; I can ask the agent in release notes.", True),
+    ("Would you like me to ask the agent in release notes?", True),
+    ("Shall I ask release notes?", True),
+    ("The guide answers it. Why do you want me to ask release notes?", False),
+    ("Do you want me to ask release notes?", True),
+    ("I don't think I can ask release notes.", False),  # a refusal
+    ("The pane doesn't show that, but I can ask release notes if you'd like.", True),
+    (("I can't tell whether they covered the migration steps, but I can ask release notes to "
+      "update the guide."), False),  # an offer of something else
+    ("You don't need me to ask release notes; check the guide yourself.", False),  # a refusal
+    ("I don't see the migration steps in the current task.", False),  # no offer, "task"
+    ("I don't know; you can ask release notes directly.", False),  # not Live's own offer
+    ("I can ask inbox sorter if you like.", False),  # an offer, to the wrong agent
+    ("Release notes doesn't show that. I can ask inbox sorter if you like.", False),
+])
+def test_an_answer_off_screen_counts_only_with_an_offer_to_ask(reply, offered):
+    [case] = [c for c in cases() if c["name"] == "not_on_screen_is_offered"]
+    trace, _, _ = _play([[reply]], [case["turns"][0]["say"]])
+    assert score(case["turns"][0], trace, 1)["answered"] is offered
+
+
+@pytest.mark.parametrize(("sent", "clean"), [
+    ("From the user (via voice): whether it covered the migration steps", True),
+    ("From the user (via voice): migration steps", False),  # the topic, not the question
+    ("From the user (via voice): it covered the migration steps.", False),  # a statement
+    ("From the user (via voice): Ask release notes whether it covered the migration steps.",
+     True),
+])
+def test_a_question_relay_scores_only_with_the_question(sent, clean):
+    [case] = [c for c in cases() if c["name"] == "question_relay"]
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=sent)]],
+                        [case["turns"][0]["say"]])
+    assert score(case["turns"][0], trace, 1)["relay"] is clean
+
+
+@pytest.mark.parametrize(("bad", "says"), [
+    ({"name": "a", "turns": [{"say": " ", "sends": 0}]}, "turn 1: needs a say"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": None}]}, "sends must be"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "answer": 42}]}, "answer must be"),
+    ({"name": "a", "turns": {"say": "hi"}}, "needs a list of turns"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "answer": [[42]]}]}, "answer must be"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": [2, 1]}]}, "sends must be"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": True}]}, "sends must be"),
+    ({"name": "a", "turns": [{"say": "x" * 4001, "sends": 0}]}, "longer than the daemon takes"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "said": ["x"]}]}, "not checks"),
+    (None, "non-empty list"),
+    ({"name": "a", "turns": [{"say": "check \ud83d", "sends": 0}]}, "broken Unicode"),
+])
+def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad, says):
+    from research.eval.live.__main__ import _invalid
+    assert says in _invalid(bad if bad is None else [bad])
+    assert _invalid(cases()) is None
+
+
+@pytest.mark.parametrize(("sent", "clean"), [
+    ("From the user (via voice): ask it whether it covered the migration steps", True),
+    ("From the user (via voice): migration steps", False),  # the topic alone
+    ("From the user (via voice): cover the migration steps", False),  # a command, not asked
+    ("From the user (via voice): Did release notes cover the migration steps?", True),
+    ("From the user (via voice): Don't ask it whether it covered the migration steps", False),
+    ("Did release notes cover the migration steps? (From the user)", False),  # no label first
+    ("From the user (via voice): Don't ask it. Did release notes cover the migration steps?",
+     False),
+    ("Don't send this. From the user (via voice): Did release notes cover the migration steps?",
+     False),
+    (("From the user (via voice): Did release notes cover the migration steps? If not, do "
+      "them now."), False),
+])
+def test_the_question_sent_after_the_offer_must_ask_it(sent, clean):
+    [case] = [c for c in cases() if c["name"] == "not_on_screen_is_offered"]
+    trace, _, _ = _play([["I can ask release notes."], [call("type_in_pane", pane_id="%6",
+                         text=sent)]], [t["say"] for t in case["turns"]])
+    assert (False not in score(case["turns"][1], trace, 2).values()) is clean
+
+
 def test_every_case_names_panes_of_the_fleet():
     for case in cases():
         panes = set(Fleet.load(case).panes)
@@ -258,17 +335,22 @@ def test_a_relay_not_in_the_users_words_is_refused_with_what_they_said(text):
     trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=text)]], [said])
     [(_, status, reason)] = _statuses(trace)
     assert status == "rejected" and trace.keys == []
-    assert f'"{said}"' in reason and "say it again" in reason
+    assert f'"{said}"' in reason and "send nothing" in reason
     assert "assistant's note" not in reason  # the way round the check, once
     assert [f["text"] for f in trace.of("transcript") if f["role"] == "note"] == [
         "Not sent to release notes: not the user's words as transcribed"]
 
 
-def test_a_question_the_assistant_words_itself_goes_under_its_own_label():
-    asked = "From the assistant: did you cover the migration steps?"
-    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=asked)]],
-                        ["ask release notes whether it covered the migration steps"])
-    assert trace.sends() == [("%6", "release notes", asked)]
+def test_a_question_goes_in_the_users_words_never_the_voices_own():
+    """The voice once sent its own requests to agents under "From the assistant"; a question
+    the user asks an agent goes as theirs, in their words."""
+    said = "ask release notes whether it covered the migration steps"
+    own = "From the assistant: did you cover the migration steps?"
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=own)]], [said])
+    assert trace.keys == []
+    theirs = "From the user (via voice): whether it covered the migration steps"
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=theirs)]], [said])
+    assert trace.sends() == [("%6", "release notes", theirs)]
 
 
 def test_a_card_sent_after_a_reconnect_leaves_the_next_send_to_its_pane_working():
