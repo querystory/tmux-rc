@@ -407,7 +407,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function logTalkOver(current, act) {
     // Held with the batch its triggering block is in, and told once that batch is sent.
     const mic_ms = Math.round((current.micSent + current.micPending) * 1000 / CAPTURE_RATE);
-    (current.marks ||= []).push({ act, mic_ms });
+    // late_ms: how long after its triggering sample was captured the phone acted (the block
+    // can wait behind a busy page), so the act itself sits at mic_ms + late_ms.
+    const late_ms = Math.max(0, Math.round((current.capture.currentTime - current.capturedUntil) * 1000));
+    (current.marks ||= []).push({ act, mic_ms, late_ms });
   }
   // The held markers, with their place in mic.wav once their batch went out (`sent`), or
   // without it when the batch was discarded (mute, backpressure, a closing socket).
@@ -415,9 +418,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const marks = (current.marks || []).splice(0);
     if (current.ws?.readyState !== WebSocket.OPEN) return;
     const saved = Math.floor(current.micSent * 1000 / CAPTURE_RATE);  // never past mic.wav's end
-    for (const { act, mic_ms } of marks) {
+    for (const { act, mic_ms, late_ms } of marks) {
       const at = Math.min(mic_ms, saved);
-      try { current.ws.send(JSON.stringify({ action: "talk_over", act, ...(sent ? { mic_ms: at } : {}) })); } catch {}
+      try { current.ws.send(JSON.stringify({ action: "talk_over", act, late_ms, ...(sent ? { mic_ms: at } : {}) })); } catch {}
     }
   }
   // Back from a stall of the mic (capture suspended): what was held, paused or heard before it
@@ -654,6 +657,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     tap.port.onmessage = ({ data }) => {
       // Where this block will sit in what is sent: the triggering block counts (micPending).
       current.micPending = Math.round((pending.length + data.length) * CAPTURE_RATE / rate);
+      // When this block's last sample was captured, on the capture clock: blocks arrive in
+      // order and whole, so the first one sets the start and the count does the rest.
+      current.captureStart ??= (current.capture?.currentTime ?? 0) - data.length / rate;
+      current.capturedUntil = current.captureStart + (current.captured = (current.captured || 0) + data.length) / rate;
       // A track the browser muted sends zeros, which are not the user falling quiet.
       const heard = !current.stream?.getAudioTracks().some((track) => track.muted);
       if (run === current && current.listening && !current.muted && current.talkOver && heard) {
@@ -869,7 +876,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   $("voice-mute").onclick = () => {
     if (!run?.stream) return;
     run.muted = !run.muted;
-    run.clearPending?.(); if (run.bargeIn) unheard(run);
+    run.clearPending?.(); run.clearFrame?.(); if (run.bargeIn) unheard(run);
     run.stream.getAudioTracks().forEach((track) => { track.enabled = !run.muted; });
     paint(); audioStatus(run); resumeAudio(run, true);
   };

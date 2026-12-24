@@ -1391,13 +1391,30 @@ sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening',
 const ctx = contexts[0], tap = worklets[0];
 const tone = Buffer.from(new Int16Array(1600).fill(3000).buffer).toString('base64');
 ctx.currentTime = 0;
-for (let i = 0; i < 5; i++) sockets[0].onmessage({data: JSON.stringify(
-  {type: 'audio', data: tone, sample_rate: 16000})});
+for (let i = 0; i < 20; i++) sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: tone, sample_rate: 16000})});  // two seconds of Live
 const block = (level) => tap.port.onmessage({data: new Float32Array(128).fill(level)});
 for (let i = 0; i < 15; i++) block(0.001);  // 120 ms of quiet: three batches sent
 for (let i = 0; i < 6; i++) block(0.3);  // speech, until its batch is sent
-const duck = sockets[0].sent.map((m) => JSON.parse(m)).find((m) => m.action === 'talk_over');
-assert.deepEqual(duck, {action: 'talk_over', act: 'duck', mic_ms: 144});
+let duck = sockets[0].sent.map((m) => JSON.parse(m)).find((m) => m.action === 'talk_over');
+assert.deepEqual(duck, {action: 'talk_over', act: 'duck', mic_ms: 144, late_ms: 0});
+// The same, with the page busy: the blocks are processed 300 ms after they were captured.
+for (let i = 0; i < 40; i++) block(0.001);
+ctx.currentTime = 0.3 + 61 * 128 / 16000;  // the capture clock runs on while the page is stuck
+for (let i = 0; i < 6; i++) block(0.3);
+duck = sockets[0].sent.map((m) => JSON.parse(m)).filter((m) => m.action === 'talk_over').at(-1);
+assert.ok(duck.act === 'duck' && Math.abs(duck.late_ms - 300) <= 10, `late by ${duck.late_ms}`);
+// A partial frame of speech before a quick mute and unmute is not heard after it.
+for (let i = 0; i < 40; i++) block(0.001);
+await document.getElementById('voice-mute').onclick();  // a mute and unmute: frames start over
+await document.getElementById('voice-mute').onclick();
+const before = sockets[0].sent.length;
+block(0.3); block(0.3);  // two thirds of a frame of speech
+await document.getElementById('voice-mute').onclick();
+await document.getElementById('voice-mute').onclick();
+block(0.001); for (let i = 0; i < 10; i++) block(0.001);
+assert.ok(!sockets[0].sent.slice(before).some((m) => JSON.parse(m).act === 'duck'),
+          'no duck from speech before the mute');
 """)
 
 

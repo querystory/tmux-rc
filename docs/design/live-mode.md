@@ -428,6 +428,8 @@ phone's own talk-over detector acting: `duck` (Live's voice lowered as the user 
 `stop` (cut), `release` (back to full volume: the burst was nothing, or a mute or stall
 reset it) and `ended` (the user has finished). Its `mic_ms` places it in `mic.wav` (the
 server's `t_ms` is when it arrived), and one without `mic_ms` has no place in the saved audio.
+Its `late_ms` is how long after that sample was captured the phone acted (a busy page delays
+it), so the act itself sits at `mic_ms + late_ms`.
 GPT-Live's turns are backend responses that leave no tool call to continue, since Live has no spoken turn boundary to
 count and the audit otherwise said turns=0 for every session.
 
