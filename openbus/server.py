@@ -295,7 +295,8 @@ class HandoffBody(BaseModel):  # bound to the pane incarnation, agent, session a
 
 class HandoffPreviewBody(HandoffBody):
     expected_evidence: Literal["transcript", "screen"]
-    daemon_vendor: str  # who the sheet said the daemon's model sends to
+    daemon_vendor: str = ""  # who the sheet said the daemon's model sends to; none to paste
+    paste: bool = False  # the conversation itself, word for word, instead of a brief: no model
 
 
 class HandoffLaunchBody(HandoffBody):
@@ -630,7 +631,8 @@ async def lifespan(app: FastAPI):
     _advertise_scratch()
     app.state.push = PushManager(app.state.watcher, scratch=_scratch_dir and Path(_scratch_dir),
                                  shoot=lambda item: _sidecars([item]),
-                                 settled=lambda item: _republish(item))  # defined below
+                                 settled=lambda item: _republish(item),  # defined below
+                                 recent=_recent_scratch)
     app.state.push.start()
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota(hidden=accounts.hidden))
@@ -1116,6 +1118,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
         "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
+        "scratch_rev": push.recent_rev if push else "",  # Recent scratch's: changed, read it again
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
@@ -2820,8 +2823,9 @@ def handoff_options(pane_id: str, birth: str):
 
 @app.post("/api/panes/{pane_id}/handoff/preview")
 def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
-    """Write the brief for the person to review; nothing is launched."""
-    detail = f"agent={body.agent}"
+    """Write the brief, or paste the conversation, for the person to review; nothing is
+    launched."""
+    detail = f"agent={body.agent}{' paste' if body.paste else ''}"
     try:
         _handoff_profile(body)
         pane, live, session, _ = _handoff_source(pane_id, body.birth, body)
@@ -2829,9 +2833,9 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
         _handoff_source(pane_id, body.birth, body)  # still the one read, before it is sent
         _require(source.evidence_kind == body.expected_evidence, 409,
                  "what would be sent changed since it was shown: open Move again")
-        _require(body.daemon_vendor == handoff.daemon_vendor(), 409,
+        _require(body.paste or body.daemon_vendor == handoff.daemon_vendor(), 409,
                  "who would read it changed since it was shown: open Move again")
-        preview = handoff.build_preview(source)
+        preview = handoff.build_preview(source, body.paste)
     except HTTPException as e:
         _refuse(request, "handoff_preview", detail, e.status_code, e.detail)
     except RuntimeError as e:  # the model's failure, which carries no transcript text
@@ -3411,6 +3415,8 @@ if _scratch_dir:
     @app.get("/api/panes/{pane_id}/scratch")
     def pane_scratch(pane_id: str) -> list[dict]:
         """The scratch pages this pane's session made, for its overview's Links."""
+        if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
+            raise HTTPException(503, "the daemon is starting; try again")
         states, profiles, _style, pane_of = _who()
         return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
 
@@ -3615,19 +3621,28 @@ def _visited(kind: str, key: str) -> None:
         history.visit(kind, key)
 
 
+RECENT = 5  # rows in the ☰ drawer's Recent, and its scratch
+
+
+def _recent_scratch(n: int = RECENT) -> list[dict]:
+    """The scratch pages last opened or changed, newest first (scratch.opened)."""
+    history = getattr(app.state, "history", None)
+    seen = history.visits("scratch") if history else []
+    return scratch.opened(Path(_scratch_dir), seen, n,
+                          app.state.watcher.states) if _scratch_dir else []
+
+
 @app.get("/api/recent")
-def recent(n: Annotated[int, Query(ge=1, le=50)] = 5) -> dict:
-    """The ☰ drawer's Recent: the panes and scratch pages last opened, newest first, those
-    still there. Read only as the drawer opens."""
+def recent(n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
+    """The ☰ drawer's Recent: the panes last opened and the scratch pages last opened or
+    changed, newest first, those still there. Read again as /api/state's scratch_rev moves."""
     history = getattr(app.state, "history", None)
     seen = history.visits if history else lambda _kind: []
     watcher, server = app.state.watcher, tmux.server_uid()
     alive = {pane_key(server, s["pane_id"], watcher.pane_birth(s["pane_id"])): s["pane_id"]
              for s in watcher.states}
-    pages = scratch.opened(Path(_scratch_dir), seen("scratch"), n,
-                           watcher.states) if _scratch_dir else []
     panes = [{"pane_id": alive[k], "at": at} for k, at in seen("pane") if k in alive]
-    return {"panes": panes[:n], "scratch": pages}
+    return {"panes": panes[:n], "scratch": _recent_scratch(n)}
 
 
 def _bind() -> tuple[str, int]:

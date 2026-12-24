@@ -854,17 +854,19 @@ def test_a_move_brings_the_sessions_prs_under_its_new_id(
     assert w.session_prs("%42", moved)[0]["session"] == moved
 
 
-def _agy(home, name, email):
+def _agy(home, name, email, token=antigravity.TOKEN):
     """An agy account dir whose invented token file names its login (antigravity.py)."""
-    token = home / name / antigravity.TOKEN
-    token.parent.mkdir(parents=True)
+    token = home / name / token
+    token.parent.mkdir(parents=True, exist_ok=True)
     token.write_text(json.dumps({"id_token_email": email, "token": {
         "access_token": "fake", "expiry": "2099-01-01T00:00:00Z"}}))
     return home / name
 
 
 def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
-    work = str(_agy(home, ".gemini-work", "kay@example.org"))
+    work = str(_agy(home, ".gemini-work", "kay@example.org",
+                    "antigravity-cli/antigravity-oauth-token-unified"))
+    _agy(home, ".gemini-work", "old@example.org")  # an older build's, left behind: agy 1.6.3's wins
     (home / ".gemini-notes").mkdir()  # no antigravity-cli: Gemini CLI's, say
     found = _by_dir(home)
     assert (found["~/.gemini-work"]["provider"], found["~/.gemini-work"]["name"]) == (
