@@ -1213,10 +1213,11 @@ assert.equal(acts().at(-1), 'stop');
 onTime(0.001, 3.148, 240);
 const track = streams[0].getAudioTracks()[0];
 track.muted = true; track.onmute(); ctx.currentTime = 3.548; track.muted = false;  // no blocks
-track.onunmute(); onTime(0, 3.436, 112);  // muted zeros, handed over after the unmute
-onTime(0.001, 3.548, 136);  // with what it took to send: still under 300 ms since
+track.onunmute();
+ctx.currentTime = 3.56; mic(0, 3.492, 56);  // its last muted zeros, handed over after the unmute
+onTime(0.001, 3.548, 280);  // under 300 ms of quiet heard since, with what it took to send
 assert.equal(acts().at(-1), 'stop', 'not yet ended');
-onTime(0.001, 3.684, 300);
+onTime(0.001, 3.828, 80);
 assert.equal(acts().at(-1), 'ended');
 """)
 
