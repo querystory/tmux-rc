@@ -10,11 +10,11 @@ when the batch gains a PR, or a PR's head moves: the set told is kept on disk, s
 silent for the same set (restarts re-notifying old asks was a standing complaint).
 
 A hold is the user's "not yet" on one PR, kept while its head stays put: "held" with a reason
-(its session was sent the reason to fix, and to turn into a rule), or "later" until a time. A
-held PR leaves the batch; a later one joins it when its time comes, however new its review, which
-re-tells, since the batch grew. The store keeps each PR's latest hold, which the view shows while
-it stands, and the last KEEP superseded ones as a short record of the user's past noes, newest
-last; older ones are dropped."""
+(its session, when one of its own is open, is sent the reason to fix and to turn into a rule),
+or "later" until a time. A held PR leaves the batch; a later one joins it when its time comes,
+however new its review, which re-tells, since the batch grew. The store keeps each PR's latest
+hold, which the view shows while it stands, and the last KEEP superseded ones as a short record
+of the user's past noes, newest last; older ones are dropped."""
 from __future__ import annotations
 
 import logging
