@@ -847,32 +847,46 @@ def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[s
 
 def owners(states: list[dict]):
     """owner for the pages of one look at scratch: only a folder some run made is looked up,
-    as made_by asks for every page whose writer no pane runs."""
-    made = {n for r in runs() for e in everyone(r) for n in e.get("made") or {}}
-    return lambda page: owner(page, states) if page["name"] in made else None
+    as made_by asks for every page whose writer no pane runs. The runs are read once, and each
+    session once, as an index lookup walks all of it and pages share their writers."""
+    entries = [e for r in runs() for e in everyone(r)]
+    made = {n for e in entries for n in e.get("made") or {}}
+    indexed = functools.cache(lambda sid: agent_history.indexed([sid]).get(sid) or {})
+    live = functools.cache(lambda sid: agent_history.get(sid) or {})
+    return lambda page: (owner(page, states, entries, indexed, live)
+                         if page["name"] in made else None)
 
 
-def owner(page: dict, states: list[dict]) -> dict | None:
+def owner(page: dict, states: list[dict], entries: list[dict], indexed, live) -> dict | None:
     """The open pane (its state) of the one entry whose record says it made this folder of
     scratch, the same folder (`made`, by inode), for the viewer to reply to when no open pane
     is found running its writer (an Antigravity pane, a Codex one whose status bar shows no
     session): only where the writer a transcript names is that entry's conversation, or a
-    subagent under it. A pane stamp alone is never enough: a daemon or a reviser writes one."""
+    subagent under it, and that conversation is not known to have left the pane. A pane stamp
+    alone is never enough: a daemon or a reviser writes one."""
     def began(sid: str) -> float:  # after a fresh Continue, its conversation is the new one
-        return agent_history._when(  # noqa: SLF001 - its index's one reading of a time
-            (agent_history.indexed([sid]).get(sid) or {}).get("started"))
+        return agent_history._when(indexed(sid).get("started"))  # noqa: SLF001 - its one reading
     chain, sid = set(), page["session_id"]
     while sid and sid not in chain:  # up through the subagents, each indexed under its parent
         chain.add(sid)
-        sid = Path((agent_history.indexed([sid]).get(sid) or {}).get("entry", "")).parent.name
-    claims = [e for r in runs() for e in everyone(r) if e.get("session") in chain
+        sid = Path(indexed(sid).get("entry", "")).parent.name
+    claims = [e for e in entries if e.get("session") in chain
               and (e.get("made") or {}).get(page["name"]) == page["inode"]
               and not (e.get("fresh") and began(e["session"]) < e["fresh"])]
     if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid() or tmux.pane_dead(
-            e["pane"]):  # remain-on-exit keeps an exited one
+            e["pane"]) or _left(live(e["session"]), e["pane"]):  # remain-on-exit keeps a dead one
         return None
     at = (e["pane"], e.get("birth"))  # that pane, not another under its id since
     return next((s for s in states if (s.get("pane_id"), s.get("birth")) == at), None)
+
+
+def _left(entry: dict, pane: str) -> bool:
+    """Whether a conversation (agent_history.get's entry) is known not to be in `pane`: it
+    stopped, as when the agent there began another, or runs in another pane. Where nobody can
+    tell (no binary, Antigravity, a thread Codex's daemon holds), it is not known to."""
+    if running := entry.get("running"):
+        return running.get("tmux_pane") not in (None, "", pane)
+    return bool(entry) and not entry.get("running_unknown")
 
 
 def observe(states: list[dict], names: dict[str, str | None] | None = None) -> None:

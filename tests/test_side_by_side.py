@@ -240,6 +240,34 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
         assert to("salt") == there  # its conversation is the one Continue began, or older
 
 
+def test_a_run_answers_only_while_its_conversation_may_be_in_its_pane(client, repo, scratch_dir,
+                                                                      monkeypatch):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    e, asked = run["entries"][1], []
+    for name in ("rye", "oats"):
+        page(scratch_dir / name, 2, pane=e["pane"], agent_session="sub")  # a finished subagent
+    sbs.observe([])
+    sbs.change(run["id"], lambda r: r["entries"][1].update(session="conv"))
+    monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: asked.extend(ids) or {
+        "sub": {"entry": "/index/conv/sub.md"}, "conv": {"entry": "/index/claude/conv.md"}})
+    states = [{"pane_id": e["pane"], "birth": e["birth"]}]
+    pages = [{"name": n, "inode": (scratch_dir / n).stat().st_ino, "session_id": "sub"}
+             for n in ("rye", "oats")]
+    for entry, there in (
+            (None, True), ({"running_unknown": True}, True),  # nobody can tell
+            ({"running": {"pid": 0}}, True),  # Codex's daemon holds it, and names no pane
+            ({"running": {"pid": 7, "tmux_pane": e["pane"]}}, True),
+            ({"running": {"pid": 7, "tmux_pane": "%77"}}, False),  # resumed elsewhere
+            ({"harness": "claude"}, False)):  # stopped: that pane's agent began another
+        asked.clear()
+        monkeypatch.setattr(sbs.agent_history, "get",
+                            lambda sid, entry=entry: asked.append(f"live {sid}") or entry)
+        owner = sbs.owners(states)
+        assert [bool(owner(p)) for p in pages] == [there, there]
+        # Pages of one writer share its lookups: each walks the whole index.
+        assert sorted(asked) == ["claude", "conv", "live conv", "sub"]
+
+
 def test_a_fresh_continue_takes_the_conversation_begun_since(client, repo, scratch_dir, tmp_path,
                                                              monkeypatch):
     run = started(client, repo, ("Codex", None), ("Claude", None))

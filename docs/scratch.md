@@ -107,7 +107,8 @@ Its **To** chip names that pane: the pane the session that wrote the page runs i
 found by its session id. Where that session's pane cannot be found (Antigravity, or Codex
 without `session-id` in its status bar), a side-by-side run's page goes to its agent's
 pane while it is open, if the run records that agent made the page and the session is that
-agent's conversation or a subagent under it. A pane id alone is never a recipient (tmux hands
+agent's conversation or a subagent under it, not known to have stopped or moved to another
+pane. A pane id alone is never a recipient (tmux hands
 ids out again after a restart, and a Codex daemon stamps its own pane into every session's pages), so the
 gallery's card may name a pane the box will not send to. When no open pane can be
 confirmed the chip reads **Choose a pane**; picking any agent pane there moves the page to
