@@ -198,7 +198,8 @@ class _Meter:
         return self.request
 
     def nth(self, request) -> int:
-        """A request's place by its first call: GPT-Live's ids (delegations) carry no order."""
+        """A request's place, by its handoff or else its first call: GPT-Live's ids
+        (delegations) carry no order."""
         return self.order.setdefault(request, len(self.order))
 
     def keep_images(self, images: list[tuple[str, bytes]]) -> None:

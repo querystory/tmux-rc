@@ -397,6 +397,8 @@ class Session:
                 # The handoff: when, and its ids. GPT-Live never sends the task text it
                 # hands the backend, so the transcript before this is what was asked.
                 self.meter.rec.event("handoff", provider_event=event)
+                # Its place among requests, before its calls: a slow one's may come last.
+                self.meter.nth(event["delegation"]["id"])
             elif kind == "response.event":
                 nested = event.get("event", {})
                 delegation = event.get("delegation_id")

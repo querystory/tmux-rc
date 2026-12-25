@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 import pytest
@@ -215,6 +216,33 @@ def test_a_handoff_and_the_backends_reply_are_recorded_and_end_the_turn(monkeypa
     assert handoff["provider_event"]["delegation"] == {"id": "delegation-1"}
     assert (first["text"], reply["text"]) == ("", "Typed it in the shell.")
     assert reply["outcome"] == "response.completed" and reply["t_ms"] >= handoff["t_ms"]
+
+
+def test_a_slow_older_delegation_cannot_confirm_a_newer_refusal(monkeypatch):
+    """Delegations are ordered by their handoffs, not their first calls: one handed off
+    before a refusal but acting after it predates the user's yes, confirmed or not."""
+    typed = []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[:2]))
+    monkeypatch.setattr(L.tmux, "server_uid", lambda: "test")
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    async def run():
+        s = session([{"type": "session.delegation.created", "delegation": {"id": name}}
+                     for name in ("older", "newer", "yes")])
+        await drain(s)
+        s.meter.reached["newer"] = "%2"  # so its send to a second window is refused
+        for name, confirmed, sent in (("newer", False, 0), ("older", True, 0), ("yes", True, 1)):
+            fc = SimpleNamespace(id=name, name="type_in_pane", args={
+                "pane_id": "%1", "text": "date", "confirmed": confirmed})
+            await L._handle_tool_call(s.browser, s, fc, s.watcher, s.meter, name)
+            assert len(typed) == sent
+            s.meter.spoken += 1
+        for task in list(L._tasks):
+            task.cancel()
+        await asyncio.gather(*list(L._tasks), return_exceptions=True)
+
+    asyncio.run(run())
+    assert typed == [("%1", "date")]
 
 
 def test_custom_backend_requires_explicit_rates(monkeypatch):
