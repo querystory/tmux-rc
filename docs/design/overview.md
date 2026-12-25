@@ -43,9 +43,12 @@ integrating each agent's own remote/IPC hooks (defeats vendor-agnosticism, N× w
 
 ## Why polling (rejected: tmux control-mode for the PoC)
 
-The watcher polls `capture-pane` on a short interval (~1.5s) and diffs against the
-previous capture. tmux *does* offer control-mode (`tmux -CC`) for push-based event
-streams, which would be lower-latency and lower-overhead. We deferred it because:
+The watcher polls tmux pane metadata on a short interval (~1.5s), takes a fresh
+`capture-pane` when activity, geometry/mode, tty echo state, input, or a periodic
+reconciliation calls for one (reusing the previous capture on settled silent panes),
+and diffs against the previous capture. tmux *does* offer control-mode (`tmux -CC`)
+for push-based event streams, which would be lower-latency and lower-overhead. We
+deferred it because:
 
 - The timeline feature needs periodic snapshots anyway, so we're sampling regardless.
 - Polling is trivial to reason about and debug; control-mode parsing is a project of
