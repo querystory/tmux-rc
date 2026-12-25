@@ -16,7 +16,7 @@ from threading import Event
 
 from . import agent_history, tmux
 from .agents import AGENTS
-from .pr_export import COPILOT, Export, bot
+from .pr_export import COPILOT, Export, bot, summary
 from .pr_git import Clones, running
 from .pr_lines import patch
 from .scratch import load, save
@@ -60,7 +60,9 @@ def facts(row: dict, git: dict | None) -> dict:
     bots = rounds + [r for r in reviews if r["who"] == COPILOT]
     fix = bool(rounds) and covers(last) and last["fix"]  # the latest round, on these commits
     return {
-        **row, "impact": last["impact"] and {"lines": last["impact"], "older": not covers(last)},
+        # Off the export's lock, open ones only: each body is rendered once per edit (cached)
+        "summary": summary(row.get("body", "")) if row["state"] == "OPEN" else "", **row,
+        "impact": last["impact"] and {"lines": last["impact"], "older": not covers(last)},
         "people": people, "stands": stands, "reviewed": bool(bots),
         "fix": fix, "clean": not fix and any(covers(r) for r in bots),
         # How long the user has been waited on: since anyone wrote or reviewed.
@@ -349,6 +351,7 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
             state, why = "merging", "merge sent to its session, not on its base yet"
         out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "size", "areas", "since",
                                          "flags", "impact", "at", "head")},
+                    "summary": f.get("summary", ""),
                     "files": len(f["files"]), "shots": f.get("shots", []),
                     "moved": None if f["moved"] is None else len(f["moved"]),
                     "changed": f["files"][:60],

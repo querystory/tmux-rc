@@ -80,6 +80,7 @@ def test_a_full_screen_switch_alone_still_reaches_the_view(monkeypatch):
     screens = iter([("", 0, "80.x"), ("", 0, "80a.x")])
     monkeypatch.setattr(server.tmux, "capture_live", lambda pid: next(screens))
     monkeypatch.setattr(server.tmux, "_run", lambda *a, **k: pytest.fail("a second tmux call"))
+    monkeypatch.setattr(server, "_emit_live_round", lambda *a: None)  # names the tmux server
     first = _run(server.live_frame("%1"))
     second = _run(server.live_frame("%1", frame=first["frame"]))
     assert (first["alt"], second["alt"]) == (False, True)
