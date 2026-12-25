@@ -3,6 +3,8 @@ CORPUS integrity, with NO Vertex calls (stub llm_fns), so `make test` / CI prote
 harness itself without needing credentials or network. The live model runs are the
 harness's job; these tests keep its plumbing honest."""
 
+import multiprocessing
+import os
 import sys
 
 import pytest
@@ -439,6 +441,18 @@ def test_repeat_needs_a_positive_count(monkeypatch, capsys, count):
     with pytest.raises(SystemExit) as stop:
         cli.main()
     assert stop.value.code == 2 and "--repeat must be at least 1" in capsys.readouterr().err
+
+
+def test_a_corpus_runs_several_at_once_and_keeps_its_order():
+    started = multiprocessing.get_context("fork").Barrier(3)  # passed only by three at once
+
+    def run(sample):
+        started.wait(timeout=10)
+        return sample, os.getpid()
+
+    results = cli.run_corpus(run, ["a", "b", "c"], jobs=3)
+    assert [name for name, _ in results] == ["a", "b", "c"]
+    assert os.getpid() not in {pid for _, pid in results}
 
 
 def test_a_sample_without_summary_language_keeps_the_judge_prompt():
