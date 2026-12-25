@@ -211,6 +211,7 @@ class SendBody(BaseModel):
     keys: str
     enter: bool = True
     literal: bool = True  # False ⇒ keys is a tmux key-name (Escape, Up, C-c)
+    prefix: bool = False  # True ⇒ send the pane's current prefix via `tmux send-prefix`
     question: str | None = None  # a menu answer's question fingerprint (its `fp`)
     # A cursor walk's step: the picker digest of the frame it was computed from (classify's
     # `picker`) and the prompt that locates that picker. Sent only to that very screen.
@@ -1155,7 +1156,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
             "msg"
         ],  # transient; UI shows it subtly, not a big banner
         "usage": usage_totals(),  # running tokens/cost/calls/errors for the top-bar readout
-        "prefix": tmux.prefix_key(),  # auto-detected tmux prefix, so the phone button matches
+        "prefix": tmux.prefix_key(),  # compatibility fallback for older clients/peers
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
         "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
@@ -1517,16 +1518,21 @@ def send(pane_id: str, body: SendBody, request: Request):
             msg = f"The picker {body.prompt!r} changed since it was read; nothing was sent."
             raise tmux.PaneChangedError(msg)
 
+    is_prefix = body.prefix and not body.literal
+    guard = claim if fp else None if body.picker is None else same_picker
+    audit_key = "prefix" if is_prefix else body.keys
     try:
         with _pane_input(pane.id, invalidate=not fp,  # a menu answer's claim bumps it
                          reply=_is_reply(w, pane.id, body)):
-            tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
-                           expected_pid=birth,
-                           guard=claim if fp else None if body.picker is None else same_picker)
+            if is_prefix:
+                tmux.send_prefix(pane.id, expected_pid=birth, guard=guard)
+            else:
+                tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
+                               expected_pid=birth, guard=guard)
     except Exception as e:
         # Keys refused at a password prompt are probably the password: never recorded.
-        keys = None if isinstance(e, tmux.PasswordPromptError) else body.keys
-        _audit(request, "send_keys", pane_id, detail, keys, outcome=f"error: {e}"[:80])
+        audit_keys = None if isinstance(e, tmux.PasswordPromptError) else audit_key
+        _audit(request, "send_keys", pane_id, detail, audit_keys, outcome=f"error: {e}"[:80])
         if isinstance(e, (tmux.PaneChangedError, ValueError)):
             # The watcher reuses a card while its fingerprint holds, and that ignores
             # repaints (a timer, a cost) the picker digest counts: reread, so a refused
@@ -1534,7 +1540,7 @@ def send(pane_id: str, body: SendBody, request: Request):
             app.state.watcher.request_reparse(pane.id)
             raise HTTPException(409, str(e)) from e
         raise
-    _audit(request, "send_keys", pane_id, detail, body.keys)
+    _audit(request, "send_keys", pane_id, detail, audit_key)
     # A walk's step forces a second reparse once /send has read the redraw back: the one
     # pane_input forced as the key was queued can read the answered dialog still up.
     after = {} if body.picker is None else _picker_after(pane.id, body)
@@ -2053,7 +2059,7 @@ def teleport_session(body: TeleportBody, request: Request):
         refuse(404, "unknown account")
     # One account for the lookup and the launch: what a window there inherits from tmux
     # (its HOME too, which may not be the daemon's), the chosen profile over it, pinned.
-    env = {**tmux.show_env(), **tmux.show_env(body.session)}
+    env = {**tmux.show_env(fresh=True), **tmux.show_env(body.session, fresh=True)}
     if profile:
         env[accounts.ENV["claude"]] = "" if profile["default"] else profile["dir"]
     config = plan_usage.home("claude", env)
@@ -2825,7 +2831,7 @@ def _require(ok: object, status: int, why: str) -> None:
 def _session_path(session: str) -> str | None:
     """The PATH a window in `session` inherits: the session's own, if it sets one, else the
     tmux server's; None if unknown."""
-    env = tmux.show_env(session)
+    env = tmux.show_env(session, fresh=True)
     return env["PATH"] if "PATH" in env else tmux.server_path()
 
 
