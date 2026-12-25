@@ -371,9 +371,10 @@ def _until_exec():
     environment and its working directory. tmux names the window after it a moment later."""
     pids = tmux("list-panes", "-a", "-F", "#{pane_pid}").split()
     deadline = time.time() + 5
-    while "tmux" in tmux("list-windows", "-a", "-F", "#{window_name}") + subprocess.run(
-            ["ps", "-o", "comm=", "-p", ",".join(pids)],
-            capture_output=True, text=True, check=True).stdout:
+    while {"tmux", "tmux: server"} & set((
+            tmux("list-windows", "-a", "-F", "#{window_name}") + "\n" + subprocess.run(
+                ["ps", "-o", "comm=", "-p", ",".join(pids)],
+                capture_output=True, text=True, check=True).stdout).splitlines()):
         assert time.time() < deadline
         time.sleep(0.05)
 
