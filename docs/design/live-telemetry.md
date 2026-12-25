@@ -90,12 +90,24 @@ there is no `sent_bytes` attribute in v1.
 
 ## Deriving live-time: sum round durations
 
-Because rounds are back-to-back, **the sum of round hold-durations for a (session, pane)
-approximates watch-time** — and it's a *robust floor*: every second a viewer was
-connected is inside some round we emitted, so we can never over-count, and the only
-under-count is the sub-second tail of the final, un-emitted round when the client
-navigates away mid-hold (≤25s, usually far less). For a billing signal, an
-undercount-only error that's bounded by one hold is the right bias — we'd rather bill
+Because rounds are back-to-back, **the sum of recorded round hold-durations for a
+(session, pane) is a lower-bound estimate of watch-time** — it can never over-count,
+because every recorded round corresponds to real time a viewer held the stream. Emission
+runs best-effort on a small dedicated background executor with a bounded in-flight cap
+so telemetry never delays frame delivery:
+
+- Under normal operation, the only under-count is the tail of the final, un-emitted round
+  when the client navigates away mid-hold (≤25s, usually far less).
+- Under sustained telemetry saturation, once the in-flight cap is full, **newly completed
+  rounds are rejected** (leaving already-queued work untouched), which omits those rounds
+  from both watch-time and byte totals rather than blocking frame responses.
+- A round's hold ends at frame capture; the Auto fit query after it (normally
+  instant) is not counted, so a slow one leaves a gap before the next round.
+- A round that completes before the tmux server's identity is cached (just after the
+  daemon starts, or a server restart) is dropped from both totals too: the frame path
+  never asks tmux for it, so it cannot be attributed without waiting.
+
+For a billing signal, an undercount-only error is the right bias — we'd rather bill
 slightly less than a second we can't prove.
 
 The alternative is an explicit **stream-start / stream-end event pair**: cleaner

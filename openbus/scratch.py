@@ -178,6 +178,33 @@ def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
     return out
 
 
+def _folder_files(folder: Path) -> list[tuple[float, str]]:
+    """In-process walk of one folder for single-folder endpoints (`version()`), avoiding a
+    `find` subprocess spawn on every 5s viewer poll while matching `_files` rules."""
+    out: list[tuple[float, str]] = []
+    stack = [str(folder)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.name.startswith("."):
+                        continue
+                    try:
+                        if entry.is_symlink():
+                            if inside(Path(entry.path), folder) and os.path.isfile(entry.path):
+                                out.append((entry.stat(follow_symlinks=False).st_mtime, entry.path))
+                        elif entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            out.append((entry.stat(follow_symlinks=False).st_mtime, entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return out
+
+
 def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | None:
     """One card's data; None for a folder with nothing to open. Its sidecars and anything
     hidden (a sidecar half-written, a .git) are not the page and do not date it. A folder
@@ -1026,7 +1053,7 @@ def _ask(seen, every: int) -> str:
     return f"<script>{script}</script>"
 
 
-def _at(root: Path, name: str) -> dict | None:
+def _at(root: Path, name: str, *, in_process: bool = False) -> dict | None:
     """The card of the folder a link to `name` answers with: an archived one's at
     ARCHIVE/<name>, and at <name> while that is not taken."""
     under = name.startswith(scratch_markdown.ARCHIVE + "/") or not os.path.lexists(root / name)
@@ -1035,7 +1062,15 @@ def _at(root: Path, name: str) -> dict | None:
         base = archive(root) if under else root
     except PermissionError:
         return None
-    return read(base, base / name)
+    folder = base / name
+    if in_process:
+        try:
+            if not (folder.name.startswith(".") or folder.is_symlink()) and folder.is_dir():
+                return read(base, folder, files=_folder_files(folder))
+        except OSError:
+            return None
+        return None
+    return read(base, folder)
 
 
 def version(root: Path, name: str) -> str | None:
@@ -1043,7 +1078,8 @@ def version(root: Path, name: str) -> str | None:
     disk: its folder (a replacement is new), its page, how many files and the newest, never
     a sidecar. Archived, as placeholder's. None for no folder, or one in progress, whose
     placeholder reloads itself."""
-    i = folder_name(name.removeprefix(scratch_markdown.ARCHIVE + "/")) and _at(root, name)
+    i = (folder_name(name.removeprefix(scratch_markdown.ARCHIVE + "/"))
+         and _at(root, name, in_process=True))
     if not i or i["pending"]:
         return None
     return f'{i["inode"]}:{i["page"].name}:{i["files"]}:{i["updated"]}'

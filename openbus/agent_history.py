@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import subprocess
+import threading
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
@@ -220,28 +221,81 @@ def live(claude_home: str | None = None) -> dict | None:
     return result
 
 
+# path_str -> ((st_dev, st_ino, st_mtime_ns, st_ctime_ns, st_size), parsed_meta_dict)
+_ENTRY_CACHE_LOCK = threading.Lock()
+_ENTRY_CACHE: dict[str, tuple[tuple[int, int, int, int, int], dict]] = {}
+
+
+def _read_entry(path_str: str, stamp: tuple[int, int, int, int, int]) -> dict | None:
+    with _ENTRY_CACHE_LOCK:
+        cached = _ENTRY_CACHE.get(path_str)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+    meta: dict = {}
+    try:
+        with Path(path_str).open() as f:
+            for n, line in enumerate(f):
+                if n and line.startswith("---"):
+                    break  # end of front matter; the body is the human's messages
+                key, sep, value = line.partition(": ")
+                if sep:
+                    meta[key] = json.loads(value)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    entry = {**meta, "entry": path_str}
+    with _ENTRY_CACHE_LOCK:
+        _ENTRY_CACHE[path_str] = (stamp, entry)
+    return entry
+
+
 def _entries(root: Path | None = None, only: set[str] | None = None):
     """Every index entry's front matter, read straight from the index (its documented
     contract, see agent-history/README.md) rather than via the binary: no `resolve` call
     can list without a query, and reading a few header lines per entry takes milliseconds.
     `only` these sessions', by file name, opens no other: each of thousands of opens waits
-    on the GIL in a busy daemon."""
+    on the GIL in a busy daemon. Parsed front matter is cached by file identity and stats."""
     root = root or Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
-    for path in (root / "index").glob("*/**/*.md"):
-        if only is not None and path.stem not in only:
-            continue
-        meta = {}
+    index_dir = root / "index"
+    if not index_dir.is_dir():
+        return
+    index_root = str(index_dir)
+    index_prefix = index_root + os.sep
+    seen_paths: set[str] | None = set() if only is None else None
+    stack = [index_root]
+    while stack:
+        cur = stack.pop()
+        is_top = cur == index_root
         try:
-            with path.open() as f:
-                for n, line in enumerate(f):
-                    if n and line.startswith("---"):
-                        break  # end of front matter; the body is the human's messages
-                    key, sep, value = line.partition(": ")
-                    if sep:
-                        meta[key] = json.loads(value)
-        except (OSError, ValueError, UnicodeDecodeError):
+            with os.scandir(cur) as it:
+                for de in it:
+                    # Match legacy `index/*/**/*.md`: follow symlinks at the first level
+                    # (e.g. `index/claude -> /other-disk/...`) without recursing through
+                    # nested directory symlinks.
+                    if de.is_dir(follow_symlinks=is_top):
+                        stack.append(de.path)
+                    elif de.name.endswith(".md") and not is_top:
+                        if only is not None and de.name[:-3] not in only:
+                            continue
+                        try:
+                            st = de.stat()
+                        except OSError:
+                            continue
+                        if seen_paths is not None:
+                            seen_paths.add(de.path)
+                        stamp = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+                        entry = _read_entry(de.path, stamp)
+                        if entry is not None:
+                            yield dict(entry)
+        except OSError:
             continue
-        yield {**meta, "entry": str(path)}
+    if seen_paths is not None:
+        with _ENTRY_CACHE_LOCK:
+            stale_keys = [
+                k for k in _ENTRY_CACHE
+                if k.startswith(index_prefix) and k not in seen_paths
+            ]
+            for stale in stale_keys:
+                _ENTRY_CACHE.pop(stale, None)
 
 
 def family(session_id: str, root: Path) -> list[dict]:

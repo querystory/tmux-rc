@@ -24,6 +24,7 @@ import logging
 import os
 import sys
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -114,22 +115,30 @@ def _tag_reply(doc: dict, name: str) -> dict:
 
 
 class Fleet:
-    def __init__(self, peers: list[Peer]):
+    def __init__(self, peers: list[Peer], *, has_viewer: Callable[[], bool] | None = None):
         self.peers = {p.name: p for p in peers}
         self.seq = 0  # bumps on every change to any peer's state; part of the hub's version
+        self._has_viewer = has_viewer
         self._changed = asyncio.Event()
+        self._viewer_wake = asyncio.Event()
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=FORWARD_READ))
 
     @classmethod
-    def from_env(cls) -> Fleet | None:
+    def from_env(cls, *, has_viewer: Callable[[], bool] | None = None) -> Fleet | None:
         spec = os.environ.get("TMUXRC_PEERS", "").strip()
-        return cls(parse(spec)) if spec else None
+        return cls(parse(spec), has_viewer=has_viewer) if spec else None
 
     async def run(self) -> None:
         await asyncio.gather(*(self._follow(p) for p in self.peers.values()))
 
     async def close(self) -> None:
         await self.client.aclose()
+
+    def wake_viewers(self) -> None:
+        """Wake any in-flight unattended (`bg=1`) peer long-polls so they immediately
+        reissue as foreground holds when a viewer opens the hub."""
+        self._viewer_wake.set()
+        self._viewer_wake = asyncio.Event()
 
     def _bump(self) -> None:
         # A fresh Event per change: hold() captures the current one, so a change between its
@@ -144,10 +153,38 @@ class Fleet:
             # auth: the hub's login or account was refused. Not a blip: no grace for it.
             why = auth = None
             try:
-                r = await self.client.get(f"{peer.url}/api/state",
-                                          params={} if version is None else {"v": version},
-                                          headers=await peer_auth.headers_for(peer),
-                                          timeout=httpx.Timeout(10.0, read=STATE_READ))
+                wake = self._viewer_wake
+                watching = bool(self._has_viewer and self._has_viewer())
+                params: dict[str, object] = {} if version is None else {"v": version}
+                if not watching:
+                    params["bg"] = 1
+                req_coro = self.client.get(
+                    f"{peer.url}/api/state",
+                    params=params,
+                    headers=await peer_auth.headers_for(peer),
+                    timeout=httpx.Timeout(10.0, read=STATE_READ),
+                )
+                if watching:
+                    r = await req_coro
+                else:
+                    req_task = asyncio.create_task(req_coro)
+                    wake_task = asyncio.create_task(wake.wait())
+                    try:
+                        done, _ = await asyncio.wait(
+                            (req_task, wake_task), return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        if wake_task in done and req_task not in done:
+                            req_task.cancel()
+                            with suppress(asyncio.CancelledError):
+                                await req_task
+                            continue
+                        r = req_task.result()
+                    finally:
+                        for task in (req_task, wake_task):
+                            if not task.done():
+                                task.cancel()
+                            with suppress(asyncio.CancelledError, Exception):
+                                await task
                 why = auth = refusal(peer, r)
                 if not why:
                     r.raise_for_status()

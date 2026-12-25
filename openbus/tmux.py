@@ -17,12 +17,13 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import termios
 import threading
 import time
 import unicodedata
 import weakref
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -119,19 +120,22 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
         os.close(fd)
 
 
-def _password_prompt(pane_id: str, tty: str, shell_pid: str) -> bool:
+def _password_prompt(pane_id: str, tty: str, shell_pid: str,
+                     *, cursor_capture: str | None = None) -> bool:
     """A quiet reader (above) and the cursor's row ends in a password prompt (see
     Pane.secret). Raises one of _UNREADABLE when it can't tell; each caller picks its
-    own default."""
-    if not _quiet_reader(tty, shell_pid):
-        return False
-    # The cursor's whole line: a narrow pane wraps a long prompt over several rows, which
-    # -J joins. From the top of the screen and a few rows of history, so a prompt's start
-    # is cut off only if the prompt is taller than the pane.
-    y = _run(["display-message", "-p", "-t", pane_id, "#{cursor_y}"]).strip()
-    line = _run(["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", y])
+    own default. When `cursor_capture` is already captured by a batched command (see
+    capture_pane_for_tick), reuse it instead of running extra tmux subprocesses."""
+    if cursor_capture is None:
+        if not _quiet_reader(tty, shell_pid):
+            return False
+        # The cursor's whole line: a narrow pane wraps a long prompt over several rows, which
+        # -J joins. From the top of the screen and a few rows of history, so a prompt's start
+        # is cut off only if the prompt is taller than the pane.
+        y = _run(["display-message", "-p", "-t", pane_id, "#{cursor_y}"]).strip()
+        cursor_capture = _run(["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", y])
     # ECHO again after the screen read: a prompt answered meanwhile left its row behind.
-    return bool(_PASSWORD_PROMPT.search(line.removesuffix("\n").rpartition("\n")[2])) \
+    return bool(_PASSWORD_PROMPT.search(cursor_capture.removesuffix("\n").rpartition("\n")[2])) \
         and _quiet_reader(tty, shell_pid)
 
 
@@ -308,9 +312,89 @@ def show_env(session: str | None = None) -> dict[str, str]:
 
 
 _server_uid: str | None = None
+_server_uids: dict[tuple[str, str], str] = {}
+_server_uid_checks: dict[tuple[str, str], tuple[str, int, str | float]] = {}
+_boot_id_cache: str | None = None
+_SERVER_UID_MACOS_TTL = 5.0
 
 
-def server_uid(*, strict: bool = False) -> str:
+def _server_scope() -> tuple[str, str]:
+    """Match `_run()`'s server selector: TMUXRC_TMUX_SOCKET (-L) overrides $TMUX."""
+    sock = os.environ.get("TMUXRC_TMUX_SOCKET") or ""
+    return (sock, "" if sock else os.environ.get("TMUX", "").partition(",")[0])
+
+
+def _boot_id(*, strict: bool = False) -> str:
+    global _boot_id_cache  # noqa: PLW0603
+    if _boot_id_cache is not None:
+        return _boot_id_cache
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            _boot_id_cache = f.read().strip()
+            return _boot_id_cache
+    except OSError:
+        if strict:
+            raise
+        return "nobootid"
+
+
+def has_boot_id() -> bool:
+    """Whether a strict server_uid can prove identity here (no boot id on macOS)."""
+    try:
+        _boot_id(strict=True)
+    except OSError:
+        return False
+    return True
+
+
+def _tmux_proc_start(pid: int) -> str | None:
+    """Start ticks of `pid` from /proc/<pid>/stat iff it is a tmux server process."""
+    stat = proc_read(pid, "stat")
+    open_p, close_p = stat.find("("), stat.rfind(")")
+    if open_p < 0 or close_p <= open_p:
+        return None
+    comm = stat[open_p + 1 : close_p]
+    if comm != "tmux" and not comm.startswith("tmux:"):
+        return None
+    fields = stat[close_p + 1 :].split()
+    return fields[19] if len(fields) > 19 else None
+
+
+def _server_uid_still_live(scope: tuple[str, str], uid: str) -> bool:
+    check = _server_uid_checks.get(scope)
+    if check is None or check[0] != uid:
+        return False
+    _, pid, token = check
+    if isinstance(token, str):
+        return _tmux_proc_start(pid) == token
+    if time.monotonic() - token >= _SERVER_UID_MACOS_TTL:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _record_server_uid(boot: str, pid: str) -> str:
+    global _server_uid  # noqa: PLW0603
+    scope = _server_scope()
+    uid = f"{boot}:{pid}"
+    _server_uid = uid
+    _server_uids[scope] = uid
+    _server_uid_checks.pop(scope, None)
+    try:
+        pid_int = int(pid)
+    except ValueError:
+        return uid
+    if start := _tmux_proc_start(pid_int):
+        _server_uid_checks[scope] = (uid, pid_int, start)
+    elif sys.platform == "darwin":
+        _server_uid_checks[scope] = (uid, pid_int, time.monotonic())
+    return uid
+
+
+def server_uid(*, strict: bool = False, cached_only: bool = False) -> str | None:
     """Stable identity of the tmux SERVER: '<boot_id>:<server_pid>'.
 
     boot_id (a fresh kernel UUID per boot, from /proc) plus the server's pid uniquely
@@ -320,27 +404,30 @@ def server_uid(*, strict: bool = False) -> str:
     breaking if a read fails: an unreadable boot_id becomes the literal 'nobootid', and
     an unreachable tmux yields the last good uid (or '<boot>:0' if we never had one).
 
-    SUCCESS is cached, failure is not: started at boot by a systemd unit, the daemon can
-    outlive several tmux servers and — the case that bit us — start before any exists.
-    Caching the failed read froze every pane_uid at ':0' for the process's life, silently
-    fusing telemetry from unrelated tmux servers together. A pid CHANGE also re-derives:
-    same reason the watcher re-keys panes on pid, one tmux server is one identity."""
-    global _server_uid  # noqa: PLW0603 - the documented cache this function exists to fill
-    try:
-        with open("/proc/sys/kernel/random/boot_id") as f:
-            boot = f.read().strip()
-    except OSError:
-        if strict: raise
-        boot = "nobootid"
+    SUCCESS is cached per server selector (`TMUXRC_TMUX_SOCKET` / `$TMUX`) and validated
+    against /proc/<pid>/stat (tmux comm + start time) on Linux (or a short TTL +
+    kill(pid, 0) on macOS) so steady-state callers spawn zero tmux subprocesses while a
+    restarted server or socket switch is noticed immediately. Failures are never cached.
+    `cached_only`: never run tmux; None when no live cached identity exists."""
+    if _server_uid is None:
+        # Tests reset `_server_uid = None` to clear cached server identity.
+        _server_uids.clear()
+        _server_uid_checks.clear()
+    scope = _server_scope()
+    cached = _server_uids.get(scope)
+    if not strict and cached is not None and _server_uid_still_live(scope, cached):
+        return cached
+    if cached_only:
+        return None
+    boot = _boot_id(strict=strict)
     try:
         pid = _run(["display-message", "-p", "#{pid}"]).strip()
     except (OSError, subprocess.CalledProcessError):
         if strict: raise
-        # No server (yet). Serve the last good identity if we have one rather than
-        # inventing a ':0' that would look like a different server to the backend.
-        return _server_uid or f"{boot}:0"
-    _server_uid = f"{boot}:{pid}"
-    return _server_uid
+        # No server (yet). Serve the last good identity for THIS server selector if we
+        # have one rather than inventing a ':0' that looks like a different server.
+        return cached or f"{boot}:0"
+    return _record_server_uid(boot, pid)
 
 
 def pane_uid(pane: Pane) -> str:
@@ -352,17 +439,21 @@ def pane_uid(pane: Pane) -> str:
     return f"{server_uid()}:{pane.id}"
 
 
+def _is_no_server_error(error: subprocess.CalledProcessError) -> bool:
+    message = (error.stderr or "").lower()
+    return error.returncode == 1 and (
+        "no server running" in message
+        or ("no such file or directory" in message and "connect" in message)
+    )
+
+
 def server_running() -> bool:
     """False only for a confirmed absent server; collection failures must remain gaps."""
     try:
         _run(["list-sessions"])
         return True
     except subprocess.CalledProcessError as error:
-        message = (error.stderr or "").lower()
-        if error.returncode == 1 and (
-            "no server running" in message
-            or ("no such file or directory" in message and "connect" in message)
-        ):
+        if _is_no_server_error(error):
             return False
         raise
 
@@ -388,6 +479,19 @@ def active_pane_id() -> str | None:
         return None
 
 
+def _parse_panes(out: str) -> list[Pane]:
+    cols = _PANE_FMT.count("\t") + 1
+    panes: list[Pane] = []
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        if len(parts) != cols:
+            continue
+        panes.append(Pane(*parts))
+    return panes
+
+
 def list_panes() -> list[Pane]:
     """Every (session, pane) row tmux reports.
 
@@ -396,16 +500,46 @@ def list_panes() -> list[Pane]:
     `find_pane("gtm-1:0")` must resolve and `/api/windows` must accept `session=gtm-1`
     even when the deck files that pane under `gtm-0`. Callers that show panes to a human
     want dedupe_grouped(); callers that RESOLVE a name want these rows."""
-    out = _run(["list-panes", "-a", "-F", _PANE_FMT])
-    panes: list[Pane] = []
-    for line in out.splitlines():
-        if not line.strip():
-            continue
-        parts = line.split("\t")
-        if len(parts) != _PANE_FMT.count("\t") + 1:
-            continue
-        panes.append(Pane(*parts))
-    return panes
+    return _parse_panes(_run(["list-panes", "-a", "-F", _PANE_FMT]))
+
+
+def tick_inventory(*, need_server: bool = True) -> tuple[bool, str | None, list[Pane], str | None]:
+    """Batch server check, server_uid, active pane, and full pane listing into one tmux
+    invocation for the watcher's tick loop. Returns (running, server_uid, panes, active_id)."""
+    try:
+        out = _run([
+            "display-message", "-p", "#{pid}\t#{pane_id}",
+            ";", "list-panes", "-a", "-F", _PANE_FMT,
+        ])
+    except subprocess.CalledProcessError as error:
+        if _is_no_server_error(error):
+            return False, None, [], None
+        raise
+    head, _, body = out.partition("\n")
+    pid, _, active = head.partition("\t")
+    uid: str | None = None
+    if pid.strip():
+        try:
+            uid = _record_server_uid(_boot_id(strict=need_server), pid.strip())
+        except OSError:  # no boot id (macOS): history gets none, the live cache still does
+            _record_server_uid(_boot_id(), pid.strip())
+    return True, uid if need_server else None, _parse_panes(body), active.strip() or None
+
+
+_SERVER_RUNNING = server_running
+_SERVER_UID = server_uid
+_LIST_PANES = list_panes
+_ACTIVE_PANE_ID = active_pane_id
+
+
+def can_batch_tick() -> bool:
+    """True when none of the individual discovery hooks have been patched."""
+    return (
+        server_running is _SERVER_RUNNING
+        and list_panes is _LIST_PANES
+        and active_pane_id is _ACTIVE_PANE_ID
+        and server_uid is _SERVER_UID
+    )
 
 
 def run(*args: str) -> str:
@@ -955,6 +1089,68 @@ def _bottom_viewport(out: str, width: int) -> str:
     return "\n".join([head + "\n".join(rows[1:cut]), mark, *rows[cut:]])
 
 
+# Bounded LRU cache for mark_dim capture post-processing, keyed by a 16-byte blake2b
+# digest of the nonce-stripped raw capture (including the cursor/width/alt trailer).
+# Avoids both re-parsing unchanged screens on every tick and pinning raw captures in keys,
+# and has no PEP 393 UCS-4 byte-size bypass on emoji-bearing screens.
+_MARKED_CACHE_MAX = 128
+_MARKED_CACHE: OrderedDict[bytes, str] = OrderedDict()
+_MARKED_LOCK = threading.Lock()
+
+
+def _marked_args(
+    pane_id: str, lines: int, nonce: str, *, prompt_nonce: str | None = None
+) -> list[str]:
+    capture = ["capture-pane", "-p", "-J", "-e", "-t", pane_id]
+    # Split in tmux's physical row coordinates BEFORE -J joins wrapped rows.
+    # One command queue captures both regions; no second-process resize race.
+    # -E -1 with no history clamps to row zero, so that capture is dropped below.
+    # (Not if-shell: its parsed command string leaks in tmux <3.8, like run-shell -C.)
+    args = [
+        "display-message", "-p", "-t", pane_id, "#{history_size}",
+        ";", *capture, "-S", f"-{lines}", "-E", "-1",
+        ";", "display-message", "-p", nonce,
+        ";", *capture, "-S", "0",
+        ";", "display-message", "-p", "-t", pane_id,
+        "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}",
+    ]
+    if prompt_nonce is not None:
+        args.extend([
+            ";", "display-message", "-p", prompt_nonce,
+            ";", "capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", "#{cursor_y}",
+        ])
+    return args
+
+
+def _process_marked(raw: str, nonce: str) -> str:
+    size, _, body = raw.partition("\n")
+    body = body if size != "0" else body[body.find(nonce):]
+    body = body.replace(nonce, VISIBLE_SCREEN, 1)
+    key = hashlib.blake2b(body.encode("utf-8", "surrogateescape"), digest_size=16).digest()
+    with _MARKED_LOCK:
+        cached = _MARKED_CACHE.get(key)
+        if cached is not None:
+            _MARKED_CACHE.move_to_end(key)
+            return cached
+    # The cursor on a blank row below all output ends the text in one empty row, so
+    # the classifier can tell a prompt still awaiting input from one answered above.
+    out, cursor = body.rstrip("\n").rsplit("\n", 1)  # its row minus the height, the width
+    cursor, width, *alt = cursor.split()  # and whether the alternate screen is up
+    # Both add or move rows above the viewport only: the cursor's offset still holds.
+    out = split_side_panel(_bottom_viewport(out, int(width)), int(width))
+    tail = "\n" * (not _ANSI.sub("", "".join(out.split("\n")[int(cursor):])).strip())
+    out = _mark_placeholder(_mark_dim(_materialize_links(out)))
+    out = _ANSI.sub("", out)
+    # Squeezed last, past all row math, by the rule of keptRows (web/terminal.js).
+    result = (re.sub("\n\n\n+", "\n\n", out) if alt == ["1"] else out).rstrip("\n") + tail
+    with _MARKED_LOCK:
+        _MARKED_CACHE[key] = result
+        _MARKED_CACHE.move_to_end(key)
+        while len(_MARKED_CACHE) > _MARKED_CACHE_MAX:
+            _MARKED_CACHE.popitem(last=False)
+    return result
+
+
 def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False) -> str:
     """Current visible text of a pane, most recent `lines` rows. `-p` prints to
     stdout, `-J` joins wrapped lines so long lines aren't split mid-word, `-e` keeps
@@ -962,40 +1158,44 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False) -
     stripped. `mark_dim` (LLM-bound captures) labels the history/viewport boundary and
     re-encodes faint/gray runs as ⟪dim⟫ markers before stripping colors; phone-facing
     snapshots skip it. The live view keeps colors instead: see capture_live."""
-    capture = ["capture-pane", "-p", "-J", "-e", "-t", pane_id]
     nonce = os.urandom(16).hex()  # tmux <3.5 vis-escapes C0 in display-message.
-    args = [*capture, "-S", f"-{lines}"]
     if mark_dim:
-        # Split in tmux's physical row coordinates BEFORE -J joins wrapped rows.
-        # One command queue captures both regions; no second-process resize race.
-        # -E -1 with no history clamps to row zero, so that capture is dropped below.
-        # (Not if-shell: its parsed command string leaks in tmux <3.8, like run-shell -C.)
-        args = ["display-message", "-p", "-t", pane_id, "#{history_size}",
-                ";", *capture, "-S", f"-{lines}", "-E", "-1",
-                ";", "display-message", "-p", nonce,
-                ";", *capture, "-S", "0",
-                ";", "display-message", "-p", "-t", pane_id,
-                "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"]
-    out = _run(args)
-    if mark_dim:
-        size, _, out = out.partition("\n")
-        out = out if size != "0" else out[out.find(nonce):]
-    out = out.replace(nonce, VISIBLE_SCREEN, 1)
-    tail, alt = "", []
-    if mark_dim:
-        # The cursor on a blank row below all output ends the text in one empty row, so
-        # the classifier can tell a prompt still awaiting input from one answered above.
-        out, cursor = out.rstrip("\n").rsplit("\n", 1)  # its row minus the height, the width
-        cursor, width, *alt = cursor.split()  # and whether the alternate screen is up
-        # Both add or move rows above the viewport only: the cursor's offset still holds.
-        out = split_side_panel(_bottom_viewport(out, int(width)), int(width))
-        tail = "\n" * (not _ANSI.sub("", "".join(out.split("\n")[int(cursor):])).strip())
-        out = _mark_placeholder(_mark_dim(_materialize_links(out)))
-    else:
-        out = _materialize_links(out)
-    out = _ANSI.sub("", out)
-    # Squeezed last, past all row math, by the rule of keptRows (web/terminal.js).
-    return (re.sub("\n\n\n+", "\n\n", out) if alt == ["1"] else out).rstrip("\n") + tail
+        return _process_marked(_run(_marked_args(pane_id, lines, nonce)), nonce)
+    out = _run(["capture-pane", "-p", "-J", "-e", "-t", pane_id, "-S", f"-{lines}"])
+    return _ANSI.sub("", _materialize_links(out)).rstrip("\n")
+
+
+_CAPTURE_PANE = capture_pane
+
+
+def can_batch_capture() -> bool:
+    """True when `capture_pane` has not been patched."""
+    return capture_pane is _CAPTURE_PANE
+
+
+def capture_pane_for_tick(pane: Pane, lines: int = LIVE_ROWS) -> str:
+    """Marked pane capture for a watcher tick, piggybacking the cursor-line password
+    prompt check onto the same tmux batch when `_quiet_reader` is active so shell-hosted
+    TUIs cost 0 extra tmux subprocesses while preserving the post-capture race guard."""
+    try:
+        quiet = bool(pane.tty and pane.pid) and _quiet_reader(pane.tty, pane.pid)
+    except _UNREADABLE:
+        quiet = False
+    if not quiet:
+        pane.__dict__["secret"] = False
+        return capture_pane(pane.id, lines=lines, mark_dim=True)
+    nonce = os.urandom(16).hex()
+    prompt_nonce = os.urandom(16).hex()
+    raw = _run(_marked_args(pane.id, lines, nonce, prompt_nonce=prompt_nonce))
+    main_raw, sep, prompt_raw = raw.rpartition(f"{prompt_nonce}\n")
+    try:
+        is_secret = bool(sep) and _password_prompt(
+            pane.id, pane.tty, pane.pid, cursor_capture=prompt_raw,
+        )
+    except _UNREADABLE:
+        is_secret = False
+    pane.__dict__["secret"] = is_secret
+    return _process_marked(main_raw if sep else raw, nonce)
 
 
 _PANE_ID = re.compile(r"%[0-9]+")
