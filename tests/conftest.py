@@ -34,6 +34,13 @@ def _test_client_host(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_leftover_watcher():
+    """Tests put a stand-in on the shared app; the next test, whichever it is, starts without."""
+    if server := sys.modules.get("openbus.server"):
+        server.app.state._state.pop("watcher", None)
+
+
+@pytest.fixture(autouse=True)
 def _vertex_project(monkeypatch):
     """Vertex entries are offered only when a project is set. Supply one so the suite does
     not depend on the checkout's .env (a worktree has none) for what it offers."""

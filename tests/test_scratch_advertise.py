@@ -1,6 +1,7 @@
 """TMUXRC_SCRATCH_ADVERTISE exports the scratch dir and URL to tmux's global environment,
 and does nothing unless opted in. Runs against a private tmux server, never the user's."""
 
+import os
 import shutil
 import subprocess
 
@@ -13,8 +14,7 @@ def test_advertise_scratch_only_when_opted_in(tmp_path, monkeypatch):
     if not shutil.which("tmux"):
         pytest.skip("tmux is not installed")
     # The server copies its starting environment, so keep the caller's own values out.
-    keep_out = ("TMUX", "TMUXRC_SCRATCH_DIR", "TMUXRC_SCRATCH_URL", "TMUXRC_SCRATCH_LOCAL_URL",
-                "TMUXRC_SCRATCH_ADVERTISE")
+    keep_out = ("TMUX", *(name for name in os.environ if name.startswith("TMUXRC_SCRATCH")))
     base = ["env", *(f"--unset={name}" for name in keep_out),
             "tmux", "-S", str(tmp_path / "tmux.sock")]
 

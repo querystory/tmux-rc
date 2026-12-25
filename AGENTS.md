@@ -190,7 +190,7 @@ reach a real pane.
 
 ## Tests
 
-`make test` runs `pytest -q tests/` and `node --test tests/*.mjs` (browser-side modules
+`make test` runs `pytest -q tests/` (several workers at once) and `node --test tests/*.mjs` (browser-side modules
 under Node, against real DOM shapes); the rest of the UI is verified live on the phone.
 
 ## Python lint

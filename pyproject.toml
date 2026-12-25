@@ -34,6 +34,7 @@ tmux-rc = "openbus.server:main"
 [dependency-groups]
 dev = [
     "pytest>=8",
+    "pytest-xdist>=3.8",
     "ruff>=0.15.0,<1",
 ]
 
