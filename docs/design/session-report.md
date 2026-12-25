@@ -101,8 +101,10 @@ again, so a session with hundreds of pull requests is slow once.
 gives up on a page after one. So the model reads the session while GitHub is asked, and GitHub
 gets five seconds for the whole report. What it has not said by then reads "Can't tell" under
 its own heading, and the title and the rest stand. Where the daemon has an export of GitHub, the
-states come from there and cost no API call; only what took over a closed pull request is asked
-of GitHub itself. Reports of different sessions do not wait for each other.
+states come from there and cost no API call; GitHub itself is asked only about repositories the
+export does not cover and what took over a closed pull request. While the export cannot be
+refreshed, its old copy vouches only for merged pull requests; the rest read "Can't tell".
+Reports of different sessions do not wait for each other.
 
 The readings sit beside the stale verdicts, in a file only its owner can read, and Expunge
 removes a session's from it even when another step of it fails. The daemon's log of its model

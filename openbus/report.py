@@ -15,14 +15,9 @@ from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 
-from . import agent_history, expunge, llm, stale, transcript
+from . import agent_history, expunge, llm, pr_export, stale, transcript
 from .classify import _load_prompt
 from .pr_titles import read_prs
-
-try:  # GitHub's export, which comes with the Pull requests view: what it lists costs no API call
-    from . import pr_export
-except ImportError:
-    pr_export = None
 
 TURNS = 6  # the last turns the model reads, as stale.py's verdict does
 TITLE = 60  # its longest suggested title; the prompt asks for less
@@ -137,11 +132,15 @@ def became(refs: list[tuple[str, int]], sid: str) -> Callable[[], list[dict]]:
 
     def ask() -> None:
         left = [r for r in refs if r not in found]
-        if pr_export and pr_export.configured():  # as fetch_pr: GitHub isn't asked besides
-            read = {r: {**pr, "isDraft": pr["draft"]} for r in left
-                    if (pr := pr_export.shared().title(*r)) and pr["state"] != "MISSING"}
-        else:
-            read = read_prs(left, FIELDS, until)
+        read = {}
+        if pr_export.configured():  # as fetch_pr: GitHub is asked only of what it doesn't cover
+            export = pr_export.shared()
+            read = {r: {**pr, "isDraft": pr["draft"]} for r in left if (pr := export.title(*r))}
+            left = [r for r in left if r not in read and not export.covers(r[0])]
+            if export.failed:  # a copy from before: only merged is sure to stand
+                read = {r: pr for r, pr in read.items() if pr["state"] == "MERGED"}
+            found.update(read)  # shown even if GitHub, asked next, never answers
+        read |= read_prs(left, FIELDS, until)
         _merged.update({r: pr for r, pr in read.items() if pr["state"] == "MERGED"})
         found.update(read)
         if closed := [r for r in refs if found.get(r, {}).get("state") == "CLOSED"][-CLOSED:]:

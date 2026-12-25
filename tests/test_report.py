@@ -283,8 +283,9 @@ def hung(world, tmp_path, monkeypatch):
 @pytest.mark.parametrize("state", [None, "CLOSED"])  # by the export, where there is one
 def test_a_gh_that_never_answers_costs_the_report_only_what_it_would_say(hung, monkeypatch, state):
     export = SimpleNamespace(configured=lambda: bool(state), shared=lambda: SimpleNamespace(
-        title=lambda *_: {"title": "Bed 5", "state": state, "draft": False}))
-    monkeypatch.setattr(report, "pr_export", export, raising=False)
+        title=lambda *_: {"title": "Bed 5", "state": state, "draft": False},
+        covers=lambda _: True, failed=False))
+    monkeypatch.setattr(report, "pr_export", export)
     started = time.monotonic()
     out = hung.build()
     assert time.monotonic() - started < 3
@@ -300,17 +301,36 @@ def test_a_gh_out_of_time_is_stopped_with_its_helpers():
     assert time.monotonic() - started < .9
 
 
+def exported(monkeypatch, rows, *, covers=True, failed=False):
+    export = SimpleNamespace(title=lambda _repo, n: rows[n], covers=lambda _: covers, failed=failed)
+    monkeypatch.setattr(report, "pr_export", SimpleNamespace(
+        configured=lambda: True, shared=lambda: export))
+
+
 def test_with_githubs_export_its_states_cost_no_gh(world, monkeypatch):
     rows = {1: {"title": "Bed 1", "state": "MERGED", "draft": False},
             2: {"title": "Bed 2", "state": "OPEN", "draft": True},
-            3: {"title": None, "state": "MISSING"}, 4: None}  # 4 is newer than the export
-    monkeypatch.setattr(report, "pr_export", SimpleNamespace(
-        configured=lambda: True,
-        shared=lambda: SimpleNamespace(title=lambda _repo, n: rows[n])), raising=False)
+            4: None}  # newer than the export
+    exported(monkeypatch, rows)
     entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(n) for n in rows])
     assert [(p["number"], p["state"], p["draft"]) for p in world.build()["prs"]] == [
-        (2, "OPEN", True), (3, None, False), (4, None, False), (1, "MERGED", False)]
-    assert not world.read
+        (2, "OPEN", True), (4, None, False), (1, "MERGED", False)]
+    assert not any(refs for refs, _ in world.read)
+
+
+def test_an_old_copy_of_the_export_vouches_only_for_merged_prs(world, monkeypatch):
+    exported(monkeypatch, {1: {"title": "Bed 1", "state": "MERGED", "draft": False},
+                           2: {"title": "Bed 2", "state": "OPEN", "draft": False}}, failed=True)
+    entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(1), url(2)])
+    assert [(p["number"], p["state"]) for p in world.build()["prs"]] == [(2, None), (1, "MERGED")]
+    assert not any(refs for refs, _ in world.read)
+
+
+def test_github_is_asked_about_a_repository_the_export_does_not_cover(world, monkeypatch):
+    exported(monkeypatch, {5: None}, covers=False)
+    world.github = {5: pr(5, "OPEN")}
+    entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(5)])
+    assert [(p["number"], p["state"]) for p in world.build()["prs"]] == [(5, "OPEN")]
 
 
 def test_the_model_reads_the_session_while_github_is_asked(world, monkeypatch):
