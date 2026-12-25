@@ -459,15 +459,18 @@ def test_a_corpus_runs_several_at_once_and_keeps_its_order():
 
 
 def test_an_error_behind_a_slow_sample_starts_no_more(tmp_path):
-    slow = multiprocessing.get_context("fork").Event()
+    fork = multiprocessing.get_context("fork")
+    slow, failing = fork.Event(), fork.Event()
 
     def run(sample):
         (tmp_path / str(sample)).touch()
         if sample == 1:
             assert slow.wait(timeout=10)
+            failing.set()
             raise RuntimeError("rate limited")
         slow.set()
-        time.sleep(0.5)
+        failing.wait(timeout=10)
+        time.sleep(0.5)  # for the error to reach the parent first
 
     with pytest.raises(RuntimeError, match="rate limited"):
         cli.run_corpus(run, list(range(40)), jobs=2)
