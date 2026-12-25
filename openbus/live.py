@@ -178,6 +178,7 @@ class _Meter:
         self.asked: dict = {}
         self.held: dict = {}
         self.retried: dict = {}  # (request, pane) -> the texts refused there (_pending)
+        self.order: dict = {}  # request -> its place among them (nth)
         self.spoken = 0  # the user's transcript fragments: GPT-Live marks no utterance's end
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
         self.started = time.monotonic()
@@ -193,6 +194,10 @@ class _Meter:
         if self.answered:
             self.request, self.answered = self.request + 1, False
         return self.request
+
+    def nth(self, request) -> int:
+        """A request's place by its first call: GPT-Live's ids (delegations) carry no order."""
+        return self.order.setdefault(request, len(self.order))
 
     def keep_images(self, images: list[tuple[str, bytes]]) -> None:
         """Number a delivered turn's images (a turn without any still ages the older ones)."""
@@ -546,6 +551,7 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     serves, when the provider knows it better than the latest transcript does."""
     started, rec = time.monotonic(), {}
     request = meter.asking() if request is None else request
+    meter.nth(request)
     # Pin an omitted image_number to the latest image NOW: the user approves the thumbnail
     # on the card, and a turn pasted while it waits must not change which image is sent.
     call = fc
@@ -650,10 +656,13 @@ def _pending(meter: _Meter, request, call, *, refused: bool = False) -> None:
     away (a picker up) is no refusal: the keys that answer the picker must still go."""
     what = _what(call)
     if isinstance(what, str):  # an image never holds keys: it may never be sendable
-        pending = meter.retried.setdefault((request, _pane_arg(call)), set())
-        (pending.add if refused else pending.discard)(what)
-        if len(meter.retried) > REQUESTS_KEPT:
-            del meter.retried[next(iter(meter.retried))]
+        key = request, _pane_arg(call)
+        if refused:  # never aged out: a queued Enter could then submit another draft
+            meter.retried.setdefault(key, set()).add(what)
+        elif key in meter.retried:
+            meter.retried[key].discard(what)
+            if not meter.retried[key]:
+                del meter.retried[key]
 
 
 STALE_SECONDS = 3600
@@ -702,7 +711,8 @@ def _awaiting(meter: _Meter, holds: dict, request, key, fc) -> dict | None:
     or a cleared throat, through. A confirmed call ahead of the user's words (a caption can
     land after it) is told to come again."""
     hold = holds.get(key)
-    if hold is None or _arg(fc, "confirmed") is not True or hold[0] == request:
+    if (hold is None or _arg(fc, "confirmed") is not True
+            or meter.nth(request) <= meter.nth(hold[0])):
         return hold and hold[2]
     return None if hold[1] < meter.spoken else _NOT_HEARD
 

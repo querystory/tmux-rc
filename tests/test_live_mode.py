@@ -1775,6 +1775,37 @@ def test_a_refused_requests_enter_never_submits_a_later_draft(monkeypatch):
     assert typed == [("%1", "boil"), ("%2", "date"), ("%2", "Enter")]
 
 
+def test_only_a_later_request_confirms_and_refusals_never_age_out(monkeypatch):
+    """An older request still running (GPT-Live's ids carry no order) cannot confirm what a
+    newer one had refused; and refusals at many other panes do not free the Enter queued
+    behind a misquoted relay, which would submit an unrelated draft."""
+    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0)
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(request, pane, name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": pane, **args}),
+                                 _Watcher(), meter, request))
+        return session.responses[-1][1]["status"]
+
+    assert send("zeta", "%2", text="pwd", press_enter=False) == "sent"
+    assert send("beta", "%1", text="boil") == "sent"
+    assert send("beta", "%2", text="date") == "rejected"
+    _run(L._transcript(ws, meter, "user", "yes, water the ferns"))
+    assert send("zeta", "%2", text="date", confirmed=True) == "rejected"
+    assert send("alpha", "%2", text="date", confirmed=True) == "sent"
+    relay = "From the user (via voice): prune the roses"
+    assert send("last", "%2", text=relay) == "rejected"
+    assert send("last", "%2", text="ls", press_enter=False) == "sent"
+    for n in range(L.REQUESTS_KEPT + 2):
+        assert send("last", f"%{n + 10}", text="hi") == "rejected"
+    assert send("last", "%2", "press_key", key="Enter") == "rejected"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == ["pwd", "boil", "date", "ls"]
+
+
 def test_an_enter_behind_a_misquoted_relay_waits(monkeypatch):
     """A relay refused for not carrying the user's words holds its request's separate keys
     back, a draft typed meanwhile notwithstanding; its correction types and submits."""
