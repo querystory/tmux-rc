@@ -873,19 +873,22 @@ def owner(page: dict, states: list[dict], entries: list[dict], indexed, live) ->
     claims = [e for e in entries if e.get("session") in chain
               and (e.get("made") or {}).get(page["name"]) == page["inode"]
               and not (e.get("fresh") and began(e["session"]) < e["fresh"])]
-    if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid() or tmux.pane_dead(
-            e["pane"]) or _left(live(e["session"]), e["pane"]):  # remain-on-exit keeps a dead one
+    if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid():
         return None
     at = (e["pane"], e.get("birth"))  # that pane, not another under its id since
-    return next((s for s in states if (s.get("pane_id"), s.get("birth")) == at), None)
+    pane = next((s for s in states if (s.get("pane_id"), s.get("birth")) == at), None)
+    if not pane or tmux.pane_dead(at[0]) or _left(live(e["session"]), *at):
+        return None  # closed (asked first: most are, and need no more), or exited but kept
+    return pane
 
 
-def _left(entry: dict, pane: str) -> bool:
+def _left(entry: dict, pane: str, birth: str) -> bool:
     """Whether a conversation (agent_history.get's entry) is known not to be in `pane`: it
     stopped, as when the agent there began another, or runs in another pane. Where nobody can
     tell (no binary, Antigravity, a thread Codex's daemon holds), it is not known to."""
     if running := entry.get("running"):
-        return running.get("tmux_pane") not in (None, "", pane)
+        # By its process: another tmux server has a pane of the same id.
+        return bool(running.get("tmux_pane")) and tmux.running_pane(running, birth) != pane
     return bool(entry) and not entry.get("running_unknown")
 
 

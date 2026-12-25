@@ -256,8 +256,9 @@ def test_a_run_answers_only_while_its_conversation_may_be_in_its_pane(client, re
     for entry, there in (
             (None, True), ({"running_unknown": True}, True),  # nobody can tell
             ({"running": {"pid": 0}}, True),  # Codex's daemon holds it, and names no pane
-            ({"running": {"pid": 7, "tmux_pane": e["pane"]}}, True),
-            ({"running": {"pid": 7, "tmux_pane": "%77"}}, False),  # resumed elsewhere
+            ({"running": {"pid": int(e["birth"]), "tmux_pane": e["pane"]}}, True),
+            ({"running": {"pid": 1, "tmux_pane": "%77"}}, False),  # resumed elsewhere
+            ({"running": {"pid": 1, "tmux_pane": e["pane"]}}, False),  # that id, another server's
             ({"harness": "claude"}, False)):  # stopped: that pane's agent began another
         asked.clear()
         monkeypatch.setattr(sbs.agent_history, "get",
@@ -266,6 +267,9 @@ def test_a_run_answers_only_while_its_conversation_may_be_in_its_pane(client, re
         assert [bool(owner(p)) for p in pages] == [there, there]
         # Pages of one writer share its lookups: each walks the whole index.
         assert sorted(asked) == ["claude", "conv", "live conv", "sub"]
+    asked.clear()
+    assert not sbs.owners([])(pages[0])
+    assert "live conv" not in asked  # its pane closed: no process scan
 
 
 def test_a_fresh_continue_takes_the_conversation_begun_since(client, repo, scratch_dir, tmp_path,
