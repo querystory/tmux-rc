@@ -342,8 +342,8 @@ func runningCodex(procs *procCache) (map[string]Running, error) {
 		if err != nil {
 			return nil, err
 		}
-		for id, r := range found { // a thread in two accounts (Move): the copy in a pane
-			if had, ok := out[id]; !ok || had.TmuxPane == "" {
+		for id, r := range found { // a thread in two accounts (Move): a client's copy, the one in a pane first
+			if had, ok := out[id]; !ok || had.PID == 0 && r.PID != 0 || had.TmuxPane == "" && r.TmuxPane != "" {
 				out[id] = r
 			}
 		}
