@@ -7,8 +7,9 @@ const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
 const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`);"');
 const entry = inline(read("m/pr-entry.js"));
 const { span, footprint, chips, diffLines, total, setupPrEntries, needsLines, plainPr } = await import(entry);
-const { find, SORTS, stale, within, bySession } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
+const { find, SORTS, stale, within, bySession, later, task } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
 const { askPrs } = await import("../web/pr-links.js");
+const { sendIntent } = await import("../web/m/pane-model.js");
 
 test("a PR the export doesn't have, with no state, gets its lines from the pane", () => {
   const link = { href: "https://github.com/example-org/shop-web/pull/7", text: "example-org/shop-web#7" };
@@ -93,4 +94,50 @@ test("a paint's PR links are asked 64 at a time, the most GET /api/prs takes", a
   for (let n = 1; n <= 130; n++) at(`https://github.com/example-org/shop-api/pull/${n}`);
   await new Promise((done) => setTimeout(done, 10));
   assert.deepEqual(asked, [64, 64, 2]);
+});
+
+test("a Later reads the simple times people type, and anything else as the next 10pm", () => {
+  const now = new Date(2026, 11, 24, 15, 0), at = (said) => new Date(later(said, now) * 1000), hm = (d) => [d.getDate(), d.getHours(), d.getMinutes()];
+  assert.deepEqual(hm(at("tonight")), [24, 22, 0]);
+  assert.deepEqual(hm(at("whenever it's quiet")), [24, 22, 0]);
+  assert.deepEqual(hm(at("after 10:30pm")), [24, 22, 30]);
+  assert.deepEqual(hm(at("9am")), [25, 9, 0]); // passed today: tomorrow's
+  assert.deepEqual(hm(at("tomorrow")), [25, 9, 0]);
+  assert.deepEqual(hm(at("Saturday")), [26, 9, 0]); // the 24th is a Thursday
+  assert.equal(later("in 3h", now), now / 1000 + 3 * 3600);
+  assert.equal(later("in 2 days", now), now / 1000 + 2 * 86400);
+  for (const vague of ["in 1.5h", "after release 2", "25:00", "in 3 months", "10:30:45", "0pm", "10:30p", "10:30 p", "10:30 pmish", "10:30 pm on", "tomorrow at 9am on friday", "Monday at 9am on Thursday", "tonight at 9am on Friday", "tonight, tomorrow at 9am", "Thursday/Friday at 9am"]) assert.deepEqual(hm(at(vague)), [24, 22, 0], vague);
+  assert.deepEqual(hm(at("22:15")), [24, 22, 15]);
+  assert.deepEqual(hm(at("saturday at 10 pm")), [26, 22, 0]);
+  assert.deepEqual(hm(at("tomorrow, at 9am.")), [25, 9, 0]);
+  assert.deepEqual(hm(at("this Thursday at 10pm")), [24, 22, 0]); // today, still ahead
+  assert.deepEqual(hm(at("next Thursday at 10pm")), [31, 22, 0]);
+  assert.deepEqual(hm(at("Thursday at 9am")), [31, 9, 0]); // passed today
+});
+
+test("a Later on another day keeps its time over today's clock change", () => {
+  const was = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const now = new Date(2026, 2, 8, 11, 0); // 2:30am was skipped this morning
+    for (const [said, day] of [["tomorrow at 2:30am", 9], ["2:30am", 9], ["Tuesday at 2:30am", 10]]) assert.equal(later(said, now), new Date(2026, 2, day, 2, 30) / 1000, said);
+  } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
+});
+
+test("a hold's task fixes the PR and turns the reason into a rule", () => {
+  const p = { url: "https://github.com/example-org/shop/pull/7", number: 7 };
+  assert.match(task(p, "too big"), /^The user held .*#7\): too big\. Fix it, push, rerun qs-review\. Then turn the reason into one general rule/);
+  assert.match(task(p, "risky", 1798000000), /left unmerged until .*: risky\. If that reason is a general one/);
+});
+
+test("a hold's task is one line the app may send, however long the reason; a page may not", () => {
+  const p = { url: "https://github.com/example-org/shop/pull/7", number: 7 }, panes = [{ pane_id: "%1", tool: "claude" }, { pane_id: "%2", tool: null }];
+  const send = (text, pane, most) => sendIntent({ intent: "send", pane, text }, panes, most);
+  for (const until of [null, 1798000000]) {
+    const text = task(p, `Split it.\nThen${" again".repeat(330)}`, until);
+    assert.match(text, /Split it\. Then again/);
+    assert.equal(send(text, "%1", 4000)?.text, text);
+    assert.equal(send(text, "%1"), null);
+  }
+  assert.equal(send("hi", "%2", 4000), null); // still never to a shell
 });

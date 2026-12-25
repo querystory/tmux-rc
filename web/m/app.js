@@ -7,7 +7,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink, askPrs } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -17,7 +17,8 @@ import { tmuxKey, inputQueue } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
 import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, logo as providerLogo } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
-import { setupAccounts, bareNames, onAccount } from "/m/accounts.js";
+import { setupAccounts, bareNames } from "/m/accounts.js";
+import { setupHandoff } from "/m/handoff.js";
 import { setupRestore } from "/m/restore.js";
 import { setupStale } from "/m/stale.js";
 import { setupSideBySide } from "/m/side-by-side.js";
@@ -198,7 +199,7 @@ let viewerTo = null; const viewerDrafts = new Map(); // the scratch viewer's mak
 let dashboard = false, page = null;
 const CARDS = { heat: "heat-card", usage: "usage-panel", graph: "graph-card" };
 const dashboardVisible = () => !active && (WIDE.matches || dashboard);
-let panes = [], statePanes = [], paneIds = null, accountsAt = 0, active = null, view = "summary", filter = [], loaded = false, booted = false, tmuxRunning = true;
+let panes = [], statePanes = [], paneIds = null, accountsAt = 0, active = null, view = "summary", filter = [], loaded = false, booted = false, tmuxRunning = true, nudged = null;
 let stateStale = false;
 let focusPushComposer = false, linked = null; // linked: a link's draft, offered once its pane's state is in (offerDraft)
 // The sort is a per-browser preference, as the sidebar's grouping is: how you like to read the
@@ -321,7 +322,7 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
 const report = setupReport({ mount: $("report-section"), request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
-  copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: () => openLaunch(true) }); // a new session's agents: this machine's, not a peer's
+  copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
 let shared = null;
@@ -570,7 +571,14 @@ function renderList() {
   // "On other accounts" only when that is what hides every one of them.
   text($("empty-needs"), scopedOn ? `${scoped} ${[...scope.tools, ...accts].map((a) => `${a} `).join("or ")}pane${scoped === 1 ? "" : "s"} of ${panes.length} · Show all`
     : `${hidden} pane${hidden === 1 ? "" : "s"} ${needing.some(accounts.matches) || !accts.length ? "outside the filter" : "on other accounts"} need${hidden === 1 ? "s" : ""} you · Show`);
-  text($("attention-count"), (pinNeeds ? panes : mine).filter(asks).length || "");
+  text($("attention-count"), (pinNeeds ? panes : mine).filter(asks).length + !!nudged || "");
+  // The Ready PRs that have waited (merge_nudge.py): one Needs-you item for them all, to the PR view.
+  show("nudge", !!nudged && (!filter.length || filter.includes("attention")));
+  if (nudged) {
+    html($("nudge"), `${licon("pullRequest", 18)}<b>${esc(nudged.title)}</b><span>${esc(nudged.titles.join(" · "))}</span>`);
+    $("nudge").title = `${nudged.title}: ${nudged.titles.join(" · ")}`; // all the folded sidebar's icon has to say it
+    $("nudge").setAttribute("aria-label", $("nudge").title);
+  }
   // Sessions is the list under whatever the filter menu says; Needs you, the list of just those.
   const tab = String(filter) === "attention" ? "attention" : "all";
   $("list-nav").querySelectorAll("[data-filter]").forEach((button) => button.setAttribute("aria-pressed", !dashboard && tab === button.dataset.filter));
@@ -1090,6 +1098,12 @@ $("viewer-pin").onclick = () => {
     } catch (e) { $("viewer-pin").title = `Could not save the pin: ${e.detail || e.message}`; }
   });
 };
+const recentScratch = liveRecent(() => request("/api/recent"), (recent) => {
+  opened = recent.panes; paintRecent();
+  const rows = recentList("Recent scratch", recent.scratch.map((s) => scratchRow(s, licon("images"))));
+  for (const id of ["drawer-scratch", "sb-recent"]) html($(id), rows);
+}); // the ☰ drawer's Recent (paintRecent, below), defined ahead of its first read here
+function loadRecent() { recentScratch.load(); }
 for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); load(); } // another device's pin, or a page opened there, shows once this one is back
 // The agent that made the page is messaged from the viewer's own footer, never from the
 // sandboxed page: its open pane as the server finds it (scratch.maker), that incarnation only,
@@ -1222,7 +1236,7 @@ function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null
 }
 // Send `line` to `pane`: still the same agent pane it named (the feed moved on meanwhile), and bound to it.
 async function deliver(pane, line) {
-  const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes), name = paneName(pane);
+  const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes, 4000), name = paneName(pane);
   if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
   if (!await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) return;
   prs.refresh(); prEntries.forget(); // a merge sent shows as Merging at once, wherever its PR is
@@ -1276,8 +1290,6 @@ function render() {
   paintViewerForm(); // its pane may have closed, or a send started or ended
   const pane = panes.find((p) => p.pane_id === active);
   const inPane = !!active;
-  // Another machine's pane carries its own tmux prefix (peers.py). Absent: can't know it's C-b, so show Ctrl-B.
-  $("ctrl-b").hidden = keyPrefix() === "C-b";
   // Once state has shown us the launched pane the grace record is spent — wherever the
   // user happens to be looking. Keyed on the pane list, not on `active`: a launch the
   // user navigated away from before the first poll would otherwise keep its exemption,
@@ -1340,7 +1352,7 @@ function render() {
   const account = pane && accounts.badge(pane.pane_id);
   show("move-pane", !!pane && !onPeer(pane) && accounts.moveTargets(pane).length > 0);
   html($("move-pane"), `${licon("users", 18)}<span>Move to another account…${account ? `<small class="acct-on">Now on ${account}</small>` : ""}</span>`);
-  show("move-agent", !onPeer(pane) && !!OTHER_AGENT[pane?.tool] && accounts.moveTargets(pane, OTHER_AGENT[pane.tool]).length > 0);
+  show("move-agent", !!pane && !onPeer(pane) && AGENT_TOOLS.has(pane.tool));
   html($("move-agent"), `${licon("bot", 18)}<span>Move to another agent…</span>`);
   markEnding($("detail"), pane);
   text($("pane-location"), pane ? [sessionOf(pane), pane.window_name || pane.pane_id].filter(Boolean).join(" / ") : "Waiting for session state");
@@ -1511,11 +1523,12 @@ function paneAsk(path, shape) {
     const id = pane?.pane_id, key = paneKey(id), had = kept.get(key); // a reused id is another pane
     if (id && overviewVisible() && !document.hidden && !(overviewFolded && effectiveLayout() === "side") && !(had?.at > Date.now() - 60000)) {
       kept.set(key, { at: Date.now(), value: had?.value });
-      request(paneUrl(id, path)).then((answer) => {
-        kept.set(key, { at: Date.now() - (answer.pending ? 58000 : 0), value: shape(answer) });
-        const repaint = () => { if (paneKey(active) === key) renderRichContent(panes.find((p) => p.pane_id === active)); };
-        repaint(); if (answer.pending) setTimeout(repaint, 2100);
-      }, () => {});
+      const repaint = () => { if (paneKey(active) === key) renderRichContent(panes.find((p) => p.pane_id === active)); };
+      const settle = (value, soon) => { // soon: asked again in 2s
+        kept.set(key, { at: Date.now() - (soon ? 58000 : 0), value }); repaint(); if (soon) setTimeout(repaint, 2100);
+      };
+      // A 503 is a daemon not ready to answer yet (starting): no answer, so asked again soon too.
+      request(paneUrl(id, path)).then((answer) => settle(shape(answer), answer.pending), (error) => error.status === 503 && settle(had?.value, true));
     }
     return had?.value;
   };
@@ -1728,7 +1741,10 @@ $("tall-rows").onchange = (e) => {
 };
 
 function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = 0; resetEarlier(); }
-const following = () => { const s = $("terminal-scroll"); return s.scrollTop + s.clientHeight >= s.scrollHeight - FOLLOW_SLACK_PX; };
+// At the tail, judged at the box's height before a shrink the ResizeObserver below has not
+// seen yet: a frame painted in between still follows, and the observer then keeps it there.
+let termHeight = 0;
+const following = () => { const s = $("terminal-scroll"); return s.scrollTop + Math.max(s.clientHeight, termHeight) >= s.scrollHeight - FOLLOW_SLACK_PX; };
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
 // <pre>'s `white-space: pre` the layout and copied text are exactly what one innerHTML of
 // the whole frame gave — no extra CSS, and no block children to lose the newlines. The
@@ -2027,7 +2043,7 @@ async function pollState(signal) {
       const ids = (data.panes || []).map((p) => `${p.pane_id}:${p.birth}:${p.tool}`).join(); // birth: a recycled id is a new pane
       if (ids !== paneIds || Date.now() - accountsAt > 20000) { paneIds = ids; accountsAt = Date.now(); accounts.refresh(); }
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
-      scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
+      scratchNews(data.scratch); nudged = data.nudge; recentScratch.seen(data.scratch_rev); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
       // The notice says which machines are down now: it changes as they do, and goes once all answer.
       const said = ["notice", "viewer-notice"].some((id) => !$(id).hidden && $(id).textContent.startsWith("Can't reach ")); // notice() shows it in either
@@ -2368,10 +2384,10 @@ for (const [id, label, glyph] of TABS) {
 }
 // The keys worth a thumb on a phone.
 //
-// Ctrl-B is a LITERAL C-b, distinct from Prefix (which sends whatever tmux reports as its
-// prefix — C-a on some hosts). Nested tmux and Claude Code's "ctrl+b to run in background"
-// need the real byte. It starts hidden and the state poll
-// reveals it unless the prefix IS C-b, where it would just duplicate Prefix.
+// Ctrl-B is a LITERAL C-b, distinct from Prefix (which sends the pane's current tmux
+// prefix via send-prefix). Nested tmux and Claude Code's "ctrl+b to run in background"
+// need the real byte, so Ctrl-B stays available even after a prefix reload or per-session
+// override.
 //
 // Ctrl-D and Ctrl-O were missing here at first: this list was written fresh rather than
 // ported, so EOF to close a pane that has dropped to a bare shell, and Claude Code's
@@ -2401,8 +2417,7 @@ for (const [id, label, glyph] of TABS) {
 for (const [label, key, name, aria = label] of [["Esc", "Escape"], ["Tab", "Tab"], ["\u21e7Tab", "BTab", null, "Shift+Tab"], ["Up", "Up", "up"], ["Down", "Down", "down"], ["PgUp", "PPage", null, "Page Up"], ["PgDn", "NPage", null, "Page Down"], ["\u21e7\u2190", "S-Left", null, "Shift+Left"], ["Enter", "Enter"], ["Ctrl-C", "C-c"], ["Ctrl-D", "C-d"], ["Ctrl-O", "C-o"], ["Ctrl-T", "C-t"], ["Ctrl-K", "C-k"], ["Ctrl-X", "C-x"], ["Ctrl-S", "C-s"], ["Ctrl-B", "C-b"], ["Prefix", "prefix"]]) {
   const button = document.createElement("button"); button.title = aria; button.setAttribute("aria-label", aria);
   if (name) html(button, licon(name, 18)); else text(button, label);
-  if (key === "C-b") { button.id = "ctrl-b"; button.hidden = true; }
-  button.onclick = () => sendKeys({ keys: key === "prefix" ? keyPrefix() || "C-b" : key, enter: false, literal: false });
+  button.onclick = () => sendKeys({ keys: key === "prefix" ? keyPrefix() || "C-b" : key, ...(key === "prefix" ? { prefix: true } : {}), enter: false, literal: false });
   $("keys").append(button);
 }
 // Fade the right edge only while the key row actually has more to scroll to. A mask
@@ -2448,11 +2463,12 @@ $("drawer").onclick = (e) => {
   if (row || e.target === drawer) settle(false, () => row?.dataset.via ? $(row.dataset.via).click() : row?.dataset.pane ? navigate(row.dataset.pane) : page && viewLink(row));
 };
 $("drawer").addEventListener("cancel", (e) => { e.preventDefault(); keyed = true; settle(false); });
-// Below the places, what you opened last (GET /api/recent, read as the drawer opens and as the
-// app or the viewer's page loads: never a poll), each with when it was opened. The panes paint at once, as
-// last read (before any visit, the list's most active, with their age), and again when the read
-// lands; scratch's pages then, beneath them and in the wide sidebar, each opening in the
-// viewer as the gallery's cards do.
+// Below the places, what you opened last (GET /api/recent, read as the drawer opens, as the
+// app or the viewer's page loads, and as /api/state's scratch_rev moves on: never a poll), each
+// with when it was opened. The panes paint at once, as last read (before any visit, the list's
+// most active, with their age), and again when the read lands; scratch's pages then, opened or
+// changed last, beneath them and in the wide sidebar, each opening in the viewer as the
+// gallery's cards do.
 let opened = [];
 const recentList = (label, rows) => rows.length ? `<h2>${label}</h2>${rows.join("")}` : "";
 function paintRecent() {
@@ -2463,13 +2479,6 @@ function paintRecent() {
   $("drawer-panes").querySelectorAll("img:first-child").forEach((img, i) => markWorking(img, recent[i][0], LOGOS));
 }
 function openRecent() { paintRecent(); loadPins(); loadRecent(); }
-function loadRecent() {
-  request("/api/recent").then((recent) => {
-    opened = recent.panes; paintRecent();
-    const rows = recentList("Recent scratch", recent.scratch.map((s) => `<a href="/scratch/${esc(s.href)}" title="${esc(s.title)}">${s.pending ? '<span class="pane-icon pending"></span>' : licon("images")}<span>${esc(s.title)}</span><time>${since({ state_since: s.at })}</time></a>`));
-    for (const id of ["drawer-scratch", "sb-recent"]) html($(id), rows);
-  }, () => {});
-}
 // It tracks the finger, as Gmail's does: dragged sideways while open, or in from the list's left
 // edge, it follows with its scrim fading in step, then settles open or shut, shut once a third of
 // it has gone or on a flick. A drag that starts vertical is left to scroll.
@@ -2781,6 +2790,9 @@ function overscrollPane(dy) {
 }
 // Pinch-zoom arrives as a ctrl+wheel. deltaMode counts in px, ~16px lines (Firefox) or pages.
 $("terminal-scroll").addEventListener("scroll", loadEarlier, { passive: true });
+// A box that shrinks (the chips wrapping to a second row, the keyboard opening) keeps its
+// scrollTop, so the tail would slide out of view and stop being followed: one at it stays.
+new ResizeObserver(([{ target: s }]) => { if (s.clientHeight < termHeight && following()) s.scrollTop = s.scrollHeight; termHeight = s.clientHeight; }).observe($("terminal-scroll"));
 $("terminal-scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey) overscrollPane(e.deltaY * [1, 16, e.currentTarget.clientHeight][e.deltaMode]); }, { passive: true });
 $("terminal-scroll").addEventListener("touchstart", (e) => { touchY = e.touches.length === 1 ? e.touches[0].clientY : null; }, { passive: true });
 // A second finger drops the baseline, so the move after a pinch starts a new one.
@@ -3381,26 +3393,25 @@ $("expunge-pane").onclick = async () => {
 };
 // Move to another account: copy the pane's agent session into another account's dir and
 // resume it there in a new window; this pane and the original are left alone. Move to another
-// agent is the same sheet, carrying the conversation to the other agent (with its vendor's
-// consent step) rather than copying it (docs/design/agent-accounts.md).
+// agent is handoff.js's, in the same dialog (docs/design/agent-accounts.md).
 // Not while a choice runs: the sheet is where its outcome shows.
-const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"], antigravity: ["Antigravity", "Google"] };
+const AGENT_NAME = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 $("close-move").onclick = () => $("move-choices").inert || $("move-dialog").close();
 $("move-dialog").addEventListener("cancel", (e) => { if ($("move-choices").inert) e.preventDefault(); });
-const moveSheet = (other) => async () => {
+$("move-pane").onclick = async () => {
+  handoff.reset();
   closePaneMenu();
   const pane = panes.find((p) => p.pane_id === active);
   if (!pane || onPeer(pane)) return;
-  const to = other ? OTHER_AGENT[pane.tool] : pane.tool, [name, vendor] = AGENT[to] || [];
   // Which account each pane runs on, fresh: a stale list offers the pane its own.
   if (!await accounts.refresh()) return notice("Could not load the accounts.", 6000);
-  const targets = accounts.moveTargets(pane, to);
-  if (!targets.length) return notice(other ? `No signed-in ${name} account to move it to.` : "No other signed-in account to move it to.", 6000);
+  const targets = accounts.moveTargets(pane);
+  if (!targets.length) return notice("No other signed-in account to move it to.", 6000);
   // No status means no answer at all: the server may have done it, so never just "could not".
   const failed = (what, maybe, error) => notice(error.status === undefined ? `Connection lost; ${maybe}` : `Could not ${what}: ${error.detail || error.message}`, 6000);
   // The session it runs now, which every request below is bound to (Expunge's preview names it).
-  let session_id, size;
-  try { ({ session_id, size } = await request(`${paneUrl(pane.pane_id, "expunge")}?birth=${encodeURIComponent(pane.birth ?? "")}`)); }
+  let session_id;
+  try { ({ session_id } = await request(`${paneUrl(pane.pane_id, "expunge")}?birth=${encodeURIComponent(pane.birth ?? "")}`)); }
   catch (error) { return failed("move this session", "nothing was moved.", error); }
   if (!session_id) return notice("This window has no saved conversation to move.", 6000);
   const sheet = (what, choices) => {
@@ -3423,8 +3434,8 @@ const moveSheet = (other) => async () => {
   const go = (id) => { $("move-dialog").close(); openLaunched(id); };
   const move = async (p, flags = {}) => {
     try {
-      const r = await post(paneUrl(pane.pane_id, "move"), { dir: p.dir, birth: pane.birth, session_id, ...other && { agent: to }, ...flags }, NO_TIMEOUT);
-      sheet(other ? `${name} is running it${onAccount(p)} in a new window. This window still runs it here until it exits.` : `It is running on ${p.name} in a new window. This window still runs it on this account until it exits.`, [
+      const r = await post(paneUrl(pane.pane_id, "move"), { dir: p.dir, birth: pane.birth, session_id, ...flags }, NO_TIMEOUT);
+      sheet(`It is running on ${p.name} in a new window. This window still runs it on this account until it exits.`, [
         ["Go to the new window", "", () => go(r.pane_id)],
         ["Exit the old pane", "Types /exit here, then goes to the new window", async () => {
           try { await post(paneUrl(pane.pane_id, "exit"), { birth: pane.birth, session_id }); }
@@ -3439,17 +3450,13 @@ const moveSheet = (other) => async () => {
       failed("move the session", "the move may have completed. Look for its new window before trying again.", error);
     }
   };
-  // To another agent the conversation leaves its vendor, so the last step says so and what goes.
-  const consent = (p) => sheet(`Sends this conversation, tool output included (a ${bytes(size)} transcript), from ${AGENT[pane.tool][1]} to ${vendor}, and resumes it in ${name}${targets.length > 1 ? ` on ${p.name}` : ""}, in a new window in ${pane.session}. Messages carry over word for word; tool calls and their output as notes, each cut to 4,000 characters; reasoning is not copied.${to === "claude" ? " A long conversation keeps its first request and the newest turns that fit, and a very long turn only its start." : ""} The git branch and the names of uncommitted files go too. ${name} is told where the full transcript is and may search it right away, so uncut output and any saved reasoning it reads there also go to ${vendor}. It is asked to check where things stand, which takes one turn, then wait for you. This window keeps running until you exit it.`,
-    [[`Send to ${vendor} and start`, "", () => move(p)]]);
-  text($("move-title"), other ? `Move to ${name}` : "Move to another account");
-  if (other && targets.length === 1) consent(targets[0]);
-  else sheet(other ? `Which ${name} account should it move to?` : `Copies this ${AGENT[pane.tool][0]} session to the account you pick and resumes it there, in a new window in ${pane.session}. It is a copy, never a move: the original stays readable on this account, and this window keeps running until you exit it. An account that has never opened this folder asks you to trust it first.`,
-    targets.map((p) => [accounts.chip(p), p.sub, () => other ? consent(p) : move(p)]));
+  text($("move-title"), "Move to another account");
+  sheet(`Copies this ${AGENT_NAME[pane.tool]} session to the account you pick and resumes it there, in a new window in ${pane.session}. It is a copy, never a move: the original stays readable on this account, and this window keeps running until you exit it. An account that has never opened this folder asks you to trust it first.`,
+    targets.map((p) => [accounts.chip(p), p.sub, () => move(p)]));
   $("move-dialog").showModal();
 };
-$("move-pane").onclick = moveSheet(false);
-$("move-agent").onclick = moveSheet(true);
+const handoff = setupHandoff({ request, post, accounts, licon, notice, paneUrl, openLaunched, NO_TIMEOUT });
+$("move-agent").onclick = () => { closePaneMenu(); handoff.open(panes.find((p) => p.pane_id === active)); };
 window.addEventListener("hashchange", route);
 // An address to show, routed like any move: a news notice's Open, or a tapped push (sw.js,
 // through live.js). Pushed, not set on location.hash, so the bare-list "/m" routes too; the
