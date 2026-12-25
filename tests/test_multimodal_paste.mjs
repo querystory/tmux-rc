@@ -544,6 +544,16 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
     assert.equal(cancelRestore.loading, false);
     assert.deepEqual(cancelRestore.segments(), [{ text: "Original note" }]);
 
+    // 2e2. Removing the last chip restores the selection at once, though its load never ends.
+    const stuck = new Composer(() => {}, () => {}, { fetchImage: () => new Promise(() => {}) });
+    stuck.insert(document.createTextNode("Original note"));
+    const rStuck = document.createRange(); rStuck.selectNodeContents(stuck.editor); selection.addRange(rStuck);
+    stuck.paste({ getData: (t) => (t === "text/html" ? `<img src="${REAL_PNG_DATA}">` : ""), files: [] });
+    assert.deepEqual(stuck.segments(), []);
+    stuck.drop([...stuck.pending.keys()][0]);
+    await Promise.resolve();
+    assert.deepEqual(stuck.segments(), [{ text: "Original note" }]);
+
     // 2f. Fail #1 in sidebar before append(), open pane (append()), fail #2 in main -> restores text in main.
     let failA, failB;
     const side2 = new Composer(() => {}, () => {}, {
@@ -625,6 +635,7 @@ test("Composer in pure Node CI preserves paste order, paste-order slots, selecti
     const r6 = document.createRange();
     r6.startContainer = t1; r6.startOffset = 6;
     r6.endContainer = partialRestore.editor; r6.endOffset = 2;
+    r6.commonAncestorContainer = partialRestore.editor;
     r6.cloneContents = () => {
       const frag = new (d1.constructor)(11, "#document-fragment");
       const p1 = document.createElement("div"); p1.append(document.createTextNode("word"));
@@ -890,6 +901,49 @@ test("pasting text + images in Chromium decodes real images and survives sidebar
       text: document.getElementById("reply").textContent.replace(/\u200B/g, ""),
       chips: document.querySelectorAll("#reply img.attach-chip").length,
     })), { text: "Cut oneCut two", chips: 1 });
+
+    // 1c. An image-only paste over a selection across lines, then cancelled: every line comes back
+    //     as it was. "[" and "]" mark the selection.
+    const lines = ["<div>First [word</div><div>Second] line</div>", "First [word<div>Second] line</div><div>Third</div>",
+      "<div>A</div><div>[B</div><div>C]</div><div>D</div>", "<div>One<br>[two</div><div>three<br>]four<br></div>",
+      "<div>First [word</div><div>]<br></div><div>Third</div>"];
+    const rolledBack = await page.evaluate(async (cases) => {
+      const { Composer } = await import("/m/composer.js");
+      const out = [];
+      for (const html of cases) {
+        const composer = new Composer(() => {}, () => {}, { id: "rollback", fetchImage: () => new Promise(() => {}) });
+        document.body.append(composer.editor);
+        composer.editor.style.whiteSpace = "pre-wrap"; // as #reply
+        composer.editor.innerHTML = html;
+        const point = (mark) => {
+          const walker = document.createTreeWalker(composer.editor, NodeFilter.SHOW_TEXT);
+          for (let n; (n = walker.nextNode());) {
+            const at = n.nodeValue.indexOf(mark);
+            if (at >= 0) { n.deleteData(at, 1); return [n, at]; }
+          }
+          return null;
+        };
+        const start = point("["), end = point("]");
+        const text = () => composer.segments().map((s) => s.text).join("");
+        // innerText counts an empty line's block twice; text() holds the exact breaks.
+        const shown = () => composer.editor.innerText.replace(/\u200B/g, "").replace(/\n+/g, "\n").trimEnd();
+        const before = [text(), shown()];
+        getSelection().setBaseAndExtent(...start, ...end);
+        const clipboardData = new DataTransfer();
+        clipboardData.setData("text/html", '<img src="data:image/png;base64,AAAA">');
+        composer.paste(clipboardData);
+        const during = text();
+        composer.editor.querySelector(".loading").click();
+        await Promise.resolve();
+        out.push({ before, during, after: [text(), shown()] });
+        composer.editor.remove();
+      }
+      return out;
+    }, lines);
+    rolledBack.forEach(({ before, during, after }, i) => {
+      assert.notEqual(during, before[0], lines[i]);
+      assert.deepEqual(after, before, lines[i]);
+    });
 
     // 2. Open a pane directly from an actual sidebar Reply (tests real renderList handoff with no crash).
     const replyBtn = page.locator(".sb-card .sb-replies button", { hasText: "Reply" }).first();

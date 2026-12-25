@@ -39,6 +39,12 @@ def _resolver(mapping: dict[str, list[str]]):
     return resolve
 
 
+def _every_slot_comes_back():
+    for _ in range(fetch_image.MAX_ACTIVE):
+        assert fetch_image._SLOTS.acquire(timeout=5)
+    fetch_image._SLOTS.release(fetch_image.MAX_ACTIVE)
+
+
 @pytest.mark.parametrize(("fmt", "mime"), [
     ("PNG", "image/png"),
     ("JPEG", "image/jpeg"),
@@ -291,6 +297,7 @@ def test_overall_deadline_bounds_slow_dns():
             transport=httpx.MockTransport(lambda _req: httpx.Response(200, content=_img_bytes())),
         ))
     assert exc.value.status == 504
+    _every_slot_comes_back()  # once the abandoned lookup ends
 
 
 def test_abandoned_decodes_hold_their_slots_until_they_end(monkeypatch):
@@ -322,10 +329,37 @@ def test_abandoned_decodes_hold_their_slots_until_they_end(monkeypatch):
             await fetch(5)  # before downloading: the abandoned ones still hold their bytes
         assert refused.value.status == 503
         release.set()
-        for _ in range(fetch_image.MAX_ACTIVE):  # every slot comes back
-            assert await asyncio.to_thread(fetch_image._SLOTS.acquire, timeout=5)
-        fetch_image._SLOTS.release(fetch_image.MAX_ACTIVE)
+        await asyncio.to_thread(_every_slot_comes_back)
         assert (await fetch(5))[1] == "image/png"
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
+
+
+def test_abandoned_lookups_hold_their_slots_until_they_end():
+    release, threads = threading.Event(), []
+
+    def slow_resolve(*_args):
+        threads.append(threading.current_thread().name)
+        release.wait(10)
+        raise socket.gaierror("unknown host")
+
+    def fetch(budget):
+        return fetch_image.fetch(
+            "https://images.example.com/chart.png", budget=budget, resolve=slow_resolve)
+
+    async def scenario():
+        timed_out = await asyncio.gather(
+            *(fetch(0.3) for _ in range(fetch_image.MAX_ACTIVE)), return_exceptions=True)
+        assert [error.status for error in timed_out] == [504] * fetch_image.MAX_ACTIVE
+        assert all(name.startswith("image-dns") for name in threads)  # not the shared executor
+        with pytest.raises(fetch_image.FetchImageError) as refused:
+            await fetch(5)
+        assert refused.value.status == 503
+        release.set()
+        await asyncio.to_thread(_every_slot_comes_back)
 
     try:
         asyncio.run(scenario())

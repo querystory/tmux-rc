@@ -668,12 +668,9 @@ export class Composer {
     if (parts) { this.pasteHtmlParts(parts); return; }
     this.insert(document.createTextNode(plain));
   }
-  // Analyze content preceding `range`: `hasBefore` tells segmentsOf() whether leading breaks
-  // count as real line breaks, while `midBlock` flags when range.cloneContents() starts with
-  // a synthetic partial <div> wrapper whose opening boundary was never removed.
-  rangeContext(range) {
+  // Whether the draft has content before `range`, so that its leading breaks are real ones.
+  contentBefore(range) {
     let cur = range.startContainer, offset = range.startOffset;
-    let hasBefore = false, midBlock = false;
     const hasContent = (node, limit) => {
       for (let i = 0; i < limit; i++) {
         const n = node.childNodes[i];
@@ -682,29 +679,48 @@ export class Composer {
       return false;
     };
     if (cur.nodeType === Node.TEXT_NODE) {
-      if (cur.nodeValue.slice(0, offset).replace(ZW, "")) {
-        hasBefore = true;
-        for (let p = cur.parentNode; p && p !== this.editor; p = p.parentNode) if (p.nodeName === "DIV") { midBlock = true; break; }
-        return { hasBefore, midBlock };
-      }
-      if (!cur.parentNode) return { hasBefore, midBlock };
+      if (cur.nodeValue.slice(0, offset).replace(ZW, "")) return true;
+      if (!cur.parentNode) return false;
       offset = [...cur.parentNode.childNodes].indexOf(cur);
       cur = cur.parentNode;
     }
     while (cur && cur !== this.editor) {
-      if (hasContent(cur, offset)) {
-        hasBefore = true;
-        for (let p = cur; p && p !== this.editor; p = p.parentNode) if (p.nodeName === "DIV") { midBlock = true; break; }
-        return { hasBefore, midBlock };
-      }
-      if (!cur.parentNode) return { hasBefore, midBlock };
+      if (hasContent(cur, offset)) return true;
+      if (!cur.parentNode) return false;
       offset = [...cur.parentNode.childNodes].indexOf(cur);
       cur = cur.parentNode;
     }
-    if (cur === this.editor && hasContent(this.editor, offset)) hasBefore = true;
-    return { hasBefore, midBlock };
+    return cur === this.editor && hasContent(this.editor, offset);
   }
-  snapshotRange(range) {
+  // The line <div>s a selection across lines starts and ends inside. Deleting it cuts them
+  // short but leaves both, so putting its text back has to join them up again (rejoin).
+  cutBlocks(range) {
+    const common = range.commonAncestorContainer;
+    const cut = (node) => {
+      while (node && node !== common && node.parentNode !== common) node = node.parentNode;
+      return node !== common && node?.nodeName === "DIV" ? node : null;
+    };
+    return { start: cut(range.startContainer), end: cut(range.endContainer) };
+  }
+  // Undo the cut around `restored`, the deleted text put back before `anchor`: what is left of
+  // the end line continues it, and all of it continues the start line.
+  rejoin({ start, end }, restored, anchor) {
+    const selection = window.getSelection();
+    const caret = selection?.rangeCount && this.editor.contains(selection.anchorNode)
+      ? [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset] : null;
+    let stop = anchor.nextSibling;
+    if (end && end.parentNode === anchor.parentNode) {
+      if (end.lastChild?.nodeName === "BR") end.lastChild.remove(); // filler, a real break once unwrapped
+      stop = end.nextSibling;
+      end.replaceWith(...end.childNodes);
+    }
+    if (start && start.nextSibling === restored[0]) {
+      while (start.nextSibling && start.nextSibling !== stop) start.append(start.nextSibling);
+    }
+    // Moving a node takes the caret out of it.
+    if (caret?.[0].nodeType === Node.TEXT_NODE && this.editor.contains(caret[0]) && this.editor.contains(caret[2])) selection.setBaseAndExtent(...caret);
+  }
+  snapshotRange(range, { start, end }) {
     if (!range || range.collapsed || typeof range.cloneContents !== "function") return null;
     const selectedFiles = [];
     const collect = (node) => {
@@ -719,8 +735,9 @@ export class Composer {
     let idx = 0;
     const fileOf = (node) => (node.className?.includes("attach-chip") && !node.className?.includes("loading")
       ? selectedFiles[idx++] ?? null : null);
-    const { hasBefore, midBlock } = this.rangeContext(range);
-    const segments = this.segmentsOf(frag, fileOf, hasBefore, midBlock && frag.childNodes[0]?.nodeName === "DIV");
+    // A <br> the end line goes on after is a break, not that line's filler.
+    if (end && range.comparePoint(end, end.childNodes.length) > 0) frag.lastChild.append(spacer());
+    const segments = this.segmentsOf(frag, fileOf, this.contentBefore(range), !!start);
     return segments.length ? segments : null;
   }
   pasteHtmlParts(parts) {
@@ -730,7 +747,8 @@ export class Composer {
     const hasText = parts.some((p) => p.text?.trim());
     const active = !hasText ? this.activeRange() : null;
     const batch = { owner: this };
-    let saved = this.snapshotRange(active);
+    const cut = active && this.cutBlocks(active);
+    let saved = active && this.snapshotRange(active, cut);
     let anchor = null;
     const tentativeNodes = [];
     const placeAnchorBefore = (node) => {
@@ -774,6 +792,7 @@ export class Composer {
         for (const n of tentativeNodes) if (owner.editor.contains(n) && !n.nodeValue.trim()) n.remove();
         const restored = owner.adopt(saved).flatMap((s) => s.chip ? [s.chip, spacer()] : [document.createTextNode(s.text)]);
         anchor.before(...restored);
+        owner.rejoin(cut, restored, anchor);
         anchor.remove();
         anchor = null; saved = null;
         owner.edited();
@@ -798,7 +817,8 @@ export class Composer {
       }
     };
     const finishIfDone = () => {
-      if (reported || commitAt < queue.length || inFlight > 0) return;
+      // A removed chip's download or decode may still be running, but has nothing left to place.
+      if (reported || queue.some((job) => job.owner.pending.has(job.placeholder))) return;
       reported = true;
       const owner = batch.owner;
       rollbackOrClean(owner);
@@ -883,6 +903,9 @@ export class Composer {
       }
       finishIfDone();
     };
+    // Once the last chip is removed Send is open, so the replaced selection must be back by then.
+    // A microtask later, as the removal itself is still under way.
+    for (const job of queue) job.ctl.signal.addEventListener("abort", () => queueMicrotask(finishIfDone), { once: true });
     pump();
   }
   reportTooLarge(count) {
