@@ -486,6 +486,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     consent: (paneId) => { const p = ofPane(paneId); return p ? `<small class="voice-meta acct-on">on ${badge(p)}</small>` : ""; },
     // A provider's accounts, to choose from.
     offered: (provider) => provider in ENV ? signedIn().filter((p) => p.provider === provider) : [],
+    // Every signed-in account of a provider, with its line under the name (Move to another agent).
+    signedInTo: (provider) => signedIn().filter((p) => p.provider === provider).map((p) => ({ ...p, sub: sub(p) })),
     profile: byDir, list: () => profiles, creditsOff: (id) => !!owning(id)?.credits_off, chip: (p, lead) => badge(p, "", lead), owner: owning, // the Fleet graph's Account lens
     // A browser Codex sign-in window's own card (one this daemon opened, by the server's
     // word): the same paste field as the sheet's waiting step. Drawn once per pane, so a
@@ -518,9 +520,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     },
     // Where "Move to another account" can take a pane: its provider's other signed-in
     // accounts, once it has several, each with its line under the name: one on the pane's
-    // own login is listed, and says the copy would stay on that login. "Move to another
-    // agent" asks for provider `to`'s: every signed-in one.
-    moveTargets: (pane, to = pane.tool) => { const from = ofPane(pane.pane_id); return to !== pane.tool || several(to) ? signedIn().filter((p) => p.provider === to && !p.panes.includes(pane.pane_id)).map((p) => ({ ...p,
+    // own login is listed, and says the copy would stay on that login.
+    moveTargets: (pane) => { const from = ofPane(pane.pane_id); return several(pane.tool) ? signedIn().filter((p) => p.provider === pane.tool && !p.panes.includes(pane.pane_id)).map((p) => ({ ...p,
       sub: from?.same_as?.includes(p.dir) ? `Same login as ${from.name}: the copy stays on that login and its limits` : sub(p) })) : []; },
   };
 }

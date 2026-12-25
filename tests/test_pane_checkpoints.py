@@ -306,6 +306,21 @@ def test_a_card_checkpointed_without_a_frame_is_parsed_again(monkeypatch, tmp_pa
     assert w.states[0]["frame"]
 
 
+def test_a_card_checkpointed_without_its_screen_gets_it_back_unparsed(monkeypatch, tmp_path):
+    """Push judges a misread by the screen hash (push._held): a card restored from before
+    it was kept carries today's."""
+    db = tmp_path / "h.db"
+    daemon(monkeypatch, db)
+    with sqlite3.connect(db) as conn:
+        (raw,) = conn.execute("SELECT card FROM pane_checkpoints").fetchone()
+        old = json.loads(raw)
+        old["state"].pop("screen")
+        conn.execute("UPDATE pane_checkpoints SET card = ?", (json.dumps(old),))
+    w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000")
+    assert calls == []
+    assert w.states[0]["screen"] == w.frame_fp(SCREEN)
+
+
 def test_an_expunged_pane_is_never_checkpointed_again(monkeypatch, tmp_path):
     w, _ = daemon(monkeypatch, tmp_path / "h.db")
     assert w.history.load_checkpoints()
