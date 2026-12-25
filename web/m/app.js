@@ -25,7 +25,7 @@ import { setupStale } from "/m/stale.js";
 import { setupSideBySide } from "/m/side-by-side.js";
 import { setupReport } from "/m/report.js";
 import { setupPrs } from "/m/prs.js";
-import { setupPrEntries, plainPr, plain, needsLines } from "/m/pr-entry.js";
+import { setupPrEntries, plain, needsLines } from "/m/pr-entry.js";
 import { setupMoves, mover, failure, AGENT, MAYBE_MOVED } from "/m/move.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
 import { noteMachines, hasPeers, hubName, machineNames, machineChip, peerOf, onMachines, accountOnMachines, dirsOnMachines } from "/m/machines.js";
@@ -1729,11 +1729,12 @@ function render() {
 
 // A card's link chip: a real <a>, so a long press offers the system's own link menu, and a
 // Copy link button beside it, so a link (a sign-in, say) can be opened in another browser
-// even where that menu is missing (a home-screen app).
+// even where that menu is missing (a home-screen app). A scratch page's leads with the scratch
+// icon, as in Recent scratch; its words go in the <span>.
 function linkPair(href) {
   const pair = document.createElement("span"), anchor = document.createElement("a"), copy = document.createElement("button");
   pair.className = "link-pair";
-  Object.assign(anchor, { href, target: "_blank", rel: "noopener noreferrer" });
+  Object.assign(anchor, { href, target: "_blank", rel: "noopener noreferrer", innerHTML: `${scratchUrl(href, location.href) ? licon("images", 14) : ""}<span></span>` });
   Object.assign(copy, { type: "button", className: "icon-button link-copy", title: "Copy link", innerHTML: licon("copy", 16) });
   copy.setAttribute("aria-label", "Copy link");
   copy.onclick = (event) => { event.stopPropagation(); copyHere(copy, href, "copy"); };
@@ -1751,9 +1752,9 @@ function copyHere(el, value, icon) {
 // chevron). A tap opens it; a long press gives the system's own link menu (Copy Link, Open).
 // A page's row leads with its thumbnail; a PR's or a page's ends with its state. A PR there is
 // something to open on is its entry instead (pr-entry.js): what is known of it, else the lines
-// in `changes` (prChanges).
+// in `changes` (prChanges). A PR a question asks about is always an entry: a box is an answer.
 function renderLinks(el, links, chevron = false, changes = {}) {
-  const facts = new Map(links.map((link) => [link, /\/pull\/\d+$/.test(link.href) && (prEntries.at(link.href) || plainPr(link, changes[link.href], paneUrl(active, "prs")))]));
+  const facts = new Map(links.map((link) => [link, /\/pull\/\d+$/.test(link.href) && prEntries.entry(link, el.id === "ask-link" ? {} : changes[link.href], paneUrl(active, "prs"))]));
   reconcile(el, links, (link) => `${facts.get(link) ? "pr:" : ""}${link.href}`, (link) => {
     if (facts.get(link)) return document.createElement("article");
     const anchor = document.createElement("a");

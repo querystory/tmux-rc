@@ -276,8 +276,8 @@ export function setupSidebar(ctx) {
   function replies(node, p) {
     const answered = ctx.answered(p);
     const options = ctx.answers(needsYou(p) ? p.question : null, p), asks = needsYou(p);
-    // Each PR it asks about: its entry where the export has one, else a link to it.
-    const asked = asks ? askPrs(p) : [], about = asked.flatMap((pr) => ctx.prEntries.at(pr.href) || []);
+    // Each PR it asks about is a PR row, never a box: that is an answer.
+    const asked = asks ? askPrs(p) : [], about = asked.map((pr) => ctx.prEntries.entry(pr, {}));
     reconcile(node.querySelector(".sb-prs"), about, (pr) => pr.url, () => document.createElement("article"), (el, pr) => ctx.prEntries.paint(el, pr, `list ${p.pane_id}`));
     const entry = (link) => about.some((pr) => pr.url.toLowerCase() === link.href.toLowerCase());
     const named = asks && askLink(p), links = [...new Map([...named ? [named] : [], ...asked].filter((link) => !entry(link)).map((link) => [link.href.toLowerCase(), link])).values()];
@@ -297,7 +297,7 @@ export function setupSidebar(ctx) {
     }, (el, o) => {
       if (o.note != null) return text(el, o.note);
       if (o.part === "text") return text(el, o.offer);
-      if (o.link) { text(el.firstChild, `${o.link.text || "Open link"} ↗`); el.firstChild.title = o.link.href; return; }
+      if (o.link) { text(el.querySelector("a > span"), `${o.link.text || "Open link"} ↗`); el.firstChild.title = o.link.href; return; }
       const label = o.reply ? "Reply" : o.snooze ? "Snooze" : o.wake ? "Wake" : o.part === "send" ? "Send it" : o.part === "copy" ? "Copy" : o.option;
       el.classList.toggle("sb-snooze", !!o.snooze || !!o.wake);
       if (o.snooze) ctx.html(el, `${licon("clock", 13)}<span>Snooze</span>`);

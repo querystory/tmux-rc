@@ -30,17 +30,18 @@ export function footprint({ files, areas }) {
   const named = areas.length > 3 ? [...areas.slice(0, 3), `${areas.length - 3} more`] : areas;
   return `${files} file${files === 1 ? "" : "s"}${named.length ? ` in ${named.join(", ")}` : ""}`;
 }
-// The entry of a PR nothing is known of but the lines it changes (GET /api/panes/{id}/prs): no
-// export says more, or not yet. `link` is its row in the pane's list, `diffs` where its files are read.
 // Whether a pane's PR row needs plainPr's lines: nothing to open on it (`known`, at()'s null), and
 // not known to be finished, a PR with no state included.
 export const needsLines = ({ state }, known) => known === null && !["Merged", "Closed"].includes(state);
+// The entry of a PR nothing is known of but the lines it changes (GET /api/panes/{id}/prs), or
+// only its row (change {}): no export says more, or not yet. `link` is its row in the pane's
+// list, `diffs` where its files are read.
 export const plain = (said) => Array.from(String(said).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join("");
 export function plainPr({ href, text, state }, change, diffs) {
   if (!change) return null;
-  const [, repo, number] = href.match(/github\.com\/(.+)\/pull\/(\d+)$/), { at, files } = change;
+  const [, repo, number] = href.match(/github\.com\/(.+)\/pull\/(\d+)$/), { at, files = [] } = change;
   return { repo, number: +number, url: href, title: plain(text), label: state, at, diffs, changed: files, files: files.length, areas: [], flags: [], shots: [],
-    size: { all: [1, 2].map((i) => files.reduce((sum, file) => sum + file[i], 0)) } };
+    size: files.length ? { all: [1, 2].map((i) => files.reduce((sum, file) => sum + file[i], 0)) } : {} };
 }
 
 const img = (p, side, name, wide) => `<img src="/api/prs/shot?${esc(new URLSearchParams({ repo: p.repo, number: p.number, side, name, ...wide && { wide } }))}" alt="${{ base: "Before", head: "After", diff: "Changed pixels" }[side]}" loading="lazy">`;
@@ -138,5 +139,7 @@ export function setupPrEntries({ request, html, text, repaint }) {
   }
   // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
   const forget = () => { for (const had of known.values()) had.until = 0; repaint(); };
-  return { paint, at, forget, states: (s) => { words = s; } };
+  // The entry to draw for a PR row: the export's, else plainPr's from `change` (none: null).
+  const entry = (link, change, diffs) => at(link.href) || plainPr(link, change, diffs);
+  return { paint, at, entry, forget, states: (s) => { words = s; } };
 }

@@ -301,6 +301,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
    opens the system's link menu rather than selecting its words. */
 .link-pair { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
 .link-pair a { min-width: 0; user-select: none; -webkit-user-select: none; }
+.link-pair a > svg { flex: none; margin-right: 6px; } .link-pair a > span { overflow: hidden; text-overflow: ellipsis; }
 .link-copy { color: var(--muted); }
 /* A pane's Links, by kind (app.js renderRichContent): each kind's icon, name and count, and
    at its right the rest of that kind. */
@@ -2010,6 +2011,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-behind { margin: 0 0 8px; font-size: 12.5px; }
 .pr-late:empty { display: none; }
 .pr-s { padding: 0 7px; border-radius: 9px; font-size: 11.5px; line-height: 18px; font-weight: 600; background: var(--raised); color: var(--muted); }
+.pr-s:empty { display: none; } /* a PR no state is known of (plainPr) */
 .pr-s.call { color: var(--purple); }
 .pr-s.ok { background: var(--accent-bg); color: var(--accent); }
 .pr-s.bad { color: var(--red); }
