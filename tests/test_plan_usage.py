@@ -469,6 +469,12 @@ def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
 
 
 
+@pytest.fixture
+def foreground(monkeypatch):
+    """The made-up agent processes hold their panes' terminals."""
+    monkeypatch.setattr(plan_usage, "_foreground", lambda pid: True)
+
+
 def _blocked(tmp_path, readings, error=None):
     """Pane %1's account, metered by these (window, t, pct, resets_at) readings."""
     history = History(tmp_path / "h.sqlite3")
@@ -479,6 +485,7 @@ def _blocked(tmp_path, readings, error=None):
     return usage
 
 
+@pytest.mark.usefixtures("foreground")
 @pytest.mark.parametrize(("readings", "error", "lifted"), [
     ([("5h", 900, 100, 2000), ("5h", 2900, 100, 20000)], None, None),  # at its limit again
     ([("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)], None, 2000),  # reset: idle since then
@@ -499,6 +506,7 @@ def test_a_quota_blocked_pane_lifts_only_once_its_meter_saw_the_reset(tmp_path, 
     assert usage.lifted("%1", "b9", since=1000, now=3000) is None
 
 
+@pytest.mark.usefixtures("foreground")
 def test_a_failed_write_keeps_the_pane_blocked_until_its_samples_land(tmp_path):
     usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
     usage.discover = lambda panes, birth: {k: {**a, "homes": [tmp_path]}
@@ -517,6 +525,7 @@ def test_a_failed_write_keeps_the_pane_blocked_until_its_samples_land(tmp_path):
     assert ("claude", "a") not in usage._unsaved
 
 
+@pytest.mark.usefixtures("foreground")
 def test_a_pane_on_several_accounts_stays_blocked(tmp_path):
     usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
     usage.accounts[("claude", "b")] = {**usage.accounts[("claude", "a")], "key": "b"}
@@ -526,6 +535,7 @@ def test_a_pane_on_several_accounts_stays_blocked(tmp_path):
     assert usage.lifted("%1", "b1", since=1000, now=3000) is None
 
 
+@pytest.mark.usefixtures("foreground")
 def test_a_lifted_card_reads_idle_from_the_reset_and_stays(tmp_path):
     from openbus.watcher import Watcher
     w = Watcher(target=None)
@@ -556,15 +566,21 @@ def test_a_lifted_card_reads_idle_from_the_reset_and_stays(tmp_path):
     assert blocked["activity"] == "quota_blocked"
 
 
+@pytest.mark.usefixtures("foreground")
 def test_a_client_started_since_discovery_is_not_lifted_by_the_last_ones_reset(tmp_path,
                                                                                monkeypatch):
     usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
     assert usage.lifted("%1", "b1", since=1000, now=3000) == 2000
+    # Suspended behind another client, whose notice the screen shows.
+    with monkeypatch.context() as m:
+        m.setattr(plan_usage, "_foreground", lambda pid: False)
+        assert usage.lifted("%1", "b1", since=1000, now=3000) is None
     # Same shell, another claude: maybe on another account, until discovery reads it.
     monkeypatch.setattr(plan_usage, "_agent", lambda pid, tool: "newer")
     assert usage.lifted("%1", "b1", since=1000, now=3000) is None
 
 
+@pytest.mark.usefixtures("foreground")
 def test_a_reading_missing_a_pool_lifts_nothing_until_a_whole_one(tmp_path):
     class Google:
         partial = True
@@ -588,6 +604,7 @@ def test_a_reading_missing_a_pool_lifts_nothing_until_a_whole_one(tmp_path):
     assert lifted(first + plan_usage.CLAUDE_TTL) == 2000
 
 
+@pytest.mark.usefixtures("foreground")
 def test_a_google_pane_lifts_from_discovery(tmp_path):
     class Google:
         def accounts(self, envs, agy_dirs):

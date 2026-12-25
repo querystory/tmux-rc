@@ -506,10 +506,10 @@ class PlanUsage:
         after the notice and now past, and every window of that account under its limit
         now, as the meter reads it. A pane that may be on several accounts (omp's, even
         with one listed) cannot tell which, and stays blocked, as does one whose id was
-        reborn since discovery (`birth`), or whose agent is no longer the process discovered
-        (another client in the same shell may be on another account), and one whose meter
-        last answered without a pool, which may be the spent one. The notice's own "resets
-        3pm" is not matched: it is free text, which code must not read (AGENTS.md, Parser).
+        reborn since discovery (`birth`), or whose agent is not still the process discovered,
+        in the foreground (another client in its shell may be on another account), and one
+        whose meter last answered without a pool, which may be the spent one. The notice's own
+        "resets 3pm" is not matched: it is free text, which code must not read (AGENTS.md, Parser).
         So a limit the meter has no window for stays blocked unless one of its windows hit
         and reset after the notice too."""
         with self._lock:
@@ -525,7 +525,8 @@ class PlanUsage:
                                for *_, pct, resets in rows):
                 return None
             at = self.history.limit_reset(*on[0][0], since, now)
-            return at if at and _agent(birth, program) == agent else None
+            # In the foreground: a second client suspended behind another shows no notice.
+            return at if at and _agent(birth, program) == agent and _foreground(agent) else None
 
     def _readings(self, tool: str, key: str, account: dict, now: float) -> list[tuple]:
         """The latest reading, or none once a failed read leaves it older than STALE_OK:
