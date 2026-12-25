@@ -61,7 +61,8 @@ where a send leaves the daemon:
   at its prompt; a key the model marks confirmed in a later request goes, unless its own
   request had a text refused there that it has not delivered since (a later request's
   delivery may be a draft, which the old request's Enter must not submit). The text goes
-  there only on the user's yes, as below;
+  there only on the user's yes, as below, and once a later request has sent it, the refused
+  request can do nothing more there: its queued copy would act on a yes given to another;
 - a send to a window idle for more than about an hour, not on the user's screen and not
   reached earlier in this session, is refused once with its idle age and a reason that
   sends the model to ask the user. Every call to that window stays refused until the user's

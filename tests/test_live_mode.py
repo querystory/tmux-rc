@@ -1753,14 +1753,22 @@ def test_a_confirmed_key_goes_but_not_behind_its_refused_text(monkeypatch):
 
 def test_a_refused_requests_enter_never_submits_a_later_draft(monkeypatch):
     """A text refused in one request and delivered as a draft in the next, on the user's yes,
-    stays a draft: the first request's queued Enter is still refused, the next one's goes."""
+    stays a draft: the first request's queued Enter and queued copy of the text are still
+    refused, the next one's Enter goes. A lone Enter refused at a long-idle window stays so."""
+    class Idle(_Watcher):
+        def digest(self):
+            return [{**d, "idle_seconds": 7200} if d["pane_id"] == "%2" else d
+                    for d in super().digest()]
+
     meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[:2]))
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
 
+    watcher = _Watcher()
+
     def send(request, pane, name="type_in_pane", **args):
         _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": pane, **args}),
-                                 _Watcher(), meter, request))
+                                 watcher, meter, request))
         return session.responses[-1][1]["status"]
 
     assert send(1, "%1", text="boil") == "sent"
@@ -1769,10 +1777,16 @@ def test_a_refused_requests_enter_never_submits_a_later_draft(monkeypatch):
     assert send(2, "%2", text="date", press_enter=False, confirmed=True) == "sent"
     meter.reached.pop(1)  # aged out: the one-window limit no longer stops the Enter
     assert send(1, "%2", "press_key", key="Enter") == "rejected"
+    assert send(1, "%2", text="date") == "rejected"
     assert send(2, "%2", "press_key", key="Enter") == "sent"
+    meter, watcher = L._Meter("s", "a", P._DEFAULT[0]), Idle()
+    assert send(1, "%2", "press_key", key="Enter") == "rejected"
+    _run(L._transcript(ws, meter, "user", "no, draft a date there"))
+    assert send(2, "%2", text="date", press_enter=False, confirmed=True) == "sent"
+    assert send(1, "%2", "press_key", key="Enter") == "rejected"
     for task in list(L._tasks):
         task.cancel()
-    assert typed == [("%1", "boil"), ("%2", "date"), ("%2", "Enter")]
+    assert typed == [("%1", "boil"), ("%2", "date"), ("%2", "Enter"), ("%2", "date")]
 
 
 def test_only_a_later_request_confirms_and_refusals_never_age_out(monkeypatch):

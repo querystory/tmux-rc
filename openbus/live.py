@@ -178,6 +178,8 @@ class _Meter:
         self.asked: dict = {}
         self.held: dict = {}
         self.retried: dict = {}  # (request, pane) -> the texts refused there (_pending)
+        self.refused: set = set()  # (request, pane) a gate refused, which a later yes ends (_over)
+        self.closed: dict[str, int] = {}  # pane -> the last request (nth) that sent a held send
         self.order: dict = {}  # request -> its place among them (nth)
         self.spoken = 0  # the user's transcript fragments: GPT-Live marks no utterance's end
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
@@ -568,6 +570,8 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     try:
         gated = known and (_other_pane(meter, request, call)
                            or _stale(meter, request, call, watcher))
+        if gated:
+            meter.refused.add((request, _pane_arg(call)))
         if known and (refused := gated or await _honest(meter, call)):
             result = refused
             _pending(meter, request, call, refused=True)
@@ -579,8 +583,10 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
             if result["status"] == "sent":  # input went in: the window is in the conversation
                 meter.used.add(rec["pane_id"])
                 meter.reached.setdefault(request, rec["pane_id"])
-                meter.held.pop((_what(call), rec["pane_id"]), None)  # a key frees none
-                meter.asked.pop(rec["pane_id"], None)
+                yes = (meter.held.pop((_what(call), rec["pane_id"]), None),  # a key frees none
+                       meter.asked.pop(rec["pane_id"], None))
+                if any(yes):
+                    meter.closed[rec["pane_id"]] = meter.nth(request)
                 _pending(meter, request, call)
                 if len(meter.reached) > REQUESTS_KEPT:
                     del meter.reached[next(iter(meter.reached))]
@@ -616,6 +622,8 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
     an Enter could submit whatever is at the prompt."""
     if meter.text or fc.name not in _CONSENT - {"resume_session"}:
         return None
+    if _over(meter, request, _pane_arg(fc)):
+        return _OVER
     if fc.name == "press_key" and meter.retried.get((request, _pane_arg(fc))):
         return _KEY_HELD  # whatever confirmed it, until those texts go (_pending)
     held = meter.reached.get(request)
@@ -626,6 +634,13 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         "it: tell the user it goes to one window per request and ask them to say the next one "
         "as its own request; if they then ask for this in that window, send it with confirmed "
         "true")})
+
+
+def _over(meter: _Meter, request, pane: str) -> bool:
+    """Whether a request refused at a pane is done there: a later one sent what was held, on
+    the user's yes, so its own queued copy or key would act again, or submit a draft."""
+    return ((request, pane) in meter.refused
+            and meter.nth(request) < meter.closed.get(pane, -1))
 
 
 def _said(meter: _Meter, fc) -> tuple | None:
@@ -720,6 +735,8 @@ def _awaiting(meter: _Meter, holds: dict, request, key, fc) -> dict | None:
 _KEY_HELD = {"status": "rejected", "reason": (
     "a text this request sent here was refused, so its keys wait: send the text the user "
     "wants there with its Enter in one call, as that refusal said")}
+_OVER = {"status": "rejected", "reason": (
+    "a later request already sent what the user confirmed here; send nothing more for this one")}
 _NOT_HEARD = {"status": "rejected", "reason": (  # a retry, never a hold (_stale)
     "their yes is not heard yet: send it again with confirmed true once they have said it")}
 
