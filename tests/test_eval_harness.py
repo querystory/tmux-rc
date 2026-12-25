@@ -7,6 +7,7 @@ import multiprocessing
 import os
 import sys
 import time
+from concurrent.futures.process import BrokenProcessPool
 
 import pytest
 
@@ -449,6 +450,7 @@ def test_a_corpus_runs_several_at_once_and_keeps_its_order():
 
     def run(sample):
         started.wait(timeout=10)
+        time.sleep({"a": 0.4, "b": 0.2, "c": 0}[sample])  # finish in reverse
         return sample, os.getpid()
 
     results = cli.run_corpus(run, ["a", "b", "c"], jobs=3)
@@ -456,7 +458,7 @@ def test_a_corpus_runs_several_at_once_and_keeps_its_order():
     assert os.getpid() not in {pid for _, pid in results}
 
 
-def test_an_error_behind_a_slow_sample_ends_the_run(tmp_path):
+def test_an_error_behind_a_slow_sample_starts_no_more(tmp_path):
     slow = multiprocessing.get_context("fork").Event()
 
     def run(sample):
@@ -465,13 +467,16 @@ def test_an_error_behind_a_slow_sample_ends_the_run(tmp_path):
             assert slow.wait(timeout=10)
             raise RuntimeError("rate limited")
         slow.set()
-        time.sleep(60)  # killed, not waited for
+        time.sleep(0.5)
 
-    started = time.monotonic()
     with pytest.raises(RuntimeError, match="rate limited"):
         cli.run_corpus(run, list(range(40)), jobs=2)
-    assert time.monotonic() - started < 30
-    assert len(list(tmp_path.iterdir())) <= 3  # the two, and at most one picked up meanwhile
+    assert {path.name for path in tmp_path.iterdir()} == {"0", "1"}
+
+
+def test_a_killed_worker_ends_the_run():
+    with pytest.raises(BrokenProcessPool):
+        cli.run_corpus(lambda sample: os._exit(9), ["a", "b", "c"], jobs=2)
 
 
 @pytest.mark.parametrize("jobs", [1, 3])

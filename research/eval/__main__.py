@@ -19,6 +19,8 @@ import argparse
 import json
 import multiprocessing
 import sys
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from itertools import islice
 from pathlib import Path
 
 from openbus import llm
@@ -73,9 +75,8 @@ def _vertex_caller(model: str):
 _forked = {}  # what each worker of `run_corpus` runs, inherited through the fork
 
 
-def _run_forked(numbered: tuple[int, Sample]) -> tuple[int, Result]:
-    number, sample = numbered
-    return number, _forked["run"](sample)
+def _run_forked(sample: Sample) -> Result:
+    return _forked["run"](sample)
 
 
 def run_corpus(run, samples: list[Sample], jobs: int) -> list[Result]:
@@ -89,9 +90,15 @@ def run_corpus(run, samples: list[Sample], jobs: int) -> list[Result]:
     if jobs <= 1:
         return [run(s) for s in samples]
     _forked["run"] = run
-    # Read as they finish: the first error, or Ctrl-C, leaves the block, which kills the workers.
-    with multiprocessing.get_context("fork").Pool(jobs) as pool:
-        results = dict(pool.imap_unordered(_run_forked, enumerate(samples)))
+    todo, results = iter(enumerate(samples)), {}
+    with ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("fork")) as pool:
+        running = {}
+        # Never more than `jobs` submitted, so an error or Ctrl-C starts no more billed samples.
+        while batch := {pool.submit(_run_forked, sample): number
+                        for number, sample in islice(todo, jobs - len(running))} | running:
+            done, _ = wait(batch, return_when=FIRST_COMPLETED)
+            results |= {batch[future]: future.result() for future in done}
+            running = {future: number for future, number in batch.items() if future not in done}
     return [results[number] for number in range(len(samples))]
 
 
