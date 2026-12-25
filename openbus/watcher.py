@@ -8,6 +8,7 @@ server and the eventual multi-pane fan-out (Milestone 2) need no change.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import json
 import logging
@@ -1092,66 +1093,69 @@ class Watcher:
                         self._repo_by_cwd.pop(old_cwd, None)
             self._tick_repos = resolved
         try:
-            ticks = {self._pool.submit(self._tick_pane, p): (i, p) for i, p in enumerate(panes)}
-            for future in as_completed(ticks):
-                index, p = ticks[future]
-                try:
-                    s = future.result()
-                except subprocess.CalledProcessError as e:
-                    # rc=124 is tmux.py's timeout marker: a wedged/slow tmux SERVER, not a
-                    # closed pane — labeling it "vanished" would misdirect exactly the
-                    # incident class the timeouts exist to expose. "can't find pane" is
-                    # the expected pane-closed race (gone between list-panes and
-                    # capture-pane): routine, and next tick's gc evicts it. Any other
-                    # failure (no server, a bad command) is real and keeps its warning.
-                    if e.returncode == 124:
-                        logger.warning("tmux timed out mid-tick on pane %s", p.id)
-                    elif "can't find pane" in (e.stderr or ""):
-                        logger.info("pane %s vanished mid-tick", p.id)
-                    else:
-                        logger.warning("tmux failed mid-tick on pane %s: %s", p.id, e.stderr)
-                    s = None
-                except Exception:  # isolate per-pane failures
-                    logger.warning("pane tick failed: %s", p.id, exc_info=True)
-                    s = None
-                # A heartbeat per pane, not per tick: a tick that parses several changed
-                # screens runs one model call after another and can outlast the stale window
-                # while it is still making progress. Stale means the loop stopped moving.
-                self._last_tick = time.time()
-                if not isinstance(s, dict):
-                    history_complete = collected = False
-                    s = {
-                        "pane_id": p.id,
-                        "tool": "unknown",
-                        "activity": "unknown",
-                        "updated_at": time.time(),
-                    }
-                    _stamp_identity(s, p)  # no tmux_label yet ⇒ stamps label too
-                if not self._parse_valid.get(p.id, True):
-                    unread.add(p.id)
-                states[index] = s
-                if prepublish:
-                    s["tmux_active"] = p.id == focused
-                    self._finish(s, p)  # a restored name shows from the first publish
-                    self._publish_states(states, record_history=False)
-            # Mark the pane tmux currently has focused, so the phone can default its
-            # selection to the pane the user is actually on (not just the top-sorted one).
-            focused = tmux.active_pane_id()
-            for s in states:
-                s["tmux_active"] = s.get("pane_id") == focused
-            # One-time scrollback bootstrap (staggered), then merge its products into the
-            # outgoing states. Every state also advertises events_seq (monotonic append
-            # counter, not length — see _events_seq) so the client knows when to
-            # (re)fetch /api/panes/{id}/events.
-            if self.use_llm:
-                for s, p in zip(states, panes, strict=True):  # a switch is no stale read's
-                    with self._pane_lock(p.id):
-                        self._boot_for(s)
-                self._maybe_bootstrap(panes)
+            with transcript.session_scan():
+                ctx = contextvars.copy_context
+                ticks = {self._pool.submit(ctx().run, self._tick_pane, p): (i, p)
+                         for i, p in enumerate(panes)}
+                for future in as_completed(ticks):
+                    index, p = ticks[future]
+                    try:
+                        s = future.result()
+                    except subprocess.CalledProcessError as e:
+                        # rc=124 is tmux.py's timeout marker: a wedged/slow tmux SERVER, not a
+                        # closed pane — labeling it "vanished" would misdirect exactly the
+                        # incident class the timeouts exist to expose. "can't find pane" is
+                        # the expected pane-closed race (gone between list-panes and
+                        # capture-pane): routine, and next tick's gc evicts it. Any other
+                        # failure (no server, a bad command) is real and keeps its warning.
+                        if e.returncode == 124:
+                            logger.warning("tmux timed out mid-tick on pane %s", p.id)
+                        elif "can't find pane" in (e.stderr or ""):
+                            logger.info("pane %s vanished mid-tick", p.id)
+                        else:
+                            logger.warning("tmux failed mid-tick on pane %s: %s", p.id, e.stderr)
+                        s = None
+                    except Exception:  # isolate per-pane failures
+                        logger.warning("pane tick failed: %s", p.id, exc_info=True)
+                        s = None
+                    # A heartbeat per pane, not per tick: a tick that parses several changed
+                    # screens runs one model call after another and can outlast the stale window
+                    # while it is still making progress. Stale means the loop stopped moving.
+                    self._last_tick = time.time()
+                    if not isinstance(s, dict):
+                        history_complete = collected = False
+                        s = {
+                            "pane_id": p.id,
+                            "tool": "unknown",
+                            "activity": "unknown",
+                            "updated_at": time.time(),
+                        }
+                        _stamp_identity(s, p)  # no tmux_label yet ⇒ stamps label too
+                    if not self._parse_valid.get(p.id, True):
+                        unread.add(p.id)
+                    states[index] = s
+                    if prepublish:
+                        s["tmux_active"] = p.id == focused
+                        self._finish(s, p)  # a restored name shows from the first publish
+                        self._publish_states(states, record_history=False)
+                # Mark the pane tmux currently has focused, so the phone can default its
+                # selection to the pane the user is actually on (not just the top-sorted one).
+                focused = tmux.active_pane_id()
+                for s in states:
+                    s["tmux_active"] = s.get("pane_id") == focused
+                # One-time scrollback bootstrap (staggered), then merge its products into the
+                # outgoing states. Every state also advertises events_seq (monotonic append
+                # counter, not length — see _events_seq) so the client knows when to
+                # (re)fetch /api/panes/{id}/events.
+                if self.use_llm:
+                    for s, p in zip(states, panes, strict=True):  # a switch is no stale read's
+                        with self._pane_lock(p.id):
+                            self._boot_for(s)
+                    self._maybe_bootstrap(panes)
+                for s, p in zip(states, panes, strict=True):
+                    self._finish(s, p)
         finally:
             self._tick_repos = None
-        for s, p in zip(states, panes, strict=True):
-            self._finish(s, p)
         # Keep tmux's natural order (session/window/pane, as list-panes emits it) —
         # the UI's dock, list, and swipe direction all key off this array order, and
         # it must match the window numbers the user sees in tmux's own status bar.
@@ -1572,8 +1576,11 @@ class Watcher:
             return
         sid = None
         if pane:
-            sid = ((transcript.claude_session(pane) or {}).get("sessionId")
-                   or (transcript.codex_session(pane, text) or (None, None))[1])
+            # Fresh scan: an LLM parse or bootstrap runs after the tick's shared index was
+            # built, so a Claude session started mid-tick must still tag its PRs.
+            with transcript.session_scan():
+                sid = ((transcript.claude_session(pane) or {}).get("sessionId")
+                       or (transcript.codex_session(pane, text) or (None, None))[1])
         self._add_prs(pane_id, [{**pr, "session": sid} if sid else pr for pr in candidates])
 
     def carry_prs(self, pane_id: str, session_id: str, new_id: str, moved_id: str) -> None:
@@ -1979,12 +1986,9 @@ class Watcher:
             self._parse_fails.pop(pane.id, None)  # the retry budget is per SCREEN
         # The agent's transcript can land after its screen settles; a reply or turn end
         # the last parse didn't have re-reads the card even though the screen is unchanged.
-        told = transcript.last_reply(pane, text), transcript.turn_live(pane, text)
-        said = transcript.turn(pane, text)  # before the parse: what it reads, not after
-        # The transcript names the model exactly; the parser's is a reading of the screen
-        # (classify drops one the screen doesn't show), so the transcript's wins. Stamped
-        # on every tick rather than parsed, like the pane's identity below.
-        ran = transcript.model(pane, text)
+        # Resolved once for all four fields (reply, live turn, turn token, exact model).
+        reply, turn_live, said, ran = transcript.read_pane(pane, text)
+        told = reply, turn_live
         changed = not hold and (fp != self._prev_fp.get(pane.id)  # differs from the last parse
                                 # A restored card has no parsed reply: the first seen stands
                                 # in. Its turn state is unknown, so a known one re-reads it once.
@@ -2085,7 +2089,6 @@ class Watcher:
             else None
         )
         self._parsed_reply[pane.id] = told
-        reply, turn_live = told
         self._parsed_turn[pane.id] = said
         state = classify(
             pane,
