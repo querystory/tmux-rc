@@ -285,7 +285,7 @@ def test_a_codex_session_is_looked_for_in_every_account(client, repo, monkeypatc
     homes = []
     monkeypatch.setattr(sbs.accounts, "codex_homes", lambda: ["/home-a", "/home-b"])
     monkeypatch.setattr(sbs.agent_history, "reconcile", homes.append)
-    monkeypatch.setattr(sbs.tmux, "show_env", lambda *at: {"CODEX_HOME": "/its-session's"}
+    monkeypatch.setattr(sbs.tmux, "show_env", lambda *at, **_: {"CODEX_HOME": "/its-session's"}
                         if at else {})
     # The account it was launched on, which need not be one that is listed.
     monkeypatch.setattr(sbs.plan_usage, "pane_env", lambda _pid, _tool: {"CODEX_HOME": "/its-own"})
@@ -389,6 +389,28 @@ def test_a_default_account_changed_since_it_was_shown_is_refused_once(client, re
     assert sbs.runs() == []
     assert go(f"{logins}/.claude", shown).is_success  # nobody is on Claude's default
     assert go(None, shown | {"claude": "/session-2", "CLAUDE_CONFIG_DIR": "/session-2"}).is_success
+
+
+def test_a_default_changed_outside_tmux_rc_is_refused_past_cache(client, repo, logins):
+    """Side-by-side launch checks must read live tmux defaults (fresh=True), catching an
+    account change made directly in tmux even while show_env's cache is warm."""
+    T.server_uid(strict=True)  # enable verified-server caching for show_env
+    shown = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()["accounts"]
+    assert T.show_env("bakery")["CLAUDE_CONFIG_DIR"] == "/session"
+
+    # Mutate tmux directly without calling T.set_env(), leaving show_env's cache warm.
+    subprocess.run(
+        ["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "set-environment",
+         "-t", "=bakery", "CLAUDE_CONFIG_DIR", "/external-2"],
+        check=True,
+    )
+    assert T.show_env("bakery")["CLAUDE_CONFIG_DIR"] == "/session"  # cache is indeed stale
+
+    refused = client.post("/api/side-by-side", json={
+        "cwd": str(repo), "prompt": "Add salt", "usual": shown, "entries": [
+            {"launcher": "Claude"}, {"launcher": "Codex"}]})
+    assert refused.json()["detail"].startswith("The default account changed")
+    assert sbs.runs() == []
 
 
 def test_the_standard_folder_named_since_it_was_shown_is_refused(client, repo, logins):
