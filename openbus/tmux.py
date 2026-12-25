@@ -83,19 +83,26 @@ _UNREADABLE = (
 )
 
 
-def _foreground_pgrp(tty_fd: int, shell_pid: str) -> int:
-    """Foreground process group of `shell_pid`'s tty. Linux /proc is not on macOS;
-    `ps -o tpgid` is. `tcgetpgrp` is tried first and ignored if it fails: it raises
-    ENOTTY unless `tty_fd` is this process's controlling terminal, and the tty is
-    opened O_NOCTTY so reading a pane never makes it one."""
+def _fast_pgrp(tty_fd: int, shell_pid: str) -> int | None:
+    """Foreground process group without spawning ps (tcgetpgrp, then Linux /proc)."""
     try:
         return os.tcgetpgrp(tty_fd)
     except OSError:
         pass  # ENOTTY on Linux, and on macOS for an O_NOCTTY fd: fall through
     # proc_stat's [5] is tpgid. Empty when /proc is missing (macOS) or the process is
-    # gone; a stat too short to name the group is the same miss, and ps answers it.
+    # gone; a stat too short to name the group is the same miss.
     stat = proc_stat(shell_pid)
-    return int(stat[5] if len(stat) > 5 else subprocess.check_output(
+    return int(stat[5]) if len(stat) > 5 else None
+
+
+def _foreground_pgrp(tty_fd: int, shell_pid: str) -> int:
+    """Foreground process group of `shell_pid`'s tty. Linux /proc is not on macOS;
+    `ps -o tpgid` is. `tcgetpgrp` is tried first and ignored if it fails: it raises
+    ENOTTY unless `tty_fd` is this process's controlling terminal, and the tty is
+    opened O_NOCTTY so reading a pane never makes it one."""
+    if (pgrp := _fast_pgrp(tty_fd, shell_pid)) is not None:
+        return pgrp
+    return int(subprocess.check_output(
         ["ps", "-o", "tpgid=", "-p", shell_pid], text=True, timeout=2,
     ))
 
@@ -114,9 +121,50 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
         # Hold the fd across the group read: tcgetpgrp needs it. Closing it and then
         # opening /proc made a missing /proc raise here, before the cursor row was
         # checked, and the send path treated that raise as a password prompt.
-        return _foreground_pgrp(fd, shell_pid) != int(shell_pid)
+        pgrp = _foreground_pgrp(fd, shell_pid)
+        # Re-read flags after the group lookup (which may fork `ps`): echo returning
+        # ends a prompt, while ICANON turning on means readline entered `read -s`.
+        lflag = termios.tcgetattr(fd)[3]
+        if lflag & termios.ECHO:
+            return False
+        if lflag & termios.ICANON:
+            return True
+        return pgrp != int(shell_pid)
     finally:
         os.close(fd)
+
+
+def _tty_state(tty: str, shell_pid: str) -> tuple[bool, bool, int | None] | None:
+    """(echo_off, icanon, fg_pgrp) of `tty` using only local ioctls and Linux /proc
+    (never spawns `ps`), or None when the tty cannot be read."""
+    try:
+        fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            lflag = termios.tcgetattr(fd)[3]
+            if lflag & termios.ECHO:
+                return False, bool(lflag & termios.ICANON), None
+            try:
+                int(shell_pid)  # validate so callers compare int(pane.pid) safely
+                pgrp = _fast_pgrp(fd, shell_pid)
+            except ValueError:
+                pgrp = None
+            # Re-read flags after the foreground lookup so an echo/icanon change during
+            # /proc reading is reflected instead of trusting pre-lookup flags.
+            lflag = termios.tcgetattr(fd)[3]
+            return not (lflag & termios.ECHO), bool(lflag & termios.ICANON), pgrp
+        finally:
+            os.close(fd)
+    except _UNREADABLE:
+        return None
+
+
+def _prompt_capture_args(pane_id: str) -> list[str]:
+    """tmux command capturing the cursor's whole joined line for _PASSWORD_PROMPT."""
+    return ["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", "#{cursor_y}"]
+
+
+def _prompt_line(text: str) -> bool:
+    return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2]))
 
 
 def _password_prompt(pane_id: str, tty: str, shell_pid: str) -> bool:
@@ -128,11 +176,9 @@ def _password_prompt(pane_id: str, tty: str, shell_pid: str) -> bool:
     # The cursor's whole line: a narrow pane wraps a long prompt over several rows, which
     # -J joins. From the top of the screen and a few rows of history, so a prompt's start
     # is cut off only if the prompt is taller than the pane.
-    y = _run(["display-message", "-p", "-t", pane_id, "#{cursor_y}"]).strip()
-    line = _run(["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", y])
+    line = _run(_prompt_capture_args(pane_id))
     # ECHO again after the screen read: a prompt answered meanwhile left its row behind.
-    return bool(_PASSWORD_PROMPT.search(line.removesuffix("\n").rpartition("\n")[2])) \
-        and _quiet_reader(tty, shell_pid)
+    return _prompt_line(line) and _quiet_reader(tty, shell_pid)
 
 
 @dataclass(frozen=True)
@@ -171,7 +217,7 @@ class Pane:
     fit: str = ""  # the width tmux-rc fitted the window to (openbus/fit.py), if it did
     name: str = ""  # the user's own name for the pane (rename), if they gave one
 
-    @cached_property  # once per listing, i.e. per watcher tick; the send path rereads
+    @cached_property  # cached per Pane until invalidated; the send path always rereads
     def secret(self) -> bool:
         """Is the pane at a password prompt? Two deterministic signals, both required.
         The tty's ECHO is off — sudo, ssh, getpass and `read -s` all turn it off, but so
@@ -179,10 +225,12 @@ class Pane:
         idle shell is ruled out outright (see _quiet_reader). And
         the row the cursor sits on ends in a password prompt. ICANON is not a signal:
         sudo keeps whatever mode it finds, and a tty a crashed app left raw (-icanon)
-        is common in the field. Read once per pane listing: an ioctl on a pts the
-        daemon's own user owns, plus two tmux calls only when echo is off. Unknown
-        reads as no: this only picks the composer, and the send path decides for
-        itself."""
+        is common in the field. Cached on the `Pane` until invalidated (the watcher
+        clears it before publishing slow-classified updates): `capture_pane(..., pane=p)`
+        pre-populates the cache when echo is on/unreadable or when a local pre-capture
+        foreground sample stays unchanged across the batched capture, and otherwise
+        leaves it uncached for a fresh check here. Unknown reads as no: this only picks
+        the composer, and the send path decides for itself."""
         try:
             return _password_prompt(self.id, self.tty, self.pid)
         except _UNREADABLE:
@@ -796,6 +844,8 @@ def _cell_width(ch: str) -> int:
 
 def _bars(row: str) -> dict[int, int]:
     """Screen column -> string index of each bar or junction in a raw row."""
+    if row.isascii():
+        return {}
     bars, col, last = {}, 0, 0
     for m in _CELL_RE.finditer(row):
         if m[0] in _VERTICALS + _JUNCTIONS:
@@ -828,11 +878,13 @@ def split_side_panel(text: str, width: int) -> str:
     trying each column of bars, most common first (a gutter may tie with the panel's).
     `width` is the pane's, in cells."""
     head, mark, screen = text.rpartition(VISIBLE_SCREEN)
+    if not mark or screen.isascii() or not any(v in screen for v in _VERTICALS):
+        return text
     rows = screen.split("\n")
     bars = list(map(_bars, rows))
     counts = Counter(col for row in bars for col in row)
-    halves = mark and next(filter(None, (_panel_halves(rows, bars, width, col)
-                                         for col, _ in counts.most_common())), None)
+    halves = next(filter(None, (_panel_halves(rows, bars, width, col)
+                                for col, _ in counts.most_common())), None)
     if not halves:
         return text
     for i, (left, right) in halves.items():  # the panel's styles stay, so later rows keep theirs
@@ -944,24 +996,35 @@ def _bottom_viewport(out: str, width: int) -> str:
     """Move the VISIBLE_SCREEN boundary down to VIEWPORT_ROWS inked rows above the last,
     counted in the physical rows a -J-joined line wrapped across at `width` cells."""
     head, mark, screen = out.rpartition(VISIBLE_SCREEN)
+    if not mark:
+        return out
     rows = screen.split("\n")  # rows[0] ends the boundary's own line
+    if width > 0 and sum(-(-(len(r) if r.isascii() else len(r) * 2) // width)
+                         for r in rows[2:]) < VIEWPORT_ROWS:
+        return out
     last = max((i for i, row in enumerate(rows) if _ANSI.sub("", row).strip()), default=0)
     cut, height = last + 1, 0
     while cut > 1 and height < VIEWPORT_ROWS:
         cut -= 1
         height += -(-sum(map(_cell_width, _ANSI.sub("", rows[cut]).rstrip())) // width)
-    if not mark or cut < 2:
+    if cut < 2:
         return out
     return "\n".join([head + "\n".join(rows[1:cut]), mark, *rows[cut:]])
 
 
-def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False) -> str:
+def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
+                 *, pane: Pane | None = None) -> str:
     """Current visible text of a pane, most recent `lines` rows. `-p` prints to
     stdout, `-J` joins wrapped lines so long lines aren't split mid-word, `-e` keeps
     escape sequences so OSC 8 hyperlinks can be materialized before the rest are
     stripped. `mark_dim` (LLM-bound captures) labels the history/viewport boundary and
     re-encodes faint/gray runs as ⟪dim⟫ markers before stripping colors; phone-facing
-    snapshots skip it. The live view keeps colors instead: see capture_live."""
+    snapshots skip it. The live view keeps colors instead: see capture_live. When
+    `pane` is given and its `secret` cache is empty, a quiet-reader password-prompt
+    check rides the same tmux command queue so stable reads whose batched result can
+    be reused spawn no extra tmux subprocess (a fresh cursor-row check runs only when
+    post-capture checks cannot already rule out a prompt — restored echo caches False
+    immediately — and the batched row cannot be reused)."""
     capture = ["capture-pane", "-p", "-J", "-e", "-t", pane_id]
     nonce = os.urandom(16).hex()  # tmux <3.5 vis-escapes C0 in display-message.
     args = [*capture, "-S", f"-{lines}"]
@@ -976,7 +1039,30 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False) -
                 ";", *capture, "-S", "0",
                 ";", "display-message", "-p", "-t", pane_id,
                 "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"]
+    prompt_nonce = ""
+    before: tuple[bool, bool, int | None] | None = None
+    check_secret = isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__
+    if check_secret:
+        # Piggyback the cursor-row capture only when a cheap local foreground sample
+        # (tcgetpgrp or Linux /proc) is available — never spawn `ps` in capture_pane().
+        before = _tty_state(pane.tty, pane.pid)
+        if before and before[0] and before[2] is not None:
+            prompt_nonce = os.urandom(16).hex()
+            args = [*args, ";", "display-message", "-p", prompt_nonce,
+                    ";", *_prompt_capture_args(pane_id)]
     out = _run(args)
+    if check_secret:
+        prompt_out: str | None = None
+        if prompt_nonce:
+            head, sep, tail_out = out.rpartition(f"{prompt_nonce}\n")
+            if sep:
+                out, prompt_out = head, tail_out
+        after = _tty_state(pane.tty, pane.pid)
+        if not after or not after[0]:
+            pane.__dict__["secret"] = False
+        elif prompt_out is not None and after == before:
+            quiet = after[1] or after[2] != int(pane.pid)
+            pane.__dict__["secret"] = quiet and _prompt_line(prompt_out)
     if mark_dim:
         size, _, out = out.partition("\n")
         out = out if size != "0" else out[out.find(nonce):]
