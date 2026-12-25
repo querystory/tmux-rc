@@ -187,3 +187,18 @@ test("an even phrase late in a long request with pauses is still speech", () => 
   }
   assert.deepEqual(acts, ["duck", "stop"]);
 });
+
+test("Live's leak is not learned as the room: a quiet speaker after a loud stretch is heard", () => {
+  const frames = [...Array.from({length: 50}, () => [0.001, 0]),
+                  ...Array.from({length: 150}, () => [0.011, 0.2]),   // three seconds of leak
+                  ...Array.from({length: 20}, () => [0.007, 0.02])];  // speech over softer voice
+  assert.deepEqual(run(frames), [["duck", 4000], ["stop", 4240]]);
+});
+
+test("a pause in Live's voice does not teach the room as echo", () => {
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 100; i++) heard(0.011, 0.2);
+  for (let i = 0; i < 50; i++) heard(0.001, 0.001, FRAME_S, false);  // a second's near-silent pause
+  for (let i = 0; i < 20; i++) { const act = heard(0.03, 0.1); if (act) acts.push([act, i]); }
+  assert.deepEqual(acts, [["duck", 0], ["stop", 12]]);
+});

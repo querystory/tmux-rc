@@ -1259,6 +1259,38 @@ assert.equal(ctx.sources.length, count + 1, 'the reply after a trim to silence p
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_a_pause_inside_a_chunk_does_not_make_live_duck_itself():
+    """The echo is judged against the 20 ms of voice playing then, not the chunk's average; and
+    a caption's trim keeps the echo reference of the whole chunk it lets play on."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
+const ctx = contexts[0], duck = ctx.gains[0], tap = worklets[0];
+const mic = (level) => { for (let i = 0; i < 3; i++) tap.port.onmessage(
+  {data: new Float32Array(128).fill(level)}); };  // 24 ms
+const say = () => { // one second: 600 ms of silence, then 400 ms of voice
+  const pcm = new Int16Array(16000).fill(6000, 9600);
+  sockets[0].onmessage({data: JSON.stringify({type: 'audio', sample_rate: 16000,
+    data: Buffer.from(pcm.buffer).toString('base64')})}); };
+ctx.currentTime = 0; for (let i = 0; i < 17; i++) mic(0.001);
+const listen = (start, seconds) => { for (let t = 0; t < seconds; t += 0.024) {
+  ctx.currentTime = start + t;
+  mic(t % 1 >= 0.6 ? 0.3 * 6000 / 0x8000 : 0.001);  // a poor echo canceller, nobody talking
+  assert.equal(duck.gain.value, 1, `Live ducked itself at ${t} s`);
+} };
+ctx.currentTime = 1; for (let i = 0; i < 3; i++) say();
+listen(1, 2.99);
+// A trim early in a chunk: its voice, past the trim, still plays and still echoes.
+ctx.currentTime = 10; say(); say();
+sockets[0].onmessage({data: JSON.stringify({type: 'user_speaking'})});
+assert.ok(ctx.sources.at(-1).stopped && !ctx.sources.at(-2).stopped);
+listen(10, 0.99);
+ctx.currentTime = 10.99; mic(0.6); assert.equal(duck.gain.value, 0.2, 'the user still ducks it');
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_what_is_held_across_a_mic_stall_is_not_replayed():
     """The phone stops capturing (suspended) while GPT-Live's audio keeps arriving. What was
     held for the user to finish is stale when the mic comes back: neither a long backlog nor

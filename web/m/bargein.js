@@ -47,8 +47,11 @@ export function bargeIn() {
       return undefined;
     }
     // The room is learned between bursts: during one, the quieter syllables are still speech.
-    if (level < floor || state === "idle") floor += (level < floor ? 0.3 : 0.02) * (level - floor);
-    if (state === "idle" && played > MIN_LEVEL) echo += 0.05 * (Math.min(level / played, 1) - echo);
+    // Nor does it rise under Live's voice, whose leak is not the room.
+    if (level < floor) floor += 0.3 * (level - floor);
+    else if (state === "idle" && played <= MIN_LEVEL) floor += 0.02 * (level - floor);
+    // Only under its voice: in its pauses the mic holds the room, not the echo.
+    if (state === "idle" && armed && played > MIN_LEVEL) echo += 0.05 * (Math.min(level / played, 1) - echo);
     gap += seconds;
     if (state === "ducked" && gap > GAP_S) { state = "idle"; speech = 0; return "release"; }
     if (state === "stopped" && gap >= QUIET_S) { state = "idle"; speech = 0; return "ended"; }

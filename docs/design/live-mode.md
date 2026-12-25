@@ -58,8 +58,9 @@ captioned as the user's words) costs nothing; while the phone is muted it is ign
 A caption comes only once the words are transcribed, so the phone also listens for itself
 (`web/m/bargein.js`). Its echo-cancelled mic counts as the user talking when a 20 ms frame is
 well above both the room's noise floor and the share of Live's own voice that comes back
-through the speaker. The echo share is learned while the user is silent; the floor too, and
-also from a level that stays steady, or that has held Live stopped for 10 s while swinging
+through the speaker. The echo share is learned while the user is silent and Live's
+voice is sounding, against that voice in 20 ms pieces; the floor rises only while the user and
+Live are both silent, or from a level that stays steady, or that has held Live stopped for 10 s while swinging
 far less than speech does from syllable to pause, so a fan that starts mid-call becomes the
 room. A fixed loudness bar was tried and
 dropped: it never heard a quiet speaker. The first such frame ducks Live; a quarter second

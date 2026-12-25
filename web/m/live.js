@@ -450,10 +450,11 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       ...[...current.queued].map((source) => source.at + source.buffer.duration));
   }
   // Voice cancelled from `at` on was never heard, so never echoes; what plays on still does,
-  // cut at `at` too when everything playing was stopped (`cut`).
+  // cut at `at` too when everything playing was stopped (`cut`). A chunk is cancelled or
+  // plays on as a whole, so a trim goes by where the piece's chunk started (`from`).
   function forget(current, at, cut = false) {
     if (!current.rendered) return;
-    current.rendered = current.rendered.filter((s) => s.at <= at)
+    current.rendered = current.rendered.filter((s) => (cut ? s.at : s.from) <= at)
       .map((s) => (cut ? { ...s, end: Math.min(s.end, at) } : s));
   }
   async function keepAwake(current) {
@@ -583,13 +584,19 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 0x8000;
     const source = current.play.createBufferSource(); source.buffer = buffer;
-    source.level = Math.sqrt(channel.reduce((sum, v) => sum + v * v, 0) / (channel.length || 1));
     source.connect(current.duck || current.destination); current.queued.add(source);
     source.onended = () => current.queued.delete(source);
     current.playAt = Math.max(current.playAt, current.play.currentTime);
     source.at = current.playAt; source.start(current.playAt); current.playAt += buffer.duration;
-    if (current.talkOver) recent(current).push({ at: source.at, end: current.playAt, voiced: !silent,
-      level: source.level * current.duck.gain.value });
+    if (!current.talkOver) return;
+    // In frames as short as the mic's: a chunk's average would hide the pauses within it.
+    const pieces = recent(current), size = Math.round(sampleRate * FRAME_S);
+    for (let i = 0; i < pcm.length; i += size) {
+      const part = channel.subarray(i, i + size);
+      pieces.push({ from: source.at, at: source.at + i / sampleRate, end: source.at + (i + part.length) / sampleRate,
+        voiced: part.some((v) => Math.abs(v) * 0x8000 >= SILENT_PEAK),
+        level: Math.sqrt(part.reduce((sum, v) => sum + v * v, 0) / part.length) * current.duck.gain.value });
+    }
   }
   async function capture(current) {
     // See lm-tap.js for why the tap worklet has to be a same-origin file rather than an inline blob: module.
