@@ -6,6 +6,7 @@ harness's job; these tests keep its plumbing honest."""
 import multiprocessing
 import os
 import sys
+import time
 
 import pytest
 
@@ -453,6 +454,26 @@ def test_a_corpus_runs_several_at_once_and_keeps_its_order():
     results = cli.run_corpus(run, ["a", "b", "c"], jobs=3)
     assert [name for name, _ in results] == ["a", "b", "c"]
     assert os.getpid() not in {pid for _, pid in results}
+
+
+def test_an_error_stops_samples_that_have_not_started(tmp_path):
+    def run(sample):
+        if sample == 0:
+            raise RuntimeError("rate limited")
+        (tmp_path / str(sample)).touch()
+        time.sleep(0.2)
+
+    with pytest.raises(RuntimeError, match="rate limited"):
+        cli.run_corpus(run, list(range(40)), jobs=2)
+    assert len(list(tmp_path.iterdir())) < 10
+
+
+@pytest.mark.parametrize("jobs", [1, 3])
+def test_jobs_reaches_the_runner(monkeypatch, jobs):
+    seen = []
+    monkeypatch.setattr(cli, "run_corpus", lambda run, samples, jobs: seen.append(jobs) or [])
+    monkeypatch.setattr(sys, "argv", ["eval", "--jobs", str(jobs)])
+    assert cli.main() == 0 and seen == [jobs]
 
 
 def test_a_sample_without_summary_language_keeps_the_judge_prompt():

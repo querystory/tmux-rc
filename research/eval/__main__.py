@@ -19,7 +19,7 @@ import argparse
 import json
 import multiprocessing
 import sys
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_EXCEPTION, ProcessPoolExecutor, wait
 from pathlib import Path
 
 from openbus import llm
@@ -85,11 +85,15 @@ def run_corpus(run, samples: list[Sample], jobs: int) -> list[Result]:
     the environment and the classifier's module for its own run. Forked, so a candidate
     prompt and the callers carry over; no client exists yet to be shared.
     """
-    if min(jobs, len(samples)) == 1:
+    jobs = min(jobs, len(samples))
+    if jobs <= 1:
         return [run(s) for s in samples]
     _forked["run"] = run
     with ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("fork")) as pool:
-        return list(pool.map(_run_forked, samples))
+        futures = [pool.submit(_run_forked, s) for s in samples]
+        wait(futures, return_when=FIRST_EXCEPTION)
+        pool.shutdown(cancel_futures=True)  # after an error, start no more billed samples
+        return [f.result() for f in futures]
 
 
 def main() -> int:
@@ -108,7 +112,9 @@ def main() -> int:
     )
     ap.add_argument("--repeat", type=int, default=1,
                     help="run each sample N times and score it by majority (see README)")
-    ap.add_argument("--jobs", type=int, default=12, help="samples in flight at once")
+    ap.add_argument("--jobs", type=int, default=1 if sys.platform == "darwin" else 12,
+                    help="samples in flight at once (macOS defaults to 1: its proxy lookup can "
+                         "crash a forked process)")
     args = ap.parse_args()
     if args.repeat < 1:
         ap.error("--repeat must be at least 1")
