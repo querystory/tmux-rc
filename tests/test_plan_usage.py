@@ -432,6 +432,7 @@ def test_an_omp_pane_is_a_pane_of_each_claude_account_its_profile_holds(tmp_path
                         lambda pid: (BUN, {"1": (), "2": (("OMP_PROFILE", "spare"),)}[pid]))
     usage = PlanUsage(None, fetch=lambda config, now: [], profiles=lambda: [
         ("claude", home / ".claude"), ("claude", work), ("claude", again)])
+    monkeypatch.setattr(plan_usage, "_agent", lambda pid, tool: f"{tool}{pid}")
     calls = []
     def reborn(pane_id):  # each read finds a newer process under the same id
         calls.append(pane_id)
@@ -442,13 +443,14 @@ def test_an_omp_pane_is_a_pane_of_each_claude_account_its_profile_holds(tmp_path
     assert found[("claude", "u-omp")]["homes"] == [work, again]
     assert sorted(p for *_, p in runs) == ["", "spare"]
     # Born as the process whose env was read, though the id was reborn since.
-    assert found[("claude", "u-omp")]["sole"] == {"%1": "1", "%2": "2"}
+    assert found[("claude", "u-omp")]["sole"] == {
+        "%1": ("1", "omp", "omp1"), "%2": ("2", "omp", "omp2")}
     # %1's profile holds a second login no listed dir has: it could be on either.
     plan_usage._omp[()] = (plan_usage._omp[()][0], {"u-omp", "u-other"})
     found = usage.discover([{"pane_id": "%1", "tool": "omp"}, {"pane_id": "%2", "tool": "omp"}],
                            lambda pane_id: pane_id[1:])
     assert found[("claude", "u-omp")]["panes"] == ["%1", "%2"]
-    assert found[("claude", "u-omp")]["sole"] == {"%2": "2"}
+    assert found[("claude", "u-omp")]["sole"] == {"%2": ("2", "omp", "omp2")}
 
 
 def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
@@ -473,7 +475,7 @@ def _blocked(tmp_path, readings, error=None):
     history.record_usage([("claude", "a", w, 18000, t, pct, r) for w, t, pct, r in readings])
     usage = PlanUsage(history, fetch=None)
     usage.accounts = {("claude", "a"): {"key": "a", "homes": [], "panes": ["%1"],
-                                        "sole": {"%1": "b1"}, "error": error}}
+                                        "sole": {"%1": ("b1", "claude", "b1")}, "error": error}}
     return usage
 
 
@@ -554,6 +556,38 @@ def test_a_lifted_card_reads_idle_from_the_reset_and_stays(tmp_path):
     assert blocked["activity"] == "quota_blocked"
 
 
+def test_a_client_started_since_discovery_is_not_lifted_by_the_last_ones_reset(tmp_path,
+                                                                               monkeypatch):
+    usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
+    assert usage.lifted("%1", "b1", since=1000, now=3000) == 2000
+    # Same shell, another claude: maybe on another account, until discovery reads it.
+    monkeypatch.setattr(plan_usage, "_agent", lambda pid, tool: "newer")
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None
+
+
+def test_a_reading_missing_a_pool_lifts_nothing_until_a_whole_one(tmp_path):
+    class Google:
+        partial = True
+
+        def fetch(self, tool, account, now, prior):
+            account["partial"] = self.partial
+            return [{"window": "5h Claude & GPT", "seconds": 18000, "t": now, "pct": 4,
+                     "resets_at": 20000}]
+    history = History(tmp_path / "h.sqlite3")
+    history.record_usage([("antigravity", "g", "5h Claude & GPT", 18000, 900, 100, 2000)])
+    usage = PlanUsage(history, fetch=None, google=Google())
+    usage.discover = lambda panes, birth: {("antigravity", "g"): {
+        "key": "g", "homes": [], "panes": ["%1"], "sole": {"%1": ("b1", "agy", "b1")}}}
+    def lifted(now):
+        usage.poll([], None, now=now)
+        return usage.lifted("%1", "b1", since=1000, now=now)
+    first = 3000 + plan_usage.CLAUDE_TTL
+    assert lifted(first) is None  # Gemini's pool unread: it may be the spent one
+    assert lifted(first + 1) is None  # throttled: still the partial answer
+    Google.partial = False
+    assert lifted(first + plan_usage.CLAUDE_TTL) == 2000
+
+
 def test_a_google_pane_lifts_from_discovery(tmp_path):
     class Google:
         def accounts(self, envs, agy_dirs):
@@ -562,7 +596,7 @@ def test_a_google_pane_lifts_from_discovery(tmp_path):
     history.record_usage([("gemini", "g", w, 18000, t, pct, r)
                           for w, t, pct, r in (("5h", 900, 100, 2000), ("1d", 2900, 0, 90000))])
     usage = PlanUsage(history, fetch=None, profiles=list, google=Google())
-    found = usage.discover([], lambda pane_id: "b" + pane_id[1:])
-    assert found[("gemini", "g")]["sole"] == {"%1": "b1"}
+    found = usage.discover([{"pane_id": "%1", "tool": "gemini"}], lambda p: "b" + p[1:])
+    assert found[("gemini", "g")]["sole"] == {"%1": ("b1", "gemini", "b1")}
     usage.accounts = {k: {**a, "error": None} for k, a in found.items()}
     assert usage.lifted("%1", "b1", since=1000, now=3000) == 2000
