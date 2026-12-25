@@ -18,6 +18,7 @@ import re
 import sys
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -187,11 +188,196 @@ def session_scan():
         _scan_scope.reset(token)
 
 
-@lru_cache(maxsize=256)
-def _codex_rollout(home: Path, thread: str, _today: tuple) -> Path | None:
+def _rollout_thread(name: str) -> str | None:
+    """Thread id from `rollout-<start>-<id>[_<segment>].jsonl`, or None."""
+    if not (name.startswith("rollout-") and name.endswith(".jsonl")):
+        return None
+    stem = name[8:-6].partition("_")[0]
+    if len(stem) > 20 and stem[10] == "T" and stem[19] == "-":
+        return stem[20:]
+    if len(stem) > 37 and stem[-37] == "-" and _UUID_RE.fullmatch(stem[-36:]):
+        return stem[-36:]
+    return (stem.rsplit("-", 1)[1] or None) if "-" in stem else None
+
+
+_HISTORY_REFRESH_S = 60.0  # re-stat historical day folders at most once a minute for imports
+
+
+def _subdirs(path: str | Path) -> list[os.DirEntry]:
+    dirs: list[os.DirEntry] = []
+    try:
+        with os.scandir(path) as entries:
+            for e in entries:
+                try:
+                    if e.is_dir():
+                        dirs.append(e)
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    return dirs
+
+
+def _day_dirs(sessions: Path) -> list[tuple[Path, tuple[int, int]]]:
+    return [(Path(d.path), st)
+            for y in _subdirs(sessions) for m in _subdirs(y.path) for d in _subdirs(m.path)
+            if (st := _stamp(d)) != (0, 0)]
+
+
+def _scan_day(day: Path, by_thread: dict[str, Path]) -> bool:
+    ok = True
+    try:
+        with os.scandir(day) as entries:
+            for e in entries:
+                if not (tid := _rollout_thread(e.name)):
+                    continue
+                try:
+                    if e.is_file(follow_symlinks=True):
+                        path = Path(e.path)
+                        prev = by_thread.get(tid)
+                        if prev is None or path > prev:
+                            by_thread[tid] = path
+                    elif e.is_symlink():
+                        ok = False
+                except OSError:
+                    ok = False
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return ok
+
+
+class _RolloutIndex:
+    """Per-CODEX_HOME index of thread -> latest rollout Path, refreshed incrementally from
+    today's folder so a new session never rescans historical dates."""
+
+    def __init__(self, home: Path) -> None:
+        self.sessions = home / "sessions"
+        self.lock = threading.Lock()
+        self.by_thread: dict[str, Path] = {}
+        self.dir_stamps: dict[Path, tuple[int, int]] = {}
+        self.missing: set[str] = set()
+        self.today_rel = ""
+        self.today_stamp = (0, 0)
+        self.history_checked = 0.0
+        self.initialized = False
+
+    def _rebuild(self, today_rel: str) -> None:
+        by_thread: dict[str, Path] = {}
+        dir_stamps: dict[Path, tuple[int, int]] = {}
+        today_dir = self.sessions / today_rel
+        today_stamp = (0, 0)
+        for day, stamp in _day_dirs(self.sessions):
+            if day == today_dir:
+                today_stamp = stamp
+            if _scan_day(day, by_thread):
+                dir_stamps[day] = stamp
+        self.by_thread = by_thread
+        self.dir_stamps = dir_stamps
+        self.missing.clear()
+        self.today_rel = today_rel
+        self.today_stamp = today_stamp
+        self.history_checked = time.monotonic()
+        self.initialized = True
+
+    def _refresh_today(self, today_rel: str) -> None:
+        if today_rel != self.today_rel:
+            if self.today_rel:
+                prev_dir = self.sessions / self.today_rel
+                prev_stamp = _stamp(prev_dir)
+                if prev_stamp != self.today_stamp:
+                    if prev_stamp == (0, 0) or _scan_day(prev_dir, self.by_thread):
+                        self.dir_stamps[prev_dir] = prev_stamp
+                    else:
+                        self.dir_stamps.pop(prev_dir, None)
+            self.today_rel = today_rel
+            self.today_stamp = self.dir_stamps.get(self.sessions / today_rel, (0, 0))
+        today_dir = self.sessions / today_rel
+        stamp = _stamp(today_dir)
+        if stamp != self.today_stamp:
+            self.today_stamp = stamp
+            if stamp == (0, 0) or _scan_day(today_dir, self.by_thread):
+                self.dir_stamps[today_dir] = stamp
+            else:
+                self.dir_stamps.pop(today_dir, None)
+
+    def _refresh_changed(self, today_dir: Path, *, force_today: bool = False) -> None:
+        for day, stamp in _day_dirs(self.sessions):
+            if (force_today and day == today_dir) or stamp != self.dir_stamps.get(day):
+                if day == today_dir:
+                    self.today_stamp = stamp
+                if _scan_day(day, self.by_thread):
+                    self.dir_stamps[day] = stamp
+                else:
+                    self.dir_stamps.pop(day, None)
+        self.history_checked = time.monotonic()
+
+    def get(self, thread: str) -> Path | None:
+        today_rel = time.strftime("%Y/%m/%d")
+        today_dir = self.sessions / today_rel
+        with self.lock:
+            if not self.initialized:
+                self._rebuild(today_rel)
+                checked_all = True
+            else:
+                self._refresh_today(today_rel)
+                checked_all = False
+                if time.monotonic() - self.history_checked >= _HISTORY_REFRESH_S:
+                    want_today = thread not in self.by_thread and thread not in self.missing
+                    self._refresh_changed(today_dir, force_today=want_today)
+                    checked_all = True
+            path = self.by_thread.get(thread)
+            if path is None and thread not in self.missing and not checked_all:
+                self._refresh_changed(today_dir, force_today=True)
+                path = self.by_thread.get(thread)
+            if path is not None:
+                self.missing.discard(thread)
+            else:
+                if len(self.missing) >= 1024:
+                    self.missing.clear()
+                self.missing.add(thread)
+        if path is not None:
+            try:
+                exists = path.exists()
+            except OSError:
+                return None
+            if not exists:
+                with self.lock:
+                    if self.by_thread.get(thread) == path:
+                        self._rebuild(time.strftime("%Y/%m/%d"))
+                        path = self.by_thread.get(thread)
+                        if path is None:
+                            self.missing.add(thread)
+                    else:
+                        path = self.by_thread.get(thread)
+        return path
+
+
+_rollouts_lock = threading.Lock()
+_rollouts: OrderedDict[Path, _RolloutIndex] = OrderedDict()
+
+
+def _codex_rollout(home: Path, thread: str) -> Path | None:
     # A resumed thread continues in rollout-<start>-<id>_<segment>.jsonl, created in
     # today's folder; names sort by date then start time, so the greatest is current.
-    return max((home / "sessions").glob(f"*/*/*/rollout-*-{thread}*.jsonl"), default=None)
+    with _rollouts_lock:
+        index = _rollouts.get(home)
+        if index is None:
+            if len(_rollouts) >= 64:
+                _rollouts.popitem(last=False)
+            index = _rollouts[home] = _RolloutIndex(home)
+        else:
+            _rollouts.move_to_end(home)
+    return index.get(thread)
+
+
+def _clear_codex_rollouts() -> None:
+    with _rollouts_lock:
+        _rollouts.clear()
+
+
+_codex_rollout.cache_clear = _clear_codex_rollouts
 
 
 @lru_cache(maxsize=16)
@@ -222,15 +408,12 @@ def codex_session(pane: Pane, text: str) -> tuple[Path, str] | None:
 def _codex_file(pane: Pane, text: str) -> Path | None:
     if not (found := codex_session(pane, text)):
         return None
-    today = found[0] / "sessions" / time.strftime("%Y/%m/%d")
-    return _codex_rollout(*found, _stamp(today))
+    return _codex_rollout(*found)
 
 
 def latest(rollout: Path, thread: str) -> Path:
     """Where a Codex thread goes on: resumed, it continues in a new rollout."""
-    home = rollout.parents[4]
-    today = home / "sessions" / time.strftime("%Y/%m/%d")
-    return _codex_rollout(home, thread, _stamp(today)) or rollout
+    return _codex_rollout(rollout.parents[4], thread) or rollout
 
 
 def _text(blocks) -> str | None:

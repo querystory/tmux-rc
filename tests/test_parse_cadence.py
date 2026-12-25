@@ -30,7 +30,7 @@ def needs_you(state):  # the phone's needsYou (web/m/pane-model.js)
 def _harness(monkeypatch, frame_holder):
     """A Watcher whose capture returns frame_holder[0] and whose classify is a counter."""
     calls = {"n": 0}
-    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False: frame_holder[0])
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False, **_kw: frame_holder[0])
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "srv:1:%1")
 
     def fake_classify(pane, text, **_kw):
@@ -583,7 +583,7 @@ def test_no_llm_shell_prompt_retires_the_screen(monkeypatch):
     prompt is a real read (it is what _obvious_idle is FOR), so it retires the screen."""
     frame = ["user@host:~$ "]
     # The real classify(), reached with no llm_fn — exactly what use_llm=False does.
-    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False: frame[0])
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False, **_kw: frame[0])
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "srv:1:%1")
     w = Watcher(target=None, use_llm=False)
     pane = _Pane()
