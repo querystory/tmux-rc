@@ -636,7 +636,9 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             await asyncio.to_thread(account, e["label"], e.get("account"),
                                     launcher.get("provider", ""))  # as the launcher is now
             args = ["--conversation", e["session"]] if e.get("session") else []  # Antigravity's
-            launched = time.time()  # before it starts: a fresh conversation begins after
+            # Before it starts: a fresh conversation begins after. In whole seconds, as Freehand
+            # writes when one began: one begun within this second would look older than that.
+            launched = int(time.time())
             opened = await asyncio.to_thread(_window, launcher, e["model"], e, str(n + 1),
                                              run["repo"], *args)
             if not opened.get("birth"):
