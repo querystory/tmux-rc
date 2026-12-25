@@ -69,7 +69,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.tap("#close-viewer"); await left(page, "");
       await page.context().close();
     });
-    await t.test("a Restore offer spent under it leaves the page open, over the dashboard", async () => {
+    for (const way of ["its Back", "the browser's Back"]) await t.test(`a Restore offer spent under it leaves the page open, over the dashboard: ${way}`, async () => {
       let spent = false;
       const page = await open("#view=dashboard", async (p) => {
         await edited((state) => spent ? { ...state, tmux_running: !state.tmux_running } : state)(p);
@@ -83,7 +83,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       spent = true; await refresh(page);
       await page.waitForFunction(() => location.hash.startsWith("#view=dashboard"));
       assert.equal((await at(page)).reading, true);
-      await page.tap("#close-viewer"); await left(page, "#view=dashboard");
+      await ways[way](page); await left(page, "#view=dashboard");
       await page.context().close();
     });
     await t.test("the gallery's page, and a link's, return to the gallery", async () => {

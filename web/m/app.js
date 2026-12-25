@@ -461,6 +461,7 @@ function route() {
   const opening = scratchUrl(state.open, location.href);
   if (!opening) viewer.close(); else if (!viewer.open || viewer.querySelector("iframe")?.src !== opening) viewScratch(opening, "");
   if (page !== "scratch") scratchFrom = null; // and its pane filter
+  if (page === "restore" && page !== wasPage && $("restore").hidden) restore.refresh(); // Back to an offer spent meanwhile: asked again, it closes
   if (state.draft || state.compose) writeHash(dropOneShots(location.hash)); // offered once: a reload or Back offers nothing
   if (state.compose) startState(); // a poll already out may predate the push's ask, and would spend its focus
   if (changed) {
