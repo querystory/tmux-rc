@@ -12,6 +12,7 @@ import contextvars
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -77,12 +78,18 @@ CHECKPOINT_EVENTS = 100
 # A dead tmux server's checkpoints are the only record of what it ran (after a reboot,
 # say). Keep them all until the server's newest activity is this old.
 DEAD_SERVER_RETENTION = 30 * 86400
+# Periodic reconciliation capture for silent panes: catches out-of-band terminal resets
+# (`tmux send-keys -R`) that clear/redraw a pane without bumping #{window_activity}.
+IDLE_RECAPTURE_SECONDS = 30.0
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
 CARD_VERSION = 217
-# LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
-# PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
+# LLM parse cadence. We poll pane metadata every tick and reuse the previous capture on
+# settled silent panes between periodic reconciliations (IDLE_RECAPTURE_SECONDS),
+# capturing whenever activity, geometry/mode, tty echo state, or input may have changed
+# the screen; we only PARSE when the content fingerprint CHANGED vs. the last parse (or
+# on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
 # screen drifting slowly, line by line, still eventually differs from what we last
 # parsed and re-parses on content alone. No time-based heartbeat: an unchanged screen
@@ -274,7 +281,7 @@ def _turn(said: str | None, text: str) -> str:
         fit.reflow_key(text.replace(tmux.VISIBLE_SCREEN, ""), " ").encode()).hexdigest()
 
 
-def _stamp_identity(s: dict, p: tmux.Pane) -> None:
+def _stamp_identity(s: dict, p: tmux.Pane, *, secret: bool | None = None) -> None:
     """Copy the pane's NAMES, NUMBERS and per-session focus onto a state dict. These
     live outside the captured text — an agent renames the title, tmux rename-window/
     -session changes the label, moving or closing windows renumbers the index, focus
@@ -302,7 +309,8 @@ def _stamp_identity(s: dict, p: tmux.Pane) -> None:
     s["window_name"] = p.window_name
     s["name"] = getattr(p, "name", "")  # the user's own name for it, which `title` already is
     s["session_active"] = p.session_active
-    s["secret"] = getattr(p, "secret", False)  # at a password prompt: see Pane.secret
+    # at a password prompt: see Pane.secret
+    s["secret"] = getattr(p, "secret", False) if secret is None else secret
 
 
 def _append_events(log: list[dict], events: list[dict], ts: float) -> None:
@@ -320,6 +328,21 @@ def _activity_ts(pane) -> float | None:
         return float(getattr(pane, "window_activity", "") or 0) or None
     except (TypeError, ValueError):
         return None
+
+
+def _capture_key(pane) -> tuple[str, str, str, str, str] | None:
+    """Tmux-reported pane state that must stay identical to skip capture_pane: activity
+    epoch, geometry, copy-mode, and remain-on-exit dead flag. None when activity or
+    geometry is absent or invalid (e.g. stub panes in tests), forcing a real capture."""
+    act = getattr(pane, "window_activity", "")
+    width = getattr(pane, "width", "")
+    height = getattr(pane, "height", "")
+    if not (act and width and height):
+        return None
+    ts = _activity_ts(pane)
+    if ts is None or not math.isfinite(ts) or ts <= 0:
+        return None
+    return (act, width, height, getattr(pane, "in_mode", ""), getattr(pane, "dead", ""))
 
 
 def _latest(new: dict, shown: dict | None) -> dict:
@@ -389,6 +412,12 @@ class Watcher:
         self._parsed_reply: dict[str, tuple] = {}
         self._parsed_turn: dict[str, str | None] = {}  # pane_id -> transcript turn at last parse
         self._seen_fp: dict[str, str] = {}  # pane_id -> fingerprint at last CAPTURE
+        # pane_id -> (capture_key, cap_wall_time, quiet_reader, secret_ok, text) from the
+        # last real capture_pane, used to skip capture on silent panes.
+        self._captured: dict[str, tuple] = {}
+        # pane_id -> capture wall time of the screen last parsed (distinguishes a
+        # skipped-capture transcript parse from a parse of a post-input screen).
+        self._parsed_capture_at: dict[str, float] = {}
         self._collection_failed = False
         # Last tick's answer to "is a tmux server running at all?" — lets the UI tell a
         # host after a reboot (no server) from a server with nothing in it.
@@ -725,10 +754,13 @@ class Watcher:
         with self._publish_lock:
             since = self._queued.pop(pane_id)
         try:
+            listed_at = time.monotonic()
             rows, obs_seq = self._list_panes_with_seq()
             pane = next(p for p in tmux.dedupe_grouped(rows)  # the pane the tick
                         if p.id == pane_id and p.pid == self._birth.get(p.id))  # knows, not a reuse
-            s = self._finish(dict(self._tick_pane(pane, since, repo_seq=obs_seq)), pane)
+            s = self._finish(
+                dict(self._tick_pane(pane, since, repo_seq=obs_seq, listed_at=listed_at)), pane,
+            )
         except Exception:  # gone, or tmux failed: the full tick reads it instead
             logger.info("input-driven read of %s failed", pane_id, exc_info=True)
             self._force_parse.add(pane_id)
@@ -997,6 +1029,7 @@ class Watcher:
         held = self._held()  # before the listing: a window a move opens after it is no closed one
         # Multi-pane: watch every pane (or just the configured target if set). Each
         # pane's per-tick work is keyed by pane.id, so panes are fully independent.
+        listed_at = time.monotonic()
         if self.target:
             with self._list_panes_lock:
                 p = tmux.find_pane(self.target)
@@ -1121,7 +1154,10 @@ class Watcher:
         try:
             with transcript.session_scan():
                 ctx = contextvars.copy_context
-                ticks = {self._pool.submit(ctx().run, self._tick_pane, p): (i, p)
+                tick_pane = (partial(self._tick_pane, listed_at=listed_at)
+                             if getattr(self._tick_pane, "__func__", None) is Watcher._tick_pane
+                             else self._tick_pane)
+                ticks = {self._pool.submit(ctx().run, tick_pane, p): (i, p)
                          for i, p in enumerate(panes)}
                 for future in as_completed(ticks):
                     index, p = ticks[future]
@@ -1235,7 +1271,7 @@ class Watcher:
             s["session_summary"] = b["summary"]
             s["bootstrap_title"] = b["name"]
             s["bootstrap_tool"] = b.get("tool")
-            _stamp_identity(s, p)
+            _stamp_identity(s, p, secret=s.get("secret"))
             return s
 
     def _boot_for(self, s: dict) -> dict | None:
@@ -1677,6 +1713,8 @@ class Watcher:
             self._parsed_reply,
             self._parsed_turn,
             self._seen_fp,
+            self._captured,
+            self._parsed_capture_at,
             self._parse_fails,
             self._parse_valid,
             self._unchanged_since,
@@ -1948,17 +1986,111 @@ class Watcher:
             )
         return self._state_since[pane_id]
 
-    def _tick_pane(self, pane, since: float = 0.0, repo_seq: int | None = None) -> dict:
+    def _tick_pane(
+        self, pane, since: float = 0.0, repo_seq: int | None = None,
+        *, listed_at: float | None = None,
+    ) -> dict:
         """One pane's read, the full pass's and request_reparse's alike, which share its
         buffers and so take turns. `since`: parse even an unchanged screen, unless a parse
         of a capture taken after then has landed meanwhile (input changed the pane)."""
         with self._pane_lock(pane.id):
-            return self._first_seen(self._read_pane(pane, since, repo_seq=repo_seq))
+            return self._first_seen(
+                self._read_pane(pane, since, repo_seq=repo_seq, listed_at=listed_at),
+            )
 
     def _pane_lock(self, pane_id: str) -> threading.RLock:
         return self._pane_locks.setdefault(pane_id, threading.RLock())
 
-    def _read_pane(self, pane, since: float, repo_seq: int | None = None) -> dict:
+    def _reuse_capture(
+        self, pane, since: float, now: float, captured: float,
+        cap_key: tuple[str, str, str, str, str] | None, listed_at: float | None,
+    ) -> tuple[str, bool | None] | None:
+        """Return `(text, cached_secret)` to skip capture_pane on a silent pane, or None.
+
+        Skip only when every observable tmux and tty invariant proves the screen cannot
+        have changed since the last real capture:
+        - Inventory row is fresh (`captured - listed_at < POLL_SECONDS`, not delayed
+          behind slow LLM parses on other panes or a slow terminal probe).
+        - We hold a valid, confirmed, parsed card with a frame and snapshot.
+        - No forced reparse (`_forced_this_tick` / `since` newer than the capture that
+          was actually parsed) and no pending fit resize.
+        - `window_activity`, geometry (`width`, `height`), `in_mode` and `dead` all match.
+        - Both `now > activity + 2` and `prev_cap_at > activity + 1`, plus
+          `0 <= now - prev_cap_at < IDLE_RECAPTURE_SECONDS`: tmux tracks `window_activity`
+          at 1-second resolution (requiring the prior capture to have started after
+          `activity + 1` catches same-second bursts), and periodic reconciliation catches
+          out-of-band terminal resets (`tmux send-keys -R`).
+        - Previously confirmed not at a password prompt (`prev_secret_ok`, so a failed
+          check retries), and the tty's `quiet` state is readable (when `tty` is set) and
+          unchanged — probed only after cheap in-memory checks pass so active panes are
+          never probed twice, with listing age rechecked after the probe."""
+        if (
+            cap_key is None
+            or pane.id in self._forced_this_tick
+            or (listed_at is not None and captured - listed_at >= POLL_SECONDS)
+        ):
+            return None
+        prev = self._captured.get(pane.id)
+        cached = self._state.get(pane.id)
+        fp = self._seen_fp.get(pane.id)
+        if (
+            prev is None
+            or cached is None
+            or fp is None
+            or self._prev_fp.get(pane.id) != fp
+            or "frame" not in cached
+            or not self._parse_valid.get(pane.id, False)
+            or not self.snapshots.get(pane.id)
+            or self._parsed_capture_at.get(pane.id, 0.0) < since
+            or fit.just_resized(pane.id, captured, consume=False)
+        ):
+            return None
+        prev_key, prev_cap_at, prev_quiet, prev_secret_ok, prev_text = prev
+        act_ts = float(cap_key[0])
+        if (
+            cap_key != prev_key
+            or not prev_secret_ok
+            or cached.get("secret")
+            or not (
+                0 <= now - prev_cap_at < IDLE_RECAPTURE_SECONDS
+                and now > act_ts + 2.0
+                and prev_cap_at > act_ts + 1.0
+            )
+        ):
+            return None
+        tty = getattr(pane, "tty", "")
+        quiet = (pane.quiet if hasattr(pane, "quiet")
+                 else tmux.quiet_reader(tty, getattr(pane, "pid", "") or ""))
+        if (
+            quiet != prev_quiet
+            or (tty and quiet is None)
+            or (listed_at is not None and time.monotonic() - listed_at >= POLL_SECONDS)
+        ):
+            return None
+        # When `tty` is set, `quiet` is a verified bool matching `prev_quiet` and
+        # `prev_secret_ok` confirmed no password prompt — skip Pane.secret's tmux calls.
+        return prev_text, (False if tty else None)
+
+    def _remember_capture(
+        self, pane, cap_key: tuple[str, str, str, str, str] | None,
+        cap_at: float, state: dict, text: str, *, hold: bool,
+    ) -> None:
+        if hold or cap_key is None:
+            self._captured.pop(pane.id, None)
+            return
+        tty = getattr(pane, "tty", "")
+        # `pane.quiet` and `pane.secret_state` are cached_properties already populated by
+        # `_stamp_identity`, so reading them here adds zero syscalls/subprocesses.
+        quiet = (pane.quiet if hasattr(pane, "quiet")
+                 else tmux.quiet_reader(tty, getattr(pane, "pid", "") or ""))
+        secret_ok = ((getattr(pane, "secret_state", None) is False)
+                     if tty else (not bool(state.get("secret"))))
+        self._captured[pane.id] = (cap_key, cap_at, quiet, secret_ok, text)
+
+    def _read_pane(
+        self, pane, since: float, repo_seq: int | None = None,
+        listed_at: float | None = None,
+    ) -> dict:
         # Dim-marked so the parser can tell drafts/suggestions/chrome from output.
         # Snapshots store the marked text too (prior frames must match the current
         # one); snapshot_text() strips the markers at the phone-facing boundary.
@@ -1967,50 +2099,61 @@ class Watcher:
         now = time.time()
         generation = self.pane_input_generation(pane.id)  # read first: later input wins
         captured = time.monotonic()  # and what _confirmed's second capture waits out
-        text = tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
-        looked = time.monotonic()  # a resize begun before this may be in the capture
-        fp = self.frame_fp(text)  # cheap to hold per pane; the checkpoint stores it too
-        # First sighting since startup (or since a recycled id): resume from the
-        # checkpoint when the screen is unchanged, else seed the clocks from tmux.
-        row = None if pane.id in self._seen_fp else self._restore(pane, fp, now)
+        cap_key = _capture_key(pane)
+        reused = self._reuse_capture(pane, since, now, captured, cap_key, listed_at)
+        if reused is not None:
+            text, cached_secret = reused
+            capture_at = self._captured[pane.id][1]
+            fp = self._seen_fp[pane.id]
+            row = None
+            skipped, hold, moved = True, False, False
+        else:
+            skipped, cached_secret = False, None
+            capture_at = now
+            text = tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
+            looked = time.monotonic()  # a resize begun before this may be in the capture
+            fp = self.frame_fp(text)  # cheap to hold per pane; the checkpoint stores it too
+            # First sighting since startup (or since a recycled id): resume from the
+            # checkpoint when the screen is unchanged, else seed the clocks from tmux.
+            row = None if pane.id in self._seen_fp else self._restore(pane, fp, now)
+            # Two different questions, and conflating them is a bug. `moved` = did the SCREEN
+            # change since we last looked (drives the snapshot ring, the idle clock and
+            # last_activity_at — all of which describe the pane, not our reading of it).
+            # `changed` = is this screen different from the one we last PARSED (drives
+            # whether to spend an LLM call). They come apart exactly when a parse fails: the
+            # screen is unread, so it must still be parsed, but it has not MOVED, so the
+            # timers must keep running. Tracking only _prev_fp made a failing parse re-record
+            # a snapshot every tick and pin idle_seconds at 0, so the pane never aged out of
+            # "Recent" for as long as the outage lasted.
+            moved = fp != self._seen_fp.get(pane.id)  # screen changed (timers stripped)
+            # Our own resize (openbus/fit.py) makes the app redraw at the new width: the same
+            # screen, reflowed, is not activity and not worth a parse. While the redraw may be
+            # half done the pane holds its last reading (nothing moved, nothing to parse or
+            # checkpoint); the look after that checks the settled screen against it, and
+            # anything new (a question that arrived meanwhile) is the app's own. Read as usual:
+            # a screen never parsed or still unread, and a pending question, whose answer is
+            # checked against the rows on screen.
+            phase = fit.just_resized(pane.id, looked)
+            parsed = self._prev_fp.get(pane.id)
+            hold = False
+            if phase and parsed is not None and parsed == self._seen_fp.get(pane.id) \
+                    and not (self._state.get(pane.id) or {}).get("question"):
+                hist = self.snapshots.get(pane.id)
+                last = _snap_text(hist[-1]) if hist else ""
+                if phase == "redraw":
+                    hold, moved = True, False
+                elif _reflowed(text, last):
+                    self._prev_fp[pane.id] = fp
+                    moved = False
+                else:
+                    self._prev_fp.pop(pane.id)  # changed under the redraw: read it
+                    moved = True
+            if not hold:
+                self._seen_fp[pane.id] = fp
+            if moved:
+                self._parse_fails.pop(pane.id, None)  # the retry budget is per SCREEN
         seed = row["last_activity_at"] if row else _activity_ts(pane)
         idle_seed = (row and row["idle_since"]) or seed
-        # Two different questions, and conflating them is a bug. `moved` = did the SCREEN
-        # change since we last looked (drives the snapshot ring, the idle clock and
-        # last_activity_at — all of which describe the pane, not our reading of it).
-        # `changed` = is this screen different from the one we last PARSED (drives
-        # whether to spend an LLM call). They come apart exactly when a parse fails: the
-        # screen is unread, so it must still be parsed, but it has not MOVED, so the
-        # timers must keep running. Tracking only _prev_fp made a failing parse re-record
-        # a snapshot every tick and pin idle_seconds at 0, so the pane never aged out of
-        # "Recent" for as long as the outage lasted.
-        moved = fp != self._seen_fp.get(pane.id)  # screen changed (timers stripped)
-        # Our own resize (openbus/fit.py) makes the app redraw at the new width: the same
-        # screen, reflowed, is not activity and not worth a parse. While the redraw may be
-        # half done the pane holds its last reading (nothing moved, nothing to parse or
-        # checkpoint); the look after that checks the settled screen against it, and
-        # anything new (a question that arrived meanwhile) is the app's own. Read as usual:
-        # a screen never parsed or still unread, and a pending question, whose answer is
-        # checked against the rows on screen.
-        phase = fit.just_resized(pane.id, looked)
-        parsed = self._prev_fp.get(pane.id)
-        hold = False
-        if phase and parsed is not None and parsed == self._seen_fp.get(pane.id) \
-                and not (self._state.get(pane.id) or {}).get("question"):
-            hist = self.snapshots.get(pane.id)
-            last = _snap_text(hist[-1]) if hist else ""
-            if phase == "redraw":
-                hold, moved = True, False
-            elif _reflowed(text, last):
-                self._prev_fp[pane.id] = fp
-                moved = False
-            else:
-                self._prev_fp.pop(pane.id)  # changed under the redraw: read it
-                moved = True
-        if not hold:
-            self._seen_fp[pane.id] = fp
-        if moved:
-            self._parse_fails.pop(pane.id, None)  # the retry budget is per SCREEN
         # The agent's transcript can land after its screen settles; a reply or turn end
         # the last parse didn't have re-reads the card even though the screen is unchanged.
         # Resolved once for all four fields (reply, live turn, turn token, exact model).
@@ -2048,8 +2191,13 @@ class Watcher:
         # never re-parsed on a timer — that was pure duplicate cost (see the parse-cadence
         # note at the top of this module).
         cached = self._state.get(pane.id)
-        forced = pane.id in self._forced_this_tick or (  # drained snapshot (see _tick)
-            (cached or {}).get("parsed_at", 0) < since)
+        # Key off the capture timestamp that was actually parsed: a skipped-capture
+        # transcript parse bumps parsed_at on old text, and an unchanged reconciliation
+        # capture updates _captured without parsing — neither satisfies phone input.
+        forced = (
+            pane.id in self._forced_this_tick
+            or self._parsed_capture_at.get(pane.id, 0.0) < since
+        )
         # A card checkpointed before frames were kept is read again: a frame taken off
         # today's screen would vouch for a question parsed from an older one.
         # So is an ask whose agent has moved on (a second, identical approval), once per turn
@@ -2061,8 +2209,10 @@ class Watcher:
             cached["idle_seconds"] = idle  # just tick the timer, reuse everything else
             # Offers send what they say: held to this very screen, which the fingerprint
             # may call unchanged while a command's "10s" became "20s". Not off a screen held
-            # mid-redraw (see `hold`): it may be half drawn, offers and all.
-            if not hold and (offers := screen_offers(cached.pop("offers", None), text)):
+            # mid-redraw (see `hold`), and unchanged when capture was skipped.
+            if not hold and not skipped and (
+                offers := screen_offers(cached.pop("offers", None), text)
+            ):
                 cached["offers"] = offers
             cached.setdefault("input_generation", generation)  # a restored card has none
             cached["screen"] = fp  # nor, from before it was kept, this
@@ -2078,7 +2228,9 @@ class Watcher:
             # Names/numbers/focus change while the screen sits still (see
             # _stamp_identity) — refresh even when nothing re-parses, or a titleless
             # pane keeps a stale spoken name and focus reads stale.
-            _stamp_identity(cached, pane)
+            _stamp_identity(cached, pane, secret=cached_secret)
+            if not skipped:
+                self._remember_capture(pane, cap_key, now, cached, text, hold=hold)
             if ran:
                 cached["model"] = ran
             # Idle a while with unsummarized activity → summarize the burst once, so the
@@ -2327,7 +2479,11 @@ class Watcher:
         # on this slow parse path so a prompt answered or opened mid-classify is rechecked.
         if isinstance(pane, tmux.Pane):
             pane.__dict__.pop("secret", None)
-        _stamp_identity(state, pane)
+            pane.__dict__.pop("secret_state", None)
+            pane.__dict__.pop("quiet", None)
+        _stamp_identity(state, pane, secret=cached_secret)
+        if not skipped:
+            self._remember_capture(pane, cap_key, now, state, text, hold=hold)
         if ran:
             state["model"] = ran
         state["snapshot_id"] = self.snapshots[pane.id][-1]["id"]  # recorded on first sight
@@ -2346,6 +2502,8 @@ class Watcher:
         # would promise a summary that never comes.
         if self._parse_valid[pane.id] or retired or "parsed_at" in state:
             state["parsed_at"] = now
+        if self._parse_valid[pane.id] or retired:
+            self._parsed_capture_at[pane.id] = capture_at
         # The input generation and frame this question was read from, on the state itself
         # so they publish with it: input since (a menu answer above all) or a screen that
         # has moved on leaves the question unanswerable from the app (server.send).
