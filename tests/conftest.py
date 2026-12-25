@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from openbus import google_quota, push, tmux, transcript, watcher
+from openbus import google_quota, llm, push, tmux, transcript, watcher
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -77,3 +77,11 @@ def _no_enter_settle(monkeypatch):
     monkeypatch.setattr(tmux, "_last_paste", {})
     # No picker is open: a typed message goes (test_push tests the hold itself).
     monkeypatch.setattr(push, "typed_held", lambda watcher, pane_id: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_llm_brake(monkeypatch):
+    """The LLM failure brake (llm._backoff) is module state: a test that trips it would
+    otherwise leave it armed for up to 120s, and the watcher then treats every later
+    test's failed parse as an outage instead of spending its retry budget."""
+    monkeypatch.setattr(llm, "_backoff", {"delay": 0.0, "until": 0.0, "armed": 0.0, "reason": ""})
