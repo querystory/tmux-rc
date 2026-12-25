@@ -456,16 +456,22 @@ def test_a_corpus_runs_several_at_once_and_keeps_its_order():
     assert os.getpid() not in {pid for _, pid in results}
 
 
-def test_an_error_stops_samples_that_have_not_started(tmp_path):
-    def run(sample):
-        if sample == 0:
-            raise RuntimeError("rate limited")
-        (tmp_path / str(sample)).touch()
-        time.sleep(0.2)
+def test_an_error_behind_a_slow_sample_ends_the_run(tmp_path):
+    slow = multiprocessing.get_context("fork").Event()
 
+    def run(sample):
+        (tmp_path / str(sample)).touch()
+        if sample == 1:
+            assert slow.wait(timeout=10)
+            raise RuntimeError("rate limited")
+        slow.set()
+        time.sleep(60)  # killed, not waited for
+
+    started = time.monotonic()
     with pytest.raises(RuntimeError, match="rate limited"):
         cli.run_corpus(run, list(range(40)), jobs=2)
-    assert len(list(tmp_path.iterdir())) < 10
+    assert time.monotonic() - started < 30
+    assert len(list(tmp_path.iterdir())) <= 3  # the two, and at most one picked up meanwhile
 
 
 @pytest.mark.parametrize("jobs", [1, 3])

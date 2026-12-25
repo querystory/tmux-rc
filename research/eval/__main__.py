@@ -19,7 +19,6 @@ import argparse
 import json
 import multiprocessing
 import sys
-from concurrent.futures import FIRST_EXCEPTION, ProcessPoolExecutor, wait
 from pathlib import Path
 
 from openbus import llm
@@ -74,8 +73,9 @@ def _vertex_caller(model: str):
 _forked = {}  # what each worker of `run_corpus` runs, inherited through the fork
 
 
-def _run_forked(sample: Sample) -> Result:
-    return _forked["run"](sample)
+def _run_forked(numbered: tuple[int, Sample]) -> tuple[int, Result]:
+    number, sample = numbered
+    return number, _forked["run"](sample)
 
 
 def run_corpus(run, samples: list[Sample], jobs: int) -> list[Result]:
@@ -89,11 +89,10 @@ def run_corpus(run, samples: list[Sample], jobs: int) -> list[Result]:
     if jobs <= 1:
         return [run(s) for s in samples]
     _forked["run"] = run
-    with ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("fork")) as pool:
-        futures = [pool.submit(_run_forked, s) for s in samples]
-        wait(futures, return_when=FIRST_EXCEPTION)
-        pool.shutdown(cancel_futures=True)  # after an error, start no more billed samples
-        return [f.result() for f in futures]
+    # Read as they finish: the first error, or Ctrl-C, leaves the block, which kills the workers.
+    with multiprocessing.get_context("fork").Pool(jobs) as pool:
+        results = dict(pool.imap_unordered(_run_forked, enumerate(samples)))
+    return [results[number] for number in range(len(samples))]
 
 
 def main() -> int:
