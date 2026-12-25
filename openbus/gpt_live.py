@@ -556,7 +556,8 @@ async def run_session(browser, watcher, meter):
         tasks = []
         try:
             await browser.send_json(
-                {"type": "status", "status": "listening", "frame_ms": 40}
+                # talk_over: no interruption event comes, so the phone stops its own voice
+                {"type": "status", "status": "listening", "frame_ms": 40, "talk_over": "phone"}
             )
             tasks = [
                 asyncio.create_task(live._forward_client(browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals

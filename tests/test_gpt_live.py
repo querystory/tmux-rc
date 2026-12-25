@@ -471,13 +471,18 @@ def test_stop_or_phone_disconnect_collects_final_usage(monkeypatch, disconnected
     monkeypatch.setattr(G.websockets, "connect", lambda *a, **kw: wire)
     meter = L._Meter("test", "test", G.ENTRY)
 
+    client = Client()
+
     async def run():
         try:
-            await G.run_session(Client(), Watcher(), meter)
+            await G.run_session(client, Watcher(), meter)
         except WebSocketDisconnect:
             assert disconnected
 
     asyncio.run(run())
+    # GPT-Live sends no interruption event: the phone is told to stop its own voice.
+    assert {"type": "status", "status": "listening", "frame_ms": 40,
+            "talk_over": "phone"} in client.messages
     assert meter.usage.final and meter.usage.seconds == 10
     assert wire.sent[0]["type"] == "session.start"
     assert wire.sent[0]["session"]["model"] == "gpt-live-1.2"  # not just the label
