@@ -23,7 +23,7 @@ class _Pane:
 def _harness(monkeypatch, frame_holder, state_holder, clock):
     """A Watcher whose capture returns frame_holder[0], whose classify returns
     state_holder[0], and whose time.time() reads clock[0] — all caller-controlled."""
-    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False: frame_holder[0])
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False, **_kw: frame_holder[0])
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "srv:1:%1")
     monkeypatch.setattr(W.time, "time", lambda: clock[0])
 
