@@ -205,9 +205,10 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 #question-snooze { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 4px 2px; color: var(--muted); font-size: 14px; }
 #question-snooze:hover { color: var(--fg); }
 #question h2 { font-size: 17px; white-space: pre-wrap; }
-/* Every answer, here and in the list's rows (.sb-replies), is the same green button, none
-   preferred: side by side when short, stacked when long. One the agent itself marks recommended gets a doubled edge (an inset ring, so nothing
-   shifts), leaving the outer outline to keyboard focus. */
+/* Every answer is the same green button, none preferred; the list's rows (.sb-replies) share
+   only that look, in their own compact size. Here answers sit side by side when short and stack
+   when long, and one the agent itself marks recommended gets a doubled edge (an inset ring, so
+   nothing shifts), leaving the outer outline to keyboard focus. */
 #options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 #options button { flex: 1 1 0; min-width: fit-content; min-height: 46px; padding: 11px 16px; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
 :is(#options, .sb-replies) button:not(.sb-snooze, .link-copy) { border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-bg); color: var(--accent); font-weight: 600; }
@@ -721,6 +722,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 .sb-logo .model-badge { width: 11px; height: 11px; padding: 1px; right: -4px; bottom: -4px; }
 .sb-card { margin-bottom: 4px; border-radius: 9px; }
 .sb-card.need { box-shadow: inset 3px 0 var(--amber); } /* a thin edge, not a yellow card */
+.sb-card.need[aria-current="true"]:not(:disabled) { box-shadow: inset 3px 0 var(--amber), inset 0 0 0 1px color-mix(in srgb, var(--fg) 45%, transparent); } /* selected: the edge stays amber */
 .sb-card .sb-open { flex-wrap: wrap; align-items: flex-start; row-gap: 2px; padding: 7px 10px; white-space: normal; }
 .sb-open p { flex-basis: 100%; padding-left: 31px; color: var(--muted); font-size: 12px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sb-open p.sb-items { color: var(--fg); white-space: pre-line; -webkit-line-clamp: 3; } /* More (sidebar.js) unfolds it */
@@ -774,7 +776,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
    Needs you: an amber dot top right; running: the logo's own ring, as in the rows. With
    several accounts, the account's dot bottom left. The model badge steps aside for them. */
 /* A pane that needs you, shown though the filter leaves it out: dimmed, and said so. */
-:is(.sb-row, .sb-card, .pane-card, .pane-row, .sb-rail).outside { opacity: .72; }
+:is(.sb-row, .sb-card, .pane-card, .pane-row, .sb-rail).outside > :not(.sb-replies, .sb-compose) { opacity: .72; } /* its answers stay readable */
 :is(.sb-row, .sb-card).outside b::after, .outside .row-title strong::after { content: "outside filter"; margin-left: 6px; font-size: 10.5px; font-weight: 500; color: var(--muted); }
 .sb-rail[aria-current="true"]:not(:disabled) { background: color-mix(in srgb, var(--fg) 14%, transparent); }
 .sb-rail[data-state="need"]::after { content: ""; position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px var(--surface); }
