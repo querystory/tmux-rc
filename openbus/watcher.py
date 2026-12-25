@@ -1838,7 +1838,7 @@ class Watcher:
         now = time.time()
         generation = self.pane_input_generation(pane.id)  # read first: later input wins
         captured = time.monotonic()  # and what _confirmed's second capture waits out
-        text = tmux.capture_pane(pane.id, mark_dim=True)
+        text = tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
         looked = time.monotonic()  # a resize begun before this may be in the capture
         fp = self.frame_fp(text)  # cheap to hold per pane; the checkpoint stores it too
         # First sighting since startup (or since a recycled id): resume from the
@@ -2186,7 +2186,10 @@ class Watcher:
                 self._tool.pop(pane.id, None)  # agent is genuinely gone; forget it
 
         # The pane's display name, window number as shown in tmux's status bar, and
-        # per-session focus — see _stamp_identity.
+        # per-session focus — see _stamp_identity. Drop the pre-classify secret cache
+        # on this slow parse path so a prompt answered or opened mid-classify is rechecked.
+        if isinstance(pane, tmux.Pane):
+            pane.__dict__.pop("secret", None)
         _stamp_identity(state, pane)
         if ran:
             state["model"] = ran

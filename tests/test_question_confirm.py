@@ -17,7 +17,7 @@ def _harness(monkeypatch, captures, parses):
     """Captures and parses are consumed in order; the last one repeats."""
     def take(items):
         return items.pop(0) if len(items) > 1 else items[0]
-    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False: take(captures))
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False, **_kw: take(captures))
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "srv:1:%1")
     monkeypatch.setattr(W, "classify",  # as classify() does, the card names its pane
                         lambda pane, text, **_kw: {**take(parses), "pane_id": pane.id})
@@ -140,7 +140,7 @@ def test_a_failed_recapture_leaves_the_screen_unread(monkeypatch):
     _tick(w)
     screens = iter(["menu", None, "menu", "menu"])
 
-    def capture(pid, mark_dim=False):
+    def capture(pid, mark_dim=False, **_kw):
         if (text := next(screens)) is None:
             raise W.subprocess.CalledProcessError(1, "capture-pane")  # the pane went away
         return text
