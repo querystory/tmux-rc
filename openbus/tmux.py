@@ -672,17 +672,22 @@ def pane_uid(pane: Pane) -> str:
     return f"{server_uid()}:{pane.id}"
 
 
+def no_server(error: subprocess.CalledProcessError) -> bool:
+    """The failure is tmux finding no server to talk to (after a reboot, say)."""
+    message = (error.stderr or "").lower()
+    return error.returncode == 1 and (
+        "no server running" in message
+        or ("no such file or directory" in message and "connect" in message)
+    )
+
+
 def server_running() -> bool:
     """False only for a confirmed absent server; collection failures must remain gaps."""
     try:
         _run(["list-sessions"])
         return True
     except subprocess.CalledProcessError as error:
-        message = (error.stderr or "").lower()
-        if error.returncode == 1 and (
-            "no server running" in message
-            or ("no such file or directory" in message and "connect" in message)
-        ):
+        if no_server(error):
             _invalidate_server(_socket_key())
             return False
         raise
@@ -730,8 +735,14 @@ def list_panes() -> list[Pane]:
     deliberate here: a grouped session is a real session with a real name, so
     `find_pane("gtm-1:0")` must resolve and `/api/windows` must accept `session=gtm-1`
     even when the deck files that pane under `gtm-0`. Callers that show panes to a human
-    want dedupe_grouped(); callers that RESOLVE a name want these rows."""
-    out = _run(["list-panes", "-a", "-F", _PANE_FMT])
+    want dedupe_grouped(); callers that RESOLVE a name want these rows. No server running
+    is no panes, not an error: after a reboot that is the fleet's normal state."""
+    try:
+        out = _run(["list-panes", "-a", "-F", _PANE_FMT])
+    except subprocess.CalledProcessError as error:
+        if no_server(error):
+            return []
+        raise
     panes: list[Pane] = []
     for line in out.splitlines():
         if not line.strip():
@@ -960,6 +971,12 @@ _SERVER_ENV = re.compile(r"HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|PATH|XDG_\w+"
                          r"|DBUS_SESSION_BUS_ADDRESS|SSH_AUTH_SOCK|TMUX|TMUX_TMPDIR")
 
 
+# What every server the daemon starts begins with in its global environment, beyond
+# server_env's own (the scratch dir, when advertised): the pane that starts a server is
+# too early for any later set-environment to reach.
+SERVER_EXTRA: dict[str, str] = {}
+
+
 def safe_env() -> dict[str, str]:
     """The daemon's environment cut to what a tmux session may see (_SERVER_ENV)."""
     return {k: v for k, v in os.environ.items() if _SERVER_ENV.fullmatch(k)}
@@ -973,7 +990,7 @@ def server_env() -> dict[str, str]:
     reboot, though it runs fine in one the user starts by hand. `exec env` rather than
     echoing $PATH, which fish would space-join; the LAST PATH= line wins, past anything
     the profile prints. If the shell fails, the scrubbed PATH stands."""
-    env = safe_env()
+    env = {**safe_env(), **SERVER_EXTRA}
     venv = os.environ.get("VIRTUAL_ENV")
     if venv:
         dirs = env.get("PATH", "").split(os.pathsep)
@@ -1014,9 +1031,10 @@ def new_session(name: str, cwd: str, command: str | list[str] | None = None, win
                            "daemon's cgroup and dies on the next tmux-rc restart")
     # -E: on a server already running, the session takes its global environment as is,
     # rather than update-environment marking every variable env scrubbed (DISPLAY) removed.
-    argv = ["new-session", "-d", "-E", "-P", "-F", "#{pane_id}", "-s", name, "-c", cwd]
+    argv = ["new-session", "-d", "-E", "-P", "-F", "#{pane_id}", "-s", _literal(name),
+            "-c", _literal(cwd)]
     if window:
-        argv += ["-n", window]
+        argv += ["-n", _literal(window)]
     if size:
         argv += ["-x", str(size[0]), "-y", str(size[1])]
     try:
