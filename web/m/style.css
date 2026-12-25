@@ -1983,3 +1983,17 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
 #launch-dialog.reviewing #launch-choices svg { visibility: hidden; } #launch-dialog.reviewing #launch-choices [aria-pressed="true"] svg { visibility: visible; color: var(--accent); }
 @media (min-width: 700px) { .cmp { padding: 16px 18px; } .cmp .stale-acts button { flex: 0 1 200px; } .cmp-short { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; } }
 @container (width >= 1000px) { .cmp-short { display: none; } .cmp-table { display: block; margin: 0 -18px; } .cmp-table h4 { margin: 0; padding: 6px 13px; background: var(--raised); } .cmp .cmp-table section { margin-top: 0; } }
+/* The merge nudge (app.js): one Needs-you item for the Ready PRs that have waited, to the PR view. */
+.nudge { display: grid; gap: 2px; margin: 8px; padding: 10px 12px; border: 1px solid var(--amber); border-radius: 8px; background: var(--amber-bg); color: var(--fg); text-decoration: none; }
+.nudge[hidden] { display: none; }
+.nudge b { color: var(--amber); }
+.nudge > svg { display: none; color: var(--amber); }
+#app.rail .nudge:not([hidden]) { order: 4; width: 36px; height: 36px; margin: 6px 0 0; padding: 0; place-content: center; }
+#app.rail .nudge > svg { display: block; }
+#app.rail .nudge > :not(svg) { display: none; }
+.nudge span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-hold { flex-basis: 100%; }
+.pr-hold fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.pr-hold fieldset > div { display: flex; gap: 8px; }
+.pr-held { flex-basis: 100%; margin: 0; color: var(--amber); }
+.pr-hold :is(input, textarea) { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); }

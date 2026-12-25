@@ -45,7 +45,7 @@ def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
     until = {d: max(ends) / 1000 for a in usage if a["provider"] == provider for d in a["dirs"]
              if (ends := [w["resets_at"] for w in a["windows"]  # "7d Fable" limits one model
                           if w["pct"] >= 100 and " " not in w["window"]])}
-    env = {**tmux.show_env(), **tmux.show_env(live.INTERNAL)}  # {} while it is missing
+    env = {**tmux.show_env(fresh=True), **tmux.show_env(live.INTERNAL, fresh=True)}  # {}: missing
     if side_by_side.starts_on(cwd, env).get(provider) not in until:
         return None
     names = {p["dir"]: p["name"] for p in accounts.profiles()

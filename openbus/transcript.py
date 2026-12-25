@@ -9,15 +9,20 @@ The watcher asks on every tick, so a transcript written after the screen settled
 re-parses the card. Each lookup is therefore cached on the stat of what it read, and an
 unchanged tick costs a few stat calls."""
 
+import contextlib
+import contextvars
 import hashlib
 import json
 import os
 import re
 import sys
+import threading
 import time
+from collections import OrderedDict
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from . import plan_usage, tmux
 from .classify import _host_tool, _programs
@@ -40,7 +45,7 @@ def _home(pane: Pane, tool: str) -> Path:
     return plan_usage.home(tool, plan_usage.pane_env(pane.pid, tool) if pane.pid else {})
 
 
-def _stamp(path: Path) -> tuple[int, int]:
+def _stamp(path: Path | os.DirEntry) -> tuple[int, int]:
     try:
         st = path.stat()
     except OSError:
@@ -78,31 +83,301 @@ def _started(pid: int) -> str | None:
     return fields[19] if len(fields) > 19 else None
 
 
-@lru_cache(maxsize=256)
-def _claude_sessions(home: Path, pane_pid: str | None, _registry: tuple) -> tuple:
-    """Claude registers each running process in sessions/<pid>.json; those running under
-    this pane name its sessions. Answers (pid, start, registration) for each."""
-    found = []
-    for reg in (home / "sessions").glob("*.json"):
-        try:
-            data = json.loads(reg.read_text(encoding="utf-8"))
-            pid, sid = int(data["pid"]), str(data["sessionId"])
-        except (OSError, ValueError, KeyError, TypeError):
+@lru_cache(maxsize=4096)  # more than an account leaves behind: a look goes through them all
+def _registration_cached(path: str, _stat: tuple) -> tuple[dict, int] | None:
+    """Claude registers each running process in sessions/<pid>.json: decoded registration and
+    its pid. Ancestry is never cached here, so a transient /proc read failure recovers on the
+    next scan without waiting for the file to change."""
+    try:  # OSError escapes so transient read failures retry; malformed bytes/JSON cache None
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        pid, sid = int(data["pid"]), str(data["sessionId"])
+        return (data, pid) if _UUID_RE.fullmatch(sid) else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _registration(path: str, stat: tuple) -> tuple[dict, int] | None:
+    try:
+        return _registration_cached(path, stat)
+    except OSError:
+        return None
+
+
+_transcripts: dict[tuple[Path, str], Path] = {}  # (config dir, session) -> where it was found
+_transcripts_lock = threading.Lock()
+
+
+def _claude_transcript(claude: Path, sid: str) -> Path | None:
+    """The session's transcript, looked for in every project's folder only until found."""
+    with _transcripts_lock:
+        path = _transcripts.get((claude, sid))
+    try:
+        exists = path is not None and path.exists()
+    except OSError:
+        exists = False
+    if not exists:
+        path = next((claude / "projects").glob(f"*/{sid}.jsonl"), None)
+        with _transcripts_lock:
+            _transcripts.pop((claude, sid), None)
+            if path:
+                if len(_transcripts) >= 1024:  # long over: those still asked about come back
+                    _transcripts.clear()
+                _transcripts[claude, sid] = path
+    return path
+
+
+def _iter_registrations(claude: Path):
+    with contextlib.suppress(OSError), os.scandir(claude / "sessions") as files:
+        for f in files:
+            if f.name.endswith(".json") and (found := _registration(f.path, _stamp(f))):
+                yield found
+
+
+def _scan_sessions(claude: Path) -> dict[int, tuple[tuple[dict, int], ...]]:
+    """Index every live Claude registration under `claude/sessions` by each ancestor pid."""
+    by_ancestor: dict[int, list[tuple[dict, int]]] = {}
+    for reg, pid in _iter_registrations(claude):
+        if _started(pid) != str(reg.get("procStart")):
             continue
-        # A crashed process leaves its file behind and its pid gets reused, so the
-        # process must also have started when the registration says.
-        started = _started(pid)
-        if (started and pane_pid and int(pane_pid) in tmux.ancestors(pid)
-                and _UUID_RE.fullmatch(sid) and str(data.get("procStart")) == started):
-            found.append((pid, started, data))
-    return tuple(found)
+        for ancestor in set(tmux.ancestors(pid)):
+            by_ancestor.setdefault(ancestor, []).append((reg, pid))
+    return {k: tuple(v) for k, v in by_ancestor.items()}
 
 
-@lru_cache(maxsize=256)
-def _codex_rollout(home: Path, thread: str, _today: tuple) -> Path | None:
+class _ScanScope:
+    """One tick's shared snapshot of each Claude config dir's sessions/ index."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._by_dir: dict[Path, dict[int, tuple[tuple[dict, int], ...]]] = {}
+        self._inflight: dict[Path, threading.Event] = {}
+
+    def get(self, claude: Path) -> dict[int, tuple[tuple[dict, int], ...]]:
+        while True:
+            with self._lock:
+                if (cached := self._by_dir.get(claude)) is not None:
+                    return cached
+                wait = self._inflight.get(claude)
+                if wait is None:
+                    wait = self._inflight[claude] = threading.Event()
+                    break
+            wait.wait()
+        index: dict[int, tuple[tuple[dict, int], ...]] | None = None
+        try:
+            index = _scan_sessions(claude)
+            return index
+        finally:
+            with self._lock:
+                if index is not None:
+                    self._by_dir[claude] = index
+                self._inflight.pop(claude, None)
+            wait.set()
+
+
+_scan_scope: contextvars.ContextVar[_ScanScope | None] = contextvars.ContextVar(
+    "transcript_scan_scope", default=None)
+
+
+@contextlib.contextmanager
+def session_scan():
+    """Share each Claude config dir's sessions/ scan across every pane in one watcher tick."""
+    token = _scan_scope.set(_ScanScope())
+    try:
+        yield
+    finally:
+        _scan_scope.reset(token)
+
+
+def _rollout_thread(name: str) -> str | None:
+    """Thread id from `rollout-<start>-<id>[_<segment>].jsonl`, or None."""
+    if not (name.startswith("rollout-") and name.endswith(".jsonl")):
+        return None
+    stem = name[8:-6].partition("_")[0]
+    if len(stem) > 20 and stem[10] == "T" and stem[19] == "-":
+        return stem[20:]
+    if len(stem) > 37 and stem[-37] == "-" and _UUID_RE.fullmatch(stem[-36:]):
+        return stem[-36:]
+    return (stem.rsplit("-", 1)[1] or None) if "-" in stem else None
+
+
+_HISTORY_REFRESH_S = 60.0  # re-stat historical day folders at most once a minute for imports
+
+
+def _subdirs(path: str | Path) -> list[os.DirEntry]:
+    dirs: list[os.DirEntry] = []
+    try:
+        with os.scandir(path) as entries:
+            for e in entries:
+                try:
+                    if e.is_dir():
+                        dirs.append(e)
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    return dirs
+
+
+def _day_dirs(sessions: Path) -> list[tuple[Path, tuple[int, int]]]:
+    return [(Path(d.path), st)
+            for y in _subdirs(sessions) for m in _subdirs(y.path) for d in _subdirs(m.path)
+            if (st := _stamp(d)) != (0, 0)]
+
+
+def _scan_day(day: Path, by_thread: dict[str, Path]) -> bool:
+    ok = True
+    try:
+        with os.scandir(day) as entries:
+            for e in entries:
+                if not (tid := _rollout_thread(e.name)):
+                    continue
+                try:
+                    if e.is_file(follow_symlinks=True):
+                        path = Path(e.path)
+                        prev = by_thread.get(tid)
+                        if prev is None or path > prev:
+                            by_thread[tid] = path
+                    elif e.is_symlink():
+                        ok = False
+                except OSError:
+                    ok = False
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return ok
+
+
+class _RolloutIndex:
+    """Per-CODEX_HOME index of thread -> latest rollout Path, refreshed incrementally from
+    today's folder so a new session never rescans historical dates."""
+
+    def __init__(self, home: Path) -> None:
+        self.sessions = home / "sessions"
+        self.lock = threading.Lock()
+        self.by_thread: dict[str, Path] = {}
+        self.dir_stamps: dict[Path, tuple[int, int]] = {}
+        self.missing: set[str] = set()
+        self.today_rel = ""
+        self.today_stamp = (0, 0)
+        self.history_checked = 0.0
+        self.initialized = False
+
+    def _rebuild(self, today_rel: str) -> None:
+        by_thread: dict[str, Path] = {}
+        dir_stamps: dict[Path, tuple[int, int]] = {}
+        today_dir = self.sessions / today_rel
+        today_stamp = (0, 0)
+        for day, stamp in _day_dirs(self.sessions):
+            if day == today_dir:
+                today_stamp = stamp
+            if _scan_day(day, by_thread):
+                dir_stamps[day] = stamp
+        self.by_thread = by_thread
+        self.dir_stamps = dir_stamps
+        self.missing.clear()
+        self.today_rel = today_rel
+        self.today_stamp = today_stamp
+        self.history_checked = time.monotonic()
+        self.initialized = True
+
+    def _refresh_today(self, today_rel: str) -> None:
+        if today_rel != self.today_rel:
+            if self.today_rel:
+                prev_dir = self.sessions / self.today_rel
+                prev_stamp = _stamp(prev_dir)
+                if prev_stamp != self.today_stamp:
+                    if prev_stamp == (0, 0) or _scan_day(prev_dir, self.by_thread):
+                        self.dir_stamps[prev_dir] = prev_stamp
+                    else:
+                        self.dir_stamps.pop(prev_dir, None)
+            self.today_rel = today_rel
+            self.today_stamp = self.dir_stamps.get(self.sessions / today_rel, (0, 0))
+        today_dir = self.sessions / today_rel
+        stamp = _stamp(today_dir)
+        if stamp != self.today_stamp:
+            self.today_stamp = stamp
+            if stamp == (0, 0) or _scan_day(today_dir, self.by_thread):
+                self.dir_stamps[today_dir] = stamp
+            else:
+                self.dir_stamps.pop(today_dir, None)
+
+    def _refresh_changed(self, today_dir: Path, *, force_today: bool = False) -> None:
+        for day, stamp in _day_dirs(self.sessions):
+            if (force_today and day == today_dir) or stamp != self.dir_stamps.get(day):
+                if day == today_dir:
+                    self.today_stamp = stamp
+                if _scan_day(day, self.by_thread):
+                    self.dir_stamps[day] = stamp
+                else:
+                    self.dir_stamps.pop(day, None)
+        self.history_checked = time.monotonic()
+
+    def get(self, thread: str) -> Path | None:
+        today_rel = time.strftime("%Y/%m/%d")
+        today_dir = self.sessions / today_rel
+        with self.lock:
+            if not self.initialized:
+                self._rebuild(today_rel)
+                checked_all = True
+            else:
+                self._refresh_today(today_rel)
+                checked_all = False
+                if time.monotonic() - self.history_checked >= _HISTORY_REFRESH_S:
+                    want_today = thread not in self.by_thread and thread not in self.missing
+                    self._refresh_changed(today_dir, force_today=want_today)
+                    checked_all = True
+            path = self.by_thread.get(thread)
+            if path is None and thread not in self.missing and not checked_all:
+                self._refresh_changed(today_dir, force_today=True)
+                path = self.by_thread.get(thread)
+            if path is not None:
+                self.missing.discard(thread)
+            else:
+                if len(self.missing) >= 1024:
+                    self.missing.clear()
+                self.missing.add(thread)
+        if path is not None:
+            try:
+                exists = path.exists()
+            except OSError:
+                return None
+            if not exists:
+                with self.lock:
+                    if self.by_thread.get(thread) == path:
+                        self._rebuild(time.strftime("%Y/%m/%d"))
+                        path = self.by_thread.get(thread)
+                        if path is None:
+                            self.missing.add(thread)
+                    else:
+                        path = self.by_thread.get(thread)
+        return path
+
+
+_rollouts_lock = threading.Lock()
+_rollouts: OrderedDict[Path, _RolloutIndex] = OrderedDict()
+
+
+def _codex_rollout(home: Path, thread: str) -> Path | None:
     # A resumed thread continues in rollout-<start>-<id>_<segment>.jsonl, created in
     # today's folder; names sort by date then start time, so the greatest is current.
-    return max((home / "sessions").glob(f"*/*/*/rollout-*-{thread}*.jsonl"), default=None)
+    with _rollouts_lock:
+        index = _rollouts.get(home)
+        if index is None:
+            if len(_rollouts) >= 64:
+                _rollouts.popitem(last=False)
+            index = _rollouts[home] = _RolloutIndex(home)
+        else:
+            _rollouts.move_to_end(home)
+    return index.get(thread)
+
+
+def _clear_codex_rollouts() -> None:
+    with _rollouts_lock:
+        _rollouts.clear()
+
+
+_codex_rollout.cache_clear = _clear_codex_rollouts
 
 
 @lru_cache(maxsize=16)
@@ -133,15 +408,12 @@ def codex_session(pane: Pane, text: str) -> tuple[Path, str] | None:
 def _codex_file(pane: Pane, text: str) -> Path | None:
     if not (found := codex_session(pane, text)):
         return None
-    today = found[0] / "sessions" / time.strftime("%Y/%m/%d")
-    return _codex_rollout(*found, _stamp(today))
+    return _codex_rollout(*found)
 
 
 def latest(rollout: Path, thread: str) -> Path:
     """Where a Codex thread goes on: resumed, it continues in a new rollout."""
-    home = rollout.parents[4]
-    today = home / "sessions" / time.strftime("%Y/%m/%d")
-    return _codex_rollout(home, thread, _stamp(today)) or rollout
+    return _codex_rollout(rollout.parents[4], thread) or rollout
 
 
 def _text(blocks) -> str | None:
@@ -155,16 +427,25 @@ def claude_session(pane: Pane) -> dict | None:
     """The registration of the one Claude running under the pane (sessions/<pid>.json:
     pid, sessionId, cwd, status, ...) with its config dir as `home` and its transcript's
     path, None until written, as `transcript`; or None."""
+    if not pane.pid:
+        return None
+    try:
+        under = int(pane.pid)
+    except ValueError:
+        return None
     claude = _home(pane, "claude")
-    registry = tuple((p.name, _stamp(p)) for p in sorted((claude / "sessions").glob("*.json")))
-    # Checked afresh: a process can exit (and its pid be reused) and the transcript
-    # appear after its registration, all with the registry unchanged. With several still
-    # running under the pane (one suspended behind another), which is on screen is unknown.
-    live = [reg for pid, started, reg in _claude_sessions(claude, pane.pid, registry)
-            if _started(pid) == started]
+    # Checked afresh: a crashed process leaves its file behind and its pid gets reused, and
+    # its launcher may have exited since the tick's scan. With several still running under
+    # the pane (one suspended behind another), which is on screen is unknown.
+    scope = _scan_scope.get()
+    candidates = (scope.get(claude).get(under, ()) if scope is not None
+                  else _iter_registrations(claude))
+    live = [reg for reg, pid in candidates
+            if _started(pid) == str(reg.get("procStart"))
+            and under in tmux.ancestors(pid)]
     if len(live) != 1:
         return None
-    path = next((claude / "projects").glob(f"*/{live[0]['sessionId']}.jsonl"), None)
+    path = _claude_transcript(claude, live[0]["sessionId"])
     return {**live[0], "home": str(claude), "transcript": path}
 
 
@@ -291,12 +572,7 @@ def turn_live(pane: Pane, text: str) -> bool | None:
     return _follow(path)[0] if path else None
 
 
-def model(pane: Pane, text: str) -> str | None:
-    """The model the agent last ran, named as its status line names it. Exact where the
-    screen's is a reading, and there when a narrow pane cuts the status line short."""
-    claude, codex = _claude_file(pane), None
-    ran = (_claude_model(claude, _stamp(claude)) if claude
-           else _follow(codex)[1] if (codex := _codex_file(pane, text)) else None)
+def _format_model(ran: str | None) -> str | None:
     if not ran or not ran.startswith("claude-"):
         return ran  # Codex shows its model's id as is
     # Claude Code shows claude-opus-5-5 (or a dated claude-haiku-4-5-20251001) as Opus 5.5.
@@ -309,6 +585,44 @@ def model(pane: Pane, text: str) -> str | None:
         else:
             words.append(part.capitalize())
     return " ".join(words) or None
+
+
+def model(pane: Pane, text: str) -> str | None:
+    """The model the agent last ran, named as its status line names it. Exact where the
+    screen's is a reading, and there when a narrow pane cuts the status line short."""
+    claude, codex = _claude_file(pane), None
+    ran = (_claude_model(claude, _stamp(claude)) if claude
+           else _follow(codex)[1] if (codex := _codex_file(pane, text)) else None)
+    return _format_model(ran)
+
+
+class PaneTranscript(NamedTuple):
+    reply: str | None
+    turn_live: bool | None
+    turn: str | None
+    model: str | None
+
+
+_READERS = (last_reply, turn_live, turn, model)
+
+
+def read_pane(pane: Pane, text: str) -> PaneTranscript:
+    """Resolve the pane's transcript once and read its reply, live turn, turn token and
+    model together (Watcher._read_pane asks for all four on every tick)."""
+    if (last_reply, turn_live, turn, model) != _READERS:
+        return PaneTranscript(last_reply(pane, text), turn_live(pane, text),
+                              turn(pane, text), model(pane, text))
+    claude = _claude_file(pane)
+    codex = _codex_file(pane, text)
+    if claude:
+        stamp = _stamp(claude)
+        return PaneTranscript(_reply(claude, stamp), _follow(codex)[0] if codex else None,
+                              _turn(claude, stamp), _format_model(_claude_model(claude, stamp)))
+    if not codex:
+        return PaneTranscript(None, None, None, None)
+    stamp = _stamp(codex)
+    live, ran = _follow(codex)
+    return PaneTranscript(_reply(codex, stamp), live, _turn(codex, stamp), _format_model(ran))
 
 
 @lru_cache(maxsize=256)

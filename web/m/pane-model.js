@@ -10,9 +10,10 @@ export const LOGOS = { ...Object.fromEntries(Object.entries(AGENTS).map(([name, 
 // (no control or format character: no Enter, escape or bidi override), to a pane in the feed
 // that runs an agent. A plain shell would run the text as a command. Null for anything else.
 // `changed` is why to look first (movedOn), as the line may answer neither now.
-export function sendIntent({ intent, pane, text, asked, birth } = {}, panes = []) {
+// The app's own lines pass a higher `most`: a hold's task carries the user's whole reason.
+export function sendIntent({ intent, pane, text, asked, birth } = {}, panes = [], most = 500) {
   const target = panes.find((p) => p.pane_id === pane);
-  const ok = intent === "send" && typeof text === "string" && text.trim() && [...text].length <= 500 && !/[\p{Cc}\p{Cf}]/u.test(text);
+  const ok = intent === "send" && typeof text === "string" && text.trim() && [...text].length <= most && !/[\p{Cc}\p{Cf}]/u.test(text);
   return ok && AGENT_TOOLS.has(target?.tool) ? { pane: target, text: text.trim(), asked, birth, changed: movedOn(target, { asked, birth }) } : null;
 }
 // How a pane moved on since a page was made for it, if the page says what it saw: its process
