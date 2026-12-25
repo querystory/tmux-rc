@@ -1038,3 +1038,15 @@ def test_query_ignores_dangling_payload_interval(tmp_path):
         db.execute("INSERT INTO snapshot_intervals VALUES (660, 660, 999999)")
     samples = h.query("all", now=660)["samples"]
     assert samples[-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
+
+
+def test_query_keeps_log_history_after_an_earliest_dangling_interval(tmp_path):
+    h = History(tmp_path / "h.db")
+    h.import_logs([(600, "s:%1:1", "claude", 1, 5000)])
+    h.record([pane(activity="idle")], "s", 1200)
+    with h.connect() as db:
+        db.execute("PRAGMA foreign_keys=OFF")
+        db.execute("INSERT INTO snapshot_intervals VALUES (300, 300, 999999)")
+    result = h.query("all", now=1200)
+    assert result["first"] == 600_000
+    assert [s["source"] for s in result["samples"]] == ["logs"] * 10 + ["daemon"]

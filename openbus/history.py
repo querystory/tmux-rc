@@ -630,7 +630,12 @@ class History:
         bucket size, so a client can average over a window that starts before the chart."""
         now = time.time() if now is None else now
         with self.connect() as db:
-            live_start = db.execute("SELECT min(t) FROM snapshot_intervals").fetchone()[0]
+            # First interval whose payload exists: walks the t index and stops at the first hit.
+            live_start = db.execute(
+                "SELECT (SELECT s.t FROM snapshot_intervals s WHERE EXISTS "
+                "(SELECT 1 FROM inventory_payloads p WHERE p.id = s.payload_id) "
+                "ORDER BY s.t LIMIT 1)",
+            ).fetchone()[0]
             log_start = db.execute(
                 "SELECT min(t) FROM log_observations WHERE valid_until IS NOT NULL",
             ).fetchone()[0]
