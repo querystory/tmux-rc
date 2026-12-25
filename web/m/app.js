@@ -1692,6 +1692,7 @@ function render() {
   show("question-foot", waitingUser && !snoozedPane && !answered);
   show("answer-status", !!answered);
   text($("answer-status"), answered?.note || "");
+  $("options").classList.toggle("stack", options.length > 3 || options.some((o) => o.option.length > 22));
   reconcile($("options"), options, (o) => `${active}:${question?.prompt}:${o.index}:${o.option}`, () => {
     const button = document.createElement("button");
     button.onclick = () => answer(active, button._option.option, button._option.index, !!button._option.offer);
@@ -1699,6 +1700,7 @@ function render() {
   }, (button, option) => {
     button._option = option; text(button, option.option); block(button, answered?.note || sendBlock({ sending }));
     button.classList.toggle("picked", picked(pane, option));
+    button.classList.toggle("default", /\(recommended\)$/i.test(option.option.trim())); // the agent's own mark, never a picker's cursor
   });
   // A command offer: its exact text once, folded to a row (a tap unfolds it), then Send it and Copy.
   reconcile($("offers"), offers, (o) => `${active}:${o}`, () => {
