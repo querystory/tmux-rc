@@ -896,6 +896,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     run.muted = !run.muted;
     run.clearPending?.(); run.clearFrame?.(); if (run.bargeIn) unheard(run);
     run.stream.getAudioTracks().forEach((track) => { track.enabled = !run.muted; });
+    // `enabled` fires no mute event: blocks captured before this unmute are not judged either.
+    if (!run.muted) run.unmutedAt = run.capture?.currentTime;
     paint(); audioStatus(run); resumeAudio(run, true);
   };
   window.addEventListener("pagehide", () => stop());

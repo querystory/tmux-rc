@@ -1507,6 +1507,18 @@ await document.getElementById('voice-mute').onclick();
 block(0.001); for (let i = 0; i < 10; i++) block(0.001);
 assert.ok(!sockets[0].sent.slice(before).some((m) => JSON.parse(m).act === 'duck'),
           'no duck from speech before the mute');
+// Nor are whole frames of it still queued at the unmute, handed over soon enough to be fresh.
+for (let i = 0; i < 40; i++) block(0.001);
+ctx.currentTime = cap + 0.1;  // a quick mute and unmute, 100 ms of speech not yet handled
+await document.getElementById('voice-mute').onclick();
+await document.getElementById('voice-mute').onclick();
+const ducks = () => sockets[0].sent.filter((m) => JSON.parse(m).act === 'duck').length;
+const queued = ducks();
+while (cap < ctx.currentTime - 0.004) block(0.3);
+for (let i = 0; i < 10; i++) block(0.001);
+assert.equal(ducks(), queued, 'no duck from speech queued before the unmute');
+for (let i = 0; i < 6; i++) block(0.3);
+assert.equal(ducks(), queued + 1, 'speech after the unmute still ducks');
 """)
 
 

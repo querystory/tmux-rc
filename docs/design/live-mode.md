@@ -68,7 +68,8 @@ later playback, an old echo could pass for the user, and a stop would cut the wr
 It is still sent to the server like any other block, so the socket's backlog limit and the
 server's pacing (audio faster than real time beyond a 3 s allowance is dropped) apply as
 before.
-Skipped audio, and a block the browser muted, restart every run the detector must hear
+Skipped audio, a block the browser muted, and one captured before an unmute (the browser's or
+the mute button's), restart every run the detector must hear
 whole (a burst toward a stop, quiet toward the end of an interruption, a dip toward a lower
 room) and prove nothing about the user stopping. Known limits of this contract, the same with
 on-time blocks or within the accepted skew, and left to a later change: a stop drops an
