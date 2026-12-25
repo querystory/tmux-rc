@@ -869,6 +869,42 @@ def test_makers_never_keeps_a_claim_read_without_a_meta_json(tmp_path, monkeypat
     assert [c["session"] for c in scratch.makers(tmp_path)] == [None]
 
 
+def test_a_page_whose_meta_json_is_a_link_loop_is_still_searched_for(tmp_path, monkeypatch):
+    """It reads as a page with no meta.json, so Links reads it for its author too."""
+    folder = _folder(tmp_path, "loop", time.time() - 60)
+    (folder / "meta.json").symlink_to("meta.json")
+    (tmp_path / "loose").write_text("")  # no folder: its meta.json fails to stat too
+    monkeypatch.setattr(agent_history, "writers", lambda *_: {"loop": {"session_id": "s1"}})
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        sid: {"session_id": sid, "running": {"tmux_pane": "%9"}} for sid in ids})
+    assert [c["name"] for c in scratch.makers(tmp_path)] == ["loop"]
+    states = [{"pane_id": "%9", "session": "s", "window_name": "w"}]
+    who = (states, [], lambda e: e["running"]["tmux_pane"])
+    scratch.made_by(tmp_path, "%9", *who)
+    _searched()
+    assert [m["href"] for m in scratch.made_by(tmp_path, "%9", *who)] == ["loop/"]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_panes_pages_ask_once_where_sessions_run(tmp_path, monkeypatch, fails):
+    """A liveness scan can take seconds to fail: resolve asks for none made_by asked for,
+    a reviser known only in memory included."""
+    asked = []
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: asked.append(ids) or (
+        None if fails else {sid: {"session_id": sid, "running": {"tmux_pane": "%9"}}
+                            for sid in ids}))
+    monkeypatch.setattr(agent_history, "indexed", lambda _ids: {})
+    _folder(tmp_path, "mine", time.time() - 60, {"pane": "%9", "agent_session": "s1"})
+    _folder(tmp_path, "revised", time.time() - 90, {
+        "pane": "%9", "agent_session": "s1", "updating": "the chart"})
+    revised = scratch.read(tmp_path, tmp_path / "revised")
+    monkeypatch.setitem(scratch._found, scratch._key(revised), "s2")
+    states = [{"pane_id": "%9", "session": "s", "window_name": "w"}]
+    made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+    assert [m["href"] for m in made] == ["mine/", "revised/"]
+    assert asked == [["s1", "s2"]]
+
+
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
     source = tmp_path / "session.json"

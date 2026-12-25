@@ -854,13 +854,20 @@ def _read(i: dict, panes: dict, pane: str | None, named: str | None) -> None:
     i["state"] = progress(panes.get(pane), named, i["since"])
 
 
+def _locate(ids: list[str], pane_of) -> dict[str, tuple[dict, str | None] | None]:
+    """{session: (its agent-history entry, the pane it is in)}, None for one it can't give."""
+    found = agent_history.get_many(ids) or {} if ids else {}
+    return {sid: (found[sid], pane_of(found[sid])) if sid in found else None for sid in ids}
+
+
 def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
-            pane_of=lambda _entry: None, *, wait: bool = False) -> dict:
+            pane_of=lambda _entry: None, *, wait: bool = False, known: dict | None = None) -> dict:
     """Who made each item: `who` (agent and account), `where` (session:pane name, or the
     agent session's title), `pane` when that pane is still open (the one it was moved to,
     bind), whether that pane is `sure`, and `state` (progress), which only a pending one
     shows. Returns the panes by id. An author not known yet is searched for in the
-    background, for the next load, unless `wait` (_writers)."""
+    background, for the next load, unless `wait` (_writers). `known` is what _locate already
+    said of some sessions, failures too, which are not asked for again."""
     panes = _progress(listed, states)
     # Codex runs every session's tool calls through one app-server daemon, forked by the
     # first Codex pane with its TMUX_PANE, so a meta.json Codex wrote names that pane
@@ -877,8 +884,10 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     account = {p: a for a in profiles for p in a.get("panes", [])}
     searching = _writers(listed, wait=wait)
     ids = sorted({i["session_id"] for i in listed if i["session_id"]})
-    running = agent_history.get_many(ids) or {} if ids else {}
-    open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
+    known = known or {}
+    known = known | _locate([sid for sid in ids if sid not in known], pane_of)
+    running = {sid: hit[0] for sid, hit in known.items() if hit}
+    open_in = {sid: hit[1] for sid, hit in known.items() if hit}
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     bound = _bound(states)
@@ -948,7 +957,7 @@ def makers(root: Path) -> list[dict]:
         with suppress(OSError):
             try:
                 meta = os.stat(f"{d.path}/meta.json")
-            except FileNotFoundError:  # a page with no meta.json claims nothing (made_by)
+            except OSError:  # a page with no meta.json, or a link loop, claims nothing (made_by)
                 if d.name.startswith(".") or not d.is_dir(follow_symlinks=False):
                     continue
                 # Uncached: one written since the stat is not kept for the folder rebuilt bare.
@@ -968,15 +977,24 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pan
     every folder took seconds on a busy daemon, and an author search is never waited on:
     a page it finds joins at the next ask."""
     claims = makers(root) if root.is_dir() else []  # scratch unmounted: none, not a 500
-    ids = sorted({c["session"] for c in claims if c["session"]})
-    mine = {sid for sid, e in (agent_history.get_many(ids) or {}).items() if pane_of(e) == pane}
+    # Every session resolve may ask about, revisers found (_found) too: one scan, which can
+    # take seconds to fail, for both.
+    folders = {(c["name"], c["inode"]) for c in claims}
+    known = _locate(sorted({c["session"] for c in claims if c["session"]}
+                           | {sid for key, sid in dict(_found).items() if key[:2] in folders}),
+                    pane_of)
+    mine = {sid for sid, hit in known.items() if hit and hit[1] == pane}
     moved = {n for n, p in _bound(states).items() if p == pane}
     names = moved | {c["name"] for c in claims if c["pane"] == pane or c["updating"]
                      or not c["session"] or c["session"] in mine}
-    files = _files(root, *(root / n for n in names)) if names else {}  # one find for them all
-    listed = sorted(filter(None, (read(root, root / n, files.get(n, [])) for n in names)),
+    if not names or _active_index(root) is not None:  # from memory
+        found = [read(root, root / n) for n in names]
+    else:  # one find for them all
+        files = _files(root, *(root / n for n in names))
+        found = [read(root, root / n, files.get(n, [])) for n in names]
+    listed = sorted(filter(None, found),
                     key=lambda i: (-i["updated"], i["name"]))
-    resolve(listed, states, profiles, pane_of)
+    resolve(listed, states, profiles, pane_of, known=known)
     return [thumbed(i) for i in listed if i["pane"] == pane]
 
 
