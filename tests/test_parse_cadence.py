@@ -904,9 +904,12 @@ def test_accumulate_prs_sees_claude_session_started_mid_tick(monkeypatch, tmp_pa
                 json.dumps({"pid": pid, "sessionId": sid, "procStart": "start9"}) + "\n",
                 encoding="utf-8",
             )
+            (said := tmp_path / f"claude/projects/-x/{sid}.jsonl").parent.mkdir(parents=True)
+            said.write_text('{"type":"user","message":{"content":"fix PR 42"}}\n')
             w._accumulate_prs(pane.id, [{"repo": "example-org/app", "number": 42}], pane, "")
             # The outer tick scan stays intact for subsequent lookups.
             assert W.transcript.claude_session(pane) is None
-        assert w._prs[pane.id] == [{"repo": "example-org/app", "number": 42, "session": sid}]
+        assert w._prs[pane.id] == [
+            {"repo": "example-org/app", "number": 42, "session": sid, "said": True}]
     finally:
         w._pool.shutdown(wait=True)

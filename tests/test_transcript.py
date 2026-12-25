@@ -235,7 +235,8 @@ def test_a_number_counts_only_where_the_conversation_names_it(homes):
     assert transcript.mentions(pane, SID, 418) is None  # no transcript: can't tell
     path.parent.mkdir(parents=True)
     for text in ("commit 9f418ac", "41800 rows", "port 1418", "v0.418", "418.5 ms", "bed_418",
-                 "id 59152646-418f-4930", "id 5915-418-4930", "12:418:07", "at 07:418"):
+                 "id 59152646-418f-4930", "id 5915-418-4930", "12:418:07", "at 07:418",
+                 "\u201c9418\u201d", "u201c418"):
         path.unlink(missing_ok=True)  # each a file of its own: none is read from an offset
         transcript._unsaid.clear()
         path.write_text(_line(text))
@@ -250,6 +251,7 @@ def test_a_number_counts_only_where_the_conversation_names_it(homes):
     assert transcript.mentions(pane, SID, 418) is False
     assert time.monotonic() - started < 10
     for text in ("fix #418", "418", "PR 418.", "see\n418 and 419", "(418,419)",
+                 "Review PR \u201c418\u201d",
                  "https://github.com/example-org/garden/pull/418", '{"number":418}'):
         path.write_text(_line(text))
         assert transcript.mentions(pane, SID, 418) is True, text
@@ -298,6 +300,13 @@ def test_a_resumed_codex_threads_earlier_file_counts(homes):
     day.mkdir(parents=True)
     (day / f"rollout-2026-10-09T09-00-00-{SID}.jsonl").write_text(_line("address PR 418"))
     (day / f"rollout-2026-10-09T11-00-00-{SID}_2.jsonl").write_text(_line("go on"))
+    assert transcript.mentions(_pane("7"), SID, 418) is True
+    assert transcript.mentions(_pane("7"), SID, 419) is False
+
+
+def test_an_archived_codex_thread_counts(homes):
+    (archive := homes / "codex/archived_sessions").mkdir(parents=True)
+    (archive / f"rollout-2026-10-09T09-00-00-{SID}.jsonl").write_text(_line("address PR 418"))
     assert transcript.mentions(_pane("7"), SID, 418) is True
     assert transcript.mentions(_pane("7"), SID, 419) is False
 

@@ -421,6 +421,7 @@ def latest(rollout: Path, thread: str) -> Path:
 _unsaid: dict[tuple[Path, int], tuple[int, int]] = {}
 _unsaid_lock = threading.Lock()  # panes are read in parallel; never held while reading a file
 _WORD = frozenset((string.ascii_letters + string.digits + "_-").encode())
+_HEX = frozenset(string.hexdigits.encode())
 
 
 def mentions(pane: Pane, session: str, number: int) -> bool | None:
@@ -429,8 +430,10 @@ def mentions(pane: Pane, session: str, number: int) -> bool | None:
     transcript of it can be read. An agent's status line is never written there, so a number
     only that shows is nowhere in it."""
     claude = _home(pane, "claude") / "projects"
+    codex, rollout = _home(pane, "codex"), f"rollout-*-{session}*.jsonl"
     files = [*claude.glob(f"*/{session}.jsonl"), *claude.glob(f"*/{session}/subagents/**/*.jsonl"),
-             *(_home(pane, "codex") / "sessions").glob(f"*/*/*/rollout-*-{session}*.jsonl")]
+             *(codex / "sessions").glob(f"*/*/*/{rollout}"),
+             *(codex / "archived_sessions").glob(rollout)]
     told = set()
     for path in files:
         if found := _mentions(path, number):
@@ -473,10 +476,14 @@ def _alone(data: bytes, number: bytes) -> bool:
     at = data.find(number)
     while at >= 0:
         end = at + len(number)
-        before, after = data[max(0, at - 4):at], data[end:end + 2]
+        before, after = data[max(0, at - 6):at], data[end:end + 2]
+        # A line break or a character such as a curly quote, written as a JSON escape.
+        escaped = (before[-2:] in (b"\\n", b"\\t", b"\\r")
+                   or (before[:2] == b"\\u" and all(c in _HEX for c in before[2:])
+                       and len(before) == 6))
         if not ((after[:1] and after[0] in _WORD)
                 or (after[:1] in (b".", b":") and after[1:].isdigit())
-                or (before and before[-1] in _WORD and before[-2:] not in (b"\\n", b"\\t", b"\\r"))
+                or (before and before[-1] in _WORD and not escaped)
                 or (before[-1:] in (b".", b":") and before[-2:-1].isdigit())
                 or ((field := before.rstrip(b" ")).endswith(b'":') and field[-3:-2] != b"\\")):
             return True
