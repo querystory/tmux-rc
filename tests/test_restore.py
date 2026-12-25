@@ -367,9 +367,12 @@ def _shape(snapshot):
 
 
 def _until_exec():
-    """Until its process has exec'd, a new pane shows the tmux server's name and environment."""
+    """Until it execs, a new pane's process is a copy of the tmux server: its name, its
+    environment and its working directory."""
+    pids = tmux("list-panes", "-a", "-F", "#{pane_pid}").split()
     deadline = time.time() + 5
-    while "tmux" in tmux("list-panes", "-a", "-F", "#{pane_current_command}").split():
+    while "tmux" in subprocess.run(["ps", "-o", "comm=", "-p", ",".join(pids)],
+                                   capture_output=True, text=True, check=True).stdout:
         assert time.time() < deadline
         time.sleep(0.05)
 
