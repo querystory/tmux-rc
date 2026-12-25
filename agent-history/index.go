@@ -30,7 +30,7 @@ func indexPath(harness, parent, id string) string {
 // Format versions the entry layout. Entries are skipped by mtime alone, so a new
 // layout would otherwise only reach sessions that happen to change; reconcile
 // rebuilds everything once when the recorded format differs.
-const Format = "4" // 2: resume_argv; 3: Codex's prs; 4: Freehand activity timestamps
+const Format = "5" // 2: resume_argv; 3: Codex's prs; 4: Freehand activity timestamps; 5: Antigravity's prs
 
 // A harness is one coding agent whose sessions are indexed.
 type harness struct {
@@ -49,7 +49,7 @@ var (
 		{"omp", ompSessions, ompIdentity, func(f []string) (Session, error) { return ReadOmp(f[0]) }, nil, RunningOmp},
 		{"opencode", opencodeSessions, opencodeIdentity, ReadOpencode, opencodeChanged, nil},
 		{"freehand", freehandSessions, freehandIdentity, ReadFreehand, nil, nil},
-		{"antigravity", antigravitySessions, antigravityIdentity, func(f []string) (Session, error) { return ReadAntigravity(f[0]) }, nil, RunningAntigravity}}
+		{"antigravity", antigravitySessions, antigravityIdentity, ReadAntigravity, nil, RunningAntigravity}}
 )
 
 // IndexTranscript indexes a Claude session and its subagents, skipping any whose
@@ -109,8 +109,14 @@ func latestCopies(h harness, sessions [][]string) ([][]string, error) {
 			out = append(out, files)
 			continue
 		}
-		mine, err := newestMtime(files)
-		theirs, err2 := newestMtime(out[i])
+		own := func(files []string) []string {
+			if h.name == "antigravity" { // its subagents' transcripts don't date a copy
+				return files[:1]
+			}
+			return files
+		}
+		mine, err := newestMtime(own(files))
+		theirs, err2 := newestMtime(own(out[i]))
 		errs = append(errs, err, err2)
 		if mine.After(theirs) {
 			out[i] = files
@@ -205,7 +211,7 @@ func Render(s Session) []byte {
 		{"harness", s.Harness}, {"session_id", s.ID}, {"parent_session", s.Parent},
 		{"source", s.Source}, {"cwd", s.Cwd}, {"branches", s.Branches},
 		{"entrypoint", s.Entrypoint}, {"title", s.Title}, {"started", s.Started},
-		{"last_active", s.LastActive}, {"prs", s.PRs}, {"resume_argv", s.ResumeArgv},
+		{"last_active", s.LastActive}, {"prs", s.PRs}, {"subagents", s.Subagents}, {"resume_argv", s.ResumeArgv},
 		{"resume", ResumeLine(s.Cwd, s.ResumeArgv)},
 		{"messages", len(s.Messages)},
 	} {

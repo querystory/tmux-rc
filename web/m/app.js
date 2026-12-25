@@ -199,7 +199,7 @@ let viewerTo = null; const viewerDrafts = new Map(); // the scratch viewer's mak
 let dashboard = false, page = null;
 const CARDS = { heat: "heat-card", usage: "usage-panel", graph: "graph-card" };
 const dashboardVisible = () => !active && (WIDE.matches || dashboard);
-let panes = [], statePanes = [], paneIds = null, accountsAt = 0, active = null, view = "summary", filter = [], loaded = false, booted = false, tmuxRunning = true;
+let panes = [], statePanes = [], paneIds = null, accountsAt = 0, active = null, view = "summary", filter = [], loaded = false, booted = false, tmuxRunning = true, nudged = null;
 let stateStale = false;
 let focusPushComposer = false, linked = null; // linked: a link's draft, offered once its pane's state is in (offerDraft)
 // The sort is a per-browser preference, as the sidebar's grouping is: how you like to read the
@@ -571,7 +571,14 @@ function renderList() {
   // "On other accounts" only when that is what hides every one of them.
   text($("empty-needs"), scopedOn ? `${scoped} ${[...scope.tools, ...accts].map((a) => `${a} `).join("or ")}pane${scoped === 1 ? "" : "s"} of ${panes.length} · Show all`
     : `${hidden} pane${hidden === 1 ? "" : "s"} ${needing.some(accounts.matches) || !accts.length ? "outside the filter" : "on other accounts"} need${hidden === 1 ? "s" : ""} you · Show`);
-  text($("attention-count"), (pinNeeds ? panes : mine).filter(asks).length || "");
+  text($("attention-count"), (pinNeeds ? panes : mine).filter(asks).length + !!nudged || "");
+  // The Ready PRs that have waited (merge_nudge.py): one Needs-you item for them all, to the PR view.
+  show("nudge", !!nudged && (!filter.length || filter.includes("attention")));
+  if (nudged) {
+    html($("nudge"), `${licon("pullRequest", 18)}<b>${esc(nudged.title)}</b><span>${esc(nudged.titles.join(" · "))}</span>`);
+    $("nudge").title = `${nudged.title}: ${nudged.titles.join(" · ")}`; // all the folded sidebar's icon has to say it
+    $("nudge").setAttribute("aria-label", $("nudge").title);
+  }
   // Sessions is the list under whatever the filter menu says; Needs you, the list of just those.
   const tab = String(filter) === "attention" ? "attention" : "all";
   $("list-nav").querySelectorAll("[data-filter]").forEach((button) => button.setAttribute("aria-pressed", !dashboard && tab === button.dataset.filter));
@@ -1229,7 +1236,7 @@ function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null
 }
 // Send `line` to `pane`: still the same agent pane it named (the feed moved on meanwhile), and bound to it.
 async function deliver(pane, line) {
-  const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes), name = paneName(pane);
+  const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes, 4000), name = paneName(pane);
   if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
   if (!await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) return;
   prs.refresh(); prEntries.forget(); // a merge sent shows as Merging at once, wherever its PR is
@@ -2038,7 +2045,7 @@ async function pollState(signal) {
       const ids = (data.panes || []).map((p) => `${p.pane_id}:${p.birth}:${p.tool}`).join(); // birth: a recycled id is a new pane
       if (ids !== paneIds || Date.now() - accountsAt > 20000) { paneIds = ids; accountsAt = Date.now(); accounts.refresh(); }
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
-      scratchNews(data.scratch); recentScratch.seen(data.scratch_rev); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
+      scratchNews(data.scratch); nudged = data.nudge; recentScratch.seen(data.scratch_rev); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
       // The notice says which machines are down now: it changes as they do, and goes once all answer.
       const said = ["notice", "viewer-notice"].some((id) => !$(id).hidden && $(id).textContent.startsWith("Can't reach ")); // notice() shows it in either

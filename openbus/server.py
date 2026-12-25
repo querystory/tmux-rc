@@ -97,6 +97,7 @@ from . import (  # noqa: E402
     google_quota,
     handoff,
     mentions,
+    merge_nudge,
     plan_usage,
     pr_export,
     pull_requests,
@@ -646,7 +647,8 @@ async def lifespan(app: FastAPI):
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
-             asyncio.create_task(side_by_side.run(app.state.watcher, names))]
+             asyncio.create_task(side_by_side.run(app.state.watcher, names)),
+             asyncio.create_task(_nudging())]
     if app.state.scratch_index:
         tasks.append(asyncio.create_task(app.state.scratch_index.run()))
     if app.state.fleet:
@@ -685,6 +687,10 @@ app = FastAPI(
     redoc_url="/apiredoc" if _api_docs else None,
     telemetry={"auto_configure": False},
 )
+# Here, not in lifespan: GET /api/prs shows its holds whether or not the daemon's loops run.
+app.state.nudge = merge_nudge.Nudge(accounts.store_path().with_name("merge-nudge.json"),
+                                    lambda m: app.state.push.sender.send(m),
+                                    lambda: app.state.watcher.nudge())
 # Terminal frames are ~13KB raw but ~4.6x compressible (mostly repeated text/escapes).
 # The live stream sends one every screen change — gzip drops it to ~2.8KB, turning a
 # busy pane's ~100KB/s into ~22KB/s. minimum_size skips tiny replies (no-change frames).
@@ -1019,6 +1025,18 @@ def _adc_launcher(command: str) -> bool:
     return google_quota.adc("antigravity", env) and Path((rest or [""])[0]).name == "agy"
 
 
+async def _nudging() -> None:
+    """The merge nudge's look at the Ready list (merge_nudge.py): reading it keeps it fresh."""
+    while True:
+        await asyncio.sleep(merge_nudge.EVERY)
+        if not app.state.pr_board.export.source:  # no export: no PR is ever Ready
+            continue
+        try:
+            await asyncio.to_thread(lambda: app.state.nudge.check(get_prs()))
+        except Exception:
+            logger.warning("merge nudge failed", exc_info=True)
+
+
 @app.get("/api/prs")
 def get_prs(of: Annotated[list[str] | None, Query(max_length=64)] = None):
     """The Pull requests page (pull_requests.py): the PRs that come from the panes. Answers at
@@ -1027,8 +1045,25 @@ def get_prs(of: Annotated[list[str] | None, Query(max_length=64)] = None):
     states, held = app.state.watcher.states, getattr(app.state, "worktrees", None)
     read = app.state.pr_board.read(states, held.rows if held and held.scanned else None, *(
         [pull_requests.INDEX] if of else []))
-    return pull_requests.report(
-        read, states, {key for link in of if (key := pull_requests.key_of(link))} if of else None)
+    return app.state.nudge.annotate(pull_requests.report(
+        read, states, {key for link in of if (key := pull_requests.key_of(link))} if of else None))
+
+
+class HoldBody(BaseModel):
+    repo: str = Field(max_length=200)
+    number: int
+    head: str = Field(max_length=80)
+    reason: str = Field("", max_length=2000)
+    until: float | None = Field(None, allow_inf_nan=False, ge=0, le=4e9)  # a Later: when it ends
+
+
+@app.post("/api/prs/hold")
+def hold_pr(body: HoldBody):
+    """The user's Not yet or Later on a Ready PR (merge_nudge.Nudge.hold)."""
+    try:
+        return app.state.nudge.hold(body.repo, body.number, body.head, body.reason, body.until)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 @app.get("/api/prs/diff")
@@ -1125,6 +1160,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
         "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
         "scratch_rev": push.recent_rev if push else "",  # Recent scratch's: changed, read it again
+        "nudge": app.state.nudge.shown,  # the Ready PRs that have waited (merge_nudge.py)
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
