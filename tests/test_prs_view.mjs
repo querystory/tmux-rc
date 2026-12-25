@@ -198,10 +198,10 @@ test("a question's pull request opens where it is asked, and reads a file's chan
       });
       p.on("request", (r) => r.url().includes("/api/prs/diff") && diffs.push(r.url()));
     });
-    const entry = page.locator("#ask-link .pr-entry");
-    await entry.waitFor();
-    assert.equal(await entry.count(), 1);
-    assert.match(await page.locator("#ask-link > a").textContent(), /Refund button/); // still its link, with nothing to open
+    const entry = page.locator("#ask-link .pr-entry").first(), bare = page.locator("#ask-link .pr-entry").nth(1);
+    await bare.waitFor();
+    assert.equal(await page.locator("#ask-link > a").count(), 0); // nothing to open is a plain PR row too, never a box
+    assert.match((await bare.innerText()).replace(/\s+/g, " "), /^#414 Refund button on the order page Open$/);
     assert.match(await page.locator("#pr-links > *").first().textContent(), /Refund button|Partial refunds/);
     assert.equal(await page.locator("#ask-link .pr-do button").count(), 0); // the question has its own answers
     await entry.locator(".pr-name b").click({ force: true });
@@ -238,6 +238,33 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     for (const view of ["terminal", "summary"]) await page.click(`#view-${view}`);
     assert.ok(await page.evaluate(() => drawn.isConnected)); // drawn again in place: a tap or an answer under way isn't lost
     assert.equal(asked.filter((url) => url.includes("413")).length, 1); // a minute's answer, however often it is opened
+  } finally { await demo.close(); }
+});
+
+test("on a list card a question's PR the export doesn't know is a plain PR row, and a scratch page's link carries its icon", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.WIDE, "light", "#pane=%2548", undefined, async (p) => {
+      await p.route("**/api/prs?**", async (route) => {
+        const response = await route.fetch(), data = await response.json();
+        await route.fulfill({ json: { ...data, prs: data.prs.filter((pr) => pr.number !== 414) } });
+      });
+      await p.route("**/api/state*", async (route) => { // the preview question now links a scratch page
+        try {
+          const response = await route.fetch({ timeout: 0 }), data = await response.json(), href = new URL("/scratch/catalog-demo/", route.request().url()).href;
+          for (const pane of data.panes || []) if (pane.question?.link?.endsWith("/deployments/preview")) Object.assign(pane, { question: { ...pane.question, link: href }, links: [{ href, text: "Catalog page" }] });
+          await route.fulfill({ json: data });
+        } catch (e) { if (!/closed|disposed/.test(e.message)) throw e; }
+      });
+    });
+    const card = page.locator(".sb-prs", { hasText: "#413" });
+    await card.locator(".pr-entry", { hasText: "#414" }).waitFor();
+    assert.match(await card.innerText(), /Refund button on the order page/);
+    assert.equal(await card.locator("xpath=..").locator(".link-pair").count(), 0);
+    const scratch = page.locator(".sb-replies .link-pair a", { hasText: "Catalog page" });
+    await scratch.waitFor();
+    assert.equal(await scratch.locator("svg").count(), 1);
+    assert.equal(await page.locator(".sb-replies .link-pair a:not([href*='/scratch/']) svg").count(), 0); // any other link: words only
   } finally { await demo.close(); }
 });
 
