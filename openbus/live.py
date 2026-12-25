@@ -642,7 +642,9 @@ def _what(fc) -> str | tuple | None:
 
 def _pending(meter: _Meter, request, call, *, refused: bool = False) -> None:
     """The sends a request had refused at a pane, which its separate keys wait behind
-    (_other_pane): a refusal adds one, its delivery takes it away. A relay refused for its
+    (_other_pane): a refusal adds one, its delivery in that request takes it away. Delivered
+    by a later request it frees no key of this one: the user's yes was to that send, perhaps
+    as a draft, and a stale Enter would submit it. A relay refused for its
     wording (_honest) stays: its correction types and submits in one call, and no delivery
     could be told apart as that correction rather than another draft. One the window turns
     away (a picker up) is no refusal: the keys that answer the picker must still go."""

@@ -1751,6 +1751,30 @@ def test_a_confirmed_key_goes_but_not_behind_its_refused_text(monkeypatch):
     assert typed == ["Escape", "pwd", "ls", "date", "Enter"]
 
 
+def test_a_refused_requests_enter_never_submits_a_later_draft(monkeypatch):
+    """A text refused in one request and delivered as a draft in the next, on the user's yes,
+    stays a draft: the first request's queued Enter is still refused, the next one's goes."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[:2]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(request, pane, name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": pane, **args}),
+                                 _Watcher(), meter, request))
+        return session.responses[-1][1]["status"]
+
+    assert send(1, "%1", text="boil") == "sent"
+    assert send(1, "%2", text="date") == "rejected"
+    _run(L._transcript(ws, meter, "user", "yes, but leave it unsent"))
+    assert send(2, "%2", text="date", press_enter=False, confirmed=True) == "sent"
+    meter.reached.pop(1)  # aged out: the one-window limit no longer stops the Enter
+    assert send(1, "%2", "press_key", key="Enter") == "rejected"
+    assert send(2, "%2", "press_key", key="Enter") == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == [("%1", "boil"), ("%2", "date"), ("%2", "Enter")]
+
+
 def test_an_enter_behind_a_misquoted_relay_waits(monkeypatch):
     """A relay refused for not carrying the user's words holds its request's separate keys
     back, a draft typed meanwhile notwithstanding; its correction types and submits."""

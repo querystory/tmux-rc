@@ -219,11 +219,13 @@ _PANE_ID = {
     "type": "string",
     "description": "Target pane id — the id=%N handle from the window state, e.g. %5",
 }
-# The model's word that the user said yes to a window a send was refused for (live._stale).
+# The model's word that the user said yes to this one call, not to its window at large: each
+# refused send keeps its own hold (live._awaiting).
 _CONFIRMED = {
     "type": "boolean",
-    "description": "Only after a send here was refused to confirm it: true once the user "
-                   "has said yes to this window",
+    "description": "Only after a call to this window was refused: true once the user has "
+                   "since said yes to this exact action here, or asked for it here instead; "
+                   "a yes to one refused action is not a yes to another",
 }
 
 # The session's tools as plain JSON Schema — the one format every provider accepts as-is
