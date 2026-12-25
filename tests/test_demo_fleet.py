@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 from openbus import pr_export, pull_requests, quick_read, scratch_sidecars
@@ -123,6 +124,20 @@ def test_a_demo_run_leaves_no_temp_dir_and_clears_those_a_kill_left(tmp_path):
     subprocess.run([sys.executable, "-c", "import scripts.demo_server"], check=True, timeout=60,
                    env={**os.environ, "TMPDIR": str(tmp_path)})
     assert set(tmp_path.iterdir()) == set(kept)
+
+
+def test_the_demo_keeps_its_state_in_its_run_not_the_callers(tmp_path):
+    """Pins, bindings and accounts are the caller's own: screenshots never show them."""
+    where = json.loads(subprocess.run([sys.executable, "-c", """
+import json
+from scripts import demo_server
+from openbus import accounts, scratch, server
+print(json.dumps([str(p) for p in (demo_server.RUN, accounts.store_path(), server._pins(),
+                                   scratch.BINDINGS)]))
+"""], check=True, timeout=60, capture_output=True, text=True,
+        env={**os.environ, "XDG_STATE_HOME": str(tmp_path)}).stdout)
+    run, *paths = map(Path, where)
+    assert all(path.is_relative_to(run) for path in paths), where
 
 
 def test_the_demos_compare_sheet_loads_without_tmux(tmp_path):
