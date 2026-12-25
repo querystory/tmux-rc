@@ -66,7 +66,7 @@ h2 { font-size: 16px; line-height: 1.5; font-weight: 600; }
 a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } /* links into the app (middle-click opens a tab), drawn as the buttons they were: no callout, no selection */
 :is(#notice, #viewer-notice) { flex: none; background: var(--amber-bg); color: var(--amber); font-size: 13px; padding: 8px 16px; }
 #sessions { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-#new-window { background: var(--accent-bg); color: var(--accent); }
+:is(#new-window, #sbs-new) { background: var(--accent-bg); color: var(--accent); }
 .search { margin: 0 20px 16px; display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 0 12px; color: var(--muted); }
 .search input { min-width: 0; width: 100%; height: 44px; background: none; border: 0; outline: none; font-size: 16px; }
 .search input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
@@ -664,8 +664,8 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 /* Sessions: the section's title and its green +; search and the filter on one row under it. */
 #sb-sess { display: flex; align-items: center; min-height: 34px; padding: 6px 14px 0 17px; flex: none; }
 #sb-sess b { padding-right: 8px; font-size: 14px; font-weight: 700; }
-#sb-sess #new-window { flex: none; margin-left: 8px; width: 22px; height: 22px; min-height: 22px; border-radius: 50%; background: var(--accent); color: var(--bg); }
-#sb-sess #new-window svg { width: 14px; height: 14px; stroke-width: 2.6; }
+:is(#sb-sess #new-window, #sbs-new) { flex: none; margin-left: 8px; width: 22px; height: 22px; min-height: 22px; border-radius: 50%; background: var(--accent); color: var(--bg); }
+:is(#sb-sess #new-window, #sbs-new) svg { width: 14px; height: 14px; stroke-width: 2.6; }
 #new-window:not(:disabled):hover { filter: brightness(1.1); }
 #find { display: flex; align-items: center; gap: 6px; margin: 4px 10px 6px; flex: none; }
 #find .search { flex: 1; min-width: 0; margin: 0; padding: 0 2px 0 9px; gap: 9px; background: var(--raised); border-color: transparent; border-radius: 8px; }
@@ -1906,6 +1906,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 /* The page's lines (prs.js): a Ready one's session disc in its pill's place, a tick in select mode;
    its moves and session are in the opened line, so nothing takes width from the title. */
 .prs-view :is(.pr-do, .pr-from) { display: none; }
+.pr-sum { display: none; } .prs-view .pr-sum { display: block; grid-column: 1; line-height: 1.35; overflow-wrap: anywhere; } /* what the user will notice, under the title (the PR's opening sentence) */
 .prs-view .pr-row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } /* a long press selects */
 .pr-disc { position: relative; z-index: 1; flex: none; align-self: center; display: inline-grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 50%; box-sizing: border-box; background: var(--surface); color: var(--muted); }
 .pr-disc > * { grid-area: 1 / 1; }
@@ -1938,7 +1939,7 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
   .pr-wide { display: inline; } .pr-all { display: none; } /* a column for each kind */
   .pr-row > *, .pr-meta > * { grid-row: 1; }
   :is(.pr-s, .pr-disc) { grid-column: 1; justify-self: start; }
-  .pr-row .pr-name { grid-column: 2; }
+  .pr-row .pr-name { grid-column: 2; } .prs-view .pr-sum { grid-row: 2; grid-column: 2 / 6; }
   .pr-code { grid-column: 3; } .pr-tests { grid-column: 4; } .pr-docs { grid-column: 5; }
   .pr-meta > :is(.pr-code, .pr-tests, .pr-docs):has(> b) { display: grid; grid-template-columns: 1fr 1fr; } /* + under +, − under − */
   .pr-meta > :is(.pr-code, .pr-tests, .pr-docs, .pr-wait) { text-align: right; }
@@ -1974,3 +1975,17 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
 #launch-dialog.reviewing #launch-choices svg { visibility: hidden; } #launch-dialog.reviewing #launch-choices [aria-pressed="true"] svg { visibility: visible; color: var(--accent); }
 @media (min-width: 700px) { .cmp { padding: 16px 18px; } .cmp .stale-acts button { flex: 0 1 200px; } .cmp-short { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; } }
 @container (width >= 1000px) { .cmp-short { display: none; } .cmp-table { display: block; margin: 0 -18px; } .cmp-table h4 { margin: 0; padding: 6px 13px; background: var(--raised); } .cmp .cmp-table section { margin-top: 0; } }
+/* The merge nudge (app.js): one Needs-you item for the Ready PRs that have waited, to the PR view. */
+.nudge { display: grid; gap: 2px; margin: 8px; padding: 10px 12px; border: 1px solid var(--amber); border-radius: 8px; background: var(--amber-bg); color: var(--fg); text-decoration: none; }
+.nudge[hidden] { display: none; }
+.nudge b { color: var(--amber); }
+.nudge > svg { display: none; color: var(--amber); }
+#app.rail .nudge:not([hidden]) { order: 4; width: 36px; height: 36px; margin: 6px 0 0; padding: 0; place-content: center; }
+#app.rail .nudge > svg { display: block; }
+#app.rail .nudge > :not(svg) { display: none; }
+.nudge span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-hold { flex-basis: 100%; }
+.pr-hold fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.pr-hold fieldset > div { display: flex; gap: 8px; }
+.pr-held { flex-basis: 100%; margin: 0; color: var(--amber); }
+.pr-hold :is(input, textarea) { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); }
