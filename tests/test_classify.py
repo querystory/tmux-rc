@@ -363,9 +363,12 @@ def test_screen_inferred_omp_drops_a_rejected_questions_tables():
     assert not result.get("question") and not result.get("tables")
 
 
-def test_omp_retry_that_clears_subagents_drops_the_first_reads_roster():
-    first = {"tool": "omp", "activity": "waiting", "waiting_on": "user",
-             "question": {"prompt": "Which color do you prefer?", "answer_style": "text"},
+@pytest.mark.parametrize("rejected", [
+    {"question": {"prompt": "Which color do you prefer?", "answer_style": "text"}},
+    {"rewind": {"entries": [{"text": "old turn"}]}},
+])
+def test_omp_retry_that_clears_subagents_drops_the_first_reads_roster(rejected):
+    first = {"tool": "omp", "activity": "waiting", "waiting_on": "user", **rejected,
              "subagents": [{"label": "scout", "state": "running"}]}
     retry = {"tool": "omp", "activity": "idle", "subagents": [],
              "question": {"prompt": "Which shade?", "answer_style": "text"}}
