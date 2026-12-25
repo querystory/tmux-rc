@@ -587,7 +587,8 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
                 yes = (meter.held.pop((_what(call), rec["pane_id"]), None),  # a key frees none
                        meter.asked.pop(rec["pane_id"], None))
                 if any(yes):
-                    meter.closed[rec["pane_id"]] = meter.nth(request)
+                    meter.closed[rec["pane_id"]] = max(  # a slow older request reopens none
+                        meter.nth(request), meter.closed.get(rec["pane_id"], -1))
                 _pending(meter, request, call)
                 if len(meter.reached) > REQUESTS_KEPT:
                     del meter.reached[next(iter(meter.reached))]

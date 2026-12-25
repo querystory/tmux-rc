@@ -1820,6 +1820,32 @@ def test_only_a_later_request_confirms_and_refusals_never_age_out(monkeypatch):
     assert typed == ["pwd", "boil", "date", "ls"]
 
 
+def test_a_slow_older_request_does_not_reopen_a_finished_one(monkeypatch):
+    """An older request delivering another confirmed text after a later one leaves the
+    refused request in between done: its queued copy must not go out unconfirmed."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(request, text, **args):
+        _run(L._handle_tool_call(ws, session, _FC("type_in_pane", {
+            "pane_id": "%2", "text": text, **args}), _Watcher(), meter, request))
+        return session.responses[-1][1]["status"]
+
+    for request in ("first", "older", "refused", "yes"):  # the order of their handoffs
+        meter.nth(request)
+    meter.reached.update(first="%1", refused="%1")
+    assert send("first", "pwd") == send("refused", "date") == "rejected"
+    _run(L._transcript(ws, meter, "user", "yes, both"))
+    assert send("yes", "date", confirmed=True) == "sent"
+    assert send("older", "pwd", confirmed=True) == "sent"
+    del meter.reached["refused"]  # aged out (REQUESTS_KEPT)
+    assert send("refused", "date") == "rejected"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == ["date", "pwd"]
+
+
 def test_an_enter_behind_a_misquoted_relay_waits(monkeypatch):
     """A relay refused for not carrying the user's words holds its request's separate keys
     back, a draft typed meanwhile notwithstanding; its correction types and submits."""
