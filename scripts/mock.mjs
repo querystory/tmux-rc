@@ -215,8 +215,8 @@ async function check(out) {
         if (await buttons.count() !== data.variants.length) failures.push(`${name}: ${await buttons.count()} option buttons, expected ${data.variants.length}`);
         else for (const [i, v] of [...data.variants.entries()].reverse()) {
           await buttons.nth(i).tap();
-          await page.waitForFunction(([n, label]) => document.querySelectorAll("#options button")[n].ariaPressed === "true"
-            && document.querySelector("#stage iframe").title === label, [i, v.label], { timeout: 5000 })
+          await page.waitForFunction(([n, v]) => document.querySelectorAll("#options button")[n].ariaPressed === "true"
+            && document.querySelector("#stage iframe").dataset.v === v, [i, String(v.name)], { timeout: 5000 })
             .catch(() => failures.push(`${name}: a tap did not show ${v.name}`));
         }
       }

@@ -155,6 +155,7 @@ function boot(M) {
     } else cap.textContent = `${v.label}: ${v.description || ""}`;
     iframe.style.width = fig.style.width = phone.matches ? "100%" : `${width}px`; // the caption may not widen it
     iframe.title = v.label;
+    iframe.dataset.v = v.name; // for mock-check: labels may repeat
     fig.append(cap, iframe);
     const text = await script(v.script);
     if (M.live) {
@@ -179,8 +180,9 @@ function boot(M) {
     document.documentElement.classList.toggle("light", s.theme === "light");
     choice($("#variants"), "Variant", phone.matches ? [] : M.variants.map((v) => [v.name, v.label, v.description]), s.v[0], (v) => set({ v: [v, s.v[1]] }));
     for (const b of $("#options").children) {
-      b.ariaPressed = String(b.dataset.v === s.v[0]);
-      if (b.dataset.v === s.v[0]) b.scrollIntoView({ block: "nearest", inline: "nearest" }); // a swipe may pick one off the row's end
+      const picked = b.dataset.v === String(s.v[0]);
+      b.ariaPressed = String(picked);
+      if (picked) b.scrollIntoView({ block: "nearest", inline: "nearest" }); // a swipe may pick one off the row's end
     }
     choice($("#views"), "View", M.views.map((v) => [v.name, v.label]), s.view, (view) => set({ view }));
     $("#states").replaceChildren(...(M.states || []).map((st) => {
