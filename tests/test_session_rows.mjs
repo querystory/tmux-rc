@@ -43,20 +43,28 @@ test("a row says its state once, and a window number only between twins; the pag
 
 test("a row names its account and tmux session only when there are several, whatever the search", { skip: !browser && "no Playwright", timeout: 240000 }, async () => {
   for (const several of [false, true]) { // one account a provider, and one session; then two Claude accounts, and the fleet's sessions
-    const demo = await browser.startDemo(undefined, several ? { TMUXRC_DEMO_ACCOUNTS: "2" } : {});
+    const demo = await browser.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: several ? "2" : "1" });
     try {
-      const page = await demo.open(browser.PHONE, "light", "", undefined, (p) => several ? null : p.route("**/api/state*", async (route) => {
-        if (/[?&]v=/.test(route.request().url())) return;
-        const response = await route.fetch({ timeout: 60000 }), data = await response.json();
-        for (const pane of data.panes) pane.session = "solo";
-        await route.fulfill({ response, json: data });
-      }));
-      const shown = async () => { await page.waitForTimeout(1000); return Promise.all([".session-chip", ".acct-badge"].map(async (tag) => await page.locator(`.pane-row ${tag}:visible`).count() > 0)); };
-      await page.locator(".pane-row").first().waitFor();
-      assert.deepEqual(await shown(), [several, several]);
-      await page.fill("#search", "api contract diff"); // it and the Needs you rows stay: all one account and session
-      await page.waitForFunction(() => document.querySelectorAll(".pane-row").length <= 3);
-      assert.deepEqual(await shown(), [several, several]);
+      let accounts;
+      const page = await demo.open(browser.PHONE, "light", "", undefined, async (p) => {
+        accounts = p.waitForResponse("**/api/accounts").then((r) => r.finished());
+        if (!several) await p.route("**/api/state*", async (route) => {
+          if (/[?&]v=/.test(route.request().url())) return;
+          const response = await route.fetch({ timeout: 60000 }), data = await response.json();
+          for (const pane of data.panes) pane.session = "solo";
+          await route.fulfill({ response, json: data });
+        });
+      });
+      const row = (title) => page.locator(".pane-row", { has: page.getByText(title, { exact: true }) });
+      const tags = (title) => Promise.all([".session-chip", ".acct-badge"].map((tag) => row(title).locator(tag).isVisible()));
+      await accounts;
+      if (several) await row("api contract diff").locator(".acct-badge").waitFor();
+      else await page.waitForTimeout(1000); // nothing to wait for: time to draw a badge that should not be there
+      assert.deepEqual(await tags("api contract diff"), [several, several]);
+      assert.deepEqual(await tags("migration planner"), [several, false]); // Codex, which has one account either way
+      await page.fill("#search", "api contract diff");
+      await row("migration planner").waitFor({ state: "detached" });
+      assert.deepEqual(await tags("api contract diff"), [several, several]);
     } finally { await demo.close(); }
   }
 });
