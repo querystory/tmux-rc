@@ -735,7 +735,17 @@ export function renderGraphView(root, panes, ctx) {
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented) full(false); }); // an open menu's Esc (the filter's) closes just it
     addEventListener('resize', () => { if (phone()) full(false); }); // a phone has no full screen, nor its toggle (style.css)
     new IntersectionObserver(([e]) => { if (!e.isIntersecting) full(false); }).observe(root);
-    call.lastChild.onclick = e => { const b = e.target.closest('button'); if (b) shown() === hv ? hv.select(b.dataset.id) : g.focus(b.dataset.id); };
+    // A shortcut opens its card with the keyboard there, and Close hands it back to the shortcut.
+    call.lastChild.onclick = e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (shown() === hv) return hv.select(b.dataset.id);
+      g.focus(b.dataset.id);
+      const card = box.querySelector(':scope > .fg-pop');
+      (card?.querySelector('[data-open]') || card?.querySelector('.fg-x'))?.focus();
+      root._from = b;
+    };
+    box.addEventListener('click', e => { if (e.target.closest('.fg-pop .fg-x') && root._from) { const b = root._from; root._from = null; setTimeout(() => b.focus()); } });
     hud.append(modes, lenses, groups, call, stats, legend);
     box.append(stage, hud, tools);
     box.addEventListener('click', e => { if (e.target.closest('.fg-retry')) { hist.retry(days); root._said = null; renderGraphView(root, root._panes, ctx); } }); // a picture still shown keeps its place

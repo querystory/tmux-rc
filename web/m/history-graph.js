@@ -29,7 +29,7 @@ const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, {
     if (![data?.sessions, data?.areas, data?.links].every(Array.isArray) || !data.links.every(l => l.length === 2 && l.every(index))
       || !data.areas.every(a => Array.isArray(a) && a.length === 2 && a.every(x => typeof x === 'string'))
       || !data.sessions.every(s => areas.has(s.area) && [s.size, s.runs, s.last].every(Number.isFinite) && s.size >= 0 && s.runs >= 1 && typeof s.title === 'string'
-        && ['tool', 'account'].every(f => s[f] === undefined || typeof s[f] === 'string') && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
+        && ['tool', 'account', 'account_dir', 'repo', 'branch'].every(f => s[f] === undefined || typeof s[f] === 'string') && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
     return Object.assign(g, { data, text });
   })
   .catch(() => false) // offline, an error, or a page that is not History's (a login, say)
