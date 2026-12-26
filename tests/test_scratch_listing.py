@@ -450,6 +450,10 @@ def test_a_page_whose_writer_moved_changes_the_tag_when_that_writer_stops(tmp_pa
     scratch.opened(tmp_path, [("wip", 0)], 1, writer)  # Recent: by meta.json's pane alone
     assert tag(writer) == tag([{**writer[0], "activity": "idle"}]) != tag([])
     assert tag(writer) != tag([{**writer[0], "birth": "another"}])  # its id, recycled
+    # The kept gallery is drawn again once that pane, not meta.json's, goes quiet
+    monkeypatch.setattr(scratch, "REDRAW", 1e12)
+    drawn = lambda states: scratch.drawn_from(scratch.items(tmp_path), states)  # noqa: E731
+    assert drawn(writer) == drawn(writer) != drawn([{**writer[0], "activity": "idle"}])
 
 
 def test_a_folder_with_only_its_meta_json_is_a_page_being_made(tmp_path, monkeypatch):

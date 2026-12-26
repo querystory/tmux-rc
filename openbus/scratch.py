@@ -452,6 +452,15 @@ def listing(root: Path, *, archived: bool = False) -> list[dict]:
     return items(archive(root)) if archived else items(root)
 
 
+def _coming(i: dict, panes: dict, read) -> str:
+    """How a page in progress is coming along (progress), by the panes as they are now: from
+    what its card last read it from (resolve), else by its meta.json."""
+    pane, birth, named = (_BASIS.get((i["name"], i["inode"]))
+                          or _basis(panes, _open(i, panes, read), i["pane"]))
+    now = panes.get(pane)  # that pane, not another under its recycled id
+    return progress(now if now and now.get("birth") == birth else None, named, i["since"])
+
+
 def tag(listed: list[dict], states: list[dict] = ()) -> str:
     """What the open gallery compares to see that it changed: a folder came, went or
     changed (its page too, say renamed to its index), its thumbnail, title or description
@@ -462,20 +471,14 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
     listing."""
     panes = {s.get("pane_id"): s for s in states}
     read = functools.cache(tmux.proc_stat)  # as _progress reads
-
-    def stopped(i: dict) -> bool:  # as its card last read it (resolve), else by its meta.json
-        pane, birth, named = (_BASIS.get((i["name"], i["inode"]))
-                              or _basis(panes, _open(i, panes, read), i["pane"]))
-        now = panes.get(pane)  # that pane, not another under its recycled id
-        return progress(now if now and now.get("birth") == birth else None, named,
-                        i["since"]) == "stopped"
     return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb"],
                               i["title"], i["description"], i["updating"], i["publish"],
                               i["publish_failed"], i["session_id"] or i["missed"])
                              for i in listed),
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
-                     *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes, read)))
+                     *sorted((i["name"], i["named"], _coming(i, panes, read) == "stopped",
+                              bool(_open(i, panes, read)))
                              for i in listed if i["pending"] or i["updating"]))))
 
 
@@ -489,10 +492,11 @@ def drawn_from(listed: list[dict], states: list[dict], shown=()) -> int:
     they are now, and the REDRAW window it falls in, so what none says (a writer found in
     another pane, or exited, an account) shows within that. What its open copy compares to
     reload is the drawn page's own hash (server._redraw), not this."""
-    moving = [dict(i) for i in listed if i["pending"] or i["updating"]]
-    _progress(moving, states)
+    panes, read = {s.get("pane_id"): s for s in states}, functools.cache(tmux.proc_stat)
     return hash((tag(listed, states), json.dumps(listed, sort_keys=True, default=str),
-                 int(time.time() // REDRAW), tuple((i["name"], i["state"]) for i in moving),
+                 int(time.time() // REDRAW),
+                 tuple((i["name"], _coming(i, panes, read)) for i in listed
+                       if i["pending"] or i["updating"]),
                  tuple(tuple(map(s.get, ("pane_id", "birth", "tool", "session", "title", "label",
                                          "window_name"))) for s in states
                        if s.get("pane_id") in shown)))
