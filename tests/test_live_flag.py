@@ -7,7 +7,6 @@ import os
 import subprocess
 import sys
 
-import pytest
 from fastapi.testclient import TestClient
 
 from openbus import live, server
@@ -52,13 +51,15 @@ def test_version_reports_docs_only_when_served():
     assert c.get("/api/version").json()["docs"] is (c.get("/docs/").status_code == 200)
 
 
-@pytest.mark.parametrize("built", [False, True])
-def test_docs_mounted_needs_index(tmp_path, built):
+def test_docs_mounted_needs_index(tmp_path):
     """An empty build dir must not count: it would mount yet 404 at /docs/. The mount is
-    decided at import, so check it in a fresh interpreter with TMUXRC_DOCS_DIR set."""
-    if built:
-        (tmp_path / "index.html").write_text("docs")
-    probe = "from openbus import server; print(server.DOCS_MOUNTED)"
-    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True,
+    decided at import, so check it in a fresh interpreter with TMUXRC_DOCS_DIR set, before
+    and after the build lands (a reload re-decides it without a second interpreter)."""
+    probe = ("import importlib, pathlib, sys; from openbus import server; "
+             "print(server.DOCS_MOUNTED); "
+             "pathlib.Path(sys.argv[1], 'index.html').write_text('docs'); "
+             "print(importlib.reload(server).DOCS_MOUNTED)")
+    out = subprocess.run([sys.executable, "-c", probe, str(tmp_path)], capture_output=True,
+                         text=True, check=True,
                          env={**os.environ, "TMUXRC_DOCS_DIR": str(tmp_path)}).stdout
-    assert out.strip() == str(built)
+    assert out.split() == ["False", "True"]
