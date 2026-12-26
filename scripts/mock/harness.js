@@ -81,19 +81,21 @@ function boot(M) {
   const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* sandboxed: no storage */ } return v; };
   const key = (k) => `mock:${location.pathname}:${k}`;
   const phone = matchMedia("(max-width: 699px)");
-  const read = (hash) => new URLSearchParams(hash.slice(1)), q = read(location.hash);
+  // The scratch viewer reloads a page for an update at the address first opened, and names the new
+  // frame with the hash writeHash() last told it. Choices the rebuilt mock dropped fall back.
+  const q = new URLSearchParams((window.name.startsWith("#") ? window.name : location.hash).slice(1));
   const names = M.variants.map((v) => v.name);
-  const parse = (q) => ({
-    v: [q.get("v") || names[0], q.get("b") || names[1] || names[0]],
-    view: q.get("view") || M.views[0].name,
+  const known = (value, all, or) => all.includes(value) ? value : or;
+  const s = {
+    v: [known(q.get("v"), names, names[0]), known(q.get("b"), names, names[1] || names[0])],
+    view: known(q.get("view"), M.views.map((v) => v.name), M.views[0].name),
     width: +q.get("w") || widest(M.widths, innerWidth),
     ab: q.get("ab") === "1",
     theme: q.get("theme") || store(key("theme")) || "light", // dark only when asked (the toggle, #theme=dark)
     // A phone starts on the app alone, controls folded into the pill.
     hidden: (q.get("hide") ?? store(key("hidden")) ?? (phone.matches ? "1" : "0")) === "1",
-    state: Object.fromEntries((M.states || []).map((st) => [st.name, q.get(`s.${st.name}`) ?? st.default ?? st.options[0][0]])),
-  });
-  const s = parse(q);
+    state: Object.fromEntries((M.states || []).map((st) => [st.name, known(q.get(`s.${st.name}`), st.options.map(([value]) => value), st.default ?? st.options[0][0])])),
+  };
   let once = {}; // state a frame asked for its next render only (a toast, a sheet left open)
   const variant = (name) => M.variants.find((v) => v.name === name) || M.variants[0];
   const label = (v) => phone.matches && v.short || v.label; // a phone's chips and pill stay small
@@ -176,7 +178,10 @@ function boot(M) {
     document.body.classList.toggle("hidden", s.hidden);
     document.documentElement.classList.toggle("light", s.theme === "light");
     choice($("#variants"), "Variant", phone.matches ? [] : M.variants.map((v) => [v.name, v.label, v.description]), s.v[0], (v) => set({ v: [v, s.v[1]] }));
-    for (const b of $("#options").children) b.ariaPressed = String(b.dataset.v === s.v[0]);
+    for (const b of $("#options").children) {
+      b.ariaPressed = String(b.dataset.v === s.v[0]);
+      if (b.dataset.v === s.v[0]) b.scrollIntoView({ block: "nearest", inline: "nearest" }); // a swipe may pick one off the row's end
+    }
     choice($("#views"), "View", M.views.map((v) => [v.name, v.label]), s.view, (view) => set({ view }));
     $("#states").replaceChildren(...(M.states || []).map((st) => {
       const el = Object.assign(document.createElement("span"), { className: "ctl" });
@@ -211,14 +216,14 @@ function boot(M) {
     once = { ...next };
     set({ view: M.views.some((x) => x.name === view) ? view : s.view, theme: theme || s.theme, state: { ...s.state, ...state } });
   };
-  addEventListener("message", (e) => e.data?.hash && e.source === parent ? set(parse(read(e.data.hash))) : e.data?.mock ? go(e.data.mock) : onKey(e.data?.mockKey));
+  addEventListener("message", (e) => e.data?.mock ? go(e.data.mock) : onKey(e.data?.mockKey));
   addEventListener("keydown", (e) => { if (!e.target.closest("select")) onKey(e.key); });
   // The hash carries the whole state, so a link (or a reload, where storage is sandboxed off) reopens it.
   function writeHash() {
     const hash = new URLSearchParams({ v: s.v[0], b: s.v[1], view: s.view, w: s.width, ab: +s.ab, theme: s.theme, hide: +s.hidden, note: +$("#note").open,
       ...Object.fromEntries(Object.entries(s.state).map(([k, v]) => [`s.${k}`, v])) });
     try { history.replaceState(null, "", `#${hash}`); } catch { location.replace(`#${hash}`); } // an opaque origin may refuse the first
-    if (parent !== window) parent.postMessage({ hash: `#${hash}` }, "*"); // the scratch viewer gives it back after a reload (viewerFrame)
+    if (parent !== window) parent.postMessage({ hash: `#${hash}` }, "*"); // for the scratch viewer to name a reloaded frame with (viewerFrame)
   }
   // A modal dialog: it takes focus, traps it, closes on Escape and hands focus back to Note.
   $("#note").onclose = () => { $("#note-btn").ariaExpanded = "false"; writeHash(); };

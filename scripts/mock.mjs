@@ -209,16 +209,11 @@ async function check(out) {
       if (frames.length !== count || frames.some(([got, asked]) => got !== (viewport === PHONE ? PHONE.width : asked))) {
         failures.push(`${name}: frames ${JSON.stringify(frames)} ([rendered, asked] px), expected ${count}`);
       }
-      // On a phone each option is a tap, and a hash given back (the viewer's, after a reload) picks again.
-      if (name === "phone-hidden" && second) {
-        const picked = (v, how) => page.waitForSelector(`#options [data-v="${v}"][aria-pressed="true"]`, { timeout: 5000 })
-          .catch(() => failures.push(`${name}: ${v} not picked by ${how}`));
-        for (const v of [...data.variants.slice(1), data.variants[0]]) {
-          await page.tap(`#options [data-v="${v.name}"]`);
-          await picked(v.name, "a tap");
-        }
-        await page.evaluate((v) => postMessage({ hash: `#v=${v}` }, "*"), second);
-        await picked(second, "its hash");
+      // On a phone each option is a tap.
+      if (name === "phone-hidden") for (const [i, b] of (await page.locator("#options button").all()).entries()) {
+        await b.tap();
+        await page.waitForFunction((n) => document.querySelectorAll("#options button")[n].ariaPressed === "true", i, { timeout: 5000 })
+          .catch(() => failures.push(`${name}: a tap did not pick ${data.variants[i].name}`));
       }
       console.log(`shot ${path.join(dir, name)}.png`);
       await page.context().close();

@@ -984,7 +984,7 @@ const viewer = $("scratch-viewer");
 // A page that reloads itself (a placeholder, an updating page: scratch_ask.js says so as it does)
 // gets a fresh frame at the page opened, whose first load runs its script again. So does a reload
 // for an update (checkUpdate), scrolled as it was and, a page that says its hash (a mock's
-// options), told it again.
+// options), named with it.
 function viewerFrame(href, title) {
   const old = viewer.querySelector("iframe"), { scrolled, hash } = old?.src === new URL(href, location.href).href ? old : {}; // the same page only
   old?.remove();
@@ -992,8 +992,8 @@ function viewerFrame(href, title) {
     if (++this.loads > 1) { viewerTo = null; paintViewerForm(); return; }
     this.sandbox = "allow-popups allow-popups-to-escape-sandbox";
     if (typeof scrolled === "number") this.contentWindow.postMessage({ scroll: scrolled }, "*"); // scratch_markdown.OUT
-    if (hash) this.contentWindow.postMessage({ hash }, "*"); // scripts/mock/harness.js
   }, loads: 0, scrolled, hash });
+  if (hash) frame.name = hash; // read before its first draw (scripts/mock/harness.js); its src stays the page opened
   frame.addEventListener("load", tellScratch); frame.addEventListener("load", loadRecent); // the visit is in by its load
   $("viewer-form").before(frame); paintViewerForm(); // its Quote chip is the old document's
   viewerVersion = null; paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update
