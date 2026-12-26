@@ -137,10 +137,10 @@ Agents opened PRs faster than the user merged them. So the merge nudge also writ
 list, less what the user held and however new, to work-cap.json beside its store: the count, the
 cap (TMUXRC_WORK_CAP, 10), each PR's pane, and when the export it read was written, so a stalled
 export ages out. Over the cap, on a list under an hour old, its title adds "new work waits", and
-the item shows the pile before any PR has waited twelve hours, with no push. Agents run in a
-vacuum, so tmux-rc cannot stop one opening a PR, and holding sends would block what the user asked
-for; a rule in the machine's own AGENTS.md has agents read the file and land or fix instead. A
-missing file, or one over an hour old, means no cap.
+with none waiting long enough to be told, the item says just that, with no push. Agents
+run in a vacuum, so tmux-rc cannot stop one opening a PR, and holding sends would block what the
+user asked for; a rule in the machine's own AGENTS.md has agents read the file and land or fix
+instead. A missing file, or one over an hour old, means no cap.
 
 ## After a merge
 

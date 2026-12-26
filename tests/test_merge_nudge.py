@@ -209,15 +209,20 @@ def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monke
     assert merge_nudge.load(cap, {})["at"] == 0
 
 
-def test_the_cap_counts_the_ready_list_less_holds_and_shows_before_twelve_hours(tmp_path,
-                                                                                monkeypatch):
+def test_the_cap_counts_only_what_the_user_can_merge_and_shows_with_none_overdue(
+        tmp_path, monkeypatch):
     monkeypatch.setattr(merge_nudge, "CAP", 1)
     nudge, sent = _nudge(tmp_path, [20 * H])
-    nudge.hold("example-org/shop", 3, "a", "Split it first", None)
-    _look(nudge, _pr(1, since=19 * H), _pr(2, since=19 * H), _pr(3, since=19 * H),
-          _pr(4, since=19 * H, group="more"), _pr(5, since=19 * H, state="merging"))
+    nudge.hold("example-org/shop", 3, "a", "", None)
+    new = {"since": 19 * H}
+    _look(nudge, _pr(1, **new), _pr(3, **new), _pr(4, group="more", **new),
+          _pr(5, state="merging", **new))
     assert [p["pr"] for p in merge_nudge.load(tmp_path / "work-cap.json", {})["prs"]] == [
-        "example-org/shop#1", "example-org/shop#2"]
-    assert sent == [] and nudge.shown == {  # none twelve hours old: shown, not pushed
-        "title": "2 PRs are ready: merge or say why not; new work waits",
-        "titles": ["#1 Change 1", "#2 Change 2"]}
+        "example-org/shop#1"]  # not the held, the folded or the merging one
+    assert nudge.shown is None
+    _look(nudge, _pr(1, **new), _pr(2, **new), _pr(3, **new))
+    assert nudge.shown == {"title": "2 PRs are ready: new work waits",
+                           "titles": ["#1 Change 1", "#2 Change 2"]}
+    assert not sent  # none is overdue: no push
+    nudge.hold("example-org/shop", 2, "a", "", None)
+    assert nudge.shown is None  # back under the cap
