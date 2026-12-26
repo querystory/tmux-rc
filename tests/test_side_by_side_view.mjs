@@ -298,14 +298,13 @@ test("opening the view reads each entry once, and shows no state it does not kno
   const api = await shared();
   try {
     const asked = [];
-    let answer;
-    const go = new Promise((r) => { answer = r; });
+    let answer, three;
+    const go = new Promise((r) => { answer = r; }), read = new Promise((r) => { three = r; });
     const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
-      await page.route("**/api/side-by-side/*/*", (r) => { asked.push(r.request().url().slice(-1)); return r.fallback(); });
+      await page.route("**/api/side-by-side/*/*", (r) => { asked.push(r.request().url().slice(-1)) === 3 && three(); return r.fallback(); });
     });
     await page.click("#side-by-side");
-    await page.waitForSelector(".sbs-entry .sbs-pages");
-    await page.waitForTimeout(500);
+    await read; // the view's three readings, however slow the server: one twice would be among them
     assert.deepEqual(asked.sort(), ["0", "1", "2"]);
 
     const link = await page.context().newPage(); // a link, before anything has been read
@@ -820,7 +819,6 @@ test("New comparison opens New session's sheet comparing, from the only run and 
         await page.click("#sbs-new");
         await page.waitForSelector("#launch-dialog.comparing[open]");
         assert.equal(await page.textContent("#launch-title"), "Compare agents");
-        await page.close();
       }
     }
   } finally { await api.close(); }
