@@ -281,8 +281,9 @@ def test_no_bundled_shell_means_no_shot(tmp_path, monkeypatch):
 
 def test_each_folder_version_is_worked_once(tmp_path, monkeypatch):
     done = []
-    monkeypatch.setattr(S, "shoot", lambda url, out, root, at, inode=0: done.append(("shot", url)))
-    monkeypatch.setattr(S, "describe", lambda meta, page, title, *_: done.append(("said", title)))
+    # each made its sidecar: then the folder's copy is synced again
+    monkeypatch.setattr(S, "shoot", lambda url, *_a, **_k: not done.append(("shot", url)))
+    monkeypatch.setattr(S, "describe", lambda _m, _p, title, *_: not done.append(("said", title)))
     monkeypatch.setattr(S, "_tried", set())
     monkeypatch.setattr(S, "_done", set())
     monkeypatch.setattr(S, "browser", lambda: "/bundled/shell")
@@ -307,6 +308,22 @@ def test_each_folder_version_is_worked_once(tmp_path, monkeypatch):
     assert len(done) == 5
     S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path), describe=False)
     assert S._worker is None  # nothing new to do
+
+
+def test_a_thumbnail_asked_for_alone_still_leaves_the_description_to_ask(tmp_path, monkeypatch):
+    done = []
+    monkeypatch.setattr(S, "shoot", lambda *_a, **_k: done.append("shot"))
+    monkeypatch.setattr(S, "describe", lambda *_: done.append("said"))
+    monkeypatch.setattr(S, "_tried", set())
+    monkeypatch.setattr(S, "_done", set())
+    monkeypatch.setattr(S, "browser", lambda: "/bundled/shell")
+    _page(tmp_path)
+    for describe in (False, True):  # the gallery drawn before its first visit, then the visit
+        S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path), describe=describe,
+                then=lambda _i: done.append("then"))
+        while (worker := S._worker) is not None:
+            worker.join()
+    assert done == ["shot", "said"]  # neither wrote anything: its copy is not synced again
 
 
 def test_a_worker_that_cannot_serve_lets_the_next_listing_start_another(tmp_path, monkeypatch):

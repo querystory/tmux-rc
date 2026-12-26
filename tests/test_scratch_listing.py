@@ -327,7 +327,9 @@ def test_indexed_opens_only_the_entries_asked_for(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
     when = "2026-01-01T10:00:00Z"
     for sid, parent in (("a", None), ("sub", "a"), ("other", None)):
-        _entry(tmp_path / "index", "claude", sid, "/none", when, when, parent)
+        _entry(tmp_path / "moved", "claude", sid, "/none", when, when, parent)
+    (tmp_path / "index").mkdir()  # a harness's history moved to another disk, linked back
+    (tmp_path / "index" / "claude").symlink_to(tmp_path / "moved" / "claude")
     real, opened = Path.open, []
     monkeypatch.setattr(Path, "open", lambda p, *a: opened.append(p.stem) or real(p, *a))
     assert set(agent_history.indexed(["a", "sub", "gone"])) == {"a", "sub"}
@@ -543,7 +545,8 @@ def test_an_updating_page_keeps_its_thumbnail_and_says_so(tmp_path, monkeypatch)
     assert not items["done"]["updating"]
     assert items["done"]["pane"] == "%1"  # an update just finished: its reviser still named
     card = scratch._card(items["rev"])
-    assert 'thumb.webp" alt="" loading="lazy"><span class="badge working">Updating</span>' in card
+    assert (f'rev/thumb.webp?v={items["rev"]["thumb_id"]}" alt="" loading="lazy">'
+            '<span class="badge working">Updating</span>') in card  # the app's URL (thumbed)
     assert 'aria-label="rev: Updating">rev</a>' in card
     assert '<span class="badge stopped">Update stopped</span>' in scratch._card(items["gone"])
     assert "badge" not in scratch._card(items["done"]) and "aria-label" not in scratch._card(
@@ -817,10 +820,16 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
         (tmp_path / name / "thumb.webp").write_bytes(b"RIFF")
         os.utime(tmp_path / name / "thumb.webp", (now, now))
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
-    assert [m["thumb"] for m in made] == [f"status/thumb.webp?v={int(now)}", None]
-    os.utime(tmp_path / "status" / "thumb.webp", (now + 5, now + 5))  # shot again: a new URL
+    def shot() -> int:
+        return (tmp_path / "status" / "thumb.webp").stat().st_ctime_ns
+
+    first = shot()
+    assert [m["thumb"] for m in made] == [f"status/thumb.webp?v={first}", None]
+    # shot again, dated as before (by its edit): a new URL all the same
+    (tmp_path / "status" / "thumb.webp").write_bytes(b"RIFF again")
+    os.utime(tmp_path / "status" / "thumb.webp", (now, now))
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
-    assert made[0]["thumb"] == f"status/thumb.webp?v={int(now) + 5}"
+    assert made[0]["thumb"] == f"status/thumb.webp?v={shot()}" != f"status/thumb.webp?v={first}"
 
 
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):

@@ -227,9 +227,15 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
     `only` these sessions', by file name, opens no other: each of thousands of opens waits
     on the GIL in a busy daemon."""
     root = root or Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
-    for path in (root / "index").glob("*/**/*.md"):
-        if only is not None and path.stem not in only:
-            continue
+    # os.walk, not Path.glob: a third of the time over thousands of entries, for every gallery.
+    # Each harness's folder a walk of its own, so one linked elsewhere is still read.
+    try:
+        harnesses = [e.path for e in os.scandir(root / "index") if e.is_dir()]
+    except OSError:  # no index yet
+        harnesses = []
+    paths = (Path(d, f) for h in harnesses for d, _, files in os.walk(h)
+             for f in files if f.endswith(".md") and (only is None or f[:-3] in only))
+    for path in paths:
         meta = {}
         try:
             with path.open() as f:

@@ -72,7 +72,7 @@ if not server._scratch_dir:
 # name that is a path is refused whole; Delete empties the archive, then the link 404s.
 act = lambda action, *names: c.post("/api/scratch", json={"action": action, "names": names})
 root = server.Path(server._scratch_dir)
-tag = lambda: server.scratch.tag(server.scratch.listing(root))
+tag = lambda: server.re.search(r"seen=(-?[0-9]+)&", c.get("/scratch/").text)[1]  # as it asks
 before = tag()
 print(int(act("archive", "viewed").json() == {"done": ["viewed"]}))
 print(int('data-name="viewed"' not in c.get("/scratch/").text
@@ -175,6 +175,70 @@ server.app.state.watcher.states = [{"pane_id": "%1"}]
 (rev.parent / "mine" / "meta.json").write_text('{"title": "Mine", "pane": "%1"}')
 links = [p["href"] for p in c.get("/api/panes/%251/scratch").json()]
 print(starting, ask(), int(links == ["mine/"]), c.get("/api/panes/%259/scratch").status_code)
+# A thumbnail asked for by its version (the gallery's, the app's) is kept for good by the
+# browser alone, still sandboxed; its bare name, an old version or a missing one is not
+(root / "sub" / "thumb.webp").write_bytes(b"RIFF")
+(root / "sub" / "img").mkdir()
+os.link(root / "sub" / "thumb.webp", root / "sub" / "img" / "thumb.webp")  # one inode: one v
+v = os.stat(root / "sub" / "thumb.webp").st_ctime_ns
+kept = lambda u: c.get(u).headers["cache-control"] == "private, max-age=31536000, immutable"
+server._redraw()
+print(int(kept(f"/scratch/sub/thumb.webp?v={v}") and not kept("/scratch/sub/thumb.webp")
+          and c.get(f"/scratch/sub/thumb.webp?v={v}").content == b"RIFF"
+          and not kept("/scratch/sub/thumb.webp?v=1") and not kept("/scratch/nope/thumb.webp?v=1")
+          and not kept(f"/scratch/sub/img/thumb.webp?v={v}")  # a page's own image
+          and f"sub/thumb.webp?v={v}" in c.get("/scratch/").text
+          and c.get(f"/scratch/sub/thumb.webp?v={v}").headers["content-security-policy"] == csp))
+# Unwatched, an open gallery's check reads the folder: a page landing since is a change
+was = tag()
+(root / "landed").mkdir()
+(root / "landed" / "index.html").write_text("<title>Landed</title>")
+print(int(c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif"))
+# Its tag goes into its script alone: a card saying the placeholder keeps its words
+(root / "said").mkdir()
+(root / "said" / "index.html").write_text("<title>seen=LISTING_TAG</title>")
+g = c.get("/scratch/").text
+print(int(">seen=LISTING_TAG</a>" in g and "seen=LISTING_TAG&" not in g))
+# The gallery is drawn once per change in what it shows, never by a visit but the first
+# while scratch is watched (here an index that reads the disk)
+server.app.state.scratch_index = SimpleNamespace(root=root, active=True, listing=lambda **k:
+                                                 server.scratch.listing(root, **k))
+drawn, draw = [], server.scratch.page
+server.scratch.page = lambda *a, **k: drawn.append(1) or draw(*a, **k)
+server.scratch.REDRAW = 1e12  # no timed redraw mid-check
+server._redraw()
+n = len(drawn)
+c.get("/scratch/")
+server._redraw()
+quiet = len(drawn) - n
+(root / "sub" / "meta.json").write_text('{"title": "Renamed", "created": "2020-01-02T00:00:00Z"}')
+with server._drawing:  # a draw under way: a visit gets the page last drawn, at once
+    stale = "Renamed" not in c.get("/scratch/").text
+server._redraw()
+g = c.get("/scratch/").text  # its date too, which the listing's tag never read
+print(quiet, int(stale and "Renamed" in g and 'data-t="1577923200"' in g), len(drawn) - n)
+# The open copy's check sees any change its cards show: a date alone (which the listing's tag
+# never read), or an account's badge found while drawing
+was = tag()
+(root / "sub" / "meta.json").write_text('{"title": "Renamed", "created": "2021-01-02T00:00:00Z"}')
+server._redraw()
+dated, was = c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif", tag()
+server.accounts.report = lambda *_: {"profiles": [{"name": "Work", "color": "blue",
+                                                   "panes": ["%1"], "dir": "/w"}]}
+server._gallery.pop("key")  # read as it is drawn: else within the REDRAW window
+server._redraw()
+print(int(dated and c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif"
+          and ">Work</span>" in c.get("/scratch/").text))
+# Drawn ahead of a visit, it asks for thumbnails alone: a description (the model) is asked for
+# by the visit, as before
+asks = []
+server.app.state.watcher.use_llm = True
+server.scratch_sidecars.queue = lambda _r, _w, _l, describe=True, then=None: asks.append(describe)
+server._gallery.clear()
+server._redraw()
+warm = list(asks)
+c.get("/scratch/")
+print(int(warm == [False] and asks == [False, True]))
 """
 
 
@@ -217,7 +281,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 1, 0, 1, 1, 1, 1]
 
 
 def test_scratch_is_off_unless_configured(tmp_path):

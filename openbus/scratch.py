@@ -234,6 +234,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
     sidecars = {str(folder / name) for name in SIDECARS}  # its own, not a page's images/thumb.webp
     files = [(at, f) for at, f in files if f not in sidecars]
     meta, thumb, names = _meta(folder), folder / "thumb.webp", {f for _, f in files}
+    shot = inside(thumb, folder) and thumb.is_file() and thumb.stat()
     read, meta = meta is not None, meta or {}
     if not (files or meta):
         return None
@@ -275,7 +276,8 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet
-            "thumb": inside(thumb, folder) and thumb.is_file() and thumb.stat().st_mtime}
+            "thumb": shot and shot.st_mtime,  # dated by the edit it shows (scratch_sidecars)
+            "thumb_id": shot and shot.st_ctime_ns}  # which shot it is: each is written anew
 
 
 def read(root: Path, folder: Path, files: list | None = None, *,
@@ -474,6 +476,25 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                      # and its meta.json rewritten (another agent took it over) or its pane back
                      *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes)))
                              for i in listed if i["pending"] or i["updating"]))))
+
+
+REDRAW = 300  # seconds: how stale the gallery may be on what drawn_from cannot see
+
+
+def drawn_from(listed: list[dict], states: list[dict], shown=()) -> int:
+    """What the kept gallery's page is drawn from, as one value, to draw it again only once
+    that changed: every card's fields and what tag reads, how each page in progress is coming
+    along (working or quiet, which tag leaves out), the panes its cards linked (`shown`) as
+    they are now, and the REDRAW window it falls in, so what none says (a writer found in
+    another pane, or exited, an account) shows within that. What its open copy compares to
+    reload is the drawn page's own hash (server._redraw), not this."""
+    moving = [dict(i) for i in listed if i["pending"] or i["updating"]]
+    _progress(moving, states)
+    return hash((tag(listed, states), json.dumps(listed, sort_keys=True, default=str),
+                 int(time.time() // REDRAW), tuple((i["name"], i["state"]) for i in moving),
+                 tuple(tuple(map(s.get, ("pane_id", "birth", "tool", "session", "title", "label",
+                                         "window_name"))) for s in states
+                       if s.get("pane_id") in shown)))
 
 
 def prepare(listed: list[dict]) -> list[dict]:
@@ -962,24 +983,31 @@ def thumbed(i: dict) -> dict:
     """A page as the app links it, with its thumbnail if one shows this page (a pending
     folder's is an earlier page's, as on its card), named by when it was shot so a new shot
     is fetched anew."""
-    return {**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
-            if i["thumb"] and not i["pending"] else None}
+    return {**_link(i, i["updated"]),
+            "thumb": _thumb(i) if i["thumb"] and not i["pending"] else None}
 
 
-def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
+def _thumb(i: dict) -> str:
+    """Its thumbnail's URL, named by which shot it is: kept for good (server.no_cache), so the
+    gallery, side by side and the app share one download, and a new shot is a new URL."""
+    return f'{i.get("under", "")}{quote(i["name"])}/thumb.webp?v={i["thumb_id"]}'
+
+
+def page(root: Path, states: list[dict], profiles: list[dict], style: Path,  # noqa: PLR0913
          pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
          *, archived: bool = False, publishing: bool = False,
-         listed: list[dict] | None = None) -> str:
+         listed: list[dict] | None = None, seen: str | None = None) -> str:
     """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
     agent-history entry is in (live.running_pane), `sidecars` what queues the missing
     thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
     `archived`, the archive's instead (an archived page is still served at its link);
-    `publishing`, with Publish and Unpublish (scratch_publish.configured)."""
+    `publishing`, with Publish and Unpublish (scratch_publish.configured); `seen`, the tag the
+    open gallery compares, if not tag's."""
     listed = listing(root, archived=archived) if listed is None else listed
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
     unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
     resolve(listed, states, profiles, pane_of)
-    seen = tag(unresolved, states)  # by the panes resolve read each card from
+    seen = seen or tag(unresolved, states)  # by the panes resolve read each card from
     for i in listed if archived else ():  # its own link: the name may be taken again since
         i["under"] = f"{scratch_markdown.ARCHIVE}/"
         i["href"] = i["under"] + i["href"]
@@ -1029,8 +1057,7 @@ def _card(i: dict) -> str:
     wait = label if i["pending"] else i.get("shot") == "pending" and "Making a preview…"
     # A pending folder's thumbnail is an earlier page's: its state shows instead, until the
     # page lands and is shot, which the open gallery sees (its tag) and reloads to show.
-    src = f'{i.get("under", "")}{quote(i["name"])}/thumb.webp'
-    thumb = (f'<img src="{src}" alt="" loading="lazy">'
+    thumb = (f'<img src="{_thumb(i)}" alt="" loading="lazy">'
              if i["thumb"] and not i["pending"]
              else f'<span class="{i["state"] if i["pending"] else ""}">{wait}</span>'
              if wait else "No preview") + (  # an update: the page so far, with a badge

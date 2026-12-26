@@ -188,6 +188,9 @@ PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c"
 WIDE = PIXEL[:6] + b"\x02" + PIXEL[7:]
 
 
+IMMUTABLE = "private, max-age=31536000, immutable"
+
+
 class Files(StaticFiles):
     """scratch's files, with a .md served as its page (`?raw` for the file itself), a
     folder's index.md as its index when it has no index.html, and, while it has neither,
@@ -220,8 +223,16 @@ class Files(StaticFiles):
 
     async def get_response(self, path, scope):
         response = await self._response(path, scope)
-        if "download" not in parse_qs(scope["query_string"].decode()):
+        query = parse_qs(scope["query_string"].decode())
+        if "download" not in query:
             ranged = any(k == b"range" for k, _ in scope["headers"])  # a FileResponse's own
+            # A folder's thumbnail asked for by the shot it is (scratch._thumb), as this very
+            # lookup found it: kept for good, by the browser alone (server.no_cache).
+            st, parts = getattr(response, "stat_result", None), Path(path).parts
+            if (st and response.status_code == 200 and query.get("v") == [str(st.st_ctime_ns)]
+                    and len(parts) == 2 + (parts[:1] == (ARCHIVE,))  # a folder's own
+                    and Path(response.path).name == parts[-1] == "thumb.webp"):  # the file sent
+                response.headers["cache-control"] = IMMUTABLE
             return response if ranged else await _out(response)
         if response.status_code == 202:  # nothing to save yet (a placeholder): stay on the app
             return Response(status_code=204)
