@@ -1,5 +1,5 @@
 {
-  "description": "An invented fleet for Live Mode replays: four repos of a fictional org, the states that confused routing (a long-idle pane on the same topic as the active one, generic titles, a pending question beside an idle pane), and PR lines to answer fleet questions from.",
+  "description": "An invented fleet for Live Mode replays: four repos of a fictional org, the states that confused routing (a long-idle pane on the same topic as the active one, generic titles, a pending question beside an idle pane, a pane waiting on its own background work), and PR lines to answer fleet questions from.",
   "panes": [
     {"pane_id": "%1", "label": "lantern search", "title": "lantern search", "tool": "claude",
      "session": "lantern", "window_index": "1", "pane_index": "0", "cwd": "~/src/lantern",
@@ -22,7 +22,8 @@
      "tool": "claude", "session": "tidepool", "window_index": "1", "pane_index": "0",
      "cwd": "~/src/tidepool", "activity": "waiting",
      "headline": "Asking whether to bump to 2.4.0 and tag the release",
-     "question": "Bump the version to 2.4.0 and tag the release?", "menu": ["Yes", "No"],
+     "question": "Bump the version to 2.4.0 and tag the release?",
+     "ask": "Bump tidepool to 2.4.0 and tag the release?", "menu": ["Yes", "No"],
      "prs": [{"repo": "example-org/tidepool", "number": 57}],
      "screen": "● All checks passed on main.\n\n Bump the version to 2.4.0 and tag the release?\n ❯ 1. Yes\n   2. No"},
     {"pane_id": "%5", "label": "kiln cache", "title": "kiln cache", "tool": "omp",
@@ -52,6 +53,19 @@
      "session": "tidepool", "window_index": "3", "pane_index": "0", "cwd": "~/src/tidepool",
      "activity": "idle", "idle_seconds": 360,
      "summary": "Wrote tests for the notification inbox sort order; two are flaky",
-     "screen": "● 14 passed, 2 flaky (sort_by_unread, sort_ties).\n\n❯ "}
+     "screen": "● 14 passed, 2 flaky (sort_by_unread, sort_ties).\n\n❯ "},
+    {"pane_id": "%11", "label": "attention heatmap", "title": "attention heatmap",
+     "tool": "claude", "session": "kiln", "window_index": "3", "pane_index": "0",
+     "cwd": "~/src/kiln", "activity": "waiting", "waiting_on": "external",
+     "headline": "Waiting for the heatmap render to finish",
+     "summary": "Started rendering the heatmap of which shelves need the most attention",
+     "screen": "● The render runs in the background; I'll report when it finishes.\n\n❯ "},
+    {"pane_id": "%12", "label": "harvest sync", "title": "harvest sync", "tool": "codex",
+     "session": "orchard", "window_index": "5", "pane_index": "0", "cwd": "~/src/orchard",
+     "activity": "waiting", "waiting_on": "user",
+     "headline": "Asking which harvest feed to keep",
+     "question": "Keep the hourly feed or the nightly one?",
+     "ask": "Keep the hourly harvest feed or the nightly one?",
+     "screen": "• Both feeds load. Keep the hourly feed or the nightly one?\n\n› "}
   ]
 }
