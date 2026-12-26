@@ -84,7 +84,7 @@ IDLE_RECAPTURE_SECONDS = 30.0
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 217
+CARD_VERSION = 218
 # LLM parse cadence. We poll pane metadata every tick and reuse the previous capture on
 # settled silent panes between periodic reconciliations (IDLE_RECAPTURE_SECONDS),
 # capturing whenever activity, geometry/mode, tty echo state, or input may have changed
@@ -1689,11 +1689,19 @@ class Watcher:
         """A capture's hash, as _tick_pane keys its parses. The screen alone: a checkpoint
         keeps its clocks across a parser change, and only its card is versioned
         (_card_version). With a `question` that has rows of its own (classify.question_rows),
-        only those, verbatim: the normalized screen can't tell "sleep 10s" from
-        "sleep 20s", and an answer token must, yet output still streaming above the menu
-        must not make it look stale."""
+        only those, laid out at any width (fit.answer_key): the normalized screen can't tell
+        "sleep 10s" from "sleep 20s", and an answer token must, while output streaming above
+        the menu or a fit-width resize redrawing its rules and wraps must not make it look
+        stale."""
         rows = question_rows(question, text) if isinstance(question, dict) else ""
-        return hashlib.sha256((rows or _fingerprint(text)).encode()).hexdigest()
+        key = fit.answer_key(rows) if rows else _fingerprint(text)
+        # A last option ending in a bar of its own can't be told from its box's border once
+        # the padding goes: keep the rows verbatim, at the cost of a reparse on a resize.
+        options = question.get("options") if rows else None  # unvalidated model output
+        if isinstance(options, list) and options and str(options[-1]).rstrip().endswith(
+                fit._GUTTERS):  # noqa: SLF001
+            key = rows
+        return hashlib.sha256(key.encode()).hexdigest()
 
     @property
     def _card_version(self) -> str:
@@ -2131,18 +2139,23 @@ class Watcher:
             # half done the pane holds its last reading (nothing moved, nothing to parse or
             # checkpoint); the look after that checks the settled screen against it, and
             # anything new (a question that arrived meanwhile) is the app's own. Read as usual:
-            # a screen never parsed or still unread, and a pending question, whose answer is
-            # checked against the rows on screen.
+            # a screen never parsed or still unread, and a pending question other than a menu
+            # (its picker digest or text prompt still depends on the layout). A menu survives
+            # a pure reflow only while its reflow-invariant frame_fp still matches.
             phase = fit.just_resized(pane.id, looked)
             parsed = self._prev_fp.get(pane.id)
             hold = False
+            held = self._state.get(pane.id) or {}
+            held_q = held.get("question")
             if phase and parsed is not None and parsed == self._seen_fp.get(pane.id) \
-                    and not (self._state.get(pane.id) or {}).get("question"):
+                    and (not held_q or (isinstance(held_q, dict)
+                                        and held_q.get("answer_style") == "menu")):
                 hist = self.snapshots.get(pane.id)
                 last = _snap_text(hist[-1]) if hist else ""
                 if phase == "redraw":
                     hold, moved = True, False
-                elif _reflowed(text, last):
+                elif _reflowed(text, last) and (
+                        not held_q or self.frame_fp(text, held_q) == held.get("frame")):
                     self._prev_fp[pane.id] = fp
                     moved = False
                 else:
