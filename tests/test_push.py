@@ -797,6 +797,7 @@ def _send_app(monkeypatch, watcher):
     monkeypatch.setattr(server.tmux, "list_panes", lambda: [
         Pane("work", "0", "Build", "0", "%1", "node", "t", "/x")])
     monkeypatch.setattr(server.tmux, "prefix_key", lambda: "C-b")
+    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)  # the fake screen never redraws
     sent = []
     def send(_pane, keys, **kwargs):
         assert kwargs["expected_pid"] == "123"  # bound to the incarnation the token names
@@ -1087,7 +1088,8 @@ def test_a_change_in_recent_scratch_wakes_every_open_app_once(tmp_path):
     assert watcher.nudged == 1
 
 
-def test_a_recent_read_held_up_delays_no_alert(tmp_path):
+def test_a_recent_read_held_up_delays_no_alert(tmp_path, monkeypatch):
+    monkeypatch.setattr(push, "TICK_SECONDS", 0.01)
     held, started, ran = threading.Event(), threading.Event(), []
 
     def recent():  # held up on a folder's lock, say
@@ -1102,10 +1104,12 @@ def test_a_recent_read_held_up_delays_no_alert(tmp_path):
     async def run():
         service.start()
         try:
-            await asyncio.sleep(2.5)
-            assert started.is_set()  # Recent is held...
-            assert ran.count("evaluate") >= 2  # ...and alerts and the Ready scan still ran
-            assert "landed" in ran
+            # Recent is held, and alerts and the Ready scan still run
+            for _ in range(500):
+                if started.is_set() and ran.count("evaluate") >= 2 and "landed" in ran:
+                    break
+                await asyncio.sleep(0.01)
+            assert started.is_set() and ran.count("evaluate") >= 2 and "landed" in ran
         finally:
             held.set()
             await service.stop()

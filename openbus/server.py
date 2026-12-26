@@ -45,7 +45,7 @@ from urllib.parse import parse_qs, quote, urlencode
 # and every parse fails. Real environment vars still win over .env (override=False).
 from dotenv import load_dotenv
 
-from .config import FROM_CHECKOUT, WEB_DIR, dotenv_path, json_list
+from .config import FROM_CHECKOUT, WEB_DIR, dotenv_path, env_flag, json_list
 
 # One spelling of the package dir and the dir above it, reused for .env / web/ / docs
 # resolution below. In a source checkout the parent is the repo root; in an installed
@@ -676,7 +676,7 @@ async def lifespan(app: FastAPI):
 
 # FastAPI's interactive docs load third-party JavaScript on the terminal-control
 # origin. Opt in for development; the JSON schema remains available without scripts.
-_api_docs = os.environ.get("TMUXRC_API_DOCS", "").strip().lower() in ("1", "true", "yes", "on")
+_api_docs = env_flag("TMUXRC_API_DOCS")
 # Swagger UI moves off /docs to /apidocs so /docs belongs to the Hugo docs site.
 # auto_configure off: FastAPI would otherwise attach its own OTLP exporters, from the
 # OTEL_* env the session shares with Claude Code, and ship every request span, metric and
@@ -3729,9 +3729,7 @@ def main() -> None:
     # Parse it as a real boolean — a bare `!= "0"` would read TMUXRC_RELOAD=false (or an
     # empty value from a `.env` line) as truthy and force a reloader onto immutable
     # site-packages on a wheel install.
-    reload = os.environ.get(
-        "TMUXRC_RELOAD", "1" if FROM_CHECKOUT else "0"
-    ).strip().lower() in ("1", "true", "yes", "on")
+    reload = env_flag("TMUXRC_RELOAD", "1" if FROM_CHECKOUT else "0")
     # proxy_headers=False: uvicorn's default rewrites request.client from
     # X-Forwarded-For on loopback connections — and the tunnel relay forwards Cloud
     # Run's XFF, so legit tunnel requests LOOKED like they came from the relay's IP and

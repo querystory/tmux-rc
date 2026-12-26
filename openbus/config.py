@@ -83,6 +83,11 @@ def dotenv_path() -> Path:
     return repo if repo.exists() else Path.home() / ".config/tmux-rc/.env"
 
 
+def env_flag(var: str, default: str = "") -> bool:
+    """A boolean env var: 1/true/yes/on (any case, padded) is on; anything else is off."""
+    return os.environ.get(var, default).strip().lower() in ("1", "true", "yes", "on")
+
+
 def json_list(var: str, default: list, coerce: Callable[[dict], object]) -> list:
     """Parse `var` (inline JSON list or a path to one), passing each dict entry through
     `coerce` — which raises on anything malformed. A broken config must never brick the

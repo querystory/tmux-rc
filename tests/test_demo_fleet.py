@@ -113,28 +113,32 @@ def test_restore_offer_shows_every_default_and_a_refusal(tmp_path, monkeypatch):
     assert set(panes.values()) == {(True, None)}
 
 
-def test_a_demo_run_leaves_no_temp_dir_and_clears_those_a_kill_left(tmp_path):
+def test_a_demo_run_starts_without_tmux_on_its_port_and_leaves_no_temp_dir(tmp_path):
+    # One child, as each costs a whole import of the server and a seeded fleet: it clears
+    # the runs a kill left, trusts browsers on the port it was given, answers the compare
+    # sheet from the demo's own accounts, and removes its own run.
     gone = subprocess.Popen(["true"])
     gone.wait()
     killed, *kept = (tmp_path / f"tmux-rc-demo-{pid}-x"  # a live one's, or none at all
                      for pid in (gone.pid, os.getpid(), "9" * 20, "scratch"))
     for run in (killed, *kept):
         (run / "scratch-x").mkdir(parents=True)
-    subprocess.run([sys.executable, "-c", "import scripts.demo_server"], check=True, timeout=60,
-                   env={**os.environ, "TMPDIR": str(tmp_path)})
-    assert set(tmp_path.iterdir()) == set(kept)
-
-
-def test_the_demos_compare_sheet_loads_without_tmux(tmp_path):
     asked = subprocess.run([sys.executable, "-c", """
-import json
+import json, sys, uvicorn
+from openbus.browser_security import BrowserOriginMiddleware
 from scripts import demo_server
-demo_server.install()
 from openbus import server
+uvicorn.run = lambda app, **kw: print(('http', '127.0.0.1', kw['port'])
+                                      in BrowserOriginMiddleware(app).origins)
+sys.argv = ['demo_server', '19234']
+demo_server.main()
 print(json.dumps(server.side_by_side_source(server.SourceBody(cwd="/work/shop-api"))))
 """], check=True, timeout=60, capture_output=True, text=True,
                            env={**os.environ, "TMPDIR": str(tmp_path)})
-    assert set(json.loads(asked.stdout.splitlines()[-1])["accounts"]) == {"claude", "codex"}
+    trusted, sheet = asked.stdout.splitlines()[-2:]
+    assert trusted == "True"
+    assert set(json.loads(sheet)["accounts"]) == {"claude", "codex"}
+    assert set(tmp_path.iterdir()) == set(kept)
 
 
 def test_the_showcase_read_quotes_its_pages(tmp_path):
