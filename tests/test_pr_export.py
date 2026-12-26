@@ -195,6 +195,10 @@ def test_the_decisions_are_the_bullets_under_their_heading():
     got = pr_export.decided(body)
     assert got[:2] == ["Kept the old schedule file: two jobs still read it", "Named it dawn"]
     assert len(got) == 3 and len(got[2]) == 300 and got[2].endswith("…")
+    nested = ("> ### Decided without asking\n> - A quoted example\n\n### Decided without asking\n\n"
+              "- Kept it<br>for now[^1]\n    - only on main\n\n    Until June.\n\n"
+              "#12 tracks it.\n\n- Named it\n\n[^1]: A footnote.")
+    assert pr_export.decided(nested) == ["Kept it for now only on main Until June.", "Named it"]
     many = "### Decided without asking\n\n" + "".join(f"- Choice {n}\n" for n in range(12))
     assert pr_export.decided(many)[-1] == "2 more in its description"
     assert pr_export.decided("Beds water at dawn.") == []

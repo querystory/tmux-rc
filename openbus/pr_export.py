@@ -255,40 +255,53 @@ def impact(body: str) -> list[dict] | None:
 
 class _Decided(HTMLParser):
     """The list items under a "Decided without asking" heading, as GitHub shows them: code,
-    comments and other sections' items are not it, and the next heading of any kind ends it."""
+    comments, quotes, footnotes and other sections' items are not it, the next heading of any
+    kind ends it, and a nested list stays with the item it is in."""
 
     HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 
     def __init__(self):
         super().__init__()
-        self.heading, self.inside, self.item, self.said = None, False, False, []
+        self.heading, self.inside, self.depth, self.said, self.hidden = None, False, 0, [], []
 
-    def handle_starttag(self, tag, _attrs):
-        if tag in self.HEADINGS:
+    def handle_starttag(self, tag, attrs):
+        if tag in ("blockquote", "div", "sup"):  # a quote, the footnotes, or a footnote's mark
+            got = {k: v or "" for k, v in attrs}
+            self.hidden.append(tag == "blockquote" or "footnote" in got.get("class", "")
+                               or got.get("id", "").startswith("fnref"))
+        elif any(self.hidden):
+            return
+        elif tag in self.HEADINGS:
             self.heading, self.inside = "", False
         elif tag == "li" and self.inside:
-            self.item = True
-            self.said.append("")
+            self.said += [""] if not self.depth else []
+            self.depth += 1
+        elif tag == "br":
+            self.handle_data(" ")
 
     def handle_endtag(self, tag):
-        self.item = self.item and tag != "li"
-        if tag in self.HEADINGS and self.heading is not None:
+        if tag in ("blockquote", "div", "sup") and self.hidden:
+            self.hidden.pop()
+        elif tag == "li" and self.depth:
+            self.depth -= 1
+        elif tag in self.HEADINGS and self.heading is not None:
             # Less the ¶ link scratch_markdown puts on a heading.
             self.inside, self.heading = self.heading.strip(" ¶") == "Decided without asking", None
 
     def handle_data(self, data):
+        if any(self.hidden):
+            return
         if self.heading is not None:
             self.heading += data
-        elif self.inside and self.item:
+        elif self.inside and self.depth:
             self.said[-1] += data
 
 
-@lru_cache(maxsize=256)
 def decided(body: str) -> list[str]:
     """What the author chose without asking the user, a bullet each under its own heading (the
     shared agent rules ask for it). A long one is cut and says so, as is a long list."""
     parse = _Decided()
-    parse.feed(scratch_markdown.convert(body)[1])
+    parse.feed(_html(body))
     rows = [row[:299] + "…" if len(row) > 300 else row
             for row in (" ".join(said.split()) for said in parse.said) if row]
     return rows[:10] + ([f"{len(rows) - 10} more in its description"] if len(rows) > 10 else [])
@@ -341,6 +354,14 @@ class _Opening(HTMLParser):
 
 
 @lru_cache(maxsize=256)  # the export is read again on each change, mostly the same bodies
+def _html(body: str) -> str:
+    """A description as scratch renders Markdown, but a line that opens with # and no space
+    ("#123 tracks it") is prose, as on GitHub, not a heading."""
+    return scratch_markdown.convert("\n".join(
+        "\\" + line if line.startswith("#") and line.lstrip("#")[:1] not in ("", " ") else line
+        for line in body.splitlines()))[1]
+
+
 def summary(body: str) -> str:
     """A description's opening paragraph, the one sentence of what the user will notice
     (AGENTS.md has each open so): rendered as scratch renders Markdown, GitHub's way,
@@ -348,7 +369,7 @@ def summary(body: str) -> str:
     passed over. Rendered whole, off the export's lock (pull_requests.facts), so a link or
     footnote defined at the end still reads as prose."""
     opening = _Opening()
-    opening.feed(scratch_markdown.convert(body)[1])
+    opening.feed(_html(body))
     return " ".join("".join(opening.said).split())[:300]
 
 
