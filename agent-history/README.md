@@ -53,7 +53,13 @@ what the human said is not lost. Retention is otherwise the harness's setting.
 
 `go build -o ~/.local/bin/agent-history .` then register `agent-history hook` for Claude
 Code's `Stop`, `SessionEnd` and `SubagentStop` hooks. The hook hands the transcript to a
-detached child and returns in milliseconds. `agent-history reconcile` repairs whatever
+detached child and returns in milliseconds. `SubagentStop` indexes only the subagent's own
+transcript; its parent is indexed by its own `Stop`. Claude only appends to a
+transcript, so a large one (over a megabyte) is resumed where the last read stopped, from progress kept
+in `state/claude/`, rather than decoded again: a long session's transcript reaches
+hundreds of megabytes, and every turn's hook would otherwise read all of it. A
+transcript that shrank, was replaced or no longer holds the bytes it ended with is read
+again from the start. `agent-history reconcile` repairs whatever
 hooks missed (hard reboot, killed session, hooks not yet installed); hooks run one
 themselves when the last is more than six hours old, so no timer is needed.
 

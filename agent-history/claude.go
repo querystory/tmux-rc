@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +13,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // Session is the harness-neutral view of one transcript: identity, where the work
@@ -57,38 +61,109 @@ type record struct {
 	PRURL       string `json:"prUrl"`
 }
 
-// Tool output is most of a transcript's bytes and none of its meaning; skipping those
-// lines before decoding keeps a Stop hook on an 18MB session fast.
 var toolResult = []byte(`"type":"tool_result"`)
 
 // ReadClaude parses a Claude Code transcript. Subagent transcripts live at
 // <project>/<parent-session>/subagents/agent-<id>.jsonl; their first user message is
 // the task the parent gave them, not something the human typed.
+//
+// Claude only appends to a transcript, and a long session's runs to hundreds of
+// megabytes that every Stop hook would decode again, so a large one records how far
+// it was read (claudeProgress) and the next read resumes there. Every field folds line
+// by line, so resuming gives the entry a full read would.
 func ReadClaude(path string) (Session, error) {
-	s := Session{Harness: "claude", Source: path}
-	s.ID, s.Parent = claudeIdentity(path)
-	subagent := s.Parent != ""
-	if subagent {
-		s.Title = subagentDescription(strings.TrimSuffix(path, ".jsonl") + ".meta.json")
-	}
-	aiTitle := ""
-	err := scanLines(path, func(line []byte) error {
-		var rec record
-		if !bytes.Contains(line, toolResult) && json.Unmarshal(line, &rec) == nil {
-			s.apply(rec, subagent, &aiTitle)
-		}
-		return nil
-	})
+	f, err := os.Open(path)
 	if err != nil {
 		return Session{}, err
 	}
-	if s.Title == "" {
-		s.Title = aiTitle
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return Session{}, err
 	}
-	if !subagent && s.Cwd != "" {
+	id, parent := claudeIdentity(path)
+	saved := filepath.Join(Root(), "state", "claude", parent, id+".json")
+	var p claudeProgress
+	if b, err := os.ReadFile(saved); err != nil || json.Unmarshal(b, &p) != nil || !p.resumes(f, info, path) {
+		p = claudeProgress{Format: Format, Inode: inode(info), Session: Session{Harness: "claude", Source: path, ID: id, Parent: parent}}
+		if parent != "" {
+			p.Title = subagentDescription(strings.TrimSuffix(path, ".jsonl") + ".meta.json")
+		}
+	}
+	if _, err := f.Seek(p.Offset, io.SeekStart); err != nil {
+		return Session{}, err
+	}
+	r, start := bufio.NewReader(f), p.Offset
+	for {
+		line, err := r.ReadBytes('\n')
+		if errors.Is(err, io.EOF) {
+			// A line still being written is read now but not recorded as read.
+			if p.Offset > start && p.Offset >= resumeFrom {
+				p.Tail = tailHash(f, p.Offset)
+				b, _ := json.Marshal(p)
+				report(writeAtomic(saved, b, time.Now()))
+			}
+			p.read(line)
+			break
+		}
+		if err != nil {
+			return Session{}, err
+		}
+		p.read(line)
+		p.Offset += int64(len(line))
+	}
+	s := p.Session
+	s.Title = cmp.Or(s.Title, p.AITitle)
+	if parent == "" && s.Cwd != "" {
 		s.ResumeArgv = claudeResume(s.ID)
 	}
 	return s, nil
+}
+
+// claudeProgress is a read of a transcript up to Offset, the end of its last whole line.
+// It is resumed only while the file is the same one (path and inode) and still holds
+// the same bytes before Offset; otherwise the transcript is read again from the start.
+type claudeProgress struct {
+	Format string
+	Inode  uint64
+	Offset int64
+	Tail   []byte // hash of the bytes just before Offset
+	Session
+	AITitle string
+}
+
+// resumeFrom is the size below which a transcript is simply read again: most are small,
+// and need no saved progress.
+var resumeFrom int64 = 1 << 20
+
+func (p *claudeProgress) resumes(f *os.File, info os.FileInfo, path string) bool {
+	return p.Format == Format && p.Source == path && len(p.Tail) > 0 && p.Inode == inode(info) &&
+		info.Size() >= p.Offset && bytes.Equal(p.Tail, tailHash(f, p.Offset))
+}
+
+// read folds one line into the session. Tool output is most of a transcript's bytes and
+// none of its meaning, so those lines are skipped before decoding.
+func (p *claudeProgress) read(line []byte) {
+	var rec record
+	if !bytes.Contains(line, toolResult) && json.Unmarshal(line, &rec) == nil {
+		p.apply(rec, p.Parent != "", &p.AITitle)
+	}
+}
+
+func tailHash(f *os.File, end int64) []byte {
+	buf := make([]byte, min(end, 4096))
+	if _, err := f.ReadAt(buf, end-int64(len(buf))); err != nil {
+		return nil
+	}
+	sum := sha256.Sum256(buf)
+	return sum[:]
+}
+
+func inode(info os.FileInfo) uint64 {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return st.Ino
+	}
+	return 0
 }
 
 // scanLines calls fn with each line of a JSONL file, stopping at the first error.
