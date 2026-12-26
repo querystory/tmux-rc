@@ -275,8 +275,9 @@ def graph(days: float) -> dict:
     most every ten minutes first, as the CLI does each run: Codex sessions reach it no other way."""
     with _RECONCILING:
         if time.time() - _RECONCILED[0] > 600:
-            for home in accounts.codex_homes() or [None]:  # one pass per Codex account
-                agent_history.reconcile(home)
+            own = os.path.realpath(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+            for home in [None, *(h for h in accounts.codex_homes() if os.path.realpath(h) != own)]:
+                agent_history.reconcile(home)  # the daemon's own home, then each other account
             _RECONCILED[0] = time.time()
     nodes = sessions(days)
     areas = _areas(nodes, None)

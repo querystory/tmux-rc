@@ -24,8 +24,10 @@ export function load(days, redraw) {
 const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, { signal: AbortSignal.timeout(6e4) }).then(r => r.ok ? r.text() : null)
   .then(text => { // an unchanged answer keeps its object: nothing redraws
     if (text === g.text) return true;
-    const data = JSON.parse(text), n = data?.sessions?.length;
-    if (![data?.sessions, data?.areas, data?.links].every(Array.isArray) || !data.links.every(l => l.every(i => i < n))) throw new Error('not History');
+    const data = JSON.parse(text), n = data?.sessions?.length, areas = new Set(data?.areas?.map?.(a => a[0]));
+    const index = i => Number.isInteger(i) && i >= 0 && i < n; // what the renderer reads, checked before it replaces a good answer
+    if (![data?.sessions, data?.areas, data?.links].every(Array.isArray) || !data.links.every(l => l.length === 2 && l.every(index))
+      || !data.sessions.every(s => areas.has(s.area) && s.size >= 0 && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
     return Object.assign(g, { data, text });
   })
   .catch(() => false) // offline, an error, or a page that is not History's (a login, say)
@@ -36,6 +38,9 @@ const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, {
   });
 // What the card's line and the view say of the range: its counts, or why there are none, and
 // whether the last refresh failed.
+// Try a failed range again now, rather than in a minute: the button beside every failure says.
+export const retry = days => { if (got[days]) got[days].at = 0; };
+export const retryButton = days => got[days]?.failed ? ' <button class="fg-retry" type="button">Try again</button>' : '';
 export const stale = days => got[days]?.failed && got[days].data ? 'Could not refresh: showing earlier results' : '';
 export const summary = (data, days) => (!data ? (got[days]?.failed ? 'Could not read your sessions; trying again in a minute' : 'Reading your sessions…')
   : !data.sessions.length ? `No agent sessions in ${span(days)}`
@@ -114,7 +119,7 @@ export function card(box, data, days, width) {
   const top = data.areas.slice(0, 3).map(([a]) => L.nodes.filter(n => n.steered && n.title && n.area === a).sort((x, y) => y.size - x.size)[0]).filter(Boolean);
   // Each named circle outlined, its number at the nearest spot that covers no circle, with a
   // leader back to it: nothing hides a neighbour.
-  const free = (x, y) => L.nodes.every(o => Math.hypot(o.x - x, o.y - y) > o.r + 7);
+  const free = (x, y) => x - 8 >= L.X0 && x + 8 <= L.X0 + L.W && y - 8 >= 0 && y + 8 <= L.H && L.nodes.every(o => Math.hypot(o.x - x, o.y - y) > o.r + 7);
   const spot = n => { for (let d = n.r + 9; d < 120; d += 4) for (let a = 0; a < 12; a++) { const x = n.x + d * Math.cos(a * Math.PI / 6 - Math.PI / 2), y = n.y + d * Math.sin(a * Math.PI / 6 - Math.PI / 2); if (free(x, y)) return [x, y]; } return null; };
   const named = top.map(n => [n, spot(n)]).filter(([, at]) => at).map(([n, at]) => Object.assign(n, { at })); // no clear spot: not named
   const rings = named.map((n, i) => {
@@ -123,7 +128,7 @@ export function card(box, data, days, width) {
       + `<circle cx="${x}" cy="${y}" r="7" fill="#fff" stroke="#111" stroke-width="1.2"/><text x="${x}" y="${y + 3.5}" text-anchor="middle" font-size="10" font-weight="700" fill="#111">${i + 1}</text>`;
   }).join('');
   if (!data.sessions.length) { box.innerHTML = `<p class="muted">${summary(data, days)}.</p>`; return; }
-  box.innerHTML = (stale(days) ? `<p class="fg-hist-stale">${stale(days)}</p>` : '') + `<svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`
+  box.innerHTML = `<svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`
     + (named.length ? `<p class="fg-hist-key">${named.map((n, i) => `<span><i style="background:${L.colour[n.area]}">${i + 1}</i>${esc(n.title)}</span>`).join('')}</p>` : '')
     + `<p class="muted">${KEY}</p>`;
 }
@@ -181,7 +186,7 @@ export function view(stage, inset) {
     if (centre) { const f = free(); t.k = Math.max(t.k, home.k * 2); t.x = f.x + f.w / 2 - n.x * t.k; t.y = f.y + f.h / 2 - n.y * t.k; }
     apply();
     const by = n.steered ? 'You started it' : n.parent ? `Started by an agent from “${esc(n.parent.title || 'an untitled session')}”` : 'Started by an agent';
-    say.textContent = `${n.title || 'Untitled'}, ${n.area}, ${ago(n.last)}`;
+    say.textContent = [n.title || (n.runs > 1 ? `${n.runs} headless runs` : 'Untitled'), n.area, n.branch, n.tool, mb(n), ago(n.last), n.steered ? 'you started it' : 'an agent started it'].filter(Boolean).join(', ');
     pop.innerHTML = `<b>${esc(n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session'))}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''}${n.tool ? ` · ${esc(n.tool)}` : ''}</p>
       <p class="muted">${mb(n)} transcript · ${ago(n.last)}</p><p class="muted">${by}${n.kids ? ` · started ${n.kids} agent session${n.kids > 1 ? 's' : ''}` : ''}</p>`;
   }
@@ -189,7 +194,9 @@ export function view(stage, inset) {
   const pts = new Map();
   let start = null, moved = false, on = null; // on: what the pointer went down on, as capture retargets the up
   const begin = () => { start = { t: { ...t }, pts: new Map([...pts].map(([k, v]) => [k, { ...v }])) }; };
-  stage.addEventListener('pointerdown', e => { on = e.target; stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = false; begin(); });
+  stage.addEventListener('pointerdown', e => { // Try again takes its own click
+    if (e.target.closest('button')) return;
+    on = e.target; stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = false; begin(); });
   stage.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId)) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -219,10 +226,10 @@ export function view(stage, inset) {
   return {
     zoom, fit: () => L?.nodes.length && fit(), select: i => select(i, true),
     drawn: () => !!L?.nodes.length,
-    status(text) { if (L?.nodes.length) Object.assign(note, { textContent: text }).style.top = `${free().y}px`; }, // a failed refresh, atop a picture still shown
+    status(text, more = '') { if (L?.nodes.length) { note.innerHTML = text && esc(text) + more; note.style.top = `${free().y}px`; } }, // a failed refresh, atop a picture still shown
     draw(data, why = '') { // laid out wider than the screen and fitted, so a pinch opens room for titles
       const f = free();
-      note.textContent = why; note.style.top = ''; svg.style.display = why ? 'none' : ''; pts.clear(); on = null; // a gesture begun on the old picture ends with it
+      note.innerHTML = why; note.style.top = ''; svg.style.display = why ? 'none' : ''; pts.clear(); on = null; // a gesture begun on the old picture ends with it
       L = layout(data, Math.max(f.w, 340) * 1.25, (Math.max(f.w, 340) * 1.25) ** 2 * 0.3, 60, 70);
       g.innerHTML = L.svg; sel = null; pop.hidden = true;
       fit();

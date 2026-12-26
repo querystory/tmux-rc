@@ -682,6 +682,7 @@ export function renderGraphView(root, panes, ctx) {
     call.lastChild.onclick = e => { const b = e.target.closest('button'); if (b) mode === 'History' ? hv.select(+b.dataset.id) : g.focus(b.dataset.id); };
     hud.append(modes, lenses, call, stats, legend);
     box.append(stage, hud, tools);
+    stage.addEventListener('click', e => { if (e.target.closest('.fg-retry')) { hist.retry(days); root._drawn = null; renderGraphView(root, root._panes, ctx); } });
     // The counts and the jump-to callouts, as [class, value, label] and [class, title, id, name, value];
     // the callouts' buttons are kept and their words updated in place, so a poll mid-tap or under focus loses neither.
     const counts = rows => { stats.innerHTML = rows.map(([cls, v, l]) => `<div class="${cls}"><b>${v}</b><span>${l}</span></div>`).join(''); };
@@ -703,14 +704,14 @@ export function renderGraphView(root, panes, ctx) {
     root._history = () => { // drawn when its sessions land or the range changes, not on every poll
       const data = hist.load(days, root._redrawHist ||= () => renderGraphView(root, root._panes, ctx));
       const key = `${hist.summary(data, days)}`; // what is said of the range, its staleness too
-      hv.status(hist.stale(days));
+      hv.status(hist.stale(days), hist.retryButton(days));
       if (root._drawn === data && (data?.sessions.length || root._said === key)) return zooms(); // a warning alone redraws nothing drawn
       root._drawn = data; root._said = key;
-      if (!data?.sessions.length) { hv.draw({ areas: [], sessions: [], links: [] }, `${key}.`); counts([]); callouts([]); legend.innerHTML = ''; return zooms(); } // Live's are gone, never left tappable
+      if (!data?.sessions.length) { hv.draw({ areas: [], sessions: [], links: [] }, `${esc(key)}.${hist.retryButton(days)}`); counts([]); callouts([]); legend.innerHTML = ''; return zooms(); } // Live's are gone, never left tappable
       const h = hist.hud(hv.draw(data), data, days);
       counts(h.stats); legend.innerHTML = h.legend; callouts(h.calls);
       hv.fit(); // again, now the HUD it fits around is filled
-      hv.status(hist.stale(days)); zooms();
+      hv.status(hist.stale(days), hist.retryButton(days)); zooms();
     };
     root.append(box);
     const paint = root._paint = () => {
@@ -754,13 +755,18 @@ export function renderGraphCard(card, panes, ctx) {
   if (!card._ctl) {
     card.querySelector('.fleet-gap').before(...(card._ctl = modeControls(redraw)).nodes);
     card._hist = card.appendChild(el('div', 'fg-hist'));
+    card._hist.append(card._warn = el('p', 'fg-hist-stale'), card._pic = el('div'));
+    card._hist.onclick = e => { if (e.target.closest('.fg-retry')) { e.stopPropagation(); hist.retry(days); redraw(); } };
   }
   card._ctl.sync();
   box.hidden = mode === 'History'; card._hist.hidden = mode === 'Live';
   if (mode === 'History') {
     const data = hist.load(days, card._redraw ||= redraw);
     sum.textContent = hist.summary(data, days);
-    if (card._drawn !== data || card._said !== sum.textContent) { card._drawn = data; card._said = sum.textContent; if (data) hist.card(card._hist, data, days, card.clientWidth - 32); else card._hist.innerHTML = `<p class="muted">${sum.textContent}</p>`; }
+    // The warning and its Try again apart from the picture, so neither redraws the other.
+    card._warn.className = hist.retryButton(days) ? 'fg-hist-stale' : 'muted';
+    card._warn.innerHTML = !data?.sessions.length ? esc(sum.textContent) + hist.retryButton(days) : hist.stale(days) && esc(hist.stale(days)) + hist.retryButton(days);
+    if (card._drawn !== data) { card._drawn = data; card._pic.replaceChildren(); if (data?.sessions.length) hist.card(card._pic, data, days, card.clientWidth - 32); }
     return;
   }
   (card._g ||= fleetGraph(box, true, ctx)).update(shown);
