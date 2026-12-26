@@ -3,11 +3,10 @@
 // Needs the Makefile's Playwright (make screenshots installs it); skipped without it.
 import assert from "node:assert/strict";
 import test from "node:test";
-
-const browser = await import("../scripts/demo_browser.mjs").catch(() => null);
+import { demo as browser, shared } from "./helpers/demo.mjs";
 
 test("a ready PR with no session open sends nothing until one is chosen, which is kept for its repository", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
-  const demo = await browser.startDemo();
+  const demo = await shared();
   try {
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.route("**/api/prs", async (route) => {
       const response = await route.fetch(), data = await response.json();
@@ -39,7 +38,7 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
 });
 
 test("a long press selects Ready lines, and Merge sends each to its own session after a confirm by session", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
-  const demo = await browser.startDemo();
+  const demo = await shared();
   try {
     const sent = [];
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => r.url().endsWith("/compose") && sent.push([r.url(), r.postData()])));
@@ -70,7 +69,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
 });
 
 test("with a mouse, a Ready line's tick shows on hover and starts select mode; a click or shift-click then picks", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
-  const demo = await browser.startDemo();
+  const demo = await shared();
   try {
     const page = await demo.open(browser.WIDE, "light", "#view=prs");
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
@@ -92,7 +91,7 @@ test("with a mouse, a Ready line's tick shows on hover and starts select mode; a
 });
 
 test("a merge sent shows its line as Merging at once, with no Merge and nothing to pick; the select bar leaves the last line in reach", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
-  const demo = await browser.startDemo();
+  const demo = await shared();
   try {
     let sent = false; // the demo answers sends without a daemon: this stands for the one noting the merge
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
@@ -125,7 +124,7 @@ test("a merge sent shows its line as Merging at once, with no Merge and nothing 
 });
 
 test("each line says under its title what it changes, on a phone and wide", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
-  const demo = await browser.startDemo();
+  const demo = await shared();
   try {
     for (const size of [browser.PHONE, browser.WIDE]) {
       const page = await demo.open(size, "light", "#view=prs"), entry = page.locator(".prs-view .pr-entry", { hasText: "#414" }).first();
@@ -139,7 +138,7 @@ test("each line says under its title what it changes, on a phone and wide", { sk
 });
 
 test("a search finds a folded pull request by its number, and clearing it puts the page back", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
-  const demo = await browser.startDemo();
+  const demo = await shared();
   try {
     const page = await demo.open(browser.PHONE, "light", "#view=prs"), box = page.getByLabel("Find a pull request");
     const lines = page.locator(".prs-view .pr-entry:visible");
@@ -160,7 +159,7 @@ test("a search finds a folded pull request by its number, and clearing it puts t
 });
 
 test("a repository that can't be fetched is named on the page and in its entry, until it can", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
-  const demo = await browser.startDemo();
+  const demo = await shared();
   try {
     let ago = 10800;
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.route("**/api/prs", async (route) => {
@@ -187,7 +186,7 @@ test("a repository that can't be fetched is named on the page and in its entry, 
 });
 
 test("a question's pull request opens where it is asked, and reads a file's changes only on a tap", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
-  const demo = await browser.startDemo();
+  const demo = await shared();
   try {
     const asked = [], diffs = [];
     const page = await demo.open(browser.PHONE, "light", "#pane=%2548", undefined, async (p) => {
@@ -242,7 +241,7 @@ test("a question's pull request opens where it is asked, and reads a file's chan
 });
 
 test("Not yet and Later open a form on a Ready line, and Later holds it until the time typed", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
-  const demo = await browser.startDemo();
+  const demo = await shared();
   try {
     const held = [], sent = [];
     let release, gates = [];
@@ -339,7 +338,7 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
 });
 
 test("the folded sidebar shows the merge nudge as an icon that fits, with its words as the label", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
-  const demo = await browser.startDemo(undefined, { TMUXRC_MERGE_NUDGE_HOURS: "12" }); // the demo's PRs are older than that, whatever this shell sets
+  const demo = await shared({ TMUXRC_MERGE_NUDGE_HOURS: "12" }); // the demo's PRs are older than that, whatever this shell sets
   try {
     const page = await demo.open(browser.WIDE, "light", "#pane=%259"), nudge = page.locator("#nudge");
     await nudge.locator("b").waitFor();
