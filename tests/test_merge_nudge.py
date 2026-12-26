@@ -183,6 +183,9 @@ def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monke
     assert not cap.exists()  # half read: no count, so no cap
     _look(nudge, _pr(1))
     assert sent[-1]["title"] == "1 PR is ready: merge or say why not"
+    _look(nudge, _pr(1), _pr(4, since=19 * H))  # Ready an hour: not named yet, but counted
+    assert nudge.shown["title"] == "1 PR is ready: merge or say why not; new work waits"
+    assert merge_nudge.load(cap, {})["ready"] == 2 and len(sent) == 1
     _look(nudge, _pr(1), _pr(2))
     assert sent[-1]["title"] == "2 PRs are ready: merge or say why not; new work waits"
     assert merge_nudge.load(cap, {}) == {"ready": 2, "cap": 1, "at": 20 * H, "prs": [
