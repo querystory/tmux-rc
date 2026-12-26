@@ -412,6 +412,19 @@ def render_script() -> str:
 import assert from "node:assert/strict";
 import {{ pickCursorRow, STALE }} from {json.dumps(MODULE)};
 
+// Virtual time. The walk's waits are real timers (a 120ms poll, a 300ms guard, a 4s
+// hold, a 15s give-up), which cost half a minute of wall clock here. Each timer instead
+// fires once nothing else can run, with the clock jumped to when it was due, so the
+// order of events and every Date.now() sum are what real time would give.
+let clock = Date.now();
+const timers = [];
+Date.now = () => clock;
+globalThis.setTimeout = (fn, ms = 0) => {{
+  timers.push({{ at: clock + ms, fn }});
+  timers.sort((a, b) => a.at - b.at); // stable: equal deadlines keep their order
+  setImmediate(() => {{ const t = timers.shift(); clock = Math.max(clock, t.at); t.fn(); }});
+}};
+
 // A picker that answers exactly like the daemon does: parsed_at only advances on a
 // DELIVERED send, and Up/Down move the highlight the way the real widget would.
 function fake(spec) {{
