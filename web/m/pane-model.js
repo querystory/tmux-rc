@@ -299,6 +299,7 @@ export const paneMeta = (pane) => [pane?.model, pane?.context_pct != null ? `${p
 // Search the accumulated associations, not just this frame's headline. A PR may
 // have scrolled away hours ago while its agent still owns the useful context.
 export function matchesSearch(pane, query) {
+  if (!query.trim()) return true; // no search, on every state push: don't build each pane's text
   const refs = (Array.isArray(pane.prs) ? pane.prs : []).flatMap((pr) => {
     if (!pr || typeof pr.repo !== "string" || !Number.isSafeInteger(pr.number) || pr.number <= 0) return [];
     const names = [pr.repo, pr.repo.split("/").pop()];

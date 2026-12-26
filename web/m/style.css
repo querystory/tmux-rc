@@ -104,36 +104,39 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
    inside the circle. The working ring and motion ride on the same box, so they scale with it. */
 .pane-icon > img:first-child { width: 100%; height: 100%; padding: 6px; box-sizing: border-box; border-radius: 50%; background: var(--raised); }
 .needs-you .pane-icon > img:first-child { background: var(--surface); }
-.pane-icon > .working:first-child { background: var(--accent-bg); }
 .pane-icon > img:first-child:is([src="/claude.png"], [src="/opencode.svg"], [src="/omp.svg"], [src="/freehand.svg"], [src$="-working.svg"]) { padding: 0; }
 /* Claude's png carries a ~1px drop shadow on its bottom and right edges, which reads as a dark rim on
-   the disc: crop it off. Working, it is swapped for its own SVG, which has none, so the ring is uncut. */
+   the disc: crop it off. Working, it is swapped for its bare spark, so the ring is uncut. */
 .pane-icon > img[src="/claude.png"]:first-child { clip-path: circle(48.5% at 48.5% 48.5%); }
 .pane-icon .model-badge { width: 18px; height: 18px; right: -2px; bottom: -2px; }
 /* Working logo: one treatment for the list row and the dashboard tile (see markWorking). A soft
    glow ring that breathes with the logo; transform only, so it never relayouts or repaints. */
-.working { border-radius: 50%; background: var(--accent-bg); box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow, var(--accent)) 22%, transparent), 0 0 0 1px var(--glow, var(--accent)); }
+.working, .pane-icon > .working:first-child, :is(.pane-icon, .sb-logo, .atlas-agent):has(> .working[data-tool="claude"])::before { border-radius: 50%; background: var(--accent-bg); box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow, var(--accent)) 22%, transparent), 0 0 0 1px var(--glow, var(--accent)); }
 @media (prefers-reduced-motion: no-preference) {
   .working { animation: logo-clench 1.4s ease-in-out infinite; }
   .working[data-tool="codex"] { animation: logo-spin 3s linear infinite; }
-  .working:is([data-tool="omp"], [data-tool="claude"]) { animation: none; } /* their motion is their own SVG (markWorking swaps it in) */
+  .working[data-tool="omp"] { animation: none; } /* its motion is its own SVG (markWorking swaps it in) */
+  /* Clenching like Claude Code's own spinner: each beat squeezes in hard, holds and springs back, while
+     the spark turns an eighth. Eight beats make a full turn, so the loop is seamless. */
+  .working[data-tool="claude"] { animation: spark-clench 1.2s infinite, spark-turn 9.6s infinite; }
 }
-/* CSS can't pause an <img>'s SMIL, but generated content can cover it with the still logo. Claude's
-   keyframes do stop themselves, but Chromium's motion emulation (devtools, the screenshot harness)
-   never reaches into an image's document, so it is covered too: its #still fragment is the same
-   shadowless spark, unmoving, where claude.png would bring back the rim the crop can't cut here. */
-@media (prefers-reduced-motion: reduce) {
-  img[src="/omp-working.svg"] { content: url(/omp.svg); }
-  img[src="/claude-working.svg"] { content: url(/claude-working.svg#still); }
-}
+/* Claude's disc holds still while its spark moves, so the disc and ring are drawn by the logo's holder
+   and only the spark, about its own centre, is transformed. Animated inside the SVG it was redrawn
+   every frame, with everything around it, which made a list with a few at work scroll in jerks. */
+:is(.pane-icon, .sb-logo, .atlas-agent):has(> .working[data-tool="claude"])::before { content: ""; position: absolute; inset: 0; margin: auto; width: var(--disc, 100%); height: var(--disc, 100%); box-sizing: border-box; padding: var(--rim, 0); background: linear-gradient(#f3e9d7 0 0) content-box, var(--accent-bg); }
+:is(.pane-icon, .sb-logo, .atlas-agent) > .working[data-tool="claude"]:first-child { position: relative; background: none; box-shadow: none; outline: none; transform-origin: 51.2% 48.2%; }
+/* CSS can't pause an <img>'s SMIL, but generated content can cover it with the still logo. */
+@media (prefers-reduced-motion: reduce) { img[src="/omp-working.svg"] { content: url(/omp.svg); } }
 .working[data-tool="omp"] { border-radius: 19%; } /* omp's tile is a rounded square (rx 12 of 64); a circle would crop it */
-@media (forced-colors: active) { .working { outline: 2px solid Highlight; outline-offset: 1px; } } /* box-shadow is dropped in forced colors */
+@media (forced-colors: active) { .working, :is(.pane-icon, .sb-logo, .atlas-agent):has(> .working[data-tool="claude"])::before { outline: 2px solid Highlight; outline-offset: 1px; } } /* box-shadow is dropped in forced colors */
 @keyframes logo-clench { 0%, 100% { transform: scale(1); } 50% { transform: scale(.78); } }
 @keyframes logo-spin { to { transform: rotate(1turn); } }
+@keyframes spark-clench { 0% { animation-timing-function: cubic-bezier(.5, 0, .9, .5); } 30%, 42% { scale: .62; animation-timing-function: cubic-bezier(.2, 1.5, .4, 1); } }
+@keyframes spark-turn { 12.5% { rotate: 45deg; } 25% { rotate: 90deg; } 37.5% { rotate: 135deg; } 50% { rotate: 180deg; } 62.5% { rotate: 225deg; } 75% { rotate: 270deg; } 87.5% { rotate: 315deg; } 100% { rotate: 360deg; } }
 /* Which vendor's model a multi-vendor harness runs (see modelProvider). Its disc is the card's
    own colour, so the badge reads as cut out of the logo's corner in either theme. */
 .model-badge { position: absolute; right: -3px; bottom: -3px; width: 14px; height: 14px; padding: 2px; object-fit: contain; border-radius: 50%; background: var(--card, var(--bg)); }
-.atlas-agent { position: relative; display: flex; }
+.atlas-agent { position: relative; display: flex; --rim: 2px; }
 .needs-you .pane-icon { background: transparent; color: var(--amber); }
 .row-body { flex: 1; min-width: 0; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .row-title { display: flex; align-items: center; gap: 6px; line-height: 1.35; }
@@ -711,7 +714,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 .sb-agents .agent svg { width: 11px; height: 11px; margin: 0; flex: none; }
 .sb-agents .agent > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .need .a { color: var(--amber); font-weight: 700; }
-.sb-logo { position: relative; flex: none; width: 22px; height: 22px; display: grid; place-items: center; }
+.sb-logo { --disc: 20px; position: relative; flex: none; width: 22px; height: 22px; display: grid; place-items: center; }
 .sb-logo img { width: 20px; height: 20px; object-fit: contain; }
 .sb-logo .model-badge { width: 11px; height: 11px; padding: 1px; right: -4px; bottom: -4px; }
 .sb-card { margin-bottom: 4px; border-radius: 9px; }
@@ -727,7 +730,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #side-hover { position: fixed; z-index: 30; width: 320px; display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); --card: var(--surface); color: var(--fg); box-shadow: 0 8px 28px rgb(0 0 0 / .28); font-size: 13px; line-height: 1.4; pointer-events: none; }
 #side-hover .h { display: flex; align-items: center; gap: 10px; }
 #side-hover .h > span:last-child { min-width: 0; display: grid; }
-#side-hover .h .sb-logo, #side-hover .h img:not(.model-badge) { width: 28px; height: 28px; }
+#side-hover .h .sb-logo, #side-hover .h img:not(.model-badge) { --disc: 100%; width: 28px; height: 28px; }
 #side-hover b { overflow-wrap: anywhere; }
 #side-hover small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 #side-hover .badge { justify-self: start; }
@@ -765,7 +768,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #app.rail #find > #side-filter-picker summary:not([data-n=""]) { background: var(--accent-bg); color: var(--accent); }
 #app.rail #side-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; width: 100%; display: grid; justify-items: center; align-content: start; gap: 2px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); scrollbar-width: none; }
 .sb-rail { position: relative; width: 36px; height: 36px; min-height: 36px; padding: 0; display: grid; place-items: center; border-radius: 8px; }
-.sb-rail .sb-logo, .sb-rail .sb-logo img:not(.model-badge) { width: 22px; height: 22px; }
+.sb-rail .sb-logo, .sb-rail .sb-logo img:not(.model-badge) { --disc: 100%; width: 22px; height: 22px; }
 .sb-rail.need { background: var(--amber-bg); --card: var(--amber-bg); }
 /* The open pane: a soft filled square, symmetric (the rows' left bar reads oddly round an icon).
    Needs you: an amber dot top right; running: the logo's own ring, as in the rows. With
@@ -1175,7 +1178,7 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
 .standalone-fill #app { bottom: auto; height: var(--fill); }
 
 /* Compacting remains busy, but is distinct from running work. */
-.atlas-dot.s4 .atlas-agent-icon { --glow: var(--state-color); }
+.atlas-dot.s4 .atlas-agent { --glow: var(--state-color); }
 
 /* Fill the topic panel with the cloud instead of stretching empty space below it. */
 .atlas-topics { display: flex; flex-direction: column; }
