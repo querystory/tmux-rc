@@ -120,7 +120,25 @@ Two limits. tmux lets two windows share a name, so distinctness is on you. And t
 stops at the window: split panes in one window share it, so where you need a handle that
 *cannot* be ambiguous, address the pane by id (`%3`) or numeric `session:window.pane`.
 
-## Codex: turn off the sparkle animation
+## Turn off your agents' animations
+
+Settings, **Accounts** names each Claude Code and Codex account whose animations are on, with
+a **Turn off** button that writes the settings below to that account and nothing else; `make
+doctor` warns about them too. An account that machine-wide settings already cover
+(`/etc/claude-code/managed-settings.json`, `/etc/codex/managed_config.toml`) isn't named.
+
+### Claude Code: reduce motion
+
+In `~/.claude/settings.json` (each account has its own, in its `CLAUDE_CONFIG_DIR`):
+
+    "prefersReducedMotion": true
+
+It is **Reduce motion** in `/config`, and stills the spinner's glyph and shimmer. Running
+sessions follow it within seconds. Claude Code also has a seasonal snow animation, which
+Anthropic switches on for some accounts. We have not confirmed that Reduce motion stops it:
+if you see snow, type `/snow` in a session, once per account.
+
+### Codex: the sparkle
 
 Codex's TUI draws an ambient "sparkle" — scattered single-dot braille
 (U+2801/02/04/08/10/20/40/80) on the rows around its input box, reshuffled every frame.
@@ -135,6 +153,9 @@ In `~/.codex/config.toml`, under `[tui]`:
     [tui]
     animations = false
     whimsy = false
+
+Keep it to one `[tui]` table: Codex refuses to start on a second. A running session keeps
+animating until you restart it.
 
 **tmux-rc already defends itself against this** — `_fingerprint` in `openbus/watcher.py`
 flattens the band of lines the animation plays over, so you are not exposed if you skip

@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import agent_history, antigravity, google_quota, plan_usage, tmux
+from . import agent_history, animations, antigravity, google_quota, plan_usage, tmux
 from .expunge import _FILES, Refused, Session, _registration, config_dir
 from .plan_usage import ENV
 from .plan_usage import canonical as _canonical
@@ -276,6 +276,7 @@ def _profiles(pane_dirs) -> list[dict]:
                     # agy's setting, per dir: leaving the login's Google One AI credits unused.
                     **({"credits_off": True} if provider == "antigravity"
                        and google_quota.credits_off(config) else {}),
+                    **({"animated": True} if ident and animations.on(provider, config) else {}),
                     **(ident or {"who": "", "plan": ""})})
     if dirty:
         _save(store)
@@ -412,20 +413,25 @@ def _add(provider: str, config: str, label: str, link: list[str]) -> dict:
     return {"dir": str(path), "existed": existed, "linked": linked}
 
 
-def edit(config: str, label: str | None = None, *, forget: bool = False) -> None:
-    """Rename (the label only) or forget a profile. Forgetting only drops it from the
-    list (and from sessions' defaults): the dir, its login and its transcripts stay on
-    disk."""
+def edit(config: str, label: str | None = None, *, forget: bool = False,
+         still: bool = False) -> None:
+    """Rename (the label only) or forget a profile, or turn its agent's animations off
+    (`still`). Forgetting only drops it from the list (and from sessions' defaults): the dir,
+    its login and its transcripts stay on disk."""
     with _LOCK:
-        _edit(config, label, forget=forget)
+        _edit(config, label, forget=forget, still=still)
 
 
-def _edit(config: str, label: str | None, *, forget: bool) -> None:
+def _edit(config: str, label: str | None, *, forget: bool, still: bool) -> None:
     profile = find(config)
     if profile is None:
         raise LookupError("unknown account")
     if forget and profile["default"]:
         raise ValueError("the default account can't be removed")
+    if still:
+        if profile["provider"] not in animations.SETTINGS:
+            raise ValueError("this agent has no animations to turn off")
+        animations.turn_off(profile["provider"], profile["dir"])
     store = load()
     entry = store.setdefault(profile["dir"], {"provider": profile["provider"]})
     if forget:

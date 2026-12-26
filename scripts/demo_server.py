@@ -301,6 +301,8 @@ def install() -> None:
             return JSONResponse({"dir": (await request.json())["dir"], "existed": False})
         if request.url.path == "/api/accounts" and request.method == "PUT":  # Remove: undo it
             _signing_in.clear()
+            if (body := await request.json()).get("still"):
+                demo.ANIMATED.discard(body["dir"])
         if request.url.path == "/api/accounts/login" and SIGN_IN:
             _signing_in.setdefault("at", time.time())
             return JSONResponse({"ok": True, "pane_id": SIGN_IN["pane_id"], "pid": "1"})

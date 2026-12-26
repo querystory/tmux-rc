@@ -394,6 +394,7 @@ class AccountEditBody(BaseModel):
     dir: str
     label: str | None = Field(None, max_length=40)  # None: unchanged
     forget: bool = False
+    still: bool = False  # turn its agent's animations off
 
 
 class AccountSessionBody(BaseModel):
@@ -2133,13 +2134,15 @@ def add_account(body: AccountBody, request: Request):
 
 @app.put("/api/accounts")
 def edit_account(body: AccountEditBody, request: Request):
-    """Rename an account (its label only) or forget it (off the list; nothing deleted)."""
-    detail = f"dir={body.dir[:120]!r} label={body.label!r} forget={body.forget}"[:240]
+    """Rename an account (its label only), forget it (off the list; nothing deleted) or turn
+    its agent's animations off."""
+    detail = (f"dir={body.dir[:120]!r} label={body.label!r} forget={body.forget} "
+              f"still={body.still}")[:240]
     try:
-        accounts.edit(body.dir, body.label, forget=body.forget)
+        accounts.edit(body.dir, body.label, forget=body.forget, still=body.still)
     except LookupError as e:
         _refuse(request, "edit_account", detail, 404, str(e))
-    except ValueError as e:
+    except (ValueError, OSError) as e:
         _refuse(request, "edit_account", detail, 422, str(e))
     _audit(request, "edit_account", "-", detail)
     return {"ok": True}

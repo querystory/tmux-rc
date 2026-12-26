@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 
 import openbus.server as S
 import openbus.tmux as T
-from openbus import accounts, antigravity, expunge, google_quota, plan_usage
+from openbus import accounts, animations, antigravity, expunge, google_quota, plan_usage
 from openbus.watcher import Watcher
 
 STARTED = S._started  # before the moving fixture stubs it
@@ -1068,3 +1068,25 @@ def test_an_expired_login_keeps_its_pane_and_meter(home):
     assert account["panes"] == ["%1"]
     with pytest.raises(PermissionError):  # PlanUsage reads it as "unavailable"
         quota.fetch("antigravity", account, time.time(), {})
+
+
+def test_animations_are_named_and_turned_off_only_on_a_listed_account(client, home, monkeypatch):
+    monkeypatch.setattr(animations, "SETTINGS", {
+        p: (name, home / "none", *rest) for p, (name, _, *rest) in animations.SETTINGS.items()})
+    settings, codex = home / ".claude/settings.json", home / ".codex/config.toml"
+    settings.write_text('{"model": "opus"}')
+    codex.write_text("[tui]\nanimations = false\nwhimsy = false\n")
+    assert {d for d, p in _by_dir(home).items() if p.get("animated")} == {
+        "~/.claude", "~/.claude-personal", "~/.codex2"}
+    assert json.loads(settings.read_text()) == {"model": "opus"}  # looking writes nothing
+
+    def still(path):
+        return client.put("/api/accounts", json={"dir": str(path), "still": True})
+    assert still(home / ".claude").status_code == 200
+    assert json.loads(settings.read_text()) == {"model": "opus", "prefersReducedMotion": True}
+    assert "animated" not in _by_dir(home)["~/.claude"]
+    assert still(home / ".claude-old").status_code == 404
+    assert not (home / ".claude-old/settings.json").exists()
+    (home / ".codex2/config.toml").write_text("[tui")
+    refused = still(home / ".codex2")
+    assert refused.status_code == 422 and "left as it is" in refused.json()["detail"]

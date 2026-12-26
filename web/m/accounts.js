@@ -105,6 +105,11 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     return p?.signed_in ? p : null;
   };
 
+  const edit = (body) => request("/api/accounts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  // An account whose agent animates, in Settings: its own row, with the way to stop it. A
+  // running Claude session follows its settings file; Codex reads its own only at start.
+  const animated = (p) => p.animated ? `<div class="set-row"><span><b>${esc(p.name)} has animations on</b><small>They make tmux-rc read its panes again, which costs tokens.${p.provider === "codex" ? " Restart running Codex sessions after turning them off." : ""}</small>${refused[p.dir] ? `<small class="acct-msg err" role="alert">${esc(refused[p.dir])}</small>` : ""}</span><button type="button" class="primary" data-still="${esc(p.dir)}">Turn off</button></div>` : "";
+
   // Only the newest answer counts: an older one landing late would undo a change. A caller
   // whose request was overtaken gets the newer one's outcome: true once the data is fresh.
   let asked = 0, newest;
@@ -434,13 +439,13 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     }
     t.disabled = true;
     try {
-      if ("renameSave" in d) { await request("/api/accounts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dir: F.renaming, label: dlg.querySelector("#acct-rename").value }) }); await refresh(); return go("list"); }
+      if ("renameSave" in d) { await edit({ dir: F.renaming, label: dlg.querySelector("#acct-rename").value }); await refresh(); return go("list"); }
       // Leaving an unfinished sign-in: close the window it opened, if asked (that pane only).
       if (F.step === "abandoned" && dlg.querySelector("#acct-close")?.checked) {
         await post("/api/accounts/login/close", { pane_id: F.pane, pid: F.pid }); // a failed close stops the removal
         F.pane = null;
       }
-      if ("removeOk" in d) { await request("/api/accounts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dir: F.removing || F.dir, forget: true }) }); const gone = byDir(F.removing || F.dir); if (active().includes(gone)) setFilter(key(gone)); await refresh(); return go("list"); }
+      if ("removeOk" in d) { await edit({ dir: F.removing || F.dir, forget: true }); const gone = byDir(F.removing || F.dir); if (active().includes(gone)) setFilter(key(gone)); await refresh(); return go("list"); }
       if ("create" in d) {
         const link = d.create ? [...dlg.querySelectorAll("[data-link]:checked")].map((i) => i.dataset.link) : [];
         const added = await post("/api/accounts", { provider: F.provider, dir: F.dir, label: F.name, link });
@@ -468,13 +473,21 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     } catch (error) { if (mine === seq) fail(error); } finally { t.disabled = false; }
   });
   $("accounts-open").onclick = () => open("list");
+  const refused = {}; // dir -> why its animations could not be turned off
+  $("settings-accounts").onclick = async (e) => {
+    const t = e.target.closest("[data-still]"), dir = t?.dataset.still;
+    if (!t) return;
+    t.disabled = true;
+    try { await edit({ dir, still: true }); delete refused[dir]; await refresh(); }
+    catch (error) { refused[dir] = error.detail || "That did not work. Try again."; repaint(); } finally { t.disabled = false; }
+  };
 
   // An omp pane can be on several (plan_usage.py): it matches any of them.
   function matches(pane) { const on = active(); return !on.length || on.some((p) => p.panes.includes(pane.pane_id)); }
   return {
     refresh, usage, strip, groups, picker, pill, paintFilter, any, filter: filterGroup, on: () => active().map((p) => p.name), // the accounts filtered on, by name
     // Settings' list: each account, who it is and where, its sheet a click away.
-    rows: () => profiles.map((p) => `<div class="set-row">${p.signed_in ? dot(p) : '<i class="acct-dot none"></i>'}<span><b>${esc(p.name)}</b><small>${who(p)}</small></span></div>`).join(""),
+    rows: () => profiles.map((p) => `<div class="set-row">${p.signed_in ? dot(p) : '<i class="acct-dot none"></i>'}<span><b>${esc(p.name)}</b><small>${who(p)}</small></span></div>${animated(p)}`).join(""),
     // The URL's accounts in, and out for the next URL; follow says whether they changed.
     key: () => filter, follow: (k) => { if (JSON.stringify(k) === JSON.stringify(filter)) return false; filter = k; paintFilter(); return true; },
     matches, profiled: (provider) => PROFILED.includes(provider),

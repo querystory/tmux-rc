@@ -22,7 +22,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from openbus import google_quota
+from openbus import accounts, google_quota
 
 BIN = Path.home() / ".local/bin"
 GUARD_SRC = Path(__file__).resolve().parent / "agent_guard.py"
@@ -131,6 +131,10 @@ def check() -> int:
     if google_quota.credits_off():
         print("WARN     agy leaves Google One AI credits unused on its personal login: set "
               f'"useG1Credits": true in {google_quota.settings()}')
+    for p in accounts.profiles():
+        if p.get("animated"):
+            print(f"WARN     {p['tilde']} has animations on, which cost tokens: turn them off in "
+                  "Settings, Accounts (docs/agent-setup.md)")
     if problems:
         print("Fix with `make install-agent-hooks`, or the make target named beside a unit.")
         return 1
