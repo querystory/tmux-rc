@@ -21,7 +21,7 @@ test("Full transcript takes a next step and can close this window once it starts
     await page.click("#pane-menu-button");
     assert.equal((await page.textContent("#move-agent")).trim(), "Send to another agent…");
     await page.click("#move-agent");
-    assert.equal(await page.textContent("#move-title"), "Send to another agent");
+    await page.waitForFunction(() => document.getElementById("move-title").textContent === "Send to another agent"); // once its options load
     await page.click('#move-choices button:has-text("Codex")');
     assert.equal(await page.textContent("#move-title"), "Send to Codex");
     assert.equal(await page.$("#hf-ask"), null, "AI Handoff's brief is the message: no box");
