@@ -72,7 +72,7 @@ export function bareNames(list) {
 // A row of one login's model family (an Antigravity login's Gemini or Claude & GPT pool) is
 // its profile named with the family, as usage.js's series names it, so its chips differ.
 export const familied = (p, family) => family ? { ...p, name: `${p.name} · ${family}` } : p;
-const dot = (p) => `<i class="acct-dot" style="--a:var(--acct-${p.color})"></i>`;
+const dot = (p, says = "") => `<i class="acct-dot" style="--a:var(--acct-${p.color})"${says && ` role="img" aria-label="${esc(says)}" title="${esc(says)}"`}></i>`;
 // An account's chip: its colour and name, after `lead` (Plan usage's provider logo), before `after`.
 export const badge = (p, after = "", lead = "") => `<span class="acct-badge" style="--a:var(--acct-${p.color})" title="${esc(`${p.name}: ${p.tilde}`)}">${lead}${dot(p)}<span>${esc(p.name)}</span>${after}</span>`;
 export function setupAccounts({ request, post, licon, notice, repaint, navigate, sessions, paneAlive, openPane, query, clearQuery, chips, clearChip, clearAll }) {
@@ -141,10 +141,11 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // Redrawn only when changed: the refresh every 20s would otherwise drop a focused button's focus.
   const draw = (el, markup) => { if (el._markup !== markup) el.innerHTML = el._markup = markup; };
   function paintFilter() {
+    // The rows' dots, explained: one alone in its provider has none there, so its dot here is clear.
     const on = active(), opts = [[null], ...signedIn().map((p) => [p, p.name])];
     filterGroup.hidden = !any();
     draw(filterGroup, any() ? '<hr><div class="menu-sec">Account</div>' + opts.map(([p, name]) =>
-      `<button type="button" class="acct-opt" data-acct="${esc(p ? key(p) : "")}" aria-pressed="${p ? on.includes(p) : !on.length}">${p ? dot(p) : '<i class="acct-dot none"></i>'}<span>${p ? esc(name) : 'All<span class="acct-all"> accounts</span>'}</span></button>`).join("") : "");
+      `<button type="button" class="acct-opt" data-acct="${esc(p ? key(p) : "")}" aria-pressed="${p ? on.includes(p) : !on.length}">${!p ? '<i class="acct-dot none"></i>' : dot(several(p.provider) ? p : { color: "none" })}<span>${p ? esc(name) : 'All<span class="acct-all"> accounts</span>'}</span></button>`).join("") : "");
     const q = query(), more = chips(), clear = (what, attr = "") => `<button type="button" ${attr} aria-label="Clear the ${esc(what)}" title="Clear">${licon("x", 11)}</button>`;
     const chip = (attr, label, what, dot = "") => `<span class="acct-badge" ${attr}>${dot}<span>${esc(label)}</span>${clear(what)}</span>`;
     // Each kind's chips after its dim label, named as the menu names them; the label holds on
@@ -479,6 +480,11 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     key: () => filter, follow: (k) => { if (JSON.stringify(k) === JSON.stringify(filter)) return false; filter = k; paintFilter(); return true; },
     matches, profiled: (provider) => PROFILED.includes(provider),
     badge: (paneId) => { const p = ofPane(paneId); return p ? badge(p) : ""; },
+    // A phone row's: the filter menu's own dot, or the named chip once two accounts of its agent share a colour (there are six).
+    dot: (paneId) => {
+      const p = ofPane(paneId), shared = p && signedIn().some((o) => o !== p && o.provider === p.provider && o.color === p.color);
+      return !p?.signed_in ? "" : shared ? badge(p) : dot(p, `${p.name} account`);
+    },
     // A session's own default, per provider with several: where its dir differs from the
     // global environment's (under "", which the server folds into every session).
     sessionBadge: (session) => Object.keys(ENV).filter((pr) => several(pr) && set(session, pr) && defaults[session][pr] !== defaults[""]?.[pr]).map((pr) => defaultOf(session, pr)).filter(Boolean).map((p) => badge(p)).join(""),
