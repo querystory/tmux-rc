@@ -567,6 +567,8 @@ def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
              *lines] for kind, lines in size.items()], "at": "demo", "head": f"{n:040x}",
         "threads": 0,
         "flags": ["Workflow changed"] if n == 388 else [],
+        "decided": ["Kept the old step components for one release: two tests still mount them",
+                    "Put the total in a sticky footer, as the cart has it"] if n == 412 else [],
         "impact": {"older": False, "lines": [
             {"name": name, "word": word, "why": why.strip("-")}
             for name, (word, why) in zip(impact, PULL_IMPACT[n], strict=True)]}

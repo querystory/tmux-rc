@@ -186,6 +186,15 @@ def test_a_summary_is_the_descriptions_opening_sentence(body, said):
     assert pr_export.summary(body) == said
 
 
+def test_the_decisions_are_the_lines_under_their_heading():
+    body = ("Beds water at dawn.\r\n\r\n### Decided without asking\r\n\r\n"
+            "- Kept the old schedule file: two jobs still read it\r\n* Named it `dawn`\r\n"
+            "#12 stays open\r\n\r\n## Why\r\n- Not a decision")
+    assert pr_export.decided(body) == [
+        "Kept the old schedule file: two jobs still read it", "Named it `dawn`", "#12 stays open"]
+    assert pr_export.decided("Beds water at dawn.") == []
+
+
 def test_the_screenshots_ci_moved_largest_first():
     table = "| shot | changed |\n|---|---|\n"
     assert pr_export.moved(

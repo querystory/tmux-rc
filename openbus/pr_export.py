@@ -22,6 +22,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from functools import cache, lru_cache
 from html.parser import HTMLParser
+from itertools import takewhile
 from pathlib import Path
 from urllib.parse import quote
 
@@ -251,6 +252,15 @@ def impact(body: str) -> list[dict] | None:
         return None
     return [{"name": name, "word": word, "why": "" if why == "-" else why[:300]}
             for name, word, why, _ in rows]
+
+
+def decided(body: str) -> list[str]:
+    """What the author chose without asking the user, one line each under its own heading (the
+    shared agent rules ask for it), up to the next heading."""
+    rows = takewhile(lambda row: {*row.partition(" ")[0]} != {"#"},  # a heading: #s, a space
+                     body.partition("### Decided without asking")[2].splitlines()[1:])
+    rows = [row[2:] if row[:2] in ("- ", "* ") else row for row in map(str.strip, rows)]
+    return [row[:300] for row in rows if row][:10]
 
 
 class _Opening(HTMLParser):
