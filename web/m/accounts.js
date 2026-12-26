@@ -480,7 +480,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     key: () => filter, follow: (k) => { if (JSON.stringify(k) === JSON.stringify(filter)) return false; filter = k; paintFilter(); return true; },
     matches, profiled: (provider) => PROFILED.includes(provider),
     badge: (paneId) => { const p = ofPane(paneId); return p ? badge(p) : ""; },
-    dot: (paneId) => { const p = ofPane(paneId); return p ? dot(p, `${p.name} account`) : ""; }, // a phone row's: the filter menu's own dot
+    dot: (paneId) => { const p = ofPane(paneId); return p?.signed_in ? dot(p, `${p.name} account`) : ""; }, // a phone row's: the filter menu's own dot
     // A session's own default, per provider with several: where its dir differs from the
     // global environment's (under "", which the server folds into every session).
     sessionBadge: (session) => Object.keys(ENV).filter((pr) => several(pr) && set(session, pr) && defaults[session][pr] !== defaults[""]?.[pr]).map((pr) => defaultOf(session, pr)).filter(Boolean).map((p) => badge(p)).join(""),

@@ -20,6 +20,7 @@ test("a row says its state, session and account once, each where there are sever
           Object.assign(idle[1], { title: "finished", state_since: now - 120 });
           Object.assign(idle[2], { title: "older", state_since: now - 7200 });
           Object.assign(idle[3], { title: "unread", activity: "unknown" });
+          Object.assign(data.panes.find((pane) => pane.activity === "quota_blocked"), { title: "blocked", resets: "4:00pm (America/Chicago)" });
           if (!several) for (const pane of data.panes) pane.session = "solo";
           await route.fulfill({ response, json: data });
         });
@@ -37,7 +38,10 @@ test("a row says its state, session and account once, each where there are sever
       assert.deepEqual(await state("delegating"), [[false, true], "", "Working"]);
       assert.deepEqual(await state("finished"), [[true, false], "Idle 2m", "Just finished"]);
       assert.deepEqual(await state("older"), [[false, false], "Idle 2h", ""]);
-      for (const title of ["delegating", "finished"]) assert.equal((await row(title).locator(".badge").boundingBox()).width, 1); // the words are a screen reader's
+      for (const [title, words] of [["delegating", "Working"], ["finished", "Just finished"]]) { // the words are a screen reader's
+        assert.equal((await row(title).locator(".badge").boundingBox()).width, 1);
+        await page.getByRole("link", { name: new RegExp(`${title}.*${words}`) }).waitFor();
+      }
       assert.deepEqual(await state("unread"), [[false, false], "", "Unknown"]);
 
       assert.equal(await says("api contract diff", ".row-where"), several ? "shop-api" : "");
@@ -60,6 +64,10 @@ test("a row says its state, session and account once, each where there are sever
       assert.equal(await ask.locator(".row-title .row-where").count(), 1);
       const [reply, snooze] = await Promise.all(["Reply", "Snooze"].map((label) => ask.getByRole("button", { name: label }).boundingBox()));
       assert.equal(reply.y, snooze.y);
+
+      await page.setViewportSize({ width: 320, height: 700 }); // a long reset time leaves the name room, and is all there
+      const [title, resets] = await Promise.all(["strong", ".badge"].map((part) => row("blocked").locator(part).evaluate((el) => [el.clientWidth, el.scrollWidth - el.clientWidth])));
+      assert.ok(title[0] > 60 && resets[1] <= 0, `${title} ${resets}`);
     } finally { await demo.close(); }
   }
 });

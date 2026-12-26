@@ -156,6 +156,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .row-where > :first-child { max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
 .row-where, #side-filter-picker [aria-label="Session"] [data-v]:not([data-v=""]) { font-size: 12px; color: var(--muted); } /* a session's name, on a row and in the filter that picks it */
 .badge { font-size: 11px; line-height: 1.6; font-weight: 600; white-space: nowrap; color: var(--muted); }
+.row-title .badge { max-width: 60%; white-space: normal; text-align: right; } /* a long reset time wraps, and the name stays */
 .badge.waiting { color: var(--amber); }
 .badge.running { color: var(--accent); }
 .pane-row .badge:is(.running, .waiting, .idle) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* the animated logo, amber time or gutter dot says it; the text stays for screen readers */
