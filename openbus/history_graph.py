@@ -276,7 +276,8 @@ def graph(days: float) -> dict:
     with _RECONCILING:
         if time.time() - _RECONCILED[0] > 600:
             own = os.path.realpath(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-            for home in [None, *(h for h in accounts.codex_homes() if os.path.realpath(h) != own)]:
+            others = dict.fromkeys(os.path.realpath(h) for h in accounts.codex_homes())
+            for home in [None, *(h for h in others if h != own)]:
                 agent_history.reconcile(home)  # the daemon's own home, then each other account
             _RECONCILED[0] = time.time()
     nodes = sessions(days)

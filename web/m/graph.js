@@ -682,7 +682,7 @@ export function renderGraphView(root, panes, ctx) {
     call.lastChild.onclick = e => { const b = e.target.closest('button'); if (b) mode === 'History' ? hv.select(+b.dataset.id) : g.focus(b.dataset.id); };
     hud.append(modes, lenses, call, stats, legend);
     box.append(stage, hud, tools);
-    stage.addEventListener('click', e => { if (e.target.closest('.fg-retry')) { hist.retry(days); root._drawn = null; renderGraphView(root, root._panes, ctx); } });
+    stage.addEventListener('click', e => { if (e.target.closest('.fg-retry')) { hist.retry(days); root._said = null; renderGraphView(root, root._panes, ctx); } }); // a picture still shown keeps its place
     // The counts and the jump-to callouts, as [class, value, label] and [class, title, id, name, value];
     // the callouts' buttons are kept and their words updated in place, so a poll mid-tap or under focus loses neither.
     const counts = rows => { stats.innerHTML = rows.map(([cls, v, l]) => `<div class="${cls}"><b>${v}</b><span>${l}</span></div>`).join(''); };
@@ -764,8 +764,8 @@ export function renderGraphCard(card, panes, ctx) {
     const data = hist.load(days, card._redraw ||= redraw);
     sum.textContent = hist.summary(data, days);
     // The warning and its Try again apart from the picture, so neither redraws the other.
-    card._warn.className = hist.retryButton(days) ? 'fg-hist-stale' : 'muted';
-    card._warn.innerHTML = !data?.sessions.length ? esc(sum.textContent) + hist.retryButton(days) : hist.stale(days) && esc(hist.stale(days)) + hist.retryButton(days);
+    const warn = !data?.sessions.length ? esc(sum.textContent) + hist.retryButton(days) : hist.stale(days) && esc(hist.stale(days)) + hist.retryButton(days);
+    if (card._warn.said !== warn) { card._warn.className = hist.retryButton(days) ? 'fg-hist-stale' : 'muted'; card._warn.innerHTML = card._warn.said = warn; } // unchanged, Try again stays mounted
     if (card._drawn !== data) { card._drawn = data; card._pic.replaceChildren(); if (data?.sessions.length) hist.card(card._pic, data, days, card.clientWidth - 32); }
     return;
   }

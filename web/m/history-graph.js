@@ -27,7 +27,8 @@ const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, {
     const data = JSON.parse(text), n = data?.sessions?.length, areas = new Set(data?.areas?.map?.(a => a[0]));
     const index = i => Number.isInteger(i) && i >= 0 && i < n; // what the renderer reads, checked before it replaces a good answer
     if (![data?.sessions, data?.areas, data?.links].every(Array.isArray) || !data.links.every(l => l.length === 2 && l.every(index))
-      || !data.sessions.every(s => areas.has(s.area) && s.size >= 0 && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
+      || !data.areas.every(a => Array.isArray(a) && a.every(x => typeof x === 'string'))
+      || !data.sessions.every(s => areas.has(s.area) && s.size >= 0 && s.runs >= 1 && s.last >= 0 && typeof s.title === 'string' && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
     return Object.assign(g, { data, text });
   })
   .catch(() => false) // offline, an error, or a page that is not History's (a login, say)
@@ -119,7 +120,8 @@ export function card(box, data, days, width) {
   const top = data.areas.slice(0, 3).map(([a]) => L.nodes.filter(n => n.steered && n.title && n.area === a).sort((x, y) => y.size - x.size)[0]).filter(Boolean);
   // Each named circle outlined, its number at the nearest spot that covers no circle, with a
   // leader back to it: nothing hides a neighbour.
-  const free = (x, y) => x - 8 >= L.X0 && x + 8 <= L.X0 + L.W && y - 8 >= 0 && y + 8 <= L.H && L.nodes.every(o => Math.hypot(o.x - x, o.y - y) > o.r + 7);
+  const heads = L.labels.map(g => [g.x - g.text.length * 3.6 - 8, g.y - 20, g.x + g.text.length * 3.6 + 8, g.y + 11]); // repository names, kept clear
+  const free = (x, y) => !heads.some(([a, b, c, d]) => x > a && x < c && y > b && y < d) && x - 8 >= L.X0 && x + 8 <= L.X0 + L.W && y - 8 >= 0 && y + 8 <= L.H && L.nodes.every(o => Math.hypot(o.x - x, o.y - y) > o.r + 7);
   const spot = n => { for (let d = n.r + 9; d < 120; d += 4) for (let a = 0; a < 12; a++) { const x = n.x + d * Math.cos(a * Math.PI / 6 - Math.PI / 2), y = n.y + d * Math.sin(a * Math.PI / 6 - Math.PI / 2); if (free(x, y)) return [x, y]; } return null; };
   const named = top.map(n => [n, spot(n)]).filter(([, at]) => at).map(([n, at]) => Object.assign(n, { at })); // no clear spot: not named
   const rings = named.map((n, i) => {
@@ -186,7 +188,8 @@ export function view(stage, inset) {
     if (centre) { const f = free(); t.k = Math.max(t.k, home.k * 2); t.x = f.x + f.w / 2 - n.x * t.k; t.y = f.y + f.h / 2 - n.y * t.k; }
     apply();
     const by = n.steered ? 'You started it' : n.parent ? `Started by an agent from “${esc(n.parent.title || 'an untitled session')}”` : 'Started by an agent';
-    say.textContent = [n.title || (n.runs > 1 ? `${n.runs} headless runs` : 'Untitled'), n.area, n.branch, n.tool, mb(n), ago(n.last), n.steered ? 'you started it' : 'an agent started it'].filter(Boolean).join(', ');
+    say.textContent = [n.title || (n.runs > 1 ? `${n.runs} headless runs` : 'Untitled'), n.area, n.branch, n.tool, mb(n), ago(n.last), n.steered ? 'you started it' : n.parent ? `an agent from ${n.parent.title || 'an untitled session'} started it` : 'an agent started it',
+      n.kids && `it started ${n.kids} agent session${n.kids > 1 ? 's' : ''}`].filter(Boolean).join(', ');
     pop.innerHTML = `<b>${esc(n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session'))}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''}${n.tool ? ` · ${esc(n.tool)}` : ''}</p>
       <p class="muted">${mb(n)} transcript · ${ago(n.last)}</p><p class="muted">${by}${n.kids ? ` · started ${n.kids} agent session${n.kids > 1 ? 's' : ''}` : ''}</p>`;
   }
@@ -226,10 +229,10 @@ export function view(stage, inset) {
   return {
     zoom, fit: () => L?.nodes.length && fit(), select: i => select(i, true),
     drawn: () => !!L?.nodes.length,
-    status(text, more = '') { if (L?.nodes.length) { note.innerHTML = text && esc(text) + more; note.style.top = `${free().y}px`; } }, // a failed refresh, atop a picture still shown
+    status(text, more = '') { const html = text && esc(text) + more; if (L?.nodes.length && note.said !== html) { note.innerHTML = note.said = html; note.style.top = `${free().y}px`; } }, // unchanged, Try again stays mounted // a failed refresh, atop a picture still shown
     draw(data, why = '') { // laid out wider than the screen and fitted, so a pinch opens room for titles
       const f = free();
-      note.innerHTML = why; note.style.top = ''; svg.style.display = why ? 'none' : ''; pts.clear(); on = null; // a gesture begun on the old picture ends with it
+      note.innerHTML = note.said = why; note.style.top = ''; svg.style.display = why ? 'none' : ''; pts.clear(); on = null; // a gesture begun on the old picture ends with it
       L = layout(data, Math.max(f.w, 340) * 1.25, (Math.max(f.w, 340) * 1.25) ** 2 * 0.3, 60, 70);
       g.innerHTML = L.svg; sel = null; pop.hidden = true;
       fit();

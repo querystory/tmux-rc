@@ -184,7 +184,8 @@ view that is opened now and then.
 
 The card and the view switch between two modes. Live is the graph above: the panes open now.
 History is the picture `tmux-rc history-graph` draws (docs/history-graph.md): your sessions of
-the last days, you and your agents on top, a circle per session packed with its repository's.
+the last days, you and your agents on top, a circle per session packed with its repository's
+(the headless runs on one branch fold into one pale circle, as the CLI's chart folds them).
 The card's range menu keeps its place and changes meaning with the mode: panes idle within, or
 days of sessions. It is a menu, not four buttons, so the title, the switch, the range and
 Details share one row on a phone.

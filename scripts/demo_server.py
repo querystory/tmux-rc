@@ -252,7 +252,7 @@ def install() -> None:
     if hasattr(server, "report"):  # no transcript, index or GitHub is read
         server.report.build = lambda _s, _files, worked: (
             demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
-    if hasattr(demo, "history_sessions"):  # the Fleet graph's History: never this host's index
+    if hasattr(demo, "history_sessions") and hasattr(server, "history_graph"):  # not this index
         server.history_graph.sessions = demo.history_sessions
         server.history_graph.agent_history = SimpleNamespace(reconcile=lambda _home=None: None)
         server.history_graph.accounts = SimpleNamespace(codex_homes=list)
