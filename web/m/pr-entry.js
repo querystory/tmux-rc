@@ -48,9 +48,11 @@ export function outstanding({ state, why, threads, review }, words = {}) {
   if (!review) return null;
   const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];
   const levels = ["P0", "P1", "P2"].map((l) => [fix.filter((f) => f.level === l).length, l]).filter(([n]) => n).map((x) => x.join(" ")).join(", ");
+  // Threads worded as the state's why (pull_requests.status), so a why that only repeats them goes.
+  const said = threads === null ? [true, "over 100 review threads; can't tell if all are resolved"] : [threads > 0, `${threads || "no"} unresolved thread${threads === 1 ? "" : "s"}`];
   return [
-    [state !== "ready", `${words[state] || state}: ${why}`],
-    threads === null ? [true, "Over 100 review threads: can't tell if all are resolved"] : [threads > 0, `${threads || "No"} unresolved review thread${threads === 1 ? "" : "s"}`],
+    ...why === said[1] ? [] : [[state !== "ready", `${words[state] || state}: ${why}`]],
+    [said[0], said[1][0].toUpperCase() + said[1].slice(1)],
     ...qs ? [[qs.fix || qs.behind !== 0, `qs-review ${qs.fix ? `found ${fix.length ? `${fix.length} to fix (${levels})` : "something to fix"}` : "clean"} ${seen(qs.behind)}`]] : [],
     ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed ${seen(copilot.behind)}`]] : [],
     [false, "CI: not in the export"]];
@@ -60,7 +62,7 @@ function checks(p, words) {
   const lines = outstanding(p, words);
   if (!lines) return "";
   const finding = (f) => `<details class="pr-finding${f.level === "P3" ? " minor" : ""}" data-k="${esc(f.url)}"><summary><b>${esc(f.level)}</b> ${esc(f.title)}</summary><p>${esc(f.text)}</p><p class="muted">${esc(f.path)} · <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">the thread on GitHub</a></p></details>`;
-  return `<div class="pr-checks${issues(p, words).length ? " out" : ""}">${lines.map(([out, said], i) => `<p class="${out ? "pr-out" : "muted"}">${esc(said)}</p>${i === 2 && p.review.qs ? p.review.qs.findings.map(finding).join("") : ""}`).join("")}</div>`;
+  return `<div class="pr-checks${issues(p, words).length ? " out" : ""}">${lines.map(([out, said]) => `<p class="${out ? "pr-out" : "muted"}">${esc(said)}</p>${said.startsWith("qs-review") ? p.review.qs.findings.map(finding).join("") : ""}`).join("")}</div>`;
 }
 
 const img = (p, side, name, wide) => `<img src="/api/prs/shot?${esc(new URLSearchParams({ repo: p.repo, number: p.number, side, name, ...wide && { wide } }))}" alt="${{ base: "Before", head: "After", diff: "Changed pixels" }[side]}" loading="lazy">`;

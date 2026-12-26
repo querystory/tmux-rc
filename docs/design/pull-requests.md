@@ -165,10 +165,9 @@ head: a commit dated before the review but pushed after it would otherwise pass 
 Exporting each review's commit would let the page itself tell. A round that
 counts something to fix keeps a pull request out of Ready even with no thread left open.
 
-Where qs-review runs on a pull request, only its latest round makes it clean. A pull request once
-merged with qs-review clean two commits back: the fixes for Copilot's comments were never
-reviewed, Copilot's own review predated the last of them, and the next round found four things
-to fix. A Copilot review of commits the round never saw no longer passes for clean.
+Where qs-review runs on a pull request, only its latest round makes it clean. Fixes for review
+comments bring bugs of their own, and the one automatic Copilot review often predates the last of
+them, so a Copilot review of commits the round never saw doesn't pass for clean.
 
 ## What is outstanding, above Merge
 
