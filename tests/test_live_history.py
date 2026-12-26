@@ -484,8 +484,8 @@ def test_new_window_argv_reaches_the_program_unparsed(tmp_path, monkeypatch):
     real = subprocess.run
 
     def private(argv, *a, **k):
-        if argv[:1] == ["tmux"]:
-            argv = ["tmux", "-S", socket, *argv[1:]]
+        if argv and os.path.basename(argv[0]) == "tmux":
+            argv = [argv[0], "-S", socket, *argv[1:]]
         return real(argv, *a, **k)
     monkeypatch.setattr(tmux.subprocess, "run", private)
     out, marker = tmp_path / "argv", tmp_path / "PWNED"

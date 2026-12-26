@@ -27,6 +27,7 @@ type Session struct {
 	Started    string
 	LastActive string
 	PRs        []string
+	Subagents  []string // Antigravity only: those whose PRs are counted here, as they have no entry
 	ResumeArgv []string // run in Cwd; the structured form tmux-rc builds a pane from
 	Messages   []Message
 }
