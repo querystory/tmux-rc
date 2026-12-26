@@ -12,11 +12,12 @@ after(() => api?.close());
 
 // The fleet with births (the demo has none), a plain pane to type in, and a new app version.
 async function open(broken = false) {
-  const fake = { birth: 7, secret: false, hidden: false, booted: true, version: null, id: null };
+  const fake = { birth: 7, secret: false, hidden: false, booted: true, partial: 0, version: null, id: null };
   const page = await api.open(demo.WIDE, "light", "", undefined, async (p) => {
     let n = 1000;
     await p.route("**/api/state*", async (r) => {
       for (let i = 0; !i || fake.held && i < 100; i++) await new Promise((done) => setTimeout(done, 200)); // a long poll
+      const partial = !fake.booted;
       const data = await fetch(`${api.base}/api/state`).then((d) => d.json()).catch(() => null); // the test ended meanwhile
       if (!data) return;
       fake.id ||= data.panes.find((q) => q.activity === "idle").pane_id;
@@ -24,9 +25,12 @@ async function open(broken = false) {
       const pane = data.panes.find((q) => q.pane_id === fake.id);
       Object.assign(pane, { birth: fake.birth, secret: fake.secret });
       if (fake.hidden) data.panes.splice(data.panes.indexOf(pane), 1);
-      await r.fulfill({ json: { ...data, booted: fake.booted, version: ++n } }).catch(() => {});
+      await r.fulfill({ json: { ...data, booted: !partial, version: ++n } }).catch(() => {});
+      if (partial) fake.partial++;
     });
     await p.route("**/api/version", async (r) => { const d = await r.fetch().then((x) => x.json()).catch(() => null); if (d) await r.fulfill({ json: { ...d, version: fake.version || d.version } }).catch(() => {}); });
+    // The fake clock leaves no word on how a page was started: a window named for it says.
+    await p.addInitScript(() => { performance.getEntriesByType = () => [{ type: window.name || "reload" }]; });
     if (broken) await p.addInitScript(() => { Storage.prototype.setItem = () => { throw new Error("full"); }; });
   });
   await page.evaluate((id) => { location.hash = `pane=${encodeURIComponent(id)}`; }, fake.id);
@@ -75,7 +79,8 @@ test("a draft waits for a slow list, joins what was typed meanwhile, and never r
   await page.waitForTimeout(500);
   assert.equal(await page.textContent("#reply"), "Twice.");
   fake.hidden = true; fake.booted = false; fake.held = false; // a list still loading
-  await page.waitForTimeout(1000);
+  for (let i = 0; fake.partial < 2 && i < 100; i++) await page.waitForTimeout(100); // asked again: the first was read
+  assert.ok(fake.partial >= 2);
   assert.equal(await page.textContent("#reply"), "Twice.");
   fake.hidden = false; fake.booted = true;
   await back(page, `${PROMPT}\nTwice.`);
@@ -99,6 +104,16 @@ test("a sidebar Reply's draft comes back in its Reply", { skip }, async () => {
   await reply(); await page.keyboard.type("Label them.");
   await page.reload(); await reply();
   await page.waitForFunction(() => document.getElementById("side-reply")?.textContent === "Label them.");
+  await page.context().close();
+});
+
+test("a page started by any other move takes nothing, and leaves nothing behind", { skip }, async () => {
+  const { page } = await open();
+  await type(page);
+  await page.evaluate(() => { window.name = "navigate"; });
+  await page.reload(); await listed(page); await page.waitForTimeout(500);
+  assert.equal(await page.textContent("#reply"), "");
+  assert.equal(await stored(page), null);
   await page.context().close();
 });
 

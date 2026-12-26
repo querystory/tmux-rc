@@ -243,8 +243,14 @@ const liveSession = (() => {
 })();
 
 function draft(id = active) {
-  if (!drafts.has(id)) drafts.set(id, new Composer(() => { if (id === active) text($("draft-status"), "Draft"); updateComposer(); }, notice));
+  if (!drafts.has(id)) drafts.set(id, bindDraft(id, new Composer(() => { if (id === active) text($("draft-status"), "Draft"); updateComposer(); }, notice)));
   return drafts.get(id);
+}
+// The pane a draft is for, by birth: the one listed as it began or, just launched, once listed.
+function bindDraft(id, value) {
+  const pane = panes.find((p) => p.pane_id === id);
+  if (pane && (!value.birth || !value.segments().length)) value.birth = pane.birth;
+  return value;
 }
 
 // Keep interactive nodes in place while long-polls repaint: a mobile tap may span a poll.
@@ -523,7 +529,7 @@ function updateRow(button, pane) {
   html(button.querySelector(".row-acct"), accounts.badge(pane.pane_id));
   text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
 }
-const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
+const renderSidebar = setupSidebar({ bind: bindDraft, licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
   active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
@@ -555,7 +561,7 @@ function renderList() {
   const more = { agents: tools, agent: scope.tools, sessions: scope.sessions || [...new Set(panes.map((p) => p.session).filter(Boolean))].sort(), session: scope.session };
   // One composer per pane, in either layout: an open pane takes over its sidebar Reply draft.
   const inline = renderSidebar.drafts.get(active);
-  if (inline) { draft().append(inline); inline.editor.remove(); renderSidebar.drafts.delete(active); }
+  if (inline) { if (!draft().segments().length) draft().birth = inline.birth; draft().append(inline); inline.editor.remove(); renderSidebar.drafts.delete(active); }
   renderSidebar.answers.prune(subset);
   if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset, query); } // a folded sidebar's class would hide the chips
   show("empty", !subset.length);
@@ -2112,9 +2118,10 @@ function saveDrafts() {
   const saved = [...savedDrafts], whole = new Set();
   for (const [id, value] of [...drafts, ...renderSidebar.drafts]) {
     const pane = panes.find((p) => p.pane_id === id), segments = value.segments();
-    if (!pane?.birth || (value.birth ??= pane.birth) !== pane.birth || pane.secret) continue; // at a password prompt, as pruneDrafts
-    const typed = segments.map((s) => s.text || " ").join(""); // a file leaves a space
-    if (typed.trim()) saved.push([id, pane.birth, typed, value !== drafts.get(id)]);
+    if (!pane?.birth || bindDraft(id, value).birth !== pane.birth || pane.secret) continue; // at a password prompt, as pruneDrafts
+    const typed = segments.map((s) => s.text || "\0").join("")
+      .replace(/([^\s\0])\0+(?=[^\s\0])/g, "$1 ").replaceAll("\0", ""); // no word joins another where a file was
+    if (typed) saved.push([id, pane.birth, typed, value !== drafts.get(id)]);
     if (!segments.some((s) => s.file)) whole.add(value);
   }
   try { sessionStorage.setItem(SAVED_DRAFTS, JSON.stringify(saved)); return whole; }
@@ -2130,11 +2137,7 @@ function restoreDrafts() {
     }
     return !pane;
   });
-  // The pane a draft is for: the one listed as it began, or, just launched, once listed.
-  for (const [id, value] of [...drafts, ...renderSidebar.drafts]) {
-    const pane = panes.find((p) => p.pane_id === id);
-    if (pane && (!value.birth || !value.segments().length)) value.birth = pane.birth;
-  }
+  for (const [id, value] of [...drafts, ...renderSidebar.drafts]) bindDraft(id, value);
 }
 function updateComposer() {
   if (!active) return;
