@@ -19,7 +19,8 @@ async function launched(viewport = demo.PHONE) {
     let n = 1000;
     await p.route("**/api/state*", async (r) => {
       await new Promise((done) => setTimeout(done, 200));
-      const data = await (await fetch(`${api.base}/api/state`)).json();
+      const data = await fetch(`${api.base}/api/state`).then((d) => d.json()).catch(() => null); // the test ended meanwhile
+      if (!data) return;
       if (fake.listed) data.panes.push({ ...data.panes[0], pane_id: "%99", title: "Seed drawers", question: null, activity: "idle", secret: !!fake.secret });
       await r.fulfill({ json: { ...data, version: ++n } }).catch(() => {});
     });

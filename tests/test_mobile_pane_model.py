@@ -530,7 +530,8 @@ const functions = functionNames.map((name) => {
   assert.ok(match, `Could not extract ${name} from app.js`);
   return match[0];
 });
-const consts = ["KEPT", "online", "paneUrl", "post", "text", "machineOf", "peerOf", "paneGone", "holdsDraft", "GONE"];
+const consts = ["KEPT", "online", "paneUrl", "post", "text", "machineOf", "peerOf", "paneGone",
+  "holdsDraft", "GONE"];
 for (const name of consts) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
@@ -552,7 +553,8 @@ functions.push(`function selectMissingFor(id) {
   const followPhone = "off";
   return ${selectCatch[0]}
 }`);
-const liveCatch = source.match(/const gone = error\.status === 404;[\s\S]*?leaveMissingPane\(id\);/);
+const liveCatch = source.match(
+  /const gone = error\.status === 404;[\s\S]*?leaveMissingPane\(id\);/);
 assert.ok(liveCatch, "Could not extract the live-stream 404 handler from app.js");
 functions.push(`function liveGoneFor(id) {
   const error = { status: 404 };
@@ -593,7 +595,8 @@ function app({
     return { ok: true };
   };
   const context = {
-    ...paneBindings, active, panes, launched, booted: true, machines: [], STALE, UNTAKEN, inputQueue,
+    ...paneBindings, active, panes, launched, booted: true, machines: [],
+    STALE, UNTAKEN, inputQueue,
     sending: false, block, sendBlock, draftForm,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
