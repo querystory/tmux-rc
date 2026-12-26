@@ -96,14 +96,17 @@ class Nudge:
             if until is not None and until <= self.clock():
                 raise ValueError("that time has passed")
             kind = "later" if until else "held" if reason.strip() else "released"
-            if kind == "released":  # on the head of the hold it ends, for a daemon from before
-                ended = [h["head"] for h in load(self.store, {}).get("holds", []) if h["pr"] == pr]
-                head = (ended or [None])[-1] or head
-            held = {"pr": pr, "head": None if kind == "held" else head, "reason": reason.strip(),
-                    "at": self.clock(), "until": self.clock() if kind == "released" else until,
-                    "kind": kind}  # stamped in the order saved
+            # A release is saved once on every head the PR's holds name, for a daemon from before
+            # releases, which reads each hold on its head alone; the page's head last.
+            heads = [None] if kind == "held" else [head] if kind == "later" else [*dict.fromkeys(
+                h["head"] for h in load(self.store, {}).get("holds", [])
+                if h["pr"] == pr and h["head"] not in (None, head)), head]
+            saved = [{"pr": pr, "head": at, "reason": reason.strip(), "at": self.clock(),
+                      "until": self.clock() if kind == "released" else until, "kind": kind}
+                     for at in heads]  # stamped in the order saved
+            held = saved[-1]
             told = f"{pr}@{head}" if until else f"{pr}@"  # a Later is its head's; the rest, all
-            self._change(lambda data: {**data, "holds": _kept([*data.get("holds", []), held]),
+            self._change(lambda data: {**data, "holds": _kept([*data.get("holds", []), *saved]),
                                        "told": [t for t in data.get("told", [])
                                                 if not t.startswith(told)]})
             if self._report:  # recounted now, as of the last look; the push is the next check's

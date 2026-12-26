@@ -252,8 +252,8 @@ def test_the_latest_hold_decides_whatever_head_it_was_made_on(tmp_path):
     nudge.hold("example-org/shop", 1, "c", "", 30 * H)  # a Later over the Not yet, then a push
     assert held("c")["kind"] == "later" and held("d") is None
     # A held one names no head, so a daemon from before releases ignores it, and a held one it
-    # saved still ends on a push; to it a release, on the head of the hold it ends (else the
-    # page's), is a Later already over.
+    # saved still ends on a push; to it a release, saved on every head a hold names, is a Later
+    # already over on each.
     holds = merge_nudge.load(nudge.store, {})["holds"]
     assert {h["kind"]: h["head"] for h in holds} == {"held": None, "released": "a", "later": "c"}
     assert [h["until"] == h["at"] for h in holds if h["kind"] == "released"] == [True]
@@ -261,8 +261,11 @@ def test_the_latest_hold_decides_whatever_head_it_was_made_on(tmp_path):
                                               "reason": "no", "at": 0, "until": None,
                                               "kind": "held"}]})
     assert held("a")["reason"] == "no" and held("b") is None
-    nudge.hold("example-org/shop", 1, "z", "", None)  # released from a page showing another head
-    assert merge_nudge.load(nudge.store, {})["holds"][-1]["head"] == "a"
+    nudge.hold("example-org/shop", 1, "y", "", 30 * H)  # and a Later on y, from another page
+    nudge.hold("example-org/shop", 1, "z", "", None)  # released from a page showing z
+    assert [(h["head"], h["kind"]) for h in merge_nudge.load(nudge.store, {})["holds"][-3:]] == [
+        ("a", "released"), ("y", "released"), ("z", "released")]
+    assert held("a") is None and held("z") is None
 
 
 def test_a_hold_recounts_the_last_list_at_once(tmp_path, monkeypatch):
