@@ -167,7 +167,10 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       await page.click("#new-window");
       await agent(page, "Try again").waitFor();
       assert.deepEqual(await line(page), ["Could not load the agents.", true]);
+      const where = () => Promise.all(["#close-launch", "#launch-session"].map((s) => page.locator(s).boundingBox()));
+      const before = await where();
       await page.selectOption("#launch-session", "ci");
+      assert.deepEqual(await where(), before); // the same form keeps the size the loading rows had
       assert.deepEqual(await line(page), ["Could not load the agents.", true]);
       assert.equal(await page.evaluate(() => { const r = document.getElementById("launch-error").getBoundingClientRect(); return document.elementFromPoint(r.x + 5, r.bottom + 10).id; }), "launch-error"); // nothing under it takes a tap
       down = false;

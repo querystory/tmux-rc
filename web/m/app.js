@@ -2896,11 +2896,11 @@ $("capture").onclick = (event) => {
 // One dialog for both: the session <select> ends in "New session…" (value ""), which swaps
 // in directory + name fields and posts /api/sessions instead of /api/windows.
 const launchBody = $("launch-dialog").querySelector(".panel-body");
-const launchMode = () => {
+const launchMode = (opening = false) => {
   const fresh = !$("launch-session").value;
+  if (opening || $("launch-new").hidden === fresh) launchBody.style.height = ""; // another form, another size
   show("launch-new", fresh); text($("launch-title"), "New session");
   show("launch-teleport", !fresh); // a teleport opens a window in a session that exists
-  launchBody.style.height = ""; // another form, another size
   if (loadingAgents()) holdHeight();
 };
 // The launchers and folders are the machine's the new window opens on: another session's, or
@@ -2982,7 +2982,7 @@ function openLaunch(fresh, opener, kind) {
   const online = machines.filter((m) => m.online);
   $("launch-machine").replaceChildren(...online.map((m, i) => new Option(m.name, i ? m.name : "")));
   show("launch-machine-row", online.length > 1);
-  launchBody.classList.remove("waiting"); launchMode(); sideBySide.compare(false);
+  launchBody.classList.remove("waiting"); launchMode(true); sideBySide.compare(false);
   // Chat and Voice start as their own buttons do; greyed, the line under them says why.
   kindHome(); // the Start row may still sit in a docked Chat panel (its pick moves it there)
   const kinds = [...$("launch-kind").querySelectorAll("[data-start]")];
