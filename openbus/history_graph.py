@@ -8,6 +8,7 @@ import argparse
 import collections
 import contextlib
 import functools
+import hashlib
 import html
 import itertools
 import json
@@ -241,7 +242,7 @@ def sessions(days: int, split: bool = False) -> list[dict]:
         key, repo, branches, prs = _place(root, known)  # its root's branch, else PR
         job = ("branch", key, branches[0]) if branches else ("pr", prs[0]) if prs else ()
         # NUL: in no name or branch. `split` (the app's top row): one per tool and account too.
-        loop_id = "\0".join(("loop", key, *job, *(n["tool"], n["account"]) * split))
+        loop_id = "\0".join(("loop", key, *job, *(n["tool"], n["account_dir"]) * split))
         if loop_id not in loops:  # the job's own key links it, even with the root gone
             loops[loop_id] = {**n, "id": loop_id, "parent": None, "size": 0, "runs": 0,
                               "keys": {job} if job else set(), "title": "", "repo": repo}
@@ -308,10 +309,11 @@ def graph(days: float) -> dict:
     areas = _areas(nodes, None)
     colour = dict(zip(areas, COLOURS, strict=False)) | {"Other": OTHER}
     index = {n["id"]: i for i, n in enumerate(nodes)}
-    keep = ("title", "area", "size", "steered", "runs", "messages", "last", "tool", "account",
-            "account_dir")
+    keep = ("title", "area", "repo", "size", "steered", "runs", "messages", "last", "tool",
+            "account", "account_dir")
     return {"areas": [[a, colour[a]] for a in areas],
             "sessions": [{k: n[k] for k in keep} | {
+                "id": hashlib.sha1(n["id"].encode(), usedforsecurity=False).hexdigest()[:12],
                 "parent": index.get(n["parent"], -1),
                 "branch": next((k[2] for k in sorted(n["keys"]) if k[0] == "branch"), "")}
                 for n in nodes],

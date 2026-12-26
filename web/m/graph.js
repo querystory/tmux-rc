@@ -74,19 +74,23 @@ function modeControls(redraw) {
 // the context it has used and coloured by its state; its working sub-agents are pale sessions
 // it started.
 const fill = i => idle(i) ? 'var(--muted)' : `var(--chart-s${i})`;
-const fromPanes = (panes, ctx) => hist.regroup({ areas: [], links: [], sessions: panes.flatMap((p, k, all) => {
-  const at = all.slice(0, k).reduce((n, q) => n + 1 + subsOf(q), 0), dir = ctx.owner(p.pane_id)?.dir || '';
+const fromPanes = (panes, ctx) => { let at = 0; return { areas: [], links: [], sessions: panes.flatMap(p => {
+  const dir = ctx.owner(p.pane_id)?.dir || '', about = `${[STATES[paneState(p)], p.context_pct != null && `${p.context_pct}% context`].filter(Boolean).join(' · ')}`;
   const base = { area: p.worktree?.repo || home(p.cwd || '').split('/').pop() || 'no folder', tool: p.tool || 'shell', branch: p.worktree?.branch || '', last: shownAt(p) || 0,
     runs: 1, messages: 0, account: dir.split('/').pop().replace(/^\./, '') || (agent(p) ? 'Own login' : 'No agent'), account_dir: dir };
-  return [{ ...base, id: p.pane_id, title: paneName(p), steered: true, parent: -1, size: 2e4 * 2 ** ((Number(p.context_pct) || 20) / 10), fill: fill(paneState(p)) },
-    ...Array.from({ length: subsOf(p) }, (_, j) => ({ ...base, id: `${p.pane_id}/${j}`, title: '', steered: false, parent: at, size: 4e4, fill: fill(subState(subsList(p)[j])) }))];
-}) }, 'repo');
+  // The size is only for layout: a pane's card says its context and state (`about`), never bytes.
+  const mine = [{ ...base, id: p.pane_id, title: paneName(p), steered: true, parent: -1, size: 2e4 * 2 ** ((Number(p.context_pct) || 20) / 10), fill: fill(paneState(p)), about },
+    ...Array.from({ length: subsOf(p) }, (_, j) => ({ ...base, id: `${p.pane_id}/${j}`, title: '', steered: false, parent: at, size: 4e4, fill: fill(subState(subsList(p)[j])), about: 'A sub-agent, at work in its pane' }))];
+  at += mine.length;
+  return mine;
+}) }; };
 // What a picture draws: Live's panes, or History's sessions scoped by the app's filters as the
 // panes are, as panes for the radial or as sessions for the picture. History with nothing to
 // draw yet (loading, empty, failed) says so on the picture's stage whatever the style.
 function source(panes, ctx, redraw) {
-  if (mode === 'Live') { const shown = recent(panes); return { shown, radial: style() === 'Radial', data: style() === 'Sessions' && hist.regroup(fromPanes(shown, ctx), group) }; }
-  const raw = hist.load(days, redraw), data = raw && hist.scoped(raw, ctx.filters?.() || {}), radial = style() === 'Radial' && !!data?.sessions.length;
+  if (mode === 'Live') { const shown = recent(panes); return { shown, radial: style() === 'Radial', data: style() === 'Sessions' && hist.regroup(fromPanes(shown, ctx), group === 'repo' ? 'repo' : group) }; }
+  // Radial History draws the sessions you typed into; with none in range, the picture says so.
+  const raw = hist.load(days, redraw), data = raw && hist.scoped(raw, ctx.filters?.() || {}), radial = style() === 'Radial' && !!data?.sessions.some(s => s.steered);
   if (radial && !asPanes.has(data)) asPanes.set(data, hist.asPanes(data)); // one set of pane objects per answer: the radial keeps its places
   return { raw, data: data && !radial ? hist.regroup(data, group) : data, shown: radial ? asPanes.get(data) : [], radial };
 }
@@ -115,7 +119,7 @@ const below = ({ cwd = '', worktree: w }) => cwd.startsWith(`${w.path}/`) ? cwd.
 const outside = p => ['no repository', home(p.cwd || '') || 'unknown'];
 const PATHS = {
   session: p => [p.session || 'no session'],
-  account: (p, owner) => { const a = owner(p.pane_id); return [a ? [a.dir, a.name] : agent(p) ? 'Own login' : 'No agent']; },
+  account: (p, owner) => { const a = owner(p.pane_id); return [a ? [a.dir, a.name] : p.account_dir ? [p.account_dir, p.account] : agent(p) ? 'Own login' : 'No agent']; }, // a History session brings its own
   repo: p => p.worktree ? [[p.worktree.key, p.worktree.repo], ...below(p)] : outside(p),
   worktree: ({ worktree: w, ...p }) => w ? [[w.key, w.repo], [w.path, w.branch || w.path.split('/').pop()]] : outside(p),
   tool: p => [AGENTS[p.tool]?.label || (p.tool === 'shell' ? 'Shell' : p.tool) || 'Other', p.model],
@@ -675,7 +679,7 @@ export function fleetGraph(box, mini, ctx) {
       ${q ? `<div class="fg-q">${esc(q.prompt)}${Array.isArray(q.options) && q.options.length ? `<div>${q.options.map(o => `<span>${esc(o)}</span>`).join('')}</div>` : ''}</div>` : ''}
       ${dl([['Model', p.model], ['Context', p.context_pct != null && `${p.context_pct}% used`, 1], ['Cost', p.cost, 1], ['Account', ctx.owner(p.pane_id)?.name], ['Tokens', p.working?.tokens, 1], ['Agents', subs && agentTally(p, subs)],
         ['Now', paneHeadline(p)], ['Time', (busy(s) && p.working?.elapsed) || (since(p) && `${s === 2 ? 'idle' : 'for'} ${since(p)}`), 1],
-        ['Where', `${home(p.cwd || '')}${w?.branch ? ` @ ${w.branch}` : ''}`, 1]])}${openBtn}`, at, n);
+        ['Where', `${home(p.cwd || '')}${w?.branch ? ` @ ${w.branch}` : ''}`, 1]])}${String(p.pane_id).startsWith('hist:') ? '' : openBtn}`, at, n); // a History session has no pane to open
   }
   return api;
 }
@@ -750,6 +754,10 @@ export function renderGraphView(root, panes, ctx) {
       const off = shown() === hv && !hv.drawn(); b.setAttribute('aria-disabled', String(off)); b.dataset.why = off ? 'No sessions drawn in this range' : ''; });
     // The HUD: Live's counts and callouts from its panes, History's from its sessions.
     root._hud = () => {
+      lensChips();
+      // History's warning sits with the controls, whatever is drawn under them.
+      const warn = mode === 'History' && root._src.radial ? hist.stale(days) : '';
+      if (modes._said !== warn) { modes._said = warn; modes.querySelector('.fg-hist-stale')?.remove(); if (warn) modes.append(Object.assign(el('span', 'fg-hist-stale', esc(warn) + hist.retryButton(days)))); }
       if (mode === 'Live') return paint();
       const data = root._src.data;
       if (!data?.sessions.length) { counts([]); callouts([]); legend.innerHTML = ''; return; } // Live's are gone, never left tappable
@@ -781,8 +789,9 @@ export function renderGraphView(root, panes, ctx) {
         ctx.several() ? '<span><i class="fg-acct-key"></i>account</span>' : ''}${lens === 'worktree' ? '<span><i class="fg-warn-key"></i>two agents, one checkout</span>' : ''}</div>`;
       callouts([need && ['need', 'Longest waiting', need, since(need) || 'now'], dear && ['', 'Most expensive', dear, dear.cost]].filter(Boolean)
         .map(([cls, t, p, v]) => [cls, t, p.pane_id, `${p.session} / ${cut(paneName(p), 22)}`, v]));
-      for (const b of lenses.querySelectorAll('button')) { b.hidden = b.dataset.lens === 'account' && !ctx.several(); b.setAttribute('aria-pressed', String(b.dataset.lens === lens)); }
     };
+    // The radial's lens chips, marked in either mode.
+    const lensChips = () => { for (const b of lenses.querySelectorAll('button')) { b.hidden = b.dataset.lens === 'account' && !ctx.several(); b.setAttribute('aria-pressed', String(b.dataset.lens === g.lens())); } };
     root._groups = () => groups.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.group === group)));
     root._zooms = zooms;
     let saved = 'session';
@@ -812,8 +821,10 @@ export function renderGraphCard(card, panes, ctx) {
   card._panes = panes;
   if (!card._ctl) {
     card.querySelector('.fleet-gap').before(...(card._ctl = modeControls(redraw)).nodes);
+    card._warn = box.insertAdjacentElement('beforebegin', el('p', 'fg-hist-stale')); // History's warning, over either picture
     card._hist = card.appendChild(el('div', 'fg-hist'));
-    card._hist.append(card._warn = el('p', 'fg-hist-stale'), card._pic = el('div'));
+    card._hist.append(card._pic = el('div'));
+    card._warn.onclick = e => { if (e.target.closest('.fg-retry')) { e.stopPropagation(); hist.retry(days); redraw(); } };
     card._hist.onclick = e => { // Try again and the top row's menu are taps that stay in the card
       if (e.target.closest('.fg-top')) e.stopPropagation();
       if (e.target.closest('.fg-retry')) { e.stopPropagation(); hist.retry(days); redraw(); }

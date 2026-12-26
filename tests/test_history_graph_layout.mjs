@@ -79,3 +79,13 @@ test("the app's filters scope History: accounts by config dir, agents by tool, p
   assert.deepEqual(regroup(data, "tool").areas.map((a) => a[0]).sort(), ["Claude", "Codex"]);
   assert.equal(regroup(data, "tool"), regroup(data, "tool"));
 });
+
+test("regrouping starts from each session's own repository and draws Other once", async () => {
+  const { regroup } = await import("../web/m/history-graph.js");
+  const many = Array.from({ length: 12 }, (_, i) => ({ ...sessions[0], area: i < 10 ? `r${i}` : "Other", repo: `r${i}`, branch: "review", size: 1000 * (12 - i) }));
+  const byRepo = regroup({ areas: [], sessions: many, links: [] }, "repo");
+  assert.equal(byRepo.areas.filter(([a]) => a === "Other").length, 1);
+  assert.equal(byRepo.areas.at(-1)[0], "Other");
+  const byTree = regroup({ areas: [["x", "#000"]], sessions: many, links: [] }, "worktree");
+  assert.ok(byTree.areas.some(([a]) => a === "r0 @ review"), "a worktree keeps its own repository's name, not Other's");
+});

@@ -47,7 +47,7 @@ export const stale = days => got[days]?.failed && got[days].data ? 'Could not re
 export const summary = (data, days) => (!data ? (got[days]?.failed ? 'Could not read your sessions; trying again in a minute' : 'Reading your sessions…')
   : !data.sessions.length ? `No agent sessions in ${span(days)}`
   : `${runs(data.sessions)} sessions in ${span(days)} · you typed into ${data.sessions.filter(s => s.steered).length}`) + (stale(days) ? ` (${stale(days).toLowerCase()})` : '');
-const KEY = 'Circle: a session, sized by its transcript; a pale one can be several headless runs on one branch. Solid: you typed into it; pale: an agent started it. Grey line: same branch, PR or parent. History covers every account.';
+const KEY = 'Circle: a session, sized by its transcript; a pale one can be several headless runs on one branch. Solid: you typed into it; pale: an agent started it. Grey line: same branch, PR or parent.';
 
 // Circles along a spiral, each at the first spot touching none placed before (history_graph.py
 // _pack). Placed circles sit in a grid of cells as wide as two of the biggest, so a spot is
@@ -76,7 +76,8 @@ const TOOL_NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity
 const FILLS = [GREEN, SLATE, '#6b4f2a', '#4a3d6b', '#2f5f66', '#5e3b3b'];
 const fit = (t, w) => t.length * 7.2 <= w ? t : `${t.slice(0, Math.max(3, Math.floor(w / 7.2) - 1))}…`; // 13px bold, about 7px a letter
 function topRow(nodes, W, top) {
-  const key = n => top === 'tool' ? n.tool || 'Other' : top === 'account' ? n.account || 'Other' : n.steered ? 'You' : 'Your agents';
+  const key = n => top === 'tool' ? n.tool || 'Other' : top === 'account' ? n.account_dir || n.account || 'Other' : n.steered ? 'You' : 'Your agents'; // an account by its dir
+  const label = new Map(nodes.map(n => [key(n), top === 'account' ? n.account || 'Other' : key(n)]));
   const by = new Map();
   for (const n of nodes) { const k = key(n); if (!by.has(k)) by.set(k, []); by.get(k).push(n); }
   // Ranked and sized by sessions, a folded loop's runs each counted, as the box's number says.
@@ -85,13 +86,14 @@ function topRow(nodes, W, top) {
   if (groups.length > most) groups = [...groups.slice(0, most - 1).filter(g => g[0] !== 'Other'), ['Other', groups.filter((g, i) => i >= most - 1 || g[0] === 'Other').flatMap(g => g[1])]];
   // An account shows as its config dir past the tool ("claude-personal" reads "personal"), in
   // full where two would read alike; a tool by its name.
-  const shortOf = k => top === 'tool' ? (Object.hasOwn(TOOL_NAMES, k) ? TOOL_NAMES[k] : k) : top === 'account' ? k.split('-').slice(1).join('-') || k : k;
+  const shortOf = k => { const l = label.get(k) || k; return top === 'tool' ? (Object.hasOwn(TOOL_NAMES, l) ? TOOL_NAMES[l] : l) : top === 'account' ? l.split('-').slice(1).join('-') || l : l; };
   const shorts = groups.map(([k]) => shortOf(k)), alike = (list, i) => list.indexOf(list[i]) !== list.lastIndexOf(list[i]);
   const total = runs(nodes) || 1, want = groups.map(g => Math.max(MIN, room(groups.length) * runs(g[1]) / total)), k = room(groups.length) / want.reduce((a, b) => a + b, 0);
   // Each name fitted to its box; two that would still read alike keep their ends instead ("…north").
-  const names = groups.map(([id], i) => alike(shorts, i) ? id : shorts[i]), widths = want.map(w => w * k), space = (i) => widths[i] - 10 - (i === groups.length - 1 ? 14 : 0);
+  const names = groups.map(([id], i) => alike(shorts, i) ? label.get(id) || id : shorts[i]), widths = want.map(w => w * k), space = (i) => widths[i] - 10 - (i === groups.length - 1 ? 14 : 0);
   let fitted = names.map((n, i) => fit(n, space(i)));
   fitted = fitted.map((f, i) => alike(fitted, i) ? `…${names[i].slice(-Math.max(3, Math.floor(space(i) / 7.2) - 1))}` : f);
+  fitted = fitted.map((f, i) => alike(fitted, i) ? `${fit(names[i], space(i) - 16)} ${i + 1}` : f); // alike at both ends: numbered
   let x = 2;
   return groups.map(([id, ms], i) => {
     const w = widths[i], you = top === 'who' && id === 'You', fill = top === 'who' ? (you ? GREEN : SLATE) : FILLS[(i + 1) % FILLS.length];
@@ -241,6 +243,7 @@ export function view(stage, inset) {
     const by = n.steered ? 'You started it' : n.parent ? `Started by an agent from “${esc(n.parent.title || 'an untitled session')}”` : 'Started by an agent';
     say.textContent = [n.title || (n.runs > 1 ? `${n.runs} headless runs` : 'Untitled'), n.area, n.branch, n.tool, mb(n), ago(n.last), n.steered ? 'you started it' : n.parent ? `an agent from ${n.parent.title || 'an untitled session'} started it` : 'an agent started it',
       n.kids && `it started ${n.kids} agent session${n.kids > 1 ? 's' : ''}`].filter(Boolean).join(', ');
+    if (n.about) return void (pop.innerHTML = `<b>${esc(n.title || 'Sub-agent')}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''} · ${esc(n.tool)}</p><p class="muted">${esc(n.about)}</p>`); // a live pane
     pop.innerHTML = `<b>${esc(n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session'))}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''}${n.tool ? ` · ${esc(n.tool)}` : ''}</p>
       <p class="muted">${mb(n)} transcript · ${ago(n.last)}</p><p class="muted">${by}${n.kids ? ` · started ${n.kids} agent session${n.kids > 1 ? 's' : ''}` : ''}</p>`;
   }
@@ -307,7 +310,7 @@ export function hud(data, days, top = 'who') {
   const big = f => titled.reduce((a, x) => !a || f(x) > f(a) ? x : a, null), ages = S.map(s => Date.now() / 1000 - s.last);
   return {
     stats: [['', runs(S), 'Sessions'], ['go', you.length, 'You typed into'], ['', runs(S) - you.length, 'Agents started'],
-      ['opt', data.areas.length, 'Repos'], ['opt', days === 'All' ? `${Math.ceil(Math.max(0, ...ages) / 86400)}d` : days, 'Days']],
+      ['opt', new Set(S.map(s => s.repo || s.area)).size, 'Repos'], ['opt', days === 'All' ? `${Math.ceil(Math.max(0, ...ages) / 86400)}d` : days, 'Days']],
     legend: `<p>${KEY}</p><div class="fg-key">${[['border:1.5px solid var(--muted)', 'Size: transcript'], ['background:#4e79a7', 'You typed'],
       ['background:#4e79a7;opacity:.42', 'Agent started, or several runs'], // a line's colour is its box's: who started it, or its account or tool
       ...[...top === 'who' ? [['#2e8b57', 'You started'], [SLATE, 'Agent started']] : [['var(--muted)', `To its ${top}'s box`]], ['#9a9a9a', 'Same branch / PR']]
@@ -329,7 +332,7 @@ export function scoped(data, { dirs = [], tools = [] } = {}) {
   return v;
 }
 function scope(data, dirs, tools) {
-  const keep = data.sessions.map((s, i) => ({ ...s, id: s.id ?? `hist:${i}` }))
+  const keep = data.sessions.map((s, i) => ({ ...s, id: `hist:${s.id ?? i}` }))
     .map((s, i) => [s, i]).filter(([s]) => (!dirs.length || dirs.includes(s.account_dir)) && (!tools.length || tools.includes(s.tool)));
   const at = new Map(keep.map(([, i], j) => [i, j])), sessions = keep.map(([s]) => ({ ...s, parent: at.get(s.parent) ?? -1 }));
   return { areas: data.areas.filter(([a]) => sessions.some(s => s.area === a)), sessions,
@@ -350,17 +353,19 @@ export function regroup(data, by) {
   return v;
 }
 function group(data, by) {
-  const key = s => by === 'repo' ? s.area : by === 'tool' ? (Object.hasOwn(TOOL_NAMES, s.tool) ? TOOL_NAMES[s.tool] : s.tool || 'other') : s.branch ? `${s.area} @ ${s.branch}` : s.area;
+  // From each session's own repository (the server's Other holds several), Other kept last and once.
+  const repo = s => s.repo || s.area, key = s => by === 'repo' ? repo(s) : by === 'tool' ? (Object.hasOwn(TOOL_NAMES, s.tool) ? TOOL_NAMES[s.tool] : s.tool || 'other') : s.branch ? `${repo(s)} @ ${s.branch}` : repo(s);
   const work = new Map();
   data.sessions.forEach(s => work.set(key(s), (work.get(key(s)) || 0) + s.size + 1));
-  const ranked = [...work].sort((a, b) => b[1] - a[1]).map(([k]) => k), kept = new Set(ranked.slice(0, COLOURS.length));
-  return { ...data, areas: [...ranked.slice(0, COLOURS.length).map((k, i) => [k, COLOURS[i]]), ...ranked.length > COLOURS.length ? [['Other', '#bab0ac']] : []],
+  const ranked = [...work].sort((a, b) => b[1] - a[1]).map(([k]) => k).filter(k => k !== 'Other'), kept = new Set(ranked.slice(0, COLOURS.length));
+  const other = ranked.length > COLOURS.length || work.has('Other');
+  return { ...data, areas: [...ranked.slice(0, COLOURS.length).map((k, i) => [k, COLOURS[i]]), ...other ? [['Other', '#bab0ac']] : []],
     sessions: data.sessions.map(s => ({ ...s, area: kept.has(key(s)) ? key(s) : 'Other' })) };
 }
 
 // History's sessions as panes, for the radial: each session you typed into is an idle pane of
 // its tool, in its repository and branch, aged by when it last ran. Agents' sessions, nine in
 // ten of a week, stay in the sessions picture: a radial of a thousand reads as a smudge.
-export const asPanes = data => data.sessions.filter(s => s.steered).map(s => ({ pane_id: s.id, tool: s.tool, session: s.area, activity: 'idle', state_since: s.last,
+export const asPanes = data => data.sessions.filter(s => s.steered).map(s => ({ pane_id: s.id, tool: s.tool, session: s.area, activity: 'idle', state_since: s.last, account: s.account, account_dir: s.account_dir,
   title: s.title || (s.runs > 1 ? `${s.runs} headless runs` : s.steered ? 'Untitled session' : 'Agent session'), cwd: '', model: '',
   worktree: { key: `${s.area}`, repo: s.area, path: '', branch: s.branch || undefined } }));
