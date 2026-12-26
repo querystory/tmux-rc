@@ -539,13 +539,15 @@ function emptyMessage(query) {
 }
 function renderList() {
   show("clear-search", !!$("search").value);
+  $("app").classList.toggle("searching", !!$("search").value.trim()); // style.css hides the cards above the list
   accounts.paintFilter(); // the pill names the search
   const query = $("search").value.trim().toLowerCase();
   const mine = panes.filter((p) => accounts.matches(p) && ofAgent(p)); // the account and agent filters, else every pane
-  // Panes that need you show whatever the account or search filter says (marked as outside
-  // it), unless the state filter leaves Needs you out or the setting is off.
+  // Panes that need you show whatever the account filter says (marked as outside it), unless
+  // the state filter leaves Needs you out or the setting is off. A search narrows them too:
+  // its matches come first, right under the box.
   const pin = pinNeeds && (!filter.length || filter.includes("attention"));
-  outside = new Set(pin ? panes.filter((p) => needsYou(p) && !(accounts.matches(p) && ofAgent(p) && matchesSearch(p, query))).map((p) => p.pane_id) : []);
+  outside = new Set(pin ? panes.filter((p) => needsYou(p) && matchesSearch(p, query) && !(accounts.matches(p) && ofAgent(p))).map((p) => p.pane_id) : []);
   const subset = panes.filter((p) => outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && matchesFilter(p, filter) && matchesSearch(p, query));
   // The menu's Agent and Session groups: the kinds of pane and the tmux sessions there are.
   const counts = {}; // not Object.groupBy: iOS 16.4–17.3 lack it

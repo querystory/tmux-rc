@@ -1984,6 +1984,8 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
 #app.rail .nudge > svg { display: block; }
 #app.rail .nudge > :not(svg) { display: none; }
 .nudge span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Searching (app.js), the matches come right under the box: the cards above the list are not matches. */
+#app.searching :is(#restore, #stale, #side-by-side, #nudge):not([hidden]) { display: none; }
 .pr-hold { flex-basis: 100%; }
 .pr-hold fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
 .pr-hold fieldset > div { display: flex; gap: 8px; }

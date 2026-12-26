@@ -1,0 +1,39 @@
+// A search's matches come right under the box, in both layouts: the cards above the list
+// (Restore, Old sessions, Side by side, the PR nudge) hide, and a Needs-you pane the search
+// misses is not listed, while one it matches is. Clearing the search brings it all back.
+// Needs the Makefile's Playwright; skipped without it.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
+const CARDS = "#restore, #stale, #side-by-side, #nudge";
+
+test("a search lists its matches first, in both layouts", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    for (const viewport of [demo.PHONE, demo.WIDE]) {
+      const page = await api.open(viewport, "light");
+      const [rows, need] = viewport === demo.PHONE ? ["#pane-list .pane-row", ".needs-you"] : ["#side-list :is(.sb-row, .sb-card)", ".need"];
+      const visible = (sel) => page.locator(sel).evaluateAll((els) => els.filter((e) => e.offsetParent).map((e) => e.textContent));
+      await page.waitForFunction((sel) => document.querySelector(sel), rows);
+      const cards = (await visible(CARDS)).length;
+      assert.ok(cards > 0, "the demo shows cards above the list");
+      await page.fill("#search", "docs");
+      await page.waitForFunction((sel) => !document.querySelector(sel)?.offsetParent, "#nudge");
+      assert.deepEqual(await visible(CARDS), []);
+      const first = page.locator(rows).first();
+      assert.match(await first.textContent(), /docs/);
+      assert.equal(await page.locator(`${rows}${need}`).count(), 0); // refunds and preview deploy miss "docs"
+      // The search box sits right above the first match.
+      const box = await page.locator("#search").boundingBox(), row = await first.boundingBox();
+      assert.ok(row.y - (box.y + box.height) < 120, `first match ${row.y - box.y - box.height}px under the box`);
+      await page.fill("#search", "refunds");
+      await page.waitForFunction((sel) => [...document.querySelectorAll(sel)].map((e) => e.textContent).join().includes("refunds"), rows);
+      assert.equal(await page.locator(rows).count(), 1);
+      await page.fill("#search", "");
+      await page.waitForFunction((sel) => document.querySelector(sel)?.offsetParent, "#nudge");
+      assert.equal((await visible(CARDS)).length, cards);
+      await page.context().close();
+    }
+  } finally { await api.close(); }
+});
