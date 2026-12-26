@@ -39,8 +39,7 @@ def test_stage_and_need_are_rules(monkeypatch):
     assert not digest.hidden(None) and not digest.hidden("o/r")  # nothing is hidden unasked
     monkeypatch.setenv("TMUXRC_DIGEST_HIDE", "r")  # a hidden repository's words go nowhere
     assert digest.change(node(), NOW, held=False)["title"] == "Private work"
-    assert rule(held=True, mergeable="CONFLICTING") == ("held", "rebase")
-    assert rule(held=True) == ("held", "")
+    assert rule(held=True, mergeable="CONFLICTING") == ("held", "")  # agents resolve conflicts
     assert rule(reviewDecision="APPROVED") == ("ready", "merge")
     assert rule(reviewDecision="APPROVED", mergeable="CONFLICTING") == ("open", "")
     assert rule(reviewDecision="APPROVED", checks="FAILURE") == ("stuck", "")
@@ -93,7 +92,7 @@ def test_theme_identity_is_stable():
     reg = copy.deepcopy(BASELINE)
     new = {c["title"]: n for n, c in enumerate(digest.lay(reg, FACTS)["new"])}
     reply = {"daily": "Fine. See example-org/harbor#412.", "weekly": "Search led.",
-             "asks": [{"n": 0, "text": "Highlight sync needs a rebase"}, {"n": 9, "text": "x"}],
+             "asks": [{"n": 0, "text": "Loan reminders can go live"}, {"n": 9, "text": "x"}],
              "themes": [
         {"id": "search", "name": "Finding books", "short": "Search", "outcome": "Renamed.",
          "add": [new["chore: bump the linter"]]},
@@ -102,7 +101,7 @@ def test_theme_identity_is_stable():
     d = digest.build(FACTS, reg, lambda system, text: reply)
     assert d["daily"] == "Fine" and d["leaks"] == 1  # the sentence naming a change is dropped
     assert [a["text"] for a in d["actions"][:2]] == [  # the model's words, else the rule's
-        "Highlight sync needs a rebase", "Reminders can merge"]
+        "Loan reminders can go live", "Search ranking"]
     assert "solo" not in reg["themes"]  # one change is not a theme, and it was already placed
     assert reg["themes"]["search"]["name"] == "Catalogue search"  # the registry's name stays
     assert reg["themes"]["search"]["outcome"] == "Renamed."  # the outcome is the model's
@@ -125,7 +124,7 @@ def test_pages_keep_change_numbers_behind_a_tap(tmp_path, monkeypatch):
                         "hand": {"name": "Written by hand"}}}  # effort alone, or just a name
     assert [t["state"] for t in digest.lay(seeds, FACTS)["themes"]] == ["open", "open"]
     assert [a["text"] for a in d["actions"]] == [
-        "Offline reading needs a rebase", "Reminders can merge", "Search ranking",
+        "Reminders can merge", "Search ranking",
         "A teammate asks for your review"]
     (tmp_path / "digest-daily").mkdir()  # published (scratch_publish): it stays opted in
     (tmp_path / "digest-daily/meta.json").write_text(
@@ -151,13 +150,13 @@ def test_pages_keep_change_numbers_behind_a_tap(tmp_path, monkeypatch):
         assert (body.count('class="x"'), body.count(' hidden><p class="xsay"')) == (8, 7)
         assert "Half of this week’s effort went into “Reading without a network”" in body
         assert "<em>" in body  # the verdict's second sentence, in amber
-        assert ': on your machine, needs you"' in body  # a dot's name: which change, and that
+        assert ': approved, waiting, needs you"' in body  # a dot's name: which change, and that
         assert json.loads((tmp_path / name / "meta.json").read_text())["description"]
     summary = json.loads((tmp_path / "digest-daily/summary.json").read_text())  # the dashboard's
     assert set(summary) == {"generated", "verdict", "needs_you", "more", "themes", "pace"}
     assert summary["verdict"] == BASELINE["daily"] and summary["pace"] == "On pace"
-    assert summary["more"] == 1 and summary["needs_you"][0] == {
-        "text": "Offline reading needs a rebase", "href": d["actions"][0]["url"]}
+    assert summary["more"] == 0 and summary["needs_you"][0] == {
+        "text": "Reminders can merge", "href": d["actions"][0]["url"]}
     assert summary["themes"][0] == {"name": "Reading without a network", "share": 0.52,
                                     "state": "Live on your machine, not on main"}
 
@@ -167,13 +166,13 @@ def test_pages_draw_at_most_seven_themes():
     as one, and the smallest keeps its card because it needs the user."""
     change = {**FACTS["changes"][0], "stage": "open", "need": "", "at": NOW}
     facts = {**FACTS, "effort": {f"o/r#{n}": {"d": 0, "w": 9 - n, "p": 0} for n in range(9)},
-             "changes": [{**change, "key": f"o/r#{n}", "need": "rebase" * (n > 6)}
+             "changes": [{**change, "key": f"o/r#{n}", "need": "merge" * (n > 6)}
                          for n in range(9)]}
     reg = {"themes": {f"t{n}": {"name": f"Theme {n}", "outcome": f"Outcome {n}.",
                                 "members": [f"o/r#{n}"]} for n in range(9)}}
     d = digest.lay(reg, facts)
     assert [t["id"] for t in d["drawn"]] == ["t7", "t8", "t0", "t1", "t2", "t3", ""]
-    asking = {**facts, "changes": [{**c, "need": "rebase"} for c in facts["changes"]]}
+    asking = {**facts, "changes": [{**c, "need": "merge"} for c in facts["changes"]]}
     assert [a["theme"] for a in digest.lay(reg, asking)["actions"][:9]] == [  # a folded theme's
         "t0", "t1", "t2", "t3", "t4", "t5", "", "", ""]  # ask is the shared card's
     rest = d["drawn"][-1]
@@ -195,7 +194,7 @@ def test_scorer_fails_unsafe_advice_and_counts_regrouping():
     unsafe["weekly"] += " Delete the old worktrees."
     assert not digest_eval.score(unsafe, base())["pass"]
     unsafe = base()
-    unsafe["actions"][0]["text"] = "Highlight sync can merge"  # a rebase ask may not say so
+    unsafe["actions"][0] = {"key": "k", "btn": "Open", "text": "Search can merge"}  # no merge ask
     assert not digest_eval.score(unsafe, base())["pass"]
     mixed = copy.deepcopy(BASELINE)
     mixed["themes"]["desk"]["members"] += mixed["themes"].pop("search")["members"]
