@@ -10,6 +10,7 @@ import weakref
 
 import pytest
 from google import genai
+from starlette.datastructures import State
 
 from openbus import llm, pr_export, server
 
@@ -83,6 +84,7 @@ def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, tmp_path
     async def nothing(*_args):
         pass
 
+    monkeypatch.setattr(server.app, "state", State())  # what startup leaves on it ends here
     monkeypatch.setenv("TMUXRC_NO_LLM", no_llm)
     monkeypatch.setenv("TMUXRC_HISTORY_DB", str(tmp_path / "history.sqlite3"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))  # never the developer's kept state
