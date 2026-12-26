@@ -79,6 +79,7 @@ def test_offers_are_the_models_text_held_to_the_screen():
     # A no-break space ending the command is the filename's, so it is kept too.
     end = "! stat -- draft\u00a0"
     assert classify_mod.screen_offers([end], f"● Run:\n\n  {end}\n\n❯ ") == [end]
+    assert classify_mod.screen_offers([end], "● Run:\n\n  ! stat -- draft\n\n❯ ") == []
     # A command bash cannot read whole, or one ending in a continuation, is no offer.
     for row in ("! for k in a b", "! make deploy \\"):
         assert classify_mod.screen_offers([row], f"● Then:\n\n  {row}\n\n❯ ") == []

@@ -908,7 +908,7 @@ def _quoted(text, visible: str, *, rows: bool = False, whole: bool = False) -> i
     exact = "".join(
         (f"(?: |{wrap})" if part == " " else re.escape(part)) if part.isspace()
         else f"(?:{wrap})?".join(map(re.escape, part))
-        for part in re.split(r"( +)", text.strip()))
+        for part in re.split(r"( +)", text.strip(" \t\n")))  # as _one_line: no other padding
     if rows:
         exact = rf"^[ \t]*{exact}[ \t]*(?:\n[ \t]*$|\Z)"
     elif whole:
