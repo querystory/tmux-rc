@@ -114,10 +114,10 @@ No PR merges with unaddressed review comments. Review the diff with whatever rev
 setup has, rerun until it comes back clean, resolve every thread, then mark the PR ready.
 Merge only on the user's explicit word.
 
-**A round leaves the PR no bigger than its first version.** Fix what the user would plausibly
-meet, and pay for the added lines by cutting others. Decline the rest in one line on the
-thread ("rare: needs X and Y at once"), which settles it. Rounds, not first drafts, turned
-small asks into huge PRs: a pause before Enter merged as 1,121 lines.
+**Once review is clean, do one cut pass, then review the cut until clean.** Rounds find real
+bugs, but each fix arrives as its own special case and its own test. Fold those into one
+simpler rule, merge the tests, and drop prose that repeats the code; every bug review caught
+stays fixed. A tiny change extends an existing test.
 
 **Brief an agent with the user's own words**, quoted, plus where to look. An idea of yours
 goes back to the user as one line; it does not go in the brief.
