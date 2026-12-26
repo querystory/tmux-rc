@@ -39,6 +39,7 @@ from .tmux import (
     Pane,
     executable,
     is_interpreter,
+    llm_view,
     proc_stat,
     processes,
     program,
@@ -1034,12 +1035,23 @@ def _obvious_idle(text: str) -> bool:
     return False
 
 
+def _model_view(text: str) -> str:
+    """The capture as the model reads it (tmux.llm_view), with the opening of the turn
+    begun at the last row the user sent above the screen. A draft on the screen is never
+    above it; a turn begun on the screen keeps an older turn's opening, a few rows more."""
+    plain = _visible(text.rpartition(VISIBLE_SCREEN)[0])
+    *_, start = [None, *_USER_ROW_RE.finditer(plain)]
+    turn = plain[start.start():].split("\n") if start else []
+    return llm_view(text, sum(map(bool, map(str.strip, turn))))
+
+
 def _with_prior(text: str, prior: list[str]) -> str:
     """Prepend recent prior captures (oldest→newest) as labeled context, so the model
     sees the trajectory. This keeps classification STABLE when content trickles in one
     line at a time (no re-deciding from scratch each frame → no flicker) and gives it
-    material to describe what JUST happened. Prompt tokens are cheap, so this is nearly
-    free. The LAST block is the current screen — the one to report state for."""
+    material to describe what JUST happened. Each frame costs its tokens again, which is
+    why classify bounds them (_model_view). The LAST block is the current screen — the
+    one to report state for."""
     if not prior:
         return text
     blocks = [f"[earlier frame -{len(prior) - i}]\n{p}" for i, p in enumerate(prior)]
@@ -1379,7 +1391,8 @@ def classify(  # noqa: PLR0913
     heuristic dict."""
     visible = _visible(text)
     process_tool = _host_tool(pane)
-    payload = _with_recent_events(_with_prior(text, prior or []), recent_events or [])
+    payload = _with_prior(_model_view(text), [*map(_model_view, prior or [])])
+    payload = _with_recent_events(payload, recent_events or [])
     # Ground truth the model can't hallucinate past: tmux's foreground process for the
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
     # log printing gemini-… lines is not the Gemini CLI).
