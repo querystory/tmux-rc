@@ -67,7 +67,7 @@ def _last(holds: list[dict], p: dict) -> dict | None:
 class Nudge:
     def __init__(self, store: Path, send, wake, clock=time.time):
         self.store, self.send, self.wake, self.clock = store, send, wake, clock
-        self.shown: dict | None = None  # what /api/state carries: the batch, while there is one
+        self.shown: dict | None = None  # what /api/state carries: the batch, or the cap's word
         self._due: list[dict] = []  # the PRs it names
         self._ready: list[dict] = []  # the whole Ready list, less holds: what the cap counts
         self._at: float | None = None  # when the batch's list was read; None until a look
@@ -113,12 +113,15 @@ class Nudge:
             self._check(self.annotate(report))
 
     def _show(self, due: list[dict], ready: list[dict]) -> None:
-        """Name `due` in the Needs-you item (/api/state); count `ready` against the cap."""
-        are = f"{len(due)} PRs are" if len(due) > 1 else "1 PR is"
+        """Name `due` in the Needs-you item (/api/state); count `ready` against the cap. Over it
+        with none due, the item names `ready`: the user sees why agents wait, with no push."""
         fresh = self._at is not None and self.clock() - self._at < FRESH
-        waits = "; new work waits" if len(ready) > CAP and fresh else ""
-        shown = {"title": f"{are} ready: merge or say why not{waits}",
-                 "titles": [f"#{p['number']} {p['title']}" for p in due]} if due else None
+        waits = ["new work waits"] if len(ready) > CAP and fresh else []
+        named = due or (ready if waits else [])
+        are = f"{len(named)} PRs are" if len(named) > 1 else "1 PR is"
+        says = "; ".join([*(["merge or say why not"] if due else []), *waits])
+        shown = {"title": f"{are} ready: {says}",
+                 "titles": [f"#{p['number']} {p['title']}" for p in named]} if named else None
         self._due, self._ready = due, ready
         try:  # for the agents, who read it, as tmux-rc cannot reach into them: no file, no cap
             if self._at is not None:  # a hold before a look keeps the last run's file

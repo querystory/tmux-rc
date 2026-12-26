@@ -207,3 +207,22 @@ def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monke
     assert merge_nudge.load(cap, {})["ready"] == 2  # the last run's file stands
     _look(again, _pr(3), read_at=0)  # a look at an epoch-dated export replaces it
     assert merge_nudge.load(cap, {})["at"] == 0
+
+
+def test_the_cap_counts_only_what_the_user_can_merge_and_shows_with_none_overdue(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(merge_nudge, "CAP", 1)
+    nudge, sent = _nudge(tmp_path, [20 * H])
+    nudge.hold("example-org/shop", 3, "a", "", None)
+    new = {"since": 19 * H}
+    _look(nudge, _pr(1, **new), _pr(3, **new), _pr(4, group="more", **new),
+          _pr(5, state="merging", **new))
+    assert [p["pr"] for p in merge_nudge.load(tmp_path / "work-cap.json", {})["prs"]] == [
+        "example-org/shop#1"]  # not the held, the folded or the merging one
+    assert nudge.shown is None
+    _look(nudge, _pr(1, **new), _pr(2, **new), _pr(3, **new))
+    assert nudge.shown == {"title": "2 PRs are ready: new work waits",
+                           "titles": ["#1 Change 1", "#2 Change 2"]}
+    assert not sent  # none is overdue: no push
+    nudge.hold("example-org/shop", 2, "a", "", None)
+    assert nudge.shown is None  # back under the cap
