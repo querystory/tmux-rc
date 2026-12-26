@@ -236,8 +236,6 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 @media (hover: hover) { #options button:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 8%, var(--accent-bg)); } }
 #options button:active:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 15%, var(--accent-bg)); transform: scale(.985); }
 #options button.default { box-shadow: inset 0 0 0 1px var(--accent); }
-#prompt[data-kind]:not([data-kind=""])::before { content: attr(data-kind); display: block; margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; } /* the ask's kind, grey: the card is already Needs you */
-:is(.sb-open p, .row-status)[data-kind]:not([data-kind=""])::before { content: attr(data-kind) " · "; color: var(--muted); font-weight: 600; }
 #prompt:empty { display: none; } /* a finished turn's offers alone: pills, no empty heading */
 .offer-choices button { min-height: 48px; background: var(--surface); border: 1px solid var(--line); padding: 11px 14px; text-align: left; overflow-wrap: anywhere; }
 .offer-choices button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--amber); }

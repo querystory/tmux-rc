@@ -591,13 +591,3 @@ def test_a_pinned_free_text_rejects_a_hidden_button():
     assert not score_structured({"question": {"answer_style": "menu", "free_text": False}},
                                 first)[0]
     assert score_structured({"question": {"answer_style": "menu", "free_text": 0.0}}, first)[0]
-
-
-def test_a_pick_counts_as_the_card_draws_it():
-    """The pick marks only the reply it says exactly; an offer differing in case stays a button."""
-    want = {"tool": "claude", "buttons_at_most": 2, "question": {"answer_style": "text"}}
-    got = {"tool": "claude", "offers": ["prod"],
-           "question": {"answer_style": "text", "options": ["Prod", "Wait"], "pick": "Prod"}}
-    assert not score_structured(got, want)[0]
-    got["offers"] = ["Prod"]
-    assert score_structured(got, want)[0]

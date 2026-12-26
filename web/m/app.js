@@ -8,7 +8,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, chordTap, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink, askPrs } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, ASK_KINDS, YOUR_CALL, markPick, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, snoozeIntent, loadedAssetVersion, recommended } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, snoozeIntent, loadedAssetVersion, recommended } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -1692,7 +1692,7 @@ function render() {
   const asking = !!pane?.question && rawNeedsYou(pane), offers = offersOf(pane).filter(isCommand);
   const question = asking ? pane.question : null, options = answerOptions(question, pane);
   show("question", asking || waitingUser || offers.length > 0 || options.length > 0);
-  text($("prompt"), question?.ask || question?.prompt || ""); $("prompt").dataset.kind = ASK_KINDS[question?.kind] || "";
+  text($("prompt"), question?.ask || question?.prompt || "");
   text($("question-items"), questionItems(question, options.map((o) => o.option)));
   // The widget's own rows, once and folded away: the restatement above is what to read.
   // Folded again for each new pane or command: an expanded one must not carry over.
@@ -1714,9 +1714,9 @@ function render() {
     button.onclick = () => answer(active, button._option.option, button._option.index, !!button._option.offer);
     return button;
   }, (button, option) => {
-    button._option = option; text(button, option.label || option.option); block(button, answered?.note || sendBlock({ sending }));
+    button._option = option; text(button, option.option); block(button, answered?.note || sendBlock({ sending }));
     button.classList.toggle("picked", picked(pane, option));
-    markPick(button, !!option.pick || (!question?.pick && recommended(option.option))); // the agent's pick or its own mark, never a picker's cursor
+    button.classList.toggle("default", recommended(option.option)); // the agent's own mark, never a picker's cursor
   });
   // A command offer: its exact text once, folded to a row (a tap unfolds it), then Send it and Copy.
   reconcile($("offers"), offers, (o) => `${active}:${o}`, () => {
@@ -2460,13 +2460,9 @@ async function sendKeys(body, id = active) {
 // not already among them: a reply is a pill (a tap sends it), while a `! command` offer is
 // the mono Send it row (isCommand). Either way an offer is shown once.
 function answerOptions(question, pane) {
-  const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase(), pick = question?.pick || "";
-  const listed = (Array.isArray(question?.options) ? question.options : []).map((option, index) => ({ option, index })).filter(({ option, index }) => typeof option === "string" && option.trim() && index !== question.free_text).map((o) => ({ ...o, pick: !!pick && o.option.trim() === pick.trim() }));
-  // The agent's pick leads, as a button of its own where no answer says it (index -2, apart
-  // from an offer's -1); an ask it could decide itself also offers Your call (docs/design/ask-kinds.md).
-  const options = [...pick && !listed.some((o) => o.pick) ? [{ option: pick, index: -2, pick: true }] : [], ...listed.sort((a, b) => b.pick - a.pick)];
-  if (question?.kind === "other") options.push({ option: YOUR_CALL, label: "Your call", index: -1 });
-  return [...options, ...offersOf(pane).filter((o) => !isCommand(o) && !options.some((x) => x.pick ? x.option.trim() === o.trim() : same(x.option, o))).map((option) => ({ option, index: -1, offer: true }))];
+  const options = (Array.isArray(question?.options) ? question.options : []).map((option, index) => ({ option, index })).filter(({ option, index }) => typeof option === "string" && option.trim() && index !== question.free_text);
+  const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  return [...options, ...offersOf(pane).filter((o) => !isCommand(o) && !options.some((x) => same(x.option, o))).map((option) => ({ option, index: -1, offer: true }))];
 }
 const isCommand = (offer) => offer.startsWith("! ");
 // What makes a question the same ask: its prompt, context, items and subject, and its options unless
