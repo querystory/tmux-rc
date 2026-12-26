@@ -94,6 +94,12 @@ test("a draft waits for a slow list, joins what was typed meanwhile, and never r
     assert.equal(await page.textContent("#reply"), "");
     await type(page);
   }
+  // Emptied and typed again, with no new list between: text for the pane now listed.
+  fake.birth++; await page.waitForTimeout(1000); fake.held = true; await page.waitForTimeout(500);
+  await page.click("#reply"); await page.keyboard.press("Control+A"); await page.keyboard.press("Delete");
+  await type(page);
+  fake.held = false;
+  await page.reload(); await back(page);
   await page.context().close();
 });
 

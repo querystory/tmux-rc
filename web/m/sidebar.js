@@ -64,7 +64,7 @@ export function setupSidebar(ctx) {
   // Inline drafts, per pane like the footer's: kept until sent or cancelled.
   const drafts = new Map(), draft = () => drafts.get(replyTo);
   const compose = (id) => {
-    if (!drafts.has(id)) drafts.set(id, ctx.bind(id, new Composer(repaint, ctx.notice, { id: "side-reply", label: "Reply to this pane" })));
+    if (!drafts.has(id)) drafts.set(id, ctx.bind(id, new Composer(() => { ctx.bind(id, drafts.get(id)); repaint(); }, ctx.notice, { id: "side-reply", label: "Reply to this pane" })));
     return drafts.get(id);
   };
   const repaint = ctx.repaint;

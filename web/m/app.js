@@ -243,10 +243,11 @@ const liveSession = (() => {
 })();
 
 function draft(id = active) {
-  if (!drafts.has(id)) drafts.set(id, bindDraft(id, new Composer(() => { if (id === active) text($("draft-status"), "Draft"); updateComposer(); }, notice)));
+  if (!drafts.has(id)) drafts.set(id, bindDraft(id, new Composer(() => { bindDraft(id, drafts.get(id)); if (id === active) text($("draft-status"), "Draft"); updateComposer(); }, notice)));
   return drafts.get(id);
 }
-// The pane a draft is for, by birth: the one listed as it began or, just launched, once listed.
+// The pane a draft is for, by birth: the one listed as it began (each edit asks, so
+// text typed after emptying the box begins anew) or, just launched, once listed.
 function bindDraft(id, value) {
   const pane = panes.find((p) => p.pane_id === id);
   if (pane && (!value.birth || !value.segments().length)) value.birth = pane.birth;
