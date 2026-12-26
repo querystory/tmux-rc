@@ -742,12 +742,11 @@ export function renderGraphView(root, panes, ctx) {
       if (shown() === hv) return hv.select(b.dataset.id);
       g.focus(b.dataset.id);
       const card = box.querySelector(':scope > .fg-pop');
-      (card?.querySelector('[data-open]') || card?.querySelector('.fg-x'))?.focus();
-      root._from = b;
+      if (!card) return;
+      (card.querySelector('[data-open]') || card.querySelector('.fg-x'))?.focus();
+      card._opener = b; // this card's, gone with it when it closes or another replaces it
     };
-    box.addEventListener('click', e => { if (e.target.closest('.fg-pop .fg-x') && root._from) { const b = root._from; root._from = null; setTimeout(() => b.focus()); } });
-    box.addEventListener('pointerdown', e => { if (!e.target.closest('.fg-call, .fg-pop')) root._from = null; }); // a card opened or dismissed otherwise is not the shortcut's
-    box.addEventListener('click', e => { if (e.target.closest('.fg-nodes')) root._from = null; }, true);
+    box.addEventListener('click', e => { const b = e.target.closest('.fg-x') && e.target.closest('.fg-pop')?._opener; if (b) setTimeout(() => b.focus()); });
     hud.append(modes, lenses, groups, call, stats, legend);
     box.append(stage, hud, tools);
     box.addEventListener('click', e => { if (e.target.closest('.fg-retry')) { hist.retry(days); root._said = null; renderGraphView(root, root._panes, ctx); } }); // a picture still shown keeps its place
@@ -778,7 +777,8 @@ export function renderGraphView(root, panes, ctx) {
       const data = root._src.data;
       if (!data?.sessions.length) { counts([]); callouts([]); legend.innerHTML = ''; return; } // Live's are gone, never left tappable
       const h = hist.hud(data, days, top);
-      counts(h.stats); legend.innerHTML = root._src.radial ? `<p>${LEGEND[g.lens()]} The sessions you typed into, each an idle pane faded by age; the sessions picture adds your agents'.</p>` : h.legend; callouts(h.calls);
+      counts(h.stats); callouts(h.calls);
+      legend.innerHTML = root._src.radial ? `<p>${LEGEND[g.lens()]}</p><div class="fg-key"><span>Only the sessions you typed into, faded by age: draw as Sessions for your agents'</span></div>` : h.legend;
     };
     // The sessions picture, drawn when what it shows changed, not on every poll, so a zoomed-in
     // view keeps its place; a warning alone only moves its line.

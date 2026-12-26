@@ -9,6 +9,8 @@ const BOX = 40, GREEN = '#1f5c3a', SLATE = '#46536a';
 const radius = s => 1.6 + 1.05 * Math.log2(1 + s.size / 2e4); // the transcript's bytes, on a log scale
 const ago = t => { const d = Math.max(0, Date.now() / 1000 - t) / 86400; return d < 1 / 24 ? `${Math.max(1, Math.round(d * 1440))}m ago` : d < 1 ? `${Math.round(d * 24)}h ago` : `${Math.round(d)}d ago`; };
 const mb = n => n.size >= 1e6 ? `${(n.size / 1e6).toFixed(1)} MB` : `${Math.round(n.size / 1e3)} kB`;
+// The largest f(x) of a list, without spreading it into one call: an archive of 100,000 would overflow the stack.
+const most = (xs, f) => xs.reduce((m, x) => Math.max(m, f(x)), -Infinity);
 const runs = ns => ns.reduce((a, n) => a + n.runs, 0); // a folded loop of headless runs counts each run
 const span = days => days === 'All' ? 'all saved history' : `the last ${DAYS[days]} day${days === '1d' ? '' : 's'}`;
 
@@ -53,7 +55,7 @@ const KEY = 'Circle: a session, sized by its transcript; a pale one can be sever
 // _pack). Placed circles sit in a grid of cells as wide as two of the biggest, so a spot is
 // checked against its neighbours only: thousands of sessions lay out in a blink.
 function pack(ms) {
-  const C = 2 * Math.max(...ms.map(n => n.r)) + 1.5, grid = new Map(), cell = (x, y) => `${Math.floor(x / C)},${Math.floor(y / C)}`;
+  const C = 2 * most(ms, n => n.r) + 1.5, grid = new Map(), cell = (x, y) => `${Math.floor(x / C)},${Math.floor(y / C)}`;
   const clear = n => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const o of grid.get(cell(n.x + i * C, n.y + j * C)) || []) if (Math.hypot(n.x - o.x, n.y - o.y) < n.r + o.r + 1.5) return false; return true; };
   let t = 0;
   for (const n of ms) {
@@ -113,8 +115,7 @@ export function layout(data, W, room, gap = 18, rowGap = 30, top = 'who') {
   const colour = Object.fromEntries(data.areas), blobs = data.areas.map(([key]) => {
     const ms = nodes.filter(n => n.area === key).sort((a, b) => b.kids - a.kids || b.size - a.size);
     pack(ms);
-    const x0 = Math.min(...ms.map(n => n.x - n.r)), x1 = Math.max(...ms.map(n => n.x + n.r));
-    const y0 = Math.min(...ms.map(n => n.y - n.r)), y1 = Math.max(...ms.map(n => n.y + n.r));
+    const x0 = -most(ms, n => n.r - n.x), x1 = most(ms, n => n.x + n.r), y0 = -most(ms, n => n.r - n.y), y1 = most(ms, n => n.y + n.r);
     return { key, ms, x0, x1, y0, w: Math.max(x1 - x0, key.length * 7.2), h: y1 - y0 };
   });
   const rows = [[]], labels = [];
@@ -144,7 +145,7 @@ export function layout(data, W, room, gap = 18, rowGap = 30, top = 'who') {
     <text x="${cx}" y="32" text-anchor="middle" fill="#e6efe9" font-size="11">${runs(ms)}${bw > 96 ? ' sessions' : ''}</text>`;
   }).join('')
     + nodes.map((n, i) => `<circle data-i="${i}" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.r.toFixed(1)}" style="fill:${n.fill || colour[n.area]}" fill-opacity="${n.steered ? 1 : .42}" stroke="${n.r > 2 ? '#fff' : 'none'}" stroke-width=".6" vector-effect="non-scaling-stroke"/>`).join('');
-  const X0 = Math.min(0, ...nodes.map(n => n.x - n.r)), X1 = Math.max(W, ...nodes.map(n => n.x + n.r)); // a blob of tiny circles can outgrow W
+  const X0 = Math.min(0, -most(nodes, n => n.r - n.x)), X1 = Math.max(W, most(nodes, n => n.x + n.r)); // a blob of tiny circles can outgrow W
   return { nodes, labels, colour, svg, X0, W: X1 - X0, H: y - 14, you: you.length, boxes: boxes.map(([, , , , bx, bw]) => [bx, bw]) };
 }
 
@@ -310,7 +311,7 @@ export function hud(data, days, top = 'who') {
   const big = f => titled.reduce((a, x) => !a || f(x) > f(a) ? x : a, null), ages = S.map(s => Date.now() / 1000 - s.last);
   return {
     stats: [['', runs(S), 'Sessions'], ['go', you.length, 'You typed into'], ['', runs(S) - you.length, 'Agents started'],
-      ['opt', new Set(S.map(s => s.repo || s.area)).size, 'Repos'], ['opt', days === 'All' ? `${Math.ceil(Math.max(0, ...ages) / 86400)}d` : days, 'Days']],
+      ['opt', new Set(S.map(s => s.repo || s.area)).size, 'Repos'], ['opt', days === 'All' ? `${Math.ceil(Math.max(0, most(ages, a => a)) / 86400)}d` : days, 'Days']],
     legend: `<p>${KEY}</p><div class="fg-key">${[['border:1.5px solid var(--muted)', 'Size: transcript'], ['background:#4e79a7', 'You typed'],
       ['background:#4e79a7;opacity:.42', 'Agent started, or several runs'], // a line's colour is its box's: who started it, or its account or tool
       ...[...top === 'who' ? [['#2e8b57', 'You started'], [SLATE, 'Agent started']] : [['var(--muted)', `To its ${top}'s box`]], ['#9a9a9a', 'Same branch / PR']]
@@ -365,7 +366,7 @@ function group(data, by) {
 // History's sessions as panes, for the radial: each session you typed into is an idle pane of
 // its tool, in its repository and branch, aged by when it last ran. Agents' sessions, nine in
 // ten of a week, stay in the sessions picture: a radial of a thousand reads as a smudge.
-export const asPanes = data => data.sessions.filter(s => s.steered).map(s => ({ pane_id: s.id, tool: s.tool, session: s.area, activity: 'idle', state_since: s.last, account: s.account, account_dir: s.account_dir,
+export const asPanes = data => data.sessions.filter(s => s.steered).map(s => ({ pane_id: s.id, tool: s.tool, session: s.repo || s.area, activity: 'idle', state_since: s.last, account: s.account, account_dir: s.account_dir,
   title: s.title || (s.runs > 1 ? `${s.runs} headless runs` : s.steered ? 'Untitled session' : 'Agent session'), cwd: '', model: '',
   // Its own repository (not the server's Other), and a ring per branch: the radial keys worktrees by path.
   worktree: { key: s.repo || s.area, repo: s.repo || s.area, path: `${s.repo || s.area}@${s.branch}`, branch: s.branch || undefined } }));
