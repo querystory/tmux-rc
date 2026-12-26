@@ -263,9 +263,15 @@ def test_the_latest_hold_decides_whatever_head_it_was_made_on(tmp_path):
     assert held("a")["reason"] == "no" and held("b") is None
     nudge.hold("example-org/shop", 1, "y", "", 30 * H)  # and a Later on y, from another page
     nudge.hold("example-org/shop", 1, "z", "", None)  # released from a page showing z
-    assert [(h["head"], h["kind"]) for h in merge_nudge.load(nudge.store, {})["holds"][-3:]] == [
-        ("a", "released"), ("y", "released"), ("z", "released")]
+    nudge.hold("example-org/shop", 1, "z", "", None)  # again: nothing stands to mark
+    holds = merge_nudge.load(nudge.store, {})["holds"]
+    assert [h["head"] for h in holds if h["kind"] == "released"][-4:] == ["a", "y", "z", "z"]
     assert held("a") is None and held("z") is None
+
+    def before(head):  # a daemon from before releases: the head's latest hold, if it stands
+        h = next((h for h in reversed(holds) if h["head"] == head), None)
+        return h if h and (h["until"] or 20 * H + 1) > 20 * H else None
+    assert [before(head) for head in "ayz"] == [None, None, None]
 
 
 def test_a_hold_recounts_the_last_list_at_once(tmp_path, monkeypatch):

@@ -404,3 +404,15 @@ test("a tap on the merge nudge keeps its PR through a reading that failed, and o
     await page.locator("article", { hasText: "#388" }).locator(".pr-hold textarea").waitFor();
   } finally { await demo.close(); }
 });
+
+test("a Later with no reason says when it ends", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.PHONE, "light", "#view=prs"), line = page.locator(".prs-view article", { hasText: "#388" });
+    await line.locator("[data-pr-open]").click();
+    await line.getByRole("button", { name: "Later" }).click();
+    await line.locator("input[name=when]").fill("tonight");
+    await line.locator(".pr-hold [type=submit]").click();
+    await page.waitForFunction(() => /^Held until /.test(document.querySelector("#notice")?.textContent || ""));
+  } finally { await demo.close(); }
+});

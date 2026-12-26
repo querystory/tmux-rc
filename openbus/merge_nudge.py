@@ -96,11 +96,12 @@ class Nudge:
             if until is not None and until <= self.clock():
                 raise ValueError("that time has passed")
             kind = "later" if until else "held" if reason.strip() else "released"
-            # A release is saved once on every head the PR's holds name, for a daemon from before
-            # releases, which reads each hold on its head alone; the page's head last.
-            heads = [None] if kind == "held" else [head] if kind == "later" else [*dict.fromkeys(
-                h["head"] for h in load(self.store, {}).get("holds", [])
-                if h["pr"] == pr and h["head"] not in (None, head)), head]
+            # A daemon from before releases reads each head's latest hold alone, so a release is
+            # also saved on each other head where that one still stands, the page's head last.
+            old = {h["head"]: h for h in load(self.store, {}).get("holds", []) if h["pr"] == pr}
+            heads = [None] if kind == "held" else [head] if kind == "later" else [
+                *(at for at, h in old.items() if at not in (None, head)
+                  and (h["until"] or self.clock() + 1) > self.clock()), head]
             saved = [{"pr": pr, "head": at, "reason": reason.strip(), "at": self.clock(),
                       "until": self.clock() if kind == "released" else until, "kind": kind}
                      for at in heads]  # stamped in the order saved

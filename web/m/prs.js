@@ -122,12 +122,12 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   }
   // The reason goes only to the session on the PR itself, never to a pane that merely listed it.
   async function holdPr(p, form) {
-    const { when } = form.elements; // by name: form.when is EventTarget's own when() in newer browsers
-    const reason = form.elements.reason.value.trim(), until = when ? later(when.value) : null, draft = holding.get(p.url), { head } = draft || {};
+    const by = form.elements.when; // by name: form.when is EventTarget's own when() in newer browsers
+    const reason = form.elements.reason.value.trim(), until = by ? later(by.value) : null, draft = holding.get(p.url), { head } = draft || {};
     const live = !p.listed && pane(p.pane);
     if (!until && !reason) return notice("Say why not, so its session can fix it.", 4000);
     if ([...reason].length > 2000) return notice("Keep the reason under 2,000 characters.", 6000); // the server's limit
-    if (when && !Number.isFinite(until)) return notice("That time is too far off. Try a day or a time.", 6000);
+    if (by && !Number.isFinite(until)) return notice("That time is too far off. Try a day or a time.", 6000);
     unfocus(form); // the typing is over, whether this saves or not
     if (sending.has(p.url)) return;
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
