@@ -1712,6 +1712,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .fg-hist-key span { display: inline-flex; align-items: center; gap: 6px; }
 .fg-hist-key i { font-style: normal; color: #fff; font-size: 11px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 0 1.5px #111; }
 .fg-modes { grid-area: mode; display: flex; align-items: center; gap: 8px; }
+.fg-note { position: absolute; inset: 45% 16px auto; margin: 0; text-align: center; font-size: 14px; }
 .fg-stage, .fg-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 .fg-view.hist :is(.fg-box > canvas, .fg-box > .fg-pop, .fg-nodes, .fg-lenses), .fg-view:not(.hist) .fg-stage { display: none; }
 .fg-lenses { grid-area: lens; align-self: start; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }

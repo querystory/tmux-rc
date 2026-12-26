@@ -27,7 +27,7 @@ export function load(days, redraw) {
 // What the card's line and the view's key say of the range: its counts, or why there are none.
 export const summary = (data, days) => !data ? (got[days]?.failed ? 'Could not read your sessions; trying again in a minute' : 'Reading your sessions…')
   : !data.sessions.length ? `No agent sessions in ${span(days)}`
-  : `${runs(data.sessions)} sessions in ${span(days)} · you typed into ${data.sessions.filter(s => s.steered).length}`;
+  : `${runs(data.sessions)} sessions in ${span(days)} · you typed into ${data.sessions.filter(s => s.steered).length}${got[days]?.failed ? ' (could not refresh)' : ''}`;
 
 // Circles along a spiral, each at the first spot touching none placed before (history_graph.py
 // _pack). Placed circles sit in a grid of cells as wide as two of the biggest, so a spot is
@@ -113,7 +113,8 @@ export function view(stage, inset) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   const g = document.createElementNS(svg.namespaceURI, 'g'), top = document.createElementNS(svg.namespaceURI, 'g');
   const pop = Object.assign(document.createElement('div'), { className: 'fg-pop sheet', hidden: true });
-  svg.append(g, top); stage.append(svg, pop);
+  const note = Object.assign(document.createElement('p'), { className: 'fg-note muted' }); // why there is no picture
+  svg.append(g, top); stage.append(svg, pop, note);
   const measure = document.createElement('canvas').getContext('2d');
   let L = null, t = { x: 0, y: 0, k: 1 }, home = t, sel = null;
   const free = () => { const b = stage.getBoundingClientRect(), i = inset(); return { x: i.left + 10, y: i.top, w: b.width - i.left - i.right - 10, h: b.height - i.top - i.bottom, W: b.width, tools: i.tools }; };
@@ -151,8 +152,8 @@ export function view(stage, inset) {
     top.innerHTML = out.join('');
   }
   function select(i, centre) {
-    sel = i; pop.hidden = i == null;
-    if (i == null) return apply();
+    sel = L?.nodes[i] ? i : null; pop.hidden = sel == null;
+    if (sel == null) return L && apply();
     const n = L.nodes[i];
     if (centre) { const f = free(); t.k = Math.max(t.k, home.k * 2); t.x = f.x + f.w / 2 - n.x * t.k; t.y = f.y + f.h / 2 - n.y * t.k; }
     apply();
@@ -180,8 +181,9 @@ export function view(stage, inset) {
   new ResizeObserver(() => { if (L && stage.offsetWidth) fit(); }).observe(stage);
   return {
     zoom, fit: () => L && fit(), select: i => select(i, true),
-    draw(data) { // laid out wider than the screen and fitted, so a pinch opens room for titles
+    draw(data, why = '') { // laid out wider than the screen and fitted, so a pinch opens room for titles
       const f = free();
+      note.textContent = why; svg.hidden = !!why; pts.clear(); on = null; // a gesture begun on the old picture ends with it
       L = layout(data, Math.max(f.w, 340) * 1.25, (Math.max(f.w, 340) * 1.25) ** 2 * 0.3, 60, 70);
       g.innerHTML = L.svg; sel = null; pop.hidden = true;
       fit();

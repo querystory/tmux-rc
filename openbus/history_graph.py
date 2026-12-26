@@ -18,6 +18,7 @@ import shutil
 import string
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 from pathlib import Path
@@ -31,6 +32,7 @@ CAP = 12  # a key more sessions share links each only to the biggest, or it draw
 GREEN, SLATE, GREY, OTHER = "#1f5c3a", "#46536a", "#6b6b6b", "#bab0ac"
 COLOURS = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b07aa1",
            "#ff9da7", "#9c755f")
+_FRESH = threading.Lock()  # graph(): who typed, read once per request
 TRUNK = {"main", "master", "HEAD"}  # every session shares these: not a link
 
 
@@ -264,8 +266,9 @@ def graph(days: float) -> dict:
     session's area, colour, size and who started it, and the links draw() would join. The app
     lays it out itself, at the size of the screen it has. Who typed is read afresh each time:
     the index rewrites a session's entry as it goes on, and the daemon lives for weeks."""
-    _typed.cache_clear()
-    nodes = sessions(days)
+    with _FRESH:  # one at a time, so no older request refills the cache with a stale count
+        _typed.cache_clear()
+        nodes = sessions(days)
     areas = _areas(nodes, None)
     colour = dict(zip(areas, COLOURS, strict=False)) | {"Other": OTHER}
     index = {n["id"]: i for i, n in enumerate(nodes)}
