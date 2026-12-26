@@ -176,7 +176,7 @@ async function check(out) {
   const serve = (route) => route.fulfill({ headers: { "Content-Security-Policy": SANDBOX },
     path: path.join(out, new URL(route.request().url()).pathname.replace(/\/$/, "/index.html")) });
   const data = readData(out);
-  const second = data.variants[1]?.name;
+  const several = data.variants.length > 1;
   // Every frame the harness can ask for, not only the ones shot: a missing one would quietly
   // render the "rebuild the mock" placeholder.
   const missing = data.views.flatMap((v) => ["light", "dark"].flatMap((t) => data.widths.map((w) => snapFile(`${v.name}/${t}/${w}`))))
@@ -188,7 +188,7 @@ async function check(out) {
     ["phone", PHONE, "hide=0"], ["phone-hidden", PHONE, ""],
     // Every other variant once, so each one's script runs; with one variant, nothing to flip to.
     ...data.variants.slice(1).map((v) => [`phone-${v.name}`, PHONE, `v=${v.name}&hide=0`]),
-  ].filter(([name]) => second || name !== "desktop-ab");
+  ].filter(([name]) => several || name !== "desktop-ab");
   const dir = path.join(out, "shots"), browser = await launch();
   rmSync(dir, { recursive: true, force: true }); // only this check's shots, none left over from an older mock
   mkdirSync(dir, { recursive: true });
@@ -210,7 +210,7 @@ async function check(out) {
         failures.push(`${name}: frames ${JSON.stringify(frames)} ([rendered, asked] px), expected ${count}`);
       }
       // On a phone each option is a tap, the first one last: it starts picked.
-      if (name === "phone-hidden" && second) {
+      if (name === "phone-hidden" && several) {
         const buttons = page.locator("#options button");
         if (await buttons.count() !== data.variants.length) failures.push(`${name}: ${await buttons.count()} option buttons, expected ${data.variants.length}`);
         else for (const [i, v] of [...data.variants.entries()].reverse()) {
