@@ -199,3 +199,8 @@ def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monke
     nudge.check({"prs": [], "complete": True, "failed": "unreadable", "read_at": None})
     assert "waits" not in nudge.shown["title"]
     assert nudge.shown["titles"] == ["#1 Change 1", "#3 Change 3"]
+    again, _ = _nudge(tmp_path, now)  # a restart, and a hold before its first look
+    again.hold("example-org/shop", 1, "a", "", None)
+    assert merge_nudge.load(cap, {})["ready"] == 2  # the last run's file stands
+    _look(again, _pr(3), read_at=0)  # a look at an epoch-dated export replaces it
+    assert merge_nudge.load(cap, {})["at"] == 0
