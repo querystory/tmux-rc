@@ -568,7 +568,8 @@ def maker(root: Path, name: str, states: list[dict],
     restart, and a Codex daemon hands its own to every session it serves. No writer found
     in a pane, its `owner` (a side-by-side run's agent, side_by_side.owner) if any, else no
     target: the viewer offers the pane chooser."""
-    if not (item := named(root, name)):
+    # from disk: the index may still hold the folder one now under this name replaced
+    if not (item := named(root, name, fresh=True)):
         return None
     # waits for the author's search: a message must not go to the wrong agent
     return _target(item, resolve([item], states, [], pane_of, wait=True), owner)
