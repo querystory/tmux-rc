@@ -7,6 +7,7 @@ sample fails (so it's CI-usable and A/B-usable).
     python -m research.eval --model gemini-3.5-flash-lite   # A/B a different model
     python -m research.eval --prompt path/to/candidate_prompt.txt  # A/B a prompt edit
     python -m research.eval --repeat 3              # each sample 3 times, scored by majority
+    python -m research.eval --jobs 1                # one sample at a time
 
 Runs on the daemon's own Google project or key unless the environment names another, and
 its calls are in the daemon's metrics log as `eval` — see research/eval/README.md.
@@ -16,7 +17,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import sys
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from itertools import islice
 from pathlib import Path
 
 from . import use_daemon_google
@@ -28,8 +32,7 @@ from openbus import llm
 from openbus.classify import PARSER_SUMMARY_FIELDS, compose_prompt, parser_prompt
 from openbus.config import summary_language_prompt
 
-from . import use_daemon_google
-from .harness import evaluate, format_table, load_corpus, majority
+from .harness import Result, Sample, evaluate, format_table, load_corpus, majority
 
 
 def candidate_parser_prompt(composed: str):
@@ -77,6 +80,36 @@ def _vertex_caller(model: str):
     return call
 
 
+_forked = {}  # what each worker of `run_corpus` runs, inherited through the fork
+
+
+def _run_forked(sample: Sample) -> Result:
+    return _forked["run"](sample)
+
+
+def run_corpus(run, samples: list[Sample], jobs: int) -> list[Result]:
+    """`run` over every sample, `jobs` at a time, results in the corpus's order.
+
+    Almost all of a run is waiting on the model. Processes, not threads: a sample patches
+    the environment and the classifier's module for its own run. Forked, so a candidate
+    prompt and the callers carry over; no client exists yet to be shared.
+    """
+    jobs = min(jobs, len(samples))
+    if jobs <= 1:
+        return [run(s) for s in samples]
+    _forked["run"] = run
+    todo, results = iter(enumerate(samples)), {}
+    with ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("fork")) as pool:
+        running = {}
+        # Never more than `jobs` submitted, so an error or Ctrl-C starts no more billed samples.
+        while batch := {pool.submit(_run_forked, sample): number
+                        for number, sample in islice(todo, jobs - len(running))} | running:
+            done, _ = wait(batch, return_when=FIRST_COMPLETED)
+            results |= {batch[future]: future.result() for future in done}
+            running = {future: number for future, number in batch.items() if future not in done}
+    return [results[number] for number in range(len(samples))]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="python -m research.eval")
     ap.add_argument("--model", default=llm._MODEL, help="model id to classify with (A/B)")
@@ -93,9 +126,14 @@ def main() -> int:
     )
     ap.add_argument("--repeat", type=int, default=1,
                     help="run each sample N times and score it by majority (see README)")
+    ap.add_argument("--jobs", type=int, default=1 if sys.platform == "darwin" else 12,
+                    help="samples in flight at once (macOS defaults to 1: its proxy lookup can "
+                         "crash a forked process)")
     args = ap.parse_args()
     if args.repeat < 1:
         ap.error("--repeat must be at least 1")
+    if args.jobs < 1:
+        ap.error("--jobs must be at least 1")
 
     samples = load_corpus(args.sample)
 
@@ -122,8 +160,9 @@ def main() -> int:
 
     classify_llm = _vertex_caller(args.model)
     judge_llm = _vertex_caller(args.judge_model)
-    results = [majority([evaluate(s, classify_llm, judge_llm) for _ in range(args.repeat)])
-               for s in samples]
+    results = run_corpus(
+        lambda s: majority([evaluate(s, classify_llm, judge_llm) for _ in range(args.repeat)]),
+        samples, args.jobs)
 
     print(format_table(results))
     return 0 if all(r.passed for r in results) else 1
