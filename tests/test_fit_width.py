@@ -213,6 +213,7 @@ def app(pane, monkeypatch, tmp_path):
     tui = T._run(["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "s:",
                   f"bash {script}"]).strip()
     T._run(["kill-pane", "-t", pane])  # the app's window alone
+    monkeypatch.setattr(fit, "REDRAW_SECONDS", 60)  # mid-redraw until a test expires it
     parses = []
     real = watcher.classify
     monkeypatch.setattr(watcher, "classify", lambda *a, **k: (
