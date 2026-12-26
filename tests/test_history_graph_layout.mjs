@@ -114,3 +114,10 @@ test("a malformed refresh keeps the last good chart and offers Try again", async
     assert.match(retryButton("3d"), /Try again/);
   }
 });
+
+test("radial History's pane carries its session's cost for its card, or says there is none", async () => {
+  const { asPanes } = await import("../web/m/history-graph.js");
+  const [priced, unpriced] = asPanes({ areas, links: [], sessions: [{ ...sessions[0], id: "hist:a", steered: true, cost: 7 }, { ...sessions[0], id: "hist:b", steered: true }] });
+  assert.equal(priced.cost, "$7.00");
+  assert.equal(unpriced.cost, "no cost data");
+});
