@@ -249,7 +249,7 @@ def movable(harness: str, paths: list[Path]) -> bool:
         with path.open("rb") as f:
             return says(d for _, _, d in agent_move._lines(  # noqa: SLF001
                 f, 0, os.fstat(f.fileno()).st_size))
-    with contextlib.suppress(OSError, LookupError):  # gone, or cut short while being read
+    with contextlib.suppress(OSError, LookupError, TypeError):  # gone, cut short, malformed
         return any(says(_iter_json_lines(p, ended=claude)) for p in paths) \
             or any(map(carries, paths))
     return False

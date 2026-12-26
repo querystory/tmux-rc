@@ -596,10 +596,12 @@ def test_full_transcript_check_parses_long_records_only_when_it_must(tmp_path, m
     log.write_text(json.dumps({"type": "user", "message": "Hi"}) + "\n" + json.dumps(big) + "\n")
     monkeypatch.setattr(agent_move, "_lines", None)  # a whole read would fail here
     assert handoff.movable("claude", [log])
-    bad = json.dumps({"type": "event_msg", "payload": {  # a malformed part reads as no text
-        "type": "user_message", "message": [{"text": 1}], "images": [big["message"]]}}) + "\n"
+    bad = json.dumps({"type": "event_msg", "payload": {  # malformed parts read as no text
+        "type": "user_message", "message": [{"text": 1}, {"text": [{"text": "No"}]}],
+        "images": [big["message"]]}}) + "\n"
+    odd = json.dumps({"type": "response_item", "payload": {"type": [], "x": big["message"]}})
     said = json.dumps({"type": "event_msg", "payload": {"type": "user_message", "message": "Hi"}})
-    for text, carries in ((bad, False), (bad + said, True)):
+    for text, carries in ((bad, False), (odd + "\n", False), (bad + odd + "\n" + said, True)):
         log.write_text(text)
         assert handoff.movable("codex", [log]) is bool(agent_move.codex_turns([log])) is carries
 
