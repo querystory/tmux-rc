@@ -23,8 +23,27 @@ jobs:
       - run: node --test tests/*.mjs
       - run: npm audit --omit=dev --audit-level=moderate
 
-  test:
+  lint:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: auto
+          python-version: "3.12"
+      # A ruleset nothing enforces is not a gate. Runs in a fresh clone, which is the case
+      # the local .git/info/exclude can't cover. ruff is pinned in the dev group, so this is
+      # the same version everyone runs locally.
+      - run: uv run --locked ruff check .
+
+  # The suite is split round robin across parallel jobs (TEST_SHARD, tests/conftest.py):
+  # one job took most of CI's wall time, and four take a quarter of it each.
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       # Actions are pinned to full commit SHAs: a retargeted or compromised
       # upstream tag can't change what CI runs. Dependabot (github-actions)
@@ -37,13 +56,20 @@ jobs:
           # pyproject requires >=3.12; uv fetches this itself, no setup-python needed.
           python-version: "3.12"
       - run: uv sync --locked
-      # Lint before the suite: a ruleset nothing enforces is not a gate. Runs in a fresh
-      # clone, which is the case the local .git/info/exclude can't cover. ruff is pinned
-      # in the dev group, so this is the same version everyone runs locally.
-      - run: uv run ruff check .
       # The suite shells out to tmux (find_pane, capture, send-keys).
       - run: sudo apt-get update && sudo apt-get install -y tmux
       - run: uv run pytest -q -n auto tests/
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/4
+
+  # The one check branch protection and the merge queue wait on, under the name the single
+  # job had, so splitting the suite changes no required check.
+  test:
+    if: always()
+    needs: [lint, pytest]
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit ${{ (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) && 1 || 0 }}
 
   agent-history:
     runs-on: ubuntu-latest

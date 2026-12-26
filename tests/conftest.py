@@ -15,6 +15,15 @@ if sys.platform == "linux":
         raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS")
 
 
+def pytest_collection_modifyitems(config, items):
+    """CI splits the suite across parallel jobs: TEST_SHARD=i/n keeps every nth test from the
+    ith. Round robin over the sorted collection evens the shards out with no timing file."""
+    if shard := os.environ.get("TEST_SHARD"):
+        i, n = map(int, shard.split("/"))
+        config.hook.pytest_deselected(items=[t for k, t in enumerate(items) if k % n != i - 1])
+        items[:] = items[i - 1::n]
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _no_github(tmp_path_factory):
     """A gh that fails stands before the real one, for everything a test starts, so a run of the
