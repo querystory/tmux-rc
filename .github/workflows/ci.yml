@@ -42,7 +42,9 @@ jobs:
       # in the dev group, so this is the same version everyone runs locally.
       - run: uv run ruff check .
       # The suite shells out to tmux (find_pane, capture, send-keys).
-      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
       - run: uv run pytest -q -n auto tests/
 
   agent-history:
