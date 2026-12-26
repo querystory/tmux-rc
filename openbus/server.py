@@ -3466,7 +3466,8 @@ if _scratch_dir:
         if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
             raise HTTPException(503, "the daemon is starting; try again")
         states, profiles, _style, pane_of = _who()
-        return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
+        return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of,
+                               side_by_side.owners(states))
 
     def _scratch_listing(*, archived: bool = False) -> list[dict]:
         if idx := _scratch_index():
@@ -3536,8 +3537,9 @@ if _scratch_dir:
             page = scratch.named(scratch.archive(root), name) or {}
             return {"title": page.get("title"), "icon": page.get("icon")}
         watcher = app.state.watcher
-        pane = scratch.maker(root, name, list(watcher.states),
-                             lambda entry: live.running_pane(entry, watcher)) or {}
+        states = list(watcher.states)
+        pane = scratch.maker(root, name, states, lambda entry: live.running_pane(entry, watcher),
+                             side_by_side.owners(states)) or {}
         page = scratch.named(root, name) or scratch.named(scratch.archive(root), name) or {}
         return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
                 "about": scratch.about(root, name), "title": page.get("title"),

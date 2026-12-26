@@ -206,6 +206,18 @@ def test_archive_and_restore_update_index_without_watcher_events(tmp_path, monke
     asyncio.run(scenario())
 
 
+def test_a_reply_goes_by_the_folder_on_disk_not_the_index(tmp_path, monkeypatch):
+    old = scratch.read(tmp_path, _folder(tmp_path, "plan"))
+    (tmp_path / "plan").rename(tmp_path / "plan-before")
+    new = scratch.read(tmp_path, _folder(tmp_path, "plan"))
+    monkeypatch.setattr(scratch, "_active_index",
+                        lambda _root: SimpleNamespace(lookup=lambda _name: (old,)))
+    assert scratch.named(tmp_path, "plan")["inode"] == old["inode"]  # the index is behind
+    asked = []
+    scratch.maker(tmp_path, "plan", [], owner=lambda i: asked.append(i["inode"]))
+    assert asked == [new["inode"]] != [old["inode"]]
+
+
 def test_fallback_when_not_started_or_watcher_fails(tmp_path, monkeypatch):
     _folder(tmp_path, "solo", 1000, {"title": "Solo"})
 

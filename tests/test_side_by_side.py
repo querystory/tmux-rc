@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 import openbus.server as S
 import openbus.tmux as T
+from openbus import scratch
 from openbus import side_by_side as sbs
 from openbus.history import History
 from tests.test_new_session import audits, pytestmark, sock  # noqa: F401  (fixtures, no-tmux skip)
@@ -195,6 +196,94 @@ def test_a_card_shows_every_page_its_pane_made_and_no_other(client, repo, scratc
     assert picked["entries"] == cards(client)  # a tap's answer is drawn as the list is
 
 
+def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, repo, scratch_dir,
+                                                                      tmp_path, monkeypatch):
+    # Its writer's transcript is found, but no pane is seen running it (an Antigravity pane,
+    # a Codex one whose status bar shows no session): its run knows which agent's pane it is.
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    codex, claude = run["entries"]
+    under = {"sub-1": "conv-0", "sub-2": "sub-1", "conv-0": "codex"}  # a subagent: under its parent
+    monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: {
+        i: {"entry": f"/index/{under[i]}/{i}.md"} for i in ids if i in under})
+    page(scratch_dir / "rye", 2, pane=claude["pane"], agent_session="conv-1")
+    page(scratch_dir / "salt", 2, pane="%77", agent_session="sub-2")  # its subagent's subagent
+    page(scratch_dir / "salt-2", 2, pane=codex["pane"])  # every Codex session stamps that pane
+    page(scratch_dir / "oats", 2, pane="%77", agent_session="other")  # another's, cited
+    page(scratch_dir / "rolls", 2, pane=claude["pane"])  # no transcript names its writer
+    link = "[See it](https://host.example/scratch/{}/)"
+    spoke(tmp_path, codex, " ".join(link.format(n) for n in ("salt", "salt-2", "oats")))
+    sbs.observe([])
+    for n in (0, 1):  # their conversations, as observe finds them
+        sbs.change(run["id"], lambda r, n=n: r["entries"][n].update(session=f"conv-{n}"))
+    states = [{"pane_id": e["pane"], "birth": e["birth"]} for e in run["entries"]]
+    def to(name, states=states):
+        pane = scratch.maker(scratch_dir, name, states, owner=sbs.owners(states))
+        return pane and pane["pane_id"]
+    assert [to(n) for n in ("rye", "salt", "salt-2", "oats", "rolls")] == [
+        claude["pane"], codex["pane"], None, None, None]
+    # The pane's own list of pages has the same pages its viewer sends from there.
+    mine = scratch.made_by(scratch_dir, codex["pane"], states, [], owner=sbs.owners(states))
+    assert [m["href"] for m in mine] == ["salt-2/", "salt/"]
+    assert to("rye", []) is None  # its pane closed: the chooser
+    sbs.change(run["id"], lambda r: r["entries"][1].update(pane="%5", birth="7"))  # resumed
+    assert to("rye", [{"pane_id": "%5", "birth": "7"}]) == "%5"
+    (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
+    page(scratch_dir / "rye", 4, pane=claude["pane"], agent_session="conv-1")  # another folder
+    assert to("rye", [{"pane_id": "%5", "birth": "7"}]) is None
+    # Continue started anew in its pane: only what it makes since is answered there.
+    under["conv-0"], begun = "codex", "2026-01-02T03:04:05Z"  # when its conversation began
+    monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: {i: {
+        "entry": f"/index/{under[i]}/{i}.md", "started": begun} for i in ids if i in under})
+    for launched, there in ((begun, codex["pane"]), ("2026-01-02T04:00:00Z", None)):
+        sbs.change(run["id"], lambda r, at=launched: r["entries"][0].update(
+            fresh=datetime.fromisoformat(at).timestamp()))
+        assert to("salt") == there  # its conversation is the one Continue began, or older
+
+
+def test_a_run_answers_only_while_its_conversation_may_be_in_its_pane(client, repo, scratch_dir,
+                                                                      monkeypatch):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    e, asked = run["entries"][1], []
+    for name in ("rye", "oats"):
+        page(scratch_dir / name, 2, pane=e["pane"], agent_session="sub")  # a finished subagent
+    sbs.observe([])
+    sbs.change(run["id"], lambda r: r["entries"][1].update(session="conv"))
+    monkeypatch.setattr(sbs.agent_history, "indexed", lambda ids: asked.extend(ids) or {
+        "sub": {"entry": "/index/conv/sub.md"}, "conv": {"entry": "/index/claude/conv.md"}})
+    states = [{"pane_id": e["pane"], "birth": e["birth"]}]
+    pages = [{"name": n, "inode": (scratch_dir / n).stat().st_ino, "session_id": "sub"}
+             for n in ("rye", "oats")]
+    for entry, there in (
+            (None, True), ({"running_unknown": True}, True),  # nobody can tell
+            ({"running": {"pid": 0}}, True),  # Codex's daemon holds it, and names no pane
+            ({"running": {"pid": int(e["birth"]), "tmux_pane": e["pane"]}}, True),
+            ({"running": {"pid": 1, "tmux_pane": "%77"}}, False),  # resumed elsewhere
+            ({"running": {"pid": 1}}, False),  # resumed in a terminal outside tmux
+            ({"running": {"pid": 1, "tmux_pane": e["pane"]}}, False),  # that id, another server's
+            ({"harness": "claude"}, False)):  # stopped: that pane's agent began another
+        asked.clear()
+        monkeypatch.setattr(sbs.agent_history, "get",
+                            lambda sid, entry=entry: asked.append(f"live {sid}") or entry)
+        owner = sbs.owners(states)
+        assert [bool(owner(p)) for p in pages] == [there, there]
+        # Pages of one writer share its lookups: each walks the whole index.
+        assert sorted(asked) == ["claude", "conv", "live conv", "sub"]
+    asked.clear()
+    assert not sbs.owners([])(pages[0])
+    assert "live conv" not in asked  # its pane closed: no process scan
+
+
+def test_a_fresh_continue_takes_the_conversation_begun_since(client, repo, scratch_dir, tmp_path,
+                                                             monkeypatch):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    monkeypatch.setattr(sbs, "_work", lambda _e: None)  # the later one's transcript is invented
+    launched = datetime.fromisoformat("2026-01-02T12:00:00Z").timestamp()  # between its two
+    sbs.change(run["id"], lambda r: r["entries"][0].update(fresh=launched))
+    spoke(tmp_path, run["entries"][0], "Salted.")
+    sbs.observe([])
+    assert sbs.get(run["id"])["entries"][0]["session"] == "1"  # not the first one there
+
+
 def test_a_codex_agents_pages_are_those_it_links_to(client, repo, scratch_dir, tmp_path):
     # Every Codex session's pages name one pane, so its own is no evidence.
     run = started(client, repo, ("Codex", None), ("Claude", None))
@@ -293,6 +382,28 @@ def test_a_codex_session_is_looked_for_in_every_account(client, repo, monkeypatc
     sbs.observe([])
     sbs.observe([])  # not again at once
     assert homes == ["/its-own", "/its-session's", "/home-a", "/home-b"]
+
+
+def test_a_continue_is_looked_for_at_once_and_an_older_look_writes_nothing_on_it(
+        client, repo, monkeypatch):
+    looked = []
+    monkeypatch.setattr(sbs.agent_history, "first_in", lambda due, _since: looked.append(due) or {})
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    sbs.observe([])
+    sbs.observe([])  # the same launch waits for its retry
+    assert len(looked) == 1
+    # Continue launches anew in a pane that got the old one's pid: looked for at once.
+    relaunch = {"pane": "%9", "started": time.time() + 1, "fresh": time.time()}
+    sbs.change(run["id"], lambda r: r["entries"][0].update(relaunch))
+    sbs.observe([])
+    assert len(looked) == 2
+    # A look at the old launch that ends after Continue writes nothing over the new one.
+    def slow(_entries):
+        sbs.change(run["id"], lambda r: r["entries"][0].update(pane="%10", started=time.time() + 2))
+        return {e["worktree"]: {"session": "old"} for e in run["entries"]}
+    monkeypatch.setattr(sbs, "_sessions", slow)
+    sbs.observe([])
+    assert not sbs.get(run["id"])["entries"][0].get("session")
 
 
 @pytest.fixture
@@ -494,7 +605,11 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
         for name in ("on.txt", "args.txt"):
             (Path(e["worktree"]) / name).unlink()
     close()
+    before = int(time.time())
     assert carry_on(client, run).json()["how"] == "started"  # no session was found
+    now = sbs.get(run["id"])["entries"][0]
+    assert before <= now["fresh"] <= now["started"]  # taken before its agent started
+    assert now["fresh"] == int(now["fresh"])  # an index that keeps whole seconds is not before it
     assert ran_on(e)[0] == str(rye)
     close()
     # The name now starts another vendor's agent: never on this account.
@@ -525,6 +640,7 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
         "Claude: that account is no longer signed in here.")
     (rye / "signed-out").rename(rye / ".claude.json")
     assert carry_on(client, run).json()["how"] == "resumed"
+    assert not sbs.get(run["id"])["entries"][0]["fresh"]
     assert ran_on(e)[0] == str(rye)
     assert (Path(e["worktree"]) / "args.txt").read_text() == "--resume s-1\n"
     # Its window lost to the record, but the session open in it there: that window, no other.

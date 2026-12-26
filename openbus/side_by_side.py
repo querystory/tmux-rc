@@ -628,7 +628,7 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
                 return pane_id, "open"
             opened = await asyncio.to_thread(lambda: {
                 "pane": pane_id, "birth": tmux.pane_pid(pane_id), "server": tmux.server_uid(),
-                "started": time.time(), "capture": "none.exit"})  # its window writes none
+                "started": time.time(), "capture": "none.exit", "fresh": False})  # writes none
         else:
             launcher = next((x for x in launchers if x["label"] == e["label"]), None)
             if not launcher:
@@ -636,6 +636,9 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             await asyncio.to_thread(account, e["label"], e.get("account"),
                                     launcher.get("provider", ""))  # as the launcher is now
             args = ["--conversation", e["session"]] if e.get("session") else []  # Antigravity's
+            # Before it starts: a fresh conversation begins after. In whole seconds, as Freehand
+            # writes when one began: one begun within this second would look older than that.
+            launched = int(time.time())
             opened = await asyncio.to_thread(_window, launcher, e["model"], e, str(n + 1),
                                              run["repo"], *args)
             if not opened.get("birth"):
@@ -644,9 +647,9 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
                     await asyncio.to_thread(change, run_id, lambda r: r["entries"][n].update(
                         capture=opened["capture"]))
                 raise ValueError(opened.get("error") or "Its window closed at once.")
-            how = "resumed" if args else "started"
+            how, opened["fresh"] = ("resumed", False) if args else ("started", launched)
             if not args:  # another agent: how long it takes is not how long the first did
-                opened["work"] = {"done": True}
+                opened |= {"work": {"done": True}, "session": None, "source": None}  # found anew
         # Also if the pick moved on meanwhile: the window is this entry's agent all the same,
         # and unrecorded, the next Continue would open a second one.
         await asyncio.to_thread(change, run_id, lambda r: r["entries"][n].update(opened))
@@ -789,7 +792,9 @@ def _running(folder: str) -> str | None:
             if hidden else None)
 
 
-_looked: dict[str, float] = {}  # worktree -> when its session was last looked for
+# (worktree, launch) -> when its session was last looked for: a Continue's own launch is
+# looked for at once, not after the retry the conversation before it was waiting on.
+_looked: dict[tuple, float] = {}
 
 
 def _sessions(entries: list[dict]) -> dict[str, dict]:
@@ -797,14 +802,15 @@ def _sessions(entries: list[dict]) -> dict[str, dict]:
     agent-history's index: only that agent ever worked in its worktree, so the first session
     there is its own. Antigravity keeps each folder's latest conversation itself."""
     now = time.time()
-    due = {e["worktree"]: e["icon"] for e in entries
+    due = {(e["worktree"], e.get("started")): e["icon"] for e in entries
            if e["icon"] in {*agent_history.RESUMABLE, "antigravity"} and e.get("birth")
            and not e.get("session")
-           and ((at := _looked.get(e["worktree"])) is None
+           and ((at := _looked.get((e["worktree"], e.get("started")))) is None
                 or (now - at > RETRY and now - e["started"] < YOUNG))}
     if not due:
         return {}
     _looked.update(dict.fromkeys(due, now))
+    due = {cwd: icon for (cwd, _), icon in due.items()}
     # Codex has no hook that indexes a session as it goes, and each account has its own.
     live_in = [h for e in entries if due.get(e["worktree"]) == "codex" for h in (
         str(plan_usage.home("codex", plan_usage.pane_env(e["birth"], "codex"))), e.get("home"))
@@ -814,12 +820,15 @@ def _sessions(entries: list[dict]) -> dict[str, dict]:
     for home in {e["account"] for e in entries if due.get(e["worktree"]) == "claude"
                  and e.get("account") and not agent_history.scans(e["account"])}:
         agent_history.reconcile(claude_home=home)
+    since = {e["worktree"]: e["fresh"] for e in entries if e.get("fresh")}  # Continue's own
     found = {cwd: {"session": s["session_id"], "source": s.get("source")}
-             for cwd, s in agent_history.first_in(due).items()}
+             for cwd, s in agent_history.first_in(due, since).items()}
     if "antigravity" in due.values():
         kept = Path.home() / ".gemini/antigravity-cli/cache/last_conversations.json"
         ids = scratch.load(kept, {})
-        found |= {cwd: {"session": ids[cwd]} for cwd in due if isinstance(ids.get(cwd), str)}
+        found |= {cwd: {"session": ids[cwd]} for cwd in due if isinstance(ids.get(cwd), str)
+                  and agent_history._when((agent_history.indexed([ids[cwd]]).get(  # noqa: SLF001
+                      ids[cwd]) or {}).get("started")) >= since.get(cwd, 0)}
     return found
 
 
@@ -836,6 +845,54 @@ def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[s
     return {p["name"]: p["inode"] for p in pages if (p["created"] or 0) >= begun
             and p["by"] not in taken
             and any(f"/scratch/{name}/" in told for name in (p["name"], quote(p["name"])))}
+
+
+def owners(states: list[dict]):
+    """owner for the pages of one look at scratch: only a folder some run made is looked up,
+    as made_by asks for every page whose writer no pane runs. The runs are read once, and each
+    session once, as an index lookup walks all of it and pages share their writers."""
+    entries = [e for r in runs() for e in everyone(r)]
+    made = {n for e in entries for n in e.get("made") or {}}
+    indexed = functools.cache(lambda sid: agent_history.indexed([sid]).get(sid) or {})
+    live = functools.cache(lambda sid: agent_history.get(sid) or {})
+    return lambda page: (owner(page, states, entries, indexed, live)
+                         if page["name"] in made else None)
+
+
+def owner(page: dict, states: list[dict], entries: list[dict], indexed, live) -> dict | None:
+    """The open pane (its state) of the one entry whose record says it made this folder of
+    scratch, the same folder (`made`, by inode), for the viewer to reply to when no open pane
+    is found running its writer (an Antigravity pane, a Codex one whose status bar shows no
+    session): only where the writer a transcript names is that entry's conversation, or a
+    subagent under it, and that conversation is not known to have left the pane. A pane stamp
+    alone is never enough: a daemon or a reviser writes one."""
+    def began(sid: str) -> float:  # after a fresh Continue, its conversation is the new one
+        return agent_history._when(indexed(sid).get("started"))  # noqa: SLF001 - its one reading
+    chain, sid = set(), page["session_id"]
+    while sid and sid not in chain:  # up through the subagents, each indexed under its parent
+        chain.add(sid)
+        sid = Path(indexed(sid).get("entry", "")).parent.name
+    claims = [e for e in entries if e.get("session") in chain
+              and (e.get("made") or {}).get(page["name"]) == page["inode"]
+              and not (e.get("fresh") and began(e["session"]) < e["fresh"])]
+    if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid():
+        return None
+    at = (e["pane"], e.get("birth"))  # that pane, not another under its id since
+    pane = next((s for s in states if (s.get("pane_id"), s.get("birth")) == at), None)
+    if not pane or tmux.pane_dead(at[0]) or _left(live(e["session"]), *at):
+        return None  # closed (asked first: most are, and need no more), or exited but kept
+    return pane
+
+
+def _left(entry: dict, pane: str, birth: str) -> bool:
+    """Whether a conversation (agent_history.get's entry) is known not to be in `pane`: it
+    stopped, as when the agent there began another, or runs elsewhere. Where nobody can
+    tell (no binary, Antigravity, a thread Codex's daemon holds), it is not known to."""
+    if running := entry.get("running"):
+        # By its process, where one is named (pid 0: Codex's daemon holds the thread): another
+        # tmux server has a pane of the same id, and one outside tmux names no pane at all.
+        return bool(running.get("pid")) and tmux.running_pane(running, birth) != pane
+    return bool(entry) and not entry.get("running_unknown")
 
 
 def observe(states: list[dict], names: dict[str, str | None] | None = None) -> None:
@@ -879,10 +936,16 @@ def observe(states: list[dict], names: dict[str, str | None] | None = None) -> N
                 new["work"] = _work(e | {k: v for k, v in new.items() if v})
             new = {k: v for k, v in new.items() if v and e.get(k) != v}
             if new:
-                noted.append((run["id"], n, e["worktree"], new))
-    for run_id, n, at, new in noted:
+                noted.append((run["id"], n, _launch(e), new))
+    for run_id, n, at, new in noted:  # not its successor's, nor a pane Continue opened since
         change(run_id, lambda r, n=n, new=new, at=at: (
-            e := everyone(r)[n])["worktree"] == at and e.update(new))  # not its successor's
+            _launch(e := everyone(r)[n]) == at and e.update(new)))
+
+
+def _launch(e: dict) -> tuple:
+    """Which launch of an entry's agent: a pane Continue opens may get a recycled pid as its
+    birth, but never the same server, pane and start."""
+    return e["worktree"], e.get("server"), e.get("pane"), e.get("birth"), e.get("started")
 
 
 def _work(e: dict) -> dict | None:
