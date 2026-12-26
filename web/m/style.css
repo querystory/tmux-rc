@@ -148,7 +148,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .needs-you .pane-icon { background: transparent; color: var(--amber); }
 .row-body { flex: 1; min-width: 0; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .row-title { display: flex; align-items: baseline; gap: 8px; line-height: 1.35; }
-.row-title strong { font-size: 15px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-title strong { font-size: 15px; flex: 1; min-width: 35%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-age { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .row-age:empty { display: none; }
 /* A held widget's raw rows (tool, command, notice): folded in the pane view, and in the
@@ -162,9 +162,10 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .row-status { color: var(--muted); font-size: 13px; line-height: 1.35; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .needs-you .row-status { -webkit-line-clamp: 3; }
 .row-line { display: flex; align-items: baseline; gap: 10px; }
-.row-line .row-status { flex: 1; min-width: 0; }
-.row-where { display: inline-flex; flex: none; align-items: center; gap: 5px; line-height: 1.35; white-space: nowrap; }
-.row-where > :first-child, .row-where .acct-badge { max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+.row-line .row-status { flex: 1; min-width: 35%; }
+.row-where { display: inline-flex; min-width: 0; align-items: center; gap: 5px; line-height: 1.35; white-space: nowrap; }
+.row-where .row-acct { display: inline-flex; min-width: 0; }
+.row-where > :first-child, .row-where .acct-badge { flex-shrink: 1; min-width: 0; max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
 .row-where, #side-filter-picker [aria-label="Session"] [data-v]:not([data-v=""]) { font-size: 12px; color: var(--muted); } /* a session's name, on a row and in the filter that picks it */
 .badge { font-size: 11px; line-height: 1.6; font-weight: 600; white-space: nowrap; color: var(--muted); }
 .row-title .badge { max-width: 60%; white-space: normal; text-align: right; } /* a long reset time wraps, and the name stays */

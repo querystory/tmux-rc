@@ -78,7 +78,14 @@ test("a row says its state, session and account once, each where there are sever
 
       await page.setViewportSize({ width: 320, height: 700 }); // a long reset time leaves the name room, and is all there
       await row("blocked").locator(".badge").waitFor(); // visible
-      assert.ok((await chip.boundingBox()).width <= 90);
+      // However much stands beside them, a name and a summary keep a third of their line.
+      const kept = await page.evaluate(() => [...document.querySelectorAll(".pane-row:has(.acct-badge)")].map((el) => {
+        el.querySelector(".row-where").firstChild.textContent = "a-long-session-name";
+        el.querySelector(".row-twin").textContent = "Window 12";
+        const line = el.querySelector(".row-title").clientWidth, name = el.querySelector("strong"), status = el.querySelector(".row-status");
+        return Math.min(name.clientWidth, status.clientWidth) / line;
+      }));
+      assert.ok(kept.length && Math.min(...kept) > 0.33, `${kept}`);
       const [title, resets] = await Promise.all(["strong", ".badge"].map((part) => row("blocked").locator(part).evaluate((el) => [el.clientWidth, el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, el.textContent])));
       assert.ok(title[0] > 60);
       assert.deepEqual(resets.slice(1), [true, "Quota blocked · resets 4:00pm (America/Chicago)"]);
