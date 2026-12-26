@@ -7,17 +7,26 @@ import sys
 
 import pytest
 
+from openbus.config import env_flag
+
 
 @pytest.mark.parametrize(("setting", "enabled"), [
     (None, False), ("0", False), ("false", False), ("", False),
     ("1", True), ("true", True), (" YES ", True), ("on", True),
 ])
-def test_api_docs_opt_in(setting, enabled):
+def test_api_docs_flag_parses(monkeypatch, setting, enabled):
+    monkeypatch.delenv("TMUXRC_API_DOCS", raising=False)
+    if setting is not None:
+        monkeypatch.setenv("TMUXRC_API_DOCS", setting)
+    assert env_flag("TMUXRC_API_DOCS") is enabled
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_api_docs_opt_in(enabled):
     # Server config is read at import; a child keeps each case independent of the
     # suite's shared app without starting the daemon or calling external services.
-    env = {k: v for k, v in os.environ.items() if k != "TMUXRC_API_DOCS"}
-    # An empty value prevents any checkout .env from silently opting the test in.
-    env["TMUXRC_API_DOCS"] = setting or ""
+    # An explicit value keeps any checkout .env out; an opt-out word, not just empty.
+    env = {**os.environ, "TMUXRC_API_DOCS": " On " if enabled else "false"}
     probe = """
 import json
 from fastapi.testclient import TestClient
