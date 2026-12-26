@@ -212,8 +212,8 @@ def _git(cwd: str | Path, *args: str, env: dict | None = None, wait: float = 120
     """git's output; a failure is a ValueError carrying its last `lines`, for the phone. Run in
     what a tmux session may see: a repository's hooks and filters run under it, so they get
     none of the daemon's keys, and no GIT_DIR of its own points it at another repository; on
-    the PATH its shells have, as those hooks and filters may need the user's tools."""
-    path = {"PATH": p} if "PATH" not in (env or {}) and (p := tmux.server_path()) else {}
+    the PATH its shells have (_path), as those hooks and filters may need the user's tools."""
+    path = {} if "PATH" in (env or {}) else _path()
     try:
         return subprocess.run(
             ["git", "-C", str(cwd), *args], capture_output=True, text=True, errors="replace",
@@ -223,6 +223,12 @@ def _git(cwd: str | Path, *args: str, env: dict | None = None, wait: float = 120
         raise ValueError("\n".join(said[-lines:]) or f"git {args[0]} failed") from e
     except (OSError, subprocess.TimeoutExpired) as e:
         raise ValueError(f"git {args[0]}: {type(e).__name__}") from e
+
+
+def _path() -> dict[str, str]:
+    """{"PATH": what the tmux server's shells look programs up in}, else the daemon's own. A
+    look at tmux each time: an operation takes it once and hands it to all its git calls."""
+    return {"PATH": tmux.server_path() or os.environ.get("PATH", os.defpath)}
 
 
 def solo(entry: dict) -> str | None:
@@ -245,22 +251,24 @@ def repos(folders: list[str]) -> list[str]:
 def source(cwd: str) -> dict:
     """The checkout a run would start from, and what of it the copies will not have: what the
     phone shows before launch."""
+    env = _path()
     try:
-        top = _git(cwd, "rev-parse", "--show-toplevel").strip()
-        inside = _git(cwd, "rev-parse", "--show-prefix").strip().rstrip("/")
+        top = _git(cwd, "rev-parse", "--show-toplevel", env=env).strip()
+        inside = _git(cwd, "rev-parse", "--show-prefix", env=env).strip().rstrip("/")
     except ValueError as e:
         raise ValueError("That is not a folder in a git repository.") from e
     try:
-        base = _git(top, "rev-parse", "--verify", "HEAD^{commit}").strip()
+        base = _git(top, "rev-parse", "--verify", "HEAD^{commit}", env=env).strip()
     except ValueError as e:
         raise ValueError("That repository has no commit to start from.") from e
     ignored = _git(top, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
-                   "--directory").split("\0")[:-1]
+                   "--directory", env=env).split("\0")[:-1]
     return {"repo": top, "base": base,
             # What later git calls use: `top` may be a linked worktree, removed before the run is.
-            "git": _git(top, "rev-parse", "--path-format=absolute", "--git-common-dir").strip(),
-            "from": _git(top, "rev-parse", "--abbrev-ref", "HEAD").strip(),
-            "uncommitted": len(_changed(top)),
+            "git": _git(top, "rev-parse", "--path-format=absolute", "--git-common-dir",
+                        env=env).strip(),
+            "from": _git(top, "rev-parse", "--abbrev-ref", "HEAD", env=env).strip(),
+            "uncommitted": len(_changed(top, env=env)),
             "inside": inside,
             "submodules": os.path.exists(f"{top}/.gitmodules"),
             # A missing .env is what stops a project from running, so it is named first.
@@ -427,22 +435,23 @@ def _starting(picks: list[tuple[dict, str | None, str | None]], repo: str,
 
 def _worktrees(src: dict, entries: list[dict], save) -> None:
     """A worktree and branch at the run's commit for each, then `save`: all of it or none."""
-    made, top = [], src["repo"] if os.path.isdir(src["repo"]) else src["git"]
+    made, top, env = [], src["repo"] if os.path.isdir(src["repo"]) else src["git"], _path()
     # Never undo what was here before.
     if any(os.path.lexists(e["worktree"]) for e in entries) or _git(
-            top, "for-each-ref", *(f"refs/heads/{e['branch']}" for e in entries)).strip():
+            top, "for-each-ref", *(f"refs/heads/{e['branch']}" for e in entries), env=env).strip():
         raise ValueError("Its folder or branch is taken. Try again.")
     try:
         for e in entries:
             made.append(e)  # first: an add that fails may still have made its branch
-            _git(top, "worktree", "add", "-b", e["branch"], e["worktree"], src["base"])
+            _git(top, "worktree", "add", "-b", e["branch"], e["worktree"], src["base"], env=env)
         save()
     except (ValueError, OSError):
         for e in made:  # minutes old at most and no agent has seen them
             with contextlib.suppress(ValueError):  # the last may have neither
-                _git(src["git"], "worktree", "remove", "--force", e["worktree"])
+                _git(src["git"], "worktree", "remove", "--force", e["worktree"], env=env)
             with contextlib.suppress(ValueError):  # at base only: one with work isn't ours
-                _git(src["git"], "update-ref", "-d", f"refs/heads/{e['branch']}", src["base"])
+                _git(src["git"], "update-ref", "-d", f"refs/heads/{e['branch']}", src["base"],
+                     env=env)
         raise
 
 
@@ -657,21 +666,21 @@ def facts(run: dict, n: int) -> dict:
     """Where an entry's work is since the run's commit, measured with git, never taken from
     what the agent says it did: all three zero when it changed nothing."""
     e = _entry(run, n)
-    here, branch = os.path.isdir(e["worktree"]), f"refs/heads/{e['branch']}"
+    here, branch, env = os.path.isdir(e["worktree"]), f"refs/heads/{e['branch']}", _path()
     try:
-        _git(run["git"], "rev-parse", "--verify", "--quiet", branch)
+        _git(run["git"], "rev-parse", "--verify", "--quiet", branch, env=env)
     except ValueError:
         if not here:
             raise ValueError("Its branch was deleted, so there is nothing left to show.") from None
         branch = run["base"]
     at = e["worktree"] if here else run["git"]
-    if here and not os.path.samefile(_git(at, "rev-parse", "--show-toplevel").strip(), at):
+    if here and not os.path.samefile(_git(at, "rev-parse", "--show-toplevel", env=env).strip(), at):
         raise ValueError("its folder is no longer a worktree")  # git found one above it
-    inert = _inert(at)
+    inert = env | _inert(at, env=env)
     rows = [x.partition("\t") for x in _git(at, "ls-files", "-svz", env=inert).split("\0")
             ] if here else []
     def since(ref: str) -> int:
-        return int(_git(at, "rev-list", "--count", *ref.split(), f"^{run['base']}"))
+        return int(_git(at, "rev-list", "--count", *ref.split(), f"^{run['base']}", env=env))
     # Its branch is what a merge takes: work not committed, or committed elsewhere, is not on it.
     return {"commits": since(branch), "elsewhere": since(f"HEAD ^{branch}") if here else 0,
             "uncommitted": len(_changed(at, "normal", "--ignore-submodules=dirty",
@@ -684,9 +693,10 @@ def facts(run: dict, n: int) -> dict:
             "overlooked": any(tag[:1].islower() or (tag[:1] == "S" and os.path.lexists(f"{at}/{x}"))
                               for tag, _, x in rows),
             # Somewhere to push its branch to, where it is not yet.
-            "pushable": bool(_git(run["git"], "remote").strip()) and not _git(
-                run["git"], "for-each-ref", "--count=1", f"refs/remotes/*/{e['branch']}").strip(),
-            "on": _git(at, "rev-parse", "--abbrev-ref", "HEAD").strip() if here else None}
+            "pushable": bool(_git(run["git"], "remote", env=env).strip()) and not _git(
+                run["git"], "for-each-ref", "--count=1", f"refs/remotes/*/{e['branch']}",
+                env=env).strip(),
+            "on": _git(at, "rev-parse", "--abbrev-ref", "HEAD", env=env).strip() if here else None}
 
 
 def _inert(wt: str, wait: float = 120, env: dict | None = None) -> dict[str, str]:
@@ -730,25 +740,25 @@ def commit(run_id: str, n: int) -> dict:
     is still where it started. Only ever the user's tap."""
     run = get(run_id)
     e = _entry(run, n)
-    wt = e["worktree"]
+    wt, env = e["worktree"], _path()
     if not os.path.isdir(wt):
         raise ValueError("Its folder is gone.")
-    on = _git(wt, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    on = _git(wt, "rev-parse", "--abbrev-ref", "HEAD", env=env).strip()
     if on != e["branch"]:
         raise ValueError("Its folder is on " + ("no branch" if on == "HEAD" else on)
                          + ", not its own branch. Open the pane to sort that out.")
-    if _unfinished(_git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip()):
+    if _unfinished(_git(wt, "rev-parse", "--path-format=absolute", "--git-dir", env=env).strip()):
         raise ValueError("A merge, rebase or the like is unfinished there. Open the pane.")
-    rows = _changed(wt, "all", "--no-renames")  # inside an untracked folder too
+    rows = _changed(wt, "all", "--no-renames", env=env)  # inside an untracked folder too
     # A staged file changed again, or a staged deletion made again (git lists it twice).
     if any(x[0] not in " ?" and x[1] != " " for x in rows) or (
             {x[3:] for x in rows if x[0] == "D"} & {x[3:] for x in rows if x[:2] == "??"}):
         raise ValueError("Some files were staged, then changed again: committing would lose "
                          "the staged version. Open the pane to sort that out.")
-    _git(wt, "add", "-A")
+    _git(wt, "add", "-A", env=env)
     # Not the prompt: the user never sees this message, and a push would carry it off.
     _git(wt, "commit", "-q", "-m", f"Work by {e['label']} in a side-by-side run",
-         wait=600, lines=8)  # a hook may run a whole test suite, and says why it refused
+         env=env, wait=600, lines=8)  # a hook may run a whole test suite, and says why it refused
     return change(run_id, lambda r: r["entries"][n].update(committed=time.time()))
 
 
