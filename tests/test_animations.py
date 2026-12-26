@@ -73,3 +73,15 @@ def test_a_file_that_does_not_parse_is_left_alone(tmp_path, provider, text):
     with pytest.raises(ValueError, match="left as it is"):
         animations.turn_off(provider, tmp_path)
     assert path.read_text() == text and list(tmp_path.iterdir()) == [path]
+
+
+def test_a_failed_save_leaves_only_the_original(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    path.write_text("{}")
+
+    def fail(*_):
+        raise OSError("busy")
+    monkeypatch.setattr(animations.Path, "replace", fail)
+    with pytest.raises(OSError, match="busy"):
+        animations.turn_off("claude", tmp_path)
+    assert path.read_text() == "{}" and list(tmp_path.iterdir()) == [path]

@@ -24,7 +24,7 @@ SETTINGS = {
 
 
 def _set(path: Path, table: str) -> dict:
-    """The settings one file makes, {} for one that can't be read: the agent skips it too."""
+    """The settings one file makes, {} for one that can't be read."""
     try:
         data = (tomllib if table else json).loads(path.read_text())
         data = data.get(table) if table else data
@@ -56,8 +56,9 @@ def turn_off(provider: str, config: Path | str) -> None:
     except (ValueError, AttributeError) as e:
         raise ValueError(f"{path} was left as it is: its settings can't be read ({e})") from e
     text = tomlkit.dumps(data) if table else json.dumps(data, indent=2, ensure_ascii=False) + "\n"
-    tmp = Path(tempfile.mkdtemp(dir=path.parent)) / path.name  # a private dir: settings hold keys
+    tmp = Path(tempfile.mkdtemp(dir=path.parent)) / path.name
     try:
+        tmp.touch(0o600)  # settings can hold keys
         tmp.write_bytes(text.encode())
         if path.exists():
             shutil.copymode(path, tmp)
