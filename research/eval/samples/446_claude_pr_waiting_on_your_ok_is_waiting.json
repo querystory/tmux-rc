@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: a finished turn reports that a PR is green and says it is still waiting on the user's OK to merge. That leaves the merge to the user, so the pane waits on them, with kind merge.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ how is the timer PR doing\n\n● #88 is green: all checks pass and the review has no open threads.\n  It fixes the oven timer that stopped at 59 seconds.\n\n  #88 is still waiting on your OK to merge.\n\n\n✻ Worked for 12s · done 2:41 PM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/mixbook/app on fix/oven-timer | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 8% ctx · 14m · $0.66\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "optional": true,
+      "answer_style": "text",
+      "kind": "merge"
+    },
+    "headline": "Oven timer fix #88 is green and waiting on your OK to merge"
+  }
+}

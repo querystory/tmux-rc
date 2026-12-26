@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: a finished turn asks a plain yes/no about a fact only the user knows and recommends neither answer. There is no pick (never \"Yes\" by default); the kind is fact.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ clean up the old test accounts\n\n● I removed the four test accounts that had no logins this year.\n  One is left: the staging bakery account, last used in March.\n\n  Is the staging bakery account still in use?\n\n\n✻ Worked for 21s · done 6:20 PM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/mixbook/app on chore/accounts | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 8% ctx · 14m · $0.66\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "kind": "fact",
+      "pick": null
+    },
+    "headline": "Asking whether the staging bakery account is still in use"
+  }
+}

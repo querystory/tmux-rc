@@ -1,0 +1,22 @@
+{
+  "description": "Synthetic: a finished turn asks the user to sign in and then tell it to carry on. Only the user can sign in, so the pane waits on them: kind hands, no pick.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ upload the new photos to the gallery bucket\n\n● The upload stopped: the storage token has expired.\n\n  Sign in with `gallery-cli login`, then tell me and I'll retry the upload.\n\n\n✻ Worked for 8s · done 10:02 AM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/lumen/gallery on main | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 8% ctx · 14m · $0.66\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "kind": "hands",
+      "pick": null
+    },
+    "headline": "Upload stopped on an expired token; sign in, then tell it to retry",
+    "copyables": [
+      {
+        "label": "Sign-in command",
+        "text": "gallery-cli login"
+      }
+    ]
+  }
+}

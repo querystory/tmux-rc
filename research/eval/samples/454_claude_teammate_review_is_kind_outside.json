@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: a finished turn asks which teammate to request a review from. Reaching other people makes the kind outside, not other; it recommends neither, so no pick.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ open the PR for the club ratings page\n\n● #19 is open: the ratings page lists members by rating, with a filter for juniors.\n\n  Should I ask Priya to review #19, or Tomas?\n\n\n✻ Worked for 26s · done 12:30 PM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/rookery/club on feat/ratings | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 8% ctx · 14m · $0.66\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "kind": "outside",
+      "pick": null
+    },
+    "headline": "Ratings page PR #19 is open; asking whether Priya or Tomas should review it"
+  }
+}

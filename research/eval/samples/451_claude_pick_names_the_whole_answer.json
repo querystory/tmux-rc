@@ -1,0 +1,17 @@
+{
+  "description": "Synthetic: a finished turn offers Build A or Build B and recommends A. The pick is the whole answer label (\"Build A\"), the same as one of the answers, so the card shows two buttons, not a third one for the bare letter.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ plan the offline mode for the bird log\n\n● Two ways to do offline mode:\n\n  Build A: queue sightings on the phone and sync them when online.\n  Build B: keep a full copy of the log on the phone.\n\n  Build A or Build B? I'd build A: it is a third of the work.\n\n\n✻ Worked for 52s · done 1:48 PM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/skylark/birdlog on plan/offline | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 8% ctx · 14m · $0.66\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "kind": "taste",
+      "pick": "Build A"
+    },
+    "headline": "Asking whether offline mode should be Build A or Build B; recommends A",
+    "buttons_at_most": 2
+  }
+}
