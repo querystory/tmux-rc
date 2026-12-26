@@ -44,6 +44,10 @@ class Keymap(BaseModel):
     # True when the footer advertises type-to-filter ("Type to search"). Lets the UI
     # jump straight to a row by typing it instead of walking the cursor.
     search: bool = False
+    # True when each row shows its number and that digit moves the highlight onto it, Enter
+    # then committing (Codex): the walk presses the row's digit instead of counting arrows
+    # from `selected`, the model's reading of where the highlight is.
+    digits: bool = False
 
 
 class Question(BaseModel):

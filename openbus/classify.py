@@ -1545,14 +1545,21 @@ def classify(  # noqa: PLR0913
         # model's highlighted row is trusted wherever its label is on that screen.
         question.pop("picker", None)
         selected = question.get("selected")
-        # Where a ❯ row below the prompt marks the highlight, it must hold the model's label
-        # (Claude's trust dialog highlights No while the model reads Yes); else none binds.
+        # Where a row below the prompt opens on a ❯/› marking the highlight, it must hold the
+        # model's label (Claude's trust dialog highlights No while the model reads Yes; a
+        # Codex picker's "(current)" row was read as the highlight); else none binds. A
+        # numbered picker's walk presses the row's digit and never reads `selected`, so its
+        # rows on screen bind it either way.
         below = (found := asked and _occurrences(asked, visible, row=True)) and found[-1].end()
-        pointer = next((r for r in visible[below or 0:].split("\n") if "❯" in r), None)
-        if (asked and isinstance(rows, list) and type(selected) is int
-                and 0 <= selected < len(rows) and _quoted(rows[selected], visible)
-                and (pointer is None or rows[selected] in pointer)
-                and (digest := picker_digest(text, asked))):
+        pointer = next((r for r in visible[below or 0:].split("\n")
+                        if r.lstrip(" │").startswith(tuple(PROMPT_GLYPHS))), None)
+        keymap, rows = question.get("keymap"), rows if isinstance(rows, list) else []
+        numbered = (isinstance(keymap, dict) and keymap.get("digits") is True and bool(rows)
+                    and all(_quoted(r, visible) for r in rows))
+        marked = (type(selected) is int and 0 <= selected < len(rows)
+                  and _quoted(rows[selected], visible)
+                  and (pointer is None or rows[selected] in pointer))
+        if asked and (numbered or marked) and (digest := picker_digest(text, asked)):
             question["picker"] = digest
     if isinstance(question, dict):
         # The widget's rows and their restatement are read here, never passed through. A

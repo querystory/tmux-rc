@@ -157,14 +157,14 @@ Return ONLY compact JSON. Include a field only if you can determine it — do no
   "working": {"verb": "...", "elapsed": "...", "tokens": "..."},
   "tables": [{"title": "optional caption", "headers": ["col", ...], "rows": [["cell", ...], ...]}],
   "question": {"prompt": "...", "options": ["..."], "answer_style": "text"|"menu"|"cursor"|"key",
-               "selected": <int|null>,   // cursor style: index of the ❯-highlighted option
+               "selected": <int|null>,   // cursor style: index of the option the ❯/› marker or highlight is on
                "ask": "...",   // text style: the same question, reworded to read alone on the phone, away from the screen; a row it names by number or letter ("do 1?", "option B") named as the thing itself
                "keys": ["r"],   // key style: each option's one key, in order
                "free_text": <int>,   // index of an option that only opens the agent's own free-text field
                "items": ["1. ..."],   // when it names rows of a list above it ("do 1 and 2?", "A or B?"): exactly the rows it names
                "subject": "...",   // with "items": the heading or lead-in line just above that list
                "link": "https://...",   // the URL in "links" this question asks the user to open, if any
-               "keymap": {"next": "Down", "prev": "Up", "select": "Enter", "search": true|false}},
+               "keymap": {"next": "Down", "prev": "Up", "select": "Enter", "search": true|false, "digits": true|false}},
   "rewind": {"entries": [{"text": "...", "note": "...", "selected": true}], "more_above": <int>, "more_below": <int>},
   "tasks": [{"text": "...", "done": true|false}],
   "subagents": [{"label": "...", "state": "running"|"waiting"|"idle"|"compacting"|"unknown"|"done", "elapsed": "...", "tokens": "..."}],
@@ -404,7 +404,9 @@ For "cursor" ONLY, its rows are its "options" (never "items"), each a row's labe
 a tag beside it ("New") included and a description line under it left out, and two extra
 fields make the list drivable:
 - "selected": the 0-based index into YOUR "options" array of the row the highlight is
-  currently on. Count within the options you listed, not screen lines. Use null if you
+  currently on. Count within the options you listed, not screen lines. A tag such as
+  "(current)" or "(default)" names the active setting, and the highlight can sit on any
+  other row: follow the marker. Use null if you
   genuinely cannot tell which row is highlighted — null is safe (the phone then jumps by
   searching instead of moving the cursor), a WRONG index silently picks the wrong row.
 - "keymap": how the widget is DRIVEN, read off its footer/status line where it has one
@@ -420,6 +422,9 @@ fields make the list drivable:
 field with NO default: set it true only when type-to-filter is actually offered on
 screen, because typing into a list that does not filter is just stray keystrokes. An
 explicit "Type to search" binding or visible Search field always means `search: true`.
+"digits" is true for Codex's numbered cursor pickers (the folder-trust dialog, /model and
+its reasoning menu), where every row shows its number and that digit moves the highlight
+onto it for Enter to commit; false for every other picker.
 
 WAITING ON — when (and ONLY when) activity is "waiting", say WHOM the pane is blocked on,
 because the phone treats these two very differently: a user-wait is an amber "tap me, I

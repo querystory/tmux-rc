@@ -24,6 +24,8 @@ MODULE = (Path(__file__).resolve().parent.parent / "web" / "cursor-pick.js").as_
 FULL_KM = {"next": "Down", "prev": "Up", "select": "Enter", "search": True}
 NO_SEARCH_KM = {"next": "Down", "prev": "Up", "select": "Enter"}
 ROWS = ["alpha", "beta", "gamma", "delta"]
+SIX = ["one", "two", "three", "four", "five", "six"]
+DIGITS_KM = {**NO_SEARCH_KM, "digits": True}
 
 # (description, picker, target text, tapped index, expected {sent, selected, notes})
 CASES = [
@@ -396,6 +398,37 @@ CASES = [
         {"sent": [], "selected": 1.5, "notes": 1},
     ),
     (
+        # A Codex picker numbers its rows: a digit moves the highlight there and Enter
+        # commits. The model read the "(current)" row as the highlight; the digit needs no
+        # anchor, so the tapped row is the one committed.
+        "a numbered picker commits the tapped row by its digit, whatever `selected` says",
+        {"options": SIX, "selected": 3, "misread": 2, "keymap": DIGITS_KM, "reads": True},
+        "four", 3,
+        {"sent": ["4", "Enter"], "selected": 3, "notes": []},
+    ),
+    (
+        "a numbered picker's digit moves the highlight off a misread row",
+        {"options": SIX, "selected": 3, "misread": 2, "keymap": DIGITS_KM, "reads": True},
+        "two", 1,
+        {"sent": ["2", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
+        # The digit leaves the screen as it was: the highlight is on the row already.
+        "a digit on the row already highlighted commits it",
+        {"options": SIX, "selected": 3, "keymap": DIGITS_KM, "reads": True},
+        "four", 3,
+        {"sent": ["4", "Enter"], "selected": 3, "notes": []},
+    ),
+    (
+        # Unnumbered: a misread first frame sends one wrong move, and the next parse's
+        # reading re-anchors the walk, which comes back to the row.
+        "a misread anchor is corrected by the next frame's reading",
+        {"options": SIX, "selected": 3, "misread": 2, "misread_frames": 1,
+         "keymap": NO_SEARCH_KM, "reads": True},
+        "four", 3,
+        {"sent": ["Down", "Up", "Enter"], "selected": 3, "notes": []},
+    ),
+    (
         # Regression, Copilot: classify() pipes model JSON through unvalidated, so a
         # keymap can arrive as a string. Nothing is advertised then, which is a fine
         # answer — but it must not throw inside a click handler.
@@ -447,7 +480,10 @@ function fake(spec) {{
       if (p.lag && --p.lag.left <= 0) {{ p.selected += p.lag.step; p.lag = null; }}
       return p.open
       ? {{
-        answer_style: p.style, selected: p.selected, keymap: p.keymap,
+        answer_style: p.style, keymap: p.keymap,
+        // The model's reading: `misread` until `misread_frames` sends have gone, if set.
+        selected: spec.misread !== undefined && !(p.sends >= spec.misread_frames)
+          ? spec.misread : p.selected,
         picker: spec.dead_select ? "same" : digest(),
         prompt: spec.reask_after !== undefined && p.sends >= spec.reask_after ? "B?" : "A?",
         options: spec.no_options ? undefined : p.options,
@@ -482,6 +518,8 @@ function fake(spec) {{
     sendText: async (t) => {{
       if (spec.refuse_text && !p.refused) {{ p.refused = true; p.parsed_at += 1; return STALE; }}
       const ok = deliver(t);
+      // A numbered picker: the row's digit moves the highlight onto it.
+      if (ok && p.keymap?.digits) p.selected = Number(t) - 1;
       // "filters" models a widget that narrows to the typed row and lands the highlight
       // on it; without it the typed text merely re-reads the same list.
       if (ok && spec.filters) {{ p.options = [t]; p.selected = 0; }}

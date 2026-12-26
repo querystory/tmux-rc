@@ -147,9 +147,9 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
 
 def _keymap(km: dict | None) -> tuple:
     """What the cursor walk actually reads off a keymap: the three keys it may press and
-    whether type-to-filter was advertised. Both sides go through this so a model that
-    omits `search` scores the same as a sample that writes `false`, and so a keymap
-    carrying extra prose doesn't fail on fields nothing consumes."""
+    whether type-to-filter, or each row's digit, was advertised. Both sides go through this
+    so a model that omits `search` scores the same as a sample that writes `false`, and so
+    a keymap carrying extra prose doesn't fail on fields nothing consumes."""
     # isinstance, not `or {}`: classify() pipes model JSON through unvalidated (see
     # classify.py), so a malformed keymap can be a string or a list, and .get would raise
     # — taking down the whole eval run instead of recording one structured mismatch.
@@ -158,7 +158,8 @@ def _keymap(km: dict | None) -> tuple:
     # output, and bool("false") is True — which would let a malformed keymap score as
     # matching a pinned `search: true` and walk straight through the gate. Omitted and
     # explicitly false still agree, which is the point of normalizing at all.
-    return (km.get("next"), km.get("prev"), km.get("select"), km.get("search") is True)
+    return (km.get("next"), km.get("prev"), km.get("select"), km.get("search") is True,
+            km.get("digits") is True)
 
 
 # A list row's label past its bullet and an "Option" noun: "1.", "- Option A:", "(b)".
