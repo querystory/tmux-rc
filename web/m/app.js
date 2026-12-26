@@ -2380,7 +2380,7 @@ async function compose(id, value, birth, fields = {}) {
     // The viewer's composer keeps its own.
     const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
     if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
-    else { owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]); owner.birth = typedFor; } // still that pane's
+    else { owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]); owner.birth = typedFor || error.birth; } // still that pane's
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
     // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
     // into the composer it came from (not a scratch message, whose page and screenshot can

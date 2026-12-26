@@ -22,6 +22,7 @@ async function open(broken = false) {
       if (!data) return;
       fake.id ||= data.panes.find((q) => q.activity === "idle").pane_id;
       for (const q of data.panes) q.birth = 7;
+      if (fake.extra) data.panes.push({ ...data.panes[0], pane_id: "%99", question: null, activity: "idle", birth: fake.extra });
       const pane = data.panes.find((q) => q.pane_id === fake.id);
       Object.assign(pane, { birth: fake.birth, secret: fake.secret });
       if (fake.hidden) data.panes.splice(data.panes.indexOf(pane), 1);
@@ -115,6 +116,23 @@ test("a message refused after its pane was replaced is still the old pane's", { 
   await page.route("**/compose", (r) => r.fulfill({ status: 409, json: { detail: "the pane changed" } }));
   await page.click("#send"); await back(page);
   await page.waitForFunction(() => /Draft kept/.test(document.getElementById("notice").textContent));
+  await page.reload(); await listed(page); await page.waitForTimeout(500);
+  assert.equal(await page.textContent("#reply"), "");
+  await page.context().close();
+});
+
+test("a held message is the pane's the server named, whoever is listed next", { skip }, async () => {
+  const { page, fake } = await open();
+  await page.route("**/api/windows", (r) => r.fulfill({ json: { ok: true, pane_id: "%99" } }));
+  await page.route("**/api/panes/%2599/**", (r) => r.request().url().includes("/compose")
+    ? r.fulfill({ status: 409, json: { detail: { held: true, message: "It is asking something.", birth: 7 } } })
+    : r.fulfill({ json: { ok: true, frame: "f", alt: false, text: "$ ", top: 0, screen: "120" } }));
+  await page.click("#new-window"); await page.click('#launch-choices button:has-text("Shell")');
+  await page.waitForFunction(() => location.hash.includes("99"));
+  await type(page);
+  await page.click("#send");
+  await page.waitForFunction(() => /Held, not sent/.test(document.getElementById("notice").textContent));
+  fake.extra = 8; await caughtUp(page, fake); // another agent, under the same id
   await page.reload(); await listed(page); await page.waitForTimeout(500);
   assert.equal(await page.textContent("#reply"), "");
   await page.context().close();
