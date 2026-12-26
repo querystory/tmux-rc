@@ -145,7 +145,7 @@ class _Catch(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.end_headers()
-        self.wfile.write(b"tmux-rc: signed in. You can close this tab.\n")
+        self.wfile.write(b"openbus: signed in. You can close this tab.\n")
 
     def log_message(self, *_):  # the request line carries the authorization code
         pass

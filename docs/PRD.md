@@ -1,4 +1,4 @@
-# tmux-rc — Product Requirements
+# openbus — Product Requirements
 
 ## Problem
 

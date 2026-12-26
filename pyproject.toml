@@ -31,6 +31,7 @@ dependencies = [
 
 [project.scripts]
 tmux-rc = "openbus.server:main"
+openbus = "openbus.server:main"
 
 [dependency-groups]
 dev = [

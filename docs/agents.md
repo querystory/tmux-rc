@@ -1,6 +1,6 @@
 # Supported agents
 
-tmux-rc reads what a pane shows, so any terminal agent gets a card. How much more works
+openbus reads what a pane shows, so any terminal agent gets a card. How much more works
 depends on the agent. Support comes in four levels, each building on the one before:
 
 1. **Seen and answerable.** Its state and questions show on a card, and a tapped answer lands.
@@ -17,7 +17,7 @@ Extras from a higher level, such as plan usage, are listed under what works.
 | Claude Code | 4 of 4 | Everything | |
 | Codex | 4 of 4 | Everything | |
 | omp | 3 of 4 | History, resume after a reboot; its use counts toward a matching Claude plan's usage | Several accounts, moves |
-| Freehand | 2 of 4 | Its past conversations are indexed, and side by side resumes one | Back after a reboot: tmux-rc can't yet tell which conversation a pane runs |
+| Freehand | 2 of 4 | Its past conversations are indexed, and side by side resumes one | Back after a reboot: openbus can't yet tell which conversation a pane runs |
 | Antigravity | 4 of 4 | Several accounts, plan usage, history, resume after a reboot, moves | Its accounts ride two undocumented switches (`--gemini_dir`, `SSH_TTY`), so an agy update may open the usual account instead. A gcloud (ADC) launcher stays outside the account picker |
 | OpenCode | 2 of 4 | Its past conversations are indexed; Resume opens its own picker | Back after a reboot |
 | Gemini CLI | 2 of 4 | Plan usage; Resume opens its own picker | Indexed history, back after a reboot. Google ended it for consumer plans in June 2026, so no new work is planned |
@@ -28,12 +28,12 @@ Extras from a higher level, such as plan usage, are listed under what works.
 | Cline | 1 of 4 | Permission taps land while its spinner moves | Many permission boxes show no buttons; not named |
 | Mistral Vibe | 1 of 4 | Permission taps land while its spinner moves | Multiple choice lands about half the time; not named |
 | Hermes Agent | 1 of 4 | Permission taps land while its spinner moves | Multiple choice shows but can't be tapped; not named |
-| Grok Build | 2 of 4 | Name, icon and a place in the **+** menu; installs with x.ai's unified installer | That installer also adds `agent` and `cursor-agent`, so tmux-rc names Grok only by `grok` or `gork` |
+| Grok Build | 2 of 4 | Name, icon and a place in the **+** menu; installs with x.ai's unified installer | That installer also adds `agent` and `cursor-agent`, so openbus names Grok only by `grok` or `gork` |
 | Devin, Amp, Droid, Kiro, Auggie | Named, untested | Name, icon and a place in the **+** menu, from each vendor's docs | Never run here: each needs a vendor account, so no level is claimed |
 
 **Tap, don't type, to answer a permission box.** In most agents the box ignores typed
 words, and the Enter after them accepts the highlighted answer, usually Yes. Claude Code is
-the exception. tmux-rc holds a typed message while it sees a pick list open, which needs its
+the exception. openbus holds a typed message while it sees a pick list open, which needs its
 model reads on.
 
 Levels 1 and 2 are where a new agent starts, because they need only the screen and one
@@ -46,7 +46,7 @@ an undocumented switch.
 
 Each of these was tried on the real program unless noted.
 
-- **Crush:** no tap lands. It shows the highlighted answer only by colour, which tmux-rc
+- **Crush:** no tap lands. It shows the highlighted answer only by colour, which openbus
   does not read. Its own keys work from the Keys row.
 - **Kimi Code:** its permission box shows no buttons. It marks the first row with a symbol
   the option check does not know.

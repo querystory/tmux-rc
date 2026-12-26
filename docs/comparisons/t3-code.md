@@ -28,11 +28,11 @@ tool rather than a terminal coding-agent TUI that runs inside a tmux pane.
 [terminal](https://github.com/pingdotgg/t3code/blob/main/docs/user/terminal.md),
 [terminal manager](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/terminal/Manager.ts).
 
-## Where it overlaps with tmux-rc
+## Where it overlaps with openbus
 
 Both projects have grown rapidly since October 2026:
 
-| Capability | T3 Code (December 2026) | tmux-rc (December 2026) |
+| Capability | T3 Code (December 2026) | openbus (December 2026) |
 | --- | --- | --- |
 | Remote clients and multi-machine | Desktop, browser (`app.t3.codes`), iOS, Android; T3 Connect (3 free hosts; 10/100 with T3 Chat Pro/Premier), LAN/Tailscale/SSH multi-route failover, load balancing, linked environments with cross-machine delegation and idle thread moves, guest links (Labs). Background mobile push and Live Activities / Android Live Updates require T3 Connect. | Self-hosted browser/PWA with no vendor account or vendor-imposed cap on separate deployments; each daemon watches one tmux server behind your own authenticated tunnel, IAP, or tailnet (no unified multi-host fleet view); Web Push directly from your own daemon (including Declarative Web Push for supported iOS pane and Scratch notifications). |
 | Parallel tasks and fleet views | Multi-model fanout into worktrees, Working section, cross-project/cross-machine Thread groups (beta), project folders (beta), side chats (`/side`, `/btw`), pop-out windows (beta), auto-settlement (7d idle or PR merge), and snooze. | Keeps existing tmux sessions in place; interactive [Fleet Graph](../design/fleet-graph.md) groups panes by Session, Account, Repo/dir, Worktree (flagging two busy agents in one checkout), or Tool/model; Idle/Stopped session tabs with session reports and stale verdicts; daily/weekly [digests](../design/digest.md). |
@@ -79,7 +79,7 @@ spoken fleet assistant that answers cross-session questions, reads reports aloud
 demand, follows up on work requested through Live Mode, and dispatches instructions
 across arbitrary panes — asking for confirmation first before typing into an inactive
 pane that has been idle for over an hour and has not already been reached in that Live
-session — which is what tmux-rc's [Live Mode](../design/live-mode.md) is built for.
+session — which is what openbus's [Live Mode](../design/live-mode.md) is built for.
 [T3 voice input](https://github.com/pingdotgg/t3code/blob/main/docs/user/voice-input.md),
 [read replies aloud](https://github.com/pingdotgg/t3code/blob/main/docs/user/composer.md#read-replies-aloud).
 
@@ -106,23 +106,23 @@ retrievable on the destination host.
 [thread migration](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-migration.md),
 [moving threads](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md#continue-a-thread-on-another-machine).
 
-tmux-rc instead keeps every agent inside tmux, adds [reboot restore](../design/reboot-restore.md)
+openbus instead keeps every agent inside tmux, adds [reboot restore](../design/reboot-restore.md)
 to rebuild a lost tmux layout and resume selected, recorded conversations on supported
 harnesses (Claude, Codex, and omp, on their recorded account when available; unrecorded
 panes come back as shells), and supports pulling `claude.ai/code` sessions into a local
 pane via Teleport.
 
-## How tmux-rc differentiates
+## How openbus differentiates
 
 T3 Code is a strong choice if you want managed threads, polished native desktop/mobile
 apps, built-in diffs/PR buttons, an embedded preview browser, and durable multi-stage
-workflows. tmux-rc differentiates on six axes that matter when your work already lives in
+workflows. openbus differentiates on six axes that matter when your work already lives in
 a large terminal fleet:
 
 - **Existing fleet in place:** Drop the daemon onto a host and every running tmux pane —
   hand-started agents, agent-spawned windows, shells, builds, and scripts — appears
   immediately without importing or changing how you launch work.
-- **Adapter-free pane access alongside built-in harness support:** Because tmux-rc
+- **Adapter-free pane access alongside built-in harness support:** Because openbus
   watches and drives the tmux pane directly ([architecture](../design/architecture.md)),
   any CLI, TUI, or interactive shell can be viewed and sent supported text/key input
   immediately without waiting for a provider adapter or ACP compliance (full-screen TUIs
@@ -148,19 +148,19 @@ a large terminal fleet:
 ## Interoperability and ideas worth borrowing
 
 Because T3 Code is a peer control plane rather than a TUI coding agent, running it inside
-a tmux-rc pane does not make sense, and two-way live synchronization over the same agent
+an openbus pane does not make sense, and two-way live synchronization over the same agent
 CLIs is neither established nor recommended.
 
 - **Clean coexistence:** Use T3 Code on separate worktrees or tasks where its GUI diff,
-  preview browser, or workflows help, and keep the live tmux fleet under tmux-rc; exchange
+  preview browser, or workflows help, and keep the live tmux fleet under openbus; exchange
   work through normal Git branches and pull requests.
 - **Narrow script/MCP seam:** T3's `t3 thread` CLI (`start` and `send` with
   `--wait`/`--json`, plus `list --json`) and OAuth MCP server
-  (`io.modelcontextprotocol/events`) let an agent running inside a tmux-rc pane delegate
+  (`io.modelcontextprotocol/events`) let an agent running inside an openbus pane delegate
   to or inspect T3 threads as an external tool without coupling the two daemons.
-- **Patterns worth considering for tmux-rc:**
+- **Patterns worth considering for openbus:**
   - *Quota-reset auto-resume and pane snooze:* T3's "snooze until reset / resume at reset"
-    maps cleanly onto tmux-rc's existing `quota_blocked` state and reset clocks, and
+    maps cleanly onto openbus's existing `quota_blocked` state and reset clocks, and
     time-bounded snoozing helps quiet noisy panes without killing tmux windows.
   - *Lightweight composer dictation and read-aloud:* Per-pane dictation and TTS playback
     for replies or Scratch reports would complement full Live Mode when a user wants quick

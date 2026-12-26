@@ -1,4 +1,4 @@
-# Hugo config for the tmux-rc docs site.
+# Hugo config for the openbus docs site.
 #
 # Content lives in the repo's ../docs tree (single source of truth — no copy).
 # Requires the EXTENDED Hugo build (Hextra ships SCSS).
@@ -10,7 +10,7 @@
 # asset hrefs baked into the HTML — so that override is load-bearing, not optional).
 
 baseURL = "/"
-title = "tmux-rc"
+title = "openbus"
 locale = "en-us"
 
 # Point Hugo at the existing docs/ instead of a content/ dir inside docs-site.
