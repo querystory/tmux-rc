@@ -11,7 +11,7 @@ const start = source.indexOf("const searched = ");
 const block = source.slice(start, source.indexOf("\n}\n", start) + 3);
 
 function sidebar() {
-  const sandbox = { prefs: { fold: {}, cards: {} }, STATES: [], needsYou: () => true, rank: () => 0, newestFirst: () => 0, bySession: () => false };
+  const sandbox = { prefs: { fold: {}, cards: {} }, STATES: [], needsYou: () => true, rank: () => 0, newestFirst: () => 0, pinnedOf: () => [], bySession: () => false };
   vm.createContext(sandbox);
   vm.runInContext(`${block}; this.groups = groups;`, sandbox);
   const need = (query) => sandbox.groups([{ pane_id: "%1" }], query, "updated")[0];

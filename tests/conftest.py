@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from openbus import google_quota, push, tmux, transcript, watcher
+from openbus import google_quota, push, session_pins, tmux, transcript, watcher
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -56,6 +56,12 @@ def _vertex_project(monkeypatch):
 def _no_agent_transcripts(monkeypatch, tmp_path):
     """The watcher reads agent transcripts from these homes; never the dev's real ones."""
     monkeypatch.setattr(transcript, "_home", lambda pane, tool: tmp_path / tool)
+
+
+@pytest.fixture(autouse=True)
+def _own_session_pins(monkeypatch, tmp_path):
+    """Every watcher reads and saves the pinned sessions: never the dev's real ones."""
+    monkeypatch.setattr(session_pins, "store", lambda: tmp_path / "session_pins.json")
 
 
 @pytest.fixture(autouse=True)
