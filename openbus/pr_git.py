@@ -244,9 +244,9 @@ class Clones:
         # tree, does. One list of what the base lacks, and each merge's tree checked once ever.
         listed = git(at, "rev-list", f"{base}..{head}")  # None: unknown, so every merge is its own
         mine = None if listed is None else set(listed.split())
-        own = [float(stamp) for stamp, tree, *parents in (
-            line.split() for line in (git(at, "log", "--first-parent", "--format=%ct %T %P",
-                                          f"{base}..{head}") or "").splitlines())
+        log = git(at, "log", "--first-parent", "--no-show-signature", "--format=%ct %T %P",
+                  f"{base}..{head}")  # a signature's text would break the parse
+        own = [float(stamp) for stamp, tree, *parents in map(str.split, (log or "").splitlines())
             if len(parents) < 2 or mine is None or mine.intersection(parents[1:])
             or _own_merge(at, tree, *parents)]
         return {**changed, "head": head, "size": size, "own": own,

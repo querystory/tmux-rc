@@ -590,6 +590,15 @@ def test_what_a_review_and_ci_say_of_a_pr_is_on_its_line(world):
         assert world.client.get("/api/prs/shot", params=asked | other).status_code == 404
 
 
+def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_stands(world):
+    world.prs = [exported(1, pr_requested_reviewers='["ana"]')]
+    world.events = [event(1), event(1, "ana", detail="CHANGES_REQUESTED", text="Not yet.")]
+    world.write()
+    world.pane(1)
+    card = world.look()[1]
+    assert (card["state"], card["why"], card["changes"]) == ("wait", "review by ana", ["ana"])
+
+
 def test_a_resolved_count_left_blank_is_not_none_resolved(world):
     world.prs = [exported(1, pr_review_thread_count=153, pr_resolved_thread_count=""),
                  exported(2, pr_review_thread_count=5, pr_resolved_thread_count=3),
