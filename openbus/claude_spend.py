@@ -90,7 +90,7 @@ def call(record: dict) -> tuple[str, float, float] | None:
                  datetime.fromisoformat(record["timestamp"]).timestamp(),
                  cost(m.get("model") or "", m["usage"]))
         return found if isinstance(found[0], str) and math.isfinite(found[2]) else None
-    except (KeyError, TypeError, ValueError, AttributeError):
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
         return None
 
 

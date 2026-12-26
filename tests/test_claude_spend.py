@@ -161,7 +161,7 @@ def test_a_forks_shared_calls_are_its_parents(tmp_path):
 def test_a_malformed_record_is_passed_over(tmp_path):
     bad = [{**call("x", 1), "timestamp": "noon"}, {**call("y", 1), "timestamp": None},
            {"type": "assistant", "message": {"id": "z", "usage": "lots"}}, call(["list"], 1),
-           call("w", 1, float("inf"))]
+           call("w", 1, float("inf")), call("v", 1, 10 ** 310)]
     write(tmp_path / "projects/p/s.jsonl", *bad, call("a", 1, 1e-6))
     assert totals(report(tmp_path)) == {"s": pytest.approx(1e-6)}  # nor is a tiny call lost
 

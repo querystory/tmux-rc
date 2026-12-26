@@ -223,7 +223,7 @@ const windowOf = ({ min, max }, now) => {
 
 // `all`: every account, named as app.js names them (acct, chip); the view shows `chosen`.
 export function renderUsageView(root, all, options) {
-  const { now = Math.floor(Date.now() / 6e4) * 6e4, refetch, request, icon } = options; // to the minute: every pane update redraws, and an open breakdown asks again when it moves
+  const { now = Date.now(), refetch, request, icon } = options;
   if (!view) view = setup(root, refetch, icon);
   view.request = request;
   view.again = () => renderUsageView(root, all, options);
@@ -422,7 +422,7 @@ function sessions(card, css) {
     el.innerHTML = '<p>Sessions on this machine<span role="status"></span></p><div class="uv-chart" role="img" tabindex="0" aria-label="Usage over time by session; their shares are listed below"></div><div class="uv-tip" hidden></div><ul></ul>';
     card.el.append(el);
     card.by = live({ el, dir, chartEl: el.children[1], tipEl: el.children[2], listEl: el.lastChild, sayEl: el.querySelector('[role="status"]') });
-    card.by.sayEl.onclick = e => { if (e.target.closest('button')) { card.by.url = null; ask(card); } };
+    card.by.sayEl.onclick = e => { if (e.target.closest('button')) { card.by.span = null; ask(card); } };
   }
   ask(card);
   const { by } = card, { got } = by;
@@ -454,13 +454,14 @@ function sessions(card, css) {
       } })) }, true);
 }
 // Fetch an open breakdown for the span on screen once a zoom or pan settles; what it shows stays
-// till the answer lands. The daemon's first read of a week of transcripts takes seconds.
+// till the answer lands. The daemon's first read of a week of transcripts takes seconds. The same
+// span is asked for again once a minute, as the meters are: every pane update redraws the view.
 function ask({ by }) {
   if (!by) return;
   const { startValue, endValue } = zoom || windowOf(view.extent, view.now), since = Math.ceil(startValue), until = Math.floor(Math.min(endValue, view.now));
-  const url = `/api/usage/sessions?provider=claude&dir=${encodeURIComponent(by.dir)}&since=${since}&until=${until}`;
-  if (by.url === url) return;
-  by.url = url;
+  const url = `/api/usage/sessions?provider=claude&dir=${encodeURIComponent(by.dir)}&since=${since}&until=${until}`, span = JSON.stringify([zoom, rangeOf()]);
+  if (by.span === span && view.now - by.at < 6e4) return;
+  Object.assign(by, { span, at: view.now });
   by.asked?.abort();
   const { signal } = by.asked = new AbortController();
   const say = html => { if (signal.aborted) return; by.sayEl.innerHTML = html && ` · ${html}`; by.el.classList.toggle('stale', !!html); };

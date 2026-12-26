@@ -42,6 +42,11 @@ test("Picking a Claude account opens its sessions; a pane's opens the pane", { s
     assert.deepEqual(drawn[1].map((d) => d[3]), drawn[0].map((d) => d[4]));
     assert.equal(drawn[0][0][1], +asked.at(-1).get("since"));
     assert.equal(drawn[0].at(-1)[2], +asked.at(-1).get("until"));
+    // Pane updates redraw the view; within the minute they ask nothing.
+    const before = asked.length;
+    await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+    await page.waitForTimeout(600);
+    assert.equal(asked.length, before);
     // On the chart's own axis and zoom.
     const axes = await card.evaluate((el) => [...el.querySelectorAll(".uv-chart")].map((c) => {
       const chart = window.echarts.getInstanceByDom(c), { min, max } = chart.getOption().xAxis[0], z = chart.getOption().dataZoom[0];

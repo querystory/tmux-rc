@@ -520,7 +520,8 @@ function pickRange(label) {
 // A Claude account's row picked, its usage by session open under the chart.
 function usageSessions(page) {
   const open = pickRange("1d")(page).then(() => page.locator(".uv-card").first().locator(".uv-pick", { hasText: /^\s*Claude\s*$/ }).click())
-    .then(() => page.locator(".uv-by li").first().waitFor()).then(() => page.locator(".uv-by canvas").waitFor());
+    .then(() => page.locator(".uv-by canvas").waitFor())
+    .then(() => page.waitForFunction(() => window.echarts.getInstanceByDom(document.querySelector(".uv-by .uv-chart")).getOption().series.some((s) => s.data.some((d) => d[4] > d[3])))); // bars, not an empty chart
   return IS_BASE ? open.catch(() => SKIP) : loud(open, "the usage by session did not open");
 }
 
