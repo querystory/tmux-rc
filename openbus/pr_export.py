@@ -259,7 +259,7 @@ class _Decided(HTMLParser):
     heading outside a list ends it, and a nested list stays with the item it is in."""
 
     HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
-    HIDES = ("blockquote", "div", "sup", "pre")  # a div or sup only as a callout or footnote
+    HIDES = ("blockquote", "div", "sup", "pre", "a")  # div, sup, a: callout, footnote, ¶ link
 
     def __init__(self):
         super().__init__()
@@ -269,7 +269,8 @@ class _Decided(HTMLParser):
         if tag in self.HIDES:
             got = {k: v or "" for k, v in attrs}
             self.hidden.append(tag in ("blockquote", "pre") or got.get("id", "").startswith(
-                "fnref") or bool({"footnote", "admonition"} & set(got.get("class", "").split())))
+                "fnref") or bool({"footnote", "admonition", "headerlink"}
+                                 & set(got.get("class", "").split())))
         elif any(self.hidden):
             return
         elif tag in self.HEADINGS and not self.depth:
@@ -288,8 +289,7 @@ class _Decided(HTMLParser):
         elif tag == "li" and self.depth:
             self.depth -= 1
         elif tag in self.HEADINGS and self.heading is not None:
-            # Less the ¶ link scratch_markdown puts on a heading.
-            self.inside, self.heading = self.heading.strip(" ¶") == "Decided without asking", None
+            self.inside, self.heading = self.heading.strip() == "Decided without asking", None
 
     def handle_data(self, data):
         if any(self.hidden):
@@ -363,7 +363,7 @@ def _html(body: str) -> str:
     return scratch_markdown.convert("\n".join(
         line[:len(line) - len(bare)] + "\\" + bare
         if bare.startswith("#") and bare.lstrip("#")[:1] not in ("", " ", "\t") else line
-        for line, bare in ((line, line.lstrip()) for line in body.splitlines())))[1]
+        for line, bare in ((line, line.lstrip(" \t-*+")) for line in body.splitlines())))[1]
 
 
 def summary(body: str) -> str:
