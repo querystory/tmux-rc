@@ -9,9 +9,10 @@ export const LOGOS = { ...Object.fromEntries(Object.entries(AGENTS).map(([name, 
 // The page is agent-written, so: one line of at most 500 characters with nothing hidden in it
 // (no control or format character: no Enter, escape or bidi override), to a pane in the feed
 // that runs an agent. A plain shell would run the text as a command. Null for anything else.
-export function sendIntent({ intent, pane, text } = {}, panes = []) {
+// The app's own lines pass a higher `most`: a hold's task carries the user's whole reason.
+export function sendIntent({ intent, pane, text } = {}, panes = [], most = 500) {
   const target = panes.find((p) => p.pane_id === pane);
-  const ok = intent === "send" && typeof text === "string" && text.trim() && [...text].length <= 500 && !/[\p{Cc}\p{Cf}]/u.test(text);
+  const ok = intent === "send" && typeof text === "string" && text.trim() && [...text].length <= most && !/[\p{Cc}\p{Cf}]/u.test(text);
   return ok && AGENT_TOOLS.has(target?.tool) ? { pane: target, text: text.trim() } : null;
 }
 

@@ -30,7 +30,7 @@ def needs_you(state):  # the phone's needsYou (web/m/pane-model.js)
 def _harness(monkeypatch, frame_holder):
     """A Watcher whose capture returns frame_holder[0] and whose classify is a counter."""
     calls = {"n": 0}
-    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False: frame_holder[0])
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False, **_kw: frame_holder[0])
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "srv:1:%1")
 
     def fake_classify(pane, text, **_kw):
@@ -583,7 +583,7 @@ def test_no_llm_shell_prompt_retires_the_screen(monkeypatch):
     prompt is a real read (it is what _obvious_idle is FOR), so it retires the screen."""
     frame = ["user@host:~$ "]
     # The real classify(), reached with no llm_fn — exactly what use_llm=False does.
-    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False: frame[0])
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False, **_kw: frame[0])
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "srv:1:%1")
     w = Watcher(target=None, use_llm=False)
     pane = _Pane()
@@ -821,3 +821,92 @@ def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):
         "activity": "idle", "tool": "claude", "events": [], "links": [dict(link)]})
     [shown] = w._tick_pane(_Pane(current_command="node"))["links"]
     assert shown["seen"] > 1
+
+
+def test_watcher_tick_scans_claude_sessions_once_across_panes(monkeypatch, tmp_path):
+    """A multi-pane tick resolves each pane's transcript once and shares one claude/sessions
+    scan across worker threads and the _finish stale-check pass for old idle Claude panes."""
+    import os
+    from pathlib import Path
+
+    w, _calls = _harness(monkeypatch, ["$ idle prompt"])
+    monkeypatch.setattr(W, "classify", lambda pane, text, **_kw: {
+        "activity": "idle", "events": [], "label": pane.label, "tool": "claude"})
+    sessions_dir = tmp_path / "claude/sessions"
+    sessions_dir.mkdir(parents=True)
+    old_tty = tmp_path / "tty"
+    old_tty.write_text("", encoding="utf-8")
+    os.utime(old_tty, (1, 1))  # old atime so stale.check reaches transcript.claude_session()
+    panes = []
+    for i in range(6):
+        p = _Pane(pid=f"%{i + 1}", label=f"w{i}")
+        p.pid = str(910000 + i)
+        p.is_attached = True
+        p.window_activity = "1"
+        p.tty = str(old_tty)
+        p.cwd = "/x"
+        p.secret = False
+        panes.append(p)
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: panes)
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
+    scans, read_lookups, stale_lookups = [], [], []
+    real_scandir = os.scandir
+    real_claude = W.transcript.claude_session
+    real_stale = W.stale.check
+
+    def spy_scandir(p):
+        if Path(p) == sessions_dir:
+            scans.append(Path(p))
+        return real_scandir(p)
+
+    monkeypatch.setattr(os, "scandir", spy_scandir)
+    monkeypatch.setattr(W.transcript, "claude_session",
+                        lambda p: read_lookups.append(p.id) or real_claude(p))
+    monkeypatch.setattr(W.stale, "check",
+                        lambda s, p: stale_lookups.append(p.id) or real_stale(s, p))
+    try:
+        w._tick()
+        assert len(stale_lookups) >= len(panes)
+        assert len(read_lookups) >= 2 * len(panes)
+        assert scans == [sessions_dir]
+        # Steady-state tick (prepublish=False): _read_pane and the post-loop _finish pass
+        # still share a single claude/sessions scan across all 6 old idle Claude panes.
+        scans.clear()
+        read_lookups.clear()
+        stale_lookups.clear()
+        w._tick()
+    finally:
+        w._pool.shutdown(wait=True)
+    assert len(stale_lookups) == len(panes)
+    assert len(read_lookups) == 2 * len(panes)
+    assert scans == [sessions_dir]
+
+
+def test_accumulate_prs_sees_claude_session_started_mid_tick(monkeypatch, tmp_path):
+    """PR attribution during a tick (e.g. from _maybe_bootstrap) uses a fresh registration
+    scan so a Claude session started after the tick's shared index was built still tags its PR."""
+    import json
+
+    w, _calls = _harness(monkeypatch, ["$ idle"])
+    sessions_dir = tmp_path / "claude/sessions"
+    sessions_dir.mkdir(parents=True)
+    sid, pid = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a", 920002
+    pane = _Pane(pid="%1", label="w0")
+    pane.pid = "920001"
+    monkeypatch.setattr(W.transcript, "_started", lambda p: "start9" if p == pid else None)
+    monkeypatch.setattr(W.transcript.tmux, "ancestors", lambda p: [p, 920001])
+    try:
+        with W.transcript.session_scan():
+            # Populate the tick's shared index before the new Claude session exists.
+            assert W.transcript.claude_session(pane) is None
+            (sessions_dir / f"{pid}.json").write_text(
+                json.dumps({"pid": pid, "sessionId": sid, "procStart": "start9"}) + "\n",
+                encoding="utf-8",
+            )
+            w._accumulate_prs(pane.id, [{"repo": "example-org/app", "number": 42}], pane, "")
+            # The outer tick scan stays intact for subsequent lookups.
+            assert W.transcript.claude_session(pane) is None
+        assert w._prs[pane.id] == [{"repo": "example-org/app", "number": 42, "session": sid}]
+    finally:
+        w._pool.shutdown(wait=True)
