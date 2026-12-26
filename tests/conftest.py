@@ -48,7 +48,7 @@ def _no_leftover_watcher():
 
 
 @pytest.fixture(autouse=True)
-def _vertex_project(monkeypatch):
+def _vertex_project(monkeypatch, tmp_path):
     """Vertex entries are offered only when a project is set. Supply one so the suite does
     not depend on the checkout's .env (a worktree has none) for what it offers."""
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-project")
@@ -57,6 +57,10 @@ def _vertex_project(monkeypatch):
     monkeypatch.delenv("TMUXRC_SUMMARY_LANGUAGE", raising=False)  # nor the dev's summary language
     monkeypatch.delenv("TMUXRC_PR_EXPORT", raising=False)  # nor the dev's pull requests
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")  # nor recordings in the dev's state dir
+    # Nor the dev's agent-history: its index and binary would have tests grep and reconcile
+    # every real transcript, for seconds, as CI (which has neither) never does.
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "agent-history"))
+    monkeypatch.setenv("TMUXRC_AGENT_HISTORY", "/nonexistent")
 
 
 @pytest.fixture(autouse=True)
