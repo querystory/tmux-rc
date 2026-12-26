@@ -114,11 +114,12 @@ class Nudge:
 
     def _show(self, due: list[dict], ready: list[dict]) -> None:
         """Name `due` in the Needs-you item (/api/state); count `ready` against the cap."""
-        are = f"{len(due)} PRs are" if len(due) > 1 else "1 PR is"
         fresh = self._at is not None and self.clock() - self._at < FRESH
         waits = "; new work waits" if len(ready) > CAP and fresh else ""
+        named = due or (ready if waits else [])  # over the cap, the pile shows before 12 hours
+        are = f"{len(named)} PRs are" if len(named) > 1 else "1 PR is"
         shown = {"title": f"{are} ready: merge or say why not{waits}",
-                 "titles": [f"#{p['number']} {p['title']}" for p in due]} if due else None
+                 "titles": [f"#{p['number']} {p['title']}" for p in named]} if named else None
         self._due, self._ready = due, ready
         try:  # for the agents, who read it, as tmux-rc cannot reach into them: no file, no cap
             if self._at is not None:  # a hold before a look keeps the last run's file

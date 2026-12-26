@@ -207,3 +207,17 @@ def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monke
     assert merge_nudge.load(cap, {})["ready"] == 2  # the last run's file stands
     _look(again, _pr(3), read_at=0)  # a look at an epoch-dated export replaces it
     assert merge_nudge.load(cap, {})["at"] == 0
+
+
+def test_the_cap_counts_the_ready_list_less_holds_and_shows_before_twelve_hours(tmp_path,
+                                                                                monkeypatch):
+    monkeypatch.setattr(merge_nudge, "CAP", 1)
+    nudge, sent = _nudge(tmp_path, [20 * H])
+    nudge.hold("example-org/shop", 3, "a", "Split it first", None)
+    _look(nudge, _pr(1, since=19 * H), _pr(2, since=19 * H), _pr(3, since=19 * H),
+          _pr(4, since=19 * H, group="more"), _pr(5, since=19 * H, state="merging"))
+    assert [p["pr"] for p in merge_nudge.load(tmp_path / "work-cap.json", {})["prs"]] == [
+        "example-org/shop#1", "example-org/shop#2"]
+    assert sent == [] and nudge.shown == {  # none twelve hours old: shown, not pushed
+        "title": "2 PRs are ready: merge or say why not; new work waits",
+        "titles": ["#1 Change 1", "#2 Change 2"]}
