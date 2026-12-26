@@ -366,6 +366,19 @@ def _shape(snapshot):
                   for s in snapshot["sessions"] for w in s["windows"])
 
 
+def _until_exec():
+    """Until it execs, a new pane's process is a copy of the tmux server: its name, its
+    environment and its working directory. tmux names the window after it a moment later."""
+    pids = tmux("list-panes", "-a", "-F", "#{pane_pid}").split()
+    deadline = time.time() + 5
+    while {"tmux", "tmux: server"} & set((
+            tmux("list-windows", "-a", "-F", "#{window_name}") + "\n" + subprocess.run(
+                ["ps", "-o", "comm=", "-p", ",".join(pids)],
+                capture_output=True, text=True, check=True).stdout).splitlines()):
+        assert time.time() < deadline
+        time.sleep(0.05)
+
+
 def test_build_reproduces_a_dead_servers_layout(server, tmp_path, monkeypatch):
     monkeypatch.delenv("INVOCATION_ID", raising=False)  # no systemd scope in tests
     history = History(tmp_path / "h.db")
@@ -377,6 +390,7 @@ def test_build_reproduces_a_dead_servers_layout(server, tmp_path, monkeypatch):
     tmux("split-window", "-t", "work:3", "-c", "/")
     tmux("resize-pane", "-Z", "-t", "work:3.1")
     tmux("new-session", "-d", "-s", "peer", "-t", "work")  # a grouped member
+    _until_exec()
     R.Recorder(history).tick([], now=1000)
     before = json.loads(rows(history)[0][2])
     stop()
@@ -385,6 +399,7 @@ def test_build_reproduces_a_dead_servers_layout(server, tmp_path, monkeypatch):
     chosen = {(wid, p["index"]) for wid, w in found["windows"].items() for p in w["panes"]}
     built = R.build(found, chosen)
     assert len(built) == 4
+    _until_exec()
     R.Recorder(history).tick([], now=2000)
     after = json.loads(next(r[2] for r in rows(history) if r[1] == 2000))
     assert _shape(after) == _shape(before)
@@ -419,6 +434,8 @@ def test_build_never_merges_into_a_live_session_and_leaves_out_what_wasnt_chosen
 def test_launch_types_each_resume_and_skips_one_running_meanwhile(server, monkeypatch):
     monkeypatch.delenv("INVOCATION_ID", raising=False)
     monkeypatch.setattr(R, "READY", 1)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", lambda _s: real_sleep(0))  # the readiness wait's second
     server()
     tmux("new-session", "-d", "-s", "work")
     a = tmux("display-message", "-p", "-t", "work:0", "#{pane_id}")
@@ -426,11 +443,13 @@ def test_launch_types_each_resume_and_skips_one_running_meanwhile(server, monkey
     entries = {"one": {"resume_argv": ["codex", "resume", "one"]},
                "two": {"resume_argv": ["codex", "resume", "two"], "running": {"pid": 1}}}
     monkeypatch.setattr(R.agent_history, "get", entries.get)
-    audits = []
-    watcher = type("W", (), {"states": [], "request_reparse": lambda self, pane: None})()
+    audits, reparsed = [], []
+    watcher = type("W", (), {"states": [],
+                             "request_reparse": lambda self, pane: reparsed.append(pane)})()
     built = [(a, {"binding": {"session_id": "one"}}), (b, {"binding": {"session_id": "two"}})]
     asyncio.run(R.launch(built, watcher, lambda *a: audits.append(a)))
     assert ("restore_resume", a, "one", "ok") in audits
+    assert reparsed == [a]  # its slot waits on a fresh reading of the resumed pane
     assert audits.count(("restore_resume", b, "two",
                          "skipped: running, unknown or not resumable")) == 1
     deadline = time.time() + 5
@@ -634,7 +653,7 @@ def test_e2e_restored_agent_starts_on_its_recorded_account(server, tmp_path, mon
     that prints the config dir it was started with. The id also sits in the default dir
     (an older copy, which agent-history names), as after a Move."""
     monkeypatch.delenv("INVOCATION_ID", raising=False)
-    monkeypatch.setattr(R, "READY", 1)
+    monkeypatch.setattr(R, "READY", 0)  # no wait for the stub to reach a prompt
     bin_dir, personal = tmp_path / "bin", tmp_path / ".claude-personal"
     bin_dir.mkdir()
     stub = bin_dir / "claude"
@@ -665,6 +684,7 @@ def test_e2e_restored_agent_starts_on_its_recorded_account(server, tmp_path, mon
     assert {f"CLAUDE_CONFIG_DIR={personal}", "-CODEX_HOME"} <= set(
         tmux("show-environment", "-t", "work").split())  # the session's default, re-applied
     shell = tmux("display-message", "-p", "-t", built[0][0], "#{pane_pid}")
+    _until_exec()
     environ = Path(f"/proc/{shell}/environ").read_text().split("\0")
     assert f"CLAUDE_CONFIG_DIR={personal}" in environ  # the seed's shell too, started after it
     assert not any(v.startswith("CODEX_HOME=") for v in environ)

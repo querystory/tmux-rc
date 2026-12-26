@@ -43,7 +43,7 @@ jobs:
       - run: uv run ruff check .
       # The suite shells out to tmux (find_pane, capture, send-keys).
       - run: sudo apt-get update && sudo apt-get install -y tmux
-      - run: uv run pytest -q tests/
+      - run: uv run pytest -q -n auto tests/
 
   agent-history:
     runs-on: ubuntu-latest
