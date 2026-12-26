@@ -132,8 +132,9 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
     )
     with patch.dict(os.environ, {
         "TMUXRC_SUMMARY_LANGUAGE": sample.summary_language or "",
-    }), patch.object(classify_mod, "processes", lambda _pid: list(procs)), \
-         patch.object(classify_mod, "proc_stdin", lambda _pid: "/dev/pts/0"), \
+    }), patch.object(classify_mod, "processes",  # each one the parent of the next
+                    lambda pid: list(procs)[int(pid):]), \
+         patch.object(classify_mod, "proc_stdin", lambda _pid: pane.tty), \
          patch.object(tmux, "proc_read", lambda p, name:  # one foreground group, group 0
                       procs[p] if name == "cmdline" else f"{p} (x) S 0 0 0 0 0"), \
          patch.dict(classify_mod._replies, clear=True):  # each run asks for its own buttons

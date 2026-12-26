@@ -272,7 +272,8 @@ def test_host_tool_from_the_process_tree(monkeypatch, command, title, child, too
             ("11", "stat"): "11 (x) S 10 10 10 0 10", ("11", "cmdline"): child}
     monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
     monkeypatch.setattr(classify_mod, "proc_stdin", lambda _pid: "/dev/pts/1")
-    pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10")
+    pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10",
+                tty="/dev/pts/1")
     sent = []
     r = classify(pane, "…", lambda _system, text: sent.append(text) or {"tool": "opencode"})
     assert r["tool"] == tool
@@ -295,6 +296,12 @@ TTY, NULL = "/dev/pts/1", "/dev/null"
     ("sh", "x", "10", {"11": ("codex exec x", "10", NULL, "10")}, "opencode"),
     ("sh", "x", "10", {"10": ("sh", "10", NULL, "1"), "11": ("codex exec x", "10", NULL, "10")},
      "opencode"),  # ...even when the wrapper's own stdin is /dev/null too
+    # the pane's terminal is what counts, not where the wrapper's own stdin points
+    ("sh", "x", "10", {"10": ("sh", "10", NULL, "1"), "11": ("codex", "10", TTY, "10")}, "codex"),
+    ("sh", "x", "10", {"10": ("sh", "10", NULL, "1"),
+                       "11": ("codex", "10", "/dev/tty", "10")}, "codex"),
+    ("sh", "x", "10", {"10": ("sh", "10", "/dev/pts/2", "1"),
+                       "11": ("codex", "10", "/dev/pts/2", "10")}, "opencode"),
     # an interpreter in front is the foreground job: its agent may read a pipe
     ("node", "x", "10", {"11": ("node /opt/bin/claude -p", "10", "pipe:[7]", "10")}, "claude"),
     # the outermost agent wins: omp running `codex exec` is still omp
@@ -305,6 +312,9 @@ TTY, NULL = "/dev/pts/1", "/dev/null"
     # two of the same agent in one pipeline agree on the tool
     ("node", "x", "10", {"11": ("node /opt/bin/claude -p", "10", TTY, "10"),
                          "12": ("node /opt/bin/claude -p", "10", "pipe:[7]", "10")}, "claude"),
+    # ...as do two omps, one of them running codex
+    ("sh", "x", "10", {"11": ("omp", "10", TTY, "10"), "12": ("omp", "10", TTY, "10"),
+                       "13": ("codex exec x", "10", TTY, "12")}, "omp"),
     # different agents side by side under one wrapper prove neither: the model decides
     ("sh", "x", "10", {"11": ("claude", "10", TTY, "10"),
                        "12": ("codex", "10", TTY, "10")}, "opencode"),
@@ -320,7 +330,7 @@ def test_host_tool_walks_only_the_foreground_group(monkeypatch, command, title, 
         proc[kids] = f"{proc.get(kids, '')} {pid}"
     monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
     monkeypatch.setattr(classify_mod, "proc_stdin", lambda pid: tree[pid][2])
-    pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10")
+    pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10", tty=TTY)
     r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
     assert r["tool"] == tool
 
