@@ -9,6 +9,13 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels the run it supersedes: nobody reads that result, and it holds
+# runners the new run is queued behind. Pushes to main and merge-queue runs each get their
+# own group (the run id), so they always finish.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   browser-assets:
     runs-on: ubuntu-latest
