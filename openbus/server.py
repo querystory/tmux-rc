@@ -746,7 +746,7 @@ async def no_cache(request, call_next):
     versioned = path.startswith("/v/") and resp.status_code < 400
     # A thumbnail named by when it was shot (scratch._thumb) is as immutable: the app redraws
     # its lists and side by side often, and each redraw downloaded every thumbnail again.
-    shot = path.startswith("/scratch/") and path.endswith("/thumb.webp/") and "v=" in query
+    shot = path.startswith("/scratch/") and path.endswith("/thumb.webp/") and "v" in parse_qs(query)
     if (shot and resp.status_code == 200) or (
             versioned and path.startswith(f"/v/{_web_version()}/")):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
@@ -3492,7 +3492,7 @@ if _scratch_dir:
             return _gallery["page"]
         try:
             listed, states = _scratch_listing(), list(app.state.watcher.states)
-            key = (scratch.drawn_from(listed, states), scratch_publish.configured(), DOCS_MOUNTED)
+            key = scratch.drawn_from(listed, states), scratch_publish.configured()
             if _gallery.get("key") != key:
                 _gallery.update(key=key, page=_draw(listed))
             return _gallery["page"]
