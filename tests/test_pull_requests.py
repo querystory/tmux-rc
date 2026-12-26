@@ -414,8 +414,22 @@ def test_ready_waits_to_be_live_only_where_open_work_is_merged_together(world):
     world.start()
     got = world.look()
     assert (got[1]["state"], got[2]["state"], got[2]["group"]) == ("ready", "notlive", "more")
+    assert got[1]["live"] > time.time() - 60 and (got[2]["live"], got[2]["older"]) == (0, 0)
     world.git("checkout", "-q", "main")  # what it moves to is not what runs
     assert world.look()[2]["state"] == "notlive"
+    world.branch("bed-1", {"beds/new.py": "n\n"}, base="bed-1")  # a new head, the old one runs
+    got = world.look()[1]
+    assert (got["state"], got["live"], got["older"] > 0) == ("notlive", 0, True)
+
+
+def test_a_description_shows_the_sections_its_repositorys_template_asks_for(world, monkeypatch):
+    monkeypatch.setitem(COLUMNS, "github_prs.csv", [*COLUMNS["github_prs.csv"], "pr_body"])
+    world.prs[0]["pr_body"] = "Beds water themselves.\n\n## How to test\n\nWater one bed."
+    world.write()
+    world.pane(1)
+    assert world.look()[1]["fields"] == []  # no template: no fields
+    world.branch("main", {".github/pull_request_template.md": "Say it.\n\n## How to test\n"})
+    assert world.look()[1]["fields"] == [["How to test", "Water one bed."]]
 
 
 def test_the_longest_wait_comes_first(world):

@@ -144,11 +144,28 @@ def test_the_impact_rows_of_a_round():
     assert [r["why"] for r in got] == ["A second list of beds.", "", "", "One read for all beds."]
 
 
+def test_the_review_says_which_rows_it_weighs():
+    got = pr_export.impact(HEAD + "\n".join([ROWS[0], "| Accessibility | worse | No label. | - |"]))
+    assert [(r["name"], r["word"]) for r in got] == [("Complexity", "higher"),
+                                                     ("Accessibility", "worse")]
+
+
 @pytest.mark.parametrize("body", [
-    "Impact: not reported this round.", "", HEAD, HEAD + "\n".join(ROWS[:3]),
-    HEAD + "\n".join(reversed(ROWS)), HEAD + "\n".join(ROWS).replace("better", "great")])
+    "Impact: not reported this round.", "", HEAD, HEAD + "\n".join(ROWS)[:-30],
+    HEAD + "\n".join(ROWS).replace("better", "much better"),
+    HEAD + "| Complexity | higher | Why. |\n"])
 def test_an_impact_that_is_not_whole_is_none(body):
     assert pr_export.impact(body) is None
+
+
+def test_a_description_fills_in_its_templates_sections():
+    body = ("Beds water themselves.\n\n## How to Test\n<!-- say how -->\nRun it:\n```\n"
+            "# a comment, not a heading\nmake beds\n```\n### Then\nLook.\n## Risks\n\n"
+            "## Other\nNot asked for.")
+    assert pr_export.sections(body, ("How to test", "Risks", "Rollout")) == [
+        ["How to test", ("Run it:\n```\n# a comment, not a heading\nmake beds\n```\n"
+                         "### Then\nLook.")]]
+    assert pr_export.sections(body, ()) == []
 
 
 @pytest.mark.parametrize(("body", "said"), [

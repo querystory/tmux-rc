@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -30,11 +31,6 @@ from . import accounts, scratch_markdown
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
 CHECK = 120  # seconds between looks at a bucket: only a new generation is downloaded (_fetch)
-# What a qs-review says a change does beyond its size: a table's rows, each one of its words.
-IMPACT = {"Complexity": {"lower", "same", "higher", "unclear"},
-          "Irreversible": {"none", "yes", "unclear"},
-          "LLM": {"none", "cheaper", "costlier", "same", "mixed", "unclear"},
-          "Performance": {"none", "better", "worse", "mixed", "unclear"}}
 CI_SHOTS = "<!-- screenshots-diff -->"  # heads the comment of the CI run that shot the app twice
 QS_REVIEW = "<!-- qs-review -->"  # on a line of each qs-review round, its app's or the author's
 COPILOT = "copilot-pull-request-reviewer"
@@ -243,14 +239,33 @@ class Export:
 
 
 def impact(body: str) -> list[dict] | None:
-    """The Impact rows of a qs-review, None where they are not all there: a model wrote them."""
-    table = [line for line in body.partition("### Impact")[2].splitlines() if line.strip()][2:6]
-    rows = [[c.strip() for c in line.strip("| ").split("|")] for line in table]
-    if [r[0] for r in rows] != list(IMPACT) \
-            or any(len(r) != 4 or r[1] not in IMPACT[r[0]] for r in rows):
+    """The Impact rows of a qs-review, whatever rows it has: the review says what it weighs. None
+    where its table isn't whole, as a model wrote it: each row a short name, one short word, a
+    reason and where."""
+    lines = body.partition("### Impact")[2].strip().splitlines()[2:]
+    rows = [[c.strip() for c in line.strip(" |").split("|")]
+            for line in itertools.takewhile(lambda line: line.lstrip().startswith("|"), lines)]
+    if not rows or any(len(r) != 4 or not 0 < len(r[0]) <= 30 or not r[1].isalpha()
+                       or len(r[1]) > 20 for r in rows):
         return None
     return [{"name": name, "word": word, "why": "" if why == "-" else why[:300]}
             for name, word, why, _ in rows]
+
+
+@lru_cache(maxsize=256)
+def sections(body: str, names: tuple[str, ...]) -> list[list[str]]:
+    """[heading, text] of each of a template's headings (`names`) a description fills in under
+    its own "## " heading: its comments dropped, a fenced block's "# " lines kept, cut short."""
+    while "<!--" in body:
+        body = body.partition("<!--")[0] + body.partition("<!--")[2].partition("-->")[2]
+    said, name, fenced = {}, None, False
+    for line in body.splitlines():
+        fenced ^= line.lstrip().startswith(("```", "~~~"))
+        if not fenced and line.startswith(("# ", "## ")):
+            name = line[line.index(" "):].strip().lower()
+        elif name:
+            said[name] = said.get(name, "") + line + "\n"
+    return [[n, text[:1500]] for n in names if (text := said.get(n.lower(), "").strip())]
 
 
 class _Opening(HTMLParser):
