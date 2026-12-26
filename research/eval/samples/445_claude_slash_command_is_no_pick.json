@@ -1,0 +1,15 @@
+{
+  "description": "Synthetic: the agent recommends a slash command as the answer. A command is sent through its own controls, never as a typed reply, so the card gets no pick.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ the context is getting full, what should we do?\n\n● The context is at 91%. You can compact it, which keeps a summary of this work,\n  or clear it and start fresh.\n\n  Which do you want? I'd go with /compact.\n\n✻ Worked for 12s · done 9:31 AM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/fernhill/planter on main | Opus 5.5 | dev@example.com\n  session: +0/-0 lines · 91% ctx · 2m · $0.12\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "pick": null
+    },
+    "headline": "Context nearly full; asking whether to compact or clear it"
+  }
+}

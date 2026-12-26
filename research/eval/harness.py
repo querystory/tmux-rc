@@ -296,6 +296,10 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     said = {o.strip().lower() for o in pills}
     pills += [o for o in listed(candidate.get("offers")) if isinstance(o, str)
               and not o.startswith("! ") and o.strip().lower() not in said]
+    # The pick's own button, where no reply says it exactly. Your call is the card's own extra
+    # on an "other" ask, never a choice the model added, so it is not counted.
+    pick = got_q.get("pick") if isinstance(got_q, dict) else None
+    pills += [pick] if isinstance(pick, str) and pick.strip() not in map(str.strip, pills) else []
     if len(pills) > expected.get("buttons_at_most", len(pills)):
         diffs.append(f"buttons: {len(pills)} over {expected['buttons_at_most']}: {pills!r}")
     # Opt-in exact question text. Most prompts are prose and stay unscored; a sample

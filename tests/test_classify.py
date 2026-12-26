@@ -1848,7 +1848,7 @@ def test_a_typed_asks_kind_is_from_the_list_and_its_pick_on_screen():
     assert "kind" not in read(kind=["taste"])  # junk from the model drops the label, not the read
     for tool in ("unknown", "python"):  # a program reads its own input
         program = classify(_pane("python3"), screen, _llm(
-            {"tool": tool, "question": question}))["question"]
+            {"tool": tool, "question": dict(question)}))["question"]  # classify edits it
         assert "kind" not in program and "pick" not in program
     slash = _auto_screen("Session saved.\n\n  Resume it now? I'd run /resume.")
     asked = {"prompt": "Resume it now? I'd run /resume.", "answer_style": "text", "pick": "/resume"}
