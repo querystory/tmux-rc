@@ -82,10 +82,13 @@ test("the app's filters scope History: accounts by config dir, agents by tool, p
 
 test("regrouping starts from each session's own repository and draws Other once", async () => {
   const { regroup } = await import("../web/m/history-graph.js");
-  const many = Array.from({ length: 12 }, (_, i) => ({ ...sessions[0], area: i < 10 ? `r${i}` : "Other", repo: `r${i}`, branch: "review", size: 1000 * (12 - i) }));
-  const byRepo = regroup({ areas: [], sessions: many, links: [] }, "repo");
-  assert.equal(byRepo.areas.filter(([a]) => a === "Other").length, 1);
+  // A repository genuinely named Other with the most work, ten more, and one the server folded into Other.
+  const many = [{ ...sessions[0], area: "Other", repo: "Other", branch: "main", size: 1e9 },
+    ...Array.from({ length: 10 }, (_, i) => ({ ...sessions[0], area: `r${i}`, repo: `r${i}`, branch: "main", size: 1000 * (12 - i) })),
+    { ...sessions[0], area: "Other", repo: "zeta", branch: "review", size: 10 }];
+  const byRepo = regroup({ areas: [["Other", "#bab0ac"]], sessions: many, links: [] }, "repo");
+  assert.equal(byRepo.areas.filter(([a]) => a === "Other").length, 1, "one Other bucket");
   assert.equal(byRepo.areas.at(-1)[0], "Other");
-  const byTree = regroup({ areas: [["x", "#000"]], sessions: many, links: [] }, "worktree");
-  assert.ok(byTree.areas.some(([a]) => a === "r0 @ review"), "a worktree keeps its own repository's name, not Other's");
+  const byTree = regroup({ areas: [["Other", "#bab0ac"]], sessions: many.filter((s) => s.repo === "zeta" || s.repo === "r0"), links: [] }, "worktree");
+  assert.ok(byTree.areas.some(([a]) => a === "zeta @ review"), "a session the server folded into Other keeps its own repository's name");
 });

@@ -241,7 +241,7 @@ export function view(stage, inset) {
     if (centre) { const f = free(); t.k = Math.max(t.k, home.k * 2); t.x = f.x + f.w / 2 - n.x * t.k; t.y = f.y + f.h / 2 - n.y * t.k; }
     apply();
     const by = n.steered ? 'You started it' : n.parent ? `Started by an agent from “${esc(n.parent.title || 'an untitled session')}”` : 'Started by an agent';
-    say.textContent = [n.title || (n.runs > 1 ? `${n.runs} headless runs` : 'Untitled'), n.area, n.branch, n.tool, mb(n), ago(n.last), n.steered ? 'you started it' : n.parent ? `an agent from ${n.parent.title || 'an untitled session'} started it` : 'an agent started it',
+    say.textContent = n.about ? [n.title || 'Sub-agent', n.area, n.tool, n.about].join(', ') : [n.title || (n.runs > 1 ? `${n.runs} headless runs` : 'Untitled'), n.area, n.branch, n.tool, mb(n), ago(n.last), n.steered ? 'you started it' : n.parent ? `an agent from ${n.parent.title || 'an untitled session'} started it` : 'an agent started it',
       n.kids && `it started ${n.kids} agent session${n.kids > 1 ? 's' : ''}`].filter(Boolean).join(', ');
     if (n.about) return void (pop.innerHTML = `<b>${esc(n.title || 'Sub-agent')}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''} · ${esc(n.tool)}</p><p class="muted">${esc(n.about)}</p>`); // a live pane
     pop.innerHTML = `<b>${esc(n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session'))}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''}${n.tool ? ` · ${esc(n.tool)}` : ''}</p>
@@ -345,7 +345,6 @@ export const GROUPS = [['repo', 'Repo'], ['worktree', 'Worktree'], ['tool', 'Too
 const COLOURS = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#76b7b2', '#edc948', '#b07aa1', '#ff9da7', '#9c755f'];
 const groupings = new WeakMap(); // one per answer and grouping, so a poll redraws nothing
 export function regroup(data, by) {
-  if (by === 'repo' && data.areas.length) return data;
   const memo = groupings.get(data)?.[by];
   if (memo) return memo;
   const v = group(data, by);
@@ -368,4 +367,5 @@ function group(data, by) {
 // ten of a week, stay in the sessions picture: a radial of a thousand reads as a smudge.
 export const asPanes = data => data.sessions.filter(s => s.steered).map(s => ({ pane_id: s.id, tool: s.tool, session: s.area, activity: 'idle', state_since: s.last, account: s.account, account_dir: s.account_dir,
   title: s.title || (s.runs > 1 ? `${s.runs} headless runs` : s.steered ? 'Untitled session' : 'Agent session'), cwd: '', model: '',
-  worktree: { key: `${s.area}`, repo: s.area, path: '', branch: s.branch || undefined } }));
+  // Its own repository (not the server's Other), and a ring per branch: the radial keys worktrees by path.
+  worktree: { key: `${s.repo || s.area}@${s.branch}`, repo: s.repo || s.area, path: `${s.repo || s.area}@${s.branch}`, branch: s.branch || undefined } }));

@@ -92,10 +92,13 @@ function source(panes, ctx, redraw) {
   // Radial History draws the sessions you typed into; with none in range, the picture says so.
   const raw = hist.load(days, redraw), data = raw && hist.scoped(raw, ctx.filters?.() || {}), radial = style() === 'Radial' && !!data?.sessions.some(s => s.steered);
   if (radial && !asPanes.has(data)) asPanes.set(data, hist.asPanes(data)); // one set of pane objects per answer: the radial keeps its places
-  return { raw, data: data && !radial ? hist.regroup(data, group) : data, shown: radial ? asPanes.get(data) : [], radial };
+  const why = style() === 'Radial' && data?.sessions.length && !radial ? 'None you typed into in this range for the radial to draw: draw as Sessions to see your agents’.' : '';
+  return { raw, data: data && !radial ? hist.regroup(data, group) : data, shown: radial ? asPanes.get(data) : [], radial, why };
 }
 const asPanes = new WeakMap();
-const LIVE_KEY = 'Circle: a pane, coloured by its state, sized by the context it has used; pale: a sub-agent it runs. Grey line: same branch or parent.';
+const LIVE_KEY = 'Circle: a pane, coloured by its state, sized by the context it has used; pale: a sub-agent it runs.';
+// Details' key for Live drawn as sessions: the circles' colours are the states.
+const liveKey = () => `<p>${LIVE_KEY}</p><div class="fg-key">${[1, 0, 6, 2, 4, 5].map(i => `<span><i style="background:${fill(i)}"></i>${STATES[i]}</span>`).join('')}</div>`;
 const el = (tag, cls = '', html = '') => Object.assign(document.createElement(tag), { className: cls, innerHTML: html });
 const agent = p => p.tool && p.tool !== 'shell';
 // Every sub-agent not finished or idle, waiting ones too (the sidebar lists only the busy):
@@ -645,7 +648,8 @@ export function fleetGraph(box, mini, ctx) {
       const back = pop.contains(document.activeElement) && [...buttons.children].find(b => b._n === sel);
       close(); back?.focus();
     };
-    pop.querySelector('[data-open]').onclick = () => ctx.open(n.kind === 'sub' ? n.parent.id : n.id);
+    const open = pop.querySelector('[data-open]'); // none on a History session
+    if (open) open.onclick = () => ctx.open(n.kind === 'sub' ? n.parent.id : n.id);
     sel = n; draw();
   }
   const place = at => { pop._at = at; if (!phone()) { pop.style.left = `${Math.min(W - 292, Math.max(8, at.x + 18))}px`; pop.style.top = `${Math.max(8, Math.min(H - pop.offsetHeight - 8, at.y - 30))}px`; } };
@@ -734,7 +738,7 @@ export function renderGraphView(root, panes, ctx) {
     call.lastChild.onclick = e => { const b = e.target.closest('button'); if (b) shown() === hv ? hv.select(b.dataset.id) : g.focus(b.dataset.id); };
     hud.append(modes, lenses, groups, call, stats, legend);
     box.append(stage, hud, tools);
-    stage.addEventListener('click', e => { if (e.target.closest('.fg-retry')) { hist.retry(days); root._said = null; renderGraphView(root, root._panes, ctx); } }); // a picture still shown keeps its place
+    box.addEventListener('click', e => { if (e.target.closest('.fg-retry')) { hist.retry(days); root._said = null; renderGraphView(root, root._panes, ctx); } }); // a picture still shown keeps its place
     // The counts and the jump-to callouts, as [class, value, label] and [class, title, id, name, value];
     // the callouts' buttons are kept and their words updated in place, so a poll mid-tap or under focus loses neither.
     const counts = rows => { stats.innerHTML = rows.map(([cls, v, l]) => `<div class="${cls}"><b>${v}</b><span>${l}</span></div>`).join(''); };
@@ -758,7 +762,7 @@ export function renderGraphView(root, panes, ctx) {
       // History's warning sits with the controls, whatever is drawn under them.
       const warn = mode === 'History' && root._src.radial ? hist.stale(days) : '';
       if (modes._said !== warn) { modes._said = warn; modes.querySelector('.fg-hist-stale')?.remove(); if (warn) modes.append(Object.assign(el('span', 'fg-hist-stale', esc(warn) + hist.retryButton(days)))); }
-      if (mode === 'Live') return paint();
+      if (mode === 'Live') { paint(); if (!root._src.radial) legend.innerHTML = liveKey(); return; }
       const data = root._src.data;
       if (!data?.sessions.length) { counts([]); callouts([]); legend.innerHTML = ''; return; } // Live's are gone, never left tappable
       const h = hist.hud(data, days, top);
@@ -769,8 +773,9 @@ export function renderGraphView(root, panes, ctx) {
     root._sessions = () => {
       const { data } = root._src, said = mode === 'History' ? hist.summary(data, days) : '', key = mode === 'Live' ? JSON.stringify(data.sessions) : data;
       hv.status(mode === 'History' ? hist.stale(days) : '', mode === 'History' ? hist.retryButton(days) : '');
-      if (root._drawn === key && root._top === top && root._group === group && (data?.sessions.length || root._said === said)) return;
-      Object.assign(root, { _drawn: key, _said: said, _top: top, _group: group });
+      if (root._drawn === key && root._top === top && root._group === group && root._why === root._src.why && (data?.sessions.length || root._said === said)) return;
+      Object.assign(root, { _drawn: key, _said: said, _top: top, _group: group, _why: root._src.why });
+      if (root._src.why) return void hv.draw({ areas: [], sessions: [], links: [] }, esc(root._src.why));
       if (!data?.sessions.length) return void hv.draw({ areas: [], sessions: [], links: [] }, mode === 'Live' ? 'No panes in this range.' : `${esc(said)}.${hist.retryButton(days)}`);
       hv.draw(data, '', top);
       hv.status(mode === 'History' ? hist.stale(days) : '', mode === 'History' ? hist.retryButton(days) : '');
@@ -844,8 +849,9 @@ export function renderGraphCard(card, panes, ctx) {
   if (card._warn.said !== warn) { card._warn.className = hist.retryButton(days) ? 'fg-hist-stale' : 'muted'; card._warn.innerHTML = card._warn.said = warn; } // unchanged, Try again stays mounted
   if (src.radial) return (card._g ||= fleetGraph(box, true, ctx)).update(shown);
   const width = card.clientWidth - 32, key = mode === 'Live' ? JSON.stringify(data?.sessions) : data; // drawn at the width it shows at, never while hidden
-  if ((card._drawn !== key || card._top !== top || card._width !== width || card._group !== group) && width > 0) {
-    Object.assign(card, { _drawn: key, _top: top, _width: width, _group: group });
-      if (data?.sessions.length) hist.card(card._pic, data, days, width, top, mode === 'Live' ? LIVE_KEY : undefined); else card._pic.replaceChildren();
+  if ((card._drawn !== key || card._top !== top || card._width !== width || card._group !== group || card._why !== src.why) && width > 0) {
+    Object.assign(card, { _drawn: key, _top: top, _width: width, _group: group, _why: src.why });
+    if (src.why) card._pic.innerHTML = `<p class="muted">${esc(src.why)}</p>`;
+    else if (data?.sessions.length) hist.card(card._pic, data, days, width, top, mode === 'Live' ? LIVE_KEY : undefined); else card._pic.replaceChildren();
   }
 }
