@@ -359,7 +359,14 @@ test("with anything outstanding, Merge anyway lists it above and sends it with t
   const demo = await browser.startDemo();
   try {
     const sent = []; // the demo answers sends without a daemon: what reached it
-    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => { if (r.url().endsWith("/compose")) sent.push(`${decodeURIComponent(r.url())} ${r.postData()}`); }));
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
+      p.on("request", (r) => { if (r.url().endsWith("/compose")) sent.push(`${decodeURIComponent(r.url())} ${r.postData()}`); });
+      await p.route(/\/api\/prs(\?|$)/, async (route) => { // #409's own session is another pane than the one that lists it
+        const response = await route.fetch(), json = await response.json();
+        for (const pr of json.prs || []) if (pr.number === 409) pr.pane = "%9";
+        await route.fulfill({ response, json });
+      });
+    });
     await page.click('.prs-view [data-group="more"] summary');
     const line = page.locator(".prs-view article", { hasText: "#409" });
     await line.locator("[data-pr-open]").click();
@@ -389,6 +396,6 @@ test("with anything outstanding, Merge anyway lists it above and sends it with t
     await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
     await page.click("#send-go");
     for (let i = 0; i < 50 && sent.length < 2; i++) await page.waitForTimeout(100);
-    assert.ok(sent.length === 2 && override.test(sent[1]) && sent[1].includes("/%4/compose"), sent[1]); // to the pane on screen
+    assert.ok(sent.length === 2 && override.test(sent[1]) && sent[1].includes("/%4/compose"), sent[1]); // to the pane on screen, not its own (%9)
   } finally { await demo.close(); }
 });
