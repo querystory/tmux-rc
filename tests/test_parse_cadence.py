@@ -918,7 +918,11 @@ def test_refreshes_batch_the_screens_the_skip_will_not_reuse_and_use_them(monkey
     monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%0")
     monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
     monkeypatch.setattr(w, "_pool", ThreadPoolExecutor(max_workers=1))  # in the pass's order
-    batches, alone = [], []
+    batches, alone, takes, checks = [], [], [], []
+    take, likely = W._Waves.take, Watcher._likely_reused
+    monkeypatch.setattr(W._Waves, "take", lambda self, pid: takes.append(pid) or take(self, pid))
+    monkeypatch.setattr(Watcher, "_likely_reused",
+                        lambda self, p, **k: checks.append(p.id) or likely(self, p, **k))
     monkeypatch.setattr(W.tmux, "capture_panes", lambda ps, **_: batches.append(
         [p.id for p in ps]) or {p.id: "$ quiet" for p in ps})
     monkeypatch.setattr(W.tmux, "capture_pane",
@@ -927,8 +931,10 @@ def test_refreshes_batch_the_screens_the_skip_will_not_reuse_and_use_them(monkey
         "activity": "idle", "events": [], "tool": "shell", "pane_id": pane.id})
     w._tick()  # first looks: every screen, WAVE at a time
     clock[0] += 5
+    checks.clear()
     w._tick()  # quiet and young: all reused, nothing read
     assert batches == [["%0", "%1"], ["%2", "%3"]] and alone == []
+    assert sorted(checks) == ["%0", "%1", "%2", "%3"]  # each looked at once
     for pid in ("%0", "%3"):  # due within a poll; %1 and %2 between them stay reusable
         key, _, *rest = w._captured[pid]
         w._captured[pid] = (key, clock[0] - W.IDLE_RECAPTURE_SECONDS + 1, *rest)
@@ -951,9 +957,21 @@ def test_refreshes_batch_the_screens_the_skip_will_not_reuse_and_use_them(monkey
         w._captured[pid] = (key, clock[0] - 5, *rest)
     monkeypatch.setattr(W.tmux, "capture_panes", lambda ps, **_: batches.append(
         [p.id for p in ps]) or {p.id: "$ quiet" for p in ps})
+    poll = W.POLL_SECONDS
     monkeypatch.setattr(W, "POLL_SECONDS", 0)  # a listing too old to trust: nothing reused
     w._tick()
     assert batches[6:] == [["%0", "%1"], ["%2", "%3"]] and alone == []
+    # Quiet panes ahead of active ones: the wave starts with the first active one.
+    monkeypatch.setattr(W, "POLL_SECONDS", poll)
+    monkeypatch.setattr(W.tmux, "capture_panes", lambda ps, **_: batches.append(
+        ([p.id for p in ps], list(takes))) or {p.id: "$ quiet" for p in ps})
+    clock[0] += 5
+    for pid, (key, _, *rest) in list(w._captured.items()):
+        w._captured[pid] = (key, clock[0] - (W.IDLE_RECAPTURE_SECONDS if pid > "%1" else 5),
+                            *rest)
+    takes.clear()
+    w._tick()
+    assert batches[8:] == [(["%2", "%3"], ["%0", "%1", "%2"])] and alone == []
     w._pool.shutdown()
 
 
