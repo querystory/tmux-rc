@@ -42,6 +42,16 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
 test("Explain in an opened PR asks once and shows what it changes", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await browser.startDemo();
   try {
+    // Explain is one more move in the opened line's row: the line is as tall with it as without it.
+    const tall = (line) => line.evaluate((el) => el.getBoundingClientRect().height);
+    for (const size of [browser.WIDE, browser.PHONE]) {
+      const page = await demo.open(size, "light", "#view=prs"), line = page.locator(".prs-view article", { hasText: "#413" });
+      await line.locator("[data-pr-open]").click();
+      const was = await tall(line);
+      await line.locator("[data-explain]").evaluate((el) => el.remove());
+      assert.equal(await tall(line), was, `${size.width}px`);
+      await page.close();
+    }
     const page = await demo.open(browser.PHONE, "light", "#view=prs"), line = page.locator(".prs-view article", { hasText: "#413" });
     await line.locator("[data-pr-open]").click();
     await line.getByRole("button", { name: "Explain" }).click();

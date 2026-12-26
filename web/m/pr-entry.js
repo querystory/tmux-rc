@@ -60,10 +60,11 @@ const bullets = (items) => `<ul>${items.map((i) => `<li>${said(i)}</li>`).join("
 const cell = (label, body) => `<div><span class="stale-k">${label}</span>${body}</div>`;
 export function explainHtml(t, head, licon) {
   const { got } = t, old = got && got.head !== head, cut = got?.trimmed || [];
-  const button = !got || old || t.error ? `<div class="pr-acts"><button type="button" data-explain${t.asking ? " disabled" : ""}>${licon("sparkles", 16)} ${got || t.error ? "Explain again" : "Explain"}</button></div>` : "";
+  const word = got || t.error ? "Explain again" : "Explain"; // one more move in the row: its word only where the row has room
+  const button = !got || old || t.error ? `<button type="button" data-explain aria-label="${word}" title="${word}"${t.asking ? " disabled" : ""}>${licon("sparkles", 16)}<span class="pr-wide"> ${word}</span></button>` : "";
   const now = t.asking ? '<p class="muted">Reading this pull request...</p>' : t.error ? `<p class="muted">Can't tell: ${esc(t.error)}</p>` : "";
-  return button + now + (got ? `<div class="stale-over">${cell("What changes", said(got.what))}${cell("How it works", bullets(got.how))}${got.risks.length ? cell("Look twice at", bullets(got.risks)) : ""}
-    ${cut.length ? `<p class="muted">Read in part or not at all: ${esc([...cut.slice(0, 5), ...cut.length > 5 ? [`${cut.length - 5} more`] : []].join(", "))}</p>` : ""}${old ? '<p class="muted">Written for an older commit.</p>' : ""}</div>` : "");
+  return button + (now || got ? `<div class="stale-over">${now}${got ? `${cell("What changes", said(got.what))}${cell("How it works", bullets(got.how))}${got.risks.length ? cell("Look twice at", bullets(got.risks)) : ""}
+    ${cut.length ? `<p class="muted">Read in part or not at all: ${esc([...cut.slice(0, 5), ...cut.length > 5 ? [`${cut.length - 5} more`] : []].join(", "))}</p>` : ""}${old ? '<p class="muted">Written for an older commit.</p>' : ""}` : ""}</div>` : "");
 }
 
 export function setupPrEntries({ request, html, text, repaint, licon = () => "", slow }) {
@@ -77,7 +78,7 @@ export function setupPrEntries({ request, html, text, repaint, licon = () => "",
     const rest = p.changed.slice(FILES), left = p.files - p.changed.length;
     return `<p class="muted">${esc(footprint(p))}${link}</p>${p.changed.slice(0, FILES).map(row).join("")}${rest.length ? `<details class="pr-rest" data-k="/rest"><summary>${rest.length} more files</summary>${rest.map(row).join("")}</details>` : ""}${left && p.changed.length ? `<p class="muted">${left} more, not listed here</p>` : ""}`;
   }
-  // `own` is the page's own markup on it: its session or button (`from`), what stands for its state (`pill`), and its moves atop the opened line (`acts`).
+  // `own` is the page's own markup on it: its session or button (`from`), what stands for its state (`pill`), and its moves atop the opened line (`acts`, one row with Explain's).
   function draw(p, isOpen, own) {
     const { code, tests, docs, all } = p.size;
     const sum = total(p.size);
@@ -87,7 +88,7 @@ export function setupPrEntries({ request, html, text, repaint, licon = () => "",
     if (!isOpen) return row;
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
-    return `${row}<div class="pr-body">${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${screens(p)}${files(p)}
+    return `${row}<div class="pr-body">${own.acts ? `<div class="pr-acts">${own.acts}</div>` : ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${screens(p)}${files(p)}
       <p class="muted"><b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · ${link}</p></div>`;
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws

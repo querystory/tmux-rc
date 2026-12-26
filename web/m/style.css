@@ -1920,7 +1920,8 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
 .pr-picked > .pr-row { background: var(--accent-bg); box-shadow: -14px 0 0 var(--accent-bg), 14px 0 0 var(--accent-bg); }
 .picking .pr-entry:not(:has(.pr-disc)) { opacity: .4; }
 .pr-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-.pr-go { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px 0 8px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.pr-go { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px 0 8px; border: 1px solid var(--line); border-radius: 6px; flex: 1 1 0; min-width: 0; max-width: max-content; font-weight: 600; text-decoration: none; }
+.pr-go > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* the session gives way before the moves wrap */
 .pr-pick { position: sticky; bottom: 8px; z-index: 2; display: flex; align-items: center; gap: 10px; height: 56px; margin-top: 12px; padding: 0 8px 0 6px; border: 1px solid var(--line); border-radius: 28px; background: var(--surface); box-shadow: 0 6px 24px rgb(0 0 0 / .14); }
 .pr-pick[hidden] { display: none; }
 .prs-view.picking { padding-bottom: 68px; } /* the last line scrolls clear of the bar */
@@ -1985,7 +1986,7 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
 #app.rail .nudge > svg { display: block; }
 #app.rail .nudge > :not(svg) { display: none; }
 .nudge span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr-hold { flex-basis: 100%; }
+.pr-hold, .pr-acts > .stale-over { flex-basis: 100%; } /* the answer, or the explanation, under the moves */
 .pr-hold fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
 .pr-hold fieldset > div { display: flex; gap: 8px; }
 .pr-held { flex-basis: 100%; margin: 0; color: var(--amber); }
