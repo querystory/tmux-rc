@@ -632,7 +632,7 @@ function app({
     send: button(), attach: button(), secret: {}, reply: {}, "draft-status": {},
     "reply-form": { onsubmit: null }, "terminal-status": {},
     keys: { querySelectorAll: () => keyButtons },
-    connection: { classList: { contains: (name) => name === "online" } },
+    app: { classList: { contains: (name) => name === "online" } },
   };
   const requests = [], notices = [], navigations = [], holds = [], settlements = [];
   const request = async (url, { method = "GET", body } = {}) => {
