@@ -860,8 +860,12 @@ dialog.beside .dialog-heading { min-height: var(--bar); }
 /* A card narrower than its heading drops the heading's note rather than wrap under the title. */
 #landing-cards > * { container-type: inline-size; }
 @container (max-width: 420px) { .atlas-detail-card .atlas-panel-heading > .muted { display: none; } }
-/* The graph's idle pick there wraps under the title, leaving Details (the keyboard's way in) on its line. */
-@container (max-width: 420px) { #graph-card .atlas-panel-heading > .fleet-seg { order: 1; } }
+/* The graph's mode switch and range menu share the title's row with Details (graph.js modeControls). */
+#graph-card .atlas-panel-heading { flex-wrap: nowrap; gap: 8px; }
+#graph-card .atlas-panel-heading > :is(h3, .atlas-reset-zoom) { flex: none; white-space: nowrap; }
+@container (max-width: 300px) { #graph-card .atlas-panel-heading { flex-wrap: wrap; } } /* a very narrow card wraps, in reading order */
+.fg-groups .fg-top-sel { margin-left: 6px; min-height: 30px; font-size: 11px; }
+:is(#graph-card, .fg-modes) .atlas-range { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .atlas-pulse .fleet-chart-axis { transition: none; } }
 
 /* The atlas inherits both palettes. State always has a text label as well as colour. */
@@ -1696,13 +1700,30 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
    through to the canvas, and its words don't select: a double tap on Jump to toggles it, not
    highlights it. */
 .fg-box { position: relative; flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); overflow: hidden; touch-action: none; color: var(--fg); }
-.fg-hud { position: absolute; inset: 0; display: grid; grid-template: "lens lens call" auto "stats . ." minmax(0, 1fr) "key key key" auto / auto 1fr auto; gap: 10px 14px; padding: 10px 58px 10px 12px; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.fg-hud { position: absolute; inset: 0; display: grid; grid-template: "mode mode call" auto "lens lens call" auto "stats . ." minmax(0, 1fr) "key key key" auto / auto 1fr auto; gap: 10px 14px; padding: 10px 58px 10px 12px; pointer-events: none; user-select: none; -webkit-user-select: none; }
 /* Monospace for what a machine says (counts, costs, times, paths, the small caps labels), the
    app's sans for what people read (titles, the agent's words, its choices, the sentences). */
 :is(.fg-lenses > span, .fg-stats, .fg-call summary, .fg-call button span, .fg-call em, .fg-key, .fg-pop .fg-m) { font-family: var(--mono); }
 .fg-hud > * { pointer-events: auto; min-width: 0; }
 /* One fade behind the foot of the HUD, edge to edge, so labels zoomed under it fade, not fight. */
 .fg-hud::before { content: ''; grid-area: key; grid-column: 1 / -1; margin: -14px -58px -10px -12px; background: linear-gradient(transparent, var(--surface) 14px); }
+/* History (history-graph.js): the sessions picture, on the card with numbered titles under it, and
+   in the view on a stage of its own that takes the canvas's place. */
+.fg-hist svg { display: block; width: 100%; height: auto; }
+.fg-hist p { margin: 6px 0 0; font-size: 12px; }
+.fg-hist .fg-hist-stale { margin: 0 0 6px; color: var(--amber); }
+.fg-retry { margin-left: 6px; min-height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); }
+.fg-hist .fg-hist-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; font-weight: 600; }
+.fg-hist-key span { display: inline-flex; align-items: center; gap: 6px; }
+.fg-hist-key i { font-style: normal; color: #fff; font-size: 11px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 0 1.5px #111; }
+.fg-hist-pic { position: relative; }
+.fg-top { position: absolute; inset: 0 0 auto; width: 100%; opacity: 0; cursor: pointer; } /* over the top row: the row is the menu */
+.fg-hist-pic:has(.fg-top:focus-visible) svg { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.fg-view:not(.sess) .fg-top-sel { display: none; }
+.fg-modes { grid-area: mode; display: flex; align-items: center; gap: 8px; }
+.fg-note { position: absolute; inset: 45% 16px auto; margin: 0; text-align: center; font-size: 14px; }
+.fg-stage, .fg-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+.fg-view.sess :is(.fg-box > canvas, .fg-box > .fg-pop, .fg-nodes, .fg-lenses:not(.fg-groups)), .fg-view:not(.sess) :is(.fg-stage, .fg-groups) { display: none; }
 .fg-lenses { grid-area: lens; align-self: start; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .fg-lenses > span { flex: none; font-size: 10.5px; color: var(--muted); margin-right: 6px; text-transform: uppercase; letter-spacing: .14em; }
 .fg-lenses button { flex: none; min-height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: color-mix(in oklab, var(--surface) 85%, transparent); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .1em; }
@@ -1726,12 +1747,13 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 :is(.fg-st, .fg-key) i, .fg-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
 .fg-key { display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: 9.5px; text-transform: uppercase; letter-spacing: .12em; }
 .fg-key span { white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+.fg-key span.fg-wrap { white-space: normal; } /* a sentence, not a swatch: it wraps on a phone */
 .fg-key .fg-warn-key { border: 2px dashed var(--amber); box-sizing: border-box; }
 .fg-key .fg-acct-key { border: 1px dashed var(--muted); box-sizing: border-box; }
 /* A phone, upright or on its side (graph.js phone()): one row of counts at the bottom, the key
    under it, the chips scrolling on top. */
 @media (max-width: 699px), (max-height: 500px) {
-  .fg-hud { grid-template: "lens" auto "call" auto "." 1fr "stats" auto "key" auto / 1fr; gap: 6px; padding: 8px 52px 8px 10px; }
+  .fg-hud { grid-template: "mode" auto "lens" auto "call" auto "." 1fr "stats" auto "key" auto / 1fr; gap: 6px; padding: 8px 52px 8px 10px; }
   .fg-lenses > span, .fg-legend p, .fg-stats .opt { display: none; }
   .fg-call summary { text-align: left; padding: 0 0 4px; }
   .fg-call > div { flex-direction: row; }

@@ -180,6 +180,36 @@ repository" until the next scan, at most a quarter of an hour later. Running a s
 lookup per pane on every poll was rejected: it would put subprocesses on the hot path for a
 view that is opened now and then.
 
+## Live and History, radial or sessions
+
+The card and the view switch between two modes. Live is the panes open now; History is your
+agent sessions of the last days, the picture `tmux-rc history-graph` draws (docs/history-graph.md).
+Either can be drawn as the radial above or as the sessions picture: you and your agents in
+boxes on top, a circle per session packed with its group's (the headless runs of one tool and
+account on a branch fold into one pale circle, as the CLI's chart folds a job's runs). Live starts as the radial and
+History as the picture, because each reads best that way at its usual size, but the range
+menu's "Draw as" group switches either. The style lives in that menu, not a row of its own,
+so the card's title, the switch, the menu and Details share one line on a phone (a card
+narrower than 300px wraps them, in order).
+
+Radial History draws only the sessions you typed into, as idle panes faded by age. A week is
+hundreds of sessions, nine in ten an agent's, and a radial of a thousand reads as a smudge; the
+sessions picture is where the agents' sessions are. A timeline (a lane per repository, time
+along the bottom) was mocked and rejected: a busy repository's lane turns into a solid bar
+within a week.
+
+The sessions picture groups its circles by repository, worktree or tool, and its top row shows
+who started each session, each account (named by its config dir, so never an email) or each
+tool; boxes are as wide as their share and the smallest fold into Other. The app's account and
+agent filters scope History as they scope the panes: each session carries the config dir it was
+written in, which is what an account is in the app.
+
+The server sends the sessions and their links (`/api/history-graph`), and the app lays them
+out at the width it has, so the same data draws at card width and full screen, which a fixed
+SVG from the server could not do. Circles shrink together until their area fits the space, so
+one repository of hundreds cannot push the rest off the card, and titles are placed in screen
+space where they cover no circle and no other title, or wait for a closer zoom.
+
 ## Deferred
 
 - **Files lens.** This lens would show panes and the files they touched, with two writers

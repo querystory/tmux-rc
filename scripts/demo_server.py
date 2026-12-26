@@ -252,6 +252,10 @@ def install() -> None:
     if hasattr(server, "report"):  # no transcript, index or GitHub is read
         server.report.build = lambda _s, _files, worked: (
             demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
+    if hasattr(demo, "history_sessions") and hasattr(server, "history_graph"):  # not this index
+        server.history_graph.sessions = lambda days, split=False: demo.history_sessions(days)  # noqa: ARG005
+        server.history_graph.agent_history = SimpleNamespace(reconcile=lambda _home=None: None)
+        server.history_graph.accounts = SimpleNamespace(codex_homes=list)
     if hasattr(server, "pull_requests"):  # no export, clone or index is read
         server.app.state.pr_board = SimpleNamespace(
             read=lambda *_: None, diff=lambda *asked: demo.pull_diff(asked[-1]),

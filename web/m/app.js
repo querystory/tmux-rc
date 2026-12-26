@@ -651,7 +651,7 @@ const renderLanding = steady(() => {
   if (page === "usage") return paintUsage();
   if (page === "scratch") return scratchPage();
   if (page === "prs") { const shown = prs.card.isConnected; cardView("Pull requests", prs.card); if (!shown) prs.refresh(); return prs.render(); }
-  if (page === "graph") return renderGraphView(cardView("Fleet graph", graphView), panes.filter(accounts.matches), graphCtx); // the account filter scopes it, as the atlas
+  if (page === "graph") return renderGraphView(cardView("Fleet graph", graphView), panes.filter((p) => accounts.matches(p) && ofAgent(p)), graphCtx); // the account and agent filters scope it, as the list
   paintUsage(); // follows the tool chips
   // With panes, the atlas speaks for itself (its filter row is labelled); the heading is
   // only for the loading and empty states, and hides itself when blank (style.css).
@@ -666,7 +666,7 @@ const renderLanding = steady(() => {
     navigate();
     $("sessions").scrollTop = $("sb-scroll").scrollTop = $("side-list").scrollTop = 0;
   }, licon, [$("landing-cards")], $("heat-card"), () => openPage("heat"), $("radar-card"), accounts.sessionBadge);
-  renderGraphCard($("graph-card"), panes.filter(accounts.matches), graphCtx);
+  renderGraphCard($("graph-card"), panes.filter((p) => accounts.matches(p) && ofAgent(p)), graphCtx);
 });
 
 // Drag the seam between the sidebar and the main column. Width is a CSS variable the
@@ -921,8 +921,9 @@ detailCard($("usage-panel"), "Plan usage", "", () => openPage("usage"));
 $("digest-card").onclick = (e) => { if (!e.target.closest("a")) $("digest-card").querySelector("a").click(); }; // anywhere else opens the daily page
 // The Fleet graph (graph.js): the card's at a glance, the view's to pan, zoom and regroup.
 const graphView = Object.assign(document.createElement("section"), { className: "fg-view", ariaLabel: "Fleet graph" });
-const graphCtx = { icon: licon, logos: LOGOS, open: (id) => navigate(id), owner: accounts.owner, several: accounts.any };
-detailCard($("graph-card"), "Fleet graph", "", () => openPage("graph"));
+// History's sessions are scoped by the same account and agent filters as the panes.
+const graphCtx = { icon: licon, logos: LOGOS, open: (id) => navigate(id), owner: accounts.owner, several: accounts.any, filters: () => ({ dirs: accounts.dirs(), tools: scope.tools }) };
+detailCard($("graph-card"), "Fleet", "", () => openPage("graph"));
 // The scratch gallery, in the content area so the app stays put (the page is sandboxed, so a frame).
 const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/scratch/", title: "Scratch", className: "scratch-frame" });
 // Its Grid/List sits on its filter's line. The sandboxed page cannot keep the choice, or read
@@ -1315,7 +1316,7 @@ function render() {
   // The main column is never blank on a wide screen: with no pane chosen it answers the
   // question the sidebar cannot, which is what the whole fleet is doing right now.
   show("landing", dashboardVisible()); show("landing-main", !page); show("dash-page", !!page);
-  show("graph-card", panes.length > 0); show("graph-nav", panes.length > 0); // and its ☰ row with it, wherever the app is
+  show("graph-card", true); show("graph-nav", true); // and its ☰ row with it: History has your sessions with no pane open
   show("divider", wide); show("fleet", wide); show("fleet-handle", wide);
   renderList();
   if (!inPane) { if (dashboardVisible()) renderLanding(); return; }
