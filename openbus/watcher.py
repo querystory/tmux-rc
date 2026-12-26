@@ -2046,11 +2046,11 @@ class Watcher:
 
     def _likely_reused(self, pane) -> bool:
         """The silent-pane skip will most likely reuse this pane's last capture: the same
-        activity and geometry as then, and not yet due its periodic reread. A pane it does
-        not reuse after all is read alone."""
+        activity and geometry as then, and not due its periodic reread before a worker gets
+        to it (within a poll). A pane it does not reuse after all is read alone."""
         prev = self._captured.get(pane.id)
         return (prev is not None and prev[0] == _capture_key(pane)
-                and 0 <= time.time() - prev[1] < IDLE_RECAPTURE_SECONDS)
+                and 0 <= time.time() - prev[1] < IDLE_RECAPTURE_SECONDS - POLL_SECONDS)
 
     def _reuse_capture(
         self, pane, since: float, now: float, captured: float,

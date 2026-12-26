@@ -834,7 +834,7 @@ def test_a_pass_batches_its_screens_and_reads_the_rest_alone(monkeypatch):
                         lambda pid, mark_dim=False, **_: alone.append(pid) or "$ alone")
 
     def capture_panes(ids, **_):  # %2 left out, as when a pane before it closed
-        batches.append([getattr(p, "id", p) for p in ids])  # the panes, for their checks
+        batches.append([p.id for p in ids])  # the panes themselves, for their checks
         return {"%1": "$ batched"}
     monkeypatch.setattr(W.tmux, "capture_panes", capture_panes)
     w._forced_this_tick = set()
@@ -907,11 +907,13 @@ def test_a_batch_left_unused_leaves_the_prompt_check_to_the_fresh_read(monkeypat
 def test_a_silent_pane_due_its_periodic_reread_is_batched(monkeypatch):
     w, _ = _harness(monkeypatch, ["unused"])
     pane = W.tmux.Pane("work", "0", "agent-0", "0", "%0", "bash", "Task 0",
-                       window_activity="1000")
+                       window_activity="1000", width="80", height="24")
     key = W._capture_key(pane)
+    assert key is not None  # a real key, as the silent-pane skip records
     w._captured[pane.id] = (key, time.time(), None, True, "$ quiet")
     assert w._likely_reused(pane)
-    w._captured[pane.id] = (key, time.time() - W.IDLE_RECAPTURE_SECONDS, None, True, "$ quiet")
+    due = time.time() - W.IDLE_RECAPTURE_SECONDS + W.POLL_SECONDS / 2  # due while queued
+    w._captured[pane.id] = (key, due, None, True, "$ quiet")
     assert not w._likely_reused(pane)
 
 
@@ -926,7 +928,7 @@ def test_a_pass_reads_its_screens_in_one_batch_and_publishes_every_card(monkeypa
     batches, alone = [], []
 
     def capture_panes(ids, **_):  # %1 left out, as when a pane before it closed
-        batches.append([getattr(p, "id", p) for p in ids])  # the panes, for their checks
+        batches.append([p.id for p in ids])  # the panes themselves, for their checks
         return {"%0": "$ batched 0"}
     monkeypatch.setattr(W.tmux, "capture_panes", capture_panes)
     monkeypatch.setattr(W.tmux, "capture_pane",
