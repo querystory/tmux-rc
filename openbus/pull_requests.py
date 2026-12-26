@@ -80,7 +80,8 @@ def unlisted(repo: str, number: int, title: str | None = None) -> dict:
     return {"repo": repo, "number": number, "title": title or f"{repo}#{number}", "state": "OPEN",
             "url": f"https://github.com/{repo}/pull/{number}", "size": {}, "files": [], "areas": [],
             "flags": [], "impact": None, "moved": None,
-            "at": "", "head": "", "since": 0, "people": {}, "unlisted": True}
+            "at": "", "head": "", "since": 0, "people": {}, "unlisted": True, "live": None,
+            "fields": []}
 
 
 def status(f: dict) -> tuple[str, str]:
