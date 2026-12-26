@@ -320,7 +320,7 @@ export function hud(data, days, top = 'who') {
       ...[...top === 'who' ? [['#2e8b57', 'You started'], [SLATE, 'Agent started']] : [['var(--muted)', `To its ${top}'s box`]], ['#9a9a9a', 'Same branch / PR']]
         .map(([c, t]) => [`width:16px;height:0;border-radius:0;border-top:2px solid ${c}`, t])].map(([css, t]) => `<span><i style="${css}"></i>${t}</span>`).join('')}</div>`,
     calls: [['Biggest session', big(([s]) => s.size), ([s]) => mb(s)], ['Most agents started', big(([, i]) => kids[i]), ([, i]) => String(kids[i])]]
-      .filter(c => c[1]).map(([title, x, v]) => ['', title, x[0].id, `${x[0].area} / ${x[0].title || 'Untitled session'}`, v(x)]),
+      .filter(([title, x]) => x && (title !== 'Most agents started' || kids[x[1]])).map(([title, x, v]) => ['', title, x[0].id, `${x[0].area} / ${x[0].title || 'Untitled session'}`, v(x)]),
   };
 }
 
