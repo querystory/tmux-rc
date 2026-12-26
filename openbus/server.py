@@ -1453,9 +1453,9 @@ def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: 
 
 
 async def _attempt(attempt: Callable, *args, **kwargs):
-    """attempt(*args, **kwargs) (_input_attempt, _draft_attempt) in a worker thread, stopped
-    if the await is cancelled (Live Chat ending) before its keys start; once they have, they
-    finish. Shielded, so a worker still queued behind a busy executor runs anyway, sees `stop`
+    """attempt(*args, **kwargs) (_input_attempt, _draft_attempt, live._snooze) in a worker
+    thread, stopped if the await is cancelled (Live Chat ending) before it acts; once it has, it
+    finishes. Shielded, so a worker still queued behind a busy executor runs anyway, sees `stop`
     and drops what it staged; its late outcome is consumed."""
     stop = threading.Event()
     work = asyncio.ensure_future(asyncio.to_thread(partial(attempt, *args, stop=stop, **kwargs)))
@@ -2464,39 +2464,58 @@ def close_window(pane_id: str, request: Request, birth: str | None = None):
 MAX_SNOOZE_SECONDS = 30 * 86400
 
 
+# Why a snooze did not happen, by watcher status: the HTTP code the phone gets and the reason
+# both it and Live Mode give.
+SNOOZE_REFUSED = {
+    "invalid_until": (400, "snooze deadline must be a finite time within 30 days"),
+    "not_found": (404, "pane not found"),
+    "birth_mismatch": (409, "the pane changed"),
+    "ask_mismatch": (409, "the question changed"),
+    "unsaved": (503, "tmux can't be identified right now; try again"),
+    "not_needs_you": (409, "pane does not need you right now"),
+}
+
+
+def snooze(watcher, push, pane_id: str, until: float | None, birth: str = "",
+           ask_id: str = "", stop: threading.Event | None = None) -> str:
+    """Snooze a Needs-you pane until `until` (epoch seconds), or until its prompt changes or
+    the user wakes it: "ok", "unreset" (snoozed, but its sent push could not be cleared, so
+    it may not notify again when the snooze ends), or a SNOOZE_REFUSED status. The phone's
+    sheet and Live share it,
+    each passing the serving app's watcher and push manager: Live, imported from a daemon run
+    as `python -m openbus.server`, would otherwise reach a second, empty copy of this app.
+    A `stop` (_attempt) set while this waited for a lock snoozes nothing."""
+    now = time.time()
+    if until is not None and (not math.isfinite(until) or until <= now
+                              or until > now + MAX_SNOOZE_SECONDS):
+        return "invalid_until"
+    with push.snooze_lock if push is not None else nullcontext():
+        status, snoozed_birth = watcher.snooze_pane(pane_id, until, birth=birth, ask_id=ask_id,
+                                                    stop=stop)
+        if status == "ok" and push is not None:
+            try:
+                push.forget_turn(pane_id, snoozed_birth)
+            except (OSError, ValueError, RecursionError):  # the push store; the snooze stands
+                logger.warning("snooze %s: the sent push was not cleared", pane_id, exc_info=True)
+                return "unreset"
+    return status if status == "ok" or status in SNOOZE_REFUSED else "not_needs_you"
+
+
 @app.post("/api/panes/{pane_id}/snooze")
 def snooze_pane(pane_id: str, body: SnoozeBody, request: Request):
     """Snooze a Needs-you pane until `until` (or until its prompt changes / manual wake)."""
-    now = time.time()
-    if body.until is not None and (
-            not math.isfinite(body.until) or body.until <= now
-            or body.until > now + MAX_SNOOZE_SECONDS):
-        _audit(request, "snooze", pane_id, f"until={body.until}", outcome="rejected: invalid until")
-        raise HTTPException(400, "snooze deadline must be a finite time within 30 days")
-    push = getattr(app.state, "push", None)
-    guard = push.snooze_lock if push is not None else nullcontext()
-    with guard:
-        status, snooze = app.state.watcher.snooze_pane(
-            pane_id, body.until, birth=body.birth, ask_id=body.ask_id)
-        if status == "ok" and push is not None:
-            push.forget_turn(pane_id, app.state.watcher.pane_birth(pane_id))
-    if status == "not_found":
-        _audit(request, "snooze", pane_id, outcome="rejected: pane not found")
-        raise HTTPException(404, "pane not found")
-    if status == "birth_mismatch":
-        _audit(request, "snooze", pane_id, outcome="rejected: the pane changed")
-        raise HTTPException(409, "the pane changed")
-    if status == "ask_mismatch":
-        _audit(request, "snooze", pane_id, outcome="rejected: the question changed")
-        raise HTTPException(409, "the question changed")
-    if status == "unsaved":
-        _audit(request, "snooze", pane_id, outcome="error: tmux server unknown")
-        raise HTTPException(503, "tmux can't be identified right now; try again")
-    if status != "ok":
-        _audit(request, "snooze", pane_id, outcome="rejected: pane does not need you")
-        raise HTTPException(409, "pane does not need you right now")
-    _audit(request, "snooze", pane_id, f"until={body.until}")
-    return {"ok": True, "snooze": snooze}
+    status = snooze(app.state.watcher, getattr(app.state, "push", None), pane_id, body.until,
+                    body.birth, body.ask_id)
+    if status not in {"ok", "unreset"}:
+        code, reason = SNOOZE_REFUSED[status]
+        _audit(request, "snooze", pane_id, f"until={body.until}",
+               outcome=f"{'error' if code == 503 else 'rejected'}: {reason}")
+        raise HTTPException(code, reason)
+    _audit(request, "snooze", pane_id, f"until={body.until}",
+           **({"outcome": "ok: its sent push was not cleared"} if status == "unreset" else {}))
+    return {"ok": True, "snooze": {"until": body.until},
+            **({"warning": "Snoozed, but its sent notification could not be reset, so it may "
+                           "not notify again when the snooze ends"} if status == "unreset" else {})}
 
 
 @app.delete("/api/panes/{pane_id}/snooze")
