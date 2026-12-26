@@ -1021,13 +1021,10 @@ def get_usage_sessions(provider: str, dir: str, since: int, until: int):  # noqa
     if account is None:
         raise HTTPException(400, "not a configured Claude account's dir")
     mine = homes.pop(account)
-    found, calls = _spend.report(mine, [d for dirs in homes.values() for d in dirs], since, until)
-    span = since / 1000, until / 1000
-    meter = usage.history.usage_between("claude", account, "5h", *span) if usage.history else []
+    found = _spend.report(mine, [d for dirs in homes.values() for d in dirs], since, until)
     shown = {s["pane_id"] for s in app.state.watcher.states if s.get("tool") == "claude"}
     panes = transcript.claude_panes([p for p in tmux.list_panes() if p.id in shown])
-    return {**found, "unseen": plan_usage.unseen(meter, calls, *span),
-            "sessions": [{**s, "pane": panes.get(s["id"])} for s in found["sessions"]]}
+    return {**found, "sessions": [{**s, "pane": panes.get(s["id"])} for s in found["sessions"]]}
 
 
 def _adc_launcher(command: str) -> bool:

@@ -13,7 +13,7 @@ from pathlib import Path
 # List $ per 1M tokens (input, output, cache read) by model family: a weight to compare work
 # by, not a bill. A cache write costs 1.25x input, 2x when kept for an hour.
 PRICE = {"opus": (4, 20, .2), "sonnet": (2, 10, .1), "haiku": (.1, .5, .01), "fable": (8, 40, .2)}
-BUCKETS = 170  # at most, per answer: about what a phone-width chart can draw
+BUCKETS = 75  # at most, per answer: bars a phone-width chart can still tell apart
 MINUTE = 60_000
 STEPS = [m * MINUTE for m in (1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440)]
 
@@ -104,17 +104,14 @@ class Spend:
             kept.read(path)
         return kept
 
-    def report(self, dirs: list[str], others: list[str], since: int,
-               until: int) -> tuple[dict, list[float]]:
+    def report(self, dirs: list[str], others: list[str], since: int, until: int) -> dict:
         """The sessions that spent on the account signed in at `dirs` from `since` to `until`
         (epoch ms), the biggest first. `others` are the other accounts' dirs: a session moved
-        between accounts leaves its earlier calls in both. With them, when each call was made
-        (epoch seconds, sorted), for plan_usage.unseen."""
+        between accounts leaves its earlier calls in both."""
         with self._lock:
             return self._report(dirs, others, since, until)
 
-    def _report(self, dirs: list[str], others: list[str], since: int,
-                until: int) -> tuple[dict, list[float]]:
+    def _report(self, dirs: list[str], others: list[str], since: int, until: int) -> dict:
         self._files = {p: f for p, f in self._files.items() if p.exists()}  # expunged: forgotten
         listed = [(d, *t) for d in dirs for t in transcripts(d)]
         fresh = {path for _, path, _, _ in listed if _touched(path) >= since}
@@ -133,12 +130,13 @@ class Spend:
                     # the older. A helper may start from its session's own calls.
                     order = (helper, max((t for t, _ in file.calls.values()), default=0),
                              p.stat().st_ctime)
-                    found.append((order, whose, helper, file))
+                    found.append((order, whose, file))
                     if whose:
                         titles[sid] |= file.titles
         step = bucket(until - since)
-        rows, seen, times = {}, set(), []
-        for _, sid, helper, file in sorted(found, key=lambda f: f[0]):
+        start = since - since % step  # on round times, so the bars stand still as now moves on
+        rows, seen = {}, set()
+        for _, sid, file in sorted(found, key=lambda f: f[0]):
             for key, (at, usd) in file.calls.items():
                 ms = at * 1000
                 if key in seen:
@@ -146,23 +144,17 @@ class Spend:
                 seen.add(key)
                 if sid is None or not since <= ms < until or not usd:
                     continue
-                times.append(at)
                 row = rows.setdefault(sid, {
                     "id": sid, "title": titles[sid].get("custom-title") or titles[sid].get(
-                        "ai-title"), "total": 0.0, "helpers": 0.0, "calls": 0, "last": 0,
-                    "buckets": [0.0] * -(-(until - since) // step)})
+                        "ai-title"), "total": 0.0, "buckets": [0.0] * -(-(until - start) // step)})
                 row["total"] += usd
-                row["helpers"] += usd * helper
-                row["calls"] += 1
-                row["last"] = max(row["last"], round(ms))
-                row["buckets"][int(ms - since) // step] += usd
+                row["buckets"][int(ms - start) // step] += usd
         sessions = sorted(rows.values(), key=lambda r: -r["total"])
         total = sum(r["total"] for r in sessions)
         for r in sessions:
-            r.update(total=round(r["total"], 4), helpers=round(r["helpers"], 4),
-                     buckets=[round(b, 4) for b in r["buckets"]])
-        return {"bucket_ms": step, "start": since, "sessions": sessions,
-                "total": round(total, 4)}, sorted(times)
+            r.update(total=round(r["total"], 4), buckets=[round(b, 4) for b in r["buckets"]])
+        return {"bucket_ms": step, "start": start, "sessions": sessions,
+                "total": round(total, 4)}
 
 
 def _touched(path: Path) -> float:

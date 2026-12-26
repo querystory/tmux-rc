@@ -11,9 +11,7 @@ See docs/design/plan-usage.md.
 from __future__ import annotations
 
 import asyncio
-import bisect
 import heapq
-import itertools
 import json
 import logging
 import os
@@ -367,24 +365,6 @@ def ended(name: str, seconds: int, rows: list[tuple], now: float) -> list[dict]:
              "start": (resets - seconds) * 1000, "samples": thin(samples),
              "limit_at": next((t * 1000 for t, p in samples if p >= 100), None)}
             for resets, samples in windows if resets <= now]
-
-
-def unseen(rows: list[tuple], calls: list[float], since: float, until: float) -> float | None:
-    """The points a 5h meter's (t, pct, resets_at) samples rose while nothing ran here: use of
-    the plan from elsewhere, at least this much. `calls` are the sorted times of this account's
-    own. The meter lags its calls, so a rise counts only when the interval before it was quiet
-    too, and the first interval's is not known. None unless the span lies in one 5h window:
-    points of different windows do not add up."""
-    end, seconds = max((r[2] or 0 for r in rows), default=0), CLAUDE_WINDOWS["five_hour"][1]
-    if since < end - seconds - 60 or until > end + 60:  # a reset's reading varies by seconds
-        return None
-    rows = [r for r in rows if (r[2] or 0) > end - 3600]  # not one the last window left: ended()
-    points, settled = 0.0, False
-    for (before, was, _), (t, pct, _) in itertools.pairwise(rows):
-        quiet = bisect.bisect_right(calls, before) == bisect.bisect_right(calls, t)
-        points += max(0.0, pct - was) if quiet and settled else 0
-        settled = quiet
-    return round(points, 1)
 
 
 def by_family(entry: dict, used) -> list[dict]:

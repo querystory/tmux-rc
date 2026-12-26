@@ -11,8 +11,6 @@ from fastapi.testclient import TestClient
 from openbus import claude_spend
 from openbus import server as S
 from openbus.claude_spend import MINUTE, Spend, bucket
-from openbus.history import History
-from openbus.plan_usage import unseen
 from scripts import digest
 
 START = int(datetime(2027, 1, 15, 8, tzinfo=UTC).timestamp()) * 1000
@@ -36,7 +34,7 @@ def write(path, *rows):
 
 def report(*dirs, others=(), spend=None, since=START, until=END):
     return (spend or Spend()).report([str(d) for d in dirs], [str(o) for o in others], since,
-                                     until)[0]
+                                     until)
 
 
 def totals(found):
@@ -54,10 +52,9 @@ def test_helpers_and_workflows_count_for_their_session(tmp_path):
     found = report(tmp_path)
     beds, soil, seeds = found["sessions"]
     buckets = beds.pop("buckets")
-    assert beds == {"id": "beds", "title": "Plan the beds", "total": 9.0, "helpers": 7.0,
-                    "calls": 3, "last": START + 61 * MINUTE}  # "a" once, whole, and its own
-    assert (found["bucket_ms"], len(buckets)) == (2 * MINUTE, 150)
-    assert {i: v for i, v in enumerate(buckets) if v} == {0: 2.0, 1: 3.0, 30: 4.0}
+    assert beds == {"id": "beds", "title": "Plan the beds", "total": 9.0}  # "a" once, whole
+    assert (found["bucket_ms"], len(buckets)) == (5 * MINUTE, 60)
+    assert {i: v for i, v in enumerate(buckets) if v} == {0: 5.0, 12: 4.0}
     assert (soil["title"], seeds["title"], found["total"]) == ("Soil test", None, 10.5)
     # The digest counts the same helpers, workflows' included.
     assert sum(r["d"] for r in digest.spend([str(tmp_path)], [], END / 1000)) == 10.5
@@ -76,12 +73,12 @@ def test_a_window_holds_its_start_and_not_its_end(tmp_path):
           call("d", 300))
     found = report(tmp_path)
     s = found["sessions"][0]
-    assert (s["calls"], s["buckets"][0], s["buckets"][-1]) == (2, 1.0, 1.0)
+    assert (s["total"], s["buckets"][0], s["buckets"][-1]) == (2.0, 1.0, 1.0)
     assert report(tmp_path, since=END + 1, until=END + 2)["sessions"] == []
 
 
-@pytest.mark.parametrize(("minutes", "step"), [(1, 1), (300, 2), (7 * 1440, 60), (30 * 1440, 360),
-                                               (400 * 1440, 3 * 1440)])
+@pytest.mark.parametrize(("minutes", "step"), [(1, 1), (300, 5), (7 * 1440, 180), (30 * 1440, 720),
+                                               (400 * 1440, 6 * 1440)])
 def test_buckets_are_few_and_round(minutes, step):
     assert bucket(minutes * MINUTE) == step * MINUTE
     assert minutes / step <= claude_spend.BUCKETS
@@ -140,8 +137,7 @@ def test_a_forks_shared_calls_are_its_parents(tmp_path):
 def client(tmp_path, monkeypatch):
     def account(name):
         return {"homes": [Path(tmp_path, name)], "panes": []}
-    history = History(tmp_path / "h.sqlite3")
-    monkeypatch.setattr(S.app.state, "usage", SimpleNamespace(history=history, accounts={
+    monkeypatch.setattr(S.app.state, "usage", SimpleNamespace(accounts={
         ("claude", "u1"): account("home"), ("claude", "u2"): account("work"),
         ("codex", "c"): account("codex")}), raising=False)
     monkeypatch.setattr(S.app.state, "watcher", SimpleNamespace(
@@ -160,26 +156,7 @@ def test_the_route_names_each_sessions_pane(client, tmp_path):
     query = {"provider": "claude", "dir": f"{tmp_path}/home/", "since": START, "until": END}
     found = client.get("/api/usage/sessions", params=query).json()
     assert {s["id"]: s["pane"] for s in found["sessions"]} == {"s1": "%1", "s3": None}
-    assert (found["start"], found["total"], found["unseen"]) == (START, 2.0, None)
-    S.app.state.usage.history.record_usage([
-        ("claude", "u1", "5h", 18000, (START + m * MINUTE) / 1000, pct, END / 1000)
-        for m, pct in ((5, 1), (10, 1), (15, 4))])
-    assert client.get("/api/usage/sessions", params=query).json()["unseen"] == 3.0
-
-
-def test_unseen_is_what_rose_while_nothing_ran_here():
-    def rows(*pcts, resets=18000):
-        return [(300 * i, pct, resets) for i, pct in enumerate(pcts)]
-
-    meter = rows(0, 2, 5, 9, 9, 12)
-    assert unseen(meter, [], 0, 18000) == 10.0  # the first rise may be an earlier call's
-    assert unseen(meter, [650], 0, 18000) == 6.0  # nor the call's interval's, nor the next
-    assert unseen(rows(0, 0, 5, 3, 3), [], 0, 18000) == 5.0  # a fall is no rise
-    assert unseen([], [], 0, 18000) is None
-    assert unseen(meter, [], -3600, 18000) is None  # reaches into the window before
-    assert unseen(meter, [], 0, 7 * 86400) is None
-    assert unseen([(0, 90, 0), *meter[1:]], [], 0, 18000) == 7.0  # one late read of the last
-    assert unseen([*meter, (18300, 4, 36300)], [], 600, 18000) is None  # two windows' samples
+    assert (found["start"], found["total"]) == (START, 2.0)
 
 
 @pytest.mark.parametrize(("over", "says"), [

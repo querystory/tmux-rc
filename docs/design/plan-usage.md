@@ -446,6 +446,17 @@ A meter says how much of the plan is gone, not what took it. Claude's endpoint g
 breakdown, but Claude Code's transcripts record every model call with its tokens and time, so
 the daemon adds those up per session (`openbus/claude_spend.py`, `GET /api/usage/sessions`).
 
+Picking a Claude account's row opens the sums under that window's chart: bars stacked by session,
+on the chart's own axis and zoom, then the biggest five sessions' shares and Other's. The shares
+are of the span on screen, so the range and zoom already there are the only controls. A session
+whose pane is open links to it. Session colours are none of the accounts', nor the orange and red
+that mean something elsewhere, and a session keeps its colour while it stays among the biggest.
+A model's own quota (Fable) opens nothing: the sums are of every model.
+
+**There is no sentence.** An earlier design led with one naming the session "driving" the usage.
+It read as an opinion, as if a model had written it, and said less than the chart: the shares are
+plain sums, and the biggest is first. No LLM is involved.
+
 **The unit is list-price dollars, used as a weight.** The plan's own formula is not published,
 and raw tokens mislead: a cache read costs a fraction of an output token. List price ranks
 calls sensibly across models. The answer is for shares of a window, never a bill, and use from
@@ -453,7 +464,7 @@ elsewhere on the same login (claude.ai, another machine, omp) is not in it.
 
 **Helpers count for their session.** Subagents, and a workflow's agents in folders of their
 own, write separate transcripts and can be nearly all of a session's spend. They are added to
-the session that started them and also given apart, since "it is the helpers" is often the answer.
+the session that started them, the one a person can recognise and open.
 
 **A call is counted once, for whoever made it.** A session moved between accounts leaves its
 earlier calls in both config dirs, and a fork starts from its parent's. A copy goes on from
@@ -464,11 +475,8 @@ apart, so its shared calls go to the account it left. The `session-owner` record
 now writes could settle that, but they have no time, helpers and older sessions lack them, and
 they agreed with the config dir whenever both were there, so they are not read.
 
-**What the sessions do not explain is said, not spread.** Scaling the shares to add up to the
-meter would charge them for use from elsewhere. Instead `unseen` is how many points a 5h meter
-rose between samples while no session here made a call, nor in the sample before, as the meter
-lags. It is a floor: use from elsewhere while something runs here can't be told apart. It is
-null for any span not inside one 5h window, whose points do not add up with another's.
+**The shares are of this machine's sessions.** The label says so. Scaling them to add up to the
+meter would charge them for use from elsewhere, which the transcripts cannot see.
 
 **Read on request, then only what is new.** Transcripts run to gigabytes, so the first look at
 a week takes seconds and must not run on a poll nobody watches. After it, each file is read

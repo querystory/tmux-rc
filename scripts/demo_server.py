@@ -56,7 +56,7 @@ os.environ.update(OTEL_EXPORTER_OTLP_ENDPOINT="", TMUXRC_LAUNCHERS="", TMUXRC_TA
 import uvicorn
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.routing import Mount
+from starlette.routing import Mount, Route
 
 from openbus import live, live_providers, server, tmux
 
@@ -191,6 +191,11 @@ def _since_sign_in() -> float | None:
     return time.time() - _signing_in["at"] if _signing_in else None
 
 
+async def _usage_sessions(request):
+    q = request.query_params
+    return JSONResponse(demo.usage_sessions(q["dir"], int(q["since"]), int(q["until"])))
+
+
 def install() -> None:
     """Swap the live seams for the demo ones. Separate from main() so a test can use it."""
     tmux._run = _no_tmux  # noqa: SLF001 - the one seam every tmux call goes through
@@ -278,6 +283,8 @@ def install() -> None:
                                    if getattr(r, "path", "") not in (  # this host's own data
                                        "/api/live-mode", "/api/export", "/api/export/parts")]
     server.app.router.lifespan_context = lifespan
+    if hasattr(demo, "usage_sessions"):  # ahead of the real route, which reads transcripts
+        server.app.router.routes.insert(0, Route("/api/usage/sessions", _usage_sessions))
     # make mock-live: a mock's folder at /mock/, ahead of the "/" catch-all, so its harness
     # is same-origin with /m and can patch the running app (scripts/mock.mjs).
     if mock := os.environ.get("TMUXRC_MOCK_DIR"):
