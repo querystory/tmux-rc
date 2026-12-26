@@ -628,6 +628,10 @@ class PushManager:
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
         self._done: set[tuple[str, int]] = set()
+        self._unrecorded: set[str] = set()  # folders whose writer is to be recorded (_record)
+        self._known: set[tuple] = set()  # every (folder, inode) read since start (witness)
+        self._recording = threading.Lock()  # guards _unrecorded and _recorder
+        self._recorder = threading.Thread()  # the one _record running, or none
         self._ready: dict[tuple, float] = {}  # (pane, birth) -> when its "Ready" went out
         # The last pages that landed, as their push said it, for every open app (/api/state):
         # its notice and its Recent.
@@ -754,12 +758,16 @@ class PushManager:
         # _done still deduplicates push alerts, while opted-in non-updating pages are
         # deliberately re-checked once via settled() so any atomic same-mtime replacement
         # made before the watcher attached is still synced.
+        rewritten = [n for n, at in self._mtimes.items() if (seen or {}).get(n) != at]  # _record's
         for name in [n for n, at in self._mtimes.items()
                      if switched or seen is None or seen.get(n) != at
                      or n in waiting or n in self._published]:
             item = (self.scratch_index.get(name) if indexed
                     else scratch.read(self.scratch, self.scratch / name))
             key = item and (name, item["inode"])
+            if item:  # a folder never seen before, not one restored or retried: a first page
+                scratch.witness(item, seen is not None and key not in self._known)
+                self._known.add(key)
             published = item and (item["listing"], item["title"], item["description"],
                                   item["publish"])
             was = self._published.get(name)  # kept through a read that failed
@@ -802,6 +810,28 @@ class PushManager:
                 else:  # a full queue: the next scan tries again, however old it is by then
                     self._waiting[key] = verb
                     self._mtimes.pop(name)
+        with self._recording:
+            self._unrecorded.update(rewritten)  # a folder published or updating, as is: never
+            if self._unrecorded and not self._recorder.is_alive():
+                self._recorder = threading.Thread(target=self._record, daemon=True,
+                                                  name="tmux-rc-scratch-record")
+                self._recorder.start()
+
+    def _record(self) -> None:
+        """Record who wrote the folders changed (scratch.record), apart from landed so a
+        transcript read never holds up a notification. Its retries go into the next scan's
+        batch: a scan sees an unchanged folder only once."""
+        with self._recording:
+            names, self._unrecorded = self._unrecorded, set()
+        items = [i for n in names  # from disk: the index may trail a reviser's meta.json
+                 if (i := scratch.read(self.scratch, self.scratch / n, fresh=True))]
+        try:
+            retry = scratch.record(items, self.watcher.states if self.watcher.booted() else None)
+        except Exception:  # a later change to the folder asks again
+            logger.warning("scratch: recording a writer failed", exc_info=True)
+            retry = set()
+        with self._recording:
+            self._unrecorded |= retry
 
     def _ready_push(self, item: dict, now: float, verb: str = "Ready") -> dict | None:
         """Tell every device a pending page has landed, under a tag of its own: a page is news

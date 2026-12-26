@@ -7,6 +7,7 @@ import subprocess
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from py_vapid import Vapid
@@ -1070,6 +1071,40 @@ def test_a_pane_gone_at_the_claim_refuses_it_as_changed(tmp_path, monkeypatch):
     monkeypatch.setattr(push.tmux, "capture_pane", gone)
     with pytest.raises(ValueError, match="pane has changed"):
         service.answer(sender.payloads[0]["nonce"], 0)
+
+
+def test_a_writer_not_in_the_panes_yet_is_recorded_on_a_later_scan(tmp_path, monkeypatch):
+    # A page appears while the panes are still being read, then while its pane is not in
+    # them yet; the folder never changes again, yet a later scan records its writer, apart
+    # from the scan itself. One there before the first scan is never recorded.
+    clock, watcher, root = [100.0], Watcher(), tmp_path / "scratch"
+    monkeypatch.setattr(push.scratch, "_first", {})
+    monkeypatch.setattr(push.scratch, "_making", set())
+    monkeypatch.setattr(push.scratch.expunge, "identify", lambda *_: SimpleNamespace(
+        session_id="s-map", start="0", harness="claude"))
+    monkeypatch.setattr(push.scratch, "written", lambda _s: {"map", "old"})
+    (root / "old").mkdir(parents=True)
+    (root / "old" / "index.html").write_text("<title>Old</title>")
+    (root / "old" / "meta.json").write_text('{"pane": "%1"}')
+    service, _sender = manager(tmp_path, watcher, clock)
+    service.scratch = root
+    booted = [False]
+    monkeypatch.setattr(watcher, "booted", lambda: booted[0])
+
+    def scan(states=()):
+        watcher.states = list(states)
+        service.landed()
+        service._recorder.join(10)
+        return json.loads((root / "map" / "meta.json").read_text()).get("agent_session")
+    service.landed()
+    (root / "map").mkdir()
+    (root / "map" / "index.html").write_text("<title>Map</title>")
+    (root / "map" / "meta.json").write_text('{"pane": "%1"}')
+    assert scan() is None  # the panes not read yet
+    booted[0] = True
+    assert scan() is None  # %1 not among them yet
+    assert scan([{"pane_id": "%1", "tool": "claude", "birth": "123"}]) == "s-map"
+    assert "agent_session" not in json.loads((root / "old" / "meta.json").read_text())
 
 
 def test_a_change_in_recent_scratch_wakes_every_open_app_once(tmp_path):

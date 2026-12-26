@@ -9,10 +9,11 @@ import threading
 import time
 from html import unescape
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from openbus import agent_history, scratch
+from openbus import agent_history, scratch, scratch_publish
 from openbus.server import WEB_DIR
 
 STYLE = WEB_DIR / "m" / "style.css"
@@ -23,6 +24,14 @@ DAEMON_PANES = scratch.daemon_panes  # the real one: the fixture stubs it for ev
 def _fresh_cache(monkeypatch):
     monkeypatch.setattr(scratch, "_missed", {})
     monkeypatch.setattr(scratch, "_found", {})
+    monkeypatch.setattr(scratch, "_first", {})
+    monkeypatch.setattr(scratch, "_making", set())
+    monkeypatch.setattr(scratch, "_ineligible", set())
+    monkeypatch.setattr(scratch, "_finished", set())
+    monkeypatch.setattr(scratch, "_paged", set())
+    monkeypatch.setattr(scratch, "_bare", set())
+    monkeypatch.setattr(scratch, "_shown", set())
+    monkeypatch.setattr(scratch, "_handoff", {})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
@@ -47,6 +56,12 @@ def _folder(root, name, at, meta=None, page="<title>Its own title</title>"):
     for path in folder.iterdir():
         os.utime(path, (at, at))
     return folder
+
+
+def _landed(root, name, arrived=True):
+    """The card of folder `name` as push.landed reads it, `arrived` a folder new to it."""
+    scratch.witness(item := scratch.named(root, name), arrived)
+    return item
 
 
 def _resolved(root, states=(), profiles=(), pane_of=lambda _entry: None):
@@ -129,6 +144,379 @@ def test_a_closed_pane_falls_back_to_the_transcript_once(tmp_path, monkeypatch):
     assert calls == [{"gone": 1000, "nobody": 2000}]  # nor ever again: a day old, never found
 
 
+def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeypatch):
+    # A session that only read the folder mentions its path as its writer does: the writer
+    # is the session running in the pane meta.json names once the page lands, recorded
+    # over a guess made before, final through a revision from another pane, and the one
+    # the page's message box sends to after it.
+    sessions = {"999999901": ("s-writer", "0"), "999999902": ("s-worker", "0"),
+                "999999904": ("s-newer", "999999999999")}  # no such pids; s-newer started later
+    sessions["999999905"] = ("s-stranger", "0")  # runs in %11 now, never wrote a page
+    sessions["999999906"] = ("s-gravity", "0")  # an Antigravity session in %12
+    monkeypatch.setattr(scratch.expunge, "identify", lambda birth, _screen: SimpleNamespace(
+        session_id=sessions[birth][0], start=sessions[birth][1],
+        harness="antigravity" if birth == "999999906" else "claude"))
+    greps = []
+    monkeypatch.setattr(scratch, "written", lambda s: greps.append(s.session_id) or (
+        set() if s.session_id == "s-stranger" else {"tide-chart", "wip", "stray", "wip2",
+                                                    "rep", "late", "old", "grav",
+                                                    "aged", "away", "half", "rev",
+                                                    "pdf", "back", "pdf2", "pdf3",
+                                                    "pdf4", "pdf5", "back2", "wip5",
+                                                    "midrev", "wip6", "wip7", "wip8",
+                                                    "gap", "gap2"}))
+    states = [{"pane_id": f"%{n}", "tool": "codex" if n == 9 else "claude",
+               "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10, 11, 12)]
+    folder = _folder(tmp_path, "tide-chart", time.time(), {"pane": " %7 "})
+
+    def recorded(meta=None, name="tide-chart", arrived=True):  # arrived: seen to appear
+        if meta:
+            old = json.loads((tmp_path / name / "meta.json").read_text())
+            (tmp_path / name / "meta.json").write_text(json.dumps({**old, **meta}))
+        scratch.record([_landed(tmp_path, name, arrived)], states)
+        return scratch.named(tmp_path, name)["session_id"]
+
+    assert scratch.record([_landed(tmp_path, "tide-chart")], None) == {"tide-chart"}
+    assert recorded() == "s-writer"  # " %7 " is %7, as the gallery reads it
+    assert json.loads((folder / "meta.json").read_text())["agent_pane"] == "%7"
+    assert recorded({"pane": "%8", "updating": "new chart"}) is None  # a reviser's update
+    assert recorded({"updating": ""}) == "s-writer"  # and after: still the author's
+    monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
+        "s-writer": {"session_id": "s-writer", "harness": "claude", "running": {"pid": 1}}})
+    revisers = [*states, {"pane_id": "%3", "tool": "claude", "session": "s"}]
+    assert scratch.maker(tmp_path, "tide-chart", revisers, lambda _e: "%3")["pane_id"] == "%3"
+    monkeypatch.setattr(agent_history, "writers", lambda *_: pytest.fail("recorded"))
+    items, _ = _resolved(tmp_path)  # its pane gone: the recorded session, never a search
+    assert items["tide-chart"]["session_id"] == "s-writer"
+    # In progress, nothing is recorded: the page is whoever's pane meta.json names as it
+    # lands, a worker's over its orchestrator's, never a Codex pane's.
+    (tmp_path / "wip").mkdir()
+    (tmp_path / "wip" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    assert recorded(name="wip") is None
+    assert recorded({"pane": "%8"}, "wip") is None
+    (tmp_path / "wip" / "index.html").write_text("<title>w</title>")
+    assert recorded(name="wip") == "s-worker"
+    _folder(tmp_path, "cdx", time.time(), {"pane": "%9"})
+    assert recorded(name="cdx") is None  # Codex: left to the transcript search
+    # A session that started well after the page was created is revising it: never its
+    # writer, nor is one in a pane whose id another session runs under now.
+    _folder(tmp_path, "late", time.time(), {"pane": "%10"})
+    assert recorded(name="late") is None
+    _folder(tmp_path, "stray", time.time(), {"pane": "%11"})
+    assert recorded(name="stray") is None
+    # Rewritten while its pane was read: nothing saved, tried again on the next scan; a
+    # pane not in the panes yet is too.
+    _folder(tmp_path, "wip2", time.time(), {"pane": "%8"})
+    item = _landed(tmp_path, "wip2")
+    (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    assert scratch.record([item], states) == {"wip2"}
+    assert scratch.named(tmp_path, "wip2")["session_id"] is None
+    _folder(tmp_path, "wip3", time.time(), {"pane": "%13"})
+    assert scratch.record([_landed(tmp_path, "wip3")], states) == {"wip3"}
+    # A producer regenerating a page from another pane (stamp, then finished), with or
+    # without an index, keeps its writer.
+    (tmp_path / "rep").mkdir()
+    (tmp_path / "rep" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    (tmp_path / "rep" / "report.html").write_text("<title>r</title>")
+    for name, page in (("tide-chart", "index.html"), ("rep", "report.html")):
+        assert recorded(name=name) == "s-writer"
+        scratch_publish.stamp(tmp_path / name / "meta.json", {"pane": "%8", "updating": "x"})
+        (tmp_path / name / page).write_text("<title>again</title>")
+        scratch_publish.finished(tmp_path / name / "meta.json")
+        assert recorded(name=name) == "s-writer"
+    # An author saved before (a search's, without agent_pane) is kept through a revision
+    # from a pane whose session started right after; only Claude sessions are recorded.
+    _folder(tmp_path, "old", time.time(), {"pane": "%8", "agent_session": "s-author"})
+    assert recorded(name="old") == "s-author"
+    _folder(tmp_path, "grav", time.time(), {"pane": "%12"})
+    assert recorded(name="grav") is None
+    # Its writer's pane closed before the page was seen landed: a reviser's pane named
+    # after it never takes the page, even with a session that had started in time.
+    _folder(tmp_path, "orphan", time.time(), {"pane": "%13"})
+    assert recorded(name="orphan") is None
+    assert recorded({"pane": "%7"}, "orphan") is None
+    # A page created long ago and revised since tmux-rc last saw it: nothing says which
+    # pane it landed from; one from another tmux server is not this pane's either.
+    _folder(tmp_path, "aged", time.time() - 3600, {"pane": "%7"})
+    (tmp_path / "aged" / "index.html").write_text("<title>again</title>")
+    assert recorded(name="aged", arrived=False) is None
+    _folder(tmp_path, "away", time.time(), {"pane": "%7", "server": "elsewhere:1:2"})
+    assert recorded(name="away") is None
+    # meta.json half-written as its page lands, or still to come: read again, its pane
+    # then recorded.
+    _folder(tmp_path, "half", time.time(), '{"pane": "%')
+    assert scratch.record([_landed(tmp_path, "half")], states) == {"half"}
+    (tmp_path / "half" / "meta.json").unlink()
+    assert scratch.record([_landed(tmp_path, "half")], states) == {"half"}
+    (tmp_path / "half" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    assert recorded(name="half") == "s-writer"
+    # A page whose pane is never named is retried only for its window, then the search's.
+    _folder(tmp_path, "bare", time.time())
+    assert scratch.record([_landed(tmp_path, "bare")], states) == {"bare"}
+    scratch._first["bare", scratch.named(tmp_path, "bare")["inode"]] = (None, time.time() - 700)
+    assert scratch.record([_landed(tmp_path, "bare")], states) == set()
+    # An unattributed page revised with its index removed meanwhile is no first page.
+    _folder(tmp_path, "rev", time.time(), {"pane": "%7"})
+    _landed(tmp_path, "rev", arrived=False)
+    (tmp_path / "rev" / "index.html").unlink()
+    (tmp_path / "rev" / "meta.json").write_text(json.dumps({"pane": "%8", "updating": "x"}))
+    _landed(tmp_path, "rev", arrived=False)
+    (tmp_path / "rev" / "index.html").write_text("<title>again</title>")
+    assert recorded({"updating": ""}, "rev", arrived=False) is None
+    # A lone PDF lands by time alone, with no write for a scan to see: still recorded.
+    (tmp_path / "pdf").mkdir()
+    (tmp_path / "pdf" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    (tmp_path / "pdf" / "doc.pdf").write_bytes(b"%PDF")
+    assert scratch.record([_landed(tmp_path, "pdf")], states) == {"pdf"}
+    os.utime(tmp_path / "pdf" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    scratch.record([scratch.named(tmp_path, "pdf")], states)
+    assert scratch.named(tmp_path, "pdf")["session_id"] == "s-writer"
+    # A lone PDF seen finished, then replaced by a reviser (pending for a minute again), or
+    # first seen finished under a reviser's mark, is the search's.
+    (tmp_path / "pdf2").mkdir()
+    (tmp_path / "pdf2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    (tmp_path / "pdf2" / "doc.pdf").write_bytes(b"%PDF")
+    os.utime(tmp_path / "pdf2" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    _landed(tmp_path, "pdf2", arrived=False)
+    (tmp_path / "pdf2" / "meta.json").write_text(json.dumps({"pane": "%8"}))
+    (tmp_path / "pdf2" / "doc.pdf").write_bytes(b"%PDF again")
+    _landed(tmp_path, "pdf2", arrived=False)
+    os.utime(tmp_path / "pdf2" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    assert recorded(name="pdf2", arrived=False) is None
+    (tmp_path / "pdf3").mkdir()
+    (tmp_path / "pdf3" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    (tmp_path / "pdf3" / "doc.pdf").write_bytes(b"%PDF")
+    _landed(tmp_path, "pdf3")
+    os.utime(tmp_path / "pdf3" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    (tmp_path / "pdf3" / "meta.json").write_text(json.dumps({"pane": "%8", "updating": "x"}))
+    _landed(tmp_path, "pdf3", arrived=False)
+    assert recorded({"updating": ""}, "pdf3", arrived=False) is None
+    # Seen being made, then replaced under a reviser's mark (pending again), or landed
+    # with no pane and then marked: the search's, however the mark clears.
+    (tmp_path / "pdf4").mkdir()
+    (tmp_path / "pdf4" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    (tmp_path / "pdf4" / "doc.pdf").write_bytes(b"%PDF")
+    _landed(tmp_path, "pdf4")
+    (tmp_path / "pdf4" / "meta.json").write_text(json.dumps({"pane": "%8", "updating": "x"}))
+    (tmp_path / "pdf4" / "doc.pdf").write_bytes(b"%PDF again")
+    _landed(tmp_path, "pdf4", arrived=False)
+    (tmp_path / "pdf4" / "meta.json").write_text(json.dumps({"pane": "%8"}))
+    os.utime(tmp_path / "pdf4" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    assert recorded(name="pdf4", arrived=False) is None
+    _folder(tmp_path, "pdf5", time.time(), {})
+    _landed(tmp_path, "pdf5")
+    (tmp_path / "pdf5" / "meta.json").write_text(json.dumps({"pane": "%8", "updating": "x"}))
+    _landed(tmp_path, "pdf5", arrived=False)
+    assert recorded({"updating": ""}, "pdf5", arrived=False) is None
+    # A producer's first page in an orchestrator's pending folder, under its own mark
+    # (stamp, then finished): its writer's.
+    (tmp_path / "wip5").mkdir()
+    (tmp_path / "wip5" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    _landed(tmp_path, "wip5")
+    scratch_publish.stamp(tmp_path / "wip5" / "meta.json", {"pane": "%8", "updating": "first"})
+    _landed(tmp_path, "wip5", arrived=False)
+    (tmp_path / "wip5" / "index.html").write_text("<title>first</title>")
+    _landed(tmp_path, "wip5", arrived=False)  # two scans between its page and finished
+    _landed(tmp_path, "wip5", arrived=False)
+    meta5 = (tmp_path / "wip5" / "meta.json").read_text()
+    (tmp_path / "wip5" / "meta.json").write_text('{"pane": "%')  # finished() mid-write
+    _landed(tmp_path, "wip5", arrived=False)
+    (tmp_path / "wip5" / "meta.json").write_text(meta5)
+    _landed(tmp_path, "wip5", arrived=False)  # its mark read again before finished
+    scratch_publish.finished(tmp_path / "wip5" / "meta.json")
+    assert recorded(name="wip5", arrived=False) == "s-worker"
+    # A handoff's page replaced under another pane's mark before it settled: a reviser's.
+    (tmp_path / "wip6").mkdir()
+    (tmp_path / "wip6" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    _landed(tmp_path, "wip6")
+    (tmp_path / "wip6" / "meta.json").write_text(json.dumps({"pane": "%8", "updating": "a"}))
+    (tmp_path / "wip6" / "doc.pdf").write_bytes(b"%PDF")
+    _landed(tmp_path, "wip6", arrived=False)
+    (tmp_path / "wip6" / "meta.json").write_text(json.dumps({"pane": "%7", "updating": "b"}))
+    _landed(tmp_path, "wip6", arrived=False)
+    (tmp_path / "wip6" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    os.utime(tmp_path / "wip6" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    assert recorded(name="wip6", arrived=False) is None
+    # Or replaced, and its mark cleared, between two scans.
+    (tmp_path / "wip8").mkdir()
+    (tmp_path / "wip8" / "meta.json").write_text(json.dumps({"pane": "%9"}))
+    _landed(tmp_path, "wip8")
+    (tmp_path / "wip8" / "meta.json").write_text(json.dumps({"pane": "%8", "updating": "a"}))
+    (tmp_path / "wip8" / "doc.pdf").write_bytes(b"%PDF")
+    _landed(tmp_path, "wip8", arrived=False)
+    (tmp_path / "wip8" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    os.utime(tmp_path / "wip8" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    assert recorded(name="wip8", arrived=False) is None
+    # Or with its page removed while the other pane's mark is up.
+    (tmp_path / "wip7").mkdir()
+    (tmp_path / "wip7" / "meta.json").write_text(json.dumps({"pane": "%9"}))
+    _landed(tmp_path, "wip7")
+    (tmp_path / "wip7" / "meta.json").write_text(json.dumps({"pane": "%8", "updating": "a"}))
+    (tmp_path / "wip7" / "doc.pdf").write_bytes(b"%PDF")
+    _landed(tmp_path, "wip7", arrived=False)
+    (tmp_path / "wip7" / "doc.pdf").unlink()
+    (tmp_path / "wip7" / "meta.json").write_text(json.dumps({"pane": "%7", "updating": "b"}))
+    _landed(tmp_path, "wip7", arrived=False)
+    (tmp_path / "wip7" / "doc.pdf").write_bytes(b"%PDF again")
+    (tmp_path / "wip7" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    os.utime(tmp_path / "wip7" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    assert recorded(name="wip7", arrived=False) is None
+    # A page first seen with meta.json mid-write, then its index removed under a reviser's
+    # mark: no placeholder, so not the reviser's when the new index lands.
+    _folder(tmp_path, "gap", time.time(), '{"pane": "%')
+    _landed(tmp_path, "gap", arrived=False)
+    (tmp_path / "gap" / "index.html").unlink()
+    (tmp_path / "gap" / "meta.json").write_text(json.dumps({"pane": "%7", "updating": "x"}))
+    _landed(tmp_path, "gap", arrived=False)
+    (tmp_path / "gap" / "index.html").write_text("<title>new</title>")
+    assert recorded({"updating": ""}, "gap", arrived=False) is None
+    _folder(tmp_path, "gap2", time.time(), '{"pane": "%')  # the same with a lone PDF
+    (tmp_path / "gap2" / "index.html").rename(tmp_path / "gap2" / "doc.pdf")
+    _landed(tmp_path, "gap2", arrived=False)
+    (tmp_path / "gap2" / "doc.pdf").unlink()
+    (tmp_path / "gap2" / "meta.json").write_text(json.dumps({"pane": "%7", "updating": "x"}))
+    _landed(tmp_path, "gap2", arrived=False)
+    (tmp_path / "gap2" / "doc.pdf").write_bytes(b"%PDF")
+    (tmp_path / "gap2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    _landed(tmp_path, "gap2", arrived=False)  # pending for a minute
+    os.utime(tmp_path / "gap2" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    assert recorded(name="gap2", arrived=False) is None
+    # A folder first seen with its page already under a mark: nothing says who made it.
+    _folder(tmp_path, "midrev", time.time(), {"pane": "%8", "updating": "x"})
+    _landed(tmp_path, "midrev")
+    assert recorded({"updating": ""}, "midrev", arrived=False) is None
+    # A folder restored from the archive is an old page, however new to tmux-rc.
+    (tmp_path / ".archive").mkdir()
+    _folder(tmp_path / ".archive", "back", time.time(), {"pane": "%7"})
+    assert scratch.act(tmp_path, "unarchive", ["back"]) == ["back"]
+    assert recorded(name="back") is None
+    (tmp_path / ".archive" / "back2").mkdir()  # a lone PDF, rewritten just before
+    (tmp_path / ".archive" / "back2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    (tmp_path / ".archive" / "back2" / "doc.pdf").write_bytes(b"%PDF")
+    assert scratch.act(tmp_path, "unarchive", ["back2"]) == ["back2"]
+    _landed(tmp_path, "back2")  # pending for a minute
+    os.utime(tmp_path / "back2" / "doc.pdf", (time.time() - 120, time.time() - 120))
+    assert recorded(name="back2", arrived=False) is None
+    # One transcript read per session for all its folders.
+    greps.clear()
+    for name in ("one", "two"):
+        _folder(tmp_path, name, time.time(), {"pane": "%7"})
+    scratch.record([_landed(tmp_path, n) for n in ("one", "two")], states)
+    assert greps == ["s-writer"]
+
+
+def test_a_session_started_after_its_pane_was_named_is_not_the_writer(tmp_path, monkeypatch):
+    # The writer's pane, or its id after a tmux restart, runs another session moments later,
+    # which reads the page: well inside the allowance for a handoff, yet never its writer.
+    monkeypatch.setattr(scratch.expunge, "identify", lambda *_: SimpleNamespace(
+        session_id="s-next", start="0", harness="claude"))
+    monkeypatch.setattr(scratch, "written", lambda _s: {"tide-chart", "map"})
+    states, now = [{"pane_id": "%7", "tool": "claude", "birth": "1"}], time.time()
+    monkeypatch.setattr(scratch.tmux, "started_at", lambda _start: now - 30)
+    for name, named, writer in (("tide-chart", now - 60, None), ("map", now - 20, "s-next")):
+        _folder(tmp_path, name, named, {"pane": "%7"})
+        scratch.record([_landed(tmp_path, name)], states)
+        assert scratch.named(tmp_path, name)["session_id"] == writer
+
+
+def test_a_recorded_writer_outlasts_a_page_pending_again(tmp_path):
+    # A PDF just replaced, or an index removed for a moment, reads as a page still to land.
+    meta = {"pane": "%7", "agent_session": "s-writer", "agent_pane": "%7",
+            "generated": ["agent_session", "agent_pane"]}
+    for name, file in (("pdf", "doc.pdf"), ("gone", None)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "meta.json").write_text(json.dumps(meta))
+        if file:
+            (tmp_path / name / file).write_bytes(b"%PDF")
+        assert scratch.named(tmp_path, name)["pending"]
+        scratch_publish.stamp(tmp_path / name / "meta.json", {"pane": "%8"})
+        assert json.loads((tmp_path / name / "meta.json").read_text()) == {**meta, "pane": "%8"}
+
+
+def test_a_session_wrote_a_folder_only_if_its_transcript_names_it(tmp_path):
+    session = scratch.expunge.Session("claude", "w1", tmp_path, tmp_path / "index", 1, "0")
+    assert scratch.written(session) == set()  # no transcript yet
+    (tmp_path / "projects" / "p" / "w1").mkdir(parents=True)  # its subagents' dir
+    (tmp_path / "projects" / "p" / "w1.jsonl").write_text(
+        '{"cmd": "cat > $TMUXRC_SCRATCH_DIR/tide-chart/meta.json"}\n')
+    assert scratch.written(session) == {"tide-chart"}
+    (tmp_path / "projects" / "p" / "w1" / "subagents").mkdir()  # a worker built this one
+    (tmp_path / "projects" / "p" / "w1" / "subagents" / "agent-a.jsonl").write_text(
+        '{"cmd": "cat > $TMUXRC_SCRATCH_DIR/tide/meta.json"}\n')
+    assert scratch.written(session) == {"tide-chart", "tide"}
+    with (tmp_path / "projects" / "p" / "w1.jsonl").open("a") as f:
+        f.write('{"cmd": "cat > ${TMUXRC_SCRATCH_DIR}/map/index.html"}\n')
+    assert scratch.written(session) == {"tide-chart", "tide", "map"}
+
+
+def test_a_failed_transcript_read_is_tried_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(scratch.expunge, "identify", lambda *_: SimpleNamespace(
+        session_id="w", start="0", harness="claude"))
+    monkeypatch.setattr(scratch.expunge, "transcripts", lambda _s: [tmp_path / "w.jsonl"])
+    (tmp_path / "w.jsonl").write_text("idle")
+    answers = [None, {("w.jsonl", "map")}]  # a grep timed out, then answered
+    monkeypatch.setattr(agent_history, "mentions", lambda *_, **_kw: answers.pop(0))
+    root = tmp_path / "scratch"
+    root.mkdir()
+    _folder(root, "map", time.time(), {"pane": "%7"})
+    states = [{"pane_id": "%7", "tool": "claude", "birth": "1"}]
+    assert scratch.record([_landed(root, "map")], states) == {"map"}
+    assert scratch.record([_landed(root, "map")], states) == set()
+    assert scratch.named(root, "map")["session_id"] == "w"
+
+
+def test_an_unreadable_transcript_is_no_answer(tmp_path):
+    (tmp_path / "w.jsonl").write_text('{"cmd": "cat > $TMUXRC_SCRATCH_DIR/map/meta.json"}')
+    (tmp_path / "w.jsonl").chmod(0)
+    try:
+        if os.access(tmp_path / "w.jsonl", os.R_OK):
+            pytest.skip("root reads every file")
+        assert agent_history.mentions(scratch._MENTION, [str(tmp_path / "w.jsonl")],
+                                      strict=True) is None
+        assert agent_history.mentions(scratch._MENTION, [str(tmp_path / "w.jsonl")]) == set()
+    finally:
+        (tmp_path / "w.jsonl").chmod(0o600)
+
+
+def test_a_handed_off_codex_page_goes_to_its_worker_once_it_lands(tmp_path, monkeypatch):
+    # In progress, the search finds the orchestrator; the worker lands the page in the same
+    # folder, and the page's message box then asks again and reaches the worker.
+    writer = ["orch"]
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due: {
+        n: {"session_id": writer[0]} for n in due})
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        sid: {"session_id": sid, "harness": "codex", "running": {"thread": sid}} for sid in ids})
+    (tmp_path / "plan").mkdir()
+    (tmp_path / "plan" / "meta.json").write_text(json.dumps({"pane": "%6"}))
+    states = [{"pane_id": p, "tool": "codex", "session": "s"} for p in ("%6", "%44", "%45")]
+    where = {"orch": "%44", "worker": "%45"}
+    pane_of = lambda e: where[e["session_id"]]  # noqa: E731
+    assert scratch.maker(tmp_path, "plan", states, pane_of)["pane_id"] == "%44"
+    writer[0] = "worker"
+    (tmp_path / "plan" / "index.html").write_text("<title>plan</title>")
+    assert scratch.maker(tmp_path, "plan", states, pane_of)["pane_id"] == "%45"
+
+
+def test_a_search_leaves_a_new_page_to_its_pane_first(tmp_path, monkeypatch):
+    # The viewer asks before the recorder has read the pane: the search's answer routes
+    # in memory but is saved only once the page is past the recorder's window.
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due: {
+        n: {"session_id": "reader"} for n in due})
+    _folder(tmp_path, "map", time.time(), {"pane": "%7"})
+    _resolved(tmp_path)
+    assert "agent_session" not in json.loads((tmp_path / "map" / "meta.json").read_text())
+    _folder(tmp_path, "old", time.time() - 3600, {"pane": "%7"})
+    _resolved(tmp_path)
+    assert json.loads((tmp_path / "old" / "meta.json").read_text())["agent_session"] == "reader"
+
+
+def test_stamp_ignores_a_malformed_generated(tmp_path):
+    _folder(tmp_path, "digest", time.time(), {"agent_session": "a", "generated": True})
+    scratch_publish.stamp(tmp_path / "digest" / "meta.json", {"pane": "%8"})
+    assert json.loads((tmp_path / "digest" / "meta.json").read_text()) == {
+        "agent_session": "a", "pane": "%8"}
+
+
 def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
     asked, answer, searches = threading.Event(), threading.Event(), []
 
@@ -146,8 +534,9 @@ def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
         page = scratch.page(tmp_path, states, [], STYLE)  # answered while the search runs
         assert asked.wait(10)
         assert "tides" in page and "s:first" not in page
-        _folder(tmp_path, "late", time.time())  # landed meanwhile: searched for after
-        _folder(tmp_path, "later", time.time())  # and this one, in the same next search
+        old = time.time() - 3600  # past the recorder's window: a search's answer is saved
+        _folder(tmp_path, "late", old)  # landed meanwhile: searched for after
+        _folder(tmp_path, "later", old)  # and this one, in the same next search
         scratch.page(tmp_path, states, [], STYLE)
         assert sum(t.name == scratch.SEARCHER for t in threading.enumerate()) == 1
         before = scratch.tag(scratch.items(tmp_path), states)
@@ -160,7 +549,7 @@ def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
 
 
 def test_folders_of_one_name_are_searched_for_apart(tmp_path, monkeypatch):
-    now, searches = time.time(), []
+    now, searches = time.time() - 3600, []  # past the recorder's window
     monkeypatch.setattr(agent_history, "writers", lambda _p, due: searches.append(due) or {
         n: {"session_id": "old" if at < now - 50 else "new"} for n, at in due.items()})
     archived, live = tmp_path / ".archive", tmp_path

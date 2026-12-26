@@ -568,6 +568,40 @@ def test_unreadable_draft_keeps_push_waiting_until_finished(tmp_path, monkeypatc
     asyncio.run(scenario())
 
 
+def test_a_page_the_index_sees_land_has_its_writer_recorded(tmp_path, monkeypatch):
+    # The scan reads cards from the index, yet a new page's writer is still recorded, and
+    # one there before the first scan still is not.
+    root = tmp_path / "scratch"
+    _folder(root, "old", meta={"pane": "%1"})
+    monkeypatch.setattr(scratch, "_first", {})
+    monkeypatch.setattr(scratch, "_making", set())
+    monkeypatch.setattr(scratch.expunge, "identify", lambda *_: SimpleNamespace(
+        session_id="s-map", start="0", harness="claude"))
+    monkeypatch.setattr(scratch, "written", lambda _s: {"map", "old"})
+
+    async def scenario():
+        watcher = Watcher()
+        watcher.states = [{"pane_id": "%1", "tool": "claude", "birth": "1"}]
+        monkeypatch.setattr(watcher, "booted", lambda: True, raising=False)
+        index = ScratchIndex(root, debounce=30)
+        service, _sender = manager(tmp_path, watcher, [100.0])
+        service.scratch, service.scratch_index = root, index
+        index.start()
+        try:
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
+            service.landed()
+            _folder(root, "map", meta={"pane": "%1"})
+            index.refresh(["map"])
+            service.landed()
+            await asyncio.to_thread(service._recorder.join, 10)
+            assert scratch.load(root / "map" / "meta.json", {})["agent_session"] == "s-map"
+            assert "agent_session" not in scratch.load(root / "old" / "meta.json", {})
+        finally:
+            await index.stop()
+
+    asyncio.run(scenario())
+
+
 def test_push_manager_checks_pending_pages_across_scan_mode_switch(tmp_path, monkeypatch):
     root = tmp_path / "scratch"
     _folder(root, "wip", meta={"title": "Wip", "pane": "%1"}, page=None)
