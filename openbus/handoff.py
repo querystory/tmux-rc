@@ -225,10 +225,9 @@ def _turns(items: Iterator[tuple[str, str]]) -> list[tuple[str, str]]:
     return buf.finish()
 
 
-def evidence_kind(session: expunge.Session | None) -> str:
-    """What a handoff would read: "transcript" once the session has a turn, read only up to
-    that turn, else "screen"."""
-    paths = transcript_paths(session)
+def evidence_kind(session: expunge.Session | None, paths: list[Path]) -> str:
+    """What a handoff would read from the session's transcript_paths: "transcript" once they
+    hold a turn, read only up to that turn, else "screen"."""
     return "transcript" if paths and any(t.strip() for _, t in _items(session, paths)) \
         else "screen"
 

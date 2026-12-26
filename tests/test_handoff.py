@@ -118,7 +118,7 @@ def test_claude_codes_latest_compaction_summary_outlasts_the_newest_turns(tmp_pa
 def test_an_empty_compaction_summary_is_no_evidence(tmp_path):
     path = _jsonl(tmp_path / f"projects/p/{SID}.jsonl", [_gist(""), _gist("  ")])
     assert handoff._turns(handoff._claude_items(path)) == []
-    assert handoff.evidence_kind(_session(tmp_path)) == "screen"
+    assert handoff.evidence_kind(_session(tmp_path), [path]) == "screen"
 
 
 def test_a_correction_after_a_long_ask_is_kept():
@@ -531,20 +531,26 @@ def test_full_transcript_waits_for_a_whole_record_and_takes_no_linked_one(desk, 
 
 def test_full_transcript_moves_the_session_the_sheet_verified(desk, monkeypatch, tmp_path):
     shown, lookups, moved = desk.session, iter([desk.session, _session(tmp_path / "two")]), []
-    other = _jsonl(tmp_path / f"one/projects/q/{SID}.jsonl", CLAUDE_ROWS)
+
+    def copy(name, call):  # a copy of the conversation whose last tool call is still open
+        return _jsonl(tmp_path / f"one/projects/{name}/{SID}.jsonl", [_said("Check the pump"), {
+            "type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "1", "name": call, "input": {}}]}}])
+    chosen, other = copy("p", "Read"), copy("q", "Grep")
     os.utime(other, (1, 1))
     monkeypatch.setattr(expunge, "identify", lambda *_a: next(lookups, _session(tmp_path)))
     link = server.os.readlink
     monkeypatch.setattr(server.os, "readlink",
                         lambda p: str(tmp_path) if "/proc/" in str(p) else link(p))
-    monkeypatch.setattr(agent_move, "move", lambda s, *_a: (  # the other copy written meanwhile
-        moved.append(s.root), os.utime(other))[-1] or "t-1")
+    monkeypatch.setattr(agent_move, "to_codex", lambda log, *_a: (  # the other copy is written
+        moved.append(log), os.utime(other))[-1] or "t-1")
     monkeypatch.setattr(server, "_started", lambda *_a: True)
     monkeypatch.setattr(server.app.state.watcher, "carry_prs", lambda *_a: None, raising=False)
     assert desk.post("move", agent_token=desk.live.token).status_code == 200
-    assert moved == [shown.root.resolve()]
+    assert moved == [shown.root.resolve() / chosen.relative_to(tmp_path / "one")]
     first = desk.opened[0][0][2][-1]  # the moved agent's opening note
-    assert "/projects/p/" in first and "/projects/q/" not in first
+    assert str(moved[0]) in first and "Read" in first
+    assert "/projects/q/" not in first and "Grep" not in first
 
 
 def test_full_transcript_reads_the_last_record_as_each_importer_does(tmp_path):
