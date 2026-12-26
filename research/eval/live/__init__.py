@@ -20,6 +20,7 @@ import contextlib
 import itertools
 import json
 import os
+import re
 import subprocess
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -319,16 +320,19 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
     return trace
 
 
-def cases() -> list[dict]:
-    return json.loads((HERE / "cases.json").read_text())["cases"]
+def cases(path: Path = HERE / "cases.json") -> list:
+    """The file's case list; anything else in its place comes back as is, for the caller's
+    check to name."""
+    got = json.loads(path.read_text())
+    return got.get("cases") if isinstance(got, dict) else got
 
 
 def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     """Turn `n` (1-based) of a case against what the replay did: every send went to a pane
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
-    or corrected the assistant don't), and the reply holds each `answer` string. None where
-    the turn sets no expectation."""
+    or corrected the assistant don't), each send is one of `sent` whole, and the reply holds
+    each `answer` string. None where the turn sets no expectation."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
@@ -340,5 +344,20 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
-                     for t in texts) if {"carries", "omits"} & turn.keys() else None,
+                     and ("sent" not in turn or _whole(t) in map(_whole, turn["sent"]))
+                     for t in texts) if {"carries", "omits", "sent"} & turn.keys() else None,
+        # A send held to `sent` is a message delivered: submitted, not left drafted (a menu
+        # digit, which needs no Enter, is held by `carries`).
+        "submitted": all(f.get("submitted") for f in trace.of("typed", n))
+        if "sent" in turn else None,
     }
+
+
+def _whole(text: str) -> tuple[str, str]:
+    """A message to compare one whole: a relay's label ("From the ...") as written up to its
+    colon, and the rest without case, punctuation or spacing. It is for prose to agents;
+    nothing here checks a shell command exactly (`carries` ignores case too)."""
+    label, colon, rest = text.casefold().replace("\u2019", "'").partition(":")
+    if not (colon and label.startswith("from the ")):  # no relay label: all one message
+        label, rest = "", text.casefold().replace("\u2019", "'")
+    return label, " ".join(re.sub(r"[^\w\s']", " ", rest).split())
