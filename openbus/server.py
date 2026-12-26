@@ -3499,14 +3499,20 @@ if _scratch_dir:
             listed, states = _scratch_listing(), list(app.state.watcher.states)
             unresolved = [dict(i) for i in listed]
             drawn_from = partial(scratch.drawn_from, unresolved, states)
-            if _gallery.get("key") == (drawn_from(_gallery.get("panes", ())), publishing, booted):
+            if _gallery.get("key") == (drawn_from(_gallery.get("panes", ())), publishing, booted,
+                                       scratch_sidecars.shooting(unresolved)):
                 return unresolved
+            bound = scratch.load(scratch.BINDINGS, {})
             # Thumbnails only: a description is asked of the model for a visit (scratch_listing).
             page = scratch.page(Path(_scratch_dir), *_who(), partial(_sidecars, describe=False),
                                 _docs(), publishing=publishing, listed=listed, seen="LISTING_TAG")
             seen = str(hash(page))  # whatever its cards say changed, an open copy reloads
             panes = {i["pane"] for i in listed}  # as the cards name them now
-            _gallery.update(key=(drawn_from(panes), publishing, booted), panes=panes,
+            key = (drawn_from(panes), publishing, booted,
+                   {i["name"] for i in listed if i.get("shot") == "pending"})  # as its cards say
+            # A card moved to another pane meanwhile may be drawn in its old one: draw again.
+            moved = scratch.load(scratch.BINDINGS, {}) != bound
+            _gallery.update(key=None if moved else key, panes=panes,
                             drawn=(f"seen={seen}".join(page.rsplit("seen=LISTING_TAG", 1)),
                                    seen))  # its script's, after every card
         return unresolved
