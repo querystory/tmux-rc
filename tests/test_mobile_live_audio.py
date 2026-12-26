@@ -222,6 +222,15 @@ class Context {
   }
   createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
   createGain() { return {gain: {}, connect() {}, disconnect() {}}; }
+  // Playback: each source records when it was scheduled and whether it was stopped.
+  createBuffer(_channels, length, rate) {
+    return {duration: length / rate, getChannelData: () => new Float32Array(length)};
+  }
+  createBufferSource() {
+    const source = {connect() {}, stop() { this.stopped = true; },
+      start(at) { this.startedAt = at; }};  // not .at: the code under test must set that
+    (this.sources ||= []).push(source); return source;
+  }
 }
 class Socket {
   static OPEN = 1; static CLOSED = 3;
@@ -269,7 +278,7 @@ const sandbox = {document, window, navigator, caches, Response, AudioContext: Co
     }
     pause() {this.paused = true; this.onpause?.();}
   },
-  URLSearchParams, location: {protocol: 'https:', host: 'test'},
+  URLSearchParams, atob, location: {protocol: 'https:', host: 'test'},
   localStorage: {getItem() {}, setItem() {}},
   setTimeout: (fn, ms) => {timers.add(Object.assign(fn, {ms})); return fn;},
   clearTimeout: (fn) => timers.delete(fn)};
@@ -963,3 +972,35 @@ def test_a_waiting_card_keeps_the_chat_reconnecting():
   assert.match(status(), /disconnected/);
 })().catch(error => {console.error(error); process.exitCode = 1;});
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_the_user_speaking_drops_the_backlog_and_nothing_that_keeps_pace():
+    """The phone queued seconds of voice behind what it was playing and, told nothing when the
+    user talked over it, played them all out. Told the user is speaking, it drops what is
+    queued past a moment from now, keeps what is playing, and plays on from there; with no
+    backlog, or while muted, it drops nothing."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening'})});
+const ctx = contexts[0], tenth = Buffer.alloc(3200).toString('base64');  // 100 ms at 16 kHz
+const say = (type, data) => sockets[0].onmessage({data: JSON.stringify(
+  data ? {type, data, sample_rate: 16000} : {type})});
+ctx.currentTime = 0;
+for (let i = 0; i < 40; i++) say('audio', tenth);  // four seconds queued after a stall
+ctx.currentTime = 0.4;
+say('user_speaking');
+const kept = ctx.sources.filter((s) => !s.stopped);
+assert.deepEqual(kept.map((s) => Math.round(s.startedAt * 10)), [0, 1, 2, 3, 4, 5, 6, 7]);
+say('audio', tenth);  // the next words follow what plays, not the dropped four seconds
+assert.ok(Math.abs(ctx.sources.at(-1).startedAt - 0.8) < 1e-9);
+// Audio keeping pace (no backlog) loses nothing, and a muted phone drops nothing.
+const playing = () => ctx.sources.filter((s) => !s.stopped).length;
+ctx.currentTime = 0.75; let before = playing();
+say('user_speaking');
+assert.equal(playing(), before);
+for (let i = 0; i < 20; i++) say('audio', tenth);  // a backlog again
+await document.getElementById('voice-mute').onclick();
+before = playing(); say('user_speaking');
+assert.equal(playing(), before);
+""")
