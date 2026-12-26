@@ -209,19 +209,26 @@ async function check(out) {
       if (frames.length !== count || frames.some(([got, asked]) => got !== (viewport === PHONE ? PHONE.width : asked))) {
         failures.push(`${name}: frames ${JSON.stringify(frames)} ([rendered, asked] px), expected ${count}`);
       }
-      if (count === 2) {
-        const shown = await page.$$eval("#stage iframe", (fs) => fs.map((f) => f.dataset.v)), asked = data.variants.slice(0, 2).map((v) => String(v.name));
-        if (String(shown) !== String(asked)) failures.push(`${name}: shows ${shown}, expected ${asked}`);
-      }
+      // What each frame drew, by the variant its own script saw: a missing snapshot has none.
+      const draws = async (...asked) => {
+        let drawn;
+        for (const end = Date.now() + 5000; Date.now() < end; await page.waitForTimeout(100)) {
+          drawn = await Promise.all((await page.$$("#stage iframe")).map(async (f) => (await f.contentFrame()).evaluate(() => window.MOCK?.variant)))
+            .catch(() => []); // a frame replaced meanwhile
+          if (JSON.stringify(drawn) === JSON.stringify(asked)) return;
+        }
+        failures.push(`${name}: drew ${JSON.stringify(drawn)}, expected ${JSON.stringify(asked)}`);
+      };
+      const names = data.variants.map((v) => v.name);
+      await draws(...(count === 2 ? names.slice(0, 2) : [names.find((v) => name === `phone-${v}`) ?? names[0]]));
       // On a phone each option is a tap, the first one last: it starts picked.
       if (name === "phone-hidden" && several) {
         const buttons = page.locator("#options button");
         if (await buttons.count() !== data.variants.length) failures.push(`${name}: ${await buttons.count()} option buttons, expected ${data.variants.length}`);
         else for (const [i, v] of [...data.variants.entries()].reverse()) {
           await buttons.nth(i).tap();
-          await page.waitForFunction(([n, v]) => document.querySelectorAll("#options button")[n].ariaPressed === "true"
-            && document.querySelector("#stage iframe").dataset.v === v, [i, String(v.name)], { timeout: 5000 })
-            .catch(() => failures.push(`${name}: a tap did not show ${v.name}`));
+          await draws(v.name);
+          if (await buttons.nth(i).getAttribute("aria-pressed") !== "true") failures.push(`${name}: ${v.name} drawn, its button not pressed`);
         }
       }
       console.log(`shot ${path.join(dir, name)}.png`);

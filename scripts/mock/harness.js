@@ -155,7 +155,6 @@ function boot(M) {
     } else cap.textContent = `${v.label}: ${v.description || ""}`;
     iframe.style.width = fig.style.width = phone.matches ? "100%" : `${width}px`; // the caption may not widen it
     iframe.title = v.label;
-    iframe.dataset.v = v.name; // for mock-check: labels may repeat
     fig.append(cap, iframe);
     const text = await script(v.script);
     if (M.live) {
