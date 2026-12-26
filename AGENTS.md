@@ -163,8 +163,8 @@ It is served by `scripts/demo_server.py`, which is the daemon's own FastAPI app 
 watcher, history database and tmux seam swapped out, rather than a separate mock of the
 API. That is deliberate: a hand-written mock drifts from the real routes and silently
 stops showing what users see, while this one breaks loudly when a route changes shape.
-Mutations answer `{"ok": true}` without running, and tmux is unplugged, so it can never
-reach a real pane.
+Mutations answer `{"ok": true}` without running (but for Scratch's and PR holds' own temp
+copies), and tmux is unplugged, so it can never reach a real pane.
 
 - `make screenshots` shoots the set in `scripts/screenshots.mjs` into `.screenshots/` and
   refreshes the README and website (`website-*`) images in `docs/img/`. Only those are

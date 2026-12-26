@@ -7,7 +7,8 @@ This is openbus.server's own FastAPI app — its routes, static mount, middlewar
 History.query — with three things swapped out: the watcher (a fixed fleet instead of
 tmux), the history database (a seeded temp file instead of ~/.local/state, plan limits
 included, so no real account is read or polled), and every mutation (answered
-{"ok": true} without running a handler). tmux itself is unplugged
+{"ok": true} without running a handler, but for those on the demo's own temp copies: Scratch's
+Archive and Delete, and a PR's hold). tmux itself is unplugged
 at the subprocess seam, so nothing served from here can read or touch a real pane.
 """
 from __future__ import annotations

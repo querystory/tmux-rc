@@ -234,3 +234,26 @@ def test_the_cap_counts_only_what_the_user_can_merge_and_shows_with_none_overdue
     assert not sent  # none is overdue: no push
     nudge.hold("example-org/shop", 2, "a", "no", None)
     assert nudge.shown is None  # back under the cap
+
+
+def test_the_latest_hold_decides_whatever_head_it_was_made_on(tmp_path):
+    nudge, _ = _nudge(tmp_path, [20 * H])
+    held = lambda head: nudge.annotate({"prs": [_pr(1, head=head)]})["prs"][0]["held"]  # noqa: E731
+    nudge.hold("example-org/shop", 1, "a", "Waits on another team", None)
+    nudge.hold("example-org/shop", 1, "b", "", None)  # released on b
+    assert held("b") is None and held("c") is None  # a push since does not revive the Not yet
+    release = merge_nudge.load(nudge.store, {})["holds"][-1]
+    assert release["until"] == release["at"]  # to a daemon from before releases, an over Later
+    nudge.hold("example-org/shop", 1, "c", "Again", None)
+    nudge.hold("example-org/shop", 1, "c", "", 30 * H)  # a Later over the Not yet, then a push
+    assert held("c")["kind"] == "later" and held("d") is None
+
+
+def test_a_later_on_an_old_head_keeps_the_new_one_counted(tmp_path, monkeypatch):
+    monkeypatch.setattr(merge_nudge, "CAP", 0)
+    nudge, _ = _nudge(tmp_path, [20 * H])
+    _look(nudge, _pr(1, head="b"), _pr(2))
+    nudge.hold("example-org/shop", 1, "a", "", 25 * H)  # a page still showing a
+    assert merge_nudge.load(tmp_path / "work-cap.json", {})["ready"] == 2
+    nudge.hold("example-org/shop", 1, "a", "Waits on another team", None)  # a Not yet: any head
+    assert merge_nudge.load(tmp_path / "work-cap.json", {})["ready"] == 1

@@ -62,9 +62,9 @@ def _kept(holds: list[dict]) -> list[dict]:
 
 
 def _last(holds: list[dict], p: dict) -> dict | None:
-    """The latest hold on the PR, over or not: a held one on any head, else one on its head."""
-    return next((h for h in reversed(holds) if h["pr"] == _key(p)
-                 and (h["kind"] == "held" or h["head"] == p["head"])), None)
+    """The PR's latest hold, over or not, if it applies: a held one on any head, else on its own."""
+    h = next((h for h in reversed(holds) if h["pr"] == _key(p)), None)
+    return h if h and (h["kind"] == "held" or h["head"] == p["head"]) else None
 
 
 class Nudge:
@@ -82,19 +82,21 @@ class Nudge:
 
     def hold(self, repo: str, number: int, head: str, reason: str, until: float | None) -> dict:
         """Record the user's hold on a PR at `head`: "later" until `until`, "held" with a reason,
-        or, with neither, its release."""
+        or, with neither, its release (an over Later to a daemon from before releases)."""
         pr = f"{repo.lower()}#{number}"
         with self._lock:  # out of what was told, too: back, however soon, it is news again
-            held = {"pr": pr, "head": head, "reason": reason.strip(),  # stamped in the order saved
-                    "at": self.clock(), "until": until,
-                    "kind": "later" if until else "held" if reason.strip() else "released"}
             if until is not None and until <= self.clock():
                 raise ValueError("that time has passed")
+            kind = "later" if until else "held" if reason.strip() else "released"
+            held = {"pr": pr, "head": head, "reason": reason.strip(),  # stamped in the order saved
+                    "at": self.clock(), "until": self.clock() if kind == "released" else until,
+                    "kind": kind}
             self._change(lambda data: {**data, "holds": _kept([*data.get("holds", []), held]),
                                        "told": [t for t in data.get("told", [])
                                                 if t != f"{pr}@{head}"]})
             # Out of the Needs-you item now; the push, and a release's return, are the next check's.
-            self._show(*([p for p in ps if held["kind"] == "released" or _key(p) != pr]
+            self._show(*([p for p in ps if kind == "released" or _key(p) != pr
+                          or (kind == "later" and p["head"] != head)]
                          for ps in (self._due, self._ready)))
         return held
 

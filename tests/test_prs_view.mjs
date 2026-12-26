@@ -356,13 +356,19 @@ test("the folded sidebar shows the merge nudge as an icon that fits, with its wo
 test("a tap on the merge nudge lands on its first PR's Not yet, and a hold there takes it out of the count", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await browser.startDemo(undefined, { TMUXRC_MERGE_NUDGE_HOURS: "12", TMUXRC_WORK_CAP: "10" });
   try {
-    const page = await demo.open(browser.PHONE, "light", "#filter=attention"), nudge = page.locator("#nudge");
+    const page = await demo.open(browser.PHONE, "light", "#view=prs"), nudge = page.locator("#nudge");
+    await page.locator(".prs-view article").first().waitFor();
+    await page.getByRole("searchbox", { name: "Find a pull request" }).fill("nothing like it"); // a search left behind, and the list kept
+    await page.goto(page.url().replace(/#.*/, "#filter=attention"));
     await nudge.locator("b").waitFor();
     const before = await nudge.locator("b").textContent(), first = (await nudge.locator("span").textContent()).match(/^#(\d+)/)[1];
     await nudge.click();
     const line = page.locator("article", { hasText: `#${first}` }), box = line.locator(".pr-hold textarea");
     await box.waitFor();
-    assert.ok(await box.isVisible() && await line.locator(".pr-hold").getByRole("button", { name: "Hold" }).isVisible());
+    await page.waitForTimeout(300); // past the frame it scrolls in
+    const { y, height } = await box.boundingBox();
+    assert.ok(y >= 0 && y + height <= browser.PHONE.height, `${y} + ${height}`); // in view, not only shown
+    assert.ok(await line.locator(".pr-hold").getByRole("button", { name: "Hold" }).isVisible());
     await box.fill("Waits on another team's release");
     await line.locator(".pr-hold").getByRole("button", { name: "Hold" }).click();
     await line.locator(".pr-chips", { hasText: "Held: Waits on another team's release" }).waitFor();
