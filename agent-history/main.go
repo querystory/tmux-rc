@@ -195,13 +195,16 @@ func hook(harness []string) {
 		detach(append([]string{"reconcile"}, harness...)...)
 		return
 	}
+	// SubagentStop names the subagent's own transcript beside its parent's: only the
+	// subagent finished, and the parent's own Stop indexes the parent.
 	var in struct {
-		TranscriptPath string `json:"transcript_path"`
+		TranscriptPath      string `json:"transcript_path"`
+		AgentTranscriptPath string `json:"agent_transcript_path"`
 	}
 	if json.NewDecoder(os.Stdin).Decode(&in) != nil || in.TranscriptPath == "" {
 		return
 	}
-	detach("index", in.TranscriptPath)
+	detach("index", cmp.Or(in.AgentTranscriptPath, in.TranscriptPath))
 }
 
 // noDetach is set by tests, whose executable is the test binary.

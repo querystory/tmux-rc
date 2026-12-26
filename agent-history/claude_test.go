@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -313,6 +316,93 @@ func TestASessionInTwoAccountsIsIndexedOnceFromTheNewerCopy(t *testing.T) {
 		newer, _ := os.Stat(copies[1])
 		if !info.ModTime().Equal(newer.ModTime()) {
 			t.Fatalf("run %d: entry not built from the newer copy (or rebuilt from the older)", run)
+		}
+	}
+}
+
+// fullRead is ReadClaude with no saved progress to resume.
+func fullRead(t *testing.T, path string) []byte {
+	t.Helper()
+	dir := os.Getenv("AGENT_HISTORY_DIR")
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	defer os.Setenv("AGENT_HISTORY_DIR", dir)
+	s, err := ReadClaude(path)
+	must(t, err)
+	return Render(s)
+}
+
+func resumedRead(t *testing.T, path string) []byte {
+	t.Helper()
+	s, err := ReadClaude(path)
+	must(t, err)
+	return Render(s)
+}
+
+// A transcript read as it grows, cut anywhere (mid-line included), resumes to the
+// entry a full read gives, for a session and a subagent.
+func TestReadClaudeResumes(t *testing.T) {
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	resumeFrom = 0
+	defer func() { resumeFrom = 1 << 20 }()
+	lines := strings.SplitAfter(transcript+subagentTranscript, "\n")
+	lines = lines[:len(lines)-1]
+	for seed := range 6 {
+		rng := rand.New(rand.NewPCG(uint64(seed), 0))
+		var b strings.Builder
+		for i := range 200 {
+			l := lines[rng.IntN(len(lines))]
+			b.WriteString(strings.Replace(l, `:00Z"`, fmt.Sprintf(`:%02dZ"`, i%60), 1))
+		}
+		data := b.String()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "sess-1.jsonl")
+		if seed%2 == 1 {
+			path = filepath.Join(dir, "sess-1", "subagents", "agent-a1.jsonl")
+			must(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		}
+		f, err := os.Create(path)
+		must(t, err)
+		for at := 0; at < len(data); {
+			next := min(len(data), at+1+rng.IntN(2000))
+			_, err := f.WriteString(data[at:next])
+			must(t, err)
+			at = next
+			if got, want := resumedRead(t, path), fullRead(t, path); !bytes.Equal(got, want) {
+				t.Fatalf("seed %d at %d: resumed\n%s\nfull\n%s", seed, at, got, want)
+			}
+		}
+		f.Close()
+	}
+}
+
+// A transcript cut short, rewritten in place or replaced is read again from the start.
+func TestReadClaudeRereadsChangedFile(t *testing.T) {
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	resumeFrom = 0
+	defer func() { resumeFrom = 1 << 20 }()
+	_, path := writeSession(t)
+	other := strings.ReplaceAll(transcript, "fix live mode", "fix dead mode")
+	for name, change := range map[string]func(){
+		"truncated": func() { must(t, os.Truncate(path, 100)) },
+		"rewritten": func() {
+			f, err := os.OpenFile(path, os.O_WRONLY, 0)
+			must(t, err)
+			_, err = f.WriteString(other)
+			must(t, err)
+			_, err = f.WriteString(`{"type":"pr-link","prUrl":"https://github.com/o/r/pull/2"}` + "\n")
+			must(t, err)
+			f.Close()
+		},
+		"replaced": func() {
+			must(t, os.WriteFile(path+".new", []byte(other+other), 0o600))
+			must(t, os.Rename(path+".new", path))
+		},
+	} {
+		must(t, os.WriteFile(path, []byte(transcript), 0o600))
+		resumedRead(t, path)
+		change()
+		if got, want := resumedRead(t, path), fullRead(t, path); !bytes.Equal(got, want) {
+			t.Fatalf("%s: resumed\n%s\nfull\n%s", name, got, want)
 		}
 	}
 }
