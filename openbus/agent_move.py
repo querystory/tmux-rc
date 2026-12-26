@@ -42,11 +42,12 @@ FILES, CALLS, LINE, PATHS = 20, 5, 200, 4096  # changed files; open calls; chara
 
 
 def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | None,
-         busy: Callable[[str], bool]) -> str:
+         busy: Callable[[str], bool], logs: list[Path] | None = None) -> str:
     """Carry session `s` to agent `to` on the account at `target`; the new session's id.
     `agent` is the target's executable, run on `path` (the tmux session's PATH); `busy`
-    says whether a thread id is running on the target (an earlier move's, appended to)."""
-    if not (logs := _logs(s)):
+    says whether a thread id is running on the target (an earlier move's, appended to).
+    `logs`: the transcripts() already chosen, for the note to name the same."""
+    if not (logs := transcripts(s) if logs is None else logs):
         raise LookupError("this session has no transcript to move yet")
     if to == "codex":
         return to_codex(logs[0], agent, target, cwd, path, busy)
@@ -54,18 +55,31 @@ def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | No
 
 
 def _logs(s: Session) -> list[Path]:
-    """The session's transcript: one file, or a Codex thread's rollout, then its later segments."""
-    return sorted((p for p in files(s, s.root) if p.suffix == ".jsonl" and p.is_file()),
+    """What a move carries: Claude's newest copy of the session (another may sit in a second
+    project dir), or a Codex thread's rollout, then its later segments."""
+    logs = sorted((p for p in files(s, s.root) if p.suffix == ".jsonl" and p.is_file()),
                   key=lambda p: p.name)
+    return [max(logs, key=lambda p: p.stat().st_mtime)] if s.harness == "claude" and logs else logs
 
 
-def note(s: Session, cwd: str, path: str | None) -> str:
+def transcripts(s: Session) -> list[Path]:
+    """_logs, refused if one is a link, which could carry another conversation under this
+    one's name, or resolves out of the account."""
+    logs = confined(_logs(s), s.root)
+    if any(p.is_symlink() for p in logs):
+        raise ValueError("a transcript is a link, not the file itself")
+    return logs
+
+
+def note(s: Session, cwd: str, path: str | None, logs: list[Path] | None = None) -> str:
     """The moved session's first message: what carried over from `s`, where its full transcript
     is, how `cwd` stands in git (run on `path`), and to check and then wait, as the old pane may
     still be at work there. It goes on a command line, which any local user can read: paths,
     git's file names and tool names, never the conversation. The source's id is only ever inside
-    a path, as a whole argument would read as that session running (accounts.running)."""
-    logs, agent = _logs(s), NAMES[s.harness]  # none, if the session was deleted since it was read
+    a path, as a whole argument would read as that session running (accounts.running). `logs`:
+    the ones moved; else none, if the session was deleted since it was read."""
+    logs = [p for p in (_logs(s) if logs is None else logs) if os.path.isfile(p)]  # never raises
+    agent = NAMES[s.harness]
     shown = logs[:]
     while len(shown) > 1 and len(os.fsencode("\n".join(map(str, shown)))) > PATHS:
         del shown[0]

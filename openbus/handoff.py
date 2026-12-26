@@ -22,8 +22,8 @@ from .agents import AGENTS, PROCESS_TOOLS
 from .classify import _load_prompt
 
 BRIEF_BYTES = 10_000  # well below side_by_side.PROMPT_BYTES (12 KB) and tmux's 16 KB argv cap
-# What the model is sent, under 160k characters (~40k tokens): the first ask, the person's
-# later messages (the newest that fit) and the newest turns.
+# What the model is sent, under 160k characters (~40k tokens): the first ask, the latest
+# compaction summary, the person's later messages (the newest that fit) and the newest turns.
 TURN_CHARS = 8_000
 RECENT_TURNS = 12
 HUMAN_TURN_CHARS = 4_000
@@ -37,6 +37,7 @@ COMPACT_TIMEOUT_S = 90.0  # a ~40k-token read takes longer than a pane's
 # The agents a handoff can start: those that keep an opening prompt interactive (agents.js).
 TARGETS = tuple(key for key, a in AGENTS.items() if "prompt" in a)
 _VENDOR = {"claude": "Anthropic", "codex": "OpenAI", "gemini": "Google"}
+SUMMARY = "summary of the earlier conversation"  # a role: Claude Code's compaction of the turns
 
 
 def label(agent: str) -> str:
@@ -105,13 +106,19 @@ def live_agent(pane: tmux.Pane) -> LiveAgent | None:
     return native[0] if wrapper and len(native) == 1 else agent
 
 
-def _iter_json_lines(path: Path) -> Iterator[dict]:
-    """Stream JSON objects in bounded reads, draining >MAX_JSONL_LINE blobs in 64 KiB chunks."""
+def _iter_json_lines(path: Path, blobs: bool = False, ended: bool = False,
+                     ) -> Iterator[dict | None]:
+    """Stream JSON objects in bounded reads, draining >MAX_JSONL_LINE blobs in 64 KiB chunks:
+    with `blobs`, each whole one as None; with `ended`, only newline-ended records."""
     with contextlib.suppress(OSError), path.open("rb") as f:
         while raw := f.readline(MAX_JSONL_LINE + 1):
             if len(raw) > MAX_JSONL_LINE:
                 while not raw.endswith(b"\n") and (raw := f.readline(65_536)):
                     pass
+                if blobs and (raw or not ended):
+                    yield None
+                continue
+            if ended and not raw.endswith(b"\n"):
                 continue
             with contextlib.suppress(ValueError):
                 if isinstance(row := json.loads(raw.decode("utf-8", errors="replace")), dict):
@@ -129,11 +136,13 @@ def _clip(role: str, text: str, cap: int) -> str:
 
 class _Turns:
     """Chooses the turns to send while streaming them, so a long transcript is never held: the
-    first, the newest RECENT_TURNS, and before those the person's newest messages that fit."""
+    first, the latest SUMMARY, the newest RECENT_TURNS, and before those the person's newest
+    messages that fit."""
 
     def __init__(self) -> None:
         self._role, self._text, self._count, self._chars = "", "", 0, 0
         self._first: list[tuple[int, str, str]] = []
+        self._summary: list[tuple[int, str, str]] = []
         self._human: deque[tuple[int, str, str]] = deque()
         self._recent: deque[tuple[int, str, str]] = deque()
 
@@ -141,7 +150,7 @@ class _Turns:
         """Append to the open turn, or start the next when the role changes."""
         if not (text := text.strip()):
             return
-        if role != self._role or role == "user":  # each of the person's messages on its own
+        if role != self._role or role != "assistant":  # each message of the person's on its own
             self._flush()
             self._role = role
         elif self._text:
@@ -153,7 +162,10 @@ class _Turns:
             return
         turn = (self._count, self._role, self._text)
         self._count, self._text = self._count + 1, ""
-        (self._recent if turn[0] else self._first).append(turn)
+        if turn[1] == SUMMARY:  # only the latest, whatever came after it
+            self._summary = [turn]
+            return
+        (self._recent if self._first else self._first).append(turn)
         if len(self._recent) <= RECENT_TURNS:
             return
         n, role, text = self._recent.popleft()
@@ -165,8 +177,8 @@ class _Turns:
 
     def finish(self) -> list[tuple[str, str]]:
         self._flush()
-        return [(role, text) for _, role, text in sorted([*self._first, *self._human,
-                                                          *self._recent])]
+        return [(role, text) for _, role, text in sorted([*self._first, *self._summary,
+                                                          *self._human, *self._recent])]
 
 
 def _claude_items(path: Path) -> Iterator[tuple[str, str]]:
@@ -177,8 +189,7 @@ def _claude_items(path: Path) -> Iterator[tuple[str, str]]:
         if e.get("isSidechain") or e.get("isMeta"):
             continue
         if e.get("isCompactSummary"):  # what Claude Code compacted: the earlier turns' gist
-            yield "assistant", "[Summary of the earlier conversation]\n" + (
-                transcript._words(content) or "")  # noqa: SLF001
+            yield SUMMARY, transcript._words(content) or ""  # noqa: SLF001
         if e.get("type") == "user" and transcript._typed(e):  # noqa: SLF001 - shared predicate
             yield "user", transcript._words(content) or ""  # noqa: SLF001
         elif e.get("type") == "user" and isinstance(content, list):
@@ -214,25 +225,27 @@ def _turns(items: Iterator[tuple[str, str]]) -> list[tuple[str, str]]:
     return buf.finish()
 
 
-def evidence_kind(session: expunge.Session | None) -> str:
-    """What a handoff would read: "transcript" once the session has a turn, read only up to
-    that turn, else "screen"."""
-    paths = transcript_paths(session)
+def evidence_kind(session: expunge.Session | None, paths: list[Path]) -> str:
+    """What a handoff would read from the session's transcript_paths: "transcript" once they
+    hold a turn, read only up to that turn, else "screen"."""
     return "transcript" if paths and any(t.strip() for _, t in _items(session, paths)) \
         else "screen"
 
 
 def transcript_paths(session: expunge.Session | None) -> list[Path]:
-    """The identified Claude or Codex session's transcripts, refused if one links out of its
-    account: Claude's newest copy (another is in a second project dir), or every Codex rollout."""
-    if not session:
-        return []
-    paths = sorted((p for p in accounts.files(session, session.root)
-                    if p.suffix == ".jsonl" and p.is_file()), key=lambda p: p.name)
-    accounts.confined(paths, session.root)
-    if session.harness == "claude" and paths:
-        paths = [max(paths, key=lambda p: p.stat().st_mtime)]
-    return paths
+    """The identified Claude or Codex session's transcripts, the ones Full transcript moves."""
+    return agent_move.transcripts(session) if session else []
+
+
+def movable(harness: str, paths: list[Path]) -> bool:
+    """Whether Full transcript has a message to carry in `paths`, read as the move reads: a
+    Claude record only once it ends its line, and one too long to hold here (an inline
+    image) taken for a message unread."""
+    claude = harness == "claude"
+    message = agent_move._message if claude else (  # noqa: SLF001
+        lambda r: any(kind or body for _, kind, body, _ in agent_move.codex_items([r])))
+    return any(r is None or message(r) for p in paths
+               for r in _iter_json_lines(p, blobs=True, ended=claude))
 
 
 def extract_source(
@@ -244,8 +257,9 @@ def extract_source(
     paths = transcript_paths(session)
     turns = _turns(_items(session, paths)) if paths else []
     screen = "" if turns else tmux.capture_pane(pane.id, SCREEN_LINES)[-SCREEN_CHARS:]
-    return Source(harness, pane.cwd, _clean_line(title, 120), tuple(paths), tuple(turns), screen,
-                  tuple(dict.fromkeys(prs or ())))
+    # A screen brief names no transcript: the sheet told the person only the screen is read.
+    return Source(harness, pane.cwd, _clean_line(title, 120), tuple(paths) if turns else (),
+                  tuple(turns), screen, tuple(dict.fromkeys(prs or ())))
 
 
 def _data(tag: str, body: str) -> str:

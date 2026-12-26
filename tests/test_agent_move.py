@@ -367,6 +367,22 @@ def test_the_note_names_only_the_calls_still_open(tmp_path):
     assert agent_move._open_calls(_rollout(tmp_path / "b.jsonl", open_call, asked)) == []
 
 
+def test_the_note_names_the_copy_that_was_moved(tmp_path):
+    root = tmp_path / ".claude"
+    for n, (name, call) in enumerate([("old-dir", "Grep"), ("new-dir", "Bash")]):
+        log = _rollout(root / "projects" / name / f"{TID}.jsonl",
+                       _spoke({"type": "tool_use", "id": "1", "name": call}, role="assistant"))
+        os.utime(log, (n, n))
+    s = expunge.Session("claude", TID, root, tmp_path, 0, "")
+    moved = agent_move.transcripts(s)
+    assert moved == [log]
+    os.utime(root / "projects/old-dir" / log.name)  # written to after the import
+    note = agent_move.note(s, str(tmp_path), None, moved)
+    assert "new-dir" in note and "Bash" in note and "old-dir" not in note and "Grep" not in note
+    log.unlink()  # gone by the time the note is written: never a path to search
+    assert "transcript is gone" in agent_move.note(s, str(tmp_path), None, moved)
+
+
 def test_the_note_stays_short_and_one_line_per_name(tmp_path, monkeypatch):
     day = tmp_path / ".codex/sessions/2026/10/09"
     for n in range(1, 8):

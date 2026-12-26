@@ -2990,9 +2990,12 @@ def move_session(pane_id: str, body: MoveBody, request: Request):
 def _move(pane_id: str, body: MoveBody, request: Request):
     detail = f"dir={body.dir[:120]!r} agent={body.agent}"
     try:
-        if body.agent_token:  # from the handoff sheet: the agent it showed, still in front
-            _handoff_source(pane_id, body.birth, body)
-        pane, s, _ = _pane_session(pane_id, body.birth, body.session_id)
+        if body.agent_token:  # from the handoff sheet: the session, agent and account it showed
+            pane, _, s, _ = _handoff_source(pane_id, body.birth, body)
+            _require(s and body.agent not in (None, s.harness), 409,
+                     "the sheet carries a told conversation to the other agent only")
+        else:
+            pane, s, _ = _pane_session(pane_id, body.birth, body.session_id)
         cwd = os.readlink(f"/proc/{s.pid}/cwd")
     except HTTPException as e:
         _refuse(request, "move_session", detail, e.status_code, e.detail)
@@ -3023,8 +3026,9 @@ def _move(pane_id: str, body: MoveBody, request: Request):
             def busy(sid):
                 return accounts.running(replace(s, harness=to, root=target, session_id=sid),
                                         target)
+            logs = agent_move.transcripts(s)  # the ones the note names too
             moved = replace(s, harness=to, root=target, session_id=agent_move.move(
-                s, to, target, cwd, shutil.which(agent, path=path) or agent, path, busy))
+                s, to, target, cwd, shutil.which(agent, path=path) or agent, path, busy, logs))
         elif not body.resume_existing:
             copied = accounts.copy_session(s, target, replace=body.replace)
         elif not accounts.resumable(accounts.confined(accounts.files(s, target), target)):
@@ -3040,7 +3044,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _audit(request, "move_session", pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise HTTPException(500, "the session could not be copied: nothing was kept") from e
     argv = [*accounts.RESUME[to], moved.session_id,
-            *([agent_move.note(s, cwd, path)] if to != s.harness else [])]  # its first message
+            *([agent_move.note(s, cwd, path, logs)] if to != s.harness else [])]  # first message
     try:  # the copy stays: the session can still be resumed there by hand
         new = tmux.new_window(pane.session, f"{agent} on {profile['name']}"[:40],
                               accounts.command(to, profile["dir"], argv), cwd=cwd)
@@ -3151,10 +3155,12 @@ def handoff_options(pane_id: str, birth: str):
     """The agents this pane's work can move to, and what would be read from it."""
     pane, live, session, account = _handoff_source(pane_id, birth)
     try:  # its type only: it may hold a path
-        size = sum(p.stat().st_size for p in handoff.transcript_paths(session))
-        kind = handoff.evidence_kind(session)
+        paths = handoff.transcript_paths(session)
+        size = sum(p.stat().st_size for p in paths)
+        kind = handoff.evidence_kind(session, paths)
     except (OSError, ValueError) as e:
         raise HTTPException(409, f"the transcript can't be read ({type(e).__name__})") from e
+    native = handoff.movable(live.tool, paths)  # however little of it a brief could read
     vendor, path = None, _session_path(pane.session)
     with suppress(ValueError, RuntimeError):  # a misconfigured endpoint: Full transcript stays
         vendor = handoff.daemon_vendor()
@@ -3165,8 +3171,7 @@ def handoff_options(pane_id: str, birth: str):
         "source_account": account,
         "evidence_kind": kind,
         "size": size,
-        "native_targets": [{"claude": "codex", "codex": "claude"}[live.tool]]
-        if kind == "transcript" else [],
+        "native_targets": [{"claude": "codex", "codex": "claude"}[live.tool]] if native else [],
         "daemon_vendor": vendor,
         "targets": [{
             "key": key, "label": handoff.label(key), "vendor": handoff.vendor(key),
