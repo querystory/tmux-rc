@@ -365,39 +365,47 @@ class _Opening(HTMLParser):
 
 class _Headings(BlockProcessor):
     """GitHub's headings: # then a space or the line's end ("#123 tracks it" is prose), indented
-    up to three spaces, or less than a list item's text right after its list. Told apart as
-    blocks are parsed, so raw HTML and code keep their text."""
+    up to three spaces, and not inside a list item (indented to its text). Told apart as blocks
+    are parsed, so raw HTML and code keep their text."""
 
-    @staticmethod
-    def _at(parent, block: str) -> tuple[int, int, str] | None:
-        """The block's first heading: its line, level and text."""
-        most = {"ul": 1, "ol": 2}.get(parent[-1].tag if len(parent) else "", 3)
+    def __init__(self, parser):
+        super().__init__(parser)
+        self.items = []  # the text indents of the list items open in the document so far
+
+    def _at(self, parent, block: str) -> tuple[tuple[int, int, str] | None, list[int]]:
+        """The block's first heading (its line, level and text), and the items open after it."""
+        items = list(self.items) if parent is self.parser.root else []  # a nested block's own
         for n, line in enumerate(block.split("\n")):
             bare = line.lstrip(" ")
             indent, level = len(line) - len(bare), len(bare) - len(bare.lstrip("#"))
-            text = bare[level:]
-            if indent <= most and 0 < level < 7 and text[:1] in ("", " ", "\t"):
-                text = text.strip()
-                bare = text.rstrip("#")  # closing #s, only apart from the text
-                return n, level, bare.rstrip() if bare[-1:] in ("", " ", "\t") else text
+            heading = 0 < level < 7 and bare[level:level + 1] in ("", " ", "\t")
             digits = len(bare) - len(bare.lstrip("0123456789"))
-            mark = digits + 1 if 0 < digits < 10 and bare[digits:digits + 1] in (".", ")") else (
-                bare[:1] in ("-", "*", "+"))
-            item = bare[mark:]
-            if mark and item[:1] == " ":  # a list item: its text's indent bounds a heading's
-                most = min(indent + mark + min(len(item) - len(item.lstrip(" ")), 4) - 1, 3)
-            elif not n and indent <= most:  # the list ended before this block
-                most = 3
-        return None
+            mark = digits + 1 if 0 < digits < 10 and bare[digits:digits + 1] in (".", ")") and (
+                not n or items or bare[:digits].lstrip("0") == "1") else bare[:1] in ("-", "*", "+")
+            item = bare[mark:] if mark and bare[mark:mark + 1] == " " else None  # 2. only opens
+            if not n or heading or item is not None:  # a list, or a prose line, after a blank
+                items = [i for i in items if i <= indent]  # ends the items it is left of
+            if heading and not items and indent <= 3:
+                text = bare[level:].strip()
+                bare = text.rstrip("#")  # closing #s, only apart from the text
+                return (n, level, bare.rstrip() if bare[-1:] in ("", " ", "\t") else text), []
+            if item is not None:
+                items.append(indent + mark + min(len(item) - len(item.lstrip(" ")), 4))
+        return None, items
 
     def test(self, parent, block):
-        return self._at(parent, block) is not None
+        found, items = self._at(parent, block)
+        if found is None and parent is self.parser.root:
+            self.items = items
+        return found is not None
 
     def run(self, parent, blocks):
         lines = blocks.pop(0).split("\n")
-        n, level, text = self._at(parent, "\n".join(lines))
+        n, level, text = self._at(parent, "\n".join(lines))[0]
         if n:
             self.parser.parseBlocks(parent, ["\n".join(lines[:n])])
+        if parent is self.parser.root:
+            self.items = []
         SubElement(parent, f"h{level}").text = text
         if after := "\n".join(lines[n + 1:]):
             blocks.insert(0, self.looseDetab(after) if self.parser.state.isstate("looselist")
