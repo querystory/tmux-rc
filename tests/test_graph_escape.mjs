@@ -27,6 +27,7 @@ test("Escape closes the graph's card before anything else, and is docked Chat's 
     await page.focus("#chat-input");
     await page.keyboard.press("Escape");
     assert.ok(await card(), "Escape in docked Chat leaves the graph's card open");
+    assert.ok(!await chat(), "and closes Chat");
   } finally {
     await api.close();
   }
