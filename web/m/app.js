@@ -1989,7 +1989,7 @@ function showPanes() {
   for (const [id, e] of ending) if (!e.done && !listed.has(id)) panes.push({ ...e.pane, ending: e.label });
   noteSessions(panes);
 }
-const leavePane = (id) => { if (stillOnPane(location.hash, id) && !holdsPage(id)) navigate(null, "summary", { mode: "replace" }); };
+const leavePane = (id) => { if (launched?.id === id) launched = null; if (stillOnPane(location.hash, id) && !holdsPage(id)) navigate(null, "summary", { mode: "replace" }); };
 // Kill or expunge a pane's window. The window as last seen is greyed while the request runs;
 // what then hides for good is what the server says it killed, since tmux listed those in the
 // kill's own command (a split moved in or out meanwhile is counted right). Errors are rethrown

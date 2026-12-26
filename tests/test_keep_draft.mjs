@@ -26,6 +26,10 @@ async function launched(viewport = demo.PHONE) {
     });
     await p.route("**/api/windows", (r) => r.fulfill({ json: { ok: true, pane_id: "%99" } }));
     await p.route("**/api/panes/%2599/**", async (r) => {
+      if (r.request().url().includes("/compose")) {
+        for (let i = 0; fake.sending && i < 100; i++) await new Promise((done) => setTimeout(done, 200));
+        return r.fulfill({ status: 404, json: { detail: "pane not found" } }).catch(() => {});
+      }
       if (!r.request().url().includes("/live")) return r.fulfill({ json: { ok: true, killed: [["%99", null]] } });
       fake.asked++;
       await new Promise((done) => setTimeout(done, 200));
@@ -39,6 +43,10 @@ async function launched(viewport = demo.PHONE) {
   return { page, fake };
 }
 const type = async (page, text = PROMPT) => { await page.click("#reply"); await page.keyboard.type(text); };
+const kill = async (page) => {
+  await page.click("#pane-menu-button"); await page.click("#kill-pane");
+  await page.click('dialog[open] button:has-text("Kill")');
+};
 const onPane = (page) => page.evaluate(() => location.hash.includes("99"));
 const says = (page, id, want) => page.waitForFunction(([i, t]) => document.getElementById(i).textContent === t, [id, want]);
 
@@ -95,10 +103,43 @@ test("the terminal's word that a pane is gone blocks Send while state still list
   assert.equal(await page.getAttribute("#send", "aria-disabled"), "true");
   fake.live = 200; fake.held = false;
   await says(page, "draft-status", "Draft");
-  await page.click("#pane-menu-button"); await page.click("#kill-pane");
-  await page.click('dialog[open] button:has-text("Kill")');
+  await kill(page);
   await says(page, "draft-status", GONE);
   assert.equal(await page.textContent("#reply"), PROMPT);
+  await page.context().close();
+});
+
+test("Kill while a message is going keeps the page, and the text comes back when the send fails", { skip }, async () => {
+  const { page, fake } = await launched(demo.WIDE);
+  await type(page);
+  fake.sending = true;
+  await page.click("#send");
+  await page.waitForFunction(() => !document.getElementById("reply").textContent);
+  await kill(page);
+  await says(page, "pane-title", "Pane unavailable"); // killed before state ever listed it
+  fake.sending = false;
+  await says(page, "draft-status", GONE);
+  assert.ok(await onPane(page));
+  assert.equal(await page.textContent("#reply"), PROMPT);
+  await page.context().close();
+});
+
+test("a hidden page stops asking after its launch, and asks again once shown", { skip }, async () => {
+  const { page, fake } = await launched();
+  const hide = (hidden) => page.evaluate((h) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => h });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  const asks = async () => {
+    const before = fake.asked;
+    for (let i = 0; i < 3; i++) { await page.clock.fastForward(2500); await page.waitForTimeout(500); }
+    return fake.asked - before;
+  };
+  assert.ok(await asks() > 0);
+  await hide(true); await page.waitForTimeout(500);
+  assert.equal(await asks(), 0);
+  await hide(false);
+  assert.ok(await asks() > 0);
   await page.context().close();
 });
 
