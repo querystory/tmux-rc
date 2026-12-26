@@ -903,23 +903,25 @@ def test_a_branch_is_pushable_where_there_is_a_remote_it_is_not_on(client, repo,
     assert sbs.facts(run, 1)["pushable"] is False
     git(repo, "init", "-q", "--bare", str(tmp_path / "far"))
     git(repo, "remote", "add", "origin", str(tmp_path / "far"))
-    looks = []  # all of a look's git calls share one ask for tmux's PATH
-    monkeypatch.setattr(T, "server_path", lambda real=T.server_path: looks.append(1) or real())
-    assert sbs.facts(run, 1)["pushable"] is True
-    assert len(looks) == 1
-    git(repo, "push", "-q", "origin", run["entries"][1]["branch"])
-    assert sbs.facts(run, 1)["pushable"] is False
-    looks.clear()
+    looks, daemon = [], os.environ["PATH"]  # a look's git calls share one ask for tmux's PATH
     real, at = subprocess.run, shutil.which("git")
-    def bare(argv, env, **kw):  # git gets no PATH, found where it was before
-        assert "PATH" not in env
-        return real([at, *argv[1:]], env=env, **kw)
-    with monkeypatch.context() as m:  # tmux can't say, nor can the daemon: still one look
-        m.setattr(T, "server_path", lambda: looks.append(1))
-        m.delenv("PATH", raising=False)
-        m.setattr(sbs.subprocess, "run", bare)
+    def on(m, path, ask):  # every git call of a look runs on `path`, after one `ask` of tmux
+        m.setattr(T, "server_path", lambda: looks.append(1) or ask)
+        m.setattr(sbs.subprocess, "run", lambda argv, env, **kw: (
+            env.get("PATH") == path or pytest.fail(f"git on {env.get('PATH')}"),
+            real([at, *argv[1:]], env=env, **kw))[1])
+    with monkeypatch.context() as m:
+        on(m, f"/tmux/bin{os.pathsep}{daemon}", f"/tmux/bin{os.pathsep}{daemon}")
+        assert sbs.facts(run, 1)["pushable"] is True
+    git(repo, "push", "-q", "origin", run["entries"][1]["branch"])
+    with monkeypatch.context() as m:  # tmux can't say: the daemon's own
+        on(m, daemon, None)
         assert sbs.facts(run, 1)["pushable"] is False
-    assert len(looks) == 1
+    with monkeypatch.context() as m:  # nor can the daemon: git gets none
+        m.delenv("PATH")
+        on(m, None, None)
+        assert sbs.facts(run, 1)["pushable"] is False
+    assert len(looks) == 3
 
 
 def test_hooks_never_see_the_daemons_keys(client, repo, tmp_path, monkeypatch):
