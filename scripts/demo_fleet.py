@@ -847,7 +847,7 @@ def seed_history(history: History) -> History:
     # One transaction: ~28k rows committed (and fsynced) one by one take minutes, long past
     # the demo server's start-up wait. The class's durable connect comes back after.
     db = sqlite3.connect(history.path)
-    history.connect = lambda: nullcontext(db)
+    history.connect = lambda **_: nullcontext(db)
     for i in range(n):
         alive, run, need, walk = _counts(i, n, rng, walk)
         if i in gaps:
