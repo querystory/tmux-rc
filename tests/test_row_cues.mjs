@@ -65,6 +65,15 @@ test("a row says its state, session and account once, each where there are sever
       const [reply, snooze] = await Promise.all(["Reply", "Snooze"].map((label) => ask.getByRole("button", { name: label }).boundingBox()));
       assert.equal(reply.y, snooze.y);
 
+      // Two Claude accounts of one colour, the palette being six: the row names its own.
+      await page.route("**/api/accounts", async (route) => {
+        const response = await route.fetch(), data = await response.json();
+        for (const p of data.profiles) p.color = 0;
+        await route.fulfill({ response, json: data });
+      });
+      await page.reload();
+      await claude.locator(".acct-badge", { hasText: name }).waitFor();
+
       await page.setViewportSize({ width: 320, height: 700 }); // a long reset time leaves the name room, and is all there
       await row("blocked").locator(".badge").waitFor(); // visible
       const [title, resets] = await Promise.all(["strong", ".badge"].map((part) => row("blocked").locator(part).evaluate((el) => [el.clientWidth, el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, el.textContent])));

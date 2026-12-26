@@ -199,7 +199,7 @@ list was busy and few sessions fit. Each fact is now said once, by the thing tha
 
 They sit on the right because the filter does too: open it and the same dot stands beside the
 account's name, which is where a colour is explained (an agent with one signed-in account
-has a dot in neither). The two share one style, so they cannot
+has a dot in neither, and two that share one of the six colours are named on their rows). The two share one style, so they cannot
 drift apart.
 
 The icons line up with the search pill, which gives the text the width the gutter took. The
