@@ -958,12 +958,22 @@ def screen_offers(offers: object, text: str) -> list[str]:
     whole = [_one_line(o) for o in listed if isinstance(o, str)]
     # The final turn above any unsent draft: from its first bullet after the user's last row
     # (the top when the view holds no such row); none once the user typed after it. What
-    # the agent said in it leaves out tool output (its ⎿ rows), Claude Code's notices.
+    # the agent said in it leaves out tool output and Claude Code's notices: a ⎿ row and the
+    # rows indented past it, which are its own lines or its wrapped rest in a narrow pane.
     above = _below_turn(visible, 0)
     typed = max((m.end() for m in _USER_ROW_RE.finditer(above)), default=0)
     start = ("\n" + above).find("\n● ", typed) if typed else 0
     turn = above[start:] if start >= 0 else ""
-    said = "\n".join(row for row in turn.split("\n") if not row.lstrip().startswith("⎿"))
+    rows, output = [], None  # output: the column of the ⎿ whose block we are in
+    for row in turn.split("\n"):
+        indent = len(row) - len(row.lstrip())
+        if row.lstrip().startswith("⎿"):
+            output = indent
+        elif output is not None and row.strip() and indent <= output:
+            output = None
+        if output is None:
+            rows.append(row)
+    said = "\n".join(rows)
     # A reply is the user's own words for the final message's ask ("merge PR #5144" for
     # "Approvals to merge PR #5385 and PR #5144"), read off one paragraph (_invited). A
     # `! command` the agent wrote without its "!" is in what it said in the final turn,

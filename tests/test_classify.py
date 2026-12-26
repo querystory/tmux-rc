@@ -86,6 +86,13 @@ def test_offers_are_the_models_text_held_to_the_screen():
     # A command only a notice above the final message names is no offer.
     notice = "  ⎿  1 action blocked · /permissions to review\n\n● Allow it and I'll finish.\n\n❯ "
     assert classify_mod.screen_offers(["! /permissions"], notice) == []
+    # Nor one a notice in the final turn names, wrapped in a narrow pane or not; a message
+    # after it still hands its command over.
+    for gap in (" ", "\n     ", "\n\n     "):
+        turn = f"❯ go\n\n● Trying.\n  ⎿  1 action blocked ·{gap}/permissions to review\n\n"
+        said = f"{turn}● Allow it, then run make tea with !.\n\n❯ "
+        assert classify_mod.screen_offers(["! /permissions", "! make tea"], said) == [
+            "! make tea"]
     # A bare command alone on its rows is handed over, notes on background agents below
     # included; the same command in an older turn is not.
     final = '● Ready:\n\n  make tea\n\n● Agent "brew" finished · 1m\n\n❯ '
