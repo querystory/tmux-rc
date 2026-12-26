@@ -145,7 +145,9 @@ def _sync(root: Path, name: str, web: Path | None) -> bool:
     with tempfile.TemporaryDirectory(dir=store().parent) as tmp:  # beside the record: never
         # a /tmp tmpfs, which fills apart from the disk
         with held:  # (stamp) between the check and the export; released before any upload
-            card = scratch.named(root, name)  # a job superseded (out, or in again) does nothing
+            # Re-read disk under the folder lock so a cached card never publishes an
+            # in-progress revision or a folder unpublished since the last watch batch.
+            card = scratch.named(root, name, fresh=True)
             if not (_copyable(card) if web else not (card and card["publish"])):
                 return False
             if web:
@@ -198,7 +200,7 @@ def _copyable(card: dict | None) -> bool:
 def publish(root: Path, name: str, web: Path) -> str:
     """Copy the folder's current version to the target; its URL. Only while it is opted in
     and not being revised: a job queued before an unpublish or an update copies nothing."""
-    if not _copyable(card := scratch.named(root, name)):
+    if not _copyable(card := scratch.named(root, name, fresh=True)):
         raise SystemExit(f"{name} is not published, has no index, or is being updated: it "
                          "is copied once it is ready")
     with _alone():
@@ -231,7 +233,7 @@ def stamp(meta: Path, fields: dict) -> None:
     writer is dropped, so the worker's pane is recorded. Whether it has a page is scratch's
     own call (a report.html published without an index is one). Read and written under
     opt()'s lock, so an Unpublish made meanwhile is never undone by a stale read."""
-    card = scratch.read(meta.parent.parent, meta.parent)
+    card = scratch.read(meta.parent.parent, meta.parent, fresh=True)
     paged = bool(card) and not card["pending"]
     with scratch.locked(meta.parent):
         old = scratch.load(meta, {})
@@ -270,13 +272,14 @@ def opt(root: Path, name: str, on: bool) -> str:
     for at in () if on else (root, scratch.archive(root)):
         scratch.rewrite(at / name / "meta.json", at, lambda m: _without(
             m, "publish", "publish_failed") if {"publish", "publish_failed"} & m.keys() else None)
-        if (scratch.named(at, name) or {}).get("publish"):
+        if (scratch.named(at, name, fresh=True) or {}).get("publish"):
             raise ValueError(f"{at / name / 'meta.json'} could not be rewritten")
     return there
 
 
 def _refused(root: Path, name: str, on: bool) -> str | None:
-    if not scratch.folder_name(name) or (on and not _indexed(scratch.named(root, name))):
+    if not scratch.folder_name(name) or (on and not _indexed(
+            scratch.named(root, name, fresh=True))):
         return f"{name} is not a folder of {root} with an index.html or index.md"
     return None
 
@@ -321,7 +324,7 @@ def ready(root: Path, name: str, web: Path, tell) -> None:
     failed: copy it again if it is published and not being revised. A failed one is tried
     again a wait after it failed, or after its last retry finished, the wait doubling each
     time; its failure is not pushed again: the user was told once."""
-    if not _copyable(card := scratch.named(root, name)):
+    if not _copyable(card := scratch.named(root, name, fresh=True)):
         return
     if not card["publish_failed"]:
         _retries.pop(name, None)
