@@ -258,6 +258,7 @@ def test_a_run_answers_only_while_its_conversation_may_be_in_its_pane(client, re
             ({"running": {"pid": 0}}, True),  # Codex's daemon holds it, and names no pane
             ({"running": {"pid": int(e["birth"]), "tmux_pane": e["pane"]}}, True),
             ({"running": {"pid": 1, "tmux_pane": "%77"}}, False),  # resumed elsewhere
+            ({"running": {"pid": 1}}, False),  # resumed in a terminal outside tmux
             ({"running": {"pid": 1, "tmux_pane": e["pane"]}}, False),  # that id, another server's
             ({"harness": "claude"}, False)):  # stopped: that pane's agent began another
         asked.clear()

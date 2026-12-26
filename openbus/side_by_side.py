@@ -886,11 +886,12 @@ def owner(page: dict, states: list[dict], entries: list[dict], indexed, live) ->
 
 def _left(entry: dict, pane: str, birth: str) -> bool:
     """Whether a conversation (agent_history.get's entry) is known not to be in `pane`: it
-    stopped, as when the agent there began another, or runs in another pane. Where nobody can
+    stopped, as when the agent there began another, or runs elsewhere. Where nobody can
     tell (no binary, Antigravity, a thread Codex's daemon holds), it is not known to."""
     if running := entry.get("running"):
-        # By its process: another tmux server has a pane of the same id.
-        return bool(running.get("tmux_pane")) and tmux.running_pane(running, birth) != pane
+        # By its process, where one is named (pid 0: Codex's daemon holds the thread): another
+        # tmux server has a pane of the same id, and one outside tmux names no pane at all.
+        return bool(running.get("pid")) and tmux.running_pane(running, birth) != pane
     return bool(entry) and not entry.get("running_unknown")
 
 
