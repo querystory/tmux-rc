@@ -271,6 +271,8 @@ def _host_tool(pane: Pane) -> str | None:
         return None
     group = proc_stat(pane.pid)[5:6] if hosted else []  # the terminal's foreground group
     tty = pane.tty if pane.current_command in SHELLS else None
+    if (hosted and not group) or tty == "":  # unreadable: no evidence of what is in front
+        return None
     names = {p: program(p) for p in _members(pane.pid, *group, tty=tty)}
     agents = {p: PROCESS_TOOLS[name] for p, name in names.items()
               if name in (PROCESS_TOOLS if hosted else {"omp"})}

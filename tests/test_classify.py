@@ -335,6 +335,19 @@ def test_host_tool_walks_only_the_foreground_group(monkeypatch, command, title, 
     assert r["tool"] == tool
 
 
+@pytest.mark.parametrize(("command", "stat", "tty"), [
+    ("node", "", TTY), ("sh", "", TTY),  # the foreground group can't be read
+    ("sh", "10 (x) S 1 10 10 0 10", ""),  # no terminal path, and stdin can't be read either
+])
+def test_host_tool_needs_foreground_evidence(monkeypatch, command, stat, tty):
+    monkeypatch.setattr(classify_mod, "processes", lambda _pid: ["10"])
+    monkeypatch.setattr(classify_mod, "proc_stdin", lambda _pid: "")
+    monkeypatch.setattr(tmux, "proc_read",
+                        lambda _pid, name: "codex\0" if name == "cmdline" else stat)
+    pane = Pane("work", "0", "bash", "0", "%0", command, "x", "/x", pid="10", tty=tty)
+    assert classify_mod._host_tool(pane) is None
+
+
 @pytest.mark.parametrize("parsed", [
     {"tool": "omp", "activity": "waiting", "waiting_on": "external"},
     {"tool": "omp", "activity": "idle", "subagents": [{"label": "a", "state": "running"}]},

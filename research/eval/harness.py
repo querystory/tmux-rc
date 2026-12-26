@@ -129,6 +129,7 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
         current_command=sample.current_command,
         title=sample.title or sample.name,
         pid="0" if procs else "",
+        tty="/dev/pts/0",
     )
     with patch.dict(os.environ, {
         "TMUXRC_SUMMARY_LANGUAGE": sample.summary_language or "",
