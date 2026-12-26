@@ -243,7 +243,7 @@ const liveSession = (() => {
 })();
 
 function draft(id = active) {
-  if (!drafts.has(id)) drafts.set(id, new Composer(() => { text($("draft-status"), "Draft"); updateComposer(); }, notice));
+  if (!drafts.has(id)) drafts.set(id, new Composer(() => { if (id === active) text($("draft-status"), "Draft"); updateComposer(); }, notice));
   return drafts.get(id);
 }
 
@@ -2053,7 +2053,7 @@ async function pollState(signal) {
       const local = { ...data, panes: statePanes.filter((p) => !onPeer(p)) }; // Stop, Resume and comparisons act on this machine only
       stale.update(local); sideBySide.update(local);
       if (!document.hidden) { refreshHistory(); refreshCached(); }
-      pruneDrafts();
+      restoreDrafts(); pruneDrafts();
       stateStale = !!data.stale;
       const stalled = machines.filter((m) => m.stale).map((m) => m.name).join(", "); // a peer's watcher
       text($("connection"), data.stale || stalled ? "Stalled" : "Live");
@@ -2096,6 +2096,39 @@ function pruneDrafts() {
     value.files.forEach((_, chip) => URL.revokeObjectURL(chip.src));
     drafts.delete(id);
   }
+}
+// Typed drafts outlive a reload of this tab: stored only as the page goes (so nothing sent or
+// emptied since can come back) and taken out as the next one starts, each to wait for its pane.
+// Held to the pane's birth, so a recycled id never gets another agent's text; a pane not listed
+// has none to hold it to, and a file can't be stored: those are lost, and Reload says so.
+const SAVED_DRAFTS = "tmuxrc-drafts";
+const dropSaved = () => { try { sessionStorage.removeItem(SAVED_DRAFTS); } catch {} };
+let savedDrafts = []; // [pane id, birth, text]
+try { savedDrafts = JSON.parse(sessionStorage.getItem(SAVED_DRAFTS)) || []; } catch {}
+dropSaved();
+// Returns the composers whose whole draft a reload now brings back.
+function saveDrafts() {
+  const saved = [...savedDrafts], whole = new Set();
+  for (const [id, value] of [...drafts, ...renderSidebar.drafts]) {
+    const pane = panes.find((p) => p.pane_id === id), segments = value.segments();
+    if (!pane?.birth || pane.secret) continue; // at a password prompt, as pruneDrafts
+    const typed = segments.map((s) => s.text || "").join("");
+    if (typed) saved.push([id, pane.birth, typed]);
+    if (!segments.some((s) => s.file)) whole.add(value);
+  }
+  try { sessionStorage.setItem(SAVED_DRAFTS, JSON.stringify(saved)); return whole; }
+  catch { dropSaved(); return new Set(); } // no room, or no storage: all of it is lost
+}
+function restoreDrafts() {
+  savedDrafts = savedDrafts.filter(([id, birth, saved]) => {
+    const pane = panes.find((p) => p.pane_id === id);
+    if (pane?.birth === birth && !pane.secret) {
+      const { editor } = draft(id), typed = draft(id).segments();
+      draft(id).replace([{ text: saved }, ...typed.length ? [{ text: "\n" }] : [], ...typed]);
+      if (document.activeElement === editor) { getSelection().selectAllChildren(editor); getSelection().collapseToEnd(); }
+    }
+    return !pane;
+  });
 }
 function updateComposer() {
   if (!active) return;
@@ -3525,8 +3558,8 @@ function scratchNews(news = []) {
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done"
 window.addEventListener("online", () => { startState(); restartDetail(); });
-window.addEventListener("pageshow", () => { startState(); restartDetail(); fitViewport(); });
-window.addEventListener("pagehide", () => { stateController?.abort(); detailController?.abort(); });
+window.addEventListener("pageshow", () => { dropSaved(); startState(); restartDetail(); fitViewport(); });
+window.addEventListener("pagehide", () => { saveDrafts(); stateController?.abort(); detailController?.abort(); });
 // A link shared to the app, by Android's share sheet (the manifest's share_target) or an iOS
 // Shortcut opening /m?url=…: the list is the picker, and route() hands it to the pane picked.
 // A draft link holds 500 characters (url-state.js linkDraft): a longer one is refused, not cut.
@@ -3552,8 +3585,8 @@ for (const [id, kind] of [["chat", "chat"], ["live-mode", "voice"]]) {
 }
 document.documentElement.classList.add("booted"); // icons in, chrome placed: unveil (style.css)
 let assetVersion = loadedAssetVersion(import.meta.url);
-function hasDrafts() {
-  return !!shared || [...drafts.values(), ...renderSidebar.drafts.values(), ...viewerDrafts.values()].some((value) => value.files.size || value.editor.textContent.length);
+function hasDrafts(kept = new Set()) { // kept: those a reload brings back
+  return !!shared || [...drafts.values(), ...renderSidebar.drafts.values(), ...viewerDrafts.values()].some((value) => !kept.has(value) && (value.files.size || value.editor.textContent.length));
 }
 function observeVersion(version) {
   if (typeof version !== "string" || !version) return;
@@ -3566,7 +3599,8 @@ function observeVersion(version) {
 }
 $("reload-update").onclick = () => {
   if (busy()) return;
-  if ((hasDrafts() || live.isActive()) && !confirm("Reload now? Unsent drafts will be discarded and Live Mode will end.")) return;
+  const lost = [hasDrafts(saveDrafts()) && "Attached files, and drafts that can't be kept, will be discarded.", live.isActive() && "Live Mode will end."].filter(Boolean);
+  if (lost.length && !confirm(`Reload now? ${lost.join(" ")}`)) return dropSaved();
   location.reload();
 };
 setInterval(() => { if (!document.hidden) live.refresh(); }, VERSION_POLL_MS);
