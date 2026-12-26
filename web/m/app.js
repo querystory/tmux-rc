@@ -1763,7 +1763,7 @@ function renderLinks(el, links, chevron = false, changes = {}) {
     anchor.innerHTML = '<span></span><small></small><img alt="" loading="lazy" hidden><b class="link-state" hidden></b>' + (chevron ? licon("chevron", 16) : "");
     return anchor;
   }, (anchor, link) => {
-    if (facts.get(link)) return prEntries.paint(anchor, facts.get(link), `${el.id} ${active}`, el.id === "ask-link" ? {} : { from: prs.merge(facts.get(link)) }); // a question has its own answers
+    if (facts.get(link)) return prEntries.paint(anchor, facts.get(link), `${el.id} ${active}`, el.id === "ask-link" ? {} : { from: prs.merge(facts.get(link)), acts: prs.below(facts.get(link)) }); // a question has its own answers
     const host = new URL(link.href).host, img = anchor.querySelector("img"), state = anchor.querySelector(".link-state");
     anchor.href = link.href;
     text(anchor.querySelector("span"), plain(link.text || host));
