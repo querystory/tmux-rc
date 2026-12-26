@@ -25,8 +25,8 @@ def test_api_docs_flag_parses(monkeypatch, setting, enabled):
 def test_api_docs_opt_in(enabled):
     # Server config is read at import; a child keeps each case independent of the
     # suite's shared app without starting the daemon or calling external services.
-    # An explicit value prevents any checkout .env from silently opting the test in.
-    env = {**os.environ, "TMUXRC_API_DOCS": "1" if enabled else ""}
+    # An explicit value keeps any checkout .env out; an opt-out word, not just empty.
+    env = {**os.environ, "TMUXRC_API_DOCS": " On " if enabled else "false"}
     probe = """
 import json
 from fastapi.testclient import TestClient

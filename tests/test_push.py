@@ -1095,6 +1095,7 @@ def test_a_recent_read_held_up_delays_no_alert(tmp_path, monkeypatch):
     def recent():  # held up on a folder's lock, say
         started.set()
         held.wait(10)
+        ran.append("recent")
         return []
     service, _sender = manager(tmp_path, Watcher(), [100.0])
     service.scratch, service.recent = tmp_path, recent
@@ -1110,6 +1111,7 @@ def test_a_recent_read_held_up_delays_no_alert(tmp_path, monkeypatch):
                     break
                 await asyncio.sleep(0.01)
             assert started.is_set() and ran.count("evaluate") >= 2 and "landed" in ran
+            assert "recent" not in ran  # all while the read was still held
         finally:
             held.set()
             await service.stop()

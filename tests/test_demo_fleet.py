@@ -124,14 +124,13 @@ def test_a_demo_run_starts_without_tmux_on_its_port_and_leaves_no_temp_dir(tmp_p
     for run in (killed, *kept):
         (run / "scratch-x").mkdir(parents=True)
     asked = subprocess.run([sys.executable, "-c", """
-import json, sys, uvicorn
+import json, runpy, sys, uvicorn
 from openbus.browser_security import BrowserOriginMiddleware
-from scripts import demo_server
-from openbus import server
 uvicorn.run = lambda app, **kw: print(('http', '127.0.0.1', kw['port'])
                                       in BrowserOriginMiddleware(app).origins)
 sys.argv = ['demo_server', '19234']
-demo_server.main()
+runpy.run_module('scripts.demo_server', run_name='__main__')  # as `make demo` starts it
+from openbus import server
 print(json.dumps(server.side_by_side_source(server.SourceBody(cwd="/work/shop-api"))))
 """], check=True, timeout=60, capture_output=True, text=True,
                            env={**os.environ, "TMPDIR": str(tmp_path)})
