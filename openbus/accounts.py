@@ -223,12 +223,11 @@ def replay_codex_callback(path: str) -> tuple[int, str] | None:
         return None
 
 
-def profiles(pane_dirs=(), *, save: bool = True) -> list[dict]:
+def profiles(pane_dirs=()) -> list[dict]:
     """Every account tmux-rc lists: signed in or added here, and not forgotten. A dir seen
-    for the first time gets the lowest colour no other has, kept in the store unless `save` is off
-    (`make doctor` only looks)."""
+    for the first time gets the lowest colour no other has, kept in the store."""
     with _LOCK:
-        return _profiles(pane_dirs, save=save)
+        return _profiles(pane_dirs)
 
 
 def in_home() -> dict[str, str]:
@@ -245,7 +244,7 @@ def codex_homes() -> list[str]:
     return [d for d, provider in (in_home() | added).items() if provider == "codex"]
 
 
-def _profiles(pane_dirs, *, save: bool) -> list[dict]:
+def _profiles(pane_dirs) -> list[dict]:
     store, found = load(), in_home()
     for tool, config in pane_dirs:  # what runs there says the provider, not the dir's name
         found[_canonical(str(config))] = tool
@@ -279,7 +278,7 @@ def _profiles(pane_dirs, *, save: bool) -> list[dict]:
                        and google_quota.credits_off(config) else {}),
                     **({"animated": True} if ident and animations.on(provider, config) else {}),
                     **(ident or {"who": "", "plan": ""})})
-    if dirty and save:
+    if dirty:
         _save(store)
     _distinguish([p for p in out if not p["label"]])
     for p in out:  # dirs signed in to one login (a stray /login): flag each, by dir
@@ -430,8 +429,6 @@ def _edit(config: str, label: str | None, *, forget: bool, still: bool) -> None:
     if forget and profile["default"]:
         raise ValueError("the default account can't be removed")
     if still:
-        if profile["provider"] not in animations.SETTINGS:
-            raise ValueError("this agent has no animations to turn off")
         animations.turn_off(profile["provider"], profile["dir"])
     store = load()
     entry = store.setdefault(profile["dir"], {"provider": profile["provider"]})
@@ -449,8 +446,7 @@ def _edit(config: str, label: str | None, *, forget: bool, still: bool) -> None:
                     tmux.set_env(ENV[profile["provider"]], None, session=session or None)
     if label is not None:
         entry["label"] = label.strip() or None
-    if forget or label is not None:
-        _save(store)
+    _save(store)
 
 
 def set_default(session: str, profile: dict) -> None:

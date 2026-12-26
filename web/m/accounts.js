@@ -108,7 +108,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   const edit = (body) => request("/api/accounts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   // An account whose agent animates, in Settings: its own row, with the way to stop it. A
   // running Claude session follows its settings file; Codex reads its own only at start.
-  const animated = (p) => p.animated ? `<div class="set-row"><span><b>${esc(p.name)} has animations on</b><small>They can make tmux-rc read its panes again, which costs tokens.${p.provider === "codex" ? " Restart running Codex sessions after turning them off." : ""}</small>${refused[p.dir] ? `<small class="acct-msg err" role="alert">${esc(refused[p.dir])}</small>` : ""}</span><button type="button" class="primary" data-still="${esc(p.dir)}">Turn off</button></div>` : "";
+  const animated = (p) => p.animated ? `<div class="set-row"><span><b>${esc(p.name)} has animations on</b><small>They can make tmux-rc read its panes again, which costs tokens.${p.provider === "codex" ? " Restart running Codex sessions after turning them off." : ""}</small></span><button type="button" class="primary" data-still="${esc(p.dir)}">Turn off</button></div>` : "";
 
   // Only the newest answer counts: an older one landing late would undo a change. A caller
   // whose request was overtaken gets the newer one's outcome: true once the data is fresh.
@@ -473,13 +473,14 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     } catch (error) { if (mine === seq) fail(error); } finally { t.disabled = false; }
   });
   $("accounts-open").onclick = () => open("list");
-  const refused = {}; // dir -> why its animations could not be turned off
   $("settings-accounts").onclick = async (e) => {
-    const t = e.target.closest("[data-still]"), dir = t?.dataset.still;
+    const t = e.target.closest("[data-still]");
     if (!t) return;
     t.disabled = true;
-    try { await edit({ dir, still: true }); delete refused[dir]; await refresh(); }
-    catch (error) { refused[dir] = error.detail || "That did not work. Try again."; repaint(); } finally { t.disabled = false; }
+    try { await edit({ dir: t.dataset.still, still: true }); await refresh(); }
+    catch (error) { // in the row: on a phone, this sheet covers the notice
+      Object.assign(t.parentElement.querySelector("small"), { textContent: error.detail || "That did not work. Try again.", className: "acct-msg err", role: "alert" });
+    } finally { t.disabled = false; }
   };
 
   // An omp pane can be on several (plan_usage.py): it matches any of them.

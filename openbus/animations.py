@@ -46,28 +46,18 @@ def on(provider: str, config: Path | str) -> bool:
 def turn_off(provider: str, config: Path | str) -> None:
     """Set only those keys in the account's own settings: tomlkit keeps a TOML file's comments
     and order, and a [tui] it already has. A symlinked file is written where it really is,
-    whole or not at all. A ValueError, and nothing written, for one that doesn't parse, that
-    the agent saved meanwhile, or that the machine's settings overrule."""
-    name, managed, table, off = SETTINGS[provider]
-    if any(off.get(key, value) is not value for key, value in _set(managed, table).items()):
-        raise ValueError(f"{managed} keeps them on for this whole machine")
+    whole or not at all; one that doesn't parse is a ValueError and stays as it was."""
+    name, _, table, off = SETTINGS[provider]
     path = Path(os.path.realpath(Path(config) / name))
-    before = path.read_bytes() if path.exists() else b""
     try:
-        text = before.decode()
+        text = path.read_bytes().decode() if path.exists() else ""
         data = tomlkit.parse(text) if table else json.loads(text or "{}")
         (data.setdefault(table, {}) if table else data).update(off)
     except (ValueError, AttributeError) as e:
         raise ValueError(f"{path} was left as it is: its settings can't be read ({e})") from e
     text = tomlkit.dumps(data) if table else json.dumps(data, indent=2, ensure_ascii=False) + "\n"
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(text.encode())
-        if path.exists():
-            shutil.copymode(path, tmp)
-        if (path.read_bytes() if path.exists() else b"") != before:
-            raise ValueError(f"{path} was just changed by something else: try again")
-        Path(tmp).replace(path)
-    finally:
-        Path(tmp).unlink(missing_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(text.encode())
+    if path.exists():
+        shutil.copymode(path, f.name)
+    Path(f.name).replace(path)
