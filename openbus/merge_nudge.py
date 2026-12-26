@@ -30,18 +30,21 @@ from .scratch import load, save
 logger = logging.getLogger(__name__)
 
 
-def _hours(said: str) -> float:
+def _number(name: str, default: float) -> float:
+    said = os.environ.get(name) or str(default)
     try:
-        hours = float(said)
+        number = float(said)
     except ValueError:
-        hours = math.nan
-    if not math.isfinite(hours) or hours < 0:
-        logger.warning("TMUXRC_MERGE_NUDGE_HOURS=%r is no number of hours: 12 it is", said)
-        return 12
-    return hours
+        number = math.nan
+    if not math.isfinite(number) or number < 0:
+        logger.warning("%s=%r is no number: %s it is", name, said, default)
+        return default
+    return number
 
 
-HOURS = _hours(os.environ.get("TMUXRC_MERGE_NUDGE_HOURS") or "12")
+HOURS = _number("TMUXRC_MERGE_NUDGE_HOURS", 12)
+CAP = _number("TMUXRC_WORK_CAP", 10)  # over this many in the batch, new work waits (work-cap.json)
+FRESH = 3600  # seconds a list counts toward the cap; agents treat an older work-cap.json as none
 EVERY = 300  # seconds between two looks
 KEEP = 500  # superseded holds kept in the record, besides each PR's latest, which may still stand
 
@@ -64,8 +67,10 @@ def _last(holds: list[dict], p: dict) -> dict | None:
 class Nudge:
     def __init__(self, store: Path, send, wake, clock=time.time):
         self.store, self.send, self.wake, self.clock = store, send, wake, clock
-        self.shown: dict | None = None  # what /api/state carries: the batch, while there is one
+        self.shown: dict | None = None  # what /api/state carries: the batch, or the cap's word
         self._due: list[dict] = []  # the PRs it names
+        self._ready: list[dict] = []  # the whole Ready list, less holds: what the cap counts
+        self._at: float | None = None  # when the batch's list was read; None until a look
         self._lock = threading.RLock()  # each change to the store reads and writes it whole
 
     def _change(self, change) -> None:
@@ -84,7 +89,8 @@ class Nudge:
                                        "told": [t for t in data.get("told", [])
                                                 if t != f"{pr}@{head}"]})
             # Out of the Needs-you item now; the push is the next check's alone.
-            self._show([p for p in self._due if (_key(p), p["head"]) != (pr, head)])
+            self._show(*([p for p in ps if (_key(p), p["head"]) != (pr, head)]
+                         for ps in (self._due, self._ready)))
         return held
 
     def annotate(self, report: dict) -> dict:
@@ -100,16 +106,30 @@ class Nudge:
         """Tell the user of the Ready batch in `report` (GET /api/prs), if it grew since told."""
         # A half-read list would shrink the batch, then regrow it; one that failed may be old.
         if not report["complete"] or report["failed"]:
+            with self._lock:  # the same batch, but the cap's word ages out even so
+                self._show(self._due, self._ready)
             return
         with self._lock:  # the holds read, the push and what was told, as one: a hold waits
             self._check(self.annotate(report))
 
-    def _show(self, due: list[dict]) -> None:
-        """Name `due` in the Needs-you item (/api/state)."""
-        are = f"{len(due)} PRs are" if len(due) > 1 else "1 PR is"
-        shown = {"title": f"{are} ready: merge or say why not",
-                 "titles": [f"#{p['number']} {p['title']}" for p in due]} if due else None
-        self._due = due
+    def _show(self, due: list[dict], ready: list[dict]) -> None:
+        """Name `due` in the Needs-you item (/api/state); count `ready` against the cap. Over it
+        with none due, the item names `ready`: the user sees why agents wait, with no push."""
+        fresh = self._at is not None and self.clock() - self._at < FRESH
+        waits = ["new work waits"] if len(ready) > CAP and fresh else []
+        named = due or (ready if waits else [])
+        are = f"{len(named)} PRs are" if len(named) > 1 else "1 PR is"
+        says = "; ".join([*(["merge or say why not"] if due else []), *waits])
+        shown = {"title": f"{are} ready: {says}",
+                 "titles": [f"#{p['number']} {p['title']}" for p in named]} if named else None
+        self._due, self._ready = due, ready
+        try:  # for the agents, who read it, as tmux-rc cannot reach into them: no file, no cap
+            if self._at is not None:  # a hold before a look keeps the last run's file
+                save(self.store.with_name("work-cap.json"), {
+                    "ready": len(ready), "cap": CAP, "at": self._at,
+                    "prs": [{"pr": _key(p), "url": p["url"], "pane": p["pane"]} for p in ready]})
+        except OSError:  # the push goes on without it
+            logger.exception("work-cap.json not written")
         if shown != self.shown:
             self.shown = shown
             self.wake()
@@ -121,8 +141,12 @@ class Nudge:
         due = [p for p in report["prs"] if p["state"] == "ready" and not p["held"]
                and ((p["group"] == "ready" and now - p["since"] >= HOURS * 3600)
                     or _last(data.get("holds", []), p))]
+        ready = [p for p in report["prs"]
+                 if p["state"] == "ready" and p["group"] == "ready" and not p["held"]]
         batch = sorted(f"{_key(p)}@{p['head']}" for p in due)
-        self._show(due)
+        # The list's age, not this look's: a stale export ages out.
+        self._at = now if report["read_at"] is None else report["read_at"]
+        self._show(due, ready)
         if batch == data.get("told"):
             return
         if set(batch) - set(data.get("told", [])) and not self.send({
