@@ -1528,6 +1528,7 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 #move-handoff .hf-label { display: flex; justify-content: space-between; align-items: baseline; margin: 10px 0 4px; font-size: 13px; font-weight: 600; }
 #move-handoff .hf-label small { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
 #move-handoff .hf-brief { width: 100%; min-height: 180px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); font: 12.5px/1.45 var(--mono); resize: vertical; }
+#move-handoff .hf-ask { min-height: 72px; font-family: inherit; }
 #move-choices button:disabled { opacity: .55; cursor: not-allowed; }
 #acct-dialog input.acct-cmd { width: 100%; font: 12.5px var(--mono); }
 .acct-paste { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }

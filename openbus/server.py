@@ -304,6 +304,7 @@ class HandoffPreviewBody(HandoffBody):
 
 class HandoffLaunchBody(HandoffBody):
     brief: str = Field(max_length=20_000)
+    close: bool = False  # close the source window once the new agent has started
 
 
 class MoveBody(ExpungeBody):  # bound to the pane incarnation and session, likewise
@@ -313,6 +314,8 @@ class MoveBody(ExpungeBody):  # bound to the pane incarnation and session, likew
     agent: Literal["claude", "codex"] | None = None  # the agent to carry it to; None: its own
     agent_token: str = ""  # the handoff sheet's agent process and account, when it sent them
     source_account: str = ""
+    ask: str = Field("", max_length=10_000)  # the person's next request, after the move's note
+    close: bool = False  # close the source window once the new agent has started
 
 
 class NewWindowBody(BaseModel):
@@ -2732,8 +2735,8 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     except (OSError, subprocess.SubprocessError) as e:  # only the type: it may hold a path
         _audit(request, "move_session", pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise HTTPException(500, "the session could not be copied: nothing was kept") from e
-    argv = [*accounts.RESUME[to], moved.session_id,
-            *([agent_move.note(s, cwd, path)] if to != s.harness else [])]  # its first message
+    argv = [*accounts.RESUME[to], moved.session_id,  # then its first message
+            *([agent_move.note(s, cwd, path, body.ask)] if to != s.harness else [])]
     try:  # the copy stays: the session can still be resumed there by hand
         new = tmux.new_window(pane.session, f"{agent} on {profile['name']}"[:40],
                               accounts.command(to, profile["dir"], argv), cwd=cwd)
@@ -2749,7 +2752,19 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     _audit(request, "move_session", new, f"from={pane.id} {detail}")
     if watcher := getattr(app.state, "watcher", None):
         watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
-    return {**_opened(new), "copied": copied}
+    return {**_opened(new), "copied": copied, "closed": _close_source(request, pane.id, body)}
+
+
+def _close_source(request: Request, pane_id: str, body: MoveBody | HandoffLaunchBody) -> bool:
+    """Close the window the work was sent from, if asked, once its successor has started: by
+    exact id and birth (_kill_window's guard and audit). Whether it closed; a pane changed
+    since leaves it open and the send standing."""
+    if body.close:
+        with suppress(HTTPException, subprocess.CalledProcessError, OSError):
+            _kill_window(request, pane_id, "kill_window", "after a send", pid=body.birth)
+            _audit(request, "kill_window", pane_id, "after a send")
+            return True
+    return False
 
 
 def _handoff_started(pane_id: str, to: str) -> str:
@@ -2793,7 +2808,7 @@ def _handoff_source(pane_id: str, birth: str, expected: HandoffBody | None = Non
     if expected and (live.token, session.session_id if session else "", account) != (
             expected.agent_token, expected.session_id, expected.source_account):
         raise HTTPException(409, "the agent, conversation or account in this pane changed "
-                                 "since the menu opened: open Move again")
+                                 "since the menu opened: open Send to another agent again")
     with suppress(OSError):
         pane = replace(pane, cwd=os.readlink(f"/proc/{live.pid}/cwd"))
     return pane, live, session, account
@@ -2880,9 +2895,9 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
         source = _handoff_extract(pane, live, session)
         _handoff_source(pane_id, body.birth, body)  # still the one read, before it is sent
         _require(source.evidence_kind == body.expected_evidence, 409,
-                 "what would be sent changed since it was shown: open Move again")
+                 "what would be sent changed since it was shown: open Send to another agent again")
         _require(body.paste or body.daemon_vendor == handoff.daemon_vendor(), 409,
-                 "who would read it changed since it was shown: open Move again")
+                 "who would read it changed since it was shown: open Send to another agent again")
         preview = handoff.build_preview(source, body.paste)
     except HTTPException as e:
         _refuse(request, "handoff_preview", detail, e.status_code, e.detail)
@@ -2924,7 +2939,8 @@ def handoff_launch(pane_id: str, body: HandoffLaunchBody, request: Request):
         _audit(request, "handoff", new, f"from={pane.id} {detail}", outcome="error: agent exited")
         raise HTTPException(500, f"{name} exited immediately and did not start")
     _audit(request, "handoff", new, f"from={pane.id} {detail} status={status}")
-    return {**_opened(new), "started": status == "started"}
+    closed = status == "started" and _close_source(request, pane.id, body)  # pending: not yet
+    return {**_opened(new), "started": status == "started", "closed": closed}
 
 
 @app.post("/api/panes/{pane_id}/exit")

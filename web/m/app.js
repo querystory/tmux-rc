@@ -1353,7 +1353,7 @@ function render() {
   show("move-pane", !!pane && !onPeer(pane) && accounts.moveTargets(pane).length > 0);
   html($("move-pane"), `${licon("users", 18)}<span>Move to another account…${account ? `<small class="acct-on">Now on ${account}</small>` : ""}</span>`);
   show("move-agent", !!pane && !onPeer(pane) && AGENT_TOOLS.has(pane.tool));
-  html($("move-agent"), `${licon("bot", 18)}<span>Move to another agent…</span>`);
+  html($("move-agent"), `${licon("bot", 18)}<span>Send to another agent…</span>`);
   markEnding($("detail"), pane);
   text($("pane-location"), pane ? [sessionOf(pane), pane.window_name || pane.pane_id].filter(Boolean).join(" / ") : "Waiting for session state");
   if (account) $("pane-location").insertAdjacentHTML(wide ? "beforeend" : "afterbegin", wide ? ` · ${account}` : `${account} `);
@@ -3392,7 +3392,7 @@ $("expunge-pane").onclick = async () => {
   });
 };
 // Move to another account: copy the pane's agent session into another account's dir and
-// resume it there in a new window; this pane and the original are left alone. Move to another
+// resume it there in a new window; this pane and the original are left alone. Send to another
 // agent is handoff.js's, in the same dialog (docs/design/agent-accounts.md).
 // Not while a choice runs: the sheet is where its outcome shows.
 const AGENT_NAME = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };

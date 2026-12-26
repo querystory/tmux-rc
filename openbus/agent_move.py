@@ -4,7 +4,8 @@ Claude Code -> Codex runs Codex's own importer (its `/import`) headless, through
 `codex app-server`. Codex -> Claude Code writes a Claude transcript by the rules that importer
 follows, so both directions carry the same kind of history: messages verbatim, each tool call
 and result as a text note (cut to NOTE_CHARS), reasoning dropped (signed or encrypted, it reads
-back only on its own vendor). See docs/design/agent-accounts.md, "Move to another agent".
+back only on its own vendor). See docs/design/agent-accounts.md, "Moving a session to another
+agent".
 """
 from __future__ import annotations
 
@@ -59,11 +60,12 @@ def _logs(s: Session) -> list[Path]:
                   key=lambda p: p.name)
 
 
-def note(s: Session, cwd: str, path: str | None) -> str:
+def note(s: Session, cwd: str, path: str | None, ask: str = "") -> str:
     """The moved session's first message: what carried over from `s`, where its full transcript
     is, how `cwd` stands in git (run on `path`), and to check and then wait, as the old pane may
-    still be at work there. It goes on a command line, which any local user can read: paths,
-    git's file names and tool names, never the conversation. The source's id is only ever inside
+    still be at work there, or do the person's `ask`. It goes on a command line, which any local
+    user can read: paths, git's file names, tool names and the ask (as a handoff's brief does),
+    never the conversation. The source's id is only ever inside
     a path, as a whole argument would read as that session running (accounts.running)."""
     logs, agent = _logs(s), NAMES[s.harness]  # none, if the session was deleted since it was read
     shown = logs[:]
@@ -95,9 +97,10 @@ def note(s: Session, cwd: str, path: str | None) -> str:
     if calls := logs and _open_calls(logs[-1]):
         out.append("Tool calls with no result yet when it was moved, so possibly unfinished: "
                    + ", ".join(map(_line, calls[-CALLS:])))
-    out += ["Please check where things stand, then say what is done and what is left.",
-            "Then wait for a reply before you edit anything:",
-            f"the {agent} window this came from may still be working in this folder."]
+    out += ["Please check where things stand, then say what is done and what is left."]
+    out += (["Then do this, which the person wrote for you:", ask.strip()] if ask.strip() else
+            ["Then wait for a reply before you edit anything:",
+             f"the {agent} window this came from may still be working in this folder."])
     return "\n".join(out)
 
 

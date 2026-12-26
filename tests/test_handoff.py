@@ -406,6 +406,20 @@ def test_preview_then_launch(desk, tmp_path):
     assert argv[-1].endswith("Mind the fan.")
 
 
+def test_a_handoff_closes_the_old_window_only_once_its_agent_started(desk, monkeypatch):
+    kills = []
+    monkeypatch.setattr(tmux, "kill_window", lambda p, pid: kills.append((p, pid)) or [(p, pid)])
+    server.app.state.watcher.drop_panes = lambda _: None
+    desk.status = "pending"  # opened, not yet confirmed: kept
+    assert desk.post("handoff", close=True).json() == {"ok": True, "pane_id": "%44",
+                                                       "started": False, "closed": False}
+    desk.status = "exited"
+    assert desk.post("handoff", close=True).status_code == 500
+    desk.status = "started"
+    assert desk.post("handoff").json()["closed"] is False and kills == []  # not asked
+    assert desk.post("handoff", close=True).json()["closed"] and kills == [("%9", "4242")]
+
+
 def test_a_reused_pane_id_never_lends_its_old_title(desk, monkeypatch):
     monkeypatch.setitem(desk.shown, "agent_token", desk.live.token)
     server.app.state.watcher.states[0]["birth"] = "1111"
