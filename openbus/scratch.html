@@ -30,12 +30,15 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
 /* The thumbnail fills the row's height beside the text, as wide as the screen affords. */
 #cards.list .thumb { grid-row: 1 / span 6; align-self: stretch; aspect-ratio: auto; min-height: 72px; margin: 0; border: 1px solid var(--line); border-radius: 6px; }
 #cards.list .thumb img { object-position: left top; }
-/* A phone's grid: two columns of small cards, thumbnail and title, so twice as many show. */
-@media (max-width: 599px) { #cards:not(.list) { grid-template-columns: 1fr 1fr; gap: 8px; }
-  #cards:not(.list) article { padding: 8px 10px; gap: 2px; }
-  #cards:not(.list) .thumb { margin: -8px -10px 4px; }
-  #cards:not(.list) h2 { font-size: 14px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-  #cards:not(.list) article > :not(.thumb, h2, .muted) { display: none; } #cards:not(.list) .muted { font-size: 12px; } }
+/* A phone's grid: a pinch (script) sets 1 across (the full card), 2 or 3 (thumbnail and title). minmax(0, ...): a card's
+   content never widens its column, which pushed the gallery past the screen's right edge on an iPhone. */
+@media (max-width: 599px) { #cards:not(.list) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } main:has(> #cards:not(.list)) { touch-action: pan-x pan-y; }
+  #cards.c1:not(.list) { grid-template-columns: minmax(0, 1fr); gap: 12px; } #cards.c3:not(.list) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #cards:not(.list, .c1) article { padding: 8px 10px; gap: 2px; }
+  #cards:not(.list, .c1) .thumb { margin: -8px -10px 4px; }
+  #cards:not(.list, .c1) h2 { font-size: 14px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } #cards.c3:not(.list) h2 { font-size: 13px; -webkit-line-clamp: 1; }
+  #cards.c3:not(.list) .badge { top: 4px; left: 4px; padding: 3px; font-size: 0; } #cards.c3:not(.list) .badge::before { margin: 0; } /* a dot, its words still read out */
+  #cards:not(.list, .c1) article > :not(.thumb, h2, .muted), #cards.c3:not(.list) .muted { display: none; } #cards:not(.list) .muted { font-size: 12px; } }
 #cards.list article > :not(.thumb) { grid-column: 2; max-width: 80ch; }
 /* The view toggle: a tinted track, the current view raised out of it; words only when wide. */
 .seg { display: inline-flex; gap: 4px; padding: 3px; background: var(--raised); border-radius: 8px; }
@@ -99,7 +102,7 @@ a { color: var(--accent); }
 // Sandboxed like every /scratch/ page, so no localStorage: the system theme.
 document.documentElement.classList.toggle("light", !matchMedia("(prefers-color-scheme: dark)").matches);</script></head><body><main>
 <header><h1>Scratch</h1><a href="DOCS_URL">About</a><a href="/m/">tmux-rc</a></header>
-<div class="find-row"><div class="find-bar" role="search"><span data-icon="search"></span><input type="search" placeholder="Filter Scratch" aria-label="Filter"><button type="button" class="act" id="select" data-icon="select" title="Select"><span>Select</span></button><a class="act" id="shelf" href="?archived" target="_self" data-icon="archive" title="Archived"><span>Archived</span></a><span class="seg" role="group" aria-label="View"><button type="button" data-view="grid" aria-label="Grid" title="Grid"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>Grid</span></button><button type="button" data-view="list" aria-label="List" title="List"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h.01M3 12h.01M3 18h.01M8 6h13M8 12h13M8 18h13"/></svg><span>List</span></button></span></div></div>
+<div class="find-row"><div class="find-bar" role="search"><button type="button" class="find-back" data-icon="back" aria-label="Back" title="Back" hidden></button><span data-icon="search"></span><input type="search" placeholder="Filter Scratch" aria-label="Filter"><button type="button" class="act" id="select" data-icon="select" title="Select"><span>Select</span></button><a class="act" id="shelf" href="?archived" target="_self" data-icon="archive" title="Archived"><span>Archived</span></a><span class="seg" role="group" aria-label="View"><button type="button" data-view="grid" aria-label="Grid" title="Grid"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>Grid</span></button><button type="button" data-view="list" aria-label="List" title="List"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h.01M3 12h.01M3 18h.01M8 6h13M8 12h13M8 18h13"/></svg><span>List</span></button></span></div></div>
 <div id="bar" hidden><button type="button" id="cancel" data-icon="x" aria-label="Cancel" title="Cancel"></button><b id="count"></b><button type="button" id="all">All</button><button type="button" data-act="archive" data-icon="archive">Archive</button><button type="button" data-act="unarchive" data-icon="restore">Restore</button><button type="button" data-act="delete" data-icon="trash">Delete</button><button type="button" data-act="publish" data-icon="upload">Publish</button><button type="button" data-act="unpublish" data-icon="cloudoff">Unpublish</button></div>
 <p id="from" hidden><button type="button" aria-label="Show every pane's pages">From this pane <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button><span></span></p>
 <section id="cards"><!--cards--></section>
@@ -201,12 +204,32 @@ for (const b of document.querySelectorAll(".who")) b.onclick = () => { box.value
 const views = document.querySelectorAll("[data-view]");
 const show = (view) => { document.getElementById("cards").classList.toggle("list", view === "list");
   for (const b of views) b.setAttribute("aria-pressed", String(b.dataset.view === view)); };
-let saved; try { saved = localStorage.getItem("tmuxrc-scratch-view"); } catch { /* sandboxed */ }
+const keep = (key, value) => { try { localStorage.setItem(`tmuxrc-scratch-${key}`, value); } catch { /* sandboxed */ }
+  if (framed) parent.postMessage({ [key]: value }, "*"); };
+let saved, kept; try { saved = localStorage.getItem("tmuxrc-scratch-view"); kept = +localStorage.getItem("tmuxrc-scratch-across"); } catch { /* sandboxed */ }
 show(saved || location.hash.slice(1) || "grid"); // big thumbnails first; List is the compact choice
+// A phone's grid, 1 to 3 across: a pinch out shows fewer, bigger cards, a pinch in more, a step each time the
+// fingers' spread grows or shrinks by a third. The app leaves the browser's zoom on (its viewport meta), and only a
+// pinch on this gallery in Grid is taken from it, the cards growing instead (1 across is the full card); List, the
+// rest of the app and every page opened still zoom natively.
+const cards = document.getElementById("cards"), back = document.querySelector(".find-back"), phone = matchMedia("(max-width: 599px)");
+let shown = 2, spread = 0;
+const across = (n) => { shown = n; cards.classList.toggle("c1", n === 1); cards.classList.toggle("c3", n === 3); };
+across(kept || 2);
+const apart = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+document.addEventListener("touchstart", (e) => { spread = e.touches.length === 2 && phone.matches && !cards.classList.contains("list") && apart(e.touches); });
+document.addEventListener("touchmove", (e) => { if (!spread || e.touches.length !== 2) return;
+  e.preventDefault();
+  const r = apart(e.touches) / spread, n = Math.min(3, Math.max(1, shown + (r < 0.75) - (r > 1.33)));
+  if (n !== shown) { across(n); keep("across", n); spread = apart(e.touches); } }, { passive: false });
+document.addEventListener("touchend", (e) => { if (e.touches.length < 2) spread = 0; });
+back.onclick = () => parent.postMessage({ back: true }, "*");
 addEventListener("message", (e) => { if (e.source !== parent) return; // the app: its view and theme, or a change made
   if (e.data?.reload) reload();
   if (e.data?.idle) { busy = false; count(); } // nothing done (Delete not confirmed, or it failed): the bar again
   if (["grid", "list"].includes(e.data?.view)) show(e.data.view);
+  if ([1, 2, 3].includes(e.data?.across)) across(e.data.across);
+  if (typeof e.data?.phone === "boolean") back.hidden = !e.data.phone; // a phone's app shows no head over this frame: Back is here
   if (typeof e.data?.light === "boolean") document.documentElement.classList.toggle("light", e.data.light); });
 // Inside the app, the pane that made a page opens there, not as a second app in this frame,
 // and a card's page in the app's full-screen viewer (the app checks it is a /scratch/ page).
@@ -219,7 +242,6 @@ if (framed) {
   for (const a of document.querySelectorAll("article :is(.thumb, h2 a)"))
     a.onclick = (e) => { e.preventDefault(); parent.postMessage({ open: a.href, title: a.closest("article").querySelector("h2").textContent }, "*"); };
 }
-for (const b of views) b.onclick = () => { show(b.dataset.view); try { localStorage.setItem("tmuxrc-scratch-view", b.dataset.view); } catch { /* sandboxed */ }
-  if (!framed) location.replace(`#${b.dataset.view}`); // kept by the live reload
-  if (framed) parent.postMessage({ view: b.dataset.view }, "*"); };
+for (const b of views) b.onclick = () => { show(b.dataset.view); keep("view", b.dataset.view);
+  if (!framed) location.replace(`#${b.dataset.view}`); }; // kept by the live reload
 </script></body></html>
