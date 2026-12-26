@@ -219,6 +219,14 @@ _PANE_ID = {
     "type": "string",
     "description": "Target pane id — the id=%N handle from the window state, e.g. %5",
 }
+# The model's word that the user said yes to this one call, not to its window at large: each
+# refused send keeps its own hold (live._awaiting).
+_CONFIRMED = {
+    "type": "boolean",
+    "description": "Only after a call to this window was refused: true once the user has "
+                   "since said yes to this exact action here, or asked for it here instead; "
+                   "a yes to one refused action is not a yes to another",
+}
 
 # The session's tools as plain JSON Schema — the one format every provider accepts as-is
 # (google-genai coerces the lowercase types). Two narrow verbs beat one overloaded one —
@@ -236,6 +244,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "pane_id": _PANE_ID,
+                "confirmed": _CONFIRMED,
                 "text": {"type": "string", "description": "The exact text to type"},
                 "press_enter": {
                     "type": "boolean",
@@ -258,6 +267,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "pane_id": _PANE_ID,
+                "confirmed": _CONFIRMED,
                 "key": {
                     "type": "string",
                     "enum": list(KEYS),
@@ -313,6 +323,7 @@ TOOLS.append({
         "type": "object",
         "properties": {
             "pane_id": _PANE_ID,
+            "confirmed": _CONFIRMED,
             "image_number": {
                 "type": "integer",
                 "description": "Which attached image; omit for the most recent one",
