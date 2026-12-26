@@ -66,8 +66,9 @@ test("a row says its state, session and account once, each where there are sever
       assert.equal(reply.y, snooze.y);
 
       await page.setViewportSize({ width: 320, height: 700 }); // a long reset time leaves the name room, and is all there
-      const [title, resets] = await Promise.all(["strong", ".badge"].map((part) => row("blocked").locator(part).evaluate((el) => [el.clientWidth, el.scrollWidth - el.clientWidth])));
-      assert.ok(title[0] > 60 && resets[1] <= 0, `${title} ${resets}`);
+      const [title, resets] = await Promise.all(["strong", ".badge"].map((part) => row("blocked").locator(part).evaluate((el) => [el.clientWidth, el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, el.textContent])));
+      assert.ok(title[0] > 60);
+      assert.deepEqual(resets.slice(1), [true, "Quota blocked · resets 4:00pm (America/Chicago)"]);
     } finally { await demo.close(); }
   }
 });

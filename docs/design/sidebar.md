@@ -197,8 +197,9 @@ list was busy and few sessions fit. Each fact is now said once, by the thing tha
   Each shows only where there are several, so someone with one of each sees no tmux at all.
 - **Agent** is the logo; the model is in the opened session, and search finds both.
 
-They sit on the right because the filter does too: open it and the same dot stands beside each
-account's name, which is where a colour is explained. The two share one style, so they cannot
+They sit on the right because the filter does too: open it and the same dot stands beside the
+account's name, which is where a colour is explained (an agent with one account has a dot in
+neither). The two share one style, so they cannot
 drift apart.
 
 The icons line up with the search pill, which gives the text the width the gutter took. The
