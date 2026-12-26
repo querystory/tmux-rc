@@ -24,7 +24,10 @@ jobs:
       - run: npm audit --omit=dev --audit-level=moderate
 
   test:
-    runs-on: ubuntu-latest
+    # Blacksmith's 4-vCPU runner (needs the Blacksmith GitHub App on the org first): the
+    # suite is CPU-bound under xdist, and their per-core speed is the gain. The other jobs
+    # are short and stay on GitHub's free runners.
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       # Actions are pinned to full commit SHAs: a retargeted or compromised
       # upstream tag can't change what CI runs. Dependabot (github-actions)
