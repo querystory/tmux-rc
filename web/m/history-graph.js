@@ -254,7 +254,8 @@ export function view(stage, inset) {
   const begin = () => { start = { t: { ...t }, pts: new Map([...pts].map(([k, v]) => [k, { ...v }])) }; };
   stage.addEventListener('pointerdown', e => { // Try again takes its own click
     if (e.target.closest('button')) return;
-    on = e.target; stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = false; begin(); });
+    if (!pts.size) on = e.target; else moved = true; // a second finger makes it a pinch, never a tap
+    stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 1) moved = false; begin(); });
   stage.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId)) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -266,7 +267,7 @@ export function view(stage, inset) {
   });
   const up = e => { if (!pts.delete(e.pointerId)) return; if (!moved && !pts.size) select(on?.dataset?.i == null ? null : +on.dataset.i); begin(); };
   stage.addEventListener('pointerup', up);
-  stage.addEventListener('pointercancel', e => { pts.delete(e.pointerId); begin(); }); // a cancelled touch selects nothing
+  stage.addEventListener('pointercancel', e => { pts.delete(e.pointerId); moved = true; begin(); }); // a cancelled touch selects nothing
   stage.addEventListener('wheel', e => { e.preventDefault(); const r = stage.getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
   // The keyboard's way through every session: arrows step through them biggest first, Escape closes.
   Object.assign(stage, { tabIndex: 0, role: 'application', ariaRoleDescription: 'session map', ariaLabel: 'Your sessions: arrow keys step through them, biggest first' });
@@ -285,6 +286,7 @@ export function view(stage, inset) {
   return {
     zoom, fit: () => L?.nodes.length && fit(), select: id => select(L?.nodes.findIndex(n => n.id === id), true), // by session id
     drawn: () => !!L?.nodes.length,
+    close: () => !pop.hidden && (select(null), true), // Escape's: whether a card was open
     status(text, more = '') { // unchanged, Try again stays mounted; it follows the HUD's edge down
       const html = text && esc(text) + more;
       if (!L?.nodes.length) return;

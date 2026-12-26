@@ -737,9 +737,10 @@ export function renderGraphView(root, panes, ctx) {
     };
     // Escape closes the radial's open card first, then full screen; an open menu's Esc (the filter's) closes just it.
     document.addEventListener('keydown', e => {
-      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]')) return; // an open drawer or sheet takes its own Escape
-      const x = !root.classList.contains('sess') && root.isConnected && box.querySelector(':scope > .fg-pop .fg-x');
-      if (x) { e.preventDefault(); x.click(); } else full(false);
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog:modal')) return; // a modal drawer or sheet takes its own Escape
+      if (!root.isConnected) return;
+      const x = !root.classList.contains('sess') && box.querySelector(':scope > .fg-pop .fg-x');
+      if (x) { e.preventDefault(); x.click(); } else if (root.classList.contains('sess') && hv.close()) e.preventDefault(); else full(false);
     });
     addEventListener('resize', () => { if (phone()) full(false); }); // a phone has no full screen, nor its toggle (style.css)
     new IntersectionObserver(([e]) => { if (!e.isIntersecting) full(false); }).observe(root);
