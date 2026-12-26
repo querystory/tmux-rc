@@ -481,24 +481,19 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
 REDRAW = 300  # seconds: how stale the gallery may be on what drawn_from cannot see
 
 
-def shows(listed: list[dict], states: list[dict], shown=()) -> str:
-    """What the kept gallery's open copy compares to reload (its tag, for page): what tag
-    says, every card's fields, and the panes its cards linked (`shown`) as they are now."""
-    return str(hash((tag(listed, states), json.dumps(listed, sort_keys=True, default=str),
-                     tuple(tuple(map(s.get, ("pane_id", "birth", "tool", "session", "title",
-                                             "label", "window_name"))) for s in states
-                           if s.get("pane_id") in shown))))
-
-
 def drawn_from(listed: list[dict], states: list[dict], shown=()) -> int:
     """What the gallery's page is drawn from, as one value, to draw it again only once that
-    changed: what it shows, how each page in progress is coming along (working or quiet,
-    for which the open gallery does not reload), and the REDRAW window it falls in, so what
-    neither says (a writer found in another pane, or exited, an account) shows within that."""
+    changed: every card's fields and what the open gallery compares (tag), how each page in
+    progress is coming along (working or quiet, which tag leaves out), the panes its cards
+    linked (`shown`) as they are now, and the REDRAW window it falls in, so what none says (a
+    writer found in another pane, or exited, an account) shows within that."""
     moving = [dict(i) for i in listed if i["pending"] or i["updating"]]
     _progress(moving, states)
-    return hash((shows(listed, states, shown), int(time.time() // REDRAW),
-                 tuple((i["name"], i["state"]) for i in moving)))
+    return hash((tag(listed, states), json.dumps(listed, sort_keys=True, default=str),
+                 int(time.time() // REDRAW), tuple((i["name"], i["state"]) for i in moving),
+                 tuple(tuple(map(s.get, ("pane_id", "birth", "tool", "session", "title", "label",
+                                         "window_name"))) for s in states
+                       if s.get("pane_id") in shown)))
 
 
 def prepare(listed: list[dict]) -> list[dict]:

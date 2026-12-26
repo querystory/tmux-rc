@@ -3498,27 +3498,26 @@ if _scratch_dir:
     _gallery: dict = {}  # the gallery as last drawn: its page and tag, its key, the panes named
     _drawing = threading.Lock()
 
-    def _redraw() -> None:
+    def _redraw() -> list[dict]:
         """Draw the gallery again if what it shows changed (scratch.drawn_from): every two
         seconds (_keep_gallery), after a change made from it (scratch_act) and for the first
         visit, so no other visit waits on drawing it (who made each page, from agent-history
         and every pane's account). The open gallery reloads once there is a page that shows
-        something else (scratch.shows)."""
+        something else. Returns the listing it read."""
         with _drawing:
             listed, states = _scratch_listing(), list(app.state.watcher.states)
             unresolved, publishing = [dict(i) for i in listed], scratch_publish.configured()
             drawn_from = partial(scratch.drawn_from, unresolved, states)
             if _gallery.get("key") == (drawn_from(_gallery.get("panes", ())), publishing):
-                return
-            who = _who()  # and the accounts, as each card names its author's
-            chips = ((a.get("name"), a.get("color"), *a.get("panes", ())) for a in who[1])
-            seen = str(hash((scratch.shows(unresolved, states, _gallery.get("panes", ())),
-                             *chips)))
+                return unresolved
             # Thumbnails only: a description is asked of the model for a visit (scratch_listing).
-            page = scratch.page(Path(_scratch_dir), *who, partial(_sidecars, describe=False),
-                                _docs(), publishing=publishing, listed=listed, seen=seen)
+            page = scratch.page(Path(_scratch_dir), *_who(), partial(_sidecars, describe=False),
+                                _docs(), publishing=publishing, listed=listed, seen="LISTING_TAG")
+            seen = str(hash(page))  # whatever its cards say changed, an open copy reloads
             panes = {i["pane"] for i in listed}  # as the cards name them now
-            _gallery.update(key=(drawn_from(panes), publishing), panes=panes, drawn=(page, seen))
+            _gallery.update(key=(drawn_from(panes), publishing), panes=panes,
+                            drawn=(page.replace("seen=LISTING_TAG", f"seen={seen}"), seen))
+        return unresolved
 
     def _docs() -> str:
         return "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS
@@ -3534,17 +3533,18 @@ if _scratch_dir:
                 except Exception:
                     logger.warning("drawing the scratch gallery failed", exc_info=True)
 
-    def _drawn() -> tuple[str, str]:
+    def _drawn() -> tuple[tuple[str, str], list[dict] | None]:
         """The gallery as last drawn, and its tag: drawn now if it never was, or while scratch
-        is not watched (no keeper then: each look reads the folder, as before)."""
-        if "drawn" not in _gallery or not ((idx := _scratch_index()) and idx.active):
-            _redraw()
-        return _gallery["drawn"]
+        is not watched (no keeper then: each look reads the folder, as before, and the
+        listing it read comes along)."""
+        watched = (idx := _scratch_index()) and idx.active
+        listed = None if watched and "drawn" in _gallery else _redraw()
+        return _gallery["drawn"], listed
 
     def _visit() -> str:
         """The gallery as drawn, its missing sidecars asked for as a visit always has."""
-        page = _drawn()[0]
-        _sidecars([i for i in _scratch_listing() if not i["pending"]])
+        (page, _), listed = _drawn()
+        _sidecars([i for i in listed or _scratch_listing() if not i["pending"]])
         return page
 
     @app.get("/scratch/", include_in_schema=False)
@@ -3559,7 +3559,7 @@ if _scratch_dir:
         if seen is not None:
             now = await asyncio.to_thread(lambda: scratch.tag(
                 _scratch_listing(archived=True), list(app.state.watcher.states))
-                if is_archived else _drawn()[1])
+                if is_archived else _drawn()[0][1])
             return Response(None, 204) if seen == now else Response(
                 _PIXEL, media_type="image/gif")
         return HTMLResponse(await asyncio.to_thread(lambda: scratch.page(

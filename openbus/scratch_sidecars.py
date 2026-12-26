@@ -207,18 +207,22 @@ def serving(root: Path, web: Path):
 def _thumbnail(root: Path, url: str, item: dict) -> None:
     if stale(item) and _version(item) not in _done:  # once per version, even
         # when the description is asked again
-        shoot(url, root / item["name"] / "thumb.webp", root, item["updated"], item["inode"])
+        item["made"] = shoot(url, root / item["name"] / "thumb.webp", root, item["updated"],
+                             item["inode"])
 
 
 def _then(_root: Path, _url: str, item: dict) -> None:
-    item["then"](item)
+    if item.get("made"):  # a thumbnail or description written: else nothing to copy again
+        item["then"](item)
 
 
 def _description(root: Path, _url: str, item: dict) -> None:
-    folder = root / item["name"]
-    if item["describe"] and not item["description"] and not describe(
-            folder / "meta.json", item["page"], item["title"], root,
-            item["inode"]) and llm.backing_off():
+    if not item["describe"] or item["description"]:
+        return
+    if describe(root / item["name"] / "meta.json", item["page"], item["title"], root,
+                item["inode"]):
+        item["made"] = True
+    elif llm.backing_off():
         with _lock:  # the model is out, not the page at fault: ask again later
             _tried.discard((*_version(item), "said"))
 

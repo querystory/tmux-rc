@@ -281,8 +281,9 @@ def test_no_bundled_shell_means_no_shot(tmp_path, monkeypatch):
 
 def test_each_folder_version_is_worked_once(tmp_path, monkeypatch):
     done = []
-    monkeypatch.setattr(S, "shoot", lambda url, out, root, at, inode=0: done.append(("shot", url)))
-    monkeypatch.setattr(S, "describe", lambda meta, page, title, *_: done.append(("said", title)))
+    # each made its sidecar: then the folder's copy is synced again
+    monkeypatch.setattr(S, "shoot", lambda url, *_a, **_k: not done.append(("shot", url)))
+    monkeypatch.setattr(S, "describe", lambda _m, _p, title, *_: not done.append(("said", title)))
     monkeypatch.setattr(S, "_tried", set())
     monkeypatch.setattr(S, "_done", set())
     monkeypatch.setattr(S, "browser", lambda: "/bundled/shell")

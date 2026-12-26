@@ -185,6 +185,11 @@ print(int(kept(f"/scratch/sub/thumb.webp?v={v}") and not kept("/scratch/sub/thum
           and not kept("/scratch/sub/thumb.webp?v=1") and not kept("/scratch/nope/thumb.webp?v=1")
           and f"sub/thumb.webp?v={v}" in c.get("/scratch/").text
           and c.get(f"/scratch/sub/thumb.webp?v={v}").headers["content-security-policy"] == csp))
+# Unwatched, an open gallery's check reads the folder: a page landing since is a change
+was = tag()
+(root / "landed").mkdir()
+(root / "landed" / "index.html").write_text("<title>Landed</title>")
+print(int(c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif"))
 # The gallery is drawn once per change in what it shows, never by a visit but the first
 # while scratch is watched (here an index that reads the disk)
 server.app.state.scratch_index = SimpleNamespace(root=root, active=True, listing=lambda **k:
@@ -197,11 +202,12 @@ n = len(drawn)
 c.get("/scratch/")
 server._redraw()
 quiet = len(drawn) - n
-(root / "sub" / "meta.json").write_text('{"title": "Renamed"}')
+(root / "sub" / "meta.json").write_text('{"title": "Renamed", "created": "2020-01-02T00:00:00Z"}')
 with server._drawing:  # a draw under way: a visit gets the page last drawn, at once
     stale = "Renamed" not in c.get("/scratch/").text
 server._redraw()
-print(quiet, int(stale and "Renamed" in c.get("/scratch/").text), len(drawn) - n)
+g = c.get("/scratch/").text  # its date too, which the listing's tag never read
+print(quiet, int(stale and "Renamed" in g and 'data-t="1577923200"' in g), len(drawn) - n)
 # Drawn ahead of a visit, it asks for thumbnails alone: a description (the model) is asked for
 # by the visit, as before
 asks = []
@@ -254,7 +260,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 0, 1, 1, 1]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 0, 1, 1, 1]
 
 
 def test_scratch_is_off_unless_configured(tmp_path):
