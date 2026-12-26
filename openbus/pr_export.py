@@ -262,6 +262,7 @@ class _Decided(HTMLParser):
     heading outside a list ends it, and a nested list stays with the item it is in."""
 
     HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
+    BREAKS = (*HEADINGS, "p", "ul", "ol", "li", "br")  # a space, where raw HTML has none
     HIDES = ("blockquote", "div", "sup", "pre", "a")  # div: callout, footnotes or contents
 
     def __init__(self):
@@ -281,7 +282,7 @@ class _Decided(HTMLParser):
         elif tag == "li":  # every list's, so a heading inside one opens or ends nothing
             self.said += [""] if self.inside and not self.depth else []
             self.depth += 1
-        elif tag == "br":
+        elif tag in self.BREAKS:
             self.handle_data(" ")
 
     def handle_endtag(self, tag):
@@ -293,6 +294,8 @@ class _Decided(HTMLParser):
             self.depth -= 1
         elif tag in self.HEADINGS and self.heading is not None:
             self.inside, self.heading = self.heading.strip() == "Decided without asking", None
+        elif tag in self.BREAKS:
+            self.handle_data(" ")
 
     def handle_data(self, data):
         if any(self.hidden):
@@ -364,21 +367,25 @@ class _Headings(HashHeaderProcessor):
     apart as blocks are parsed, so raw HTML and code keep their text."""
 
     @staticmethod
-    def _at(block: str) -> int | None:
-        """Which of the block's lines is its first heading."""
-        return next((n for n, line in enumerate(block.split("\n"))
+    def _at(parent, block: str) -> int | None:
+        """Which of the block's lines is its first heading. One indented up to three spaces
+        may open a block, but not after a list: there it is the last item's."""
+        bare = block.lstrip(" ")
+        listed = len(parent) and parent[-1].tag in ("ul", "ol")
+        lines = (block if listed or len(block) - len(bare) > 3 else bare).split("\n")
+        return next((n for n, line in enumerate(lines)
                      if 0 < (level := len(line) - len(line.lstrip("#"))) < 7
                      and line[level:level + 1] in ("", " ")), None)
 
-    def test(self, _parent, block):
-        return self._at(block) is not None
+    def test(self, parent, block):
+        return self._at(parent, block) is not None
 
     def run(self, parent, blocks):
-        lines = blocks.pop(0).split("\n")
-        at = self._at("\n".join(lines))
+        block = blocks.pop(0)
+        at, lines = self._at(parent, block), block.split("\n")
         if at:
             self.parser.parseBlocks(parent, ["\n".join(lines[:at])])
-        blocks.insert(0, "\n".join(lines[at:]))
+        blocks.insert(0, "\n".join(lines[at:]).lstrip(" "))
         super().run(parent, blocks)
 
 

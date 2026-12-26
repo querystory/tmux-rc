@@ -213,6 +213,12 @@ def test_the_decisions_are_the_bullets_under_their_heading():
     assert pr_export.decided(numbered) == ["#12 tracks it"]
     raw = "### Decided without asking\n\n<ul>\n<li>Kept it:\n#12 tracks it.</li>\n</ul>\n"
     assert pr_export.decided(raw) == ["Kept it: #12 tracks it."]
+    compact = ("<h3>Decided without asking</h3><ul><li><p>Kept <b>i</b>t</p><p>for now"
+               "<ul><li>only on main</li></ul>Until June.</li><li>Named it</li></ul>")
+    assert pr_export.decided(compact) == ["Kept it for now only on main Until June.", "Named it"]
+    indented = ("   ### Decided without asking\n- Kept it\n\n  ## Details\n\n- Named it\n\n"
+                "Note.\n\n  ## Next\n\n- No\n\nCode:\n\n    ### Decided without asking\n\n- No")
+    assert pr_export.decided(indented) == ["Kept it", "Named it"]
     many = "### Decided without asking\n\n" + "".join(f"- Choice {n}\n" for n in range(12))
     assert pr_export.decided(many)[-1] == "2 more in its description"
     assert pr_export.decided("Beds water at dawn.") == []
