@@ -220,6 +220,10 @@ def test_the_decisions_are_the_bullets_under_their_heading():
                 "Note.\n\n  ## Next\n\n- No\n\nCode:\n\n    ### Decided without asking\n\n- No")
     assert pr_export.decided(indented) == ["Kept it", "Named it"]
     assert pr_export.decided("Opens.\n  ### Decided without asking\n- Kept it") == ["Kept it"]
+    assert pr_export.decided("### Decided without asking\n- Kept it\n  ## Details\n- Named it") == [
+        "Kept it Details", "Named it"]
+    after = "### Decided without asking\n- Kept it\n\nA note.\n  ## Tests\n- No"
+    assert pr_export.decided(after) == ["Kept it"]
     assert pr_export.decided("### Decided without asking\n\n- Kept it\n\n ## Tests\n\n- No") == [
         "Kept it"]
     assert pr_export.decided("### Decided without asking\n- Kept it\n## Install to C:\\\n- No\n"

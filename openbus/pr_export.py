@@ -374,12 +374,20 @@ class _Headings(BlockProcessor):
         most = {"ul": 1, "ol": 2}.get(parent[-1].tag if len(parent) else "", 3)
         for n, line in enumerate(block.split("\n")):
             bare = line.lstrip(" ")
-            level = len(bare) - len(bare.lstrip("#"))
+            indent, level = len(line) - len(bare), len(bare) - len(bare.lstrip("#"))
             text = bare[level:]
-            if len(line) - len(bare) <= most and 0 < level < 7 and text[:1] in ("", " ", "\t"):
+            if indent <= most and 0 < level < 7 and text[:1] in ("", " ", "\t"):
                 text = text.strip()
                 bare = text.rstrip("#")  # closing #s, only apart from the text
                 return n, level, bare.rstrip() if bare[-1:] in ("", " ", "\t") else text
+            digits = len(bare) - len(bare.lstrip("0123456789"))
+            mark = digits + 1 if 0 < digits < 10 and bare[digits:digits + 1] in (".", ")") else (
+                bare[:1] in ("-", "*", "+"))
+            item = bare[mark:]
+            if mark and item[:1] == " ":  # a list item: its text's indent bounds a heading's
+                most = min(indent + mark + min(len(item) - len(item.lstrip(" ")), 4) - 1, 3)
+            elif not n and indent <= most:  # the list ended before this block
+                most = 3
         return None
 
     def test(self, parent, block):
