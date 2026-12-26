@@ -415,8 +415,10 @@ class _Headings(BlockProcessor):
             return False
         inside = [i for i in self._open(parent) if i <= len(block) - len(block.lstrip(" "))]
         self.shift = 4 * len(inside) - inside[-1] if inside else 0
-        if parent is self.parser.root:
-            self.items = inside if self.shift > 0 else [] if found else items
+        if parent is self.parser.root:  # what the lines moved, or the block, leave open
+            if self.shift > 0 and self.end:
+                items = self._at(parent, "\n".join(block.split("\n")[:self.end]))[1]
+            self.items = [] if found and not self.shift else items
         return found is not None or self.shift > 0
 
     def run(self, parent, blocks):
