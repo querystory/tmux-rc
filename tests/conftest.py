@@ -1,5 +1,6 @@
 import ctypes
 import os
+import shlex
 import sys
 
 import pytest
@@ -25,10 +26,13 @@ def _no_github(tmp_path_factory):
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
         # Nor the dev's login profile: a server tmux-rc starts asks `$SHELL -lc` for PATH
-        # (tmux.server_env), and a profile can take a second or more, every time.
-        shell = stub.parent / "login-shell"
+        # (tmux.server_env), and a profile can take a second or more, every time. The stand-in
+        # runs the real shell under its own name, so a pane's process and window are named
+        # as ever, and a pane runs the shell it would without the stand-in.
+        real = os.environ.get("SHELL") or "/bin/sh"
+        shell = tmp_path_factory.mktemp("shell") / os.path.basename(real)
         shell.write_text('#!/bin/sh\n[ "$1" = -lc ] && shift && set -- -c "$@"\n'
-                         'exec /bin/sh "$@"\n')
+                         f'exec {shlex.quote(real)} "$@"\n')
         shell.chmod(0o755)
         patch.setenv("SHELL", str(shell))
         yield
