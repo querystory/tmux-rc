@@ -219,6 +219,11 @@ def test_the_decisions_are_the_bullets_under_their_heading():
     indented = ("   ### Decided without asking\n- Kept it\n\n  ## Details\n\n- Named it\n\n"
                 "Note.\n\n  ## Next\n\n- No\n\nCode:\n\n    ### Decided without asking\n\n- No")
     assert pr_export.decided(indented) == ["Kept it", "Named it"]
+    assert pr_export.decided("Opens.\n  ### Decided without asking\n- Kept it") == ["Kept it"]
+    assert pr_export.decided("### Decided without asking\n\n- Kept it\n\n ## Tests\n\n- No") == [
+        "Kept it"]
+    assert pr_export.decided("### Decided without asking\n- Kept it\n## Install to C:\\\n- No\n"
+                             "### Decided without asking#\n- No") == ["Kept it"]
     many = "### Decided without asking\n\n" + "".join(f"- Choice {n}\n" for n in range(12))
     assert pr_export.decided(many)[-1] == "2 more in its description"
     assert pr_export.decided("Beds water at dawn.") == []

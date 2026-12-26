@@ -24,8 +24,9 @@ from functools import cache, lru_cache
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
+from xml.etree.ElementTree import SubElement
 
-from markdown.blockprocessors import HashHeaderProcessor
+from markdown.blockprocessors import BlockProcessor
 from markdown.extensions import Extension
 
 from . import accounts, scratch_markdown
@@ -362,31 +363,37 @@ class _Opening(HTMLParser):
             self.said.append(data)
 
 
-class _Headings(HashHeaderProcessor):
-    """A line that opens with # and no space ("#123 tracks it") is prose, as on GitHub. Told
-    apart as blocks are parsed, so raw HTML and code keep their text."""
+class _Headings(BlockProcessor):
+    """GitHub's headings: # then a space or the line's end ("#123 tracks it" is prose), indented
+    up to three spaces, or less than a list item's text right after its list. Told apart as
+    blocks are parsed, so raw HTML and code keep their text."""
 
     @staticmethod
-    def _at(parent, block: str) -> int | None:
-        """Which of the block's lines is its first heading. One indented up to three spaces
-        may open a block, but not after a list: there it is the last item's."""
-        bare = block.lstrip(" ")
-        listed = len(parent) and parent[-1].tag in ("ul", "ol")
-        lines = (block if listed or len(block) - len(bare) > 3 else bare).split("\n")
-        return next((n for n, line in enumerate(lines)
-                     if 0 < (level := len(line) - len(line.lstrip("#"))) < 7
-                     and line[level:level + 1] in ("", " ")), None)
+    def _at(parent, block: str) -> tuple[int, int, str] | None:
+        """The block's first heading: its line, level and text."""
+        most = {"ul": 1, "ol": 2}.get(parent[-1].tag if len(parent) else "", 3)
+        for n, line in enumerate(block.split("\n")):
+            bare = line.lstrip(" ")
+            level = len(bare) - len(bare.lstrip("#"))
+            text = bare[level:]
+            if len(line) - len(bare) <= most and 0 < level < 7 and text[:1] in ("", " ", "\t"):
+                text = text.strip()
+                bare = text.rstrip("#")  # closing #s, only apart from the text
+                return n, level, bare.rstrip() if bare[-1:] in ("", " ", "\t") else text
+        return None
 
     def test(self, parent, block):
         return self._at(parent, block) is not None
 
     def run(self, parent, blocks):
-        block = blocks.pop(0)
-        at, lines = self._at(parent, block), block.split("\n")
-        if at:
-            self.parser.parseBlocks(parent, ["\n".join(lines[:at])])
-        blocks.insert(0, "\n".join(lines[at:]).lstrip(" "))
-        super().run(parent, blocks)
+        lines = blocks.pop(0).split("\n")
+        n, level, text = self._at(parent, "\n".join(lines))
+        if n:
+            self.parser.parseBlocks(parent, ["\n".join(lines[:n])])
+        SubElement(parent, f"h{level}").text = text
+        if after := "\n".join(lines[n + 1:]):
+            blocks.insert(0, self.looseDetab(after) if self.parser.state.isstate("looselist")
+                          else after)
 
 
 class _GitHubHeadings(Extension):
