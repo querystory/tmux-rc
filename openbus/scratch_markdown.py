@@ -107,8 +107,8 @@ _CONFIG = {"toc": {"permalink": "¶"},
                {"name": "mermaid", "class": "mermaid", "format": _mermaid}]}}
 
 
-def convert(source: str, *more: Extension) -> tuple[markdown.Markdown, str]:
-    md = markdown.Markdown(extensions=[*_EXTENSIONS, *more], extension_configs=_CONFIG)
+def convert(source: str) -> tuple[markdown.Markdown, str]:
+    md = markdown.Markdown(extensions=_EXTENSIONS, extension_configs=_CONFIG)
     return md, md.convert(source)
 
 

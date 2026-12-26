@@ -24,10 +24,6 @@ from functools import cache, lru_cache
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
-from xml.etree.ElementTree import SubElement
-
-from markdown.blockprocessors import BlockProcessor
-from markdown.extensions import Extension
 
 from . import accounts, scratch_markdown
 
@@ -257,63 +253,20 @@ def impact(body: str) -> list[dict] | None:
             for name, word, why, _ in rows]
 
 
-class _Decided(HTMLParser):
-    """The list items under a "Decided without asking" heading, as GitHub shows them: code,
-    comments, quotes, callouts, footnotes and other sections' items are not it, the next
-    heading outside a list ends it, and a nested list stays with the item it is in."""
-
-    HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
-    BREAKS = (*HEADINGS, "p", "ul", "ol", "li", "br")  # a space, where raw HTML has none
-    HIDES = ("blockquote", "div", "sup", "pre", "a")  # div: callout, footnotes or contents
-
-    def __init__(self):
-        super().__init__()
-        self.heading, self.inside, self.depth, self.said, self.hidden = None, False, 0, [], []
-
-    def handle_starttag(self, tag, attrs):
-        if tag in self.HIDES:
-            got = {k: v or "" for k, v in attrs}
-            self.hidden.append(tag in ("blockquote", "pre") or got.get("id", "").startswith(
-                "fnref") or bool({"footnote", "admonition", "headerlink", "toc"}
-                                 & set(got.get("class", "").split())))
-        elif any(self.hidden):
-            return
-        elif tag in self.HEADINGS and not self.depth:
-            self.heading, self.inside = "", False
-        elif tag == "li":  # every list's, so a heading inside one opens or ends nothing
-            self.said += [""] if self.inside and not self.depth else []
-            self.depth += 1
-        elif tag in self.BREAKS:
-            self.handle_data(" ")
-
-    def handle_endtag(self, tag):
-        if tag in self.HIDES and self.hidden:
-            self.hidden.pop()
-        elif any(self.hidden):
-            return
-        elif tag == "li" and self.depth:
-            self.depth -= 1
-        elif tag in self.HEADINGS and self.heading is not None:
-            self.inside, self.heading = self.heading.strip() == "Decided without asking", None
-        elif tag in self.BREAKS:
-            self.handle_data(" ")
-
-    def handle_data(self, data):
-        if any(self.hidden):
-            return
-        if self.heading is not None:
-            self.heading += data
-        elif self.inside and self.depth and self.said:
-            self.said[-1] += data
-
-
 def decided(body: str) -> list[str]:
-    """What the author chose without asking the user, a bullet each under its own heading (the
-    shared agent rules ask for it). A long one is cut and says so, as is a long list."""
-    parse = _Decided()
-    parse.feed(_html(body))
-    rows = [row[:299] + "…" if len(row) > 300 else row
-            for row in (" ".join(said.split()) for said in parse.said) if row]
+    """What the author chose without asking the user: the "- " lines under that heading, up to
+    the next. Agents write it in that fixed format (the shared agent rules), so it is read as
+    lines rather than rendered. A long one is cut and says so, as is a long list."""
+    rows, inside, fenced = [], False, False
+    for line in body.splitlines():
+        bare = line.strip()
+        fenced ^= bare.startswith("```")
+        if fenced or bare.startswith("```"):
+            continue
+        if bare.startswith("#") and bare.lstrip("#")[:1] in ("", " "):
+            inside = bare.lstrip("# ") == "Decided without asking"
+        elif inside and bare.startswith("- ") and (row := bare[2:].strip()):
+            rows.append(row[:299] + "…" if len(row) > 300 else row)
     return rows[:10] + ([f"{len(rows) - 10} more in its description"] if len(rows) > 10 else [])
 
 
@@ -363,94 +316,7 @@ class _Opening(HTMLParser):
             self.said.append(data)
 
 
-class _Headings(BlockProcessor):
-    """GitHub's headings: # then a space or the line's end ("#123 tracks it" is prose), indented
-    up to three spaces, and not inside a list item (indented to its text). Told apart as blocks
-    are parsed, so raw HTML and code keep their text."""
-
-    def __init__(self, parser):
-        super().__init__(parser)
-        self.items = []  # the text indents of the list items open in the document so far
-        self.moved = None  # the block last moved into an item, for the list's processor
-
-    def _open(self, parent) -> list[int]:
-        """The items open before this block: a nested block has its own, and anything but a
-        list last in the document ends them."""
-        top = parent is self.parser.root and len(parent) and parent[-1].tag in ("ul", "ol")
-        return self.items if top else []
-
-    def _at(self, parent, block: str) -> tuple[tuple[int, int, str] | None, list[int], int]:
-        """The block's first heading (its line, level and text), the items open after it, and
-        the first line that ends an item open after the block's first line."""
-        items, end, start = list(self._open(parent)), 0, 0
-        for n, line in enumerate(block.split("\n")):
-            bare = line.lstrip(" ")
-            indent, level = len(line) - len(bare), len(bare) - len(bare.lstrip("#"))
-            heading = 0 < level < 7 and bare[level:level + 1] in ("", " ", "\t")
-            digits = len(bare) - len(bare.lstrip("0123456789"))
-            mark = digits + 1 if 0 < digits < 10 and bare[digits:digits + 1] in (".", ")") and (
-                not n or items or bare[:digits].lstrip("0") == "1") else bare[:1] in ("-", "*", "+")
-            marks = bare.replace(" ", "")
-            rule = len(marks) >= 3 and set(marks) in ({"*"}, {"-"}, {"_"})  # * * *, not an item
-            item = bare[mark:] if mark and bare[mark:mark + 1] == " " and not rule else None
-            if not n or heading or rule or item is not None or bare[:1] == ">":  # not prose
-                items = [i for i in items if i <= indent]  # ends the items it is left of
-            start = start if n else len(items)
-            end = end or (n if len(items) < start else 0)
-            if heading and not items and indent <= 3:
-                text = bare[level:].strip()
-                bare = text.rstrip("#")  # closing #s, only apart from the text
-                text = bare.rstrip() if bare[-1:] in ("", " ", "\t") else text
-                return (n, level, text), [], end
-            if item is not None:
-                gap = len(item) - len(item.lstrip(" "))  # past 4, the rest is code
-                items.append(indent + mark + (gap if gap <= 4 else 1))
-        return None, items, end
-
-    def test(self, parent, block):
-        """A heading, or a block inside the last list item, indented less than the 4 spaces
-        Python-Markdown wants there (self.shift is how many it needs)."""
-        found, items, self.end = self._at(parent, block)
-        if block is self.moved:
-            return False
-        inside = [i for i in self._open(parent) if i <= len(block) - len(block.lstrip(" "))]
-        self.shift = 4 * len(inside) - inside[-1] if inside else 0
-        if parent is self.parser.root:  # what the lines moved, or the block, leave open
-            if self.shift > 0 and self.end:
-                items = self._at(parent, "\n".join(block.split("\n")[:self.end]))[1]
-            self.items = [] if found and not self.shift else items
-        return found is not None or self.shift > 0
-
-    def run(self, parent, blocks):
-        lines = blocks.pop(0).split("\n")
-        if self.shift > 0:  # up to where the item ends; the list's own processor takes it
-            end = self.end or len(lines)
-            self.moved = "\n".join(" " * self.shift + line for line in lines[:end])
-            blocks[:0] = [self.moved] + (
-                ["\n".join(lines[end:])] if self.end else [])
-            return
-        n, level, text = self._at(parent, "\n".join(lines))[0]
-        if n:
-            self.parser.parseBlocks(parent, ["\n".join(lines[:n])])
-        if parent is self.parser.root:
-            self.items = []
-        SubElement(parent, f"h{level}").text = text
-        if after := "\n".join(lines[n + 1:]):
-            blocks.insert(0, self.looseDetab(after) if self.parser.state.isstate("looselist")
-                          else after)
-
-
-class _GitHubHeadings(Extension):
-    def extendMarkdown(self, md):  # noqa: N802 - Python-Markdown's name
-        md.parser.blockprocessors.register(_Headings(md.parser), "hashheader", 95)  # before indents
-
-
 @lru_cache(maxsize=256)  # the export is read again on each change, mostly the same bodies
-def _html(body: str) -> str:
-    """A description as scratch renders Markdown, but for its headings (_Headings)."""
-    return scratch_markdown.convert(body, _GitHubHeadings())[1]
-
-
 def summary(body: str) -> str:
     """A description's opening paragraph, the one sentence of what the user will notice
     (AGENTS.md has each open so): rendered as scratch renders Markdown, GitHub's way,
@@ -458,7 +324,7 @@ def summary(body: str) -> str:
     passed over. Rendered whole, off the export's lock (pull_requests.facts), so a link or
     footnote defined at the end still reads as prose."""
     opening = _Opening()
-    opening.feed(_html(body))
+    opening.feed(scratch_markdown.convert(body)[1])
     return " ".join("".join(opening.said).split())[:300]
 
 
