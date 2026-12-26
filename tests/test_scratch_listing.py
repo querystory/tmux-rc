@@ -405,6 +405,34 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     assert greps == ["s-writer"]
 
 
+def test_a_session_started_after_its_pane_was_named_is_not_the_writer(tmp_path, monkeypatch):
+    # The writer's pane, or its id after a tmux restart, runs another session moments later,
+    # which reads the page: well inside the allowance for a handoff, yet never its writer.
+    monkeypatch.setattr(scratch.expunge, "identify", lambda *_: SimpleNamespace(
+        session_id="s-next", start="0", harness="claude"))
+    monkeypatch.setattr(scratch, "written", lambda _s: {"tide-chart", "map"})
+    states, now = [{"pane_id": "%7", "tool": "claude", "birth": "1"}], time.time()
+    monkeypatch.setattr(scratch.tmux, "started_at", lambda _start: now - 30)
+    for name, named, writer in (("tide-chart", now - 60, None), ("map", now - 20, "s-next")):
+        _folder(tmp_path, name, named, {"pane": "%7"})
+        scratch.record([_landed(tmp_path, name)], states)
+        assert scratch.named(tmp_path, name)["session_id"] == writer
+
+
+def test_a_recorded_writer_outlasts_a_page_pending_again(tmp_path):
+    # A PDF just replaced, or an index removed for a moment, reads as a page still to land.
+    meta = {"pane": "%7", "agent_session": "s-writer", "agent_pane": "%7",
+            "generated": ["agent_session", "agent_pane"]}
+    for name, file in (("pdf", "doc.pdf"), ("gone", None)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "meta.json").write_text(json.dumps(meta))
+        if file:
+            (tmp_path / name / file).write_bytes(b"%PDF")
+        assert scratch.named(tmp_path, name)["pending"]
+        scratch_publish.stamp(tmp_path / name / "meta.json", {"pane": "%8"})
+        assert json.loads((tmp_path / name / "meta.json").read_text()) == {**meta, "pane": "%8"}
+
+
 def test_a_session_wrote_a_folder_only_if_its_transcript_names_it(tmp_path):
     session = scratch.expunge.Session("claude", "w1", tmp_path, tmp_path / "index", 1, "0")
     assert scratch.written(session) == set()  # no transcript yet

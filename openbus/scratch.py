@@ -46,7 +46,7 @@ _MENTION = r"(scratch|SCRATCH_[A-Z_]+\}?)/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
 _RETRY = 600
 _FRESH = 86400  # a miss is retried while its folder is this young: after that, never found
 _LOCK = threading.Lock()
-_first: dict[tuple, tuple] = {}  # (name, inode) -> (pane named, when) as record saw it land
+_first: dict[tuple, tuple] = {}  # (name, inode) -> (pane, when seen, when named) as it landed
 _making: set[tuple] = set()  # (name, inode) record saw in progress, or appear
 _ineligible: set[tuple] = set()  # (name, inode) restored by act, or seen revised: the search's
 _finished: set[tuple] = set()  # (name, inode) witness has seen with its page landed
@@ -771,9 +771,9 @@ def witness(item: dict, arrived: bool) -> None:
     if key not in _making:
         return
     if (seen := _first.get(key)) is None:
-        _first[key] = (pane, time.time())
+        _first[key] = (pane, time.time(), item["named"])
     elif not seen[0] and pane:
-        _first[key] = (pane, seen[1])
+        _first[key] = (pane, seen[1], item["named"])
 
 
 def record(items: list[dict], states: list[dict] | None) -> set[str]:
@@ -781,9 +781,10 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
     page landed, within _RETRY of that: the folder's writer, recorded rather than guessed
     later from who mentioned its path. A page that landed before it was seen is the
     search's, as is one whose meta.json names another pane since (a reviser's).
-    Only a session that started by the time the page was created (a
-    worker given an orchestrator's pending folder starts within minutes of it) and whose
-    transcript, or a subagent's of it, names the folder. Never over an author already
+    Only a session whose process was running when meta.json named its pane (one started in
+    that pane since may have only read the page), that started by the time the page was
+    created (a worker given an orchestrator's pending folder starts within minutes of it)
+    and whose transcript, or a subagent's of it, names the folder. Never over an author already
     saved (a transcript search's, which saves one only after this window: _save), and a
     recorded writer is final: a reviser in another pane never takes the page over, during
     its update or after. Only a Claude session: a Codex pane, or a Codex daemon's, names
@@ -836,7 +837,8 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
         if named is None:
             continue
         for i in group:
-            if started > i["created"] + _RETRY:  # started later (a search's slack): a reviser
+            # Started after its pane was named, or later (a search's slack): not its writer.
+            if started > min(i["seen"][2], i["created"] + _RETRY):
                 continue
             if _first.get((i["name"], i["inode"])) != i["seen"]:  # revised meanwhile
                 continue

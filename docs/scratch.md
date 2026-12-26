@@ -285,9 +285,9 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   (one tmux-rc saw being made, or saw appear), tmux-rc records the session
   running in the pane its `meta.json` named as it landed into `meta.json` as
   `"agent_session"` (with the `"agent_pane"` it was read from), marked generated, if that session's
-  transcript names the folder and it had started no later than ten minutes after the
-  folder was created (time for an orchestrator's worker to start). Only
-  Claude sessions are recorded this way. A recorded writer is final: a reviser in another
+  transcript names the folder and it was already running when `meta.json` named its pane,
+  and started no later than ten minutes after the folder was created (time for an
+  orchestrator's worker to start). Only Claude sessions are recorded this way. A recorded writer is final: a reviser in another
   pane never takes the page over, and the author stays its owner after. Every other page
   (Codex, Gemini and other agents, a pane closed before tmux-rc saw the page, a page from
   another machine) is left to [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history),

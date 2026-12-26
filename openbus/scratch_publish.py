@@ -231,12 +231,14 @@ def stamp(meta: Path, fields: dict) -> None:
     which a regeneration from another pane must not hand to the reviser. A folder with no
     page yet is a handoff (an orchestrator's pending folder its worker first writes): its
     writer is dropped, so the worker's pane is recorded. Whether it has a page is scratch's
-    own call (a report.html published without an index is one). Read and written under
+    own call (a report.html published without an index is one), but an "agent_pane" is
+    recorded only once a page lands: with it, a page pending again (a PDF just replaced, an
+    index removed for a moment) keeps its writer too. Read and written under
     opt()'s lock, so an Unpublish made meanwhile is never undone by a stale read."""
     card = scratch.read(meta.parent.parent, meta.parent, fresh=True)
-    paged = bool(card) and not card["pending"]
     with scratch.locked(meta.parent):
         old = scratch.load(meta, {})
+        paged = bool(card and not card["pending"]) or bool(old.get("agent_pane"))
         kept = {k: v for k, v in old.items() if k in (
             "publish", "publish_failed", "updating", *(_WRITER if paged else ()))}
         made = old.get("generated")  # malformed, as annotate reads it: none
