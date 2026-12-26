@@ -81,17 +81,20 @@ function boot(M) {
   const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* sandboxed: no storage */ } return v; };
   const key = (k) => `mock:${location.pathname}:${k}`;
   const phone = matchMedia("(max-width: 699px)");
-  const q = new URLSearchParams(location.hash.slice(1));
+  // The scratch viewer reloads a page for an update at the address first opened, and names the new
+  // frame with the hash writeHash() last told it. Choices the rebuilt mock dropped fall back.
+  const q = new URLSearchParams((window.name.startsWith("#") ? window.name : location.hash).slice(1));
   const names = M.variants.map((v) => v.name);
+  const known = (text, all, or) => all.find((value) => String(value) === text) ?? or; // the hash holds text
   const s = {
-    v: [q.get("v") || names[0], q.get("b") || names[1] || names[0]],
-    view: q.get("view") || M.views[0].name,
-    width: +q.get("w") || widest(M.widths, innerWidth),
+    v: [known(q.get("v"), names, names[0]), known(q.get("b"), names, names[1] ?? names[0])],
+    view: known(q.get("view"), M.views.map((v) => v.name), M.views[0].name),
+    width: known(q.get("w"), M.widths, widest(M.widths, innerWidth)),
     ab: q.get("ab") === "1",
     theme: q.get("theme") || store(key("theme")) || "light", // dark only when asked (the toggle, #theme=dark)
     // A phone starts on the app alone, controls folded into the pill.
     hidden: (q.get("hide") ?? store(key("hidden")) ?? (phone.matches ? "1" : "0")) === "1",
-    state: Object.fromEntries((M.states || []).map((st) => [st.name, q.get(`s.${st.name}`) ?? st.default ?? st.options[0][0]])),
+    state: Object.fromEntries((M.states || []).map((st) => [st.name, known(q.get(`s.${st.name}`), st.options.map(([value]) => value), st.default ?? st.options[0][0])])),
   };
   let once = {}; // state a frame asked for its next render only (a toast, a sheet left open)
   const variant = (name) => M.variants.find((v) => v.name === name) || M.variants[0];
@@ -174,7 +177,12 @@ function boot(M) {
     document.body.classList.toggle("phone", phone.matches);
     document.body.classList.toggle("hidden", s.hidden);
     document.documentElement.classList.toggle("light", s.theme === "light");
-    choice($("#variants"), "Variant", M.variants.map((v) => [v.name, label(v), v.description]), s.v[0], (v) => set({ v: [v, s.v[1]] }));
+    choice($("#variants"), "Variant", phone.matches ? [] : M.variants.map((v) => [v.name, v.label, v.description]), s.v[0], (v) => set({ v: [v, s.v[1]] }));
+    for (const b of $("#options").children) {
+      const picked = b.dataset.v === String(s.v[0]);
+      b.ariaPressed = String(picked);
+      if (picked) b.scrollIntoView({ block: "nearest", inline: "nearest" }); // a swipe may pick one off the row's end
+    }
     choice($("#views"), "View", M.views.map((v) => [v.name, v.label]), s.view, (view) => set({ view }));
     $("#states").replaceChildren(...(M.states || []).map((st) => {
       const el = Object.assign(document.createElement("span"), { className: "ctl" });
@@ -189,11 +197,11 @@ function boot(M) {
     $("#note-desc").textContent = `${variant(s.v[0]).label}: ${variant(s.v[0]).description || ""}`;
     $("#pill").hidden = !s.hidden;
     $("#pill").textContent = `${label(variant(s.v[0]))} · h`;
+    writeHash(); // before the wait for a snapshot: an update may replace the page meanwhile
     const frames = await Promise.all((two ? s.v : s.v.slice(0, 1)).map((v, i) => frame(v, i, width, extra)));
     if (mine !== renders) return; // a superseded render leaves `once` for the one that lands
     $("#stage").replaceChildren(...frames);
     if (once === extra) once = {};
-    writeHash();
   }
   function set(change) {
     Object.assign(s, change);
@@ -216,6 +224,7 @@ function boot(M) {
     const hash = new URLSearchParams({ v: s.v[0], b: s.v[1], view: s.view, w: s.width, ab: +s.ab, theme: s.theme, hide: +s.hidden, note: +$("#note").open,
       ...Object.fromEntries(Object.entries(s.state).map(([k, v]) => [`s.${k}`, v])) });
     try { history.replaceState(null, "", `#${hash}`); } catch { location.replace(`#${hash}`); } // an opaque origin may refuse the first
+    if (parent !== window) parent.postMessage({ hash: `#${hash}` }, "*"); // for the scratch viewer to name a reloaded frame with (viewerFrame)
   }
   // A modal dialog: it takes focus, traps it, closes on Escape and hands focus back to Note.
   $("#note").onclose = () => { $("#note-btn").ariaExpanded = "false"; writeHash(); };
@@ -226,6 +235,12 @@ function boot(M) {
   $("#theme").onclick = () => set({ theme: s.theme === "light" ? "dark" : "light" });
   $("#hide").onclick = $("#pill").onclick = () => set({ hidden: !s.hidden });
   $("#title").textContent = document.title = M.title;
+  // A phone's options: buttons made once, so no render or reload shuts a menu under the finger.
+  if (names.length > 1) $("#options").append(...M.variants.map((v) => {
+    const b = Object.assign(document.createElement("button"), { textContent: v.short || v.label, onclick: () => v.name !== s.v[0] && set({ v: [v.name, s.v[1]] }) }); // a second tap keeps the frame as it is
+    b.dataset.v = v.name;
+    return b;
+  }));
   if (q.get("note") === "1") $("#note-btn").click(); // never empty: it always holds the description
   phone.addEventListener("change", render);
   addEventListener("resize", () => {
