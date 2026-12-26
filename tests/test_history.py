@@ -321,18 +321,18 @@ def test_shared_parent_is_rejected_without_changing_its_permissions(tmp_path):
 
 def test_heartbeats_coalesce_without_losing_outages_or_state_changes(tmp_path):
     h = History(tmp_path / "h.db")
-    for now in range(600, 87000, 60):
+    for now in range(600, 4200, 60):  # an hour of heartbeats; each is a durable write
         h.record([pane()], "s", now)
     with h.connect() as db:
         assert db.execute("SELECT count(*) FROM inventory_payloads").fetchone()[0] == 1
         assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 1
-    h.record([pane(activity="idle")], "s", 87000)
-    h.record([pane()], "s", 87060)
-    h.record([pane()], "s", 88000)
+    h.record([pane(activity="idle")], "s", 4200)
+    h.record([pane()], "s", 4260)
+    h.record([pane()], "s", 5200)
     with h.connect() as db:
         assert db.execute("SELECT count(*) FROM inventory_payloads").fetchone()[0] == 2
         assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 4
-    samples = h.query("1h", now=88000)["samples"]
+    samples = h.query("1h", now=5200)["samples"]
     assert any(s["source"] == "gap" for s in samples)
     assert samples[-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
 
