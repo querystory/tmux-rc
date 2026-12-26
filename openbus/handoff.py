@@ -22,8 +22,8 @@ from .agents import AGENTS, PROCESS_TOOLS
 from .classify import _load_prompt
 
 BRIEF_BYTES = 10_000  # well below side_by_side.PROMPT_BYTES (12 KB) and tmux's 16 KB argv cap
-# What the model is sent, under 160k characters (~40k tokens): the first ask, the person's
-# later messages (the newest that fit) and the newest turns.
+# What the model is sent, under 160k characters (~40k tokens): the first ask, the latest
+# compaction summary, the person's later messages (the newest that fit) and the newest turns.
 TURN_CHARS = 8_000
 RECENT_TURNS = 12
 HUMAN_TURN_CHARS = 4_000
@@ -37,6 +37,7 @@ COMPACT_TIMEOUT_S = 90.0  # a ~40k-token read takes longer than a pane's
 # The agents a handoff can start: those that keep an opening prompt interactive (agents.js).
 TARGETS = tuple(key for key, a in AGENTS.items() if "prompt" in a)
 _VENDOR = {"claude": "Anthropic", "codex": "OpenAI", "gemini": "Google"}
+SUMMARY = "summary of the earlier conversation"  # a role: Claude Code's compaction of the turns
 
 
 def label(agent: str) -> str:
@@ -129,11 +130,13 @@ def _clip(role: str, text: str, cap: int) -> str:
 
 class _Turns:
     """Chooses the turns to send while streaming them, so a long transcript is never held: the
-    first, the newest RECENT_TURNS, and before those the person's newest messages that fit."""
+    first, the latest SUMMARY, the newest RECENT_TURNS, and before those the person's newest
+    messages that fit."""
 
     def __init__(self) -> None:
         self._role, self._text, self._count, self._chars = "", "", 0, 0
         self._first: list[tuple[int, str, str]] = []
+        self._summary: list[tuple[int, str, str]] = []
         self._human: deque[tuple[int, str, str]] = deque()
         self._recent: deque[tuple[int, str, str]] = deque()
 
@@ -141,7 +144,7 @@ class _Turns:
         """Append to the open turn, or start the next when the role changes."""
         if not (text := text.strip()):
             return
-        if role != self._role or role == "user":  # each of the person's messages on its own
+        if role != self._role or role != "assistant":  # each message of the person's on its own
             self._flush()
             self._role = role
         elif self._text:
@@ -153,7 +156,10 @@ class _Turns:
             return
         turn = (self._count, self._role, self._text)
         self._count, self._text = self._count + 1, ""
-        (self._recent if turn[0] else self._first).append(turn)
+        if turn[1] == SUMMARY:  # only the latest, whatever came after it
+            self._summary = [turn]
+            return
+        (self._recent if self._first else self._first).append(turn)
         if len(self._recent) <= RECENT_TURNS:
             return
         n, role, text = self._recent.popleft()
@@ -165,8 +171,8 @@ class _Turns:
 
     def finish(self) -> list[tuple[str, str]]:
         self._flush()
-        return [(role, text) for _, role, text in sorted([*self._first, *self._human,
-                                                          *self._recent])]
+        return [(role, text) for _, role, text in sorted([*self._first, *self._summary,
+                                                          *self._human, *self._recent])]
 
 
 def _claude_items(path: Path) -> Iterator[tuple[str, str]]:
@@ -177,8 +183,7 @@ def _claude_items(path: Path) -> Iterator[tuple[str, str]]:
         if e.get("isSidechain") or e.get("isMeta"):
             continue
         if e.get("isCompactSummary"):  # what Claude Code compacted: the earlier turns' gist
-            yield "assistant", "[Summary of the earlier conversation]\n" + (
-                transcript._words(content) or "")  # noqa: SLF001
+            yield SUMMARY, transcript._words(content) or ""  # noqa: SLF001
         if e.get("type") == "user" and transcript._typed(e):  # noqa: SLF001 - shared predicate
             yield "user", transcript._words(content) or ""  # noqa: SLF001
         elif e.get("type") == "user" and isinstance(content, list):
@@ -244,8 +249,9 @@ def extract_source(
     paths = transcript_paths(session)
     turns = _turns(_items(session, paths)) if paths else []
     screen = "" if turns else tmux.capture_pane(pane.id, SCREEN_LINES)[-SCREEN_CHARS:]
-    return Source(harness, pane.cwd, _clean_line(title, 120), tuple(paths), tuple(turns), screen,
-                  tuple(dict.fromkeys(prs or ())))
+    # A screen brief names no transcript: the sheet told the person only the screen is read.
+    return Source(harness, pane.cwd, _clean_line(title, 120), tuple(paths) if turns else (),
+                  tuple(turns), screen, tuple(dict.fromkeys(prs or ())))
 
 
 def _data(tag: str, body: str) -> str:

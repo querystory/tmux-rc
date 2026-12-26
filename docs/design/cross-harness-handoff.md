@@ -37,8 +37,11 @@ and for when the full move is unavailable or fails.
    ask, the newest turns, and before those the person's newest messages that fit, within about
    160,000 characters. The person's messages carry the changes of direction, so they outrank
    the replies between; the newest win because the latest direction is the one to follow.
+   Claude Code's latest compaction summary has its own place, since it is the only account of
+   everything before it.
 3. **Facts come from code.** Working directory, git branch, status and diff stat, pull requests
-   and the transcript's path are added by tmux-rc, so the model never has to guess them.
+   and the transcript's path are added by tmux-rc, so the model never has to guess them. A
+   brief read from the screen names no transcript, as the sheet said only the screen is read.
 4. **The daemon's model writes it,** as a call the person made, not a pane read: it neither
    waits on nor pauses the panes' calls, gets a longer timeout for its larger input, and its
    text reaches no trace log or debug export.
@@ -46,8 +49,9 @@ and for when the full move is unavailable or fails.
    goes to and the target's vendor (for an agent that runs any vendor's models, "the provider
    it is set to use"). The server refuses if the model or the evidence changed since.
 6. **The person edits the brief**, at most 10 kB, before anything starts. It is the new
-   agent's opening prompt, so nothing is written to disk and there is nothing for Expunge to
-   find. A target with accounts (Claude Code, Codex, Antigravity) starts on the one picked.
+   agent's opening prompt: tmux-rc keeps no copy of it, but the target saves it, like any first
+   message, in its own transcript, which expunging the source does not touch. A target with
+   accounts (Claude Code, Codex, Antigravity) starts on the one picked.
 
 ## Safety
 

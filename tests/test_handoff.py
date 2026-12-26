@@ -97,11 +97,27 @@ def test_a_long_one_keeps_its_first_ask_its_end_and_the_persons_newest_messages(
     assert asked == list(range(asked[0], 400)) and asked[0] > 300  # the newest, in order
 
 
-def test_claude_codes_compaction_summary_is_kept(tmp_path):
-    path = _jsonl(tmp_path / "s.jsonl", [
-        {"type": "user", "isCompactSummary": True, "message": {"content": "Goal: quiet pump"}},
-        {"type": "user", "origin": {"kind": "human"}, "message": {"content": "continue"}}])
-    assert "Goal: quiet pump" in handoff._turns(handoff._claude_items(path))[0][1]
+def _said(text):
+    return {"type": "user", "origin": {"kind": "human"}, "message": {"content": text}}
+
+
+def _gist(text):
+    return {"type": "user", "isCompactSummary": True, "message": {"content": text}}
+
+
+def test_claude_codes_latest_compaction_summary_outlasts_the_newest_turns(tmp_path):
+    later = [_said(f"step {i}") for i in range(handoff.RECENT_TURNS + 5)]
+    path = _jsonl(tmp_path / "s.jsonl", [_said("Quiet the pump"), _gist("Tried the fan"),
+                                         _gist("Chose the slow valve"), *later])
+    turns = handoff._turns(handoff._claude_items(path))
+    assert turns[:2] == [("user", "Quiet the pump"), (handoff.SUMMARY, "Chose the slow valve")]
+    assert "Tried the fan" not in str(turns) and turns[-1] == ("user", f"step {len(later) - 1}")
+
+
+def test_an_empty_compaction_summary_is_no_evidence(tmp_path):
+    path = _jsonl(tmp_path / f"projects/p/{SID}.jsonl", [_gist(""), _gist("  ")])
+    assert handoff._turns(handoff._claude_items(path)) == []
+    assert handoff.evidence_kind(_session(tmp_path)) == "screen"
 
 
 def test_a_correction_after_a_long_ask_is_kept():
@@ -488,6 +504,32 @@ def test_only_the_evidence_shown_is_sent(desk, tmp_path):
     assert desk.post("handoff/preview").status_code == 409  # the screen was never shown
     shown = desk.options().json()  # nor is Full transcript, with nothing to carry
     assert shown["evidence_kind"] == "screen" and shown["native_targets"] == desk.sent == []
+
+
+def test_a_large_screenshot_keeps_full_transcript_and_a_screen_brief_names_no_transcript(
+        desk, tmp_path):
+    _jsonl(tmp_path / f"one/projects/p/{SID}.jsonl", [_said(
+        [{"type": "text", "text": "Check the pump"},
+         {"type": "image", "source": {"data": "A" * handoff.MAX_JSONL_LINE}}])])
+    desk.shown = desk.options().json()
+    assert desk.shown["evidence_kind"] == "screen" and desk.shown["native_targets"] == ["codex"]
+    for paste in (False, True):
+        brief = desk.post("handoff/preview", paste=paste).json()["brief"]
+        assert "Watering" in (brief + desk.sent[0]) and SID not in brief
+
+
+def test_full_transcript_moves_the_session_the_sheet_verified(desk, monkeypatch, tmp_path):
+    shown, lookups, moved = desk.session, iter([desk.session, _session(tmp_path / "two")]), []
+    monkeypatch.setattr(expunge, "identify", lambda *_a: next(lookups, _session(tmp_path)))
+    link = server.os.readlink
+    monkeypatch.setattr(server.os, "readlink",
+                        lambda p: str(tmp_path) if "/proc/" in str(p) else link(p))
+    monkeypatch.setattr(agent_move, "move", lambda s, *_a: moved.append(s.root) or "t-1")
+    monkeypatch.setattr(agent_move, "note", lambda *_a: "Carry on")
+    monkeypatch.setattr(server, "_started", lambda *_a: True)
+    monkeypatch.setattr(server.app.state.watcher, "carry_prs", lambda *_a: None, raising=False)
+    assert desk.post("move", agent_token=desk.live.token).status_code == 200
+    assert moved == [shown.root.resolve()]
 
 
 def test_nothing_is_sent_once_the_model_is_turned_off(desk, monkeypatch):

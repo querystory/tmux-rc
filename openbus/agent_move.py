@@ -46,7 +46,7 @@ def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | No
     """Carry session `s` to agent `to` on the account at `target`; the new session's id.
     `agent` is the target's executable, run on `path` (the tmux session's PATH); `busy`
     says whether a thread id is running on the target (an earlier move's, appended to)."""
-    if not (logs := _logs(s)):
+    if not (logs := confined(_logs(s), s.root)):
         raise LookupError("this session has no transcript to move yet")
     if to == "codex":
         return to_codex(logs[0], agent, target, cwd, path, busy)
@@ -57,6 +57,13 @@ def _logs(s: Session) -> list[Path]:
     """The session's transcript: one file, or a Codex thread's rollout, then its later segments."""
     return sorted((p for p in files(s, s.root) if p.suffix == ".jsonl" and p.is_file()),
                   key=lambda p: p.name)
+
+
+def movable(s: Session) -> bool:
+    """Whether a move has a message to carry, read as it reads: whole records, however long."""
+    if s.harness == "claude":
+        return any(_message(d) for log in _logs(s)[:1] for d in _records(log))
+    return any(kind or body for log in _logs(s) for _, kind, body, _ in codex_items(_records(log)))
 
 
 def note(s: Session, cwd: str, path: str | None) -> str:

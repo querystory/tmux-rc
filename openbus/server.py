@@ -2683,9 +2683,11 @@ def move_session(pane_id: str, body: MoveBody, request: Request):
 def _move(pane_id: str, body: MoveBody, request: Request):
     detail = f"dir={body.dir[:120]!r} agent={body.agent}"
     try:
-        if body.agent_token:  # from the handoff sheet: the agent it showed, still in front
-            _handoff_source(pane_id, body.birth, body)
-        pane, s, _ = _pane_session(pane_id, body.birth, body.session_id)
+        if body.agent_token:  # from the handoff sheet: the session, agent and account it showed
+            pane, _, s, _ = _handoff_source(pane_id, body.birth, body)
+            _require(s, 409, "this pane's conversation can't be told, so it can't be moved")
+        else:
+            pane, s, _ = _pane_session(pane_id, body.birth, body.session_id)
         cwd = os.readlink(f"/proc/{s.pid}/cwd")
     except HTTPException as e:
         _refuse(request, "move_session", detail, e.status_code, e.detail)
@@ -2846,6 +2848,7 @@ def handoff_options(pane_id: str, birth: str):
     try:  # its type only: it may hold a path
         size = sum(p.stat().st_size for p in handoff.transcript_paths(session))
         kind = handoff.evidence_kind(session)
+        native = session is not None and agent_move.movable(session)  # however its summary reads
     except (OSError, ValueError) as e:
         raise HTTPException(409, f"the transcript can't be read ({type(e).__name__})") from e
     vendor, path = None, _session_path(pane.session)
@@ -2858,8 +2861,7 @@ def handoff_options(pane_id: str, birth: str):
         "source_account": account,
         "evidence_kind": kind,
         "size": size,
-        "native_targets": [{"claude": "codex", "codex": "claude"}[live.tool]]
-        if kind == "transcript" else [],
+        "native_targets": [{"claude": "codex", "codex": "claude"}[live.tool]] if native else [],
         "daemon_vendor": vendor,
         "targets": [{
             "key": key, "label": handoff.label(key), "vendor": handoff.vendor(key),
