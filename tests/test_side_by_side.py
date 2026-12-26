@@ -121,9 +121,17 @@ def cards(client):
     return client.get("/api/side-by-side").json()["runs"][0]["entries"]
 
 
+def codex_day(tmp_path):
+    """Today's folder of Codex's sessions. A resumed thread is looked for in its siblings, so a
+    transcript outside one would have the whole temp root searched."""
+    folder = tmp_path / "codex/sessions" / time.strftime("%Y/%m/%d")
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 def spoke(tmp_path, entry, *said):
     """A transcript of this entry's agent, indexed as agent-history indexes one."""
-    source = tmp_path / f"{entry['icon']}.jsonl"
+    source = codex_day(tmp_path) / f"{entry['icon']}.jsonl"
     source.write_text("".join(json.dumps(
         {"type": "event_msg", "payload": {"type": who, "message": text}}) + "\n"
         for text in said for who in ("user_message", "agent_message")))
@@ -789,8 +797,7 @@ def test_a_continued_agent_that_exits_at_once_says_why(client, repo, tmp_path, m
 
 def test_a_resumed_codex_threads_new_rollout_is_the_one_read(client, repo, tmp_path):
     run = started(client, repo, ("Codex", None), ("Claude", None))
-    day = tmp_path / "codex/sessions" / time.strftime("%Y/%m/%d")
-    day.mkdir(parents=True)
+    day = codex_day(tmp_path)
     old, new = (day / f"rollout-{n}-t7.jsonl" for n in (1, 2))
     for file, said in ((old, "Salt is in."), (new, "Less salt now.")):
         file.write_text(json.dumps({"type": "event_msg", "payload": {
@@ -803,8 +810,7 @@ def test_a_resumed_codex_threads_new_rollout_is_the_one_read(client, repo, tmp_p
 
 def test_a_resumed_codex_rollout_is_found_after_its_pane_closed(client, repo, tmp_path):
     run = started(client, repo, ("Codex", None), ("Claude", None))
-    day = tmp_path / "codex/sessions" / time.strftime("%Y/%m/%d")
-    day.mkdir(parents=True)
+    day = codex_day(tmp_path)
     old, new = (day / f"rollout-{n}-t7.jsonl" for n in (1, 2))
     for file, said in ((old, "Salt is in."), (new, "Less salt now.")):
         file.write_text(json.dumps({"type": "event_msg", "payload": {
@@ -833,7 +839,7 @@ def test_a_pick_with_no_session_gets_a_fresh_agent_in_its_folder(client, repo, t
     mine = sbs.get(run["id"])["entries"][0]
     assert mine["pane"] == got["pane"]
     assert "exit" not in cards(client)[0]  # the last window's is not this one's
-    source = tmp_path / "later.jsonl"  # its work is not the task's
+    source = codex_day(tmp_path) / "later.jsonl"  # its work is not the task's
     source.write_text(json.dumps({"type": "event_msg", "timestamp": "2026-01-02T03:00:00Z",
                                   "payload": {"type": "task_started"}}) + "\n")
     sbs.change(run["id"], lambda r: r["entries"][0].update(session="s", source=str(source)))
