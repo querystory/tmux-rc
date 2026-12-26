@@ -2011,3 +2011,6 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
 .pr-hold fieldset > div { display: flex; gap: 8px; }
 .pr-held { flex-basis: 100%; margin: 0; color: var(--amber); }
 .pr-hold :is(input, textarea) { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); }
+/* On a wide screen the sidebar's highlighted Graph entry says where you are: the view needs no
+   page head of its own. A phone keeps it, its only way back. */
+@media (min-width: 1100px) { #dash-page:has(> .fg-view) > .landing-head { display: none; } }

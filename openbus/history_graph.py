@@ -231,6 +231,7 @@ def sessions(days: int, split: bool = False) -> list[dict]:
         up = by_sid.get((e.get("harness"), parent))
         n = {"id": _nid(e), "repo": repo, "size": _size(e), "parent": up and _nid(up), "runs": 1,
              "title": e.get("title") or "", "messages": 0 if parent else _typed(e["entry"]),
+             "sid": e.get("session_id") or "",
              "last": when(e.get("last_active")), "tool": e.get("harness") or "",
              # a subagent's account is its family's
              **dict(zip(("account", "account_dir"), _account(root or e), strict=True)),
@@ -245,7 +246,7 @@ def sessions(days: int, split: bool = False) -> list[dict]:
         loop_id = "\0".join(("loop", key, *job, *(n["tool"], n["account_dir"]) * split))
         if loop_id not in loops:  # the job's own key links it, even with the root gone
             loops[loop_id] = {**n, "id": loop_id, "parent": None, "size": 0, "runs": 0,
-                              "keys": {job} if job else set(), "title": "", "repo": repo}
+                              "keys": {job} if job else set(), "title": "", "repo": repo, "sid": ""}
             out.append(loops[loop_id])
         loop = loops[loop_id]
         loop["size"], loop["runs"] = loop["size"] + n["size"], loop["runs"] + 1
@@ -293,7 +294,32 @@ def _edges(nodes: list[dict]) -> collections.Counter:
     return weight
 
 
-def graph(days: float) -> dict:
+def dollars(text: object) -> float | None:
+    """The dollars a pane's status line gives, its parts summed ("$0.09 (+$0.18)" is 0.27),
+    or None where it gives none."""
+    found = []
+    for part in str(text or "").split("$")[1:]:
+        number = "".join(itertools.takewhile(lambda c: c.isdigit() or c in ".,", part))
+        with contextlib.suppress(ValueError):
+            found.append(float(number.replace(",", "")))
+    return sum(found) if found else None
+
+
+def pane_costs(states) -> dict[str, float]:
+    """{agent session id: dollars} from the panes open now: a session still in a pane says on
+    its status line what it has cost so far. Nothing else on this machine records a
+    session's cost, so a session no longer in a pane has none to show. A pane's transcript
+    names its session (the state's `turn` is "<transcript>:<hash>", the id its last 36)."""
+    out = {}
+    for s in states:
+        name = str(s.get("turn") or "").split(":")[0].removesuffix(".jsonl")
+        usd = dollars(s.get("cost"))
+        if len(name) >= 36 and usd is not None:  # a UUID is 36 characters
+            out[name[-36:]] = usd
+    return out
+
+
+def graph(days: float, costs: dict | None = None) -> dict:
     """The picture's data for the app's Fleet graph in History mode (/api/history-graph): each
     session's area, colour, size and who started it, and the links draw() would join. The app
     lays it out itself, at the size of the screen it has. The index is brought up to date at
@@ -309,10 +335,12 @@ def graph(days: float) -> dict:
     areas = _areas(nodes, None)
     colour = dict(zip(areas, COLOURS, strict=False)) | {"Other": OTHER}
     index = {n["id"]: i for i, n in enumerate(nodes)}
+    def price(n: dict) -> dict:  # a session with no cost on record sends none: never $0
+        return {"cost": costs[n["sid"]]} if n.get("sid") in (costs or {}) else {}
     keep = ("title", "area", "repo", "size", "steered", "runs", "messages", "last", "tool",
             "account", "account_dir")
     return {"areas": [[a, colour[a]] for a in areas],
-            "sessions": [{k: n[k] for k in keep} | {
+            "sessions": [{k: n[k] for k in keep} | price(n) | {
                 "id": hashlib.sha256(n["id"].encode()).hexdigest()[:12],  # stable, and no path
                 "parent": index.get(n["parent"], -1),
                 "branch": next((k[2] for k in sorted(n["keys"]) if k[0] == "branch"), "")}

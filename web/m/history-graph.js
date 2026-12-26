@@ -11,6 +11,8 @@ const ago = t => { const d = Math.max(0, Date.now() / 1000 - t) / 86400; return 
 const mb = n => n.size >= 1e6 ? `${(n.size / 1e6).toFixed(1)} MB` : `${Math.round(n.size / 1e3)} kB`;
 // The largest f(x) of a list, without spreading it into one call: an archive of 100,000 would overflow the stack.
 const most = (xs, f) => xs.reduce((m, x) => Math.max(m, f(x)), -Infinity);
+// A session's cost, from its pane's status line while it is open in one; none on record says so, never $0.
+const usd = n => n.cost == null ? 'no cost data' : `$${n.cost.toFixed(n.cost >= 100 ? 0 : 2)}`;
 const runs = ns => ns.reduce((a, n) => a + n.runs, 0); // a folded loop of headless runs counts each run
 const span = days => days === 'All' ? 'all saved history' : `the last ${DAYS[days]} day${days === '1d' ? '' : 's'}`;
 
@@ -31,7 +33,7 @@ const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, {
     if (![data?.sessions, data?.areas, data?.links].every(Array.isArray) || !data.links.every(l => l.length === 2 && l.every(index))
       || !data.areas.every(a => Array.isArray(a) && a.length === 2 && a.every(x => typeof x === 'string'))
       || !data.sessions.every(s => areas.has(s.area) && [s.size, s.runs, s.last].every(Number.isFinite) && s.size >= 0 && s.runs >= 1 && typeof s.title === 'string'
-        && ['tool', 'account', 'account_dir', 'repo', 'branch'].every(f => s[f] === undefined || typeof s[f] === 'string') && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
+        && ['tool', 'account', 'account_dir', 'repo', 'branch'].every(f => s[f] === undefined || typeof s[f] === 'string') && (s.cost === undefined || Number.isFinite(s.cost) && s.cost >= 0) && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
     return Object.assign(g, { data, text });
   })
   .catch(() => false) // offline, an error, or a page that is not History's (a login, say)
@@ -242,11 +244,11 @@ export function view(stage, inset) {
     if (centre) { const f = free(); t.k = Math.max(t.k, home.k * 2); t.x = f.x + f.w / 2 - n.x * t.k; t.y = f.y + f.h / 2 - n.y * t.k; }
     apply();
     const by = n.steered ? 'You started it' : n.parent ? `Started by an agent from “${esc(n.parent.title || 'an untitled session')}”` : 'Started by an agent';
-    say.textContent = n.about ? [n.title || 'Sub-agent', n.area, n.tool, n.about].join(', ') : [n.title || (n.runs > 1 ? `${n.runs} headless runs` : 'Untitled'), n.area, n.branch, n.tool, mb(n), ago(n.last), n.steered ? 'you started it' : n.parent ? `an agent from ${n.parent.title || 'an untitled session'} started it` : 'an agent started it',
+    say.textContent = n.about ? [n.title || 'Sub-agent', n.area, n.tool, n.about].join(', ') : [n.title || (n.runs > 1 ? `${n.runs} headless runs` : 'Untitled'), n.area, n.branch, n.tool, mb(n), ago(n.last), usd(n), n.steered ? 'you started it' : n.parent ? `an agent from ${n.parent.title || 'an untitled session'} started it` : 'an agent started it',
       n.kids && `it started ${n.kids} agent session${n.kids > 1 ? 's' : ''}`].filter(Boolean).join(', ');
     if (n.about) return void (pop.innerHTML = `<b>${esc(n.title || 'Sub-agent')}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''} · ${esc(n.tool)}</p><p class="muted">${esc(n.about)}</p>`); // a live pane
     pop.innerHTML = `<b>${esc(n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session'))}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''}${n.tool ? ` · ${esc(n.tool)}` : ''}</p>
-      <p class="muted">${mb(n)} transcript · ${ago(n.last)}</p><p class="muted">${by}${n.kids ? ` · started ${n.kids} agent session${n.kids > 1 ? 's' : ''}` : ''}</p>`;
+      <p class="muted">${mb(n)} transcript · ${ago(n.last)} · ${usd(n)}</p><p class="muted">${by}${n.kids ? ` · started ${n.kids} agent session${n.kids > 1 ? 's' : ''}` : ''}</p>`;
   }
   const zoom = (f, mx, my) => { if (!L?.nodes.length) return; const r = stage.getBoundingClientRect(); mx ??= r.width / 2; my ??= r.height / 2; const k = Math.min(home.k * 40, Math.max(home.k / 2, t.k * f)); t = { k, x: mx - (mx - t.x) * k / t.k, y: my - (my - t.y) * k / t.k }; apply(); };
   const pts = new Map();
@@ -314,13 +316,16 @@ export function hud(data, days, top = 'who') {
   const big = f => titled.reduce((a, x) => !a || f(x) > f(a) ? x : a, null), ages = S.map(s => Date.now() / 1000 - s.last);
   return {
     stats: [['', runs(S), 'Sessions'], ['go', you.length, 'You typed into'], ['', runs(S) - you.length, 'Agents started'],
+      // What the range cost, of the sessions with a cost on record (those still open in a pane).
+      ...(() => { const known = S.filter(s => s.cost != null), sum = known.reduce((a, s) => a + s.cost, 0);
+        return [['', known.length ? `$${sum.toFixed(sum >= 100 ? 0 : 2)}` : '–', known.length ? known.length < S.length ? `Cost · ${known.length} known` : 'Cost' : 'Cost: no data']]; })(),
       ['opt', new Set(S.map(s => s.repo || s.area)).size, 'Repos'], ['opt', days === 'All' ? `${Math.ceil(Math.max(0, most(ages, a => a)) / 86400)}d` : days, 'Days']],
     legend: `<p>${KEY}</p><div class="fg-key">${[['border:1.5px solid var(--muted)', 'Size: transcript'], ['background:#4e79a7', 'You typed'],
       ['background:#4e79a7;opacity:.42', 'Agent started, or several runs'], // a line's colour is its box's: who started it, or its account or tool
       ...[...top === 'who' ? [['#2e8b57', 'You started'], [SLATE, 'Agent started']] : [['var(--muted)', `To its ${top}'s box`]], ['#9a9a9a', 'Same branch / PR']]
         .map(([c, t]) => [`width:16px;height:0;border-radius:0;border-top:2px solid ${c}`, t])].map(([css, t]) => `<span><i style="${css}"></i>${t}</span>`).join('')}</div>`,
-    calls: [['Biggest session', big(([s]) => s.size), ([s]) => mb(s)], ['Most agents started', big(([, i]) => kids[i]), ([, i]) => String(kids[i])]]
-      .filter(([title, x]) => x && (title !== 'Most agents started' || kids[x[1]])).map(([title, x, v]) => ['', title, x[0].id, `${x[0].area} / ${x[0].title || 'Untitled session'}`, v(x)]),
+    calls: [['Most expensive', big(([s]) => s.cost ?? -1), ([s]) => usd(s)], ['Biggest session', big(([s]) => s.size), ([s]) => mb(s)], ['Most agents started', big(([, i]) => kids[i]), ([, i]) => String(kids[i])]]
+      .filter(([title, x]) => x && (title !== 'Most agents started' || kids[x[1]]) && (title !== 'Most expensive' || x[0].cost != null)).map(([title, x, v]) => ['', title, x[0].id, `${x[0].area} / ${x[0].title || 'Untitled session'}`, v(x)]),
   };
 }
 

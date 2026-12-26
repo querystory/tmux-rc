@@ -319,3 +319,18 @@ def test_mixed_tools_on_a_branch_are_one_circle_on_paper_and_one_per_tool_in_the
     assert len(history_graph.sessions(7)) == 1  # the CLI's chart: one job, one circle
     app = history_graph.graph(7)["sessions"]
     assert sorted((s["tool"], s["runs"]) for s in app) == [("claude", 2), ("codex", 1)]
+
+
+def test_a_session_open_in_a_pane_carries_its_cost_and_no_other_does(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    monkeypatch.setattr(agent_history, "binary", lambda: None)
+    sid = "0b5e2c1a-1111-4222-8333-944455556666"
+    entry(tmp_path, "claude", sid, cwd="/srv/example-org/w", typed=2)
+    entry(tmp_path, "claude", "closedx", cwd="/srv/example-org/w", typed=2)
+    assert history_graph.dollars("$0.09 (+$0.18) (sub)") == pytest.approx(0.27)
+    assert history_graph.dollars("") is None
+    costs = history_graph.pane_costs([{"turn": f"{sid}.jsonl:abc", "cost": "$1,204.50"},
+                                      {"turn": "transcript.jsonl:abc", "cost": "$3"}])
+    assert costs == {sid: 1204.5}  # a transcript name with no session id names nothing
+    sessions = history_graph.graph(7, costs)["sessions"]
+    assert sorted(s.get("cost", -1) for s in sessions) == [-1, 1204.5]  # none, never $0
