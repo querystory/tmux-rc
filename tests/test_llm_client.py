@@ -6,11 +6,12 @@ concurrent first calls overlap the way a startup burst of parses does."""
 import asyncio
 import threading
 import time
+import weakref
 
 import pytest
 from google import genai
 
-from openbus import llm, server
+from openbus import llm, pr_export, server
 
 
 def test_concurrent_first_calls_share_one_client(monkeypatch):
@@ -63,6 +64,10 @@ def test_project_picks_vertex_else_api_key(monkeypatch):
         llm._build_client.cache_clear()
 
 
+class HalfUpgradedError(ImportError):
+    """A class of its own: a plain ImportError takes no weak reference."""
+
+
 @pytest.mark.parametrize(("no_llm", "compatible", "broken", "want"), [
     ("0", False, False, ["import", "freeze", "start"]),
     ("0", False, True, ["import", "freeze", "start"]),  # the first parse says so, as before
@@ -73,13 +78,16 @@ def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, tmp_path
                                                            compatible, broken, want):
     """The library parsing imports is kept for good: imported at startup and frozen with the
     rest before the watcher starts, so no full collection walks it again."""
-    seen = []
+    seen, errors = [], []
 
     async def nothing(*_args):
         pass
 
     monkeypatch.setenv("TMUXRC_NO_LLM", no_llm)
     monkeypatch.setenv("TMUXRC_HISTORY_DB", str(tmp_path / "history.sqlite3"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))  # never the developer's kept state
+    export = pr_export.Export(tmp_path / "pr-export")
+    monkeypatch.setattr(pr_export, "shared", lambda: export)  # nor cached for later tests
     for name in ("TMUXRC_MENTIONS_DIR", "TMUXRC_PEERS"):  # never the developer's notes or peers
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(server.llm_compatible, "classifier_configured", lambda: compatible)
@@ -87,10 +95,16 @@ def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, tmp_path
     def genai_types():
         seen.append("import")
         if broken:
-            raise ImportError("half-upgraded")
+            error = HalfUpgradedError()
+            errors.append(weakref.ref(error))
+            raise error
+
+    def freeze():
+        seen.append("freeze")
+        assert [ref() for ref in errors] == [None] * broken  # else kept until restart
 
     monkeypatch.setattr(server.llm, "genai_types", genai_types)
-    monkeypatch.setattr(server.gc, "freeze", lambda: seen.append("freeze"))
+    monkeypatch.setattr(server.gc, "freeze", freeze)
     monkeypatch.setattr(server.Watcher, "start", lambda _self: seen.append("start"))
     monkeypatch.setattr(server.Watcher, "stop", nothing)
     monkeypatch.setattr(server, "_advertise_scratch", lambda: None)  # never the live tmux

@@ -622,6 +622,13 @@ def _audit(
     telemetry.audit(action, pane_id, telemetry.actor(request, via=True), detail, keys, outcome)
 
 
+def _preload_parser() -> None:
+    """Import the parse client's library, for lifespan to freeze. A failure ends here, in the
+    worker: the awaited future would hold its traceback through the freeze, so until restart."""
+    with suppress(Exception):  # the first parse says so and falls back
+        llm.genai_types()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     target = os.environ.get("TMUXRC_TARGET")
@@ -632,8 +639,7 @@ async def lifespan(app: FastAPI):
         logger.warning("Pane history unavailable; recording disabled", exc_info=True)
         app.state.history = None
     if use_llm and not llm_compatible.classifier_configured():
-        with suppress(Exception):  # broken, the first parse says so and falls back
-            await asyncio.to_thread(llm.genai_types)  # the parse client's library, to freeze
+        await asyncio.to_thread(_preload_parser)
     # What is here before any work starts (code, mostly: with that library some 150,000
     # objects) stays for good, and every full collection, which stops every thread, walks
     # all that is not frozen: on a large fleet a 0.1-0.5s pause every few seconds.
