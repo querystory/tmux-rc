@@ -31,11 +31,12 @@ test("a row says its state once, and a window number only between twins; the pag
     assert.deepEqual([await says("stopped", ".row-age"), await says("stopped", ".badge"), await says("stopped", ".row-twin")], [["Idle 25m"], [""], [""]]);
     assert.deepEqual((await says("twin", ".row-twin")).sort(), ["Window 3", "Window 7"]);
 
-    const link = async (id) => { await page.goto(`${demo.base}/m/#pane=${encodeURIComponent(id)}`); await page.locator("#page-links > *").nth(2).waitFor(); return page.textContent("#more-pages"); };
-    assert.equal(await link("%9"), "Details");
+    const link = (id, says) => page.goto(`${demo.base}/m/#pane=${encodeURIComponent(id)}`)
+      .then(() => page.locator("#more-pages", { hasText: says }).waitFor()); // waited for: the last pane's shows until this one's is in
+    await link("%9", "Details");
     pages = 4;
-    assert.equal(await link("%10"), "See all 4");
-    assert.equal(await link("%11"), "Details");
+    await link("%10", "See all 4");
+    await link("%11", "Details");
     assert.match(await page.textContent("#ask-link"), /Page 3/);
   } finally { await demo.close(); }
 });
