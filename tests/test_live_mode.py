@@ -1846,6 +1846,32 @@ def test_a_slow_older_request_does_not_reopen_a_finished_one(monkeypatch):
     assert typed == ["date", "pwd"]
 
 
+def test_a_key_waits_behind_every_text_held_at_its_window(monkeypatch):
+    """A confirmed Enter from between two refusals answers the first only: the second, made
+    after it, still holds the window's keys."""
+    meter, ws, session, sent = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: sent.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(request, name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}),
+                                 _Watcher(), meter, request))
+        return session.responses[-1][1]["status"]
+
+    for request in ("first", "between", "third", "last"):  # the order of their handoffs
+        meter.nth(request)
+    meter.reached.update(first="%1", third="%1")
+    assert send("first", text="pwd") == "rejected"
+    _run(L._transcript(ws, meter, "user", "yes"))
+    assert send("third", text="date") == "rejected"
+    _run(L._transcript(ws, meter, "user", "hmm"))
+    assert send("between", "press_key", key="Enter", confirmed=True) == "rejected"
+    assert not sent
+    assert send("last", "press_key", key="Enter", confirmed=True) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+
+
 def test_a_blank_text_refused_holds_no_keys(monkeypatch):
     """A blank text can never be delivered, so a refusal must not hold it: keys to that
     window would wait for it for the rest of the session."""
@@ -1912,9 +1938,9 @@ def test_holds_outlast_many_refusals_and_cover_images(monkeypatch):
     _run(L._transcript(ws, meter, "user", "why?"))
     assert send("%2", text="note 0") == "rejected"
     image = {"pane_id": "%2", "image_number": 1}
-    assert L._said(meter, _FC("send_image_to_pane", image)) == L._said(
-        meter, _FC("send_image_to_pane", {**image, "caption": ""}))  # delivered alike
-    assert L._said(meter, _FC("send_image_to_pane", image))[0] != "image 1 ''"  # not a text
+    assert L._said(_FC("send_image_to_pane", image)) == L._said(
+        _FC("send_image_to_pane", {**image, "caption": ""}))  # delivered alike
+    assert L._said(_FC("send_image_to_pane", image))[0] != "image 1 ''"  # not a text
     for task in list(L._tasks):
         task.cancel()
     assert typed == ["boil"]

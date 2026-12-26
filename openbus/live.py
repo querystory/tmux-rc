@@ -630,8 +630,10 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         return _KEY_HELD  # whatever confirmed it, until those texts go (_pending)
     held = meter.reached.get(request)
     if held in (None, _pane_arg(fc)):
-        return _awaiting(meter, meter.held, request, _said(meter, fc), fc)
-    return _ask(meter, meter.held, request, _said(meter, fc), {"status": "rejected", "reason": (
+        holds = [_said(fc)] if fc.name != "press_key" else [
+            k for k in meter.held if k[1] == _pane_arg(fc) and isinstance(k[0], str)]
+        return next((r for k in holds if (r := _awaiting(meter, meter.held, request, k, fc))), None)
+    return _ask(meter, meter.held, request, _said(fc), {"status": "rejected", "reason": (
         f"one window per request; this one already reached id={held}, so send nothing more for "
         "it: tell the user it goes to one window per request and ask them to say the next one "
         "as its own request; if they then ask for this in that window, send it with confirmed "
@@ -645,13 +647,11 @@ def _over(meter: _Meter, request, pane: str) -> bool:
             and meter.nth(request) < meter.closed.get(pane, -1))
 
 
-def _said(meter: _Meter, fc) -> tuple | None:
-    """What a refusal holds a send by: what it sends (_what) and its pane; for a key, a text
-    held for that pane, as a key acts on whatever is at its prompt."""
-    what, pane = _what(fc), _pane_arg(fc)
-    if fc.name == "press_key":
-        return next((k for k in meter.held if k[1] == pane and isinstance(k[0], str)), None)
-    return (what, pane) if what is not None else None
+def _said(fc) -> tuple | None:
+    """What a refusal holds a send by: what it sends (_what) and its pane. A key has none: it
+    acts on whatever is at the prompt, so it waits behind every text held there."""
+    what = _what(fc)
+    return (what, _pane_arg(fc)) if what is not None else None
 
 
 def _what(fc) -> str | tuple | None:
@@ -708,7 +708,7 @@ def _stale(meter: _Meter, request, fc, watcher) -> dict | None:
             f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")})
     refusal = _awaiting(meter, meter.asked, request, pane, fc)
     if refusal and refusal is not _NOT_HEARD:  # and each refused text, past another's yes
-        _ask(meter, meter.held, request, _said(meter, fc), refusal)
+        _ask(meter, meter.held, request, _said(fc), refusal)
     return refusal
 
 
