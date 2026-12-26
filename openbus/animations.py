@@ -56,8 +56,11 @@ def turn_off(provider: str, config: Path | str) -> None:
     except (ValueError, AttributeError) as e:
         raise ValueError(f"{path} was left as it is: its settings can't be read ({e})") from e
     text = tomlkit.dumps(data) if table else json.dumps(data, indent=2, ensure_ascii=False) + "\n"
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        f.write(text.encode())
-    if path.exists():
-        shutil.copymode(path, f.name)
-    Path(f.name).replace(path)
+    tmp = Path(tempfile.mkdtemp(dir=path.parent)) / path.name  # a private dir: settings hold keys
+    try:
+        tmp.write_bytes(text.encode())
+        if path.exists():
+            shutil.copymode(path, tmp)
+        tmp.replace(path)
+    finally:
+        shutil.rmtree(tmp.parent)
