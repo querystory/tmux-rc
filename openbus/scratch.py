@@ -53,7 +53,7 @@ _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors,
 _INDEX_LOCK = threading.Lock()
 _INDEXES: dict[str, object] = {}  # scratch root path -> active ScratchIndex
 _FIND = shutil.which("find") or "find"  # resolved once: avoid PATH execve probes per call
-_missed: dict[tuple, float] = {}  # when each (name, inode, update mark) was last not found
+_missed: dict[tuple, float] = {}  # when each _key was last not found
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
 _found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
 _reconciled = [0.0]
@@ -147,10 +147,10 @@ def _meta(folder: Path) -> dict | None:
             for k, v in meta.items() if isinstance(v, str) and v.strip()}
 
 
-def _when(stamp: str | None) -> float | None:
+def when(stamp: str | None) -> float | None:
     try:
         return datetime.fromisoformat(stamp).timestamp() if stamp else None
-    except ValueError:
+    except (ValueError, TypeError):  # not a date, or not a string (a script's number)
         return None
 
 
@@ -254,7 +254,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
         with page.open(errors="replace") as f:
             m = _TITLE.search(f.read(65536))
         title = m and unescape(m.group(1)).strip()
-    created = _when(meta.get("created")) or min(files)[0]
+    created = when(meta.get("created")) or min(files)[0]
     named = (folder / "meta.json").stat().st_mtime if meta else created
     return {"name": folder.name, "title": title or folder.name,
             "description": meta.get("description", ""), "pane": meta.get("pane"),
@@ -265,7 +265,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "href": quote(page.relative_to(root).as_posix() if page != index and not pending
                           else folder.name + "/"),
             "created": created, "updated": max(files)[0], "updating": updating,
-            "stamped": _when(meta.get("created")),  # the agent's own word, never a guess
+            "stamped": when(meta.get("created")),  # the agent's own word, never a guess
             # when meta.json last named its pane (a reviser's, too), and what an update dates from
             "named": named, "since": named if updating else created,
             "inode": folder.stat().st_ino,  # the folder until replaced, however rewritten
@@ -425,6 +425,19 @@ def _move(name: str, src: int, dst: int, action: str) -> bool:
     if action == "delete":
         shutil.rmtree(name, dir_fd=src)
         return True
+    folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=src)
+    try:  # never from under a maker changing it (locked): left where it is, to try again
+        try:
+            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        was, now = os.fstat(folder), os.stat(name, dir_fd=src, follow_symlinks=False)
+        return (was.st_dev, was.st_ino) == (now.st_dev, now.st_ino) and _rename(name, src, dst)
+    finally:
+        os.close(folder)
+
+
+def _rename(name: str, src: int, dst: int) -> bool:
     raw = os.fsencode(name)
     if _RENAMEAT2:
         if _RENAMEAT2(src, raw, dst, raw, 1) == 0:  # 1: RENAME_NOREPLACE
@@ -582,7 +595,9 @@ def about(root: Path, name: str) -> str | None:
 
 
 def _key(i: dict) -> tuple:
-    return i["name"], i["inode"], i["updating"] and i["since"]
+    """The writing an author is searched for: a page made again in its folder (Catch up, a
+    fresh conversation each run) is dated anew, and has a writer of its own."""
+    return i["name"], i["inode"], i["stamped"], i["updating"] and i["since"]
 
 
 def _due(todo: list[dict]) -> list[dict]:
@@ -650,9 +665,9 @@ def _search(todo: list[dict]) -> None:
         for i in due:
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
-                if not i["updating"]:  # not into a folder rebuilt during the search
+                if not i["updating"]:  # not into a folder rebuilt, or a run begun, meanwhile
                     annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
-                             i["session_id"], i["inode"])
+                             i["session_id"], i["inode"], item=i)
             else:
                 _missed[_key(i)] = now
 
@@ -677,10 +692,13 @@ def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
 
 
 def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
-             was: str | None = None) -> bool:
+             was: str | None = None, item: dict | None = None) -> bool:
     """Add a field tmux-rc worked out to meta.json, listed in its "generated". Never over
-    one already there, but for `was`: the value it was read with, out of date since."""
+    one already there, but for `was`: the value it was read with, out of date since. With
+    `item`, only while the page is dated as it was listed: made again, it has another writer."""
     def add(current: dict) -> dict | None:
+        if item and when((_meta(meta.parent) or {}).get("created")) != item["stamped"]:
+            return None
         if str(current.get(field) or "").strip() and current.get(field) != was:
             return None
         made = current.get("generated")
@@ -692,11 +710,12 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
 @contextlib.contextmanager
 def locked(folder: Path):
     """One meta.json read-modify-write in `folder` at a time, across processes too (the
-    daemon's Publish and Unpublish, a producer regenerating its page): a lock on the folder."""
+    daemon's Publish and Unpublish, a producer regenerating its page): a lock on the folder,
+    whose descriptor it yields, to change that very folder whatever its path names since."""
     fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        yield fd
     finally:
         os.close(fd)
 
@@ -928,7 +947,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
 def _claims(folder: str, _mtime: int) -> dict:
     meta = _meta(Path(folder)) or {}
     return {"name": Path(folder).name, "pane": meta.get("pane"), "server": meta.get("server"),
-            "created": _when(meta.get("created"))}
+            "created": when(meta.get("created"))}
 
 
 def stopped(i: dict, states: list[dict]) -> bool:
