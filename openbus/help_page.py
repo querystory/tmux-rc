@@ -705,6 +705,8 @@ def main(args: list[str]) -> str | None:
     if len(args) not in (2, 3):
         return __doc__
     source, folder = Path(args[0]), Path(args[1]).absolute()
+    # Whose page: its pane, and when it began. Read before the data, so a tap meanwhile shows.
+    run = scratch.load(folder / "meta.json", {})
     try:
         data = Help.model_validate_json(source.read_text())
     except ValidationError as e:
@@ -713,9 +715,8 @@ def main(args: list[str]) -> str | None:
     with urllib.request.urlopen(f"{url}/api/state", timeout=30) as reply:
         states = json.load(reply)["panes"]
     panes = {s["pane_id"]: s for s in states if s.get("tool") in AGENTS}
-    own = scratch.load(folder / "meta.json", {}).get("pane")
     listed, unsure = deciding(url)
-    if wrong := problems(data, panes, own) + unplaced(data, listed):
+    if wrong := problems(data, panes, run.get("pane")) + unplaced(data, listed):
         return "\n".join(wrong)
     prs = {p.ref: pull(p.ref) for p in pulls(data)}
     if wrong := [f"{ref} is {p['state'].lower()} now: check what still needs the person"
@@ -727,7 +728,6 @@ def main(args: list[str]) -> str | None:
     page = Page(data, panes, said(panes), prs, time.time()).html()
     if not made_here(folder):
         return f"{folder} holds a page that Catch up did not make"
-    run = scratch.load(folder / "meta.json", {})  # whose page: its pane, and when it began
     for _ in range(3):  # again while Archive moves the folder away under it
         try:
             folder.mkdir()
@@ -740,6 +740,9 @@ def main(args: list[str]) -> str | None:
                     continue
                 if not (made_here(folder) or (fresh and not any(folder.iterdir()))):
                     return f"{folder} holds a page that Catch up did not make"
+                now = scratch.load(folder / "meta.json", {})
+                if not fresh and now.get("created") != run.get("created"):
+                    return "A new Catch up run began while this page was drawn: not saved"
                 if fresh:  # made here (Archive took the last one): it carries on that run
                     note(folder, run.get("pane"), held=True, made_by="help",
                          **({"created": run["created"]} if run.get("created") else {}))

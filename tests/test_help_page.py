@@ -326,6 +326,20 @@ def test_the_page_is_saved_under_its_folders_lock_and_through_an_archive(run, mo
     assert (meta["pane"], meta["created"]) == ("%6", "2026-12-01T09:00:00.000001+00:00")
 
 
+def test_a_page_drawn_for_an_earlier_run_is_not_saved_over_a_new_one(run, monkeypatch):
+    folder, go = run
+    folder.mkdir()
+    help_page.note(folder, "%6", made_by="help", created="2026-12-01T09:00:00+00:00")
+
+    def tapped(_panes):  # while the old page's facts are looked up
+        help_page.note(folder, "%6", updating="Reading", created="2026-12-01T09:05:00+00:00")
+        return {}
+    monkeypatch.setattr(help_page, "said", tapped)
+    assert "new Catch up run began" in go()
+    assert not (folder / "index.html").exists()
+    assert json.loads((folder / "meta.json").read_text())["updating"] == "Reading"
+
+
 def test_bad_data_writes_nothing_and_says_where(run, sample):
     folder, go = run
     sample["decisions"][0]["colour"] = "red"

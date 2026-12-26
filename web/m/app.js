@@ -973,6 +973,7 @@ const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach
 scratchFrame.addEventListener("load", tellScratch);
 // The page the viewer opened may name what it was made for, as its send buttons do ({ pane, asked,
 // birth }): it hears, now and on each state, which of those panes moved on since (pageMoved), and no more.
+// Only Catch up's: any other page could guess at a pane's question until the answer said it was right.
 const tellMoved = () => {
   const f = viewer.querySelector("iframe");
   if (loaded && f?.watch) f.contentWindow?.postMessage({ moved: f.watch.map((w) => pageMoved(w, panes.find((p) => p.pane_id === w.pane), booted && peerOf(w.pane)?.booted !== false)) }, "*");
@@ -991,7 +992,7 @@ addEventListener("message", (e) => {
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
   if (typeof e.data?.selected === "string" && e.source === shown?.contentWindow) { shown.quote = quoteOf(e.data.selected); paintViewerForm(); } // its Quote chip: that document's
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
-  if (Array.isArray(e.data?.watch) && e.source === shown?.contentWindow && e.origin === "null") { shown.watch = e.data.watch.slice(0, 1000).map((w) => ({ pane: String(w?.pane), asked: w?.asked, birth: w?.birth, ask: w?.ask })); return tellMoved(); }
+  if (Array.isArray(e.data?.watch) && viewedFolder() === CATCH_UP_PAGE.split("/")[2] && e.source === shown?.contentWindow && e.origin === "null") { shown.watch = e.data.watch.slice(0, 1000).map((w) => ({ pane: String(w?.pane), asked: w?.asked, birth: w?.birth, ask: w?.ask })); return tellMoved(); }
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
   if (e.source !== scratchFrame.contentWindow) return;
   if (["grid", "list"].includes(view)) { scratchView = view; try { localStorage.setItem("tmuxrc-scratch-view", view); } catch {} }
