@@ -5,6 +5,7 @@ import contextlib
 import functools
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -909,9 +910,15 @@ def test_a_branch_is_pushable_where_there_is_a_remote_it_is_not_on(client, repo,
     git(repo, "push", "-q", "origin", run["entries"][1]["branch"])
     assert sbs.facts(run, 1)["pushable"] is False
     looks.clear()
-    monkeypatch.setattr(T, "server_path", lambda: looks.append(1))  # tmux can't say
-    monkeypatch.delenv("PATH")  # nor can the daemon: git runs on its own default, looked up once
-    assert sbs.facts(run, 1)["pushable"] is False
+    real, at = subprocess.run, shutil.which("git")
+    def bare(argv, env, **kw):  # git gets no PATH, found where it was before
+        assert "PATH" not in env
+        return real([at, *argv[1:]], env=env, **kw)
+    with monkeypatch.context() as m:  # tmux can't say, nor can the daemon: still one look
+        m.setattr(T, "server_path", lambda: looks.append(1))
+        m.delenv("PATH")
+        m.setattr(sbs.subprocess, "run", bare)
+        assert sbs.facts(run, 1)["pushable"] is False
     assert len(looks) == 1
 
 
