@@ -579,6 +579,18 @@ def test_full_transcript_reads_the_last_record_as_each_importer_does(tmp_path):
     assert not handoff.movable("claude", [claude]) and handoff.movable("codex", [codex])
 
 
+def test_full_transcript_needs_a_message_in_an_oversized_codex_record(tmp_path):
+    big, log = "A" * handoff.MAX_JSONL_LINE, tmp_path / "x.jsonl"
+    said = json.dumps({"type": "event_msg", "payload": {
+        "type": "user_message", "message": "Check the pump", "images": [big]}})
+    thought = json.dumps({"type": "response_item", "payload": {
+        "type": "reasoning", "encrypted_content": big}})
+    for text, carries in ((said, True), (said[:-9], False), (thought + "\n", False),
+                          (thought + "\n" + said, True)):
+        log.write_text(text)
+        assert handoff.movable("codex", [log]) is bool(agent_move.codex_turns([log])) is carries
+
+
 def test_nothing_is_sent_once_the_model_is_turned_off(desk, monkeypatch):
     monkeypatch.setenv("TMUXRC_NO_LLM", "1")
     assert desk.post("handoff/preview").status_code == 409 and desk.sent == []
