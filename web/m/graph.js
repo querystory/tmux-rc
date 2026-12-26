@@ -79,7 +79,7 @@ const fromPanes = (panes, ctx) => { let at = 0; return { areas: [], links: [], s
   const base = { area: p.worktree?.repo || home(p.cwd || '').split('/').pop() || 'no folder', tool: p.tool || 'shell', branch: p.worktree?.branch || '', last: shownAt(p) || 0,
     runs: 1, messages: 0, account: dir.split('/').pop().replace(/^\./, '') || (agent(p) ? 'Own login' : 'No agent'), account_dir: dir };
   // The size is only for layout: a pane's card says its context and state (`about`), never bytes.
-  const mine = [{ ...base, id: p.pane_id, title: paneName(p), steered: true, parent: -1, size: 2e4 * 2 ** ((Number(p.context_pct) || 20) / 10), fill: fill(paneState(p)), about },
+  const mine = [{ ...base, id: p.pane_id, title: paneName(p), steered: true, parent: -1, size: 2e4 * 2 ** ((Number.isFinite(Number(p.context_pct ?? NaN)) ? Number(p.context_pct) : 20) / 10), fill: fill(paneState(p)), about },
     ...Array.from({ length: subsOf(p) }, (_, j) => ({ ...base, id: `${p.pane_id}/${j}`, title: '', steered: false, parent: at, size: 4e4, fill: fill(subState(subsList(p)[j])), about: 'A sub-agent, at work in its pane' }))];
   at += mine.length;
   return mine;
@@ -578,7 +578,7 @@ export function fleetGraph(box, mini, ctx) {
       buttons._sig = model.sig;
       buttons.replaceChildren(...model.nodes.filter(n => n.kind !== 'root').map(n => Object.assign(el('button'), { _n: n,
         onfocus: () => { if (sel !== n) { pop?.remove(); pop = null; } sel = n; draw(); }, // another node's popover goes
-        onclick: () => { tap(scr(n), n); pop?.querySelector('[data-open]')?.focus(); } })));
+        onclick: () => { tap(scr(n), n); (pop?.querySelector('[data-open]') || pop?.querySelector('.fg-x'))?.focus(); } }))); // a History session's card has only Close
       [...buttons.children].find(b => b._n.id === had)?.focus(); // a fold rebuilt the list: stay on its hub
     }
     for (const b of buttons.children) b.textContent = say(b._n);
@@ -760,7 +760,7 @@ export function renderGraphView(root, panes, ctx) {
     root._hud = () => {
       lensChips();
       // History's warning sits with the controls, whatever is drawn under them.
-      const warn = mode === 'History' && root._src.radial ? hist.stale(days) : '';
+      const warn = mode === 'History' && (root._src.radial || root._src.why) ? hist.stale(days) : ''; // the sessions stage says its own
       if (modes._said !== warn) { modes._said = warn; modes.querySelector('.fg-hist-stale')?.remove(); if (warn) modes.append(Object.assign(el('span', 'fg-hist-stale', esc(warn) + hist.retryButton(days)))); }
       if (mode === 'Live') { paint(); if (!root._src.radial) legend.innerHTML = liveKey(); return; }
       const data = root._src.data;

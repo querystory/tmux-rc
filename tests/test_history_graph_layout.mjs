@@ -91,4 +91,8 @@ test("regrouping starts from each session's own repository and draws Other once"
   assert.equal(byRepo.areas.at(-1)[0], "Other");
   const byTree = regroup({ areas: [["Other", "#bab0ac"]], sessions: many.filter((s) => s.repo === "zeta" || s.repo === "r0"), links: [] }, "worktree");
   assert.ok(byTree.areas.some(([a]) => a === "zeta @ review"), "a session the server folded into Other keeps its own repository's name");
+  // An account whose only repository the server folded into Other: filtered to it, the repository is named.
+  const alone = regroup({ areas: [["Other", "#bab0ac"]], sessions: [many.at(-1)], links: [] }, "repo");
+  assert.deepEqual(alone.areas.map(([a]) => a), ["zeta"]);
+  assert.equal(alone.sessions[0].area, "zeta");
 });
