@@ -7,7 +7,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink, askPrs } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, paneDeliverable, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -148,8 +148,6 @@ const paneUrl = (id, path) => `/api/panes/${encodeURIComponent(id)}/${path}`;
 // launchers, says which with ?machine=; "" is the hub's own.
 const machineOf = (session) => { const [m, rest] = String(session || "").split(":"); return rest !== undefined && machines.some((x, i) => i && x.name === m) ? m : ""; };
 const peerOf = (id) => machines.find((m, i) => i && m.name === machineOf(id)); // the peer a pane id is on
-// A launch's grace waits out a stalled watcher: the hub's, or for a peer's pane, that peer's (awaitingLaunch).
-const staleFor = (id) => stateStale || !!peerOf(id)?.stale;
 const keyPrefix = () => panes.find((p) => p.pane_id === active)?.prefix ?? prefix; // the active pane's machine's
 // Accounts (accounts.js) and Scratch are each machine's own: a peer's pane gets neither from the hub.
 const onPeer = (p) => String(p?.pane_id || "").includes(":");
@@ -200,7 +198,6 @@ let dashboard = false, page = null;
 const CARDS = { heat: "heat-card", usage: "usage-panel", graph: "graph-card" };
 const dashboardVisible = () => !active && (WIDE.matches || dashboard);
 let panes = [], statePanes = [], paneIds = null, accountsAt = 0, active = null, view = "summary", filter = [], loaded = false, booted = false, tmuxRunning = true, nudged = null;
-let stateStale = false;
 let focusPushComposer = false, linked = null; // linked: a link's draft, offered once its pane's state is in (offerDraft)
 // The sort is a per-browser preference, as the sidebar's grouping is: how you like to read the
 // list, not what a link should show. A phone's Settings and the wide filter menu share it.
@@ -322,7 +319,7 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
 const report = setupReport({ mount: $("report-section"), request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
-  copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
+  copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
 let shared = null;
@@ -416,13 +413,20 @@ function clearFilters() {
 // bounce straight out again. `id` is the pane the caller believes is on screen; stillOnPane
 // rejects the call when the user has already moved on and only the queued hashchange is late
 // (see pane-model.js). A pane this page is still closing is endPane's to leave, once its
-// request answers: the live stream 404s on it as soon as the window dies.
+// request answers: the live stream 404s on it as soon as the window dies. Nor is a pane left
+// while its composer holds anything, or while a send that may yet hand its draft back is out:
+// the user stays with their text, and the page says the pane isn't running (updateComposer).
 function leaveMissingPane(id) {
   if (launched?.id === id) launched = null;
-  if (!stillOnPane(location.hash, id) || (ending.has(id) && !ending.get(id).done)) return;
+  if (!stillOnPane(location.hash, id) || (ending.has(id) && !ending.get(id).done) || sending || holdsDraft(draft(id))) return;
   navigate(null, "summary", { mode: "replace" });
   notice("That pane isn't running.");
 }
+const holdsDraft = (value) => value.files.size > 0 || value.editor.textContent.length > 0;
+// Has the daemon's word on this pane settled, and is it that the pane is gone? Not while an
+// inventory is still loading (`booted`; a peer's pane waits on that machine's), nor for a pane
+// this page just launched, which state may be slow to list: openLaunched asks after that one.
+const paneGone = (id) => booted && peerOf(id)?.booted !== false && launched?.id !== id && !panes.some((p) => p.pane_id === id);
 // A link's draft (url-state.js linkDraft), once its pane's state is in (render): into the
 // composer, never sent. One the user is already writing stays; the link's waits in the notice.
 // A password prompt hides the composer (and pruneDrafts would empty it): the notice only shows it.
@@ -1322,26 +1326,12 @@ function render() {
   // The pane you were looking at is gone (you sent Ctrl-D, or it closed on the host).
   // Leaving you on it is a dead end: the header reads "Pane unavailable", the terminal
   // still shows the last frame, and every key is disabled — nothing to do but hit back.
-  // Go back to the list instead, and only once the daemon is authoritative: `booted`
-  // false means the inventory is still loading (startup, or a restart), where an absent
-  // pane means "not yet", not "gone". Draft text is preserved by pruneDrafts.
-  // ...unless the app itself created this pane moments ago and state has yet to catch up,
-  // which is "not yet" too — see awaitingLaunch for why that is a deadline. Once the pane
-  // HAS been seen the record is spent: a window that opens and then closes inside the
-  // grace is an ordinary death, and must not be held on screen by its own birth.
-  // Presence is the only evidence the clearing above has, and it is imperfect: tmux
-  // recycles pane ids, so a launch that reuses one can match the previous occupant's
-  // entry in a state poll that predates it, ending the grace early and showing the dead
-  // card for a tick. Telling the two apart needs a birth token in /api/state that the
-  // endpoint can echo back — a schema change, not a client fix, and not worth it for a
-  // window this narrow: it costs a stale card until the next poll, and the next poll is
-  // what it was waiting for anyway.
-  // Has the daemon's word on this pane settled? Every "it's gone" wording below turns on
-  // this rather than on `booted` alone, so the grace reads as "still loading" throughout
-  // instead of announcing the pane unavailable on a screen we are deliberately holding.
-  // A peer's pane waits on that machine's inventory too (peers.py machines: booted).
-  const settled = booted && peerOf(active)?.booted !== false && !awaitingLaunch(launched, active, Date.now(), staleFor(active));
-  if (settled && loaded && !pane) { leaveMissingPane(active); return; }
+  // Go back to the list instead, unless there is a draft to stay with (leaveMissingPane).
+  // Every "it's gone" wording below turns on `settled`, so a pane that may only be late reads
+  // as still loading.
+  const settled = paneGone(active);
+  if (settled) leaveMissingPane(active);
+  if (!active) return;
   text($("pane-title"), (pane && paneName(pane)) || (settled ? "Pane unavailable" : "Loading pane"));
   // Expunge is offered only where it can work: a Claude Code or Codex pane (the server refuses the rest anyway).
   for (const id of ["expunge-rule", "expunge-pane"]) show(id, ["claude", "codex"].includes(pane?.tool));
@@ -1952,18 +1942,14 @@ async function streamTerminal(id, signal) {
       await pause(100, signal);
     } catch (error) {
       if (signal.aborted) return;
-      if (error.status === 404) {
-        // The daemon says this pane is gone, and it is the FIRST thing to know: the live
-        // stream 404s the moment the pane dies, while /api/state may still be holding its
-        // long poll. Leaving you on a dead pane — stale frame, disabled keys — is a dead
-        // end, and render()'s own check cannot fire until the pane list catches up. Only
-        // act when this is still the pane on screen; a stale controller must not yank you
-        // out of a pane you have since switched to, which is leaveMissingPane's own guard.
-        text($("terminal-status"), "Pane closed or not found");
-        leaveMissingPane(id);
-        return;
-      }
-      text($("terminal-status"), "Reconnecting...");
+      // The daemon says this pane is gone, and it is the FIRST thing to know: the live
+      // stream 404s the moment the pane dies, while /api/state may still be holding its
+      // long poll. A stale controller must not yank you out of a pane you have since
+      // switched to, which is leaveMissingPane's own guard. Leaving aborts this stream;
+      // staying with a draft keeps asking, so a pane that comes back paints again.
+      const gone = error.status === 404;
+      text($("terminal-status"), gone ? "Pane closed or not found" : "Reconnecting...");
+      if (gone) leaveMissingPane(id);
       frame = "";
       await pause(1500, signal);
     }
@@ -2054,7 +2040,6 @@ async function pollState(signal) {
       stale.update(local); sideBySide.update(local);
       if (!document.hidden) { refreshHistory(); refreshCached(); }
       pruneDrafts();
-      stateStale = !!data.stale;
       const stalled = machines.filter((m) => m.stale).map((m) => m.name).join(", "); // a peer's watcher
       text($("connection"), data.stale || stalled ? "Stalled" : "Live");
       $("connection").classList.toggle("online", !data.stale && !stalled);
@@ -2097,9 +2082,10 @@ function pruneDrafts() {
     drafts.delete(id);
   }
 }
+const GONE = "This pane isn't running. Your draft is kept here to copy.";
 function updateComposer() {
   if (!active) return;
-  const available = paneDeliverable(panes, active, launched, Date.now(), staleFor(active));
+  const available = paneDeliverable(panes, active, launched);
   const value = draft();
   // A pane at a password prompt (its tty stopped echoing) swaps the draft for a password
   // field. Its value lives only in that input: never a draft, never stored, cleared
@@ -2112,6 +2098,8 @@ function updateComposer() {
   // The editor is never locked: a newly opened pane takes typing before its state lands.
   // Only delivery waits: Send, and Enter (the submit checks Send), do nothing until the pane
   // exists, keeping the text; a password prompt arriving with it empties the draft instead.
+  const gone = paneGone(active) && holdsDraft(value), said = $("draft-status").textContent === GONE;
+  if (gone || said) text($("draft-status"), gone ? GONE : "Draft");
   block($("send"), sendWhy());
   block($("attach"), sendBlock({ sending }));
   const why = sendBlock({ sending, available, online: online() });
@@ -2123,7 +2111,7 @@ const online = () => $("connection").classList.contains("online");
 function sendWhy() {
   const pane = panes.find((p) => p.pane_id === active), value = draft();
   const secret = !!pane?.secret, empty = secret ? !$("secret").value : !value.segments().length;
-  return sendBlock({ sending, available: paneDeliverable(panes, active, launched, Date.now(), staleFor(active)), online: online(), secret, empty });
+  return sendBlock({ sending, available: paneDeliverable(panes, active, launched), online: online(), secret, empty });
 }
 // A greyed button (block()) says why when tapped. A submit is left to its form, which asks
 // afresh (sendWhy), so a stale look can never refuse a send that may go.
@@ -2138,7 +2126,7 @@ document.addEventListener("click", (event) => {
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
 async function sendKeys(body, id = active) {
-  if (sending || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
+  if (sending || !paneDeliverable(panes, id, launched)) return false;
   let delivered = false;
   sending = true;
   try {
@@ -3006,7 +2994,7 @@ function moreAgents(more, machine) {
     install.onclick = async () => {
       const load = launchLoad, current = () => load === launchLoad && $("launch-dialog").open; // a reply after a switch is dropped
       install.disabled = true; text($("launch-error"), `Installing ${agent.label}...`);
-      try { const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {}); if (current()) { $("launch-dialog").close(); openLaunched(data.pane_id, undefined, undefined, "terminal"); } }
+      try { const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {}); if (current()) { $("launch-dialog").close(); openLaunched(data.pane_id, undefined, "terminal"); } }
       catch (error) { if (current()) text($("launch-error"), error.detail || "The install could not be confirmed. Check sessions before retrying."); }
       finally { install.disabled = false; }
     };
@@ -3045,16 +3033,15 @@ let launching = false, launched = null;
 // Go to a window the daemon just opened (a launcher, or a chat resume). Record the id BEFORE
 // navigating to it: startState only *starts* a fetch, so the hashchange this triggers
 // reaches render() while `panes` is still the previous poll's, without the pane that was
-// created a moment ago. See awaitingLaunch. `at` is when the daemon reported it.
-function openLaunched(id, at = Date.now(), draft, tab = "summary") {
-  launched = { id, at };
-  // The exemption expires on a clock, but only a render can act on it, and renders are
-  // driven by /api/state — which may be parked on a 25s long poll. One scheduled render
-  // at the deadline is what makes LAUNCH_GRACE_MS mean anything at all. No cancellation: an
-  // extra render is idempotent, and both the pane-appeared and user-moved-on cases are
-  // already handled (by the pane being found, and by leaveMissingPane's stillOnPane).
-  setTimeout(render, at + LAUNCH_GRACE_MS - Date.now());
+// created a moment ago. State can take many slow ticks to list it (after a restart, say), so
+// its absence there means nothing; /live asks tmux itself, and only its 404 ends the wait
+// (a launcher that resolved and then died). render() ends it once state lists the pane.
+async function openLaunched(id, draft, tab = "summary") {
+  const mine = launched = { id };
   startState(); navigate(id, tab, { draft });
+  while (await pause(2000), launched === mine) {
+    await request(paneUrl(id, "live")).catch((error) => { if (error.status === 404) leaveMissingPane(id); });
+  }
 }
 async function launchWindow(launcher, button) {
   const session = $("launch-session").value, name = $("launch-name").value.trim() || $("launch-name").placeholder;
@@ -3539,11 +3526,7 @@ fitViewport(); route(); startState();
 if (link?.length > 500) notice("That link is too long for a draft (over 500 characters). Copy and paste it instead.");
 else if (link) { notice(`Pick a pane for ${link.length > 80 ? `${link.slice(0, 80)}…` : link}`, 0, ["Cancel", renderList]); shared = link; }
 setupPush($("push"), notice, licon("bell"));
-// A chat Open button offered within the launch grace may name a window too new for
-// /api/state; a stale one whose pane has since closed takes the normal gone-pane path.
-const openOffered = (id, at) => !panes.some((p) => p.pane_id === id) && awaitingLaunch({ id, at }, id)
-  ? openLaunched(id, at) : navigate(id);
-const live = setupLiveMode({ request, session: liveSession, licon, wide: WIDE, open: openOffered, onLink: openLink, report: reportError, onVersion: observeVersion, onChat: () => renderList(), account: accounts.consent, panes: () => panes, logos: LOGOS });
+const live = setupLiveMode({ request, session: liveSession, licon, wide: WIDE, open: (id) => openLaunched(id), onLink: openLink, report: reportError, onVersion: observeVersion, onChat: () => renderList(), account: accounts.consent, panes: () => panes, logos: LOGOS });
 // Wide, the top bar's Chat and Voice open New session on that tab, beside the sidebar; nothing
 // starts or docks until something is asked. A conversation already running is just brought back.
 for (const [id, kind] of [["chat", "chat"], ["live-mode", "voice"]]) {
@@ -3553,7 +3536,7 @@ for (const [id, kind] of [["chat", "chat"], ["live-mode", "voice"]]) {
 document.documentElement.classList.add("booted"); // icons in, chrome placed: unveil (style.css)
 let assetVersion = loadedAssetVersion(import.meta.url);
 function hasDrafts() {
-  return !!shared || [...drafts.values(), ...renderSidebar.drafts.values(), ...viewerDrafts.values()].some((value) => value.files.size || value.editor.textContent.length);
+  return !!shared || [...drafts.values(), ...renderSidebar.drafts.values(), ...viewerDrafts.values()].some(holdsDraft);
 }
 function observeVersion(version) {
   if (typeof version !== "string" || !version) return;

@@ -253,24 +253,22 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   }
   // Going to a pane from the chat, exactly where its row in the list goes (the caller's
   // navigate). A phone minimizes the sheet on the way, a docked panel stays put, out of full
-  // screen. `at`: when the way there was offered, as one offered moments ago may name a
-  // window state lacks yet.
-  function go(pane_id, at) {
+  // screen.
+  function go(pane_id) {
     if (!docked()) hide(); else if (dialog.classList.contains("max")) $("voice-max").click();
-    open(pane_id, at);
+    open(pane_id);
   }
   function openButton(pane_id, label) {
     const button = document.createElement("button"); button.type = "button"; button.className = "open";
     button.textContent = label; button.insertAdjacentHTML("beforeend", licon("chevron", 16));
     button.dataset.pane = pane_id;
-    const at = Date.now();
-    button.onclick = () => go(pane_id, at);
+    button.onclick = () => go(pane_id);
     return button;
   }
   // A pane named on a card (paneTag) opens it too.
   log.addEventListener("click", (event) => {
     const tag = event.target.closest?.(".voice-pane[data-pane]");
-    if (tag) go(tag.dataset.pane, +tag.dataset.at);
+    if (tag) go(tag.dataset.pane);
   });
   // This turn's replies (a delivery between two splits it), the last one if it has one yet,
   // and an Open button under it, once per pane in the whole turn.
@@ -301,7 +299,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const name = pane ? `<img src="${logo}" alt="${esc(pane.tool || "tmux")}"><strong>${esc(paneName(pane))}</strong>${sessionOf(pane) ? `<span> · ${esc(sessionOf(pane))}</span>` : ""}`
       : `<strong>${esc(label || id)}</strong>`;
     // A button: tapping the pane opens it (the log's click handler).
-    return `<button type="button" class="voice-pane" data-pane="${esc(id)}" data-at="${Date.now()}" title="Open">${name}${window && `<span>${esc(window)}</span>`}</button>`;
+    return `<button type="button" class="voice-pane" data-pane="${esc(id)}" title="Open">${name}${window && `<span>${esc(window)}</span>`}</button>`;
   }
   // What a card or a typed line does to a pane, drawn rather than told: the verb, the pane,
   // a key as a keycap, typed text quoted under it. `done`: it happened (past tense). The

@@ -387,60 +387,15 @@ for hash_value, pane_id, expected in [
         "stillOnPane", [hash_value, pane_id], expected,
     ))
 
-# awaitingLaunch exempts a pane the app itself just created from the missing-pane
-# eviction: POST /api/windows returns the id before the watcher has published it, so for
-# a beat the pane the user is being sent to is in no state response. The exemption has to
-# expire, or a launcher that resolves and then dies on its own would strand them on a
-# screen that loads forever. (launch record, pane the caller thinks is on screen, now)
-LAUNCH_AT = NOW_MS - 1000
-for launched, pane_id, now, expected in [
-    ({"id": "%1", "at": LAUNCH_AT}, "%1", NOW_MS, True),
-    # A different pane's launch says nothing about this one.
-    ({"id": "%2", "at": LAUNCH_AT}, "%1", NOW_MS, False),
-    # Still pending well past a poll interval: the watcher's wake is not an interrupt, so
-    # a tick already classifying holds the publish up for as long as an LLM call takes.
-    ({"id": "%1", "at": NOW_MS - 20000}, "%1", NOW_MS, True),
-    # Expired: the pane really is not coming.
-    ({"id": "%1", "at": NOW_MS - 31000}, "%1", NOW_MS, False),
-    # Nothing has been launched this session.
-    (None, "%1", NOW_MS, False),
-    ({"id": "%1", "at": LAUNCH_AT}, None, NOW_MS, False),
-]:
-    CASES.append((
-        f"awaitingLaunch: {launched!r} against pane {pane_id!r}",
-        "awaitingLaunch", [launched, pane_id, now], expected,
-    ))
-
-CASES += [
-    (
-        "awaitingLaunch: a stalled watcher keeps a launch waiting past its deadline",
-        "awaitingLaunch",
-        [{"id": "%1", "at": NOW_MS - 600_000}, "%1", NOW_MS, True],
-        True,
-    ),
-    (
-        "awaitingLaunch: a fresh state still expires an old launch",
-        "awaitingLaunch",
-        [{"id": "%1", "at": NOW_MS - 600_000}, "%1", NOW_MS, False],
-        False,
-    ),
-]
-
 CASES += [
     ("paneDeliverable: a pane in state is deliverable",
-     "paneDeliverable", [[{"pane_id": "%1"}], "%1", None, NOW_MS], True),
-    ("paneDeliverable: a fresh launch is deliverable before state lists it",
-     "paneDeliverable", [[], "%1", {"id": "%1", "at": LAUNCH_AT}, NOW_MS], True),
-    ("paneDeliverable: an absent launch stops being deliverable at the deadline",
-     "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 30000}, NOW_MS], False),
-    ("paneDeliverable: a fresh launch does not make a different pane deliverable",
-     "paneDeliverable", [[], "%1", {"id": "%2", "at": LAUNCH_AT}, NOW_MS], False),
+     "paneDeliverable", [[{"pane_id": "%1"}], "%1", None], True),
+    ("paneDeliverable: a launch is deliverable before state lists it",
+     "paneDeliverable", [[], "%1", {"id": "%1"}], True),
+    ("paneDeliverable: a launch does not make a different pane deliverable",
+     "paneDeliverable", [[], "%1", {"id": "%2"}], False),
     ("paneDeliverable: an absent pane without a launch record is unavailable",
-     "paneDeliverable", [[], "%1", None, NOW_MS], False),
-    ("paneDeliverable: a stalled watcher keeps an absent launch deliverable",
-     "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 600_000}, NOW_MS, True], True),
-    ("paneDeliverable: a fresh state expires an absent launch",
-     "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 600_000}, NOW_MS, False], False),
+     "paneDeliverable", [[], "%1", None], False),
     ("loadedAssetVersion: reads the module's versioned URL",
      "loadedAssetVersion", ["https://tmux-rc.invalid/v/abc123/m/app.js"], "abc123"),
     ("loadedAssetVersion: an unversioned module has no baseline",
@@ -560,7 +515,6 @@ const { block, sendBlock, draftForm } = await import(new URL("composer.js", mobi
 const paneModel = await import(new URL("pane-model.js", mobile));
 const { STALE, UNTAKEN } = await import(new URL("../cursor-pick.js", mobile));
 const { inputQueue } = await import(new URL("keys.js", mobile));
-const { LAUNCH_GRACE_MS } = paneModel;
 const source = readFileSync(new URL("app.js", mobile), "utf8");
 const paneImport = source.match(/^import\s*\{([^}]+)\}\s*from\s*"\/m\/pane-model\.js";/m);
 assert.ok(paneImport, "Could not extract the pane-model import from app.js");
@@ -576,7 +530,7 @@ const functions = functionNames.map((name) => {
   assert.ok(match, `Could not extract ${name} from app.js`);
   return match[0];
 });
-const consts = ["KEPT", "online", "paneUrl", "post", "text", "machineOf", "peerOf", "staleFor"];
+const consts = ["KEPT", "online", "paneUrl", "post", "text", "machineOf", "peerOf", "paneGone", "holdsDraft", "GONE"];
 for (const name of consts) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
@@ -598,11 +552,7 @@ functions.push(`function selectMissingFor(id) {
   const followPhone = "off";
   return ${selectCatch[0]}
 }`);
-const livePattern = [
-  'if \\(error\\.status === 404\\) \\{[\\s\\S]*?leaveMissingPane\\(id\\);',
-  '\\n        return;\\n      \\}',
-].join("");
-const liveCatch = source.match(new RegExp(livePattern, "m"));
+const liveCatch = source.match(/const gone = error\.status === 404;[\s\S]*?leaveMissingPane\(id\);/);
 assert.ok(liveCatch, "Could not extract the live-stream 404 handler from app.js");
 functions.push(`function liveGoneFor(id) {
   const error = { status: 404 };
@@ -615,13 +565,15 @@ const message = [{ text: "Sort the seed packets." }];
 const leavePane = [null, "summary", { mode: "replace" }];
 
 function app({
-  panes = [], launched = { id: active, at: Date.now() }, status = 200, stateStale = false,
+  panes = [], launched = { id: active }, status = 200, typed = message,
 } = {}) {
-  let segments = message;
+  let segments = typed;
   const draft = {
     segments: () => segments,
     replace: (value) => { segments = value; },
     adopt: (value) => value,
+    files: new Map(),
+    get editor() { return { textContent: segments.map((s) => s.text).join("") }; },
   };
   const button = () => ({
     dataset: {},
@@ -641,7 +593,7 @@ function app({
     return { ok: true };
   };
   const context = {
-    ...paneBindings, active, panes, launched, stateStale, machines: [], STALE, UNTAKEN, inputQueue,
+    ...paneBindings, active, panes, launched, booted: true, machines: [], STALE, UNTAKEN, inputQueue,
     sending: false, block, sendBlock, draftForm,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
@@ -671,10 +623,8 @@ function assertComposeRequest(requests, url) {
 }
 
 for (const [name, options, why] of [
-  ["fresh launch missing from state", {}, ""],
+  ["launch missing from state", {}, ""],
   ["missing pane with no launch", { launched: null }, unavailable],
-  ["expired launch missing from state",
-    { launched: { id: active, at: Date.now() - LAUNCH_GRACE_MS } }, unavailable],
 ]) {
   test(`updateComposer sets the key row and Send: ${name}`, () => {
     const { context, keyButtons, nodes } = app(options);
@@ -698,7 +648,7 @@ for (const [name, options, why] of [
   });
 }
 
-test("Reply form sends a fresh launch missing from state", async () => {
+test("Reply form sends a launch missing from state", async () => {
   const { context, draft, nodes, requests } = app();
   context.updateComposer();
   let prevented = false;
@@ -710,10 +660,8 @@ test("Reply form sends a fresh launch missing from state", async () => {
   assert.equal(nodes["draft-status"].textContent, "Sent");
 });
 
-test("Reply form refuses an expired launch", async () => {
-  const { context, nodes, notices, requests } = app({
-    launched: { id: active, at: Date.now() - LAUNCH_GRACE_MS },
-  });
+test("Reply form refuses a missing pane", async () => {
+  const { context, nodes, notices, requests } = app({ launched: null });
   context.updateComposer();
   nodes["reply-form"].onsubmit({ preventDefault() {} });
   await setImmediate();
@@ -721,7 +669,7 @@ test("Reply form refuses an expired launch", async () => {
   assert.equal(notices.at(-1), unavailable);
 });
 
-test("A listed pane is deliverable without launch grace", async () => {
+test("A listed pane is deliverable without a launch", async () => {
   const { context, keyButtons, nodes, requests } = app({
     panes: [{ pane_id: active }], launched: null,
   });
@@ -734,22 +682,8 @@ test("A listed pane is deliverable without launch grace", async () => {
   assertComposeRequest(requests, "/api/panes/%257/compose");
 });
 
-test("A stalled watcher keeps a launched pane sendable", async () => {
-  const { context, nodes, requests } = app({
-    launched: { id: active, at: Date.now() - LAUNCH_GRACE_MS - 1000 },
-    stateStale: true,
-  });
-  context.updateComposer();
-  assert.equal(nodes.send["aria-disabled"], "false");
-  assert.equal(context.sendWhy(), "");
-  assert.equal(await context.sendKeys(keys), true);
-  assert.deepEqual(requests, [
-    { url: "/api/panes/%257/send", method: "POST", body: JSON.stringify(keys) },
-  ]);
-});
-
-test("Terminal passthrough 404 clears the launch grace", async () => {
-  const { context, navigations } = app({ status: 404 });
+test("Terminal passthrough 404 clears the launch", async () => {
+  const { context, navigations } = app({ status: 404, typed: [] });
   context.paneInput({ pane: active, keys: "Tab", literal: false });
   await setImmediate();
   await setImmediate();
@@ -757,7 +691,7 @@ test("Terminal passthrough 404 clears the launch grace", async () => {
   assert.deepEqual(navigations, [leavePane]);
 });
 
-test("Terminal passthrough 500 keeps the launch grace", async () => {
+test("Terminal passthrough 500 keeps the launch", async () => {
   const { context, navigations } = app({ status: 500 });
   context.paneInput({ pane: active, keys: "Tab", literal: false });
   await setImmediate();
@@ -767,14 +701,14 @@ test("Terminal passthrough 500 keeps the launch grace", async () => {
 });
 
 test("The select 404 leaves the missing pane", async () => {
-  const { context, navigations } = app({ status: 404 });
+  const { context, navigations } = app({ status: 404, typed: [] });
   await context.selectMissingFor(active);
   assert.equal(context.launched, null);
   assert.deepEqual(navigations, [leavePane]);
 });
 
 test("The live-stream 404 leaves the missing pane", () => {
-  const { context, navigations } = app();
+  const { context, navigations } = app({ typed: [] });
   context.liveGoneFor(active);
   assert.equal(context.launched, null);
   assert.deepEqual(navigations, [leavePane]);
@@ -816,9 +750,22 @@ for (const status of [200, 404]) {
   });
 }
 
+for (const [name, options] of [["text", {}], ["a send in flight", { typed: [] }]]) {
+  test(`leaveMissingPane stays with ${name}`, () => {
+    const { context, navigations, nodes, notices } = app(options);
+    context.sending = name !== "text";
+    context.leaveMissingPane(active);
+    context.updateComposer();
+    assert.equal(context.launched, null);
+    assert.deepEqual([navigations, notices], [[], []]);
+    assert.equal(nodes.send["aria-disabled"], "true");
+    if (name === "text") assert.match(nodes["draft-status"].textContent, /isn't running/);
+  });
+}
+
 test("leaveMissingPane clears the current launch and disables Send", () => {
-  const { context, navigations, notices } = app();
-  assert.equal(context.sendWhy(), "");
+  const { context, navigations, notices } = app({ typed: [] });
+  assert.equal(context.sendWhy(), "Nothing to send yet.");
   context.leaveMissingPane(active);
   assert.equal(context.launched, null);
   assert.equal(context.sendWhy(), unavailable);
@@ -838,8 +785,8 @@ test("leaveMissingPane clears a launch even after the user moves to another pane
 });
 
 test("leaveMissingPane keeps a different pane's launch", () => {
-  const launched = { id: other, at: Date.now() };
-  const { context, navigations } = app({ launched });
+  const launched = { id: other };
+  const { context, navigations } = app({ launched, typed: [] });
   context.leaveMissingPane(active);
   assert.equal(context.launched, launched);
   assert.deepEqual(navigations, [leavePane]);
@@ -866,7 +813,7 @@ for (const method of ["compose", "sendKeys"]) {
         ? "Delivery could not be confirmed. Draft kept; check the terminal before retrying."
         : "Delivery could not be confirmed. Check the terminal before retrying.");
       assert.equal(context.launched, clear ? null : launch);
-      assert.deepEqual(navigations, clear ? [leavePane] : []);
+      assert.deepEqual(navigations, []); // the draft, or the send still out, keeps the page
       assert.equal(context.sendWhy(), clear ? unavailable : "");
       assert.equal(nodes.send["aria-disabled"], String(clear));
       if (clear) {
