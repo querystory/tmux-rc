@@ -3534,7 +3534,7 @@ fitViewport(); route(); startState();
 if (link?.length > 500) notice("That link is too long for a draft (over 500 characters). Copy and paste it instead.");
 else if (link) { notice(`Pick a pane for ${link.length > 80 ? `${link.slice(0, 80)}…` : link}`, 0, ["Cancel", renderList]); shared = link; }
 setupPush($("push"), notice, licon("bell"));
-const live = setupLiveMode({ request, session: liveSession, licon, wide: WIDE, open: (id) => openLaunched(id), onLink: openLink, report: reportError, onVersion: observeVersion, onChat: () => renderList(), account: accounts.consent, panes: () => panes, logos: LOGOS });
+const live = setupLiveMode({ request, session: liveSession, licon, wide: WIDE, open: (id) => panes.some((p) => p.pane_id === id) ? navigate(id) : openLaunched(id), onLink: openLink, report: reportError, onVersion: observeVersion, onChat: () => renderList(), account: accounts.consent, panes: () => panes, logos: LOGOS });
 // Wide, the top bar's Chat and Voice open New session on that tab, beside the sidebar; nothing
 // starts or docks until something is asked. A conversation already running is just brought back.
 for (const [id, kind] of [["chat", "chat"], ["live-mode", "voice"]]) {
