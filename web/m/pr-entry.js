@@ -43,7 +43,7 @@ export function plainPr({ href, text, state }, change, diffs) {
 // list above its Merge, the button's look and what an override says. Null where the export knows
 // nothing of it. The export counts open threads but names only the latest qs-review round's
 // findings, and has no CI.
-const seen = (n) => n === 0 ? "on the latest commit" : n == null ? "(on which commit is unknown: no clone here)" : n === 1 ? "but not the latest commit" : `but not the last ${n} commits`;
+const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here (no clone)" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
 export function outstanding({ state, why, threads, review }, words = {}) {
   if (!review) return null;
   const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];
@@ -53,8 +53,8 @@ export function outstanding({ state, why, threads, review }, words = {}) {
   return [
     ...why === said[1] ? [] : [[state !== "ready", `${words[state] || state}: ${why}`]],
     [said[0], said[1][0].toUpperCase() + said[1].slice(1)],
-    ...qs ? [[qs.fix || qs.behind !== 0, `qs-review ${qs.fix ? `found ${fix.length ? `${fix.length} to fix (${levels})` : "something to fix"}` : "clean"} ${seen(qs.behind)}`]] : [],
-    ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed ${seen(copilot.behind)}`]] : [],
+    ...qs ? [[qs.fix || qs.behind !== 0, `qs-review ${qs.fix ? `found ${fix.length ? `${fix.length} to fix (${levels})` : "something to fix"}` : "clean"}${seen(qs.behind)}`]] : [],
+    ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed${seen(copilot.behind)}`]] : [],
     [false, "CI: not in the export"]];
 }
 export const issues = (p, words) => (outstanding(p, words) || []).filter(([out]) => out).map(([, said]) => said);
