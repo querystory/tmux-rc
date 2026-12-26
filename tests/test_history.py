@@ -337,6 +337,23 @@ def test_heartbeats_coalesce_without_losing_outages_or_state_changes(tmp_path):
     assert samples[-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
 
 
+def test_only_observations_skip_the_commit_fsync(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    h, real, levels = History(tmp_path / "h.db"), History.connect, []
+
+    @contextmanager
+    def connect(self, **how):
+        with real(self, **how) as db:
+            levels.append(db.execute("PRAGMA synchronous").fetchone()[0])
+            yield db
+
+    monkeypatch.setattr(History, "connect", connect)
+    h.record([pane()], "s", 600)
+    h.delete_checkpoints(["s:%1:5"])  # what an expunge confirms
+    assert levels == [1, 2]  # NORMAL, then FULL
+
+
 def test_legacy_snapshot_migration_preserves_history_and_gaps(tmp_path):
     import sqlite3
 

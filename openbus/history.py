@@ -436,9 +436,9 @@ class History:
         # Per-operation connections: watcher writes from its worker, FastAPI reads from
         # another thread. WAL readers cannot block the daemon's next observation.
         db = sqlite3.connect(self.path, timeout=0.5)
-        if not durable:  # an observation, repeated each tick: a power cut may lose the last
-            db.execute("PRAGMA synchronous=NORMAL")  # few, never corrupt the file
         try:
+            if not durable:  # an observation, repeated each tick: a power cut may lose the
+                db.execute("PRAGMA synchronous=NORMAL")  # last few, never corrupt the file
             with db:
                 yield db
         finally:
