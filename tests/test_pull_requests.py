@@ -93,6 +93,10 @@ def test_merge_shows_the_latest_findings_and_the_commits_no_review_saw():
         "qs": {"behind": 2, "fix": True, "findings": [shown]}, "copilot": {"behind": 1}}
     assert facts(row(reviews=[]), None)["review"] == {"qs": None, "copilot": None}
     assert facts(row(), None)["review"]["qs"]["behind"] is None  # no clone: unknown, not zero
+    # Asked to review again, ana holds the state; her request still stands above Merge.
+    asked = facts(row(reviews=[review("CHANGES_REQUESTED")], asked=["ana"]), clone())
+    assert pull_requests.changes(asked) == []
+    assert pull_requests.changes(asked, asked=True) == ["ana"]
 
 
 def test_the_page_lists_what_a_pane_works_on_and_the_user_can_decide():

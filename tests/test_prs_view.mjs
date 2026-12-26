@@ -377,5 +377,7 @@ test("with anything outstanding, Merge anyway lists it above and sends it with t
     for (let i = 0; i < 50 && !sent.length; i++) await page.waitForTimeout(100);
     assert.equal(sent.length, 1);
     assert.match(sent[0], override); // the form the daemon types into the pane
+    await page.evaluate(() => { location.hash = "#pane=%4"; }); // the pane that lists it offers it too
+    await page.locator("#pr-links .pr-entry", { hasText: "#409" }).getByRole("button", { name: "Merge anyway" }).waitFor();
   } finally { await demo.close(); }
 });

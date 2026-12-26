@@ -287,6 +287,6 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   // bar back over the screen's foot, under the finger, and the release would land on it. The typing
   // ends once the tap has done its work (unfocus): a box taken away ends nothing in every browser.
   card.addEventListener("mousedown", (e) => { if (e.target.closest(".pr-hold button, [data-act=held], [data-act=later]")) e.preventDefault(); });
-  // `merge` is the button on a ready one wherever else it is shown, and `ask` what a tap on it does.
-  return { card, render, refresh, ask, merge: (p) => p.state === "ready" ? button(p) : "" };
+  // `merge` is the button on a ready one, or Merge anyway, wherever else it is shown, and `ask` what a tap on it does.
+  return { card, render, refresh, ask, merge: (p) => p.state === "ready" || anyway(p) ? button(p) : "" };
 }
