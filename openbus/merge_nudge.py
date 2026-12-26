@@ -44,6 +44,7 @@ def _number(name: str, default: float) -> float:
 
 HOURS = _number("TMUXRC_MERGE_NUDGE_HOURS", 12)
 CAP = _number("TMUXRC_WORK_CAP", 10)  # over this many in the batch, new work waits (work-cap.json)
+FRESH = 3600  # seconds a list counts toward the cap; agents treat an older work-cap.json as none
 EVERY = 300  # seconds between two looks
 KEEP = 500  # superseded holds kept in the record, besides each PR's latest, which may still stand
 
@@ -110,14 +111,16 @@ class Nudge:
     def _show(self, due: list[dict]) -> None:
         """Name `due` in the Needs-you item (/api/state)."""
         are = f"{len(due)} PRs are" if len(due) > 1 else "1 PR is"
-        waits = "; new work waits" if len(due) > CAP else ""
+        fresh = self.clock() - self._at < FRESH
+        waits = "; new work waits" if len(due) > CAP and fresh else ""
         shown = {"title": f"{are} ready: merge or say why not{waits}",
                  "titles": [f"#{p['number']} {p['title']}" for p in due]} if due else None
         self._due = due
         try:  # for the agents, who read it, as tmux-rc cannot reach into them: no file, no cap
-            save(self.store.with_name("work-cap.json"), {
-                "ready": len(due), "cap": CAP, "at": self._at,
-                "prs": [{"pr": _key(p), "url": p["url"], "pane": p["pane"]} for p in due]})
+            if self._at:  # a hold before this run's first look keeps the last run's file
+                save(self.store.with_name("work-cap.json"), {
+                    "ready": len(due), "cap": CAP, "at": self._at,
+                    "prs": [{"pr": _key(p), "url": p["url"], "pane": p["pane"]} for p in due]})
         except OSError:  # the push goes on without it
             logger.exception("work-cap.json not written")
         if shown != self.shown:
@@ -132,7 +135,8 @@ class Nudge:
                and ((p["group"] == "ready" and now - p["since"] >= HOURS * 3600)
                     or _last(data.get("holds", []), p))]
         batch = sorted(f"{_key(p)}@{p['head']}" for p in due)
-        self._at = report["read_at"] or now  # the list's age, not this look's: a stale export ages
+        # The list's age, not this look's: a stale export ages out.
+        self._at = now if report["read_at"] is None else report["read_at"]
         self._show(due)
         if batch == data.get("told"):
             return

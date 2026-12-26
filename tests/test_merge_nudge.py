@@ -188,5 +188,6 @@ def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monke
         {"pr": "example-org/shop#2", "url": "u/2", "pane": "%2"}]}
     _look(nudge, _pr(1), _pr(2), read_at=19 * H)  # same batch: no push; the file dates the list
     assert len(sent) == 2 and merge_nudge.load(cap, {})["at"] == 19 * H
+    assert "waits" not in nudge.shown["title"]  # an hour old: no cap, for the phone either
     nudge.hold("example-org/shop", 2, "a", "", None)  # held: out of the count at once, no fresher
     assert merge_nudge.load(cap, {})["ready"] == 1 and merge_nudge.load(cap, {})["at"] == 19 * H
