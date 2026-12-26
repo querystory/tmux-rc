@@ -109,7 +109,7 @@ def _declarative(payload: dict, subscription: dict) -> dict:
         return payload
     return {"web_push": 8030, "notification": {
         "title": payload["title"], "body": payload["body"], "tag": payload["tag"],
-        "navigate": origin + payload["url"]}}
+        "silent": bool(payload.get("silent")), "navigate": origin + payload["url"]}}
 
 
 def default_path() -> Path:
@@ -378,6 +378,13 @@ def renderable_options(question: dict) -> list[tuple[int, str]]:
     return out
 
 
+def _same_ask(held: tuple, same: tuple, same_screen: bool) -> bool:
+    """Whether two reads hold one ask (PushService.evaluate). The model reads a heading only
+    now and then, and quotes as much of it as it likes, so on one screen it says nothing;
+    on a new screen, a heading other than the held one is another question."""
+    return held[:4] == same[:4] and (same_screen or held[4] == same[4])
+
+
 def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
     question = pane.get("question") if isinstance(pane.get("question"), dict) else None
     value = {
@@ -591,7 +598,8 @@ def _stamp(log: deque, entry: dict) -> None:
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
                  wall_clock=time.time, sender=None, scratch: Path | None = None,
-                 shoot=lambda _item: None, settled=lambda _item: None, recent=list):
+                 scratch_index=None, shoot=lambda _item: None,
+                 settled=lambda _item: None, recent=list):
         self.watcher = watcher
         self.store = store or PushStore()
         self.sender = sender or PushSender(self.store)
@@ -599,8 +607,11 @@ class PushManager:
         self.wall_clock = wall_clock
         self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
-        # (pane key, fp) -> when it was pushed; changed only under snooze_lock
-        self._asked: dict[tuple[str, str], float] = {}
+        # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
+        self._asked: dict[tuple[str, str | tuple], float] = {}
+        # pane key -> the prompt, command and input generation its shown buttons answer,
+        # their fp, nonce and its expiry, whether no other question was read since, and screen
+        self._held: dict[str, tuple] = {}
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -608,10 +619,12 @@ class PushManager:
         self._stopping = threading.Event()
         self._tasks: list[asyncio.Task] = []
         self.scratch = scratch  # the scratch dir whose pending pages notify as they land
+        self.scratch_index = scratch_index  # live ScratchIndex when watching; None falls back
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
         self.settled = settled  # told of every folder seen whole after a change, news or not
-        self._mtimes: dict[str, tuple] | None = None
-        self._published: dict[str, int] = {}  # a published folder's files, as last read
+        self._mtimes: dict[str, tuple | int] | None = None
+        self._revs_indexed = False
+        self._published: dict[str, tuple] = {}  # a published folder's files and card metadata
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
         self._done: set[tuple[str, int]] = set()
@@ -715,9 +728,18 @@ class PushManager:
         now = self.clock()
         if not self.scratch:
             return
-        seen, self._mtimes = self._mtimes, {  # a meta.json finished in place: the folder's alone
-            e.name: (e.stat(follow_symlinks=False).st_mtime_ns, _mtime(Path(e.path, "meta.json")))
-            for e in os.scandir(self.scratch)}
+        revs = self.scratch_index.revisions() if self.scratch_index else None
+        indexed = revs is not None
+        if indexed:
+            seen, self._mtimes = self._mtimes, revs
+        else:
+            # a meta.json finished in place: the folder's mtime alone wouldn't move
+            seen, self._mtimes = self._mtimes, {
+                e.name: (e.stat(follow_symlinks=False).st_mtime_ns,
+                         _mtime(Path(e.path, "meta.json")))
+                for e in os.scandir(self.scratch)}
+        switched = seen is not None and indexed != self._revs_indexed
+        self._revs_indexed = indexed
         # Removed: forgotten.
         self._waiting = {k: v for k, v in self._waiting.items() if k[0] in self._mtimes}
         self._done = {k for k in self._done if k[0] in self._mtimes}
@@ -727,18 +749,31 @@ class PushManager:
         # in time alone that no mtime shows. And a published one: a file changed in place, or
         # below its top, changes neither its folder's mtime nor its meta.json.
         waiting = {name for (name, _), verb in self._waiting.items() if verb == "Updated"}
+        # On a scan-mode switch (disk <-> index), recheck every existing folder once so a
+        # brand-new or half-written page that finished across the switch is never missed.
+        # _done still deduplicates push alerts, while opted-in non-updating pages are
+        # deliberately re-checked once via settled() so any atomic same-mtime replacement
+        # made before the watcher attached is still synced.
         for name in [n for n, at in self._mtimes.items()
-                     if (seen or {}).get(n) != at or n in waiting or n in self._published]:
-            item = scratch.read(self.scratch, self.scratch / name)
+                     if switched or seen is None or seen.get(n) != at
+                     or n in waiting or n in self._published]:
+            item = (self.scratch_index.get(name) if indexed
+                    else scratch.read(self.scratch, self.scratch / name))
             key = item and (name, item["inode"])
+            published = item and (item["listing"], item["title"], item["description"],
+                                  item["publish"])
             was = self._published.get(name)  # kept through a read that failed
             if item and item["publish"]:
-                self._published[name] = item["listing"]
+                self._published[name] = published
             elif item:
                 self._published.pop(name, None)
+            changed = (seen is None or seen.get(name) != self._mtimes[name]
+                       if not switched else (
+                           name not in seen or key in self._waiting
+                           or bool(item and item["publish"])))
             if item and not (item["pending"] or item["revising"]) and (
-                    (seen or {}).get(name) != self._mtimes[name] or item["publish_failed"]
-                    or was not in (None, item["listing"])):
+                    changed or item["publish_failed"]
+                    or (item["publish"] and was != published)):
                 self.settled(item)  # its published copy follows (scratch_publish.ready), or
                 # a failed one is tried again (when its backoff allows)
             if item:  # a folder replaced under its name: the old one's wait is over
@@ -794,6 +829,7 @@ class PushManager:
         """Forget any sent push for this pane's current turn (used on snooze)."""
         if birth:
             self.store.forget(key := f"{pane_id}:{birth}")
+            self._held.pop(key, None)
             for asked in [k for k in self._asked if k[0] == key]:  # its cooldowns too
                 self._asked.pop(asked, None)
 
@@ -823,6 +859,7 @@ class PushManager:
                     or pane.get("waiting_on") == "external"):
                 if pane.get("activity") in ("idle", "waiting"):  # it ended asking nothing
                     self.store.tell(_pane_key(pane), pane.get("turn"))
+                self._held.pop(key, None)  # a question asked again later is news
                 continue
             if snoozed(pane, wall_now):
                 continue
@@ -830,18 +867,34 @@ class PushManager:
             # a recycled pane id can never inherit this question.
             fp, question = contract(pane, pane.get("birth"))
             active.add((pane_id, fp))
+            # The question the shown buttons answer, and the last screen it was read on:
+            # another question read off that same screen is a misread; off a new one, or
+            # over another command where both name one (the normalized screen may not tell
+            # "sleep 10s" from "sleep 20s"), it ends the hold. The rows and heading a generic
+            # prompt names ("Do 1 now?") are part of the question too (_same_ask).
+            same = (str((question or {}).get("prompt")), (question or {}).get("context"),
+                    generation, str((question or {}).get("items")),
+                    str((question or {}).get("subject") or ""))
+            with self.snooze_lock:  # a snooze's forget_turn must not be undone
+                if held := self._held.get(key):
+                    if _same_ask(held[0], same, held[5] == pane.get("screen")):
+                        self._held[key] = (*held[:5], pane.get("screen"))
+                    elif held[5] != pane.get("screen") or (
+                            held[0][1] and same[1] and held[0][1] != same[1]):
+                        self._held[key] = (*held[:4], False, held[5])
             previous = self._stable.get(pane_id)
             if previous is None or (previous[0], previous[2]) != (fp, pane.get("turn")):
                 self._stable[pane_id] = (fp, now, pane.get("turn"))
                 continue
             if now - previous[1] >= SETTLE_SECONDS:
-                candidates.append((pane, fp, question))
+                candidates.append((pane, fp, question, same))
 
         if booted:  # the rest are gone
             self.store.keep({_pane_key(p) for p in panes if isinstance(p.get("pane_id"), str)})
         self._inputs = inputs
         self._ready = {k: at for k, at in self._ready.items() if now - at < READY_QUIET_SECONDS}
         with self.snooze_lock:
+            self._held = {k: v for k, v in self._held.items() if k in inputs}
             for asked in [k for k, at in self._asked.items() if now - at >= ASK_COOLDOWN_SECONDS]:
                 self._asked.pop(asked, None)
         self._stable = {pid: value for pid, value in self._stable.items()
@@ -859,24 +912,12 @@ class PushManager:
                         or (issued["pane_id"], issued["fingerprint"]) not in active):
                     self._nonces.pop(nonce, None)
 
-        for pane, fp, question in candidates:
-            pane_id = pane["pane_id"]
-            # Evidence, not wording: a turn already told about (before a restart, too) is
-            # not news however its card reads now (re-read after a resize, by a new parser),
-            # and a new one can be.
-            if self.store.told(key := _pane_key(pane), turn := pane.get("turn")):
-                continue
-            rate = self._rates[(pane_id, self.watcher.pane_birth(pane_id))]
-            if len(rate) >= RATE_MAX:
-                continue
+        for pane, fp, question, same in candidates:
+            pane_id, key, turn = pane["pane_id"], _pane_key(pane), pane.get("turn")
             if not question and (pane_id, pane.get("birth")) in self._ready:
                 self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
                 continue
-            # A turn moves with every line the agent writes and every capture of a pane
-            # with no transcript, the user's own answer among them; the ask on the card may
-            # not. So the same ask is not news again for a while, whatever the turn, nor
-            # is anything on a pane the user has just answered from the app.
-            if (key, fp) in self._asked or now - inputs[key][1] < ANSWERED_QUIET_SECONDS:
+            if now - inputs[key][1] < ANSWERED_QUIET_SECONDS:  # the user has just answered
                 continue
             offered = renderable_options(question)[:2] if question else []
             # A widget's plain restatement ("Do you want to proceed?" alone says
@@ -903,6 +944,33 @@ class PushManager:
                     or (items and len(body) > PUSH_BODY_MAX)
                     or not self.watcher.pane_birth(pane_id)):
                 offered = []
+            # A turn moves with every line the agent writes and every capture of a pane
+            # with no transcript, the user's own answer among them; the ask on the card may
+            # not. So the same ask is not news again for a while, whatever the turn. One
+            # with buttons is the exact ask they answer; one without is what the phone shows,
+            # the rows on offer and the command they decide, so a re-read that rewords a
+            # prompt the body does not show is no news.
+            body = _push_text(body, PUSH_BODY_MAX)
+            asked = (key, fp if offered else (body, (question or {}).get("context"),
+                                              *renderable_options(question or {})))
+            # The model rewords a held question's ask and labels between reads while its
+            # prompt stays put: while the pane holds it unanswered, its buttons go out again
+            # whenever they change or a reading in between voided them (the nonce cleanup
+            # above), to answer the ask as it now reads, in place, unbuzzed. Once another
+            # question was read, only the exact ask they answered can bring them back.
+            shown = self._held.get(key)
+            void = shown and shown[2] not in self._nonces and now < shown[3]
+            quiet = bool(offered and shown) and _same_ask(
+                shown[0], same, shown[5] == pane.get("screen")) and (
+                void if shown[1] == fp else shown[4])
+            if not quiet and asked in self._asked:
+                continue
+            # Evidence, not wording: a turn already told about (before a restart, too) is
+            # not news however its card reads now (re-read after a resize, by a new parser),
+            # and a new one can be.
+            rate = self._rates[(pane_id, self.watcher.pane_birth(pane_id))]
+            if not quiet and (self.store.told(key, turn) or len(rate) >= RATE_MAX):
+                continue
             nonce = secrets.token_urlsafe(24) if offered else None
             if nonce:
                 with self._lock:
@@ -925,10 +993,11 @@ class PushManager:
                 "title": _push_text(
                     pane.get("title") or pane.get("label") or pane_id, 100
                 ),
-                "body": _push_text(body, PUSH_BODY_MAX),
+                "body": body,
                 "tag": f"block:{pane_id}",
                 "url": url,
                 "nonce": nonce,
+                "silent": quiet,
                 "actions": [{"action": f"answer:{index}", "title": _push_text(text, 50)}
                             for index, text in offered],
             }
@@ -950,5 +1019,13 @@ class PushManager:
                             self._nonces.pop(nonce, None)
                     continue
                 self.store.tell(key, turn)
-                self._asked[key, fp] = now
-            rate.append(now)
+                self._asked[asked] = now
+                if offered:
+                    # a quiet refresh keeps the heading the held ask was last read with
+                    self._held[key] = ((*same[:4], same[4] or shown[0][4]) if quiet else same,
+                                       fp, nonce, now + NONCE_SECONDS, True,
+                                       pane.get("screen"))
+                else:  # the phone shows a push without buttons now
+                    self._held.pop(key, None)
+            if not quiet:
+                rate.append(now)
