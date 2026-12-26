@@ -189,7 +189,8 @@ boxes on top, a circle per session packed with its group's (the headless runs of
 account on a branch fold into one pale circle, as the CLI's chart folds a job's runs). Live starts as the radial and
 History as the picture, because each reads best that way at its usual size, but the range
 menu's "Draw as" group switches either. The style lives in that menu, not a row of its own,
-so the card's title, the switch, the menu and Details share one line on a phone.
+so the card's title, the switch, the menu and Details share one line on a phone (a card
+narrower than 300px wraps them, in order).
 
 Radial History draws only the sessions you typed into, as idle panes faded by age. A week is
 hundreds of sessions, nine in ten an agent's, and a radial of a thousand reads as a smudge; the

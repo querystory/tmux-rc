@@ -746,7 +746,11 @@ export function renderGraphView(root, panes, ctx) {
       (card?.querySelector('[data-open]') || card?.querySelector('.fg-x'))?.focus();
       root._opener = { b, id: b.dataset.id }; // for that session's card, however it is redrawn or panned meanwhile
     };
+    // Forgotten when its card goes (a tap away, Escape) or a node opens one; a redraw replaces the
+    // card within one task, so a card is still there when this looks.
+    new MutationObserver(() => { if (!box.querySelector(':scope > .fg-pop')) root._opener = null; }).observe(box, { childList: true });
     box.addEventListener('click', e => { // before the card's own Close runs, while it is still the open one
+      if (e.target.closest('.fg-nodes')) root._opener = null;
       if (!e.target.closest('.fg-pop .fg-x')) return;
       const o = root._opener; root._opener = null;
       if (o && o.id === g.selected()) setTimeout(() => o.b.focus());

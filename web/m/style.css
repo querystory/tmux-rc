@@ -863,7 +863,7 @@ dialog.beside .dialog-heading { min-height: var(--bar); }
 /* The graph's mode switch and range menu share the title's row with Details (graph.js modeControls). */
 #graph-card .atlas-panel-heading { flex-wrap: nowrap; gap: 8px; }
 #graph-card .atlas-panel-heading > :is(h3, .atlas-reset-zoom) { flex: none; white-space: nowrap; }
-@container (max-width: 300px) { #graph-card .atlas-panel-heading { flex-wrap: wrap; } #graph-card .atlas-panel-heading > .fleet-seg { order: 1; } } /* a very narrow card: the switch wraps under the title */
+@container (max-width: 300px) { #graph-card .atlas-panel-heading { flex-wrap: wrap; } } /* a very narrow card wraps, in reading order */
 .fg-groups .fg-top-sel { margin-left: 6px; min-height: 30px; font-size: 11px; }
 :is(#graph-card, .fg-modes) .atlas-range { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .atlas-pulse .fleet-chart-axis { transition: none; } }
