@@ -171,12 +171,23 @@ def _size(e: dict) -> int:
 
 
 def _account(e: dict) -> str:
-    """The account a session ran under: the name of the config dir it was written in
-    (~/.claude-personal is claude-personal, /srv/accounts/first is first). A harness with no
-    per-account dir, as opencode's shared database, goes by its own name. A dir name holds no
-    email, so the label is safe to show."""
-    found = agent_history.account_of(e) if isinstance(e.get("source"), str) else None
-    return Path(found).name.lstrip(".") if found else e.get("harness") or ""
+    """The account a session ran under, named by the config dir it was written in:
+    ~/.claude-personal is claude-personal, and one outside home takes its parent's name too
+    (/srv/first/codex is first-codex), so two folders of one name stay apart. agent_history
+    finds Claude's, Codex's and agy's; any other harness's is the dotted dir under home its
+    transcript sits in (~/.omp-work), else the harness itself, as opencode's shared database.
+    A dir name holds no email, so the label is safe to show."""
+    source = e.get("source") if isinstance(e.get("source"), str) else ""
+    found, home, path = agent_history.account_of(e) if source else None, Path.home(), Path(source)
+    if not found and path.is_relative_to(home) and len(path.parts) > len(home.parts):
+        top = home / path.parts[len(home.parts)]
+        shared = top.name in {".local", ".config", ".cache"}
+        found = top if top.name.startswith(".") and not shared else None
+    if not found:
+        return e.get("harness") or ""
+    found = Path(found)
+    name = found.name.lstrip(".")
+    return name if found.parent == home else f"{found.parent.name}-{name}"
 
 
 def _nid(e: dict) -> str:
@@ -194,7 +205,7 @@ def _root(e: dict, by_sid: dict) -> dict:
     return root
 
 
-def sessions(days: int) -> list[dict]:
+def sessions(days: int, split: bool = False) -> list[dict]:
     """A circle per session active in the last `days`, from the index, except that headless
     runs (Codex's exec, Claude's -p) and their subagents fold into one circle per repository
     and branch, else PR, else one for the rest: a loop of review passes is one job, as a CI
@@ -219,7 +230,7 @@ def sessions(days: int) -> list[dict]:
         n = {"id": _nid(e), "repo": repo, "size": _size(e), "parent": up and _nid(up), "runs": 1,
              "title": e.get("title") or "", "messages": 0 if parent else _typed(e["entry"]),
              "last": when(e.get("last_active")), "tool": e.get("harness") or "",
-             "account": _account(e),
+             "account": _account(root or e),  # a subagent's is its family's
              "keys": {("pr", p) for p in prs} | {("branch", key, b) for b in branches}}
         n["steered"] = bool(n["messages"]) and not _headless(e)
         if not (root and _headless(root)):
@@ -227,8 +238,8 @@ def sessions(days: int) -> list[dict]:
             continue
         key, repo, branches, prs = _place(root, known)  # its root's branch, else PR
         job = ("branch", key, branches[0]) if branches else ("pr", prs[0]) if prs else ()
-        # NUL: in no name or branch. One loop per tool and account, so each box gets its runs.
-        loop_id = "\0".join(("loop", key, *job, n["tool"], n["account"]))
+        # NUL: in no name or branch. `split` (the app's top row): one per tool and account too.
+        loop_id = "\0".join(("loop", key, *job, *(n["tool"], n["account"]) * split))
         if loop_id not in loops:  # the job's own key links it, even with the root gone
             loops[loop_id] = {**n, "id": loop_id, "parent": None, "size": 0, "runs": 0,
                               "keys": {job} if job else set(), "title": "", "repo": repo}
@@ -291,7 +302,7 @@ def graph(days: float) -> dict:
             for home in [None, *(h for h in others if h != own)]:
                 agent_history.reconcile(home)  # the daemon's own home, then each other account
             _RECONCILED[0] = time.time()
-    nodes = sessions(days)
+    nodes = sessions(days, split=True)
     areas = _areas(nodes, None)
     colour = dict(zip(areas, COLOURS, strict=False)) | {"Other": OTHER}
     index = {n["id"]: i for i, n in enumerate(nodes)}

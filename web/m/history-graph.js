@@ -85,13 +85,17 @@ function topRow(nodes, W, top) {
   if (groups.length > most) groups = [...groups.slice(0, most - 1).filter(g => g[0] !== 'Other'), ['Other', groups.filter((g, i) => i >= most - 1 || g[0] === 'Other').flatMap(g => g[1])]];
   // An account shows as its config dir past the tool ("claude-personal" reads "personal"), in
   // full where two would read alike; a tool by its name.
-  const shortOf = k => top === 'tool' ? TOOL_NAMES[k] || k : top === 'account' ? k.split('-').slice(1).join('-') || k : k;
-  const shorts = groups.map(([k]) => shortOf(k)), name = (k, i) => shorts.indexOf(shorts[i]) !== shorts.lastIndexOf(shorts[i]) ? k : shorts[i];
+  const shortOf = k => top === 'tool' ? (Object.hasOwn(TOOL_NAMES, k) ? TOOL_NAMES[k] : k) : top === 'account' ? k.split('-').slice(1).join('-') || k : k;
+  const shorts = groups.map(([k]) => shortOf(k)), alike = (list, i) => list.indexOf(list[i]) !== list.lastIndexOf(list[i]);
   const total = runs(nodes) || 1, want = groups.map(g => Math.max(MIN, room(groups.length) * runs(g[1]) / total)), k = room(groups.length) / want.reduce((a, b) => a + b, 0);
+  // Each name fitted to its box; two that would still read alike keep their ends instead ("…north").
+  const names = groups.map(([id], i) => alike(shorts, i) ? id : shorts[i]), widths = want.map(w => w * k), space = (i) => widths[i] - 10 - (i === groups.length - 1 ? 14 : 0);
+  let fitted = names.map((n, i) => fit(n, space(i)));
+  fitted = fitted.map((f, i) => alike(fitted, i) ? `…${names[i].slice(-Math.max(3, Math.floor(space(i) / 7.2) - 1))}` : f);
   let x = 2;
   return groups.map(([id, ms], i) => {
-    const w = want[i] * k, you = top === 'who' && id === 'You', fill = top === 'who' ? (you ? GREEN : SLATE) : FILLS[(i + 1) % FILLS.length];
-    const box = [fill, you ? '#2e8b57' : fill, name(id, i), ms, x, w, you ? 0.5 : 0.14];
+    const w = widths[i], you = top === 'who' && id === 'You', fill = top === 'who' ? (you ? GREEN : SLATE) : FILLS[(i + 1) % FILLS.length];
+    const box = [fill, you ? '#2e8b57' : fill, fitted[i], ms, x, w, you ? 0.5 : 0.14];
     x += w + 10;
     return box;
   });
@@ -132,9 +136,9 @@ export function layout(data, W, room, gap = 18, rowGap = 30, top = 'who') {
     return `<path d="M${x},${BOX} C${x},${BOX + mid} ${n.x},${cy - mid * .6} ${n.x},${cy}" fill="none" stroke="${stroke}" stroke-width=".8" stroke-opacity="${op}" vector-effect="non-scaling-stroke"/>`;
   })).concat(data.links.map(([a, b]) => `<path d="M${nodes[a].x},${nodes[a].y} L${nodes[b].x},${nodes[b].y}" stroke="#6b6b6b" stroke-width=".9" stroke-opacity=".45" vector-effect="non-scaling-stroke"/>`));
   const svg = lines.join('') + boxes.map(([fill, , name, ms, bx, bw], i) => { // the last box keeps room for the menu's chevron
-    const cx = bx + (bw - (i === boxes.length - 1 ? 14 : 0)) / 2, room = bw - 10 - (i === boxes.length - 1 ? 14 : 0);
+    const cx = bx + (bw - (i === boxes.length - 1 ? 14 : 0)) / 2;
     return `<rect x="${bx}" y="0" width="${bw}" height="${BOX}" rx="6" fill="${fill}"/>
-    <text x="${cx}" y="17" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">${esc(fit(name, room))}</text>
+    <text x="${cx}" y="17" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">${esc(name)}</text>
     <text x="${cx}" y="32" text-anchor="middle" fill="#e6efe9" font-size="11">${runs(ms)}${bw > 96 ? ' sessions' : ''}</text>`;
   }).join('')
     + nodes.map((n, i) => `<circle data-i="${i}" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.r.toFixed(1)}" fill="${colour[n.area]}" fill-opacity="${n.steered ? 1 : .42}" stroke="${n.r > 2 ? '#fff' : 'none'}" stroke-width=".6" vector-effect="non-scaling-stroke"/>`).join('');
@@ -160,7 +164,8 @@ export function picture(data, width, top = 'who') {
   const heads = L.labels.map(g => { const w = textWidth(g.text) / 2 + 10; return [g.x - w, g.y - 20, g.x + w, g.y + 11]; });
   const free = (x, y) => !heads.some(([a, b, c, d]) => x > a && x < c && y > b && y < d) && x - 8 >= L.X0 && x + 8 <= L.X0 + L.W && y - 8 >= 0 && y + 8 <= L.H && L.nodes.every(o => Math.hypot(o.x - x, o.y - y) > o.r + 7);
   const spot = n => { for (let d = n.r + 9; d < 120; d += 4) for (let a = 0; a < 12; a++) { const x = n.x + d * Math.cos(a * Math.PI / 6 - Math.PI / 2), y = n.y + d * Math.sin(a * Math.PI / 6 - Math.PI / 2); if (free(x, y)) return [x, y]; } return null; };
-  const named = biggest.map(n => [n, spot(n)]).filter(([, at]) => at).map(([n, at]) => Object.assign(n, { at }));
+  const named = [];
+  for (const n of biggest) { const at = spot(n); if (at) { named.push(Object.assign(n, { at })); heads.push([at[0] - 16, at[1] - 16, at[0] + 16, at[1] + 16]); } } // a placed badge is kept clear too
   const rings = named.map((n, i) => {
     const [x, y] = n.at, d = Math.hypot(x - n.x, y - n.y);
     return `<circle cx="${n.x}" cy="${n.y}" r="${n.r}" fill="none" stroke="#111" stroke-width="1.6"/><path d="M${n.x + (x - n.x) * n.r / d},${n.y + (y - n.y) * n.r / d} L${x},${y}" stroke="#111" stroke-width="1"/>`

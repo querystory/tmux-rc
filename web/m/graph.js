@@ -710,8 +710,8 @@ export function renderGraphView(root, panes, ctx) {
       const data = hist.load(days, root._redrawHist ||= () => renderGraphView(root, root._panes, ctx));
       const key = `${hist.summary(data, days)}`; // what is said of the range, its staleness too
       hv.status(hist.stale(days), hist.retryButton(days));
-      if (root._drawn === data && (data?.sessions.length || root._said === key)) return zooms(); // a warning alone redraws nothing drawn
-      root._drawn = data; root._said = key;
+      if (root._drawn === data && root._top === top && (data?.sessions.length || root._said === key)) return zooms(); // a warning alone redraws nothing drawn
+      root._drawn = data; root._said = key; root._top = top;
       if (!data?.sessions.length) { hv.draw({ areas: [], sessions: [], links: [] }, `${esc(key)}.${hist.retryButton(days)}`); counts([]); callouts([]); legend.innerHTML = ''; return zooms(); } // Live's are gone, never left tappable
       const h = hist.hud(hv.draw(data, '', top), data, days, top);
       counts(h.stats); legend.innerHTML = h.legend; callouts(h.calls);
@@ -765,6 +765,7 @@ export function renderGraphCard(card, panes, ctx) {
       if (e.target.closest('.fg-top')) e.stopPropagation();
       if (e.target.closest('.fg-retry')) { e.stopPropagation(); hist.retry(days); redraw(); }
     };
+    new ResizeObserver(() => { if (mode === 'History') redraw(); }).observe(card); // a narrower or wider card refits its top row
     card._hist.onchange = e => { if (e.target.matches('.fg-top')) { top = keep('tmuxrc-graph-top', e.target.value); redraw(); } };
   }
   card._ctl.sync();

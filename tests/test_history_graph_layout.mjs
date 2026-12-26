@@ -51,3 +51,16 @@ test("the top row shows who started, each account or each tool, folding the smal
   assert.equal(names.call(null, "tool") && [...layout({ areas, sessions: loop, links: [] }, 358, 1e4, 18, 30, "tool").svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)][0][1], "Codex", "a box ranks by sessions, a loop's runs each counted");
   assert.ok(names("account").length <= 4, "no more boxes than hold a name at phone width");
 });
+
+test("accounts that fit to the same few letters keep their distinct ends", () => {
+  const four = sessions.map((s, i) => ({ ...s, account: i % 10 ? "claude" : ["codex-company-north", "codex-company-south", "claude-lab", "codex"][(i / 10) % 4] }));
+  const shown = [...layout({ areas, sessions: four, links: [] }, 358, 1e4, 18, 30, "account").svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
+  assert.equal(new Set(shown).size, shown.length, `two boxes read alike: ${shown}`);
+});
+
+test("numbered badges keep clear of each other", () => {
+  const few = [0, 1, 2].flatMap((a) => [0, 1].map((j) => ({ ...sessions[0], area: areas[a][0], title: `Task ${a}${j}`, steered: true, parent: -1, size: 2000 })));
+  const { svg } = picture({ areas, sessions: few, links: [] }, 358);
+  const badges = [...svg.matchAll(/<circle cx="([-\d.]+)" cy="([-\d.]+)" r="7"/g)].map((m) => [+m[1], +m[2]]);
+  for (const [i, a] of badges.entries()) for (const b of badges.slice(i + 1)) assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) >= 16, "badges overlap");
+});
