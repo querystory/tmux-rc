@@ -24,7 +24,6 @@ import shlex
 import shutil
 import socket
 import sqlite3
-import stat
 import subprocess
 import sys
 import tempfile
@@ -727,7 +726,8 @@ async def no_cache(request, call_next):
     re-downloading app code and chart libraries that did not change. The mount answers
     any token with today's files, so a page from before a deploy fetching under its old
     token gets those bytes as before, uncached: an immutable URL never lies. So is a scratch
-    thumbnail asked for by the shot it is (_shot), though for the browser alone."""
+    thumbnail asked for by the shot it is, though for the browser alone: the app redraws its
+    lists and side by side often, and each redraw downloaded every thumbnail again."""
     # Match paths as StaticFiles resolves them, so /docs//mocks/ can't dodge a policy.
     path = posixpath.normpath("/" + request.url.path.lstrip("/")) + "/"
     # A browser opening a page of a scratch folder in a tab of its own gets it in the app's
@@ -748,9 +748,8 @@ async def no_cache(request, call_next):
     versioned = path.startswith("/v/") and resp.status_code < 400
     if versioned and path.startswith(f"/v/{_web_version()}/"):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-    elif resp.status_code == 200 and _shot(path, parse_qs(query).get("v")):
-        resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
-    else:
+    elif not (path.startswith("/scratch/")  # a thumbnail by its version (scratch_markdown.Files)
+              and resp.headers.get("cache-control") == scratch_markdown.IMMUTABLE):
         resp.headers["Cache-Control"] = "no-store, must-revalidate"
         for h in ("etag", "last-modified"):
             if h in resp.headers:
@@ -794,21 +793,6 @@ async def no_cache(request, call_next):
     if cl and request.url.path.endswith("/live"):
         logger.debug("%s -> %s bytes", request.url.path, cl)
     return resp
-
-
-def _shot(path: str, version: list[str] | None) -> bool:
-    """Whether `path` (as no_cache spells it) is a scratch thumbnail asked for by the version
-    it has (scratch._thumb): as immutable as /v/, but the browser's alone, never a proxy's,
-    since scratch is behind the front door. The app redraws its lists and side by side
-    often, and each redraw downloaded every thumbnail again."""
-    if not (_scratch_dir and version and path.startswith("/scratch/")
-            and path.endswith("/thumb.webp/")):
-        return False
-    try:
-        st = os.stat(_scratch_dir + path[8:-1])
-    except OSError:
-        return False
-    return stat.S_ISREG(st.st_mode) and version[0] == str(st.st_ctime_ns)
 
 
 # Later registrations run first: refuse malformed authorities before no_cache parses URLs.
