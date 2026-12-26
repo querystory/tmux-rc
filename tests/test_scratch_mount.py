@@ -72,7 +72,7 @@ if not server._scratch_dir:
 # name that is a path is refused whole; Delete empties the archive, then the link 404s.
 act = lambda action, *names: c.post("/api/scratch", json={"action": action, "names": names})
 root = server.Path(server._scratch_dir)
-tag = lambda: server.scratch.tag(server.scratch.listing(root))
+tag = lambda: server.re.search(r"seen=([^&]+)&", c.get("/scratch/").text)[1]  # as it asks
 before = tag()
 print(int(act("archive", "viewed").json() == {"done": ["viewed"]}))
 print(int('data-name="viewed"' not in c.get("/scratch/").text
@@ -196,11 +196,12 @@ server._redraw()
 n = len(drawn)
 c.get("/scratch/")
 server._redraw()
+quiet = len(drawn) - n
 (root / "sub" / "meta.json").write_text('{"title": "Renamed"}')
 with server._drawing:  # a draw under way: a visit gets the page last drawn, at once
     stale = "Renamed" not in c.get("/scratch/").text
 server._redraw()
-print(len(drawn) - n, int(stale and "Renamed" in c.get("/scratch/").text), len(drawn) - n)
+print(quiet, int(stale and "Renamed" in c.get("/scratch/").text), len(drawn) - n)
 # Drawn ahead of a visit, it asks for thumbnails alone: a description (the model) is asked for
 # by the visit, as before
 asks = []

@@ -3510,9 +3510,12 @@ if _scratch_dir:
             drawn_from = partial(scratch.drawn_from, unresolved, states)
             if _gallery.get("key") == (drawn_from(_gallery.get("panes", ())), publishing):
                 return
-            seen = scratch.shows(unresolved, states, _gallery.get("panes", ()))
+            who = _who()  # and the accounts, as each card names its author's
+            accounts = ((a.get("name"), a.get("color"), *a.get("panes", ())) for a in who[1])
+            seen = str(hash((scratch.shows(unresolved, states, _gallery.get("panes", ())),
+                             *accounts)))
             # Thumbnails only: a description is asked of the model for a visit (scratch_listing).
-            page = scratch.page(Path(_scratch_dir), *_who(), partial(_sidecars, describe=False),
+            page = scratch.page(Path(_scratch_dir), *who, partial(_sidecars, describe=False),
                                 _docs(), publishing=publishing, listed=listed, seen=seen)
             panes = {i["pane"] for i in listed}  # as the cards name them now
             _gallery.update(key=(drawn_from(panes), publishing), panes=panes, drawn=(page, seen))
@@ -3531,12 +3534,18 @@ if _scratch_dir:
                 except Exception:
                     logger.warning("drawing the scratch gallery failed", exc_info=True)
 
-    def _visit() -> str:
-        """The gallery as last drawn, its missing sidecars asked for as a visit always has."""
+    def _drawn() -> tuple[str, str]:
+        """The gallery as last drawn, and its tag: drawn now if it never was, or while scratch
+        is not watched (no keeper then: each look reads the folder, as before)."""
         if "drawn" not in _gallery or not ((idx := _scratch_index()) and idx.active):
             _redraw()
+        return _gallery["drawn"]
+
+    def _visit() -> str:
+        """The gallery as drawn, its missing sidecars asked for as a visit always has."""
+        page = _drawn()[0]
         _sidecars([i for i in _scratch_listing() if not i["pending"]])
-        return _gallery["drawn"][0]
+        return page
 
     @app.get("/scratch/", include_in_schema=False)
     async def scratch_listing(archived: str | None = None, seen: str | None = None) -> Response:
@@ -3548,9 +3557,9 @@ if _scratch_dir:
         shares, or the app's own origin, for a page that renders agent-written text."""
         is_archived = archived is not None
         if seen is not None:
-            now = _gallery["drawn"][1] if "drawn" in _gallery and not is_archived else (
-                await asyncio.to_thread(lambda: scratch.tag(
-                    _scratch_listing(archived=is_archived), list(app.state.watcher.states))))
+            now = await asyncio.to_thread(lambda: scratch.tag(
+                _scratch_listing(archived=True), list(app.state.watcher.states))
+                if is_archived else _drawn()[1])
             return Response(None, 204) if seen == now else Response(
                 _PIXEL, media_type="image/gif")
         return HTMLResponse(await asyncio.to_thread(lambda: scratch.page(

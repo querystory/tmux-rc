@@ -85,7 +85,7 @@ def queue(root: Path, web: Path, listed: list[dict], describe: bool = True,
             # Each asked once: a thumbnail asked for alone (the gallery kept drawn) leaves the
             # description to ask, and a job that would add nothing is not queued.
             v = _version(i)
-            if asks := {(*v, ask) for ask, due in (("shot", stale(i)), (
+            if asks := {(*v, ask) for ask, due in (("shot", stale(i) and can_shoot), (
                     "said", describe and not i["description"])) if due} - _tried:
                 _tried.update(asks)
                 _pending.append(i | {"describe": (*v, "said") in asks, "then": then,
