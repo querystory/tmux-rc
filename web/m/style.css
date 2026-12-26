@@ -83,7 +83,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .find-bar input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
 .find-bar > .find-back:not([hidden]) + :is(svg, [data-icon]) { display: none; } /* Back leads instead of the lens, as ☰ does on Sessions */
 .find-bar > .find-back { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; margin-left: -14px; padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: none; color: var(--fg); cursor: pointer; }
-@media (min-width: 1100px) { .find-bar > .find-back { display: none; } .find-bar > .find-back + svg { display: block; } } /* wide, the view's head keeps its Back */
+@media (min-width: 1100px) { :is(.find-bar, .landing-head) > .find-back { display: none; } .find-bar > .find-back + svg { display: block; } } /* wide, the view's head keeps its Back */
 @media (forced-colors: active) {
   .search:focus-within { outline: 2px solid Highlight; outline-offset: 2px; }
 }
@@ -1069,13 +1069,15 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
      where the view follows them (app.js placePill). Restore keeps the header: its head has no
      Back, and the ☰ is its way out. */
   #app:has(#dash-page:not([hidden]) > .landing-head) > .app-header { display: none; }
-  #landing #dash-page:has(> .landing-head) { padding-top: 0; }
+  #landing #dash-page:is(:has(> .landing-head), :has(> .sbs-card)) { padding-top: 0; }
   /* A view whose head only named it, as its pill's placeholder does, has none: the pill leads with its Back (app.js). */
-  #app:has(#dash-page:not([hidden]) .find-back) > .app-header, #dash-page:has(.find-back, > .scratch-frame) .landing-head { display: none; }
+  #app:has(#dash-page:not([hidden]) .find-back) > .app-header, #app:has(#dash-page:not([hidden]) > .sbs-card) > .app-header, #dash-page:has(.find-bar > .find-back, > .scratch-frame) .landing-head { display: none; }
   .restore-card:has(> .find-row) { display: flex; flex-direction: column; } .restore-card > .find-row { order: -1; } /* above Old sessions' tabs */
   /* The head of a view with nothing to search is the same pill: Back, the view's name where a placeholder would be, its actions. */
-  #dash-page > .landing-head { position: sticky; top: 8px; z-index: 4; flex: none; flex-wrap: wrap; box-sizing: border-box; min-height: 48px; margin: 8px 0 12px; padding: 0 4px 0 2px; gap: 0 4px; border-radius: 24px; background: var(--raised); --ring: var(--raised); box-shadow: 0 0 0 8px var(--bg); }
-  #dash-page > .landing-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 16px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  :is(#dash-page, .sbs-card) > .landing-head { position: sticky; top: 8px; z-index: 4; flex: none; flex-wrap: wrap; box-sizing: border-box; min-height: 48px; margin: 8px 0 12px; padding: 0 4px 0 2px; gap: 0 4px; border-radius: 24px; background: var(--raised); --ring: var(--raised); box-shadow: 0 0 0 8px var(--bg); }
+  #dash-page > .landing-head h2, #brand.view-name { /* Side by side's run title keeps its own lines: a session names it whole */ flex: 1; min-width: 0; margin: 0; font-size: 16px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #brand.view-name img { display: none; }
+  #dash-page > .sbs-card > .landing-head { position: static; } /* its New comparison (.fab) floats over the screen, not under this bar */
   #dash-page > .landing-head > .acct-pill { flex-basis: 100%; padding: 0 0 2px; }
   #landing .atlas-panel { padding: 16px; }
   #landing .atlas-panel > .atlas-panel-heading:first-child { margin-top: -8px; } /* less pull: a phone wraps the controls off the title's line */
@@ -1389,7 +1391,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
   #side-filter-picker summary { width: 40px; height: 40px; min-height: 40px; border-radius: 10px; }
   :is(.app-header, .landing-head) #side-filter-picker summary[data-n=""] { width: 44px; height: 44px; border-color: transparent; background: none; }
   /* The bar stays slim: Back, then the pane's name once its title has gone (app.js), then the actions. */
-  #heading { gap: 0; padding: 4px 4px 4px 16px; }
+  #heading { gap: 0; margin: 8px 16px; padding: 0 4px 0 2px; min-height: 48px; border: 0; border-radius: 24px; background: var(--raised); --ring: var(--raised); } /* the same pill as every view's top */
   #back { order: -2; margin-right: 8px; }
   #heading::after { content: attr(data-title); order: -1; flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .15s; }
   #detail[data-title-away] > #heading::after { opacity: 1; }

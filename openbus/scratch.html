@@ -37,6 +37,7 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
   #cards:not(.list, .c1) article { padding: 8px 10px; gap: 2px; }
   #cards:not(.list, .c1) .thumb { margin: -8px -10px 4px; }
   #cards:not(.list, .c1) h2 { font-size: 14px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } #cards.c3:not(.list) h2 { font-size: 13px; -webkit-line-clamp: 1; }
+  #cards.c3:not(.list) .badge { top: 4px; left: 4px; padding: 3px; font-size: 0; } #cards.c3:not(.list) .badge::before { margin: 0; } /* a dot, its words still read out */
   #cards:not(.list, .c1) article > :not(.thumb, h2, .muted), #cards.c3:not(.list) .muted { display: none; } #cards:not(.list) .muted { font-size: 12px; } }
 #cards.list article > :not(.thumb) { grid-column: 2; max-width: 80ch; }
 /* The view toggle: a tinted track, the current view raised out of it; words only when wide. */
