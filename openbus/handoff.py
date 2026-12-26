@@ -238,7 +238,7 @@ def movable(harness: str, paths: list[Path]) -> bool:
     """Whether Full transcript has a message to carry in `paths`, by the move's own readers, so
     the sheet offers no move that finds nothing. Records within a brief's bound come first, in
     bounded reads; only with no message among them are the long ones (an inline image may share
-    a message's record) parsed whole. A record the move cannot read offers no move."""
+    a message's record) parsed whole."""
     claude = harness == "claude"
     def says(rows: Iterable[dict]) -> bool:
         return any(map(agent_move._message, rows)) if claude else any(  # noqa: SLF001
@@ -249,7 +249,7 @@ def movable(harness: str, paths: list[Path]) -> bool:
         with path.open("rb") as f:
             return says(d for _, _, d in agent_move._lines(  # noqa: SLF001
                 f, 0, os.fstat(f.fileno()).st_size))
-    with contextlib.suppress(OSError, LookupError, TypeError):  # gone, cut short, or malformed
+    with contextlib.suppress(OSError, LookupError):  # gone, or cut short while being read
         return any(says(_iter_json_lines(p, ended=claude)) for p in paths) \
             or any(map(carries, paths))
     return False

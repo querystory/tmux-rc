@@ -326,7 +326,7 @@ def _text(content) -> str:
     """A message's text: a string, or the text of its parts, an image's place marked."""
     if isinstance(content, str):
         return content
-    return "\n".join(c.get("text") or ("[An image was here; it did not carry over.]"
+    return "\n".join(_text(c.get("text")) or ("[An image was here; it did not carry over.]"
                                        if "image" in str(c.get("type")) else "")
                      for c in content if isinstance(c, dict)) if isinstance(content, list) else ""
 

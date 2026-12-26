@@ -596,9 +596,12 @@ def test_full_transcript_check_parses_long_records_only_when_it_must(tmp_path, m
     log.write_text(json.dumps({"type": "user", "message": "Hi"}) + "\n" + json.dumps(big) + "\n")
     monkeypatch.setattr(agent_move, "_lines", None)  # a whole read would fail here
     assert handoff.movable("claude", [log])
-    log.write_text(json.dumps({"type": "event_msg", "payload": {
-        "type": "user_message", "message": [{"text": 1}], "images": [big["message"]]}}) + "\n")
-    assert not handoff.movable("codex", [log])  # malformed: no move, and no 500
+    bad = json.dumps({"type": "event_msg", "payload": {  # a malformed part reads as no text
+        "type": "user_message", "message": [{"text": 1}], "images": [big["message"]]}}) + "\n"
+    said = json.dumps({"type": "event_msg", "payload": {"type": "user_message", "message": "Hi"}})
+    for text, carries in ((bad, False), (bad + said, True)):
+        log.write_text(text)
+        assert handoff.movable("codex", [log]) is bool(agent_move.codex_turns([log])) is carries
 
 
 def test_nothing_is_sent_once_the_model_is_turned_off(desk, monkeypatch):
