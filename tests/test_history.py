@@ -352,10 +352,11 @@ def test_only_observations_skip_the_commit_fsync(tmp_path, monkeypatch):
     h.record([pane()], "s", 600)
     assert h.save_checkpoints([{"uid": "s:%1:5", "server": "s", "fp": "x", "idle_since": None,
                                 "card": None, "last_activity_at": 600.0}], now=600)
+    assert levels == [1, 1]  # NORMAL for the observations
     assert list(h.load_checkpoints()) == ["s:%1:5"]
-    del levels[2:]  # the read
+    levels.clear()
     h.delete_checkpoints(["s:%1:5"])  # what an expunge confirms
-    assert levels == [1, 1, 2]  # NORMAL for the observations, FULL for the deletion
+    assert levels == [2]  # FULL
     assert h.load_checkpoints() == {}
 
 
