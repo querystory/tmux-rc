@@ -382,24 +382,37 @@ class _Headings(BlockProcessor):
             digits = len(bare) - len(bare.lstrip("0123456789"))
             mark = digits + 1 if 0 < digits < 10 and bare[digits:digits + 1] in (".", ")") and (
                 not n or items or bare[:digits].lstrip("0") == "1") else bare[:1] in ("-", "*", "+")
-            item = bare[mark:] if mark and bare[mark:mark + 1] == " " else None  # 2. only opens
-            if not n or heading or item is not None:  # a list, or a prose line, after a blank
+            marks = bare.replace(" ", "")
+            rule = len(marks) >= 3 and set(marks) in ({"*"}, {"-"}, {"_"})  # * * *, not an item
+            item = bare[mark:] if mark and bare[mark:mark + 1] == " " and not rule else None
+            if not n or heading or rule or item is not None or bare[:1] == ">":  # not prose
                 items = [i for i in items if i <= indent]  # ends the items it is left of
             if heading and not items and indent <= 3:
                 text = bare[level:].strip()
                 bare = text.rstrip("#")  # closing #s, only apart from the text
                 return (n, level, bare.rstrip() if bare[-1:] in ("", " ", "\t") else text), []
             if item is not None:
-                items.append(indent + mark + min(len(item) - len(item.lstrip(" ")), 4))
+                gap = len(item) - len(item.lstrip(" "))  # past 4, the rest is code
+                items.append(indent + mark + (gap if gap <= 4 else 1))
         return None, items
 
     def test(self, parent, block):
+        """A heading, or a block inside the last list item, indented less than the 4 spaces
+        Python-Markdown wants there (self.shift is how many it needs)."""
         found, items = self._at(parent, block)
-        if found is None and parent is self.parser.root:
+        top = parent is self.parser.root
+        indent = len(block) - len(block.lstrip(" "))
+        listed = top and len(parent) and parent[-1].tag in ("ul", "ol")
+        inside = [i for i in self.items if i <= indent] if listed else []
+        self.shift = 4 * len(inside) - inside[-1] if inside else 0
+        if found is None and top:
             self.items = items
-        return found is not None
+        return found is not None or self.shift > 0
 
     def run(self, parent, blocks):
+        if self.shift > 0:  # the list's own processor takes it from here
+            blocks[0] = "\n".join(" " * self.shift + line for line in blocks[0].split("\n"))
+            return
         lines = blocks.pop(0).split("\n")
         n, level, text = self._at(parent, "\n".join(lines))[0]
         if n:

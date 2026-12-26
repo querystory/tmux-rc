@@ -218,14 +218,18 @@ def test_the_decisions_are_the_bullets_under_their_heading():
     assert pr_export.decided(compact) == ["Kept it for now only on main Until June.", "Named it"]
     indented = ("   ### Decided without asking\n- Kept it\n\n  ## Details\n\n- Named it\n\n"
                 "Note.\n\n  ## Next\n\n- No\n\nCode:\n\n    ### Decided without asking\n\n- No")
-    assert pr_export.decided(indented) == ["Kept it", "Named it"]
+    assert pr_export.decided(indented) == ["Kept it Details", "Named it"]  # in its item
     assert pr_export.decided("Opens.\n  ### Decided without asking\n- Kept it") == ["Kept it"]
     assert pr_export.decided("### Decided without asking\n- Kept it\n  ## Details\n- Named it") == [
         "Kept it Details", "Named it"]
     after = "### Decided without asking\n- Kept it\n\nA note.\n  ## Tests\n- No"
     assert pr_export.decided(after) == ["Kept it"]
     nested = "### Decided without asking\n\n- Kept it\n\n    - Only main\n\n  ## Details\n\n- Named"
-    assert pr_export.decided(nested) == ["Kept it Only main", "Named"]
+    assert pr_export.decided(nested) == ["Kept it Only main Details", "Named"]
+    for after, said in (("- Kept\n\n* * *\n\n  ## Tests\n- No", ["Kept"]),
+                        ("- Kept\n> Note\n  - Item\n\n  ## Tests\n\n- No", ["Kept", "Item"]),
+                        ("-     make\n\n  ## Details\n\n- Named", ["make Details", "Named"])):
+        assert pr_export.decided("### Decided without asking\n" + after) == said
     assert pr_export.decided("Opens.\n2. Later.\n   ### Decided without asking\n- Kept it") == [
         "Kept it"]
     assert pr_export.decided("### Decided without asking\n - Kept it\n\n  ## Tests\n- No") == [
