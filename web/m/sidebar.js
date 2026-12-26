@@ -370,7 +370,7 @@ export function setupSidebar(ctx) {
     markWorking($c("img"), p, ctx.logos);
     text($c("b"), paneName(p));
     text($c(".h small"), [p.tool, p.model].filter(Boolean).join(" · "));
-    text($c(".w"), [sessionOf(p), p.window_name, p.window_index !== "" && p.window_index != null ? `Window ${p.window_index}` : "", p.pane_id].filter(Boolean).join(" / "));
+    text($c(".w"), [sessionOf(p), p.window_name, p.pane_id].filter(Boolean).join(" / "));
     ctx.html($c(".sb-acct"), ctx.badge(p.pane_id));
     $c(".badge").className = `badge ${ctx.badgeOf(p).cls}`;
     text($c(".badge"), [ctx.badgeOf(p).label, since(p)].filter(Boolean).join(" · "));

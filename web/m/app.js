@@ -8,7 +8,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, chordTap, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink, askPrs } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, pinnedOf, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, snoozeIntent, loadedAssetVersion, recommended } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, snoozeIntent, loadedAssetVersion, recommended } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -580,7 +580,7 @@ function route() {
 function makeRow(pane) {
   const button = document.createElement("a");
   button.className = "pane-row";
-  button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span>${licon("chevron", 14)}</span><span class="row-status"></span><span class="row-meta"><span class="session-chip" hidden></span><span class="row-acct"></span><span class="row-details"></span><span class="badge"></span></span></span>`;
+  button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span>${licon("chevron", 14)}</span><span class="row-status"></span><span class="row-meta"><span class="session-chip" hidden></span><span class="row-acct"></span><span class="row-twin"></span><span class="badge"></span></span></span>`;
   return button;
 }
 function updateRow(button, pane) {
@@ -593,10 +593,11 @@ function updateRow(button, pane) {
   logo.alt = pane.tool || "tmux";
   markWorking(logo, pane, LOGOS);
   text(button.querySelector("strong"), paneName(pane));
-  text(button.querySelector(".row-age"), age(pane));
-  const badge = button.querySelector(".badge");
-  badge.className = `badge ${badgeOf(pane).cls}`;
-  text(badge, badgeOf(pane).label);
+  const badge = button.querySelector(".badge"), { cls, label } = badgeOf(pane), idle = cls === "idle" && !pane.ending;
+  badge.className = `badge ${cls}`;
+  text(badge, idle ? "" : label);
+  // Working: the animated logo says it. Idle: "Idle 25m", one phrase, or just "Idle" in the first minute.
+  text(button.querySelector(".row-age"), isRunning(pane) ? "" : idle ? `${label} ${age(pane).replace(/^\d+s$/, "")}`.trim() : age(pane));
   markLine(button.querySelector(".row-status"), paneActivity(pane), pane);
   const sessionChip = button.querySelector(".session-chip");
   const session = sessionOf(pane);
@@ -604,7 +605,7 @@ function updateRow(button, pane) {
   text(sessionChip, session);
   sessionChip.title = session ? `Session: ${pane.session}` : ""; // a peer's whole name, machine and all
   html(button.querySelector(".row-acct"), chipsOf(pane.pane_id));
-  text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
+  text(button.querySelector(".row-twin"), twinWindow(pane, panes));
 }
 // Help, beside Needs you once enough waits there: an agent maps it all on one scratch page
 // (docs/design/help.md). A tap runs it in the background: the button follows the run
@@ -1439,8 +1440,9 @@ $("viewer-form").onsubmit = async (event) => {
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
 // The ask, in the app's own sheet outside the frame, where the page can neither draw nor tap:
-// the exact line, the pane by name, agent, session and window, and the page that asked. Only
-// a tap here sends it, through the composer's path, and the user stays on the page. Send waits
+// the exact line, the pane by name, agent and session (and window, if another reads the same),
+// and the page that asked. Only a tap here sends it, through the composer's path, and the user
+// stays on the page. Send waits
 // half a second, so a tap already in flight when the sheet appears can't land on it. There is
 // no "don't ask again": a silent send is what an injected page would want.
 // `picked` offers another pane, for the app's own asks only (a page names its one), and is told it.
@@ -1458,7 +1460,7 @@ function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null
     pane = p; name = p && paneName(p); picks = !!p && takesKeys(p);
     const why = p && p.pane_id === ask.pane?.pane_id && changed;
     text($("send-what"), p ? `Send "${line}" to ${name}?` : `Send "${line}" to which session?`);
-    text($("send-where"), `${p ? `${p.tool} in ${p.session}, window ${p.window_index}. ` : ""}Asked by ${by}.`);
+    text($("send-where"), `${p ? `${[`${p.tool} in ${p.session}`, twinWindow(p, panes)].filter(Boolean).join(", ")}. ` : ""}Asked by ${by}.`);
     $("send-edit").disabled = !p;
     text($("send-edit"), picks ? "Open the pane" : "Edit in composer");
     show("send-changed", !!why || picks);
@@ -1820,7 +1822,7 @@ function renderRichContent(pane) {
   renderLinks($("pr-more"), prs.slice(3), false, changes);
   show("more-prs", prs.length > 3); text($("more-prs").firstChild, `${prs.length - 3} more`);
   renderLinks($("page-links"), pages.slice(0, 3));
-  text($("more-pages").firstChild, `See all ${all.pages.length}`); // the question's page too
+  text($("more-pages").firstChild, pages.length > $("page-links").childElementCount ? `See all ${all.pages.length}` : "Details"); // the question's page too
   const tables = (Array.isArray(pane?.tables) ? pane.tables : []).filter((table) => table && Array.isArray(table.rows));
   show("table-section", !!tables.length);
   // Reconcile inside stable scroll containers so a poll never resets a table's position.
