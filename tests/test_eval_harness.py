@@ -3,7 +3,11 @@ CORPUS integrity, with NO Vertex calls (stub llm_fns), so `make test` / CI prote
 harness itself without needing credentials or network. The live model runs are the
 harness's job; these tests keep its plumbing honest."""
 
+import multiprocessing
+import os
 import sys
+import time
+from concurrent.futures.process import BrokenProcessPool
 
 import pytest
 
@@ -458,6 +462,51 @@ def test_repeat_needs_a_positive_count(monkeypatch, capsys, count):
     with pytest.raises(SystemExit) as stop:
         cli.main()
     assert stop.value.code == 2 and "--repeat must be at least 1" in capsys.readouterr().err
+
+
+def test_a_corpus_runs_several_at_once_and_keeps_its_order():
+    started = multiprocessing.get_context("fork").Barrier(3)  # passed only by three at once
+
+    def run(sample):
+        started.wait(timeout=10)
+        time.sleep({"a": 0.4, "b": 0.2, "c": 0}[sample])  # finish in reverse
+        return sample, os.getpid()
+
+    results = cli.run_corpus(run, ["a", "b", "c"], jobs=3)
+    assert [name for name, _ in results] == ["a", "b", "c"]
+    assert os.getpid() not in {pid for _, pid in results}
+
+
+def test_an_error_behind_a_slow_sample_starts_no_more(tmp_path):
+    fork = multiprocessing.get_context("fork")
+    slow, failing = fork.Event(), fork.Event()
+
+    def run(sample):
+        (tmp_path / str(sample)).touch()
+        if sample == 1:
+            assert slow.wait(timeout=10)
+            failing.set()
+            raise RuntimeError("rate limited")
+        slow.set()
+        failing.wait(timeout=10)
+        time.sleep(0.5)  # for the error to reach the parent first
+
+    with pytest.raises(RuntimeError, match="rate limited"):
+        cli.run_corpus(run, list(range(40)), jobs=2)
+    assert len(list(tmp_path.iterdir())) < 10  # two, or a few more if the error arrives late
+
+
+def test_a_killed_worker_ends_the_run():
+    with pytest.raises(BrokenProcessPool):
+        cli.run_corpus(lambda sample: os._exit(9), ["a", "b", "c"], jobs=2)
+
+
+@pytest.mark.parametrize("jobs", [1, 3])
+def test_jobs_reaches_the_runner(monkeypatch, jobs):
+    seen = []
+    monkeypatch.setattr(cli, "run_corpus", lambda run, samples, jobs: seen.append(jobs) or [])
+    monkeypatch.setattr(sys, "argv", ["eval", "--jobs", str(jobs)])
+    assert cli.main() == 0 and seen == [jobs]
 
 
 def test_a_sample_without_summary_language_keeps_the_judge_prompt():

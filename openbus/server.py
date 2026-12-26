@@ -800,7 +800,11 @@ async def no_cache(request, call_next):
     good, and a deploy is a fresh set of URLs, so a cold PWA start over LTE stops
     re-downloading app code and chart libraries that did not change. The mount answers
     any token with today's files, so a page from before a deploy fetching under its old
-    token gets those bytes as before, uncached: an immutable URL never lies."""
+    token gets those bytes as before, uncached: an immutable URL never lies. A scratch
+    file served as is (a thumbnail, a page's image or stylesheet) keeps its ETag under
+    no-cache: the gallery revalidates it to a 304 instead of re-downloading every
+    thumbnail through the tunnel, and a changed file still shows at once. Not HTML, whose
+    served bytes (the app's script after it) change with a deploy its ETag can't see."""
     # Match paths as StaticFiles resolves them, so /docs//mocks/ can't dodge a policy.
     path = posixpath.normpath("/" + request.url.path.lstrip("/")) + "/"
     # A browser opening a page of a scratch folder in a tab of its own gets it in the app's
@@ -821,6 +825,9 @@ async def no_cache(request, call_next):
     versioned = path.startswith("/v/") and resp.status_code < 400
     if versioned and path.startswith(f"/v/{_web_version()}/"):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif path.startswith("/scratch/") and "etag" in resp.headers and not resp.headers.get(
+            "content-type", "").startswith("text/html"):
+        resp.headers["Cache-Control"] = "no-cache"
     else:
         resp.headers["Cache-Control"] = "no-store, must-revalidate"
         for h in ("etag", "last-modified"):
