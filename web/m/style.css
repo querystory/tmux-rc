@@ -2058,6 +2058,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 :is(.pr-do, .pr-body) button { min-height: 40px; padding: 0 10px; border: 1px solid var(--accent); border-radius: 6px; font-weight: 600; white-space: nowrap; }
 .pr-body { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 0 0 12px; overflow-wrap: anywhere; }
 .pr-body summary { cursor: pointer; }
+.pr-field { white-space: pre-line; }
 .pr-shot { max-width: 620px; color: var(--muted); font-size: 12.5px; } .pr-shot summary { list-style: none; } .pr-shot summary span { display: flex; align-items: flex-start; gap: 8px; }
 .pr-shot img { min-width: 0; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; } .pr-shot span img { flex: 0 1 50%; width: 50%; max-height: 420px; object-fit: cover; object-position: left top; }
 .pr-file, .pr-rest, .pr-diff { width: 100%; box-sizing: border-box; } .pr-file summary { display: flex; align-items: baseline; gap: 8px; min-height: 36px; align-content: center; list-style: none; font-size: 13px; } .pr-file summary span { flex: 1; min-width: 0; } .pr-file b { flex: none; }

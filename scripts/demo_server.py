@@ -287,8 +287,8 @@ def install() -> None:
         server.app.state.pr_board = SimpleNamespace(
             read=lambda *_: None, diff=lambda *asked: demo.pull_diff(asked[-1]),
             clones=SimpleNamespace(shot=lambda _repo, _n, *shot: demo.pull_shot(*shot)))
-        words = server.pull_requests.STATES, server.pr_export.IMPACT
-        server.pull_requests.report = lambda _read, _states, of=None: demo.pull_requests(*words, of)
+        words = server.pull_requests.STATES
+        server.pull_requests.report = lambda _read, _states, of=None: demo.pull_requests(words, of)
     # A fixed model menu, so the chat button shows on every machine whatever keys it holds;
     # the socket itself is dropped (the screenshot browser stubs it), so no provider is called.
     server.DOCS_MOUNTED = True  # the Docs link shows as on a real deploy, built or not

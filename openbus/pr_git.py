@@ -27,6 +27,12 @@ FLAGS = {"Prompt changed": lambda p: kind(p) == "code" and "prompt" in p.rpartit
 SIDES = ("base", "head", "diff")  # CI's folders of a PR's screenshots
 FETCH = 300  # seconds between two fetches of one clone, while the page is open
 SOON = 60  # and of one with a merge sent and not landed yet, to see it land
+REFLOG = 50  # checkouts looked back through, for when a commit came into the running one
+# Where GitHub looks for a repository's pull request template, whose headings are the fields
+# each description fills in.
+TEMPLATES = (".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md",
+             "pull_request_template.md", "PULL_REQUEST_TEMPLATE.md",
+             "docs/pull_request_template.md")
 
 
 def kind(path: str) -> str:
@@ -41,13 +47,34 @@ def kind(path: str) -> str:
     return "docs" if "docs" in dirs or name.endswith((".md", ".mdx", ".rst")) else "code"
 
 
-def running(root: Path) -> tuple[str, frozenset[str]] | None:
-    """The repository the daemon runs from and the commits its checkout holds beyond main, where
-    that is an integration branch (open work merged together for testing); None on plain main or
-    an installed package, where no pull request is live before it lands."""
-    repo = github_repository(str(root))
-    listed = git(str(root / ".git"), "rev-list", "origin/main..HEAD") if repo else None
-    return (repo.lower(), frozenset(listed.split())) if listed else None
+def running(root: Path) -> tuple[str, dict[str, float]] | None:
+    """The repository the daemon runs from and the commits its checkout holds beyond main, each
+    with when it came, where that is an integration branch (open work merged together for
+    testing); None on plain main or an installed package, where no pull request is live before it
+    lands. Integration is built anew for each change, but a pull request's own commits stay the
+    same: one came with the oldest checkout of an unbroken run that held it (HEAD's reflog), and
+    one the reflog doesn't show came by now."""
+    repo, at = github_repository(str(root)), str(root / ".git")
+    listed = (git(at, "rev-list", "origin/main..HEAD") or "").split() if repo else None
+    if not listed:
+        return None
+    held, since = set(listed), dict.fromkeys(listed, time.time())
+    for line in (git(at, "reflog", "--date=unix", "--format=%H %gd") or "").splitlines()[:REFLOG]:
+        commit, _, stamp = line.partition(" ")  # HEAD@{1798280683}
+        held &= set((git(at, "rev-list", commit, "^origin/main") or "").split())
+        since |= dict.fromkeys(held, float(stamp.strip("HEAD@{}")))
+        if not held:
+            break
+    return repo.lower(), since
+
+
+def live(here: tuple[str, dict[str, float]] | None, repo: str, f: dict) -> dict:
+    """When PR facts `f`'s head came into the running checkout (`here`, running's), 0 if it hasn't,
+    and when an earlier head of it did (`older`); None where no checkout of its repository runs."""
+    if not here or here[0] != repo:
+        return {"live": None}
+    return {"live": here[1].get(f["head"], 0),
+            "older": next((here[1][c] for c in f.get("commits", ()) if c in here[1]), 0)}
 
 
 class Clones:
@@ -63,6 +90,7 @@ class Clones:
         self._asked: dict[str, set[int]] = {}  # a clone's git dir -> the PRs whose heads it fetched
         self._facts: dict[tuple[str, str, str], dict] = {}
         self._landed: dict[tuple, bool] = {}
+        self._fields: dict[tuple[str, str], tuple[str, ...]] = {}
 
     def find(self, rows: list[dict], repos: set[str]) -> None:
         """Place each of `repos` in a clone: one a pane is in (worktrees.scan's `rows`), else the
@@ -172,6 +200,18 @@ class Clones:
         # GitHub asks for no approval to merge into a branch that is no main one.
         return {**self._facts[key], "stacked": base != heads.get("HEAD", base)}
 
+    def fields(self, repo: str) -> tuple[str, ...]:
+        """The "## " headings of the repository's pull request template on its default branch, by
+        what look() read; () without one."""
+        heads = self._heads.get(repo) or {}
+        if not (main := heads.get(heads.get("HEAD", ""))):
+            return ()
+        if (key := (self._at[repo], main)) not in self._fields:
+            text = next((t for p in TEMPLATES if (t := git(key[0], "show", f"{main}:{p}"))), "")
+            self._fields[key] = tuple(line[3:].strip() for line in text.splitlines()
+                                      if line.startswith("## "))
+        return self._fields[key]
+
     def landed(self, repo: str, base: str, number: int, since: float) -> bool:
         """Whether a PR is on its base already, by what the clone fetched: a squash commit there
         whose subject ends "(#N)", or GitHub's head of the PR in it (never a branch of its name:
@@ -224,14 +264,15 @@ class Clones:
             areas[area] = areas.get(area, 0) + lines[0] + lines[1]
         # The last commit that is the branch's own: a clean merge of the base changes nothing of
         # it, where one of any other branch, or one that changes its tree, does.
-        wrote = next((float(stamp) for stamp, tree, *parents in (
-            line.split() for line in (git(at, "log", "--first-parent", "--format=%ct %T %P",
-                                          f"{base}..{head}") or "").splitlines())
+        log = [line.split() for line in (git(at, "log", "--first-parent", "--format=%H %ct %T %P",
+                                                 f"{base}..{head}") or "").splitlines()]
+        wrote = next((float(stamp) for _, stamp, tree, *parents in log
             if len(parents) < 2 or any(git(at, "merge-base", "--is-ancestor", p, base) is None
                                        for p in parents[1:])
             or (git(at, "merge-tree", "--write-tree", "--no-messages", *parents) or "").strip()
             != tree), 0.0)
         return {**changed, "head": head, "size": size, "wrote_at": wrote,
+                "commits": [commit for commit, *_ in log],  # its own, newest first
                 "flags": [flag for flag, has in FLAGS.items() if any(
                     has(path.lower()) for path, *_ in changed["files"])],
                 "areas": sorted(areas, key=areas.get, reverse=True),
