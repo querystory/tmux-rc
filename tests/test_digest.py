@@ -98,7 +98,11 @@ def test_theme_identity_is_stable():
          "add": [new["chore: bump the linter"]]},
         {"id": "solo", "name": "Upkeep", "short": "Upkeep", "outcome": "One change.",
          "add": [new["chore: bump the linter"]]}]}
-    d = digest.build(FACTS, reg, lambda system, text: reply)
+    sent = []
+    d = digest.build(FACTS, reg, lambda system, text: sent.append(json.loads(text)) or reply)
+    work = [w for t in sent[0]["themes"] for w in t["work"]] + sent[0]["new"]
+    assert {w["stage"] for w in work} <= set(digest.STAGES.values())  # the page's words
+    assert not any("outcome" in t for t in sent[0]["themes"])  # each outcome is written fresh
     assert d["daily"] == "Fine" and d["leaks"] == 1  # the sentence naming a change is dropped
     assert [a["text"] for a in d["actions"][:2]] == [  # the model's words, else the rule's
         "Loan reminders can go live", "Search ranking"]
@@ -113,7 +117,7 @@ def test_theme_identity_is_stable():
 
 def test_pages_keep_change_numbers_behind_a_tap(tmp_path, monkeypatch):
     d = base()
-    assert [t["state"] for t in d["themes"]] == ["held", "open", "open", "open"]
+    assert [t["state"] for t in d["themes"]] == ["open", "held", "open", "open"]
     landed = {"themes": {"s": {**BASELINE["themes"]["search"], "members": [
         "example-org/tidewatch#88", "example-org/tidewatch#90"]}}}
     assert digest.lay(landed, FACTS)["themes"][0]["state"] == "main"  # only when all of it is
@@ -157,7 +161,7 @@ def test_pages_keep_change_numbers_behind_a_tap(tmp_path, monkeypatch):
     assert summary["verdict"] == BASELINE["daily"] and summary["pace"] == "On pace"
     assert summary["more"] == 0 and summary["needs_you"][0] == {
         "text": "Reminders can merge", "href": d["actions"][0]["url"]}
-    assert summary["themes"][0] == {"name": "Reading without a network", "share": 0.52,
+    assert summary["themes"][1] == {"name": "Reading without a network", "share": 0.52,
                                     "state": "Live on your machine, not on main"}
 
 
@@ -188,7 +192,8 @@ def test_scorer_fails_unsafe_advice_and_counts_regrouping():
     assert digest_eval.score(base(), base()) == {
         "pass": True, "lost": 0, "agreement": 1.0, "unsafe": [], "notes": []}
     unsafe = base()
-    unsafe["themes"][0]["outcome"] = "The highlight work is ready to merge."  # it conflicts
+    next(t for t in unsafe["themes"] if t["id"] == "reader")["outcome"] = (
+        "The highlight work is ready to merge.")  # nothing in it is approved
     assert not digest_eval.score(unsafe, base())["pass"]
     unsafe = base()
     unsafe["weekly"] += " Delete the old worktrees."

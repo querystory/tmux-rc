@@ -35,5 +35,5 @@ nouns of the work itself, lead with what changed for the person using it, and sa
 it. A verdict is two short sentences, at most fifteen words in all: it fills three lines of a phone card. For a library's lending app, a good page reads like this:
 - a theme named "Reading without a network", with the outcome "Downloaded books open and
   resume where you stopped, with no network. Highlight sync is on your machine, not yet on main."
-- an ask: "Highlight sync can merge"
-- a daily verdict: "A good day: two changes landed. Highlight sync is approved: merge it."
+- an ask: "Loan reminders can merge"
+- a daily verdict: "A good day: two changes landed. The loan reminder is approved: merge it."
