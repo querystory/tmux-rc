@@ -8,7 +8,6 @@ to the session, so a human can stay attached at the same time.
 from __future__ import annotations
 
 import errno
-import functools
 import hashlib
 import logging
 import math
@@ -1631,14 +1630,10 @@ def running_pane(running: dict, birth: str | None = None) -> str | None:
 
 def started_at(ticks: str) -> float:
     """The wall-clock time of a /proc start time (proc_stat's [19], ticks after boot)."""
-    return _btime() + int(ticks) / os.sysconf("SC_CLK_TCK")
-
-
-@functools.cache
-def _btime() -> int:
-    """When this machine booted, read once: a scratch gallery asked it of every card."""
-    with open("/proc/stat") as f:
-        return next(int(line.split()[1]) for line in f if line.startswith("btime "))
+    # The boot time as /proc/stat's btime is, now, so it follows a clock change, but asked of
+    # the clocks rather than read from a file: a scratch gallery asks it of every card.
+    booted = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
+    return booted + int(ticks) / os.sysconf("SC_CLK_TCK")
 
 
 INTERPRETERS = ("bun", "node")  # an agent installed through npm or bun runs as one

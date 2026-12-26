@@ -3489,17 +3489,19 @@ if _scratch_dir:
         and every pane's account). The open gallery reloads once there is a page that shows
         something else. Returns the listing it read."""
         with _drawing:
+            # Whether the panes were read yet, asked first: a page drawn before is drawn again.
+            publishing, booted = scratch_publish.configured(), app.state.watcher.booted()
             listed, states = _scratch_listing(), list(app.state.watcher.states)
-            unresolved, publishing = [dict(i) for i in listed], scratch_publish.configured()
+            unresolved = [dict(i) for i in listed]
             drawn_from = partial(scratch.drawn_from, unresolved, states)
-            if _gallery.get("key") == (drawn_from(_gallery.get("panes", ())), publishing):
+            if _gallery.get("key") == (drawn_from(_gallery.get("panes", ())), publishing, booted):
                 return unresolved
             # Thumbnails only: a description is asked of the model for a visit (scratch_listing).
             page = scratch.page(Path(_scratch_dir), *_who(), partial(_sidecars, describe=False),
                                 _docs(), publishing=publishing, listed=listed, seen="LISTING_TAG")
             seen = str(hash(page))  # whatever its cards say changed, an open copy reloads
             panes = {i["pane"] for i in listed}  # as the cards name them now
-            _gallery.update(key=(drawn_from(panes), publishing), panes=panes,
+            _gallery.update(key=(drawn_from(panes), publishing, booted), panes=panes,
                             drawn=(f"seen={seen}".join(page.rsplit("seen=LISTING_TAG", 1)),
                                    seen))  # its script's, after every card
         return unresolved
@@ -3510,7 +3512,8 @@ if _scratch_dir:
     async def _keep_gallery() -> None:
         """Keep the gallery drawn (_redraw) from boot on, off the event loop, while scratch is
         watched: without its index each check would scan the folder (visits draw then). The
-        first is drawn the moment the panes and scratch are read, so no visit waits on it."""
+        first is drawn the moment the panes and scratch are read: a visit before it ends waits
+        for it (_drawn), and every visit after is served the page as drawn."""
         while True:
             if up := app.state.watcher.booted() and (idx := _scratch_index()) and idx.active:
                 try:

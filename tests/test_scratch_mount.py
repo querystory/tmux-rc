@@ -229,6 +229,15 @@ server._gallery.pop("key")  # read as it is drawn: else within the REDRAW window
 server._redraw()
 print(int(dated and c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif"
           and ">Work</span>" in c.get("/scratch/").text))
+# A page drawn before the panes were read (a visit as the daemon starts) is drawn again once
+# they are, though nothing it lists changed
+server.app.state.watcher.booted = lambda: False
+server._redraw()
+n = len(drawn)
+server._redraw()
+server.app.state.watcher.booted = lambda: True
+server._redraw()
+print(len(drawn) - n)
 # Drawn ahead of a visit, it asks for thumbnails alone: a description (the model) is asked for
 # by the visit, as before
 asks = []
@@ -281,7 +290,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 1, 0, 1, 1, 1, 1]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 1, 0, 1, 1, 1, 1, 1]
 
 
 def test_scratch_is_off_unless_configured(tmp_path):
