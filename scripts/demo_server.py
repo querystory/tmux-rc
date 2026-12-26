@@ -252,9 +252,12 @@ def install() -> None:
     if hasattr(server, "report"):  # no transcript, index or GitHub is read
         server.report.build = lambda _s, _files, worked: (
             demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
+    if hasattr(server, "explain"):  # no model is asked
+        server.explain.build = lambda f: demo.EXPLAIN | {"head": f"{f['number']:040x}"}
     if hasattr(server, "pull_requests"):  # no export, clone or index is read
         server.app.state.pr_board = SimpleNamespace(
             read=lambda *_: None, diff=lambda *asked: demo.pull_diff(asked[-1]),
+            found=lambda repo, n: {"local": True, "repo": repo, "number": n},
             clones=SimpleNamespace(shot=lambda _repo, _n, *shot: demo.pull_shot(*shot)))
         words = server.pull_requests.STATES, server.pr_export.IMPACT
         server.pull_requests.report = lambda _read, _states, of=None: demo.pull_requests(*words, of)

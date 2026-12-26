@@ -91,6 +91,7 @@ from . import (  # noqa: E402
     agent_move,
     agents,
     antigravity,
+    explain,
     export,
     expunge,
     fit,
@@ -1074,6 +1075,18 @@ def get_pr_diff(repo: str, number: int, at: str, path: str):
     if diff is None:
         raise HTTPException(404, "no such file in a pull request here")
     return diff
+
+
+@app.get("/api/prs/explain")
+def explain_pr(repo: str, number: int):
+    """What a PR the page has does and how, in the model's words (explain.py), out of local git;
+    kept until a push changes what it reads."""
+    f = app.state.pr_board.found(repo, number)
+    if not (f and f.get("local")):
+        raise HTTPException(404, "its changes aren't in a clone here")
+    if (out := explain.build(f)) is None:
+        raise HTTPException(502, "the model didn't answer. Tap Explain to try again.")
+    return out
 
 
 @app.get("/api/prs/shot")

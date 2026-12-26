@@ -53,8 +53,21 @@ const FAILED = '<p class="muted">Its changes couldn\'t be read. Close it and ope
 export const diffLines = ({ lines, more }) => !lines.length ? '<p class="muted">No lines to show: a binary or very large file, an empty one, or one only moved.</p>'
   : `<div class="pr-diff">${lines.map((l) => `<span class="${{ "+": "diff-add", "-": "diff-del", "@": "diff-at" }[l[0]] || ""}">${esc(l) || " "}</span>`).join("")}</div>${more ? `<p class="muted">${more} more lines, not shown here</p>` : ""}`;
 
-export function setupPrEntries({ request, html, text, repaint }) {
-  const open = new Set(), unfolded = new Set(), diffs = new Map(), known = new Map();
+// Its explanation in the model's words (GET /api/prs/explain): `t` is what is known of it, `head`
+// the commit shown now. Asked for on a tap; one written for an older commit stays until asked again.
+const said = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+const bullets = (items) => `<ul>${items.map((i) => `<li>${said(i)}</li>`).join("")}</ul>`;
+const cell = (label, body) => `<div><span class="stale-k">${label}</span>${body}</div>`;
+export function explainHtml(t, head, licon) {
+  const { got } = t, old = got && got.head !== head, cut = got?.trimmed || [];
+  const button = !got || old || t.error ? `<div class="pr-acts"><button type="button" data-explain${t.asking ? " disabled" : ""}>${licon("sparkles", 16)} ${got || t.error ? "Explain again" : "Explain"}</button></div>` : "";
+  const now = t.asking ? '<p class="muted">Reading this pull request...</p>' : t.error ? `<p class="muted">Can't tell: ${esc(t.error)}</p>` : "";
+  return button + now + (got ? `<div class="stale-over">${cell("What changes", said(got.what))}${cell("How it works", bullets(got.how))}${got.risks.length ? cell("Look twice at", bullets(got.risks)) : ""}
+    ${cut.length ? `<p class="muted">Read in part or not at all: ${esc([...cut.slice(0, 5), ...cut.length > 5 ? [`${cut.length - 5} more`] : []].join(", "))}</p>` : ""}${old ? '<p class="muted">Written for an older commit.</p>' : ""}</div>` : "");
+}
+
+export function setupPrEntries({ request, html, text, repaint, licon = () => "", slow }) {
+  const open = new Set(), unfolded = new Set(), diffs = new Map(), known = new Map(), told = new Map();
   let words = {}, asking = null;
 
   const diffKey = (p, path) => `${p.url} ${p.at} ${path}`;
@@ -86,16 +99,25 @@ export function setupPrEntries({ request, html, text, repaint }) {
     for (const d of node.querySelectorAll("details")) keep(node, d);
     node._pr = p; node._paint = () => paint(node, p, place, own); node._fold = `${place} ${p.url}`;
     node.classList.add("pr-entry");
-    html(node, draw(p, open.has(node._fold), own));
+    html(node, draw(p, open.has(node._fold), p.head ? { ...own, acts: (own.acts || "") + explainHtml(told.get(p.url) || {}, p.head, licon) } : own));
     for (const d of node.querySelectorAll("details")) if (unfolded.has(foldKey(node, d))) d.open = true;
     text(node.querySelector(".pr-wait"), p.since ? span(Date.now() / 1000 - p.since) : "");
     const late = node.querySelector(".pr-late"); // apart from the markup too, so it comes, ages and goes without a redraw
     if (late) text(late, (p.stale ?? null) === null ? "" : `These lines may be old. Can't update ${p.repo} from GitHub (${lastFetched(p)}).`);
     own.after?.(node);
   }
+  async function explain(node) {
+    const p = node._pr, t = { got: told.get(p.url)?.got, asking: true };
+    told.set(p.url, t); node._paint();
+    try { t.got = await request(`/api/prs/explain?${new URLSearchParams({ repo: p.repo, number: p.number })}`, {}, slow); }
+    catch (err) { t.error = err.detail || err.message; }
+    t.asking = false; node._paint(); if (!node.isConnected) repaint();
+  }
   document.addEventListener("click", (e) => {
     const node = e.target.closest("[data-pr-open]")?.closest(".pr-entry");
     if (node) { open.delete(node._fold) || open.add(node._fold); node._paint(); }
+    const asked = e.target.closest("[data-explain]")?.closest(".pr-entry");
+    if (asked) explain(asked);
   });
   document.addEventListener("toggle", async ({ target }) => { // a file opened: its lines are read now, and once
     const node = target.closest?.(".pr-entry"), p = node?._pr;
