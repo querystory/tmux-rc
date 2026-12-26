@@ -350,7 +350,7 @@ function fit() {
   return crossed; // the headings change too (readout), so they are redrawn
 }
 
-const shut = c => { c?.sized?.disconnect(); c?.chart?.dispose(); };
+const shut = c => { clearTimeout(c?.wait); c?.sized?.disconnect(); c?.chart?.dispose(); };
 function build(types) {
   view.chart = null;
   for (const c of view.cards) { shut(c); shut(c.by); }
