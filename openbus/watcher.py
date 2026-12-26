@@ -84,7 +84,7 @@ IDLE_RECAPTURE_SECONDS = 30.0
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 217
+CARD_VERSION = 218
 # LLM parse cadence. We poll pane metadata every tick and reuse the previous capture on
 # settled silent panes between periodic reconciliations (IDLE_RECAPTURE_SECONDS),
 # capturing whenever activity, geometry/mode, tty echo state, or input may have changed
