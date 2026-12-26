@@ -204,10 +204,14 @@ The shared handler:
 
 Deliberately **absent**: pane switching (the model doesn't need focus to act —
 `send_keys` targets any pane), pane creation ("open claude in a new pane in ~/src/x" is
-the obvious v0.2; `POST /api/windows` already opens configured launchers),
+the obvious v0.2; `POST /api/windows` already opens configured launchers), and
 kill/destroy (destructive, needs the risk tiers in
-[the control plane](agentic-control-plane.md)), and any read tool for pane state (state
-is pushed, not pulled). Scratch pages are the one thing pulled; see below.
+[the control plane](agentic-control-plane.md)). Pane state is pushed as summaries; three
+things are pulled on demand: a scratch page (below), the page list as it stands
+(read_scratch with no folder, newest made first), and one pane with read_pane: the end of
+its screen and, for a Claude or Codex agent, its last turns with each one's time, from its
+transcript, within 8,000 characters. That is for saying what a window did rather than
+guessing from its summary.
 
 ## Scratch pages: an index pushed, a page pulled
 

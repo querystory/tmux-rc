@@ -134,3 +134,24 @@ def test_a_blank_cursor_row_beside_the_panel_still_ends_the_capture(monkeypatch)
     screen = "\n".join([*SCREEN[:6], _row("", "tail")])
     monkeypatch.setattr(tmux, "_run", lambda args: f"0\n{args[19]}\n{screen}\n-1 60\n")
     assert tmux.capture_pane("%1", mark_dim=True).endswith("\n  Run this: ! make migrate\n")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "plain screen without marker\nline 2\n",
+        f"history\n{VISIBLE_SCREEN}\nplain ascii output\n$ echo ok\n",
+        f"history\n{VISIBLE_SCREEN}\n● Done.\n{'─' * 50}\n❯ \n",
+    ],
+    ids=["no-marker", "ascii-screen", "non-ascii-no-verticals"],
+)
+def test_split_side_panel_fast_path_skips_bar_scan_when_no_verticals(monkeypatch, raw):
+    monkeypatch.setattr(tmux, "_bars", lambda row: pytest.fail("should skip _bars"))
+    assert split_side_panel(raw, 80) == raw
+
+
+def test_bottom_viewport_fast_path_skips_cell_width_on_short_screens(monkeypatch):
+    raw = f"history\n{VISIBLE_SCREEN}\n" + "\n".join(f"row {i}" for i in range(40))
+    monkeypatch.setattr(tmux, "_cell_width", lambda ch: pytest.fail("should skip _cell_width"))
+    assert tmux._bottom_viewport(raw, 80) == raw
+    assert tmux._bottom_viewport("no marker here\nline 2", 80) == "no marker here\nline 2"

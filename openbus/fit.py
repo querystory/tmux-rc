@@ -48,19 +48,21 @@ def _run(args: list[str]) -> str:
     return tmux._run(args)  # noqa: SLF001 - via the module, so a swapped-out tmux (demo, tests) holds
 
 
-def just_resized(pane_id: str, looked: float) -> str:
+def just_resized(pane_id: str, looked: float, *, consume: bool = True) -> str:
     """Where a look (its capture finished at `looked`) stands against our last resize of
     the pane's window: "redraw" while the app may still be redrawing, so the screen can be
-    half done; "settled" for the first look after that, which spends the resize; "" with
-    none pending, or one begun after the capture finished (it cannot be in it). Under the
-    lock, so a look taken while a resize lands waits for its token."""
+    half done; "settled" for the first look after that, which spends the resize (unless
+    `consume=False` peeks without spending it); "" with none pending, or one begun after
+    the capture finished (it cannot be in it). Under the lock, so a look taken while a
+    resize lands waits for its token."""
     with _lock:
         first, latest = _resized.get(pane_id, (float("inf"),) * 2)
         if looked < first:  # none pending, or begun after this capture
             return ""
         if looked - latest < REDRAW_SECONDS:
             return "redraw"
-        del _resized[pane_id]
+        if consume:
+            del _resized[pane_id]
         return "settled"
 
 
