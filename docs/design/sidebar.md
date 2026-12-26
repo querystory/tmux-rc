@@ -97,6 +97,10 @@ choice, so nothing is forced in then. Settings › Appearance can turn it off. A
 says what was filtered ("No Personal panes need you") and, if panes it hides need you, offers
 them ("5 panes on other accounts need you · Show").
 
+A Needs-you card's answers are quiet: the agent's recommended answer (its own "(Recommended)"
+mark, else the first) is one dark slate button, the rest light grey, and Reply, Copy and
+Snooze plain text. Green on every answer made each card loud, and read like the account pills.
+
 The phone has the same filter button beside its search, opening the menu as a bottom sheet
 with State, Account, Sort by and Clear all. It used to have a sideways-scrolling row of every
 account under search, which hid the one that was on: a list of one account's panes showed no
