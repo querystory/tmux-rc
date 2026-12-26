@@ -11,6 +11,7 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import io
 import itertools
@@ -93,6 +94,7 @@ from . import (  # noqa: E402
     antigravity,
     export,
     expunge,
+    fetch_image,
     fit,
     google_quota,
     handoff,
@@ -3057,6 +3059,56 @@ async def client_error(request: Request):
     except Exception:  # the report telemetry must never break the request
         logger.debug("client-error emit failed", exc_info=True)
     return {"ok": True}
+
+
+class FetchImageBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1, max_length=fetch_image.MAX_URL_LENGTH)
+
+
+async def _wait_disconnect(request: Request) -> None:
+    while (await request.receive()).get("type") != "http.disconnect":
+        pass
+
+
+@app.post("/api/fetch-image")
+async def fetch_remote_image(body: FetchImageBody, request: Request):
+    """Fetch a public http(s) image pasted from clipboard HTML, with SSRF protection."""
+    fetch_task = asyncio.create_task(
+        fetch_image.fetch(body.url, max_bytes=UPLOAD_MAX_BYTES)
+    )
+    disc_task = asyncio.create_task(_wait_disconnect(request))
+    try:
+        done, _ = await asyncio.wait(
+            {fetch_task, disc_task}, return_when=asyncio.FIRST_COMPLETED
+        )
+        if disc_task in done and not fetch_task.done():
+            fetch_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await fetch_task
+            _audit(request, "fetch_image", "-", outcome="cancelled")
+            return Response(status_code=499)
+        data, mime, width, height = await fetch_task
+    except fetch_image.FetchImageError as error:
+        _audit(request, "fetch_image", "-", outcome=f"rejected: {error.detail}"[:80])
+        raise HTTPException(error.status, error.detail) from None
+    finally:
+        for task in (fetch_task, disc_task):
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+    _audit(request, "fetch_image", "-", detail=f"{mime} {len(data)}B")
+    return Response(
+        data,
+        media_type=mime,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Image-Width": str(width),
+            "X-Image-Height": str(height),
+        },
+    )
 
 
 @app.post("/api/panes/{pane_id}/image")

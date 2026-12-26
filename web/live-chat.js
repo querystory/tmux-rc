@@ -50,7 +50,9 @@ export function chatComposer(form, { licon, send, error, session, busy = () => {
     const segments = composer.segments();
     const text = segments.map((segment) => segment.text || "").join("").trim();
     const files = segments.filter((segment) => segment.file).map((segment) => segment.file);
-    if (sending || (!text && !files.length)) return;
+    if (sending) return;
+    if (composer.loading) return error("Loading pasted image…");
+    if (!text && !files.length) return;
     if (text.length > TYPED_TURN_CHARS) return error("Too long; not sent");
     if (files.length > CHAT_IMAGES) return error(`At most ${CHAT_IMAGES} images a turn; not sent`);
     const owner = session(); // the conversation this draft was written in

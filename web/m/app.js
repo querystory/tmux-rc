@@ -3,7 +3,7 @@ import { headerPicker, dismissable } from "/m/header-picker.js";
 import { renderAtlas, renderFleet, refreshAtlasHistory, renderHeatView, detailCard, pageHead } from '/m/atlas.js';
 import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal.js";
 import { setupLiveMode } from "/m/live.js";
-import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block, quoteOf } from "/m/composer.js";
+import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block, quoteOf, tooManyFiles } from "/m/composer.js";
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink, askPrs } from "/pr-links.js";
@@ -555,7 +555,7 @@ function renderList() {
   const more = { agents: tools, agent: scope.tools, sessions: scope.sessions || [...new Set(panes.map((p) => p.session).filter(Boolean))].sort(), session: scope.session };
   // One composer per pane, in either layout: an open pane takes over its sidebar Reply draft.
   const inline = renderSidebar.drafts.get(active);
-  if (inline) { draft().append(inline); inline.editor.remove(); renderSidebar.drafts.delete(active); }
+  if (inline) { renderSidebar.drafts.delete(active); inline.editor.remove(); draft().append(inline); }
   renderSidebar.answers.prune(subset);
   if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset, query); } // a folded sidebar's class would hide the chips
   show("empty", !subset.length);
@@ -1158,7 +1158,14 @@ const viewerShot = () => $("viewer-shot").getAttribute("aria-pressed") === "true
 const viewerKey = (p) => `${p.pane_id}@${p.birth}`; // a pane recycled under its id is another agent, with no draft
 const viewerPane = () => panes.find((p) => p.pane_id === viewerTo?.pane && p.birth === viewerTo.birth);
 // Why Send can't go now ("" when it can): the greyed look and what a tap on it says.
-const viewerWhy = (p) => moving ? "Checking where this page goes…" : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : !viewerDrafts.get(viewerKey(p)).segments().length ? "Nothing to send yet." : "";
+const viewerWhy = (p) => {
+  if (moving) return "Checking where this page goes…";
+  if (sending) return "Still sending the last message…";
+  if (p.secret) return "This pane is asking for a password: open it to answer.";
+  const value = viewerDrafts.get(viewerKey(p)), segments = value.segments();
+  if (value.loading) return "Loading pasted image…";
+  return tooManyFiles(segments, value.max) || (!segments.length ? "Nothing to send yet." : "");
+};
 function paintViewerForm() {
   const p = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
@@ -1198,9 +1205,11 @@ $("viewer-form").onsubmit = async (event) => {
   moving = null;
   if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
-  const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
+  const value = viewerDrafts.get(viewerKey(p));
+  if (value.loading) return text($("viewer-status"), "Loading pasted image…");
+  const sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // Only on the visit it was sent from, and "Sent" not over a next draft typed meanwhile.
-  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent ? KEPT : value.segments().length ? "" : "Sent");
+  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent ? KEPT : value.segments().length || value.loading ? "" : "Sent");
 };
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
@@ -2087,12 +2096,12 @@ function pruneDrafts() {
   for (const p of panes) {
     if (!p.secret) continue;
     for (const value of [drafts.get(p.pane_id), renderSidebar.drafts.get(p.pane_id), viewerDrafts.get(viewerKey(p))]) {
-      if (value?.segments().length) value.replace([]);
+      if (value?.segments().length || value?.loading) value.replace([]);
     }
   }
   for (const [id, value] of drafts) {
     if (id === active || panes.some((p) => p.pane_id === id)) continue;
-    if (value.segments().length) continue;
+    if (value.segments().length || value.loading) continue;
     value.files.forEach((_, chip) => URL.revokeObjectURL(chip.src));
     drafts.delete(id);
   }
@@ -2122,8 +2131,9 @@ const online = () => $("connection").classList.contains("online");
 // again rather than trusting the button's last look.
 function sendWhy() {
   const pane = panes.find((p) => p.pane_id === active), value = draft();
-  const secret = !!pane?.secret, empty = secret ? !$("secret").value : !value.segments().length;
-  return sendBlock({ sending, available: paneDeliverable(panes, active, launched, Date.now(), staleFor(active)), online: online(), secret, empty });
+  const secret = !!pane?.secret, segments = secret ? [] : value.segments();
+  const empty = secret ? !$("secret").value : !segments.length;
+  return sendBlock({ sending, loading: !secret && value.loading, available: paneDeliverable(panes, active, launched, Date.now(), staleFor(active)), online: online(), secret, empty, tooMany: secret ? "" : tooManyFiles(segments, value.max) });
 }
 // A greyed button (block()) says why when tapped. A submit is left to its form, which asks
 // afresh (sendWhy), so a stale look can never refuse a send that may go.
@@ -2310,9 +2320,13 @@ const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal be
 // `fields`: from the scratch viewer, `scratch` (the folder, which the server names at the
 // message's start) and `shot` and `view` (the size, theme and page to attach a screenshot of).
 async function compose(id, value, birth, fields = {}) {
+  const secret = value === $("secret");
+  if (!secret && value.loading) { notice("Loading pasted image…", 4000); return false; }
+  const sent = secret ? value.value : value.segments();
+  const over = !secret && tooManyFiles(sent, value.max);
+  if (over) { notice(over, 4000); return false; }
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && rawNeedsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
-  const secret = value === $("secret"), sent = secret ? value.value : value.segments();
   if (secret) value.value = "";
   else value.replace([]);
   sending = true;
@@ -2328,7 +2342,7 @@ async function compose(id, value, birth, fields = {}) {
       return request(paneUrl(id, "compose"), { method: "POST", body: form }, 45000);
     });
     // Not over a next draft typed while this one went: that one is unsent.
-    if (active === id && !(secret ? value.value : draft(id).segments().length)) text($("draft-status"), "Sent");
+    if (active === id && !(secret ? value.value : draft(id).segments().length || draft(id).loading)) text($("draft-status"), "Sent");
     settle(true); startState();
     return true;
   } catch (error) {
@@ -2336,8 +2350,9 @@ async function compose(id, value, birth, fields = {}) {
     // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
     // The viewer's composer keeps its own.
     const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
+    const wasLoading = !secret && owner.loading;
     if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
-    else owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
+    else owner.prepend(sent);
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
     // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
     // into the composer it came from (not a scratch message, whose page and screenshot can
@@ -2345,7 +2360,7 @@ async function compose(id, value, birth, fields = {}) {
     // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
     if (!error?.held) notice(KEPT);
     else {
-      const offer = owner === value && !typed.length && !fields.scratch;
+      const offer = owner === value && !typed.length && !wasLoading && !fields.scratch;
       if (active === id) text($("draft-status"), "Held");
       notice(`Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
     }
