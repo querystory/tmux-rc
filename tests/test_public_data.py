@@ -24,10 +24,8 @@ PROVENANCE = re.compile(r"real (?:capture|pane)|anonymi[sz]ed|saniti[sz]ed", re.
 # The longest invented sample is under 5k; a whole real pane runs to 9k and more.
 CAPTURE_CAP = 6000
 
-# Sorted: the ids are basenames, and a repeated one is numbered in listing order, which must
-# be the same on every runner for CI's shards (tests/conftest.py) to agree on each test.
-FIXTURES = sorted([*SAMPLES, *(ROOT / "research/eval").glob("*/*.json"),
-                   *(ROOT / "research/samples").glob("*.txt")])
+FIXTURES = [*SAMPLES, *(ROOT / "research/eval").glob("*/*.json"),
+            *(ROOT / "research/samples").glob("*.txt")]
 
 
 @pytest.mark.parametrize(("text", "private"), [
@@ -40,7 +38,17 @@ def test_only_example_addresses_pass(text, private):
     assert bool(PRIVATE.search(text)) is private
 
 
-@pytest.mark.parametrize("path", FIXTURES, ids=lambda p: p.name)
+# Named by path: a basename can repeat (two cases.json), and pytest numbers repeats in listing
+# order, which differs between runners, so CI's shards (tests/conftest.py) would disagree.
+def fixture_id(path):
+    return str(path.relative_to(ROOT))
+
+
+def test_every_fixture_has_an_id_of_its_own():
+    assert len({fixture_id(p) for p in FIXTURES}) == len(FIXTURES)
+
+
+@pytest.mark.parametrize("path", FIXTURES, ids=fixture_id)
 def test_fixture_names_no_one(path):
     text = path.read_text(encoding="utf-8")
     if path.suffix == ".json":  # decoded, so an escape (\/, \u0040) hides nothing
