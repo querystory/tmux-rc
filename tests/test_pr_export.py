@@ -181,6 +181,8 @@ def test_an_impact_that_is_not_whole_is_none(body):
     ("Paid by [transfer][t], m<sup>2</sup>.\n\n" + "| a |\n|---|\n" + "| b |\n" * 700
      + "\n[t]: https://example.org", "Paid by transfer, m^2."),
     ("Tax shows.\n\n| a | b |\n|---|---|\n" + "| a | b |\n" * 7000, "Tax shows."),
+    ("<p>Tax shows.\n#12 tracks it.</p>", "Tax shows. #12 tracks it."),
+    ("It prints `a\n+#b`.\n#12 tracks it.\n## Why\nMore.", "It prints a +#b. #12 tracks it."),
     ("", "")])
 def test_a_summary_is_the_descriptions_opening_sentence(body, said):
     assert pr_export.summary(body) == said
@@ -209,6 +211,8 @@ def test_the_decisions_are_the_bullets_under_their_heading():
     assert pr_export.decided(inner) == ["Kept it Details Until June.", "#12 tracks it"]
     numbered = "### Decided without asking\n\n1. #12 tracks it\n"
     assert pr_export.decided(numbered) == ["#12 tracks it"]
+    raw = "### Decided without asking\n\n<ul>\n<li>Kept it:\n#12 tracks it.</li>\n</ul>\n"
+    assert pr_export.decided(raw) == ["Kept it: #12 tracks it."]
     many = "### Decided without asking\n\n" + "".join(f"- Choice {n}\n" for n in range(12))
     assert pr_export.decided(many)[-1] == "2 more in its description"
     assert pr_export.decided("Beds water at dawn.") == []

@@ -25,6 +25,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
 
+from markdown.blockprocessors import HashHeaderProcessor
+from markdown.extensions import Extension
+
 from . import accounts, scratch_markdown
 
 logger = logging.getLogger(__name__)
@@ -356,15 +359,38 @@ class _Opening(HTMLParser):
             self.said.append(data)
 
 
+class _Headings(HashHeaderProcessor):
+    """A line that opens with # and no space ("#123 tracks it") is prose, as on GitHub. Told
+    apart as blocks are parsed, so raw HTML and code keep their text."""
+
+    @staticmethod
+    def _at(block: str) -> int | None:
+        """Which of the block's lines is its first heading."""
+        return next((n for n, line in enumerate(block.split("\n"))
+                     if 0 < (level := len(line) - len(line.lstrip("#"))) < 7
+                     and line[level:level + 1] in ("", " ")), None)
+
+    def test(self, _parent, block):
+        return self._at(block) is not None
+
+    def run(self, parent, blocks):
+        lines = blocks.pop(0).split("\n")
+        at = self._at("\n".join(lines))
+        if at:
+            self.parser.parseBlocks(parent, ["\n".join(lines[:at])])
+        blocks.insert(0, "\n".join(lines[at:]))
+        super().run(parent, blocks)
+
+
+class _GitHubHeadings(Extension):
+    def extendMarkdown(self, md):  # noqa: N802 - Python-Markdown's name
+        md.parser.blockprocessors.register(_Headings(md.parser), "hashheader", 70)  # its own's
+
+
 @lru_cache(maxsize=256)  # the export is read again on each change, mostly the same bodies
 def _html(body: str) -> str:
-    """A description as scratch renders Markdown, but a line (or list item) that opens with #
-    and no space ("#123 tracks it") is prose, as on GitHub, not a heading."""
-    marks = " \t-*+.)0123456789"  # indentation and list markers
-    return scratch_markdown.convert("\n".join(
-        line[:len(line) - len(bare)] + "\\" + bare
-        if bare.startswith("#") and bare.lstrip("#")[:1] not in ("", " ", "\t") else line
-        for line, bare in ((line, line.lstrip(marks)) for line in body.splitlines())))[1]
+    """A description as scratch renders Markdown, but for its headings (_Headings)."""
+    return scratch_markdown.convert(body, _GitHubHeadings())[1]
 
 
 def summary(body: str) -> str:
