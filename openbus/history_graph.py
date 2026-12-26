@@ -18,12 +18,13 @@ import shutil
 import string
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import agent_history
+from . import accounts, agent_history
 from .worktrees import _git
 
 W, PAD, TOP, BOX_H, GAP = 1500, 60, 150, 60, 4
@@ -32,6 +33,7 @@ GREEN, SLATE, GREY, OTHER = "#1f5c3a", "#46536a", "#6b6b6b", "#bab0ac"
 COLOURS = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b07aa1",
            "#ff9da7", "#9c755f")
 _RECONCILED = [0.0]  # graph(): when it last brought the index up to date
+_RECONCILING = threading.Lock()  # and a request meanwhile waits for it, never reads it half done
 TRUNK = {"main", "master", "HEAD"}  # every session shares these: not a link
 
 
@@ -115,13 +117,14 @@ def _typed(path: str) -> int:
     has since been expunged. Read again once the index rewrites the entry: the daemon asks
     for weeks while sessions go on."""
     try:
-        return _typed_at(path, os.stat(path).st_mtime_ns)
+        st = os.stat(path)  # a rewrite keeps the transcript's mtime: inode and size tell it
+        return _typed_at(path, (st.st_mtime_ns, st.st_ino, st.st_size))
     except OSError:
         return 0
 
 
 @functools.lru_cache(maxsize=50000)
-def _typed_at(path: str, _mtime: int) -> int:
+def _typed_at(path: str, _version: tuple) -> int:
     return len(agent_history.typed({"entry": path}))
 
 
@@ -270,9 +273,11 @@ def graph(days: float) -> dict:
     session's area, colour, size and who started it, and the links draw() would join. The app
     lays it out itself, at the size of the screen it has. The index is brought up to date at
     most every ten minutes first, as the CLI does each run: Codex sessions reach it no other way."""
-    if time.time() - _RECONCILED[0] > 600:
-        _RECONCILED[0] = time.time()
-        agent_history.reconcile()
+    with _RECONCILING:
+        if time.time() - _RECONCILED[0] > 600:
+            for home in dict.fromkeys([None, *accounts.codex_homes()]):  # each Codex account
+                agent_history.reconcile(home)
+            _RECONCILED[0] = time.time()
     nodes = sessions(days)
     areas = _areas(nodes, None)
     colour = dict(zip(areas, COLOURS, strict=False)) | {"Other": OTHER}

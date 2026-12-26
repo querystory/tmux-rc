@@ -696,17 +696,20 @@ export function renderGraphView(root, panes, ctx) {
       });
       call.hidden = !items.length;
     };
+    // +, - and Fit stay greyed, saying why, while History has no picture.
+    const zooms = () => [...tools.children].slice(1).forEach(b => { const off = mode === 'History' && !hv.drawn(); b.setAttribute('aria-disabled', String(off)); b.title = off ? 'No sessions drawn in this range' : b.ariaLabel; });
+    root._zooms = zooms;
     root._history = () => { // drawn when its sessions land or the range changes, not on every poll
       const data = hist.load(days, () => renderGraphView(root, root._panes, ctx));
-      const key = data || hist.summary(data, days); // the sessions, or what is said while there are none
+      const key = `${hist.summary(data, days)}`; // what is said of the range, its staleness too
       hv.status(hist.stale(days));
-      if (root._drawn === key) return;
-      root._drawn = key;
-      if (!data?.sessions.length) { hv.draw({ areas: [], sessions: [], links: [] }, `${hist.summary(data, days)}.`); counts([]); callouts([]); legend.innerHTML = ''; return; } // Live's are gone, never left tappable
+      if (root._drawn === data && root._said === key) return zooms();
+      root._drawn = data; root._said = key;
+      if (!data?.sessions.length) { hv.draw({ areas: [], sessions: [], links: [] }, `${key}.`); counts([]); callouts([]); legend.innerHTML = ''; return zooms(); } // Live's are gone, never left tappable
       const h = hist.hud(hv.draw(data), data, days);
       counts(h.stats); legend.innerHTML = h.legend; callouts(h.calls);
       hv.fit(); // again, now the HUD it fits around is filled
-      hv.status(hist.stale(days));
+      hv.status(hist.stale(days)); zooms();
     };
     root.append(box);
     const paint = root._paint = () => {
@@ -731,7 +734,7 @@ export function renderGraphView(root, panes, ctx) {
   root._panes = panes; root._shown = recent(panes);
   root._ctl.sync(); root.classList.toggle('hist', mode === 'History');
   if (mode === 'History') { root._history(); return root; }
-  root._drawn = null; // Live repaints the counts and callouts History would reuse
+  root._drawn = null; root._zooms(); // Live repaints the counts and callouts History would reuse
   const g = root._g, want = root._lens;
   // The remembered lens once it can show: Account waits for the accounts, and is gone with one.
   if (want && LENSES.some(l => l[0] === want) && (want !== 'account' || ctx.several())) { root._lens = null; if (g.lens() !== want) g.setLens(want); }
@@ -756,8 +759,7 @@ export function renderGraphCard(card, panes, ctx) {
   if (mode === 'History') {
     const data = hist.load(days, redraw);
     sum.textContent = hist.summary(data, days);
-    const key = data || sum.textContent;
-    if (card._drawn !== key) { card._drawn = key; if (data) hist.card(card._hist, data, days, card.clientWidth - 32); else card._hist.innerHTML = `<p class="muted">${sum.textContent}</p>`; }
+    if (card._drawn !== data || card._said !== sum.textContent) { card._drawn = data; card._said = sum.textContent; if (data) hist.card(card._hist, data, days, card.clientWidth - 32); else card._hist.innerHTML = `<p class="muted">${sum.textContent}</p>`; }
     return;
   }
   (card._g ||= fleetGraph(box, true, ctx)).update(shown);

@@ -16,14 +16,22 @@ const span = days => days === 'All' ? 'all saved history' : `the last ${DAYS[day
 // every few seconds. `redraw` runs when it lands; one that failed is tried again a minute later.
 const got = {};
 export function load(days, redraw) {
-  const g = got[days] ||= { at: 0 };
+  const g = got[days] ||= { at: 0, waiting: new Set() };
+  g.waiting.add(redraw); // every screen that asked meanwhile hears when it lands
   if (!g.busy && Date.now() - g.at > 6e5) {
     g.busy = true;
-    fetch(`/api/history-graph?days=${DAYS[days]}`, { signal: AbortSignal.timeout(6e4) }).then(r => r.ok ? r.text() : null).catch(() => null)
-      .then(text => { // an unchanged answer keeps its object, so nothing redraws and a zoomed-in view keeps its place
-        Object.assign(g, { busy: false, failed: !text, at: Date.now() - (text ? 0 : 54e4) });
-        if (text && text !== g.text) Object.assign(g, { text, data: JSON.parse(text) });
-        redraw();
+    fetch(`/api/history-graph?days=${DAYS[days]}`, { signal: AbortSignal.timeout(6e4) }).then(r => r.ok ? r.text() : null)
+      .then(text => { // an unchanged answer keeps its object: nothing redraws
+        if (text === g.text) return true;
+        const data = JSON.parse(text);
+        if (!Array.isArray(data?.sessions)) throw new Error('not History');
+        return Object.assign(g, { data, text });
+      })
+      .catch(() => false) // offline, an error, or a page that is not History's (a login, say)
+      .then(ok => {
+        Object.assign(g, { busy: false, failed: !ok, at: Date.now() - (ok ? 0 : 54e4) });
+        const calls = [...g.waiting];
+        g.waiting.clear(); calls.forEach(f => f());
       });
   }
   return g.data;
@@ -106,8 +114,15 @@ const label = (x, y, text, fill, more = '') => `<text x="${x}" y="${y}" style="f
 export function card(box, data, days, width) {
   const W = Math.round(Math.min(Math.max(width, 300), 720)), L = layout(data, W, W * W * 0.14);
   const named = data.areas.slice(0, 3).map(([a]) => L.nodes.filter(n => n.steered && n.title && n.area === a).sort((x, y) => y.size - x.size)[0]).filter(Boolean);
-  // A ring round the circle and its number beside it, so neither hides a neighbour.
-  const rings = named.map((n, i) => `<circle cx="${n.x}" cy="${n.y}" r="${n.r + 2.5}" fill="none" stroke="#111" stroke-width="1.6"/>${label(n.x + n.r + 4, n.y - n.r - 1, String(i + 1), '#111')}`).join('');
+  // Each named circle outlined, its number at the nearest spot that covers no circle, with a
+  // leader back to it: nothing hides a neighbour.
+  const free = (x, y) => L.nodes.every(o => Math.hypot(o.x - x, o.y - y) > o.r + 7);
+  const rings = named.map((n, i) => {
+    let x = n.x, y = n.y - n.r - 10;
+    search: for (let d = n.r + 9; d < 120; d += 4) for (let a = 0; a < 12; a++) { x = n.x + d * Math.cos(a * Math.PI / 6 - Math.PI / 2); y = n.y + d * Math.sin(a * Math.PI / 6 - Math.PI / 2); if (free(x, y)) break search; }
+    return `<circle cx="${n.x}" cy="${n.y}" r="${n.r}" fill="none" stroke="#111" stroke-width="1.6"/><path d="M${n.x + (x - n.x) * n.r / Math.hypot(x - n.x, y - n.y)},${n.y + (y - n.y) * n.r / Math.hypot(x - n.x, y - n.y)} L${x},${y}" stroke="#111" stroke-width="1"/>`
+      + `<circle cx="${x}" cy="${y}" r="7" fill="#fff" stroke="#111" stroke-width="1.2"/><text x="${x}" y="${y + 3.5}" text-anchor="middle" font-size="10" font-weight="700" fill="#111">${i + 1}</text>`;
+  }).join('');
   if (!data.sessions.length) { box.innerHTML = `<p class="muted">${summary(data, days)}.</p>`; return; }
   box.innerHTML = `<svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`
     + (named.length ? `<p class="fg-hist-key">${named.map((n, i) => `<span><i style="background:${L.colour[n.area]}">${i + 1}</i>${esc(n.title)}</span>`).join('')}</p>` : '')
@@ -188,7 +203,8 @@ export function view(stage, inset) {
   stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
   stage.addEventListener('wheel', e => { e.preventDefault(); const r = stage.getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
   // The keyboard's way through every session: arrows step through them biggest first, Escape closes.
-  Object.assign(stage, { tabIndex: 0, ariaLabel: 'Your sessions: arrow keys step through them' });
+  Object.assign(stage, { tabIndex: 0, role: 'application', ariaRoleDescription: 'session map', ariaLabel: 'Your sessions: arrow keys step through them, biggest first' });
+  Object.assign(pop, { role: 'status', ariaLive: 'polite' }); // a reader hears each session the arrows reach
   stage.addEventListener('keydown', e => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
     if (e.key === 'Escape' && sel != null) { e.preventDefault(); select(null); }
@@ -200,6 +216,7 @@ export function view(stage, inset) {
   new ResizeObserver(() => { if (L && stage.offsetWidth) fit(); }).observe(stage);
   return {
     zoom, fit: () => L?.nodes.length && fit(), select: i => select(i, true),
+    drawn: () => !!L?.nodes.length,
     status(text) { if (L?.nodes.length) Object.assign(note, { textContent: text }).style.top = `${free().y}px`; }, // a failed refresh, atop a picture still shown
     draw(data, why = '') { // laid out wider than the screen and fitted, so a pinch opens room for titles
       const f = free();
@@ -220,7 +237,7 @@ export function hud(L, data, days) {
     stats: [['', runs(data.sessions), 'Sessions'], ['go', L.you, 'You typed into'], ['', runs(data.sessions) - L.you, 'Agents started'],
       ['opt', data.areas.length, 'Repos'], ['opt', days === 'All' ? `${Math.ceil(Math.max(0, ...ages) / 86400)}d` : days, 'Days']],
     legend: `<p>${KEY}</p><div class="fg-key">${[['border:1.5px solid var(--muted)', 'Size: transcript'], ['background:#4e79a7', 'You typed'],
-      ['background:#4e79a7;opacity:.42', 'Agent started'], ...[['#2e8b57', 'You started'], [SLATE, 'Agent started'], ['#9a9a9a', 'Same branch / PR']]
+      ['background:#4e79a7;opacity:.42', 'Agent started, or several runs'], ['border:1.5px dashed var(--muted)', 'All accounts'], ...[['#2e8b57', 'You started'], [SLATE, 'Agent started'], ['#9a9a9a', 'Same branch / PR']]
         .map(([c, t]) => [`width:16px;height:0;border-radius:0;border-top:2px solid ${c}`, t])].map(([css, t]) => `<span><i style="${css}"></i>${t}</span>`).join('')}</div>`,
     calls: [['', 'Biggest session', big(n => n.size), n => mb(n)], ['', 'Most agents started', big(n => n.kids), n => String(n.kids)]]
       .filter(c => c[2]).map(([cls, title, n, v]) => [cls, title, L.nodes.indexOf(n), `${n.area} / ${n.title}`, v(n)]),
