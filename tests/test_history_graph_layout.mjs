@@ -37,3 +37,13 @@ test("ten thousand sessions in one repository draw quickly, every circle inside 
   assert.equal(circles.length, 10000);
   assert.ok(circles.every(([x, r]) => x - r >= x0 - 0.1 && x + r <= x0 + w + 0.1), "a circle outside the view box");
 });
+
+test("the top row shows who started, each account or each tool, folding the smallest into Other", () => {
+  const mixed = sessions.map((s, i) => ({ ...s, tool: ["claude", "codex", "omp", "opencode", "freehand"][i % 5], account: ["claude", "claude-work", "codex", "codex-lab", "omp", "opencode"][i % 6] }));
+  const names = (top) => [...layout({ areas, sessions: mixed, links: [] }, 358, 358 * 358 * 0.14, 18, 30, top).svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
+  assert.deepEqual(names("who"), ["You", "Your agents"]);
+  assert.deepEqual(names("tool").slice(0, 3), ["Claude Code", "Codex", "omp"]);
+  assert.equal(names("tool").at(-1), "Other");
+  assert.ok(names("account").includes("work"), "an account reads as its config dir past the tool");
+  assert.ok(names("account").length <= 4, "no more boxes than hold a name at phone width");
+});

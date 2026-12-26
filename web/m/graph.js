@@ -39,6 +39,7 @@ export const idleWithin = v => { if (v) { within = v; try { localStorage.setItem
 const kept = (key, ok, fallback) => { try { const v = localStorage.getItem(key); return ok.includes(v) ? v : fallback; } catch { return fallback; } };
 const keep = (key, v) => { try { localStorage.setItem(key, v); } catch {} return v; };
 let mode = kept('tmuxrc-graph-mode', ['Live', 'History'], 'Live'), days = kept('tmuxrc-graph-days', IDLE_PICKS, '7d');
+let top = kept('tmuxrc-graph-top', hist.TOPS.map(t => t[0]), 'who'); // what History's top row shows
 // The mode switch and the range menu, one pair for the card and one for the view. The menu means
 // "panes idle within" in Live and "sessions from the last" in History. A tap stays put.
 function modeControls(redraw) {
@@ -648,9 +649,13 @@ export function renderGraphView(root, panes, ctx) {
     const lenses = el('div', 'fg-lenses', '<span>Group by</span>'), box = el('div', 'fg-box'), tools = el('div', 'fg-tools'), hud = el('div', 'fg-hud');
     const stats = el('div', 'fg-stats'), legend = el('div', 'fg-legend'), call = el('details', 'fg-call', '<summary>Jump to</summary><div></div>');
     const modes = el('div', 'fg-modes'), stage = el('div', 'fg-stage'), ctl = root._ctl = modeControls(() => { root._drawn = null; renderGraphView(root, root._panes, ctx); });
-    modes.append(...ctl.nodes);
+    const topSel = root._topSel = el('select', 'atlas-range fg-top-sel'); // History's top row, beside the range
+    hist.TOPS.forEach(([v, t]) => topSel.append(new Option(`Top: ${t.replace(' started', '')}`, v)));
+    topSel.ariaLabel = 'What the top row shows';
+    topSel.onchange = () => { top = keep('tmuxrc-graph-top', topSel.value); root._drawn = null; renderGraphView(root, root._panes, ctx); };
+    modes.append(...ctl.nodes, topSel);
     call.open = true;
-    call.addEventListener('toggle', () => root._g?.hud());
+    call.addEventListener('toggle', () => { root._g?.hud(); if (mode === 'History') root._hv.status(hist.stale(days), hist.retryButton(days)); }); // the warning moves below Jump to
     for (const [name, label] of LENSES) { const b = el('button', '', label); b.dataset.lens = name; b.onclick = () => { root._lens = null; g.setLens(name); }; lenses.append(b); } // a pick ends any pending restore
     const at = e => e.getBoundingClientRect(), inset = () => { // what the HUD covers, for Fit
       const b = at(box), ph = phone();
@@ -708,7 +713,7 @@ export function renderGraphView(root, panes, ctx) {
       if (root._drawn === data && (data?.sessions.length || root._said === key)) return zooms(); // a warning alone redraws nothing drawn
       root._drawn = data; root._said = key;
       if (!data?.sessions.length) { hv.draw({ areas: [], sessions: [], links: [] }, `${esc(key)}.${hist.retryButton(days)}`); counts([]); callouts([]); legend.innerHTML = ''; return zooms(); } // Live's are gone, never left tappable
-      const h = hist.hud(hv.draw(data), data, days);
+      const h = hist.hud(hv.draw(data, '', top), data, days);
       counts(h.stats); legend.innerHTML = h.legend; callouts(h.calls);
       hv.fit(); // again, now the HUD it fits around is filled
       hv.status(hist.stale(days), hist.retryButton(days)); zooms();
@@ -734,7 +739,7 @@ export function renderGraphView(root, panes, ctx) {
     root._lens = saved;
   }
   root._panes = panes; root._shown = recent(panes);
-  root._ctl.sync(); root.classList.toggle('hist', mode === 'History');
+  root._ctl.sync(); root._topSel.value = top; root.classList.toggle('hist', mode === 'History');
   if (mode === 'History') { root._history(); return root; }
   root._drawn = null; root._zooms(); // Live repaints the counts and callouts History would reuse
   const g = root._g, want = root._lens;
@@ -756,7 +761,11 @@ export function renderGraphCard(card, panes, ctx) {
     card.querySelector('.fleet-gap').before(...(card._ctl = modeControls(redraw)).nodes);
     card._hist = card.appendChild(el('div', 'fg-hist'));
     card._hist.append(card._warn = el('p', 'fg-hist-stale'), card._pic = el('div'));
-    card._hist.onclick = e => { if (e.target.closest('.fg-retry')) { e.stopPropagation(); hist.retry(days); redraw(); } };
+    card._hist.onclick = e => { // Try again and the top row's menu are taps that stay in the card
+      if (e.target.closest('.fg-top')) e.stopPropagation();
+      if (e.target.closest('.fg-retry')) { e.stopPropagation(); hist.retry(days); redraw(); }
+    };
+    card._hist.onchange = e => { if (e.target.matches('.fg-top')) { top = keep('tmuxrc-graph-top', e.target.value); redraw(); } };
   }
   card._ctl.sync();
   box.hidden = mode === 'History'; card._hist.hidden = mode === 'Live';
@@ -766,7 +775,10 @@ export function renderGraphCard(card, panes, ctx) {
     // The warning and its Try again apart from the picture, so neither redraws the other.
     const warn = !data?.sessions.length ? esc(sum.textContent) + hist.retryButton(days) : hist.stale(days) && esc(hist.stale(days)) + hist.retryButton(days);
     if (card._warn.said !== warn) { card._warn.className = hist.retryButton(days) ? 'fg-hist-stale' : 'muted'; card._warn.innerHTML = card._warn.said = warn; } // unchanged, Try again stays mounted
-    if (card._drawn !== data) { card._drawn = data; card._pic.replaceChildren(); if (data?.sessions.length) hist.card(card._pic, data, days, card.clientWidth - 32); }
+    if ((card._drawn !== data || card._top !== top) && card.clientWidth) { // drawn at the width it shows at, never while hidden
+      card._drawn = data; card._top = top; card._pic.replaceChildren();
+      if (data?.sessions.length) hist.card(card._pic, data, days, card.clientWidth - 32, top);
+    }
     return;
   }
   (card._g ||= fleetGraph(box, true, ctx)).update(shown);

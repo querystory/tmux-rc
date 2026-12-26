@@ -170,6 +170,18 @@ def _size(e: dict) -> int:
     return total
 
 
+def _account(e: dict) -> str:
+    """The account a session ran under: the config dir under home its transcript sits in
+    (~/.claude-personal is claude-personal). One with none of its own, as opencode's shared
+    database or a folder outside home, goes by its harness. A folder name holds no email."""
+    source = e.get("source") if isinstance(e.get("source"), str) else ""
+    home = Path.home().parts
+    parts = Path(source).parts
+    below = parts[len(home)] if parts[:len(home)] == home and len(parts) > len(home) else ""
+    shared = below in {".local", ".config", ".cache"} or not below.startswith(".")
+    return e.get("harness") or "" if shared else below.lstrip(".")
+
+
 def _nid(e: dict) -> str:
     """A node's id: harness, parent and session, since some harnesses name a subagent only
     within its parent (omp's "reviewer")."""
@@ -210,6 +222,7 @@ def sessions(days: int) -> list[dict]:
         n = {"id": _nid(e), "repo": repo, "size": _size(e), "parent": up and _nid(up), "runs": 1,
              "title": e.get("title") or "", "messages": 0 if parent else _typed(e["entry"]),
              "last": when(e.get("last_active")), "tool": e.get("harness") or "",
+             "account": _account(e),
              "keys": {("pr", p) for p in prs} | {("branch", key, b) for b in branches}}
         n["steered"] = bool(n["messages"]) and not _headless(e)
         if not (root and _headless(root)):
@@ -284,7 +297,7 @@ def graph(days: float) -> dict:
     areas = _areas(nodes, None)
     colour = dict(zip(areas, COLOURS, strict=False)) | {"Other": OTHER}
     index = {n["id"]: i for i, n in enumerate(nodes)}
-    keep = ("title", "area", "size", "steered", "runs", "messages", "last", "tool")
+    keep = ("title", "area", "size", "steered", "runs", "messages", "last", "tool", "account")
     return {"areas": [[a, colour[a]] for a in areas],
             "sessions": [{k: n[k] for k in keep} | {
                 "parent": index.get(n["parent"], -1),

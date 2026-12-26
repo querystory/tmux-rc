@@ -1713,6 +1713,9 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .fg-hist .fg-hist-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; font-weight: 600; }
 .fg-hist-key span { display: inline-flex; align-items: center; gap: 6px; }
 .fg-hist-key i { font-style: normal; color: #fff; font-size: 11px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 0 1.5px #111; }
+.fg-hist-pic { position: relative; }
+.fg-top { position: absolute; inset: 0 0 auto; width: 100%; opacity: 0; cursor: pointer; } /* over the top row: the row is the menu */
+.fg-view:not(.hist) .fg-top-sel { display: none; }
 .fg-modes { grid-area: mode; display: flex; align-items: center; gap: 8px; }
 .fg-note { position: absolute; inset: 45% 16px auto; margin: 0; text-align: center; font-size: 14px; }
 .fg-stage, .fg-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }

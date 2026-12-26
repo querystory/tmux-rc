@@ -854,7 +854,9 @@ def history_sessions(days: float) -> list[dict]:
             topic, steered = rng.choice(topics), rng.random() < 0.34
             out.append({"id": f"{repo}/{i}", "repo": repo, "parent": None, "runs": 1,
                         "size": int(2e4 * 2 ** (rng.random() * 10)), "steered": steered,
-                        "title": topic if steered else "", "tool": rng.choice(("claude", "codex")),
+                        "title": topic if steered else "",
+                        "tool": (tool := rng.choice(("claude", "codex"))),
+                        "account": tool + rng.choice(("", "-work")),
                         "messages": rng.randint(1, 40) if steered else 0,
                         "last": NOW - rng.random() ** 2 * 30 * 86400,
                         "keys": {("branch", repo, topic.lower().replace(" ", "-"))}})

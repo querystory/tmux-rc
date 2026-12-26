@@ -288,3 +288,14 @@ def test_graph_hands_the_app_each_session_with_its_area_parent_and_links(tmp_pat
     assert g["links"] and all(0 <= i < len(sessions) for link in g["links"] for i in link)
     assert sum(s["steered"] for s in sessions) == 12
     assert all(s["last"] > 0 and s["tool"] for s in sessions)
+
+
+def test_a_sessions_account_is_its_config_dir_and_never_more(tmp_path, monkeypatch):
+    monkeypatch.setattr(history_graph.Path, "home", lambda: tmp_path)
+    def account(harness, source):
+        return history_graph._account({"harness": harness, "source": source})
+    assert account("claude", str(tmp_path / ".claude-work/projects/w/1.jsonl")) == "claude-work"
+    assert account("codex", str(tmp_path / ".codex/sessions/2026/r.jsonl")) == "codex"
+    assert account("opencode", str(tmp_path / ".local/share/opencode/db")) == "opencode"
+    assert account("claude", "/srv/example-org/elsewhere.jsonl") == "claude"
+    assert account("opencode", ["shared"]) == "opencode"

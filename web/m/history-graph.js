@@ -27,8 +27,8 @@ const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, {
     const data = JSON.parse(text), n = data?.sessions?.length, areas = new Set(data?.areas?.map?.(a => a[0]));
     const index = i => Number.isInteger(i) && i >= 0 && i < n; // what the renderer reads, checked before it replaces a good answer
     if (![data?.sessions, data?.areas, data?.links].every(Array.isArray) || !data.links.every(l => l.length === 2 && l.every(index))
-      || !data.areas.every(a => Array.isArray(a) && a.every(x => typeof x === 'string'))
-      || !data.sessions.every(s => areas.has(s.area) && s.size >= 0 && s.runs >= 1 && s.last >= 0 && typeof s.title === 'string' && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
+      || !data.areas.every(a => Array.isArray(a) && a.length === 2 && a.every(x => typeof x === 'string'))
+      || !data.sessions.every(s => areas.has(s.area) && [s.size, s.runs, s.last].every(Number.isFinite) && s.runs >= 1 && typeof s.title === 'string' && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
     return Object.assign(g, { data, text });
   })
   .catch(() => false) // offline, an error, or a page that is not History's (a login, say)
@@ -67,9 +67,34 @@ function pack(ms) {
   }
 }
 
+// The row of boxes on top: who started each session (You / Your agents), its account, or its
+// tool. A box is as wide as its share, none narrower than a name needs; past as many as fit,
+// the smallest fold into Other. Each is [fill, line, name, sessions, x, width, line opacity].
+export const TOPS = [['who', 'Who started'], ['account', 'Account'], ['tool', 'Tool']];
+const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', freehand: 'Freehand', omp: 'omp', opencode: 'opencode' };
+const FILLS = [GREEN, SLATE, '#6b4f2a', '#4a3d6b', '#2f5f66', '#5e3b3b'];
+const fit = (t, w) => t.length * 7.2 <= w ? t : `${t.slice(0, Math.max(3, Math.floor(w / 7.2) - 1))}…`; // 13px bold, about 7px a letter
+const short = a => a.split('-').slice(1).join('-') || a; // an account is its config dir: "claude-personal" reads "personal"
+function topRow(nodes, W, top) {
+  const key = n => top === 'tool' ? TOOL_NAMES[n.tool] || n.tool || 'Other' : top === 'account' ? short(n.account || 'Other') : n.steered ? 'You' : 'Your agents';
+  const by = new Map();
+  nodes.forEach(n => by.set(key(n), [...by.get(key(n)) || [], n]));
+  let groups = [...by].sort((a, b) => top === 'who' ? (a[0] === 'You' ? -1 : 1) : b[1].length - a[1].length);
+  const MIN = top === 'who' ? 110 : 80, most = Math.max(2, Math.floor(W / MIN)), room = n => W - 4 - 10 * (n - 1);
+  if (groups.length > most) groups = [...groups.slice(0, most - 1).filter(g => g[0] !== 'Other'), ['Other', groups.filter((g, i) => i >= most - 1 || g[0] === 'Other').flatMap(g => g[1])]];
+  const want = groups.map(g => Math.max(MIN, room(groups.length) * g[1].length / Math.max(1, nodes.length))), k = room(groups.length) / want.reduce((a, b) => a + b, 0);
+  let x = 2;
+  return groups.map(([name, ms], i) => {
+    const w = want[i] * k, you = top === 'who' && name === 'You', fill = top === 'who' ? (you ? GREEN : SLATE) : FILLS[(i + 1) % FILLS.length];
+    const box = [fill, you ? '#2e8b57' : fill, name, ms, x, w, you ? 0.5 : 0.14];
+    x += w + 10;
+    return box;
+  });
+}
+
 // Each repository a packed blob, blobs in rows `W` wide. Circles shrink together until their
 // area fits `room`, so a repository of hundreds cannot push every other one off the screen.
-export function layout(data, W, room, gap = 18, rowGap = 30) {
+export function layout(data, W, room, gap = 18, rowGap = 30, top = 'who') {
   const nodes = data.sessions.map(s => ({ ...s, kids: 0, r: radius(s) }));
   nodes.forEach(n => { n.parent = nodes[n.parent]; if (n.parent) n.parent.kids++; });
   const k = Math.min(1, Math.sqrt(room / nodes.reduce((a, n) => a + Math.PI * n.r * n.r, 0)));
@@ -94,18 +119,19 @@ export function layout(data, W, room, gap = 18, rowGap = 30) {
     });
     y += Math.max(0, ...row.map(b => b.h)) + rowGap;
   });
-  const you = nodes.filter(n => n.steered), agents = nodes.filter(n => !n.steered);
-  const meW = Math.min(W - 124, Math.max(110, (W - 14) * you.length / Math.max(1, nodes.length)));
-  const boxes = [[GREEN, '#2e8b57', 'You', you, 2, meW, 0.5], [SLATE, SLATE, 'Your agents', agents, meW + 12, W - meW - 14, 0.12]];
+  const you = nodes.filter(n => n.steered), boxes = topRow(nodes, W, top);
   let seed = 7;
   const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
   const lines = boxes.flatMap(([, stroke, , ms, bx, bw, op]) => ms.map(n => {
     const x = bx + 8 + rnd() * (bw - 16), cy = n.y - n.r, mid = (cy - BOX) * 0.55;
     return `<path d="M${x},${BOX} C${x},${BOX + mid} ${n.x},${cy - mid * .6} ${n.x},${cy}" fill="none" stroke="${stroke}" stroke-width=".8" stroke-opacity="${op}" vector-effect="non-scaling-stroke"/>`;
   })).concat(data.links.map(([a, b]) => `<path d="M${nodes[a].x},${nodes[a].y} L${nodes[b].x},${nodes[b].y}" stroke="#6b6b6b" stroke-width=".9" stroke-opacity=".45" vector-effect="non-scaling-stroke"/>`));
-  const svg = lines.join('') + boxes.map(([fill, , name, ms, bx, bw]) => `<rect x="${bx}" y="0" width="${bw}" height="${BOX}" rx="6" fill="${fill}"/>
-    <text x="${bx + bw / 2}" y="17" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">${name}</text>
-    <text x="${bx + bw / 2}" y="32" text-anchor="middle" fill="#e6efe9" font-size="11">${runs(ms)} sessions</text>`).join('')
+  const svg = lines.join('') + boxes.map(([fill, , name, ms, bx, bw], i) => { // the last box keeps room for the menu's chevron
+    const cx = bx + (bw - (i === boxes.length - 1 ? 14 : 0)) / 2, room = bw - 10 - (i === boxes.length - 1 ? 14 : 0);
+    return `<rect x="${bx}" y="0" width="${bw}" height="${BOX}" rx="6" fill="${fill}"/>
+    <text x="${cx}" y="17" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">${esc(fit(name, room))}</text>
+    <text x="${cx}" y="32" text-anchor="middle" fill="#e6efe9" font-size="11">${runs(ms)}${bw > 96 ? ' sessions' : ''}</text>`;
+  }).join('')
     + nodes.map((n, i) => `<circle data-i="${i}" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.r.toFixed(1)}" fill="${colour[n.area]}" fill-opacity="${n.steered ? 1 : .42}" stroke="${n.r > 2 ? '#fff' : 'none'}" stroke-width=".6" vector-effect="non-scaling-stroke"/>`).join('');
   const X0 = Math.min(0, ...nodes.map(n => n.x - n.r)), X1 = Math.max(W, ...nodes.map(n => n.x + n.r)); // a blob of tiny circles can outgrow W
   return { nodes, labels, colour, svg, X0, W: X1 - X0, H: y - 14, you: you.length, boxes: boxes.map(([, , , , bx, bw]) => [bx, bw]) };
@@ -115,22 +141,25 @@ const label = (x, y, text, fill, more = '') => `<text x="${x}" y="${y}" style="f
 
 // The card: the picture at card width, the biggest typed session of the three busiest
 // repositories ringed and numbered, their titles in a key below, so no title covers a circle.
-export function card(box, data, days, width) {
-  const W = Math.round(Math.min(Math.max(width, 300), 720)), L = layout(data, W, W * W * 0.14);
-  const top = data.areas.slice(0, 3).map(([a]) => L.nodes.filter(n => n.steered && n.title && n.area === a).sort((x, y) => y.size - x.size)[0]).filter(Boolean);
+export function card(box, data, days, width, top = 'who') {
+  const W = Math.round(Math.min(Math.max(width, 300), 720)), L = layout(data, W, W * W * 0.14, 18, 30, top);
+  const biggest = data.areas.slice(0, 3).map(([a]) => L.nodes.filter(n => n.steered && n.title && n.area === a).sort((x, y) => y.size - x.size)[0]).filter(Boolean);
   // Each named circle outlined, its number at the nearest spot that covers no circle, with a
   // leader back to it: nothing hides a neighbour.
-  const heads = L.labels.map(g => [g.x - g.text.length * 3.6 - 8, g.y - 20, g.x + g.text.length * 3.6 + 8, g.y + 11]); // repository names, kept clear
+  const heads = L.labels.map(g => [g.x - g.text.length * 5 - 8, g.y - 20, g.x + g.text.length * 5 + 8, g.y + 11]); // repository names (10px a letter covers the widest), kept clear
   const free = (x, y) => !heads.some(([a, b, c, d]) => x > a && x < c && y > b && y < d) && x - 8 >= L.X0 && x + 8 <= L.X0 + L.W && y - 8 >= 0 && y + 8 <= L.H && L.nodes.every(o => Math.hypot(o.x - x, o.y - y) > o.r + 7);
   const spot = n => { for (let d = n.r + 9; d < 120; d += 4) for (let a = 0; a < 12; a++) { const x = n.x + d * Math.cos(a * Math.PI / 6 - Math.PI / 2), y = n.y + d * Math.sin(a * Math.PI / 6 - Math.PI / 2); if (free(x, y)) return [x, y]; } return null; };
-  const named = top.map(n => [n, spot(n)]).filter(([, at]) => at).map(([n, at]) => Object.assign(n, { at })); // no clear spot: not named
+  const named = biggest.map(n => [n, spot(n)]).filter(([, at]) => at).map(([n, at]) => Object.assign(n, { at })); // no clear spot: not named
   const rings = named.map((n, i) => {
     const [x, y] = n.at;
     return `<circle cx="${n.x}" cy="${n.y}" r="${n.r}" fill="none" stroke="#111" stroke-width="1.6"/><path d="M${n.x + (x - n.x) * n.r / Math.hypot(x - n.x, y - n.y)},${n.y + (y - n.y) * n.r / Math.hypot(x - n.x, y - n.y)} L${x},${y}" stroke="#111" stroke-width="1"/>`
       + `<circle cx="${x}" cy="${y}" r="7" fill="#fff" stroke="#111" stroke-width="1.2"/><text x="${x}" y="${y + 3.5}" text-anchor="middle" font-size="10" font-weight="700" fill="#111">${i + 1}</text>`;
   }).join('');
   if (!data.sessions.length) { box.innerHTML = `<p class="muted">${summary(data, days)}.</p>`; return; }
-  box.innerHTML = `<svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`
+  // The top row is its own menu: a chevron in its last box, a native select laid over the row.
+  const last = L.boxes.at(-1), chevron = `<path d="M${last[0] + last[1] - 16},18 l4,4 l4,-4" stroke="#fff" stroke-width="1.8" fill="none"/>`;
+  box.innerHTML = `<div class="fg-hist-pic"><select class="fg-top" aria-label="What the top row shows" style="height:${100 * BOX / L.H}%">${
+    TOPS.map(([v, t]) => `<option value="${v}"${v === top ? ' selected' : ''}>${t}</option>`).join('')}</select><svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${chevron}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg></div>`
     + (named.length ? `<p class="fg-hist-key">${named.map((n, i) => `<span><i style="background:${L.colour[n.area]}">${i + 1}</i>${esc(n.title)}</span>`).join('')}</p>` : '')
     + `<p class="muted">${KEY}</p>`;
 }
@@ -229,11 +258,16 @@ export function view(stage, inset) {
   return {
     zoom, fit: () => L?.nodes.length && fit(), select: i => select(i, true),
     drawn: () => !!L?.nodes.length,
-    status(text, more = '') { const html = text && esc(text) + more; if (L?.nodes.length && note.said !== html) { note.innerHTML = note.said = html; note.style.top = `${free().y}px`; } }, // unchanged, Try again stays mounted // a failed refresh, atop a picture still shown
-    draw(data, why = '') { // laid out wider than the screen and fitted, so a pinch opens room for titles
+    status(text, more = '') { // unchanged, Try again stays mounted; it follows the HUD's edge down
+      const html = text && esc(text) + more;
+      if (!L?.nodes.length) return;
+      if (note.said !== html) note.innerHTML = note.said = html;
+      note.style.top = `${free().y}px`;
+    }, // a failed refresh, atop a picture still shown
+    draw(data, why = '', top = 'who') { // laid out wider than the screen and fitted, so a pinch opens room for titles
       const f = free();
       note.innerHTML = note.said = why; note.style.top = ''; svg.style.display = why ? 'none' : ''; pts.clear(); on = null; // a gesture begun on the old picture ends with it
-      L = layout(data, Math.max(f.w, 340) * 1.25, (Math.max(f.w, 340) * 1.25) ** 2 * 0.3, 60, 70);
+      L = layout(data, Math.max(f.w, 340) * 1.25, (Math.max(f.w, 340) * 1.25) ** 2 * 0.3, 60, 70, top);
       g.innerHTML = L.svg; sel = null; pop.hidden = true;
       fit();
       return L;
