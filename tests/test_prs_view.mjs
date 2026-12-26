@@ -33,6 +33,7 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
       await page.click("#send-cancel");
     }
     assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 1);
+    await line(377).locator(".pr-name b").evaluate((el) => el.scrollIntoView({ block: "center" })); // clear of the tab bar: opened lines are tall
     await line(377).locator(".pr-name b").click({ force: true }); // a tap on the title: the row's cover button takes it, shutting the line
     assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 0);
   } finally { await demo.close(); }
@@ -110,7 +111,8 @@ test("a merge sent shows its line as Merging at once, with no Merge and nothing 
     await page.click("#send-go");
     await line(414).locator(".pr-s", { hasText: "Merging" }).waitFor({ timeout: 5000 }); // not at the next poll, 30 s on
     assert.equal(await line(414).locator("a.pr-disc, button", { hasText: "Merge" }).count(), 0);
-    const press = async (n) => { const at = await line(n).locator(".pr-name").boundingBox(); await page.mouse.move(at.x + 40, at.y + 8); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up(); };
+    // A long press on a line's title, scrolled clear of the tab bar: opened lines are tall.
+    const press = async (n) => { await line(n).locator(".pr-name").evaluate((el) => el.scrollIntoView({ block: "center" })); const at = await line(n).locator(".pr-name").boundingBox(); await page.mouse.move(at.x + 40, at.y + 8); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up(); };
     await press(414); // Merging: no select mode
     assert.ok(await page.locator(".pr-pick").isHidden());
     await press(377); // a Ready one starts it
