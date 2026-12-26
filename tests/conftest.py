@@ -28,13 +28,13 @@ def _no_github(tmp_path_factory):
         # Nor the dev's login profile: a server tmux-rc starts asks `$SHELL -lc` for PATH
         # (tmux.server_env), and a profile can take a second or more, every time. The stand-in
         # runs the real shell under its own name, so a pane's process and window are named
-        # as ever, and a pane runs the shell it would without the stand-in. A $SHELL that
+        # as ever, and a pane (no arguments) still gets a login shell. A $SHELL that
         # does not run stays as is: tmux falls back past it, and so does server_env, at once.
         real = os.environ.get("SHELL") or "/bin/sh"
         if os.access(real, os.X_OK):
             shell = tmp_path_factory.mktemp("shell") / os.path.basename(real)
-            shell.write_text('#!/bin/sh\n[ "$1" = -lc ] && shift && set -- -c "$@"\n'
-                             f'exec {shlex.quote(real)} "$@"\n')
+            shell.write_text('#!/bin/sh\ncase "$1" in -lc) shift; set -- -c "$@";;'
+                             f' "") set -- -l;; esac\nexec {shlex.quote(real)} "$@"\n')
             shell.chmod(0o755)
             patch.setenv("SHELL", str(shell))
         yield
