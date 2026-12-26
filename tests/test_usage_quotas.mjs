@@ -4,11 +4,10 @@
 // Playwright (make screenshots installs it); skipped without it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-
-const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
+import { demo, shared } from "./helpers/demo.mjs";
 
 test("Plan usage folds each quota into its window's chart, and a row picks one out", { skip: !demo && "no Playwright" }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const page = await api.open(demo.PHONE, "light", "#view=usage", undefined, (p) => demo.editAccounts(p));
     const weekly = page.locator(".uv-card", { has: page.locator("h3", { hasText: /^Weekly 7d$/ }) });
@@ -209,7 +208,7 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
 });
 
 test("Plan usage bands follow whichever quota is fullest now, and a refresh keeps the focused row", { skip: !demo && "no Playwright" }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     let codexPct = null; // set, Codex's week overtakes Claude's 89%
     const page = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
