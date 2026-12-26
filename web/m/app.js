@@ -180,11 +180,15 @@ try { overviewFolded = localStorage.getItem("tmuxrc-overview-folded") === "on"; 
 const focusChoice = () => ["summary", "terminal"].includes(reviewLayout);
 // The tab a pane opens on when its URL names none: the chosen one, so it survives pane switches.
 const defaultView = () => WIDE.matches && reviewLayout === "terminal" ? "terminal" : "summary";
+// The detail's size, measured once a pass: render() asks for the layout a dozen times between
+// its writes, and each measuring made the browser lay the whole page out again.
+let detailRect = null;
+const detailSize = () => { if (!detailRect) { detailRect = $("detail").getBoundingClientRect(); queueMicrotask(() => { detailRect = null; }); } return detailRect; };
 function effectiveLayout() {
   if (!WIDE.matches || focusChoice()) return "focus";
   if (reviewLayout !== "auto") return reviewLayout;
   if (view === "terminal") return "focus"; // Honor an explicit terminal deep link.
-  const { width, height } = document.getElementById("detail").getBoundingClientRect();
+  const { width, height } = detailSize();
   if (width >= 900 && height >= 480) return "side";
   if (width >= 480 && height >= 720) return "stack";
   return "focus";
@@ -763,7 +767,7 @@ try {
 const reviewDivider = $("review-divider");
 function sizeReview(persist = false, requested = reviewSizes[effectiveLayout()]) {
   if (!reviewing()) return;
-  const mode = effectiveLayout(), side = mode === "side", rect = $("detail").getBoundingClientRect();
+  const mode = effectiveLayout(), side = mode === "side", rect = detailSize();
   const min = side ? 240 : 120;
   const max = Math.max(min, Math.floor(side ? rect.width * .45 : rect.height * .5));
   const size = Math.round(Math.max(min, Math.min(max, requested)));
@@ -1317,6 +1321,7 @@ function render() {
   show("landing", dashboardVisible()); show("landing-main", !page); show("dash-page", !!page);
   show("graph-card", panes.length > 0); show("graph-nav", panes.length > 0); // and its ☰ row with it, wherever the app is
   show("divider", wide); show("fleet", wide); show("fleet-handle", wide);
+  detailRect = null; // shown or hidden just now
   renderList();
   if (!inPane) { if (dashboardVisible()) renderLanding(); return; }
   // The pane you were looking at is gone (you sent Ctrl-D, or it closed on the host).
@@ -2039,9 +2044,9 @@ async function pollState(signal) {
       version = Number.isFinite(data.version) && data.version > 0 ? data.version : null;
       // A pane opened, closed or started an agent: which account each runs on may have changed
       // (accounts.js). An agent restarted on another account changes nothing here, so at least
-      // every 20s as well.
+      // every 20s as well. A hidden tab shows no account: it asks once it is seen.
       const ids = (data.panes || []).map((p) => `${p.pane_id}:${p.birth}:${p.tool}`).join(); // birth: a recycled id is a new pane
-      if (ids !== paneIds || Date.now() - accountsAt > 20000) { paneIds = ids; accountsAt = Date.now(); accounts.refresh(); }
+      if (!document.hidden && (ids !== paneIds || Date.now() - accountsAt > 20000)) { paneIds = ids; accountsAt = Date.now(); accounts.refresh(); }
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
       scratchNews(data.scratch); nudged = data.nudge; recentScratch.seen(data.scratch_rev); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");

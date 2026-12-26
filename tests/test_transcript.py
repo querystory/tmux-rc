@@ -5,6 +5,8 @@ import concurrent.futures
 import contextvars
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -47,7 +49,7 @@ def _say(role, content, **extra):
 
 def test_claude_reply_from_the_session_running_under_the_pane(homes):
     # This test process stands in for Claude; its parent is the pane's shell.
-    _write(homes / "claude/sessions/1.json", [_registration()])
+    _write(homes / f"claude/sessions/{os.getpid()}.json", [_registration()])
     # Registered before its transcript exists: found once it appears.
     assert transcript.last_reply(_pane(str(os.getppid())), "") is None
     _write(homes / f"claude/projects/-x/{SID}.jsonl", [
@@ -82,25 +84,82 @@ def test_claude_reply_from_the_session_running_under_the_pane(homes):
         mp.setattr(transcript, "_started", lambda pid: None)
         assert transcript.last_reply(_pane(str(os.getppid())), "") is None
     # The same pid registered by a process that started at another time is stale.
-    _write(homes / "claude/sessions/1.json",
+    _write(homes / f"claude/sessions/{os.getpid()}.json",
            [{"pid": os.getpid(), "sessionId": SID, "procStart": "1"}])
     assert transcript.last_reply(_pane(str(os.getppid())), "") is None
     # A process under some other pane is not this pane's agent.
     assert transcript.last_reply(_pane("999999999"), "") is None
     # Two under the pane (one suspended behind the other): which is on screen is unknown.
-    _write(homes / "claude/sessions/1.json", [_registration()])
-    _write(homes / "claude/sessions/2.json", [_registration()])
-    assert transcript._claude_file(_pane(str(os.getppid()))) is None
+    _write(homes / f"claude/sessions/{os.getpid()}.json", [_registration()])
+    other = subprocess.Popen(["sleep", "60"])
+    _write(homes / f"claude/sessions/{other.pid}.json", [{
+        "pid": other.pid, "sessionId": SID, "procStart": transcript._started(other.pid)}])
+    try:
+        assert transcript._claude_file(_pane(str(os.getppid()))) is None
+    finally:
+        other.kill()
+        other.wait()
     # Once one of them has exited, the other is the pane's again.
-    real = transcript._started
-    with pytest.MonkeyPatch.context() as mp:
-        calls = iter([real(os.getpid()), None])
-        mp.setattr(transcript, "_started", lambda pid: next(calls, real(pid)))
-        assert transcript._claude_file(_pane(str(os.getppid()))) is not None
+    assert transcript._claude_file(_pane(str(os.getppid()))) == path
+
+
+def test_a_registration_is_read_and_its_transcript_looked_for_once(homes, monkeypatch):
+    """An account holds one registration per Claude running and one folder per project: a
+    pane that read them all, several times a tick, took most of the watcher's time."""
+    pane, pid = _pane(str(os.getppid())), os.getpid()
+    _write(homes / f"claude/sessions/{pid}.json", [_registration()])
+    path = homes / f"claude/projects/-x/{SID}.jsonl"
+    _write(path, [_say("assistant", "hi")])
+    read, globbed = [], []
+    text, glob = Path.read_text, Path.glob
+    monkeypatch.setattr(Path, "read_text", lambda p, **k: read.append(p) or text(p, **k))
+    monkeypatch.setattr(Path, "glob", lambda p, g: globbed.append(g) or glob(p, g))
+    assert transcript._claude_file(pane) == transcript._claude_file(pane) == path
+    assert (len(read), len(globbed)) == (1, 1)
+    moved = homes / f"claude/projects/-y/{SID}.jsonl"  # gone from there: looked for again
+    moved.parent.mkdir()
+    path.rename(moved)
+    assert transcript._claude_file(pane) == moved
+
+
+def test_a_reused_pids_claude_is_the_new_panes(homes, monkeypatch):
+    """A crash leaves the file; a new Claude under that pid, in another pane, writes over it.
+    The old pane may be gone, so the new one's own look must find it."""
+    pid, above = os.getpid(), [70]
+    file = homes / f"claude/sessions/{pid}.json"
+    _write(file, [{**_registration(), "pid": str(pid)}])  # the pid as text reads the same
+
+    def ancestors(p):
+        assert p == pid  # a number, as tmux.ancestors compares it
+        return [p, *above]
+    monkeypatch.setattr(transcript.tmux, "ancestors", ancestors)
+    assert transcript.claude_session(_pane("70"))
+    assert transcript.claude_session(_pane("80")) is None
+    above[:] = [80]
+    assert transcript.claude_session(_pane("70")) is None  # moved out, its file untouched
+    file.write_text(json.dumps({**_registration(), "status": "busy"}))
+    assert transcript.claude_session(_pane("80"))["pid"] == pid
+    assert transcript.claude_session(_pane("70")) is None
+
+
+def test_a_claude_started_off_its_launchers_main_thread_is_still_the_panes(homes):
+    """Linux lists a child under the thread that started it: a launcher written in Rust or
+    Go has its Claude in no list of the main thread's children."""
+    code = ("import subprocess, threading, sys\n"
+            "def run():\n p = subprocess.Popen(['sleep', '60']); print(p.pid, flush=True)\n"
+            " sys.stdin.read(); p.kill(); p.wait()\n"
+            "threading.Thread(target=run).start()")
+    with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as launcher:
+        pid = int(launcher.stdout.readline())
+        _write(homes / f"claude/sessions/{pid}.json", [{
+            "pid": pid, "sessionId": SID, "procStart": transcript._started(pid)}])
+        assert (transcript.claude_session(_pane(str(launcher.pid))) or {}).get("pid") == pid
+        launcher.stdin.close()
 
 
 def test_claude_new_user_message_clears_the_reply(homes):
-    _write(homes / "claude/sessions/1.json", [_registration()])
+    _write(homes / f"claude/sessions/{os.getpid()}.json", [_registration()])
     _write(homes / f"claude/projects/-x/{SID}.jsonl", [
         _say("assistant", [{"type": "text", "text": "old reply"}]),
         _say("user", [{"type": "text", "text": "next"}], promptSource="sdk"),
@@ -190,7 +249,7 @@ def test_codex_turn_open_from_its_rollout(homes, monkeypatch):
 
 
 def test_claude_model_from_its_latest_assistant_record(homes):
-    _write(homes / "claude/sessions/1.json", [_registration()])
+    _write(homes / f"claude/sessions/{os.getpid()}.json", [_registration()])
     path = homes / f"claude/projects/-x/{SID}.jsonl"
     pane = _pane(str(os.getppid()))
     def ran(model, **extra):
