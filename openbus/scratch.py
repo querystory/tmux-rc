@@ -461,10 +461,11 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
     working and quiet look the same. In no particular order, as the gallery sorts after
     listing."""
     panes = {s.get("pane_id"): s for s in states}
+    read = functools.cache(tmux.proc_stat)  # as _progress reads
 
     def stopped(i: dict) -> bool:  # as its card last read it (resolve), else by its meta.json
         pane, birth, named = (_BASIS.get((i["name"], i["inode"]))
-                              or _basis(panes, _open(i, panes), i["pane"]))
+                              or _basis(panes, _open(i, panes, read), i["pane"]))
         now = panes.get(pane)  # that pane, not another under its recycled id
         return progress(now if now and now.get("birth") == birth else None, named,
                         i["since"]) == "stopped"
@@ -474,7 +475,7 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                              for i in listed),
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
-                     *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes)))
+                     *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes, read)))
                              for i in listed if i["pending"] or i["updating"]))))
 
 
@@ -776,29 +777,30 @@ def daemon_panes() -> set[str]:
     return _daemons[1]
 
 
-def server_of(pane: dict) -> str | None:
+def server_of(pane: dict, read=None) -> str | None:
     """The pane's tmux server as one process, as restore.identity() names one: this boot,
     its pid and its start (the pane program's parent, as a server always is), since a pid
-    and its start repeat across boots and machines. None unreadable."""
-    stat = tmux.proc_stat(pane["birth"]) if pane.get("birth") else []
-    server = tmux.proc_stat(stat[1]) if len(stat) >= 20 else []
+    and its start repeat across boots and machines. None unreadable. `read`, what reads a
+    process's stat (_progress's, read once a draw), else tmux.proc_stat."""
+    read = read or tmux.proc_stat
+    stat = read(pane["birth"]) if pane.get("birth") else []
+    server = read(stat[1]) if len(stat) >= 20 else []
     try:
-        with open("/proc/sys/kernel/random/boot_id") as f:
-            return f"{f.read().strip()}:{stat[1]}:{server[19]}" if len(server) >= 20 else None
+        return f"{tmux.boot_id()}:{stat[1]}:{server[19]}" if len(server) >= 20 else None
     except OSError:
         return None
 
 
-def made_in(pane: dict, created: float, server: str | None = None) -> bool:
+def made_in(pane: dict, created: float, server: str | None = None, read=None) -> bool:
     """Whether the pane was already open when the folder appeared (unknown counts as yes):
     its process older than the folder, or its tmux server the one meta.json recorded the
     pane under (`server`, noted by _open). A server never reuses a %N, so a pane whose
     program restarted since (respawn-pane, a resume) is still that pane, though younger
     than the folder. Across a server restart, or on a page imported from another machine,
     the id may name some other pane, and only the pane's own age can say."""
-    stat = tmux.proc_stat(pane["birth"]) if pane.get("birth") else []
+    stat = (read or tmux.proc_stat)(pane["birth"]) if pane.get("birth") else []
     return (len(stat) < 20 or tmux.started_at(stat[19]) <= created + 60
-            or (server is not None and server == server_of(pane)))
+            or (server is not None and server == server_of(pane, read)))
 
 
 def where(pane: dict) -> str:
@@ -843,24 +845,27 @@ def _progress(listed: list[dict], states: list[dict]) -> dict:
     """Each item's `state` (progress, read while one is pending), and its `pane` while that
     pane is still open. Returns the panes by id."""
     panes = {s.get("pane_id"): s for s in states}
+    # Each pane's processes read once, not once a card naming it: hundreds of cards name a
+    # few panes, and each read waits its turn for the GIL behind the watcher's busy threads.
+    read = functools.cache(tmux.proc_stat)
     for i in listed:
-        pane = _open(i, panes)
+        pane = _open(i, panes, read)
         _read(i, panes, pane, i["pane"])
         i["pane"] = pane
     return panes
 
 
-def _open(i: dict, panes: dict) -> str | None:
+def _open(i: dict, panes: dict, read) -> str | None:
     """The pane i's meta.json names, while it is open and still that pane: an id from
     before a tmux restart names some other pane now."""
     if not (pane := panes.get(i["pane"])):
         return None
-    if made_in(pane, i["named"]):  # its own: its server noted, for after a respawn makes it
-        if (server := server_of(pane)) not in (None, i["server"]):  # young (made_in)
+    if made_in(pane, i["named"], None, read):  # its own: its server noted, for after a respawn
+        if (server := server_of(pane, read)) not in (None, i["server"]):  # makes it young
             annotate(i["folder"] / "meta.json", i["folder"].parent, "server", server,
                      i["inode"], was=i["server"])
         return i["pane"]
-    return i["pane"] if made_in(pane, i["named"], i["server"]) else None
+    return i["pane"] if made_in(pane, i["named"], i["server"], read) else None
 
 
 def _basis(panes: dict, pane: str | None, named: str | None) -> tuple:

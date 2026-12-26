@@ -8,6 +8,7 @@ to the session, so a human can stay attached at the same time.
 from __future__ import annotations
 
 import errno
+import functools
 import hashlib
 import logging
 import math
@@ -482,7 +483,9 @@ def _verified_server(skey: _SocketKey) -> _ServerIdentity | None:
     return None
 
 
-def _boot_id(*, strict: bool) -> str:
+def boot_id(*, strict: bool = True) -> str:
+    """The machine's boot id (/proc), read once; unreadable, OSError if `strict`, else
+    'nobootid'."""
     with _meta_lock:
         if _boot_id_cache:
             return _boot_id_cache[0]
@@ -611,7 +614,7 @@ def server_uid(*, strict: bool = False) -> str:
     servers and — the case that bit us — start before any exists. A pid CHANGE also
     re-derives: one tmux server is one identity."""
     global _server_uid  # noqa: PLW0603 - the documented cache this function exists to fill
-    boot = _boot_id(strict=strict)
+    boot = boot_id(strict=strict)
     skey = _socket_key()
     now = time.monotonic()
     with _meta_lock:
@@ -1628,9 +1631,14 @@ def running_pane(running: dict, birth: str | None = None) -> str | None:
 
 def started_at(ticks: str) -> float:
     """The wall-clock time of a /proc start time (proc_stat's [19], ticks after boot)."""
+    return _btime() + int(ticks) / os.sysconf("SC_CLK_TCK")
+
+
+@functools.cache
+def _btime() -> int:
+    """When this machine booted, read once: a scratch gallery asked it of every card."""
     with open("/proc/stat") as f:
-        btime = next(int(line.split()[1]) for line in f if line.startswith("btime "))
-    return btime + int(ticks) / os.sysconf("SC_CLK_TCK")
+        return next(int(line.split()[1]) for line in f if line.startswith("btime "))
 
 
 INTERPRETERS = ("bun", "node")  # an agent installed through npm or bun runs as one

@@ -595,6 +595,18 @@ def test_a_codex_pane_counts_through_a_linked_account_folder(tmp_path, monkeypat
     assert L.running_pane(entry, w, f"{tmp_path}/other") is None
 
 
+def test_one_look_over_many_codex_sessions_reads_each_panes_account_once(tmp_path, monkeypatch):
+    read = []
+    monkeypatch.setattr(L.plan_usage, "pane_env", lambda pid, _tool: read.append(pid) or {
+        "CODEX_HOME": str(tmp_path)})
+    w = SimpleNamespace(pane_birth=lambda p: p[1:], snapshots={},
+                        digest=lambda: [{"pane_id": f"%{n}", "tool": "codex"} for n in range(3)])
+    find = L.pane_finder(w)
+    for n in range(5):  # sessions no pane shows: every pane asked about each
+        find({"session_id": f"s{n}", "harness": "codex", "source": f"{tmp_path}/sessions/r.jsonl"})
+    assert sorted(read) == ["0", "1", "2"]
+
+
 def test_a_codex_session_is_asked_after_in_the_account_it_is_in(monkeypatch):
     asked = []
 

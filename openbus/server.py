@@ -3454,7 +3454,7 @@ if _scratch_dir:
         watcher = app.state.watcher
         states = list(watcher.states)
         return (states, accounts.report(states, watcher.pane_birth)["profiles"],
-                WEB_DIR / "m" / "style.css", lambda entry: live.running_pane(entry, watcher))
+                WEB_DIR / "m" / "style.css", live.pane_finder(watcher))
 
     def _republish(item: dict) -> None:
         scratch_publish.ready(Path(_scratch_dir), item["name"], WEB_DIR, app.state.push.sender.send)
@@ -3509,20 +3509,25 @@ if _scratch_dir:
 
     async def _keep_gallery() -> None:
         """Keep the gallery drawn (_redraw) from boot on, off the event loop, while scratch is
-        watched: without its index each check would scan the folder (visits draw then)."""
+        watched: without its index each check would scan the folder (visits draw then). The
+        first is drawn the moment the panes and scratch are read, so no visit waits on it."""
         while True:
-            await asyncio.sleep(2)
-            if app.state.watcher.booted() and (idx := _scratch_index()) and idx.active:
+            if up := app.state.watcher.booted() and (idx := _scratch_index()) and idx.active:
                 try:
                     await asyncio.to_thread(_redraw)
                 except Exception:
                     logger.warning("drawing the scratch gallery failed", exc_info=True)
+            await asyncio.sleep(2 if up else 0.1)
 
     def _drawn() -> tuple[tuple[str, str], list[dict] | None]:
         """The gallery as last drawn, and its tag: drawn now if it never was, or while scratch
         is not watched (no keeper then: each look reads the folder, as before, and the
-        listing it read comes along)."""
+        listing it read comes along). A draw under way (the keeper's first) is waited for,
+        not repeated."""
         watched = (idx := _scratch_index()) and idx.active
+        if watched and "drawn" not in _gallery:
+            with _drawing:  # its end
+                pass
         listed = None if watched and "drawn" in _gallery else _redraw()
         return _gallery["drawn"], listed
 
@@ -3605,7 +3610,7 @@ if _scratch_dir:
             return {"title": page.get("title"), "icon": page.get("icon")}
         watcher = app.state.watcher
         pane = scratch.maker(root, name, list(watcher.states),
-                             lambda entry: live.running_pane(entry, watcher)) or {}
+                             live.pane_finder(watcher)) or {}
         page = scratch.named(root, name) or scratch.named(scratch.archive(root), name) or {}
         return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
                 "about": scratch.about(root, name), "title": page.get("title"),
@@ -3667,7 +3672,7 @@ if _scratch_dir:
         pending=lambda name: scratch.placeholder(Path(_scratch_dir), name, _who),
         updating=lambda name: scratch.bar(
             Path(_scratch_dir), name, list(app.state.watcher.states),
-            lambda entry: live.running_pane(entry, app.state.watcher))))
+            live.pane_finder(app.state.watcher))))
 
 
 def _visited(kind: str, key: str) -> None:

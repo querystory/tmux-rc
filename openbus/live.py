@@ -467,7 +467,7 @@ def _scratch_index(watcher, *, fresh: bool = False) -> str:
     if fresh:
         listed.sort(key=lambda i: -(i["created"] if i.get("stamped") is None else i["stamped"]))
     listed = listed[:SCRATCH_INDEX]
-    scratch.resolve(listed, list(watcher.states), [], lambda e: running_pane(e, watcher),
+    scratch.resolve(listed, list(watcher.states), [], pane_finder(watcher),
                     wait=not fresh)  # read once a connection, so never half known
     digest = watcher.digest()
     panes = {d["pane_id"]: d for d in digest}
@@ -1352,29 +1352,42 @@ _resume_lock = asyncio.Lock()
 _resumed: dict[str, tuple[str, str, dict, str | None]] = {}
 
 
-def running_pane(entry: dict, watcher, account: str | None = None) -> str | None:
+def pane_finder(watcher):
+    """running_pane for one look over many sessions (a scratch gallery's cards): each
+    process's Codex config dir read once, not once a session for every Codex pane."""
+    home_of = functools.cache(_home_of)
+    return lambda entry: running_pane(entry, watcher, home_of=home_of)
+
+
+def running_pane(entry: dict, watcher, account: str | None = None, home_of=None) -> str | None:
     """The pane a running agent-history session is in, in THIS tmux server, or None.
     Blocking (it may ask tmux): the scratch gallery shares it. A Codex thread is in the pane
     showing it even when no process holds it (another CODEX_HOME's app-server has exited).
-    With `account`, the copy in that config dir is meant, whichever the index names."""
+    With `account`, the copy in that config dir is meant, whichever the index names.
+    `home_of`, _home_of or a cache of it (pane_finder)."""
+    home_of = home_of or _home_of
     running = entry.get("running") or {}
     pane = (at := running.get("tmux_pane")) and tmux.running_pane(running, watcher.pane_birth(at))
     if entry.get("harness") == "codex":
         home = account or (entry.get("source") or "").rpartition("/sessions/")[0]
         home = Path(plan_usage.canonical(home)).resolve() if home else None
         # agent-history pairs a client with a held thread by id alone: it may run the copy.
-        if not (pane and _codex_in(str(running["pid"]), home)):
-            pane = _codex_pane(watcher, entry, home)
+        if not (pane and _codex_in(str(running["pid"]), home, home_of)):
+            pane = _codex_pane(watcher, entry, home, home_of)
     return pane or None
 
 
-def _codex_in(pid: str | None, home: Path | None) -> bool:
-    """Whether the Codex at or under this process runs on `home`, through any link; None is any."""
-    return home is None or (bool(pid) and plan_usage.home(
-        "codex", plan_usage.pane_env(pid, "codex")).resolve() == home)
+def _home_of(pid: str) -> Path:
+    """The config dir the Codex at or under this process runs on, through any link."""
+    return plan_usage.home("codex", plan_usage.pane_env(pid, "codex")).resolve()
 
 
-def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
+def _codex_in(pid: str | None, home: Path | None, home_of=_home_of) -> bool:
+    """Whether the Codex at or under this process runs on `home`; None is any."""
+    return home is None or (bool(pid) and home_of(pid) == home)
+
+
+def _codex_pane(watcher, entry: dict, home: Path | None, home_of=_home_of) -> str | None:
     """The one watched Codex pane showing this thread: its id on the status bar, else its
     name (expunge.codex_thread). Codex's app-server daemon, not the terminal client, holds
     a thread's rollout, so the process that proves it's running names no pane. Only status
@@ -1384,7 +1397,8 @@ def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
     codex = {d["pane_id"]: d.get("title") or "" for d in watcher.digest()
              if d.get("tool") == "codex"}
     sid = entry["session_id"]
-    codex = {p: title for p, title in codex.items() if _codex_in(watcher.pane_birth(p), home)}
+    codex = {p: title for p, title in codex.items()
+             if _codex_in(watcher.pane_birth(p), home, home_of)}
     panes = {p for p in codex if sid in codex_status_segments(_screen(watcher, p))}
     if not panes and home:
         shown, names = codex_status_line(home), codex_names(home)
