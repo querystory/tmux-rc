@@ -3511,17 +3511,20 @@ if _scratch_dir:
 
     async def _keep_gallery() -> None:
         """Keep the gallery drawn (_redraw) from boot on, off the event loop, while scratch is
-        watched: without its index each check would scan the folder (visits draw then). Until
-        the panes and scratch are both read it checks ten times a second, and draws the first
-        page once they are: a visit before that draws it or waits for the draw under way
-        (_drawn), and every visit after is served the page as drawn."""
+        watched: without its index each check would scan the folder (visits draw then). It
+        waits for the index's first reading of scratch, checks ten times a second until the
+        panes are read and every two seconds after, so the first page is drawn as soon as
+        both are: a visit before that draws it or waits for the draw under way (_drawn), and
+        every visit after is served the page as drawn."""
+        if idx := _scratch_index():
+            await idx.wait_ready()
         while True:
-            if up := app.state.watcher.booted() and (idx := _scratch_index()) and idx.active:
+            if (booted := app.state.watcher.booted()) and (idx := _scratch_index()) and idx.active:
                 try:
                     await asyncio.to_thread(_redraw)
                 except Exception:
                     logger.warning("drawing the scratch gallery failed", exc_info=True)
-            await asyncio.sleep(2 if up else 0.1)
+            await asyncio.sleep(2 if booted else 0.1)
 
     def _drawn() -> tuple[tuple[str, str], list[dict] | None]:
         """The gallery as last drawn, and its tag: drawn now if it never was, or while scratch
