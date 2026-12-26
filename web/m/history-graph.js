@@ -265,7 +265,8 @@ export function view(stage, inset) {
     zoom(Math.hypot(a.x - b.x, a.y - b.y) / Math.hypot(a0.x - b0.x, a0.y - b0.y), (a0.x + b0.x) / 2 - r.left, (a0.y + b0.y) / 2 - r.top);
   });
   const up = e => { if (!pts.delete(e.pointerId)) return; if (!moved && !pts.size) select(on?.dataset?.i == null ? null : +on.dataset.i); begin(); };
-  stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+  stage.addEventListener('pointerup', up);
+  stage.addEventListener('pointercancel', e => { pts.delete(e.pointerId); begin(); }); // a cancelled touch selects nothing
   stage.addEventListener('wheel', e => { e.preventDefault(); const r = stage.getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
   // The keyboard's way through every session: arrows step through them biggest first, Escape closes.
   Object.assign(stage, { tabIndex: 0, role: 'application', ariaRoleDescription: 'session map', ariaLabel: 'Your sessions: arrow keys step through them, biggest first' });

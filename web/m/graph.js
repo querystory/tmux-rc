@@ -737,7 +737,7 @@ export function renderGraphView(root, panes, ctx) {
     };
     // Escape closes the radial's open card first, then full screen; an open menu's Esc (the filter's) closes just it.
     document.addEventListener('keydown', e => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]')) return; // an open drawer or sheet takes its own Escape
       const x = !root.classList.contains('sess') && root.isConnected && box.querySelector(':scope > .fg-pop .fg-x');
       if (x) { e.preventDefault(); x.click(); } else full(false);
     });
