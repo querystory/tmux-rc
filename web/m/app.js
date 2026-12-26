@@ -421,13 +421,14 @@ function leaveMissingPane(id) {
   const known = paneDeliverable(panes, id, launched);
   if (launched?.id === id) launched = null;
   if (!stillOnPane(location.hash, id) || (ending.has(id) && !ending.get(id).done)) return;
-  if (sending || holdsDraft(draft(id))) {
+  if (holdsPage(id)) {
     if (known) { panes = panes.filter((p) => p.pane_id !== id); render(); }
     return;
   }
   navigate(null, "summary", { mode: "replace" });
   notice("That pane isn't running.");
 }
+const holdsPage = (id) => sending || holdsDraft(draft(id));
 const holdsDraft = (value) => value.files.size > 0 || value.editor.textContent.length > 0;
 // Has the daemon's word on this pane settled, and is it that the pane is gone? Not while an
 // inventory is still loading (`booted`; a peer's pane waits on that machine's), nor for a pane
@@ -1988,7 +1989,7 @@ function showPanes() {
   for (const [id, e] of ending) if (!e.done && !listed.has(id)) panes.push({ ...e.pane, ending: e.label });
   noteSessions(panes);
 }
-const leavePane = (id) => { if (stillOnPane(location.hash, id) && !holdsDraft(draft(id))) navigate(null, "summary", { mode: "replace" }); };
+const leavePane = (id) => { if (stillOnPane(location.hash, id) && !holdsPage(id)) navigate(null, "summary", { mode: "replace" }); };
 // Kill or expunge a pane's window. The window as last seen is greyed while the request runs;
 // what then hides for good is what the server says it killed, since tmux listed those in the
 // kill's own command (a split moved in or out meanwhile is counted right). Errors are rethrown
@@ -3047,7 +3048,7 @@ async function openLaunched(id, draft, tab = "summary") {
   const mine = launched = { id };
   startState(); navigate(id, tab, { draft });
   while (await pause(2000), launched === mine) {
-    if (active === id) await request(paneUrl(id, "live")).catch((error) => { if (error.status === 404 && launched === mine) leaveMissingPane(id); });
+    if (active === id && !document.hidden) await request(paneUrl(id, "live")).catch((error) => { if (error.status === 404 && launched === mine) leaveMissingPane(id); });
   }
 }
 async function launchWindow(launcher, button) {

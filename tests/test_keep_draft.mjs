@@ -18,7 +18,7 @@ async function launched(viewport = demo.PHONE) {
   const page = await api.open(viewport, "light", "", undefined, async (p) => {
     let n = 1000;
     await p.route("**/api/state*", async (r) => {
-      do await new Promise((done) => setTimeout(done, 200)); while (fake.held); // a long poll
+      for (let i = 0; !i || fake.held && i < 100; i++) await new Promise((done) => setTimeout(done, 200)); // a long poll
       const data = await fetch(`${api.base}/api/state`).then((d) => d.json()).catch(() => null); // the test ended meanwhile
       if (!data) return;
       if (fake.listed) data.panes.push({ ...data.panes[0], pane_id: "%99", title: "Seed drawers", question: null, activity: "idle", secret: !!fake.secret });
