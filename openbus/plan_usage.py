@@ -72,15 +72,20 @@ def home(provider: str, env: dict) -> Path:
     return Path(canonical(env.get(ENV[provider]) or str(default)))
 
 
+def _iter_agents(pid: str, tool: str):
+    for p in tmux.processes(pid):
+        if tmux.proc_read(p, "comm").strip() == tool or tmux.program(p) == tool:
+            yield p
+
+
 def _agent(pid: str, tool: str) -> str:
     """The tool's own process under the pane, by name or the script bun/node runs, else the
     pane's (an inline `VAR=… tool` sets VAR only in the tool's process)."""
-    return next(iter(_agents(pid, tool)), pid)
+    return next(_iter_agents(pid, tool), pid)
 
 
 def _agents(pid: str, tool: str) -> list[str]:
-    return [p for p in tmux.processes(pid)
-            if tool in (tmux.proc_read(p, "comm").strip(), tmux.program(p))]
+    return list(_iter_agents(pid, tool))
 
 
 def personal_agy(pid: str) -> bool:
