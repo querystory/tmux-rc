@@ -350,8 +350,11 @@ def test_only_observations_skip_the_commit_fsync(tmp_path, monkeypatch):
 
     monkeypatch.setattr(History, "connect", connect)
     h.record([pane()], "s", 600)
+    h.save_checkpoints([{"uid": "s:%1:5", "server": "s", "fp": "x", "idle_since": None,
+                         "card": None, "last_activity_at": 600.0}], now=600)
     h.delete_checkpoints(["s:%1:5"])  # what an expunge confirms
-    assert levels == [1, 2]  # NORMAL, then FULL
+    assert levels == [1, 1, 2]  # NORMAL for the observations, FULL for the deletion
+    assert h.load_checkpoints() == {}
 
 
 def test_legacy_snapshot_migration_preserves_history_and_gaps(tmp_path):
