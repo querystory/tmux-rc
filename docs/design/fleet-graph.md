@@ -180,28 +180,33 @@ repository" until the next scan, at most a quarter of an hour later. Running a s
 lookup per pane on every poll was rejected: it would put subprocesses on the hot path for a
 view that is opened now and then.
 
-## Live and History
+## Live and History, radial or sessions
 
-The card and the view switch between two modes. Live is the graph above: the panes open now.
-History is the picture `tmux-rc history-graph` draws (docs/history-graph.md): your sessions of
-the last days, you and your agents on top, a circle per session packed with its repository's
-(the headless runs on one branch fold into one pale circle, as the CLI's chart folds them).
-The card's range menu keeps its place and changes meaning with the mode: panes idle within, or
-days of sessions. It is a menu, not four buttons, so the title, the switch, the range and
-Details share one row on a phone.
+The card and the view switch between two modes. Live is the panes open now; History is your
+agent sessions of the last days, the picture `tmux-rc history-graph` draws (docs/history-graph.md).
+Either can be drawn as the radial above or as the sessions picture: you and your agents in
+boxes on top, a circle per session packed with its group's. Live starts as the radial and
+History as the picture, because each reads best that way at its usual size, but the range
+menu's "Draw as" group switches either. The style lives in that menu, not a row of its own,
+so the card's title, the switch, the menu and Details share one line on a phone.
 
-History keeps the radial layout out on purpose. A week is hundreds of sessions, nine tenths of
-them started by an agent, and the radial's labels and arcs need a pane to be worth a label;
-packed circles keep the count readable at that scale. One layout for both modes was mocked and
-rejected: a dozen live panes packed as circles say less than the radial's states and arcs. So
-was a timeline of sessions: lanes of a busy repository turn into a solid bar within a week.
+Radial History draws only the sessions you typed into, as idle panes faded by age. A week is
+hundreds of sessions, nine in ten an agent's, and a radial of a thousand reads as a smudge; the
+sessions picture is where the agents' sessions are. A timeline (a lane per repository, time
+along the bottom) was mocked and rejected: a busy repository's lane turns into a solid bar
+within a week.
+
+The sessions picture groups its circles by repository, worktree or tool, and its top row shows
+who started each session, each account (named by its config dir, so never an email) or each
+tool; boxes are as wide as their share and the smallest fold into Other. The app's account and
+agent filters scope History as they scope the panes: each session carries the config dir it was
+written in, which is what an account is in the app.
 
 The server sends the sessions and their links (`/api/history-graph`), and the app lays them
-out, at the width it has: the same packing at card width and at full screen, which a fixed
+out at the width it has, so the same data draws at card width and full screen, which a fixed
 SVG from the server could not do. Circles shrink together until their area fits the space, so
 one repository of hundreds cannot push the rest off the card, and titles are placed in screen
-space where they cover no circle and no other title, or wait for a closer zoom. The card names
-three sessions by number with their titles in a key underneath for the same reason.
+space where they cover no circle and no other title, or wait for a closer zoom.
 
 ## Deferred
 
