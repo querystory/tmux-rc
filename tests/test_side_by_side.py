@@ -903,7 +903,7 @@ def test_a_branch_is_pushable_where_there_is_a_remote_it_is_not_on(client, repo,
     assert sbs.facts(run, 1)["pushable"] is False
     git(repo, "init", "-q", "--bare", str(tmp_path / "far"))
     git(repo, "remote", "add", "origin", str(tmp_path / "far"))
-    looks, daemon = [], os.environ["PATH"]  # a look's git calls share one ask for tmux's PATH
+    looks, daemon = [], os.environ.get("PATH") or os.defpath  # one ask of tmux per look
     real, at = subprocess.run, shutil.which("git")
     def on(m, path, ask):  # every git call of a look runs on `path`, after one `ask` of tmux
         m.setattr(T, "server_path", lambda: looks.append(1) or ask)
@@ -915,10 +915,11 @@ def test_a_branch_is_pushable_where_there_is_a_remote_it_is_not_on(client, repo,
         assert sbs.facts(run, 1)["pushable"] is True
     git(repo, "push", "-q", "origin", run["entries"][1]["branch"])
     with monkeypatch.context() as m:  # tmux can't say: the daemon's own
+        m.setenv("PATH", daemon)
         on(m, daemon, None)
         assert sbs.facts(run, 1)["pushable"] is False
     with monkeypatch.context() as m:  # nor can the daemon: git gets none
-        m.delenv("PATH")
+        m.delenv("PATH", raising=False)
         on(m, None, None)
         assert sbs.facts(run, 1)["pushable"] is False
     assert len(looks) == 3
