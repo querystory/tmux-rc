@@ -2355,7 +2355,7 @@ const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal be
 async function compose(id, value, birth, fields = {}) {
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && rawNeedsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
-  const secret = value === $("secret"), sent = secret ? value.value : value.segments();
+  const secret = value === $("secret"), sent = secret ? value.value : value.segments(), typedFor = value.birth;
   if (secret) value.value = "";
   else value.replace([]);
   sending = true;
@@ -2380,7 +2380,7 @@ async function compose(id, value, birth, fields = {}) {
     // The viewer's composer keeps its own.
     const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
     if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
-    else owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
+    else { owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]); owner.birth = typedFor; } // still that pane's
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
     // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
     // into the composer it came from (not a scratch message, whose page and screenshot can

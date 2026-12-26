@@ -12,7 +12,7 @@ after(() => api?.close());
 
 // The fleet with births (the demo has none), a plain pane to type in, and a new app version.
 async function open(broken = false) {
-  const fake = { birth: 7, secret: false, hidden: false, booted: true, partial: 0, version: null, id: null };
+  const fake = { birth: 7, secret: false, hidden: false, booted: true, sent: 0, version: null, id: null };
   const page = await api.open(demo.WIDE, "light", "", undefined, async (p) => {
     let n = 1000;
     await p.route("**/api/state*", async (r) => {
@@ -26,7 +26,7 @@ async function open(broken = false) {
       Object.assign(pane, { birth: fake.birth, secret: fake.secret });
       if (fake.hidden) data.panes.splice(data.panes.indexOf(pane), 1);
       await r.fulfill({ json: { ...data, booted: !partial, version: ++n } }).catch(() => {});
-      if (partial) fake.partial++;
+      fake.sent++;
     });
     await p.route("**/api/version", async (r) => { const d = await r.fetch().then((x) => x.json()).catch(() => null); if (d) await r.fulfill({ json: { ...d, version: fake.version || d.version } }).catch(() => {}); });
     // The fake clock leaves no word on how a page was started: a window named for it says.
@@ -47,6 +47,12 @@ async function type(page) {
 }
 const back = (page, want = PROMPT) => page.waitForFunction((t) => document.getElementById("reply").innerText.trim() === t, want);
 const listed = (page) => page.waitForFunction(() => document.getElementById("send").dataset.why !== "This pane is not available right now." && document.getElementById("connection").classList.contains("online"));
+// The page has read a list as `fake` now has it: one answer may be on its way, the next is so,
+// and a third means that one was read.
+async function caughtUp(page, fake) {
+  const from = fake.sent;
+  for (let i = 0; fake.sent < from + 3; i++) { assert.ok(i < 200, "the page stopped asking"); await page.waitForTimeout(100); }
+}
 const stored = (page) => page.evaluate(() => sessionStorage.getItem("tmuxrc-drafts"));
 
 test("Reload brings a typed draft back without asking, and never reloads by itself over it", { skip }, async () => {
@@ -79,8 +85,7 @@ test("a draft waits for a slow list, joins what was typed meanwhile, and never r
   await page.waitForTimeout(500);
   assert.equal(await page.textContent("#reply"), "Twice.");
   fake.hidden = true; fake.booted = false; fake.held = false; // a list still loading
-  for (let i = 0; fake.partial < 2 && i < 100; i++) await page.waitForTimeout(100); // asked again: the first was read
-  assert.ok(fake.partial >= 2);
+  await caughtUp(page, fake);
   assert.equal(await page.textContent("#reply"), "Twice.");
   fake.hidden = false; fake.booted = true;
   await back(page, `${PROMPT}\nTwice.`);
@@ -89,17 +94,29 @@ test("a draft waits for a slow list, joins what was typed meanwhile, and never r
   // The id is another agent's now, seen by this page before it reloads or not.
   for (const seen of [true, false]) {
     fake.birth++;
-    if (seen) await page.waitForTimeout(1000);
+    if (seen) await caughtUp(page, fake);
     await page.reload(); await listed(page); await page.waitForTimeout(500);
     assert.equal(await page.textContent("#reply"), "");
     await type(page);
   }
   // Emptied and typed again, with no new list between: text for the pane now listed.
-  fake.birth++; await page.waitForTimeout(1000); fake.held = true; await page.waitForTimeout(500);
+  fake.birth++; await caughtUp(page, fake); fake.held = true; await page.waitForTimeout(500);
   await page.click("#reply"); await page.keyboard.press("Control+A"); await page.keyboard.press("Delete");
   await type(page);
   fake.held = false;
   await page.reload(); await back(page);
+  await page.context().close();
+});
+
+test("a message refused after its pane was replaced is still the old pane's", { skip }, async () => {
+  const { page, fake } = await open();
+  await type(page);
+  fake.birth++; await caughtUp(page, fake);
+  await page.route("**/compose", (r) => r.fulfill({ status: 409, json: { detail: "the pane changed" } }));
+  await page.click("#send"); await back(page);
+  await page.waitForFunction(() => /Draft kept/.test(document.getElementById("notice").textContent));
+  await page.reload(); await listed(page); await page.waitForTimeout(500);
+  assert.equal(await page.textContent("#reply"), "");
   await page.context().close();
 });
 
