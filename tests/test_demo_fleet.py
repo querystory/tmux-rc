@@ -69,11 +69,12 @@ def test_history_fills_the_chart(tmp_path):
 
 def test_only_the_suites_demos_get_blank_thumbnails(tmp_path, monkeypatch):
     """A render that fails leaves no thumbnail, so a published shot's check still sees it."""
-    for thumbs in ("shot", "blank"):
-        monkeypatch.setenv("TMUXRC_DEMO_THUMBS", thumbs)
+    monkeypatch.delenv("TMUXRC_DEMO_THUMBS", raising=False)  # as for a published shot
+    for thumbs in ("unset", "blank"):
         (root := tmp_path / thumbs).mkdir()
         demo.seed_scratch(root)
         assert {(f / "thumb.webp").exists() for f in root.iterdir()} == {thumbs == "blank"}
+        monkeypatch.setenv("TMUXRC_DEMO_THUMBS", "blank")
 
 
 def test_plan_usage_reads_like_a_typical_day(tmp_path):
