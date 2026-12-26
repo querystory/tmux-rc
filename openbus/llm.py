@@ -18,7 +18,8 @@ import stat
 import threading
 import time
 from concurrent.futures import Future
-from contextlib import suppress
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from functools import cache, partial
 from http.client import HTTPException
 
@@ -47,12 +48,14 @@ def genai_types():
 
 # Gemini 3.1 Flash Lite — cheap/fast, strong at reading terminal text & screenshots.
 # Override with TMUXRC_GEMINI_MODEL if a newer flash-lite ships.
-_MODEL = os.environ.get("TMUXRC_GEMINI_MODEL", "gemini-3.1-flash-lite")
+DEFAULT_MODEL = "gemini-3.1-flash-lite"
+_MODEL = os.environ.get("TMUXRC_GEMINI_MODEL", DEFAULT_MODEL)
 # Flash-Lite pricing (USD per 1M tokens); override if it changes. These defaults were
 # 2.5-flash-lite's prices ($0.10/$0.40) long after the model moved to 3.1 — every cost
 # this daemon ever reported was ~2.5x under reality. Cached input bills at 10% of list.
-_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", "0.25"))
-_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "1.50"))
+DEFAULT_RATES = (0.25, 1.50)
+_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", DEFAULT_RATES[0]))
+_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", DEFAULT_RATES[1]))
 # The list prices of a model a call may name in place of _MODEL, each from when it applies: its
 # cost is its own, never _MODEL's. (from, USD per 1M tokens in, out); ai.google.dev, Dec 2026.
 QUALITY = "gemini-3.8-flash"
@@ -118,20 +121,76 @@ def usage_totals() -> dict:
 # starts over; the first full one is kept aside, since it may be a log that was there before,
 # which is not ours to drop.
 _TRACE_LOG = os.environ.get("TMUXRC_LLM_LOG", "")
+# Replay capture (scripts/llm_replay.py): off unless TMUXRC_LLM_CAPTURE names a file. One JSON
+# line per call with the whole input, so a candidate prompt or model can rerun it; kept like
+# the trace. A system prompt is written once per file, as {"prompt": id, "system": text}.
+# Only the daemon turns it on (start_capture): Expunge can't reach another process's calls.
+_CAPTURE = ""
+_captured: set[str] = set()  # prompt ids already in the capture file
 _TRACE_ASIDE = ".1"
 _TRACE_MAX = 20_000_000
 _trace_lock = threading.Lock()
 _trace_epoch = 0  # bumped by clear_trace, so a call already in flight then writes nothing
 
 
+def start_capture() -> None:
+    global _CAPTURE  # noqa: PLW0603 - set once, at daemon start
+    _CAPTURE = os.environ.get("TMUXRC_LLM_CAPTURE", "")
+
+
+def trace_epoch() -> int:
+    """For work queued now and sent later: a clear in between keeps it out of the logs. Inside
+    dated(), the epoch when that block began."""
+    since = _since.get()
+    return _trace_epoch if since is None else since
+
+
+_since: ContextVar[int | None] = ContextVar("since", default=None)
+
+
+@contextmanager
+def dated():
+    """Calls in this block log only if nothing was cleared since it began: the text they send
+    may have been gathered before an Expunge. Nested, the outer block's epoch holds."""
+    token = _since.set(trace_epoch())
+    try:
+        yield
+    finally:
+        _since.reset(token)
+
+
+def destination(endpoint) -> str:
+    """Where a call goes, so a replay can go to the same place. A URL is hashed: a gateway's
+    may carry a credential, which has no place in the capture."""
+    def hashed(url: str) -> str:
+        return url and hashlib.sha256(url.encode()).hexdigest()[:16]
+
+    if endpoint is not None:
+        return f"{endpoint.api}:{hashed(endpoint.base_url.geturl())}"
+    if provider() == "vertex":
+        return (f"vertex:{os.environ['GOOGLE_CLOUD_PROJECT']}:"
+                f"{os.environ.get('VERTEX_AI_REGION_GEMINI', 'global')}:"
+                f"{hashed(os.environ.get('GOOGLE_VERTEX_BASE_URL', ''))}")
+    # The SDK's own overrides, both.
+    return f"gemini-api:{hashed(os.environ.get('GOOGLE_GEMINI_BASE_URL', ''))}"
+
+
+def _vet(fd: int, path: str, flags: int) -> None:
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):  # a FIFO would hand the text to its reader
+        raise OSError(f"{path} is not a regular file")
+    if flags & (os.O_WRONLY | os.O_RDWR):
+        os.fchmod(fd, 0o600)  # a file that already existed kept its own mode
+    elif info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        # A reader leaves the mode alone, and sends on what it reads: only the user's words.
+        raise OSError(f"{path} belongs to, or can be written by, another user")
+
+
 def _owner_only(path: str, flags: int) -> int:
     # Nonblocking: opening a FIFO planted at the path would wait for a reader, lock held.
     fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-    if not stat.S_ISREG(os.fstat(fd).st_mode):  # a FIFO would hand the text to its reader
-        os.close(fd)
-        raise OSError(f"{path} is not a regular file")
     try:
-        os.fchmod(fd, 0o600)  # a file that already existed kept its own mode
+        _vet(fd, path, flags)
     except OSError:
         os.close(fd)
         raise
@@ -146,31 +205,67 @@ def _start_over(path: str) -> None:
     os.unlink(path)
 
 
+def _append(path: str, epoch: int, lines) -> bool:
+    """Append `lines(fresh)` to `path`, fresh when the file starts empty. False on failure."""
+    with _trace_lock:
+        try:
+            if epoch != _trace_epoch:
+                return True  # cleared since the call began: nothing is owed
+            size = os.lstat(path).st_size if os.path.lexists(path) else 0
+            if size > _TRACE_MAX:
+                _start_over(path)
+                size = 0
+            with open(path, "a+", errors="backslashreplace", opener=_owner_only) as f:
+                if size and os.pread(f.fileno(), 1, size - 1) != b"\n":
+                    f.write("\n")  # end a line a failed write cut off
+                f.writelines(lines(size == 0))
+        except OSError as e:
+            logger.warning("LLM log %s not written: %s", path, e)
+            if path == _CAPTURE:
+                # A prompt may be missing from the file: write each again. Under the lock,
+                # or the next capture would find its prompt listed and write a call without it.
+                _captured.clear()
+            return False
+    return True
+
+
 def _trace(epoch: int, *lines: str) -> None:
     if not _TRACE_LOG:
         return
     stamp = logging.Formatter().formatTime(logging.makeLogRecord({}))
-    try:
-        with _trace_lock:
-            if epoch != _trace_epoch:
-                return
-            if os.path.lexists(_TRACE_LOG) and os.lstat(_TRACE_LOG).st_size > _TRACE_MAX:
-                _start_over(_TRACE_LOG)
-            with open(_TRACE_LOG, "a", errors="backslashreplace", opener=_owner_only) as f:
-                f.writelines(f"{stamp} {line}\n" for line in lines)
-    except OSError as e:
-        logger.warning("LLM trace log not written: %s", e)
+    _append(_TRACE_LOG, epoch, lambda _: (f"{stamp} {line}\n" for line in lines))
+
+
+def _capture(epoch: int, kind: str, endpoint, model: str, system: str | None, text: str,
+             thinking: str | None, output, usage) -> None:
+    if not _CAPTURE:
+        return
+    dest = destination(endpoint)
+    pid = None if system is None else hashlib.sha256(system.encode()).hexdigest()[:16]
+
+    def lines(fresh: bool):
+        if fresh:
+            _captured.clear()
+        if pid is not None and pid not in _captured:
+            _captured.add(pid)
+            yield json.dumps({"prompt": pid, "system": system}) + "\n"
+        yield json.dumps({"ts": time.time(), "kind": kind, "dest": dest, "model": model,
+                          "prompt": pid, "text": text, "thinking": thinking, "output": output,
+                          "usage": usage}) + "\n"
+
+    _append(_CAPTURE, epoch, lines)
 
 
 def clear_trace() -> bool:
-    """Empty the trace log, and the one kept aside, for Expunge. Both go whole: an entry is
-    a tail of a screen, which doesn't say which session it came from. False if the text may
-    still be there."""
+    """Empty the trace log and replay capture, and the ones kept aside, for Expunge. They go
+    whole: an entry is a screen, which doesn't say which session it came from. False if the
+    text may still be there."""
     global _trace_epoch  # noqa: PLW0603 - one counter for the one log, under its lock
     cleared = True
     with _trace_lock:
         _trace_epoch += 1
-        for path in (_TRACE_LOG, _TRACE_LOG + _TRACE_ASIDE) if _TRACE_LOG else ():
+        for path in (p + aside for p in (_TRACE_LOG, _CAPTURE) if p
+                     for aside in ("", _TRACE_ASIDE)):
             try:
                 with open(path, "r+", opener=_owner_only) as f:  # never creates it
                     f.truncate(0)
@@ -1003,6 +1098,21 @@ def _complete(
     return answer, usage
 
 
+def _ask(endpoint, system: str | None, text: str, epoch: int | None = None, *,
+         image_png: bytes | None = None, thinking: str | None = None):
+    """(answer, usage): the parsed object under a system prompt, else one plain line."""
+    answer, usage = _complete(endpoint, system, text, image_png=image_png, thinking=thinking)
+    if system is None:
+        return answer.strip()[:200], usage
+    if endpoint is not None and endpoint.api == "anthropic":
+        answer = _unwrap_json_fence(answer)
+    try:
+        return _parse_json(answer, epoch), usage
+    except ValueError as e:  # billed all the same: the caller records it
+        e.usage = usage
+        raise
+
+
 def _success(t0: float) -> None:
     with _backoff_lock:
         if _backoff["armed"] < t0:
@@ -1035,16 +1145,25 @@ def _unwrap_json_fence(text: str) -> str:
 _THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
 
 
-def _thinking_config(thinking: str | None, types):
-    """A Gemini thinking level from `thinking`, else TMUXRC_LLM_THINKING; unset sends none.
-    No zero budget: Google warns it can fail Gemini 3 calls, and minimal is the floor."""
+def _thinking(thinking: str | None, endpoint=None) -> str:
+    """The level a structured call sends: `thinking`, else TMUXRC_LLM_THINKING; "" for none, as
+    a compatible `endpoint` always gets. Resolved before a call, so its capture names what was
+    sent and a replay never inherits a different environment's."""
+    if endpoint is not None:
+        return ""
     raw = os.environ.get("TMUXRC_LLM_THINKING") if thinking is None else thinking
     val = (raw or "").strip().lower()
-    if val in _THINKING_LEVELS:
-        return types.ThinkingConfig(thinking_level=val)
-    if val:
+    if val and val not in _THINKING_LEVELS:
         logger.warning("Ignoring unknown thinking setting %r", raw)
-    return None
+        return ""
+    return val
+
+
+def _thinking_config(thinking: str | None, types):
+    """A Gemini thinking level (see _thinking), or None to send none. No zero budget: Google
+    warns it can fail Gemini 3 calls, and minimal is the floor."""
+    level = _thinking(thinking)
+    return types.ThinkingConfig(thinking_level=level) if level else None
 
 
 def classify_text(
@@ -1056,11 +1175,13 @@ def classify_text(
     pane_label: str = "",
     kind: str = "parse",
     thinking: str | None = None,
+    epoch: int | None = None,
 ) -> dict | None:
     """Send pane text (and optionally a screenshot) to the classifier. Returns the parsed
     dict, or None on any failure (caller falls back). `changed` and the pane's stable
     `pane_uid`/`pane_label` pass through to the benchmark record. `thinking` caps a
-    thinking model's effort on the Gemini route; a compatible endpoint ignores it."""
+    thinking model's effort on the Gemini route; a compatible endpoint ignores it. `epoch`
+    (trace_epoch) dates text gathered earlier, so a clear since then keeps it out of the logs."""
     if os.environ.get("TMUXRC_NO_LLM") == "1":
         return None
     wait, t0 = _admit()
@@ -1072,17 +1193,15 @@ def classify_text(
     # Which pane, and which exact payload: the tail alone is the same auto-mode trailer on
     # every call, so it can't tell one call from another or spot a resend.
     # The uid too: split panes share a window label.
-    epoch = _trace_epoch
+    epoch = trace_epoch() if epoch is None else epoch
     who = pane_label
     backend, model, usage = "configuration", None, None
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
+        thinking = _thinking(thinking, endpoint)
         who = f"{pane_label} {pane_uid} {hashlib.sha256(text.encode()).hexdigest()[:12]}"
-        answer, usage = _complete(endpoint, system, text, image_png=image_png, thinking=thinking)
-        if endpoint is not None and endpoint.api == "anthropic":
-            answer = _unwrap_json_fence(answer)
-        result = _parse_json(answer, epoch)
+        result, usage = _ask(endpoint, system, text, epoch, image_png=image_png, thinking=thinking)
         _trace(epoch, f"IN{'+img' if image_png else ''} [{who}]: {text[-500:]!r}",
                f"OUT: {json.dumps(result)}")
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
@@ -1098,6 +1217,8 @@ def classify_text(
             )
         return None
     _record(usage, backend, model, kind)
+    if image_png is None:  # a screenshot call can't be replayed from text
+        _capture(epoch, kind, endpoint, model, system, text, thinking, result, usage)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _emit(
         text, result, time.time() - t0, usage, changed, pane_uid, pane_label, None,
@@ -1114,7 +1235,7 @@ def ask(system: str, text: str, *, kind: str, model: str | None = None,
     classify_text's, its failures are told to who asked: they say nothing of the panes' model,
     so they neither pause the panes' calls nor show as theirs, and a pause of those does not
     stop it. `timeout`: a long input may need longer than a pane read."""
-    t0, epoch = time.time(), _trace_epoch
+    t0, epoch = time.time(), trace_epoch()
     backend, used, usage = "configuration", model, None
     try:
         endpoint = llm_compatible.classifier_endpoint()
@@ -1155,7 +1276,7 @@ def summarize_events(event_texts: list[str]) -> str | None:
 
 def one_sentence(prompt: str, kind: str = "summary") -> str | None:
     """The model's one-line answer to `prompt` as plain text, or None on failure. Cheap: no
-    schema, tiny output. `kind` names the feature in the metrics log."""
+    schema, tiny output. `kind` names the feature in the metrics log and the replay capture."""
     if os.environ.get("TMUXRC_NO_LLM") == "1":
         return None
     wait, t0 = _admit()
@@ -1164,21 +1285,22 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
     prompt += summary_language_prompt("the sentence")
     if wait > 0:
         return None  # skip while rate-limited — same gate as classify_text
-    epoch = _trace_epoch
+    epoch = trace_epoch()
     backend = "configuration"
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
-        answer, usage = _complete(endpoint, None, prompt)
+        answer, usage = _ask(endpoint, None, prompt)
     except Exception as e:  # noqa: BLE001
         if billed := getattr(e, "usage", None):
             _record(billed, backend, model, kind)
         _failure(e, t0, backend, kind, epoch)
         return None
     _record(usage, backend, model, kind)
+    _capture(epoch, kind, endpoint, model, None, prompt, "", answer, usage)  # sends no thinking
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _success(t0)
-    return answer.strip()[:200]
+    return answer
 
 
 def rates(model: str | None = None) -> tuple[float, float]:
@@ -1199,9 +1321,11 @@ def _tokens_cost(resp, model: str | None = None) -> tuple[int, int, int, float]:
     # Thinking is billed as output, and a thinking model spends most of its output there.
     out_tok = (getattr(u, "candidates_token_count", 0) or 0) + (
         getattr(u, "thoughts_token_count", 0) or 0)
-    per_in, per_out = rates(model)
-    cost = ((in_tok - cached) + cached * 0.1) / 1e6 * per_in + out_tok / 1e6 * per_out
-    return in_tok, cached, out_tok, cost
+    return in_tok, cached, out_tok, gemini_cost(in_tok, cached, out_tok, rates(model))
+
+
+def gemini_cost(in_tok: int, cached: int, out_tok: int, per_m: tuple[float, float]) -> float:
+    return ((in_tok - cached) + cached * 0.1) / 1e6 * per_m[0] + out_tok / 1e6 * per_m[1]
 
 
 def _log_usage(kind: str, backend: str, model: str, usage) -> None:

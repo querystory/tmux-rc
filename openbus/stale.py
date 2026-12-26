@@ -98,7 +98,7 @@ def verdict(facts: dict, said: dict) -> dict | None:
             return None
         _asked[sid] = (key, float("inf"))  # queued: never twice, however long the queue
     try:
-        _pool.submit(_judge, sid, key, facts["transcript"], said, prs)
+        _pool.submit(_judge, sid, key, facts["transcript"], said, prs, llm.trace_epoch())
     except RuntimeError:  # shut down (close): nothing more is judged
         pass
     return None
@@ -114,9 +114,9 @@ def evidence(path: str, said: dict, prs: list[dict]) -> str:
             f"\n\nPULL REQUESTS:\n{listed}\n\nLAST TURNS:\n{turns}")
 
 
-def _judge(sid: str, key: list, path: str, said: dict, prs: list[dict]) -> None:
+def _judge(sid: str, key: list, path: str, said: dict, prs: list[dict], epoch: int) -> None:
     out = llm.classify_text(_load_prompt("stale_prompt.txt"), evidence(path, said, prs),
-                            kind="stale")
+                            kind="stale", epoch=epoch)  # asked before an Expunge: no logs
     if not isinstance(out, dict):
         with _LOCK:
             if _asked.get(sid, (None,))[0] == key:  # not a newer judging queued since

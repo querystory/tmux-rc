@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from openbus import google_quota, push, tmux, transcript, watcher
+from openbus import google_quota, llm, push, tmux, transcript, watcher
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -43,6 +43,8 @@ def _vertex_project(monkeypatch):
     monkeypatch.delenv("TMUXRC_SUMMARY_LANGUAGE", raising=False)  # nor the dev's summary language
     monkeypatch.delenv("TMUXRC_PR_EXPORT", raising=False)  # nor the dev's pull requests
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")  # nor recordings in the dev's state dir
+    monkeypatch.delenv("TMUXRC_LLM_CAPTURE", raising=False)  # nor the dev's replay capture
+    monkeypatch.setattr(llm, "_CAPTURE", "")
 
 
 @pytest.fixture(autouse=True)
