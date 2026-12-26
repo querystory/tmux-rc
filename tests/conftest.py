@@ -4,6 +4,9 @@ import sys
 
 import pytest
 
+# Before openbus.llm is imported: the suite's model calls never land in the dev's ledger.
+os.environ["TMUXRC_METRICS_LOG"] = os.devnull
+
 from openbus import google_quota, push, tmux, transcript, watcher
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of

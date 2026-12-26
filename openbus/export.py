@@ -124,6 +124,12 @@ def _missing(error: OSError) -> None:
         raise error
 
 
+def _local() -> list:
+    """What stays this host's own, never archived nor replaced by an import: the user's voice, the
+    cost ledger."""
+    return [(live_record.root(), None), (Path(config.metrics_log()), None)]
+
+
 def _entries(parts=PARTS):
     """(part, archive name, path) of every file, dir and link an archive of `parts` can
     hold: an agent dir without its caches, its sign-in as a credential, and each place
@@ -138,12 +144,13 @@ def _entries(parts=PARTS):
         (p.resolve(), str(p)) for p in logins[1:] if p.is_symlink()  # not another login
         and p.resolve() not in {q.resolve() for q in logins if not q.is_symlink()}] + [
         (b.with_name(b.name + s), None) for b in (db, db.resolve())  # snapshotted
-        for s in ("", "-wal", "-shm")] + [(live_record.root(), None)])  # the user's voice: never
+        for s in ("", "-wal", "-shm")] + _local())
     inodes = {_inode(p) for p in logins} - {None}  # a login's other names: the login's too
+    local = {_inode(p) for p, _ in _local()} - {None}  # and the ledger's: never archived
     for part, name, at in _roots():
         root = at.resolve()  # a linked root: what it links to
         if part not in parts or not os.path.lexists(at) or ".pre-import-" in at.name \
-                or not _own(name, root, owner) or _aliases(_part(part, name), root, inodes) \
+                or not _own(name, root, owner) or _aliases(_part(part, name), root, inodes, local) \
                 or (name.startswith("data/") and _within(at, owner)):
             continue
         yield _part(part, name), name, root
@@ -154,7 +161,7 @@ def _entries(parts=PARTS):
                 arc = f"{name}/{path.relative_to(root)}"
                 kind = _part(part, arc)  # a linked sign-in goes as what it links to
                 if (part == "agents" and top and child in CACHES) or ".pre-import-" in child \
-                        or not _own(name, path, owner) or _aliases(kind, path, inodes):
+                        or not _own(name, path, owner) or _aliases(kind, path, inodes, local):
                     continue
                 kept.append(child)
                 yield kind, arc, path.resolve() if kind != part else path
@@ -177,10 +184,11 @@ def _inode(path: Path):
     return None
 
 
-def _aliases(kind: str, path: Path, inodes: set) -> bool:
+def _aliases(kind: str, path: Path, inodes: set, local: set) -> bool:
     """Whether `path`, going as part `kind`, is a login's file under a name that is no
-    agent's sign-in: a hard link to it."""
-    return kind != "secrets" and path.is_file() and _inode(path) in inodes
+    agent's sign-in, or in any part a file this host keeps (_local): a hard link to it."""
+    at = path.is_file() and _inode(path)
+    return at in local or (kind != "secrets" and at in inodes)
 
 
 def _db() -> Path:
@@ -442,7 +450,7 @@ def restore(src) -> list[str]:
         owner = _owners([(p, n) for n, p in where.items()] + [
             (d, f"agents/{d.name}" if d.parent == Path(home) else None) for d in _agent_dirs()]
             + [(b.with_name(b.name + s), "history.sqlite3") for b in (db, db.resolve())
-               for s in ("-wal", "-shm")] + [(live_record.root(), None)])  # never the archive's
+               for s in ("-wal", "-shm")] + _local())  # never the archive's
         keep = sorted(owner, key=lambda p: len(p.parts))
         # as named, through linked dirs, and itself resolved: a place nests in a swap however
         # it is reached; outermost first: a dir kept carries what is kept inside it
