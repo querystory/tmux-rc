@@ -51,10 +51,10 @@ PANEL = f"""▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ◐ med
 PANE = Pane("work", "0", "claude", "0", "%0", "claude", "t", "/home/x/proj")
 
 
-def _cursor(screen, prompt, options, selected, pane=PANE):
+def _cursor(screen, prompt, options, selected, pane=PANE, **keys):
     model = {"tool": pane.current_command, "question": {
         "prompt": prompt, "answer_style": "cursor", "options": options, "selected": selected,
-        "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
+        "keymap": {"next": "Down", "prev": "Up", "select": "Enter", **keys}}}
     return classify(pane, f"{tmux.VISIBLE_SCREEN}\n{screen}", lambda s, t: model)["question"]
 
 
@@ -216,6 +216,27 @@ def test_a_codex_trust_dialog_read_as_a_cursor_list_is_walked():
     assert question["answer_style"] == "cursor" and question["keymap"] == keymap
     assert question["selected"] == 0
     assert question["picker"] == _seen(CODEX_TRUST, asked)
+
+
+# A Codex picker (invented wording) whose "(current)" row is not the highlighted one.
+ROAST = """  Select Roast Level
+
+  1. Light (default)
+  2. Dark (current)
+› 3. Extra dark
+
+  Press enter to confirm or esc to go back"""
+
+
+def test_a_codex_marker_binds_only_the_row_it_marks_unless_the_rows_are_numbered():
+    rows = ["Light (default)", "Dark (current)", "Extra dark"]
+    assert "picker" not in _cursor(ROAST, "Select Roast Level", rows, 1, CODEX_PANE)
+    assert _cursor(ROAST, "Select Roast Level", rows, 2, CODEX_PANE)["picker"]
+    # Its walk presses the row's digit and never reads `selected`: the rows bind it.
+    numbered = _cursor(ROAST, "Select Roast Level", rows, 1, CODEX_PANE, digits=True)
+    assert numbered["picker"] == _seen(ROAST, "Select Roast Level")
+    assert "picker" not in _cursor(ROAST, "Select Roast Level", [*rows, "Charcoal"], 1,
+                                   CODEX_PANE, digits=True)  # a row the screen lacks
 
 
 def test_a_menu_answer_the_screen_ignores_is_reported(monkeypatch):
