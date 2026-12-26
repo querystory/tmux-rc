@@ -3511,9 +3511,9 @@ if _scratch_dir:
             if _gallery.get("key") == (drawn_from(_gallery.get("panes", ())), publishing):
                 return
             who = _who()  # and the accounts, as each card names its author's
-            accounts = ((a.get("name"), a.get("color"), *a.get("panes", ())) for a in who[1])
+            chips = ((a.get("name"), a.get("color"), *a.get("panes", ())) for a in who[1])
             seen = str(hash((scratch.shows(unresolved, states, _gallery.get("panes", ())),
-                             *accounts)))
+                             *chips)))
             # Thumbnails only: a description is asked of the model for a visit (scratch_listing).
             page = scratch.page(Path(_scratch_dir), *who, partial(_sidecars, describe=False),
                                 _docs(), publishing=publishing, listed=listed, seen=seen)
