@@ -95,8 +95,10 @@ as one the line read as an action. The question keeps its own answers: a second 
 one thing. In a pane's overview a ready one has Merge, which asks the pane you are in, as any
 message typed there would go. A question is about the pull request it links and every one it names, the session's own or not, up to eight (the linked one leads, the rest follow in the question's order; its Needs you card lists those with an entry first, then the plain links): which PRs a question concerns is the model's judgement, since matching numbers in its words also caught counts and colours and missed PRs the session never touched. One with no entry is a plain link with its title where a lookup found one. One a bucket export proves is no pull request is left out, once the board has read it: the export has passed its number. A link the screen itself offers stays, as the screen's own.
 
-Opened, an entry reads in the order a change is judged: lines, impact, its template's fields,
-the screen before and after, then its files, each opening on its changed lines. Those come out of local git one file at
+Opened, an entry reads in the order a change is judged: lines, impact, what its agent decided
+without asking (the bullets under that heading in its description, where the shared agent rules
+put them, so those choices are read where the merge is decided; none, nothing shown), its
+template's fields, the screen before and after, then its files, each opening on its changed lines. Those come out of local git one file at
 a time, on the tap, and only for a file the pull request changes; a long one is cut, and says by
 how much. One that is merged stays the link it was. In a pane's overview an open one the export
 hasn't got, or any with no export set, is the same entry with what its clone alone can say: its

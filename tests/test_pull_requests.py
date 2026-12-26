@@ -430,10 +430,12 @@ def test_a_card_says_its_descriptions_opening_line(world, monkeypatch):
     world.pane(1, 2)
     assert world.look()[1]["summary"] == ""  # an export without the descriptions
     monkeypatch.setitem(COLUMNS, "github_prs.csv", [*COLUMNS["github_prs.csv"], "pr_body"])
-    world.prs[0]["pr_body"] = "## Why\n\nBeds water themselves now.\n\nMore."
+    world.prs[0]["pr_body"] = ("## Why\n\nBeds water themselves now.\n\nMore.\n\n"
+                               "### Decided without asking\n\n- Watered at dawn: it is cooler")
     world.write()
     cards = world.look()
     assert (cards[1]["summary"], cards[2]["summary"]) == ("Beds water themselves now.", "")
+    assert (cards[1]["decided"], cards[2]["decided"]) == (["Watered at dawn: it is cooler"], [])
 
 
 def test_ready_waits_to_be_live_only_where_open_work_is_merged_together(world):

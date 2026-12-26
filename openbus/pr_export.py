@@ -26,6 +26,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
 
+from markdown.blockprocessors import HashHeaderProcessor
+from markdown.extensions import Extension
+
 from . import accounts, scratch_markdown
 
 logger = logging.getLogger(__name__)
@@ -288,6 +291,66 @@ def sections(body: str, names: tuple[str, ...]) -> list[list[str]]:
     return [[n, text[:1500]] for n in names if (text := said.get(n.lower(), "").strip())]
 
 
+class _Decided(HTMLParser):
+    """The list items under a "Decided without asking" heading, as GitHub shows them: code,
+    comments, quotes, callouts, footnotes and other sections' items are not it, the next
+    heading outside a list ends it, and a nested list stays with the item it is in."""
+
+    HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
+    BREAKS = (*HEADINGS, "p", "ul", "ol", "li", "br")  # a space, where raw HTML has none
+    HIDES = ("blockquote", "div", "sup", "pre", "a")  # div: callout, footnotes or contents
+
+    def __init__(self):
+        super().__init__()
+        self.heading, self.inside, self.depth, self.said, self.hidden = None, False, 0, [], []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.HIDES:
+            got = {k: v or "" for k, v in attrs}
+            self.hidden.append(tag in ("blockquote", "pre") or got.get("id", "").startswith(
+                "fnref") or bool({"footnote", "admonition", "headerlink", "toc"}
+                                 & set(got.get("class", "").split())))
+        elif any(self.hidden):
+            return
+        elif tag in self.HEADINGS and not self.depth:
+            self.heading, self.inside = "", False
+        elif tag == "li":  # every list's, so a heading inside one opens or ends nothing
+            self.said += [""] if self.inside and not self.depth else []
+            self.depth += 1
+        elif tag in self.BREAKS:
+            self.handle_data(" ")
+
+    def handle_endtag(self, tag):
+        if tag in self.HIDES and self.hidden:
+            self.hidden.pop()
+        elif any(self.hidden):
+            return
+        elif tag == "li" and self.depth:
+            self.depth -= 1
+        elif tag in self.HEADINGS and self.heading is not None:
+            self.inside, self.heading = self.heading.strip() == "Decided without asking", None
+        elif tag in self.BREAKS:
+            self.handle_data(" ")
+
+    def handle_data(self, data):
+        if any(self.hidden):
+            return
+        if self.heading is not None:
+            self.heading += data
+        elif self.inside and self.depth and self.said:
+            self.said[-1] += data
+
+
+def decided(body: str) -> list[str]:
+    """What the author chose without asking the user, a bullet each under its own heading (the
+    shared agent rules ask for it). A long one is cut and says so, as is a long list."""
+    parse = _Decided()
+    parse.feed(_html(body))
+    rows = [row[:299] + "…" if len(row) > 300 else row
+            for row in (" ".join(said.split()) for said in parse.said) if row]
+    return rows[:10] + ([f"{len(rows) - 10} more in its description"] if len(rows) > 10 else [])
+
+
 class _Opening(HTMLParser):
     """The text of a page's first paragraph that has some, outside quotes, folds, tables,
     code blocks, callouts and footnote marks."""
@@ -334,7 +397,44 @@ class _Opening(HTMLParser):
             self.said.append(data)
 
 
+class _Headings(HashHeaderProcessor):
+    """A line that opens with # and no space ("#123 tracks it") is prose, as on GitHub. Told
+    apart as blocks are parsed, so raw HTML and code keep their text."""
+
+    @staticmethod
+    def _at(parent, block: str) -> int | None:
+        """Which of the block's lines is its first heading. One indented up to three spaces
+        may open a block, but not after a list: there it is the last item's."""
+        bare = block.lstrip(" ")
+        listed = len(parent) and parent[-1].tag in ("ul", "ol")
+        lines = (block if listed or len(block) - len(bare) > 3 else bare).split("\n")
+        return next((n for n, line in enumerate(lines)
+                     if 0 < (level := len(line) - len(line.lstrip("#"))) < 7
+                     and line[level:level + 1] in ("", " ")), None)
+
+    def test(self, parent, block):
+        return self._at(parent, block) is not None
+
+    def run(self, parent, blocks):
+        block = blocks.pop(0)
+        at, lines = self._at(parent, block), block.split("\n")
+        if at:
+            self.parser.parseBlocks(parent, ["\n".join(lines[:at])])
+        blocks.insert(0, "\n".join(lines[at:]).lstrip(" "))
+        super().run(parent, blocks)
+
+
+class _GitHubHeadings(Extension):
+    def extendMarkdown(self, md):  # noqa: N802 - Python-Markdown's name
+        md.parser.blockprocessors.register(_Headings(md.parser), "hashheader", 70)  # its own's
+
+
 @lru_cache(maxsize=256)  # the export is read again on each change, mostly the same bodies
+def _html(body: str) -> str:
+    """A description as scratch renders Markdown, but for its headings (_Headings)."""
+    return scratch_markdown.convert(body, _GitHubHeadings())[1]
+
+
 def summary(body: str) -> str:
     """A description's opening paragraph, the one sentence of what the user will notice
     (AGENTS.md has each open so): rendered as scratch renders Markdown, GitHub's way,
@@ -342,7 +442,7 @@ def summary(body: str) -> str:
     passed over. Rendered whole, off the export's lock (pull_requests.facts), so a link or
     footnote defined at the end still reads as prose."""
     opening = _Opening()
-    opening.feed(scratch_markdown.convert(body)[1])
+    opening.feed(_html(body))
     return " ".join("".join(opening.said).split())[:300]
 
 

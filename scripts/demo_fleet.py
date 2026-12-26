@@ -612,6 +612,8 @@ def pull_requests(states: dict, of: set | None = None) -> dict:
              *lines] for kind, lines in size.items()], "at": "demo", "head": f"{n:040x}",
         "threads": 0,
         "flags": ["Workflow changed"] if n == 388 else [],
+        "decided": ["Deleted the old step pages outright: nothing else links to them",
+                    "Put the total in a sticky footer, as the cart has it"] if n == 412 else [],
         "impact": {"older": False, "lines": [
             {"name": name, "word": word, "why": why.strip("-")}
             for name, word, why in PULL_IMPACT[n]]}
