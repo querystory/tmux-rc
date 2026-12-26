@@ -13,6 +13,7 @@ H = 3600
 @pytest.fixture(autouse=True)
 def _twelve_hours(monkeypatch):
     monkeypatch.setattr(merge_nudge, "HOURS", 12)
+    monkeypatch.setattr(merge_nudge, "CAP", 10)  # whatever this shell sets
 
 
 def _pr(n, since=0, group="ready", head="a", state="ready"):
@@ -26,9 +27,9 @@ def _nudge(tmp_path, now):
                  lambda: now[0]), sent
 
 
-def _look(nudge, *prs, complete=True):
+def _look(nudge, *prs, complete=True, read_at=None):
     nudge.check(nudge.annotate({"prs": [dict(p) for p in prs], "complete": complete,
-                                "failed": ""}))
+                                "failed": "", "read_at": read_at}))
 
 
 def test_tells_once_per_batch_and_not_after_a_restart(tmp_path):
@@ -107,11 +108,11 @@ def test_a_hold_made_during_a_check_waits_for_it_and_counts(tmp_path):
         return report
 
     nudge._lock, nudge.annotate = Spy(nudge._lock), annotate
-    nudge.check({"prs": [_pr(1)], "complete": True, "failed": ""})
+    nudge.check({"prs": [_pr(1)], "complete": True, "failed": "", "read_at": None})
     blocked[0].join()
     assert len(sent) == 1
     now[0] = 22 * H  # the Later is over: news again
-    nudge.check({"prs": [_pr(1)], "complete": True, "failed": ""})
+    nudge.check({"prs": [_pr(1)], "complete": True, "failed": "", "read_at": None})
     assert len(sent) == 2
 
 
@@ -185,3 +186,7 @@ def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monke
     assert merge_nudge.load(cap, {}) == {"ready": 2, "cap": 1, "at": 20 * H, "prs": [
         {"pr": "example-org/shop#1", "url": "u/1", "pane": "%1"},
         {"pr": "example-org/shop#2", "url": "u/2", "pane": "%2"}]}
+    _look(nudge, _pr(1), _pr(2), read_at=19 * H)  # same batch: no push; the file dates the list
+    assert len(sent) == 2 and merge_nudge.load(cap, {})["at"] == 19 * H
+    nudge.hold("example-org/shop", 2, "a", "", None)  # held: out of the count at once, no fresher
+    assert merge_nudge.load(cap, {})["ready"] == 1 and merge_nudge.load(cap, {})["at"] == 19 * H

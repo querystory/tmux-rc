@@ -133,11 +133,12 @@ filed under the pane's); the lookups fill it in, and the session index, the slow
 
 ## New work waits
 
-Agents opened PRs faster than the user merged them. So on each look the merge nudge also writes
-its batch, with the cap (TMUXRC_WORK_CAP, 10), the time and each PR's pane, to work-cap.json beside its
-store, and over the cap its title adds "new work waits". Agents run in a vacuum, so tmux-rc cannot
-stop one opening a PR; a rule in the AGENTS.md they already read has them read the file and land
-or fix instead. Holding sends would block what the user asked for. A missing or old file means no cap.
+Agents opened PRs faster than the user merged them. So the merge nudge also writes its batch to
+work-cap.json beside its store: the count, the cap (TMUXRC_WORK_CAP, 10), each PR's pane, and when
+the export it read was written, so a stalled export ages out. Over the cap its title adds "new work
+waits". Agents run in a vacuum, so tmux-rc cannot stop one opening a PR, and holding sends would
+block what the user asked for; a rule in the machine's own AGENTS.md has agents read the file and
+land or fix instead. A missing file, or one over an hour old, means no cap.
 
 ## After a merge
 

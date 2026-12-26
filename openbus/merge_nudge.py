@@ -68,6 +68,7 @@ class Nudge:
         self.store, self.send, self.wake, self.clock = store, send, wake, clock
         self.shown: dict | None = None  # what /api/state carries: the batch, while there is one
         self._due: list[dict] = []  # the PRs it names
+        self._at = 0  # when the list the batch came from was read: 0, too old to cap, until one is
         self._lock = threading.RLock()  # each change to the store reads and writes it whole
 
     def _change(self, change) -> None:
@@ -113,6 +114,12 @@ class Nudge:
         shown = {"title": f"{are} ready: merge or say why not{waits}",
                  "titles": [f"#{p['number']} {p['title']}" for p in due]} if due else None
         self._due = due
+        try:  # for the agents, who read it, as tmux-rc cannot reach into them: no file, no cap
+            save(self.store.with_name("work-cap.json"), {
+                "ready": len(due), "cap": CAP, "at": self._at,
+                "prs": [{"pr": _key(p), "url": p["url"], "pane": p["pane"]} for p in due]})
+        except OSError:  # the push goes on without it
+            logger.exception("work-cap.json not written")
         if shown != self.shown:
             self.shown = shown
             self.wake()
@@ -125,10 +132,8 @@ class Nudge:
                and ((p["group"] == "ready" and now - p["since"] >= HOURS * 3600)
                     or _last(data.get("holds", []), p))]
         batch = sorted(f"{_key(p)}@{p['head']}" for p in due)
+        self._at = report["read_at"] or now  # the list's age, not this look's: a stale export ages
         self._show(due)
-        # For the agents, who read it, as tmux-rc cannot reach into them: no file, no cap.
-        save(self.store.with_name("work-cap.json"), {"ready": len(due), "cap": CAP, "at": now,
-             "prs": [{"pr": _key(p), "url": p["url"], "pane": p["pane"]} for p in due]})
         if batch == data.get("told"):
             return
         if set(batch) - set(data.get("told", [])) and not self.send({
