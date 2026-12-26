@@ -908,6 +908,11 @@ def test_a_branch_is_pushable_where_there_is_a_remote_it_is_not_on(client, repo,
     assert len(looks) == 1
     git(repo, "push", "-q", "origin", run["entries"][1]["branch"])
     assert sbs.facts(run, 1)["pushable"] is False
+    looks.clear()
+    monkeypatch.setattr(T, "server_path", lambda: looks.append(1))  # tmux can't say
+    monkeypatch.delenv("PATH")  # nor can the daemon: git runs on its own default, looked up once
+    assert sbs.facts(run, 1)["pushable"] is False
+    assert len(looks) == 1
 
 
 def test_hooks_never_see_the_daemons_keys(client, repo, tmp_path, monkeypatch):

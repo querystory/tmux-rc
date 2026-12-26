@@ -217,7 +217,8 @@ def _git(cwd: str | Path, *args: str, env: dict | None = None, wait: float = 120
     try:
         return subprocess.run(
             ["git", "-C", str(cwd), *args], capture_output=True, text=True, errors="replace",
-            timeout=wait, check=True, env={**tmux.safe_env(), **path, **(env or {})}).stdout
+            timeout=wait, check=True, env={k: v for k, v in {
+                **tmux.safe_env(), **path, **(env or {})}.items() if v is not None}).stdout
     except subprocess.CalledProcessError as e:
         said = (e.stderr or e.stdout or "").strip().splitlines()
         raise ValueError("\n".join(said[-lines:]) or f"git {args[0]} failed") from e
@@ -225,10 +226,10 @@ def _git(cwd: str | Path, *args: str, env: dict | None = None, wait: float = 120
         raise ValueError(f"git {args[0]}: {type(e).__name__}") from e
 
 
-def _path() -> dict[str, str]:
+def _path() -> dict[str, str | None]:
     """{"PATH": what the tmux server's shells look programs up in}, else the daemon's own. A
     look at tmux each time: an operation takes it once and hands it to all its git calls."""
-    return {"PATH": p} if (p := tmux.server_path() or os.environ.get("PATH")) else {}
+    return {"PATH": tmux.server_path() or os.environ.get("PATH")}  # None: unset, as looked up
 
 
 def solo(entry: dict) -> str | None:
