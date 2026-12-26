@@ -175,8 +175,10 @@ def test_a_later_in_more_is_told_when_over_and_only_then(tmp_path):
 
 def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(merge_nudge, "CAP", 1)
-    nudge, sent = _nudge(tmp_path, [20 * H])
+    now = [20 * H]
+    nudge, sent = _nudge(tmp_path, now)
     cap = tmp_path / "work-cap.json"
+    nudge.hold("example-org/shop", 9, "a", "", None)  # before any look: no file yet
     _look(nudge, _pr(1), _pr(2), complete=False)
     assert not cap.exists()  # half read: no count, so no cap
     _look(nudge, _pr(1))
@@ -191,3 +193,9 @@ def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monke
     assert "waits" not in nudge.shown["title"]  # an hour old: no cap, for the phone either
     nudge.hold("example-org/shop", 2, "a", "", None)  # held: out of the count at once, no fresher
     assert merge_nudge.load(cap, {})["ready"] == 1 and merge_nudge.load(cap, {})["at"] == 19 * H
+    _look(nudge, _pr(1), _pr(3))
+    assert nudge.shown["title"].endswith("new work waits")
+    now[0] = 21 * H + 1  # an hour on, with only failed reads since: the word goes
+    nudge.check({"prs": [], "complete": True, "failed": "unreadable", "read_at": None})
+    assert "waits" not in nudge.shown["title"]
+    assert nudge.shown["titles"] == ["#1 Change 1", "#3 Change 3"]

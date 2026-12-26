@@ -69,7 +69,7 @@ class Nudge:
         self.store, self.send, self.wake, self.clock = store, send, wake, clock
         self.shown: dict | None = None  # what /api/state carries: the batch, while there is one
         self._due: list[dict] = []  # the PRs it names
-        self._at = 0  # when the list the batch came from was read: 0, too old to cap, until one is
+        self._at: float | None = None  # when the batch's list was read; None until a look
         self._lock = threading.RLock()  # each change to the store reads and writes it whole
 
     def _change(self, change) -> None:
@@ -104,6 +104,8 @@ class Nudge:
         """Tell the user of the Ready batch in `report` (GET /api/prs), if it grew since told."""
         # A half-read list would shrink the batch, then regrow it; one that failed may be old.
         if not report["complete"] or report["failed"]:
+            with self._lock:  # the same batch, but the cap's word ages out even so
+                self._show(self._due)
             return
         with self._lock:  # the holds read, the push and what was told, as one: a hold waits
             self._check(self.annotate(report))
@@ -111,13 +113,13 @@ class Nudge:
     def _show(self, due: list[dict]) -> None:
         """Name `due` in the Needs-you item (/api/state)."""
         are = f"{len(due)} PRs are" if len(due) > 1 else "1 PR is"
-        fresh = self.clock() - self._at < FRESH
+        fresh = self._at is not None and self.clock() - self._at < FRESH
         waits = "; new work waits" if len(due) > CAP and fresh else ""
         shown = {"title": f"{are} ready: merge or say why not{waits}",
                  "titles": [f"#{p['number']} {p['title']}" for p in due]} if due else None
         self._due = due
         try:  # for the agents, who read it, as tmux-rc cannot reach into them: no file, no cap
-            if self._at:  # a hold before this run's first look keeps the last run's file
+            if self._at is not None:  # a hold before a look keeps the last run's file
                 save(self.store.with_name("work-cap.json"), {
                     "ready": len(due), "cap": CAP, "at": self._at,
                     "prs": [{"pr": _key(p), "url": p["url"], "pane": p["pane"]} for p in due]})
