@@ -1,5 +1,6 @@
 """Cross-harness handoff (openbus/handoff.py and its routes). Every conversation is invented."""
 import json
+import os
 import subprocess
 import threading
 import time
@@ -530,16 +531,20 @@ def test_full_transcript_waits_for_a_whole_record_and_takes_no_linked_one(desk, 
 
 def test_full_transcript_moves_the_session_the_sheet_verified(desk, monkeypatch, tmp_path):
     shown, lookups, moved = desk.session, iter([desk.session, _session(tmp_path / "two")]), []
+    other = _jsonl(tmp_path / f"one/projects/q/{SID}.jsonl", CLAUDE_ROWS)
+    os.utime(other, (1, 1))
     monkeypatch.setattr(expunge, "identify", lambda *_a: next(lookups, _session(tmp_path)))
     link = server.os.readlink
     monkeypatch.setattr(server.os, "readlink",
                         lambda p: str(tmp_path) if "/proc/" in str(p) else link(p))
-    monkeypatch.setattr(agent_move, "move", lambda s, *_a: moved.append(s.root) or "t-1")
-    monkeypatch.setattr(agent_move, "note", lambda *_a: "Carry on")
+    monkeypatch.setattr(agent_move, "move", lambda s, *_a: (  # the other copy written meanwhile
+        moved.append(s.root), os.utime(other))[-1] or "t-1")
     monkeypatch.setattr(server, "_started", lambda *_a: True)
     monkeypatch.setattr(server.app.state.watcher, "carry_prs", lambda *_a: None, raising=False)
     assert desk.post("move", agent_token=desk.live.token).status_code == 200
     assert moved == [shown.root.resolve()]
+    first = desk.opened[0][0][2][-1]  # the moved agent's opening note
+    assert "/projects/p/" in first and "/projects/q/" not in first
 
 
 def test_full_transcript_reads_the_last_record_as_each_importer_does(tmp_path):

@@ -78,7 +78,7 @@ def note(s: Session, cwd: str, path: str | None, logs: list[Path] | None = None)
     git's file names and tool names, never the conversation. The source's id is only ever inside
     a path, as a whole argument would read as that session running (accounts.running). `logs`:
     the ones moved; else none, if the session was deleted since it was read."""
-    logs, agent = _logs(s) if logs is None else logs, NAMES[s.harness]
+    logs, agent = [p for p in (_logs(s) if logs is None else logs) if p.is_file()], NAMES[s.harness]
     shown = logs[:]
     while len(shown) > 1 and len(os.fsencode("\n".join(map(str, shown)))) > PATHS:
         del shown[0]

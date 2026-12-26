@@ -378,6 +378,8 @@ def test_the_note_names_the_copy_that_was_moved(tmp_path):
     os.utime(root / "projects/old-dir" / log.name)  # written to after the import
     note = agent_move.note(s, str(tmp_path), None, moved)
     assert "new-dir" in note and "Bash" in note and "old-dir" not in note and "Grep" not in note
+    log.unlink()  # gone by the time the note is written: never a path to search
+    assert "transcript is gone" in agent_move.note(s, str(tmp_path), None, moved)
 
 
 def test_the_note_stays_short_and_one_line_per_name(tmp_path, monkeypatch):
