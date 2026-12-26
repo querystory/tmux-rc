@@ -159,7 +159,7 @@ const label = (x, y, text, fill, more = '') => `<text x="${x}" y="${y}" style="f
 // repositories ringed and numbered, their titles in a key below, so no title covers a circle.
 // The card's picture: the sessions at card width, the biggest typed session of the three
 // busiest repositories outlined and numbered, their titles in a key below.
-export function picture(data, width, top = 'who', note = KEY) {
+export function picture(data, width, top = 'who', note = KEY, by = 'repo') {
   const W = Math.round(Math.min(Math.max(width, 300), 720)), L = layout(data, W, W * W * 0.14, 18, 30, top);
   const biggest = data.areas.slice(0, 3).map(([a]) => L.nodes.filter(n => n.steered && n.title && n.area === a).sort((x, y) => y.size - x.size)[0]).filter(Boolean);
   // Each number at the nearest spot that covers no circle and no repository's name, with a
@@ -175,15 +175,15 @@ export function picture(data, width, top = 'who', note = KEY) {
       + `<circle cx="${x}" cy="${y}" r="7" fill="#fff" stroke="#111" stroke-width="1.2"/><text x="${x}" y="${y + 3.5}" text-anchor="middle" font-size="10" font-weight="700" fill="#111">${i + 1}</text>`;
   }).join('');
   const last = L.boxes.at(-1), chevron = `<path d="M${last[0] + last[1] - 16},18 l4,4 l4,-4" stroke="#fff" stroke-width="1.8" fill="none"/>`;
-  return { L, svg: `<svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${chevron}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`,
+  return { L, svg: `<svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your sessions by ${({ repo: 'repository', worktree: 'worktree', tool: 'tool' })[by] || 'repository'}">${L.svg}${chevron}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`,
     rest: (named.length ? `<p class="fg-hist-key">${named.map((n, i) => `<span><i style="background:${L.colour[n.area]}">${i + 1}</i>${esc(n.title)}</span>`).join('')}</p>` : '') + `<p class="muted">${note}</p>` };
 }
 // The card: the top row is its own menu, a native select laid over it with a chevron in its
 // last box. The select stays mounted as the picture under it is redrawn, so focus stays put.
-export function card(box, data, days, width, top = 'who', note = KEY) {
+export function card(box, data, days, width, top = 'who', note = KEY, by = 'repo') {
   if (!data.sessions.length) { box.innerHTML = `<p class="muted">${summary(data, days)}.</p>`; return; }
   if (!box.querySelector('.fg-top')) box.innerHTML = `<div class="fg-hist-pic"><select class="fg-top" aria-label="What the top row shows">${TOPS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><div></div></div><div></div>`;
-  const { L, svg, rest } = picture(data, width, top, note), sel = box.querySelector('.fg-top');
+  const { L, svg, rest } = picture(data, width, top, note, by), sel = box.querySelector('.fg-top');
   Object.assign(sel, { value: top }).style.height = `${100 * BOX / L.H}%`;
   sel.nextElementSibling.innerHTML = svg;
   box.lastElementChild.innerHTML = rest;
@@ -310,7 +310,7 @@ export function view(stage, inset) {
 export function hud(data, days, top = 'who') {
   const S = data.sessions, kids = S.map(() => 0);
   S.forEach(s => { if (s.parent >= 0) kids[s.parent]++; });
-  const you = S.filter(s => s.steered), titled = S.map((s, i) => [s, i]).filter(([s]) => s.steered && s.title);
+  const you = S.filter(s => s.steered), titled = S.map((s, i) => [s, i]).filter(([s]) => s.steered); // untitled ones too: the biggest may have no title
   const big = f => titled.reduce((a, x) => !a || f(x) > f(a) ? x : a, null), ages = S.map(s => Date.now() / 1000 - s.last);
   return {
     stats: [['', runs(S), 'Sessions'], ['go', you.length, 'You typed into'], ['', runs(S) - you.length, 'Agents started'],
@@ -320,7 +320,7 @@ export function hud(data, days, top = 'who') {
       ...[...top === 'who' ? [['#2e8b57', 'You started'], [SLATE, 'Agent started']] : [['var(--muted)', `To its ${top}'s box`]], ['#9a9a9a', 'Same branch / PR']]
         .map(([c, t]) => [`width:16px;height:0;border-radius:0;border-top:2px solid ${c}`, t])].map(([css, t]) => `<span><i style="${css}"></i>${t}</span>`).join('')}</div>`,
     calls: [['Biggest session', big(([s]) => s.size), ([s]) => mb(s)], ['Most agents started', big(([, i]) => kids[i]), ([, i]) => String(kids[i])]]
-      .filter(c => c[1]).map(([title, x, v]) => ['', title, x[0].id, `${x[0].area} / ${x[0].title}`, v(x)]),
+      .filter(c => c[1]).map(([title, x, v]) => ['', title, x[0].id, `${x[0].area} / ${x[0].title || 'Untitled session'}`, v(x)]),
   };
 }
 

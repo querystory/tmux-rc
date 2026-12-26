@@ -737,7 +737,7 @@ export function renderGraphView(root, panes, ctx) {
     };
     // Escape closes the radial's open card first, then full screen; an open menu's Esc (the filter's) closes just it.
     document.addEventListener('keydown', e => {
-      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog:modal')) return; // a modal drawer or sheet takes its own Escape
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog:modal') || e.target.closest?.('dialog')) return; // a drawer, a sheet or docked Chat takes its own Escape
       if (!root.isConnected) return;
       const x = !root.classList.contains('sess') && box.querySelector(':scope > .fg-pop .fg-x');
       if (x) { e.preventDefault(); x.click(); } else if (root.classList.contains('sess') && hv.close()) e.preventDefault(); else full(false);
@@ -876,6 +876,6 @@ export function renderGraphCard(card, panes, ctx) {
   if ((card._drawn !== key || card._top !== top || card._width !== width || card._group !== group || card._why !== src.why) && width > 0) {
     Object.assign(card, { _drawn: key, _top: top, _width: width, _group: group, _why: src.why });
     if (src.why) card._pic.innerHTML = `<p class="muted">${esc(src.why)}</p>`;
-    else if (data?.sessions.length) hist.card(card._pic, data, days, width, top, mode === 'Live' ? LIVE_KEY : undefined); else card._pic.replaceChildren();
+    else if (data?.sessions.length) hist.card(card._pic, data, days, width, top, mode === 'Live' ? LIVE_KEY : undefined, group); else card._pic.replaceChildren();
   }
 }
