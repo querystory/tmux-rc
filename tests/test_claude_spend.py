@@ -41,7 +41,9 @@ def test_a_session_is_its_calls_and_its_helpers_each_once(tmp_path):
     p = tmp_path / "projects/-w-garden"
     write(p / "beds.jsonl", {"type": "custom-title", "customTitle": "Plan the beds"},
           {"type": "ai-title", "aiTitle": "Garden beds"}, call("a", 1), call("a", 1, 2.0),
-          call("early", -1), call("late", 300), {**call("x", 1), "timestamp": "noon"})
+          call("early", -1), call("late", 300), {**call("x", 1), "timestamp": "noon"},
+          {**call("a", 1), "message": {"id": "a", "usage": {}}}, {"type": ["usage"], "usage": 1})
+    (p / "gone.jsonl").symlink_to(p / "deleted")
     write(p / "beds/subagents/agent-1.jsonl", call("b", 2, 3.0), call("a", 1))
     write(p / "beds/subagents/workflows/wf_1/agent-2.jsonl", call("c", 61, 4.0))
     write(p / "seeds.jsonl", call("e", 5, 0.5))

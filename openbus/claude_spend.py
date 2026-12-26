@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -60,6 +61,8 @@ def call(record: dict) -> tuple[str, float, float] | None:
         return None
     try:
         m = record["message"]
+        if not m["usage"]:
+            return None
         return (m.get("id") or record["requestId"],
                 datetime.fromisoformat(record["timestamp"]).timestamp(),
                 cost(m.get("model") or "", m["usage"]))
@@ -68,7 +71,7 @@ def call(record: dict) -> tuple[str, float, float] | None:
 
 
 def bucket(span: int) -> int:
-    """A round step (ms) that cuts this span into at most 75: bars a phone can tell apart."""
+    """A round step (ms) cutting this span into at most 75 bars a phone can tell apart, or days."""
     return 60_000 * next((m for m in (1, 2, 5, 10, 15, 30, 60, 180, 360, 720)
                           if span <= m * 75 * 60_000), 1440)
 
@@ -93,7 +96,8 @@ class Spend:
                 for r in records(f, (b'"usage"', b'-title"')):
                     if c := call(r):
                         calls[c[0]] = c[1:]
-                    titles[r.get("type")] = r.get("customTitle") or r.get("aiTitle")
+                    if r.get("type") in ("custom-title", "ai-title"):
+                        titles[r["type"]] = r.get("customTitle") or r.get("aiTitle")
                 at = f.tell()
         self._files[path] = stat.st_ino, at, calls, titles
         return calls, titles
@@ -103,14 +107,21 @@ class Spend:
         (epoch ms), the biggest first."""
         step = bucket(until - since)
         start = since - since % step  # on round times, so the bars stand still as now moves on
-        rows, seen = {}, set()
+        rows, seen, fresh = {}, set(), {}
         with self._lock:
             listed = [t for d in dirs for t in transcripts(d)]
-            fresh = {f: sid for f, sid in listed if f.stat().st_mtime * 1000 >= since}
             for path, sid in listed:
-                if path not in fresh and (path.stem != sid or sid not in fresh.values()):
+                with suppress(OSError):  # deleted since it was listed; so too below
+                    if path.stat().st_mtime * 1000 >= since:
+                        fresh[path] = sid
+            active = set(fresh.values())
+            for path, sid in listed:
+                if path not in fresh and (path.stem != sid or sid not in active):
                     continue  # an idle session's own is read only for its title
-                calls, titles = self._read(path)
+                try:
+                    calls, titles = self._read(path)
+                except OSError:
+                    continue
                 row = rows.setdefault(sid, {"id": sid, "total": 0.0, "title": titles.get(
                     "custom-title") or titles.get("ai-title"),
                     "buckets": [0.0] * -(-(until - start) // step)})

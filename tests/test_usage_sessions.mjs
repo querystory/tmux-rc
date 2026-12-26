@@ -23,9 +23,10 @@ test("Picking a Claude account opens its sessions; a pane's opens the pane", { s
     const [chart, bars] = await card.evaluate((el) => [...el.querySelectorAll(".uv-chart")].map((c) => window.echarts.getInstanceByDom(c).getOption()));
     assert.ok(bars.series.length === 6 && bars.series[0].data.some((d) => d[1] > 0));
     assert.deepEqual([bars.dataZoom[0].startValue, bars.dataZoom[0].endValue], [chart.dataZoom[0].startValue, chart.dataZoom[0].endValue]);
-    // A new range asks for that span.
+    // A new range asks for that span, and shows its shares.
+    const week = await items.first().textContent();
     await page.locator(".uv-bar button", { hasText: "1d" }).click();
-    await page.waitForTimeout(600);
+    await items.first().filter({ hasNotText: week.trim() }).waitFor();
     assert.deepEqual(asked.map((q) => Math.round((q.get("until") - q.get("since")) / 864e5)), [7, 1]);
     await row("Claude").click(); // a second tap closes it
     assert.equal(await by.count(), 0);

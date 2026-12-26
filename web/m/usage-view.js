@@ -447,13 +447,14 @@ function ask({ by }) {
   if (by.url === url) return;
   by.url = url;
   clearTimeout(by.wait);
-  by.wait = setTimeout(async () => {
+  const mine = by.wait = setTimeout(async () => {
     const slow = setTimeout(() => { by.sayEl.textContent = ' · adding up…'; }, 400);
     const got = await view.request(url, {}, 6e4).catch(() => null);
     clearTimeout(slow);
-    if (by.url !== url) return; // the span moved on
+    if (by.wait !== mine) return; // the span moved on
     by.sayEl.textContent = !got ? ' · could not be read' : got.sessions.length ? '' : ' · none in this range';
-    by.got = got || by.got;
+    if (!got) { by.url = null; return; } // the next redraw asks again
+    by.got = got;
     paint();
   }, 250);
 }
