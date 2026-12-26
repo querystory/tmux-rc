@@ -229,7 +229,8 @@ class _Gemini(_Chat):
         if parts:
             self.history.append(content)  # whole, so thought signatures ride back
         reply = "".join(p.text for p in parts if p.text and not p.thought)
-        calls = [ToolCall(p.function_call.id, p.function_call.name, p.function_call.args)
+        calls = [ToolCall(p.function_call.id, p.function_call.name,  # args left out are none
+                          {} if p.function_call.args is None else p.function_call.args)
                  for p in parts if p.function_call]
         u = r.usage_metadata
         cached = (u and u.cached_content_token_count) or 0

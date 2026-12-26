@@ -39,9 +39,11 @@ test("Plan usage names each account's provider, even under one name", { skip: !d
     // A row per quota, an account once in the menu: Antigravity's two families, each Claude plan's Fable.
     // A provider with several accounts names them; its only one is named by its quota, or the provider.
     const ACCOUNTS = ["antigravity Antigravity", "claude Personal", "claude Work", "codex Codex", "gemini Gemini CLI"];
-    const ALL = ["antigravity Claude & GPT", "antigravity Gemini", "claude Personal", "claude Personal · Fable",
-      "claude Work", "claude Work · Fable", "codex Codex", "gemini Gemini CLI"];
-    assert.deepEqual(await read(weekly.locator(".uv-pick"), "", true), ALL);
+    // An account's other quotas sit under its row, by line and name only: no logo, but said aloud.
+    const ALL = ["antigravity Gemini", "claude Personal", "claude Work", "codex Codex", "gemini Gemini CLI"];
+    assert.deepEqual(await read(weekly.locator(".uv-read:not(.uv-sub) .uv-pick"), "", true), ALL);
+    assert.deepEqual(await weekly.locator(".uv-sub .uv-pick").evaluateAll((els) => els.map((e) => [e.textContent.trim(), e.getAttribute("aria-label").replace(/,.*/, "")])),
+      [["· Claude & GPT", "Pick out Claude & GPT (Antigravity"], ["· Fable", "Pick out Work · Fable (Claude"], ["· Fable", "Pick out Personal · Fable (Claude"]]);
     await page.click(".uv-filter summary");
     assert.deepEqual(await read(page.locator(".uv-filter .acct-opt:not([data-id=''])")), ACCOUNTS);
     // The touch reading over the weekly chart, and the Gemini login's menu dot against its plotted lines.
@@ -61,7 +63,8 @@ test("Plan usage names each account's provider, even under one name", { skip: !d
         return window.echarts.getInstanceByDom(el).getOption().series.filter((s) => s.name === "Gemini CLI" && s.type === "line").map((s) => {
           const c = document.body.appendChild(document.createElement("i"));
           c.style.color = s.lineStyle.color; const rgb = getComputedStyle(c).color; c.remove(); return rgb; }); })]);
-    assert.deepEqual(await touch(), ALL);
+    assert.deepEqual(await touch(), ["antigravity Claude & GPT", "antigravity Gemini", "claude Personal", "claude Personal · Fable",
+      "claude Work", "claude Work · Fable", "codex Codex", "gemini Gemini CLI"]); // every quota, each with its logo
     const [menu, lines] = await colours();
     assert.deepEqual(lines, [menu, menu, menu]);
     await page.click(".uv-filter summary");

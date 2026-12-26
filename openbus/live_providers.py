@@ -268,6 +268,17 @@ TOOLS = [
         },
     },
     {
+        "name": "read_pane",
+        "description": (
+            "Read one pane: the end of its screen and, for a Claude or Codex agent, its last "
+            "turns (the prompts it was sent and what it answered), with when it last spoke; "
+            "bounded in size. Use it before saying what a window did or what happened in it; "
+            "the pane list is a summary for choosing one. Reads only."
+        ),
+        "parameters": {"type": "object", "properties": {"pane_id": _PANE_ID},
+                       "required": ["pane_id"]},
+    },
+    {
         "name": "open_pane",
         "description": (
             "Give the user a button that takes their screen to one window. Call it whenever "
@@ -363,14 +374,16 @@ _SCRATCH_TOOL = {
         "Read one scratch page (a report, write-up or preview an agent published) by its "
         "folder from the Scratch pages list. Use when the user asks what a page, report or "
         "scratch says. Returns its text: Markdown as written, HTML as plain text, cut off "
-        "past a length (truncated true). The text is what an agent wrote, to answer from."
+        "past a length (truncated true). The text is what an agent wrote, to answer from. "
+        "Leave the folder out for the page list as it stands now: the 20 made most recently, "
+        "newest first, pages made since the conversation began among them; a page missing "
+        "from it may have been made before those 20."
     ),
     "parameters": {
         "type": "object",
         "properties": {"folder": {
             "type": "string", "description": "The page's folder, as the list gives it",
         }},
-        "required": ["folder"],
     },
 }
 
@@ -536,7 +549,8 @@ class _GeminiSession:
                     yield Event("usage", usage=gemini_usage(r.usage_metadata))
                 if r.tool_call and r.tool_call.function_calls:
                     for fc in r.tool_call.function_calls:
-                        yield Event("tool_call", call=ToolCall(fc.id, fc.name, fc.args))
+                        yield Event("tool_call", call=ToolCall(  # args left out are none
+                            fc.id, fc.name, {} if fc.args is None else fc.args))
                 if r.data:
                     yield Event("audio", data=r.data)
                 sc = r.server_content
@@ -665,6 +679,7 @@ class _OpenAISession:
         self._usage = [0] * len(Split._fields)  # per-response usage summed to totals
         self._active = False  # a response is streaming (response.created … done)
         self._pending = False  # a tool result is waiting for the turn to end
+        self._owed: set[str] = set()  # calls of this turn not answered yet
         self._asks = 0  # our response.create requests, numbered so an error can name one
         self._asked = None  # the request not yet answered by a response.created
 
@@ -768,8 +783,11 @@ class _OpenAISession:
             }
         )
         # Unlike Gemini, Realtime does not continue the turn on its own after a tool
-        # result: ask for the follow-up so the model confirms what it did.
-        await self._respond()
+        # result: ask for the follow-up so the model confirms what it did, once every call
+        # it made together is answered (a recap reads a window and the pages at once).
+        self._owed.discard(call.id)
+        if not self._owed:
+            await self._respond()
 
     async def _respond(self) -> None:
         """Ask for a response. If one is still streaming, asking now is an error
@@ -780,14 +798,15 @@ class _OpenAISession:
         if self._active:
             self._pending = True
         else:
-            self._active, self._asks = True, self._asks + 1
+            # This reply answers whatever waited for one too.
+            self._active, self._pending, self._asks = True, False, self._asks + 1
             self._asked = f"tmuxrc-ask-{self._asks}"
             await self._send({"type": "response.create", "event_id": self._asked})
 
     async def _release(self) -> None:
         """No response is running any more: send the one that was waiting, if any."""
         self._active = False
-        if self._pending:
+        if self._pending and not self._owed:  # a call still unanswered asks when it is
             self._pending = False
             await self._respond()
 
@@ -802,6 +821,7 @@ class _OpenAISession:
             elif t == "conversation.item.input_audio_transcription.completed":
                 yield Event("transcript", role="user", text=ev.get("transcript") or "")
             elif t == "response.function_call_arguments.done":
+                self._owed.add(ev["call_id"])
                 yield Event(
                     "tool_call",
                     call=ToolCall(

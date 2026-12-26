@@ -294,7 +294,7 @@ def session_env(repo: str) -> dict[str, str]:
     if not tmux.server_running():
         return tmux.server_env()
     there = live.session_for(tmux.list_panes(), repo, home(repo))
-    return {**tmux.show_env(), **tmux.show_env(there)}
+    return {**tmux.show_env(fresh=True), **tmux.show_env(there, fresh=True)}
 
 
 def starts_on(repo: str, env: dict[str, str] | None = None) -> dict[str, str]:
@@ -551,7 +551,7 @@ def _window(launcher: dict, model: str | None, entry: dict, tag: str, repo: str,
             pane, at = live.open_window(name, command, entry["worktree"], repo, home(repo))
         # The account a Codex runs on, its own or its tmux session's: its transcript is in there.
         if env is None:
-            env = {**tmux.show_env(), **tmux.show_env(at)}
+            env = {**tmux.show_env(fresh=True), **tmux.show_env(at, fresh=True)}
         where = {"home": config or str(plan_usage.home("codex", env))
                  } if launcher["icon"] == "codex" else {}
         return {"pane": pane, "birth": tmux.pane_pid(pane), "server": tmux.server_uid(),
