@@ -96,3 +96,21 @@ test("regrouping starts from each session's own repository and draws Other once"
   assert.deepEqual(alone.areas.map(([a]) => a), ["zeta"]);
   assert.equal(alone.sessions[0].area, "zeta");
 });
+
+test("a malformed refresh keeps the last good chart and offers Try again", async () => {
+  const { load, retry, retryButton } = await import("../web/m/history-graph.js");
+  const good = { areas, sessions: [{ ...sessions[0], parent: -1 }], links: [] };
+  let body = JSON.stringify(good);
+  globalThis.fetch = async () => ({ ok: true, text: async () => body });
+  const landed = () => new Promise((resolve) => load("3d", resolve));
+  await landed();
+  const kept = load("3d", () => {});
+  assert.equal(kept.sessions.length, 1);
+  for (const bad of [{ repo: 12 }, { branch: 7 }, { account_dir: 3 }, { size: -1 }, { tool: {} }]) {
+    body = JSON.stringify({ ...good, sessions: [{ ...good.sessions[0], ...bad }] });
+    retry("3d");
+    await landed();
+    assert.equal(load("3d", () => {}), kept, `a refresh with ${JSON.stringify(bad)} replaced the chart`);
+    assert.match(retryButton("3d"), /Try again/);
+  }
+});

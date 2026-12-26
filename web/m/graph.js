@@ -746,6 +746,8 @@ export function renderGraphView(root, panes, ctx) {
       root._from = b;
     };
     box.addEventListener('click', e => { if (e.target.closest('.fg-pop .fg-x') && root._from) { const b = root._from; root._from = null; setTimeout(() => b.focus()); } });
+    box.addEventListener('pointerdown', e => { if (!e.target.closest('.fg-call, .fg-pop')) root._from = null; }); // a card opened or dismissed otherwise is not the shortcut's
+    box.addEventListener('click', e => { if (e.target.closest('.fg-nodes')) root._from = null; }, true);
     hud.append(modes, lenses, groups, call, stats, legend);
     box.append(stage, hud, tools);
     box.addEventListener('click', e => { if (e.target.closest('.fg-retry')) { hist.retry(days); root._said = null; renderGraphView(root, root._panes, ctx); } }); // a picture still shown keeps its place
