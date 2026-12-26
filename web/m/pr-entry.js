@@ -23,7 +23,7 @@ export const lastFetched = (p) => p.stale ? `last ${span(Date.now() / 1000 - p.s
 const WORDS = { Complexity: { lower: "Simpler", higher: "More complex" }, Irreversible: { yes: "Can't be undone" },
   LLM: { cheaper: "AI cost down", costlier: "AI cost up", mixed: "AI cost mixed" }, Performance: { better: "Faster", worse: "Slower", mixed: "Speed mixed" } };
 const GOOD = ["Simpler", "AI cost down", "Faster"];
-export const chips = (p) => [...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags];
+export const chips = (p) => [...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [p.held.kind === "later" ? "Later" : "Held"] : []];
 // How little it touches.
 export function footprint({ files, areas }) {
   const named = areas.length > 3 ? [...areas.slice(0, 3), `${areas.length - 3} more`] : areas;
@@ -68,7 +68,7 @@ export function setupPrEntries({ request, html, text, repaint }) {
   function draw(p, isOpen, own) {
     const { code, tests, docs, all } = p.size;
     const sum = total(p.size);
-    const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> <b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button></span>
+    const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> <b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button></span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
       <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${own.from || ""}</span></span>
       ${chips(p).length ? `<span class="pr-chips">${chips(p).map((c) => `<span class="${GOOD.includes(c) ? "good" : ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
     if (!isOpen) return row;

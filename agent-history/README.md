@@ -37,7 +37,7 @@ Each entry is front matter of `key: value` lines whose values are JSON, which ke
 valid YAML and one greppable line per field: `harness`, `session_id`, `parent_session`,
 `source`, `source_missing`, `cwd`, `branches`, `entrypoint` (the harness's own word:
 Claude's `sdk-cli` and Codex's `exec` are headless), `title` (the user's name for the session over the generated one),
-`started`, `last_active`, `prs`, `resume_argv` (the command to run in `cwd`, for programs,
+`started`, `last_active`, `prs`, `subagents` (Antigravity's, whose `prs` it counts), `resume_argv` (the command to run in `cwd`, for programs,
 which must never go through a shell), `resume` (the same as a quoted line to paste), `messages`. Empty fields are omitted. The body
 is the human's messages, one `## <timestamp> · <how it was sent>` section each; a
 subagent's body is the task its parent gave it.
@@ -100,9 +100,26 @@ latest conversation it is; with none of these, or where the one that decides nam
 several, it has no `cwd`. `agy` can resume it from any
 directory, so reboot restore does, in its pane's own; Live Mode, with no pane to go by,
 declines rather than open an agent in a guessed one. Its SQLite files hold
-more (a subagent's parent, above all) and are not read, for opencode's reason, so
-subagents are left out, and a `-p` run is not told from a person's conversation: nothing
-on disk marks one. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
+more and are not read, for opencode's reason, so a `-p` run is not told from a person's
+conversation: nothing on disk marks one. Subagents get no entry of their own (nobody typed
+in them), but the PRs they open go on the conversation that set them going, the first one
+to message them, so a restarted `agy` keeps its subagents' PRs. Its `prs` are read off
+`gh pr create` as Codex's are, but per step: a step's tool calls run at once and their
+results come back in any order, naming none, so its creates are weighed against all the
+URLs its commands printed. They are nobody's when something else in the step could have
+printed one: gh run for more than its creates (a lookup), a fallback (`||`) on a create, or a
+command the transcript cut off, since what was cut may be anything. gh counts wherever the
+word appears, quotes and heredocs included, since something may run it there; a PR body that
+only mentions gh costs its link. For creates and fallbacks, text a command passes (quoted or
+in a heredoc) is not read as commands, and a heredoc that never closes makes the step unsure. This is a reading of shell text, not a
+parse, so some constructs are misread. It errs toward linking nothing, and a misread link
+is bounded where it is used: tmux-rc takes a PR's opener to be the earliest-started
+session that lists it, and, when it knows when the PR was opened, only one that began
+before. Subagents are matched to their conversation across accounts, as moving a
+conversation leaves theirs behind. So when an account's folder or notes can't be read, or
+a subagent's transcript can't (its conversation unknown), no Antigravity entry is rebuilt
+until they can (an entry whose transcript is gone is still marked so); an account with no
+conversations is skipped whatever its notes. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
 its undocumented `--gemini_dir` flag gives one; docs/design/agent-accounts.md), indexed the
 same way from its own files, and a conversation copied to two is indexed from the copy
 written last, as a Claude session in two accounts is. Other folders are not followed.
