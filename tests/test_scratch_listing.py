@@ -340,8 +340,10 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
         (tmp_path / f"{name}.jsonl").write_text(text)
     _entry(index, "claude", "a", tmp_path / "a.jsonl", "2026-01-01T10:00:00Z",
            "2026-01-01T11:00:00Z")
-    _entry(index, "codex", "b", tmp_path / "b.jsonl", "2026-01-01T09:00:00Z",
-           "2026-01-01T12:00:00Z")
+    day = tmp_path / "sessions" / "2026" / "01" / "01"  # where Codex keeps its rollouts
+    day.mkdir(parents=True)  # (not tmp_path: their glob would walk every pytest dir)
+    (tmp_path / "b.jsonl").rename(rollout := day / "rollout-2026-01-01T09-00-00-b.jsonl")
+    _entry(index, "codex", "b", rollout, "2026-01-01T09:00:00Z", "2026-01-01T12:00:00Z")
     _entry(index, "claude", "mid", tmp_path / "none.jsonl", "2026-01-01T10:20:00Z",
            "2026-01-01T10:50:00Z", parent="a")
     _entry(index, "claude", "sub", tmp_path / "sub.jsonl", "2026-01-01T10:30:00Z",
@@ -350,8 +352,7 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
            "2026-01-03T11:00:00Z")  # open all along: it only passed the link on
     _entry(index, "claude", "late", tmp_path / "late.jsonl", "2026-01-02T10:00:00Z",
            "2026-01-02T11:00:00Z")
-    day = tmp_path / "sessions" / "2026" / "01" / "01"  # a resumed, segmented Codex thread
-    day.mkdir(parents=True)
+    # a resumed, segmented Codex thread
     (day / "rollout-2026-01-01T09-00-00-t1_1.jsonl").write_text("/scratch/resumed/")
     (day / "rollout-2026-01-01T09-30-00-t1.jsonl").write_text("later turns")
     _entry(index, "codex", "t1", day / "rollout-2026-01-01T09-30-00-t1.jsonl",
