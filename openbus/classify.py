@@ -184,7 +184,7 @@ def picker_digest(text: str, prompt: str) -> str | None:
         return None
     # A prompt on two rows (a footer repeating it, an earlier turn's copy) leaves which is
     # the live dialog's heading unknown: the whole screen counts then.
-    edges = _DIALOG_TOP_RE.finditer(visible, 0, found[0].start()) if len(found) == 1 else ()
+    edges = _DIALOG_TOP_RE.finditer(visible, 0, found[0].start) if len(found) == 1 else ()
     *_, top = [0, *(m.start() for m in edges)]
     return hashlib.sha256(visible[top:].encode()).hexdigest()
 
