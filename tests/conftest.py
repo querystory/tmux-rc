@@ -15,6 +15,28 @@ if sys.platform == "linux":
         raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS")
 
 
+def shard(items, spec):
+    """The ith of n round-robin slices (spec "i/n") of the tests sorted by id, in their
+    collected order. By id, not by position: some parameters come from a directory listing,
+    whose order can differ between runners, and every test must land in exactly one shard."""
+    try:
+        i, n = map(int, spec.split("/"))
+    except ValueError:  # not two numbers: refused below
+        i = n = 0
+    if not 1 <= i <= n:
+        raise pytest.UsageError(f"TEST_SHARD={spec}: want i/n with 1 <= i <= n")
+    keep = {t.nodeid for t in sorted(items, key=lambda t: t.nodeid)[i - 1::n]}
+    return [t for t in items if t.nodeid in keep]
+
+
+def pytest_collection_modifyitems(config, items):
+    """CI splits the suite across parallel jobs with TEST_SHARD=i/n (.github/workflows/ci.yml)."""
+    if spec := os.environ.get("TEST_SHARD"):
+        kept = shard(items, spec)
+        config.hook.pytest_deselected(items=[t for t in items if t not in kept])
+        items[:] = kept
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _no_github(tmp_path_factory):
     """A gh that fails stands before the real one, for everything a test starts, so a run of the
