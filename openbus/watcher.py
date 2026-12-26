@@ -21,7 +21,7 @@ import subprocess
 import threading
 import time
 import zlib
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from functools import partial
 
 from . import fit, stale, tmux, transcript
@@ -394,35 +394,46 @@ def _append_snapshot(hist: list[dict], snap_id: str, text: str, ts: float) -> No
 
 
 class _Waves:
-    """A pass's screens, read in tmux processes of WAVE panes each, a wave at a time, by the
-    first worker to reach one of its panes: a fork per wave rather than per pane, and each
+    """A pass's screens, read in tmux processes of up to WAVE panes each by the first worker
+    to reach one of them: that pane and the next ones the silent-pane skip will not reuse
+    (as of then), looking past those it will. A fork per wave rather than per pane, and each
     screen taken just before the workers get to it rather than all at the pass's start.
     Each read carries its process's start and end (the capture lies between) and every
     pane's input generation from before it."""
 
-    def __init__(self, watcher, panes) -> None:
-        self._watcher = watcher
-        self._waves = [panes[i:i + WAVE] for i in range(0, len(panes), WAVE)]
-        self._wave_of = {p.id: i for i, wave in enumerate(self._waves) for p in wave}
-        self._locks = [threading.Lock() for _ in self._waves]
-        self._read: dict[str, tuple] = {}
+    def __init__(self, watcher, panes, listed_at: float | None = None) -> None:
+        self._watcher, self._listed_at = watcher, listed_at
+        self._queue = list(panes)  # not yet in a wave, in the pass's order
+        self._lock = threading.Lock()
+        self._reads: dict[str, Future] = {}
 
     def take(self, pane_id: str) -> tuple | None:
-        if (i := self._wave_of.get(pane_id)) is None:
-            return None
-        with self._locks[i]:
-            if (wave := self._waves[i]) is not None:
-                self._waves[i] = None
-                # Not the screens the silent-pane skip will reuse, as of when workers arrive.
-                wave = [p for p in wave if not self._watcher._likely_reused(p)]  # noqa: SLF001
+        wave = None
+        with self._lock:
+            ids = [p.id for p in self._queue]
+            if pane_id not in self._reads and pane_id in ids:
+                reused = partial(self._watcher._likely_reused,  # noqa: SLF001
+                                 listed_at=self._listed_at)
+                wave = [p for p in self._queue[ids.index(pane_id):]
+                        if not reused(p)][:WAVE]
+                self._queue.remove(self._queue[ids.index(pane_id)])  # read alone if left out
+                self._queue = [p for p in self._queue if p not in wave]
+                done = Future()
+                self._reads.update((p.id, done) for p in wave)
+        if wave:
+            try:
                 before = {p.id: self._watcher.pane_input_generation(p.id) for p in wave}
                 began, start = time.time(), time.monotonic()
-                screens = (tmux.capture_panes(wave, mark_dim=True)  # with each one's prompt check
-                           if wave else {})
+                screens = tmux.capture_panes(wave, mark_dim=True)  # with each one's prompt check
                 end = time.monotonic()
-                self._read.update((pid, (text, began, start, end, before[pid]))
-                                  for pid, text in screens.items())
-        return self._read.pop(pane_id, None)
+                done.set_result({pid: (text, began, start, end, before[pid])
+                                 for pid, text in screens.items()})
+            except Exception:  # its panes read alone, and nobody waits on it forever
+                logger.warning("batched read failed", exc_info=True)
+                done.set_result({})
+        with self._lock:
+            read = self._reads.pop(pane_id, None)
+        return read and read.result().get(pane_id)
 
 
 class Watcher:
@@ -1192,7 +1203,7 @@ class Watcher:
         try:
             with transcript.session_scan():
                 ctx = contextvars.copy_context
-                self._waves = _Waves(self, panes)
+                self._waves = _Waves(self, panes, listed_at)
                 tick_pane = (partial(self._tick_pane, listed_at=listed_at)
                              if getattr(self._tick_pane, "__func__", None) is Watcher._tick_pane
                              else self._tick_pane)
@@ -2046,13 +2057,15 @@ class Watcher:
     def _pane_lock(self, pane_id: str) -> threading.RLock:
         return self._pane_locks.setdefault(pane_id, threading.RLock())
 
-    def _likely_reused(self, pane) -> bool:
+    def _likely_reused(self, pane, listed_at: float | None = None) -> bool:
         """The silent-pane skip will most likely reuse this pane's last capture: the same
-        activity and geometry as then, and not due its periodic reread before a worker gets
-        to it (within a poll). A pane it does not reuse after all is read alone."""
+        activity and geometry as then, not due its periodic reread before a worker gets to
+        it (within a poll), and a pane listing (`listed_at`) still young enough to trust. A
+        pane it does not reuse after all is read alone."""
         prev = self._captured.get(pane.id)
         return (prev is not None and prev[0] == _capture_key(pane)
-                and 0 <= time.time() - prev[1] < IDLE_RECAPTURE_SECONDS - POLL_SECONDS)
+                and 0 <= time.time() - prev[1] < IDLE_RECAPTURE_SECONDS - POLL_SECONDS
+                and (listed_at is None or time.monotonic() - listed_at < POLL_SECONDS))
 
     def _reuse_capture(
         self, pane, since: float, now: float, captured: float,
