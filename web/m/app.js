@@ -2169,7 +2169,7 @@ async function sendKeys(body, id = active) {
 // the mono Send it row (isCommand). Either way an offer is shown once.
 function answerOptions(question, pane) {
   const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase(), pick = question?.pick || "";
-  const listed = (Array.isArray(question?.options) ? question.options : []).map((option, index) => ({ option, index })).filter(({ option, index }) => typeof option === "string" && option.trim() && index !== question.free_text).map((o) => ({ ...o, pick: !!pick && same(o.option, pick) }));
+  const listed = (Array.isArray(question?.options) ? question.options : []).map((option, index) => ({ option, index })).filter(({ option, index }) => typeof option === "string" && option.trim() && index !== question.free_text).map((o) => ({ ...o, pick: !!pick && o.option.trim() === pick.trim() }));
   // The agent's pick leads, as a button of its own where no answer says it (index -2, apart
   // from an offer's -1); an ask it could decide itself also offers Your call (docs/design/ask-kinds.md).
   const options = [...pick && !listed.some((o) => o.pick) ? [{ option: pick, index: -2, pick: true }] : [], ...listed.sort((a, b) => b.pick - a.pick)];

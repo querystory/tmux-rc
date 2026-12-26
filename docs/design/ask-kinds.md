@@ -22,7 +22,7 @@ The pane read reports two more things about a typed question:
   the card's black button, its own button where no reply already says it.
 
 An ask of kind "other" also gets **Your call**, which tells the agent to take its pick and list
-it in the PR description under "Decided without asking". It handles agents that ask out of
+it under "Decided without asking", in the PR description if there is one. It handles agents that ask out of
 habit, whatever rules they run with.
 
 Each Needs-you push logs its kind, so asks per kind can be counted before and after agents get
@@ -35,7 +35,8 @@ a rule that lists the six.
   bucket, because what matters about it is only that the agent could have chosen.
 - **Prose plus a measure, not a gate.** Agents run with nothing of ours installed, so a rule for
   them is text they may skip. The label never hides a card or skips a push: a wrong label costs
-  one misleading grey word, while a wrong gate would hide an ask the user needed. The log
+  a misleading grey word, and an ask wrongly called "other" also offers Your call, which the user
+  can leave alone, while a wrong gate would hide an ask the user needed. The log
   measures whether the rule took; Your call handles the habit directly.
 - **In the existing pane read.** Two small fields in the read that already finds the question,
   rather than a second model call per ask. Code only checks them: the kind must be one of the
