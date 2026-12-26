@@ -31,9 +31,10 @@ def row(reviews=(ROUND,), **over):
             **over}
 
 
-def clone(wrote_at=100.0, **over):
-    return {"head": "c1", "wrote_at": wrote_at, "size": {"code": [9, 2]}, "files": [],
-            "areas": ["beds"], "flags": [], "conflicts": False, "stacked": False, **over}
+def clone(wrote_at=100.0, **over):  # one commit of its own
+    return {"head": "c1", "wrote_at": wrote_at, "own": [wrote_at], "size": {"code": [9, 2]},
+            "files": [], "areas": ["beds"], "flags": [], "conflicts": False, "stacked": False,
+            **over}
 
 
 REQUIRED = {"decision": "REVIEW_REQUIRED"}
@@ -49,12 +50,12 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(), "ready", "approved by ana"),
     (row(), clone(), "ready", "no approval needed"),
     # A round that found something, with no thread open on it: its count says so.
-    (row(reviews=[{**ROUND, "fix": True}]), clone(), "fix", "latest review found something"),
+    (row(reviews=[{**ROUND, "fix": True}]), clone(), "fix", "latest review isn't clean"),
     (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0}]), clone(),
      "ready", "no approval needed"),
     (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0, "fix": pr_export.to_fix(
         f"<sub>Codex review, round 2: P0 0</sub>\n{pr_export.QS_REVIEW}")}]), clone(),
-     "fix", "latest review found something"),  # nor does one whose count can't be read
+     "fix", "latest review isn't clean"),  # nor does one whose count can't be read
     # A review stands only for commits written before it, whatever GitHub still counts.
     (row(), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
     (row(reviews=[review("APPROVED")]), clone(wrote_at=300.0), "call", "ana reviewed an earlier"),
@@ -71,12 +72,27 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(reviews=[review("COMMENTED")], **REQUIRED), clone(), "call", "ana reviewed an earlier"),
     (row(**REQUIRED), clone(), "wait", "not sent for human review"),
     (row(reviews=[]), clone(), "wait", "no review yet"),
+    # Where qs-review runs, a Copilot review of commits its last round never saw isn't clean.
+    (row(reviews=[ROUND, review("COMMENTED", pr_export.COPILOT, 400.0)]), clone(wrote_at=300.0),
+     "wait", "new commits have not been reviewed"),
     # Anyone can write the marker: a stranger's round is none.
     (row(reviews=[{**ROUND, "who": "ana"}]), clone(), "call", "ana reviewed an earlier"),
 ])
 def test_what_a_pr_waits_for(pr, git, state, why):
     got = status(facts(pr, git))
     assert got[0] == state and why in got[1]
+
+
+def test_merge_shows_the_latest_findings_and_the_commits_no_review_saw():
+    found = {"who": "qs-review", "at": 202.0, "level": "P2", "title": "Keep the bed watered",
+             "text": "It dries out.", "path": "beds.py", "url": "https://example.org/r1"}
+    pr = row(reviews=[{**ROUND, "fix": True}, review("COMMENTED", pr_export.COPILOT, 270.0)],
+             findings=[found, {**found, "at": 100.0}, {**found, "who": "ana"}])
+    shown = {k: found[k] for k in ("level", "title", "text", "path", "url")}
+    assert facts(pr, clone(wrote_at=300.0, own=[300.0, 260.0, 150.0]))["review"] == {
+        "qs": {"behind": 2, "fix": True, "findings": [shown]}, "copilot": {"behind": 1}}
+    assert facts(row(reviews=[]), None)["review"] == {"qs": None, "copilot": None}
+    assert facts(row(), None)["review"]["qs"]["behind"] is None  # no clone: unknown, not zero
 
 
 def test_the_page_lists_what_a_pane_works_on_and_the_user_can_decide():
@@ -237,6 +253,20 @@ def test_a_round_cut_short_takes_it_out_of_ready(world):
         + pr_export.QS_REVIEW)))
     world.write()
     assert world.look()[1]["state"] == "fix"
+
+
+def test_the_latest_rounds_findings_reach_the_page_with_their_threads(world):
+    world.pane(1)
+    world.events = [event(1, at="2036-01-01T00:00:00Z", text=(
+        "<sub>Codex review, round 1: P0 0, P1 0, P2 1</sub>\n" + pr_export.QS_REVIEW)),
+        event(1, at="2036-01-01T00:00:01Z", event_type="review_commented", detail="beds/plan.py",
+              url=f"{link(1)}#discussion_r7", text="**[P2] Water the bed**\r\n\r\nIt dries.")]
+    world.write()
+    card = world.look()[1]
+    assert card["state"] == "fix"
+    assert card["review"]["qs"] == {"behind": 0, "fix": True, "findings": [
+        {"level": "P2", "title": "Water the bed", "text": "It dries.", "path": "beds/plan.py",
+         "url": f"{link(1)}#discussion_r7"}]}
 
 
 def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world):

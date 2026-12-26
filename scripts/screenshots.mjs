@@ -68,6 +68,7 @@ const SHOTS = [
   ["wide-prs", WIDE, "light", "#view=prs", prsView],
   ["mobile-prs", PHONE, "light", "#view=prs", prsView],
   ["wide-prs-select", WIDE, "light", "#view=prs", prsSelect], // select mode: two Ready lines ticked, and Merge 2
+  ["mobile-prs-outstanding", PHONE, "light", "#view=prs", prsOutstanding, ".prs-view article:has(.pr-body)"], // what is left before a merge
   ["mobile-sessions", PHONE, "dark", "#view=dashboard", reach(".atlas-multiples")],
   ["wide-activity", WIDE, "light", "#view=dashboard", reach(".atlas-pulse", true)],
   ["mobile-activity", PHONE, "dark", "#view=dashboard", reach(".atlas-pulse", true)],
@@ -593,6 +594,15 @@ const hasView = (page, file, text = "") => !IS_BASE || loud(page.request.get(new
 async function prsView(page) {
   if (!await hasView(page, "/m/prs.js")) return SKIP; // a new shot, not a changed one
   await loud(page.waitForSelector(".prs-view .pr-entry"), "no pull requests");
+}
+// The line of a PR with review findings open and commits no review has seen (#409), opened on them.
+async function prsOutstanding(page) {
+  if (await prsView(page) === SKIP) return SKIP;
+  await loud((async () => {
+    await page.click('.prs-view [data-group="more"] summary');
+    await page.locator(".prs-view article", { hasText: "#409" }).locator("[data-pr-open]").click();
+    await page.locator(".prs-view article .pr-body").waitFor();
+  })(), "#409 did not open");
 }
 // A long press on one Ready line, which every select mode has, then a tap on the next.
 async function prsSelect(page) {
