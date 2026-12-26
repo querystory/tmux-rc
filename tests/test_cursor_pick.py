@@ -410,14 +410,14 @@ CASES = [
         "a move that never shows up in a frame gives up without committing",
         {"options": ROWS, "selected": 0, "keymap": NO_SEARCH_KM, "frozen": True},
         "gamma", 2,
-        {"sent": ["Down"], "selected": 0, "notes": 1},
+        {"sent": ["Down"], "selected": 0, "notes": 1, "ms": [15000, 15500]},
     ),
     (
         # The post-commit hold is bounded: an old screen that never clears still frees picking.
         "the post-commit hold ends even if the picker never clears",
         {"options": ROWS, "selected": 0, "keymap": FULL_KM, "hold_open": True},
         "gamma", 2,
-        {"sent": ["Down", "Down", "Enter"], "selected": 2, "notes": []},
+        {"sent": ["Down", "Down", "Enter"], "selected": 2, "notes": [], "ms": [4000, 5500]},
     ),
 ]
 
@@ -524,8 +524,11 @@ function fake(spec) {{
 const failures = [];
 async function check(description, spec, target, index, want) {{
   try {{
-    const p = fake(spec);
+    const p = fake(spec), start = Date.now();
     await pickCursorRow(p.io, target, index);
+    // A deadline (`ms`, virtual) must run out neither early nor late.
+    const took = Date.now() - start;
+    if (want.ms) assert.ok(took >= want.ms[0] && took <= want.ms[1], `took ${{took}}ms`);
     assert.deepEqual(p.sent, want.sent, "keys sent");
     if (!spec.filters) assert.deepEqual(p.selected, want.selected, "final highlight");
     assert.deepEqual(p.notes.length, Array.isArray(want.notes) ? 0 : want.notes, "notices");
