@@ -75,9 +75,9 @@ export const markEnding = (node, pane) => { node.inert = !!pane?.ending; node.cl
 // busy, it just isn't our turn. A snoozed pane is quiet, not running.
 export const activityClass = (pane, nowMs = Date.now()) => isSnoozed(pane, nowMs) ? "snoozed" : shownAct(pane) === "waiting" && !rawNeedsYou(pane) ? "running" : actOf(pane);
 export const isRunning = (pane, nowMs = Date.now()) => ["running", "compacting"].includes(activityClass(pane, nowMs));
-// A tool whose working motion is its own animated image rather than a CSS transform. It is
-// swapped in as the src because SMIL in a CSS content:url() image does not reliably animate;
-// reduced motion is CSS's job (style.css shows the still logo over it, live as the setting flips).
+// The logos drawn differently at work. omp's animates itself, as the src because SMIL in a CSS
+// content:url() image does not reliably animate; for reduced motion style.css shows the still logo
+// over it. Claude's is its bare spark, which style.css moves.
 const WORKING_LOGOS = { omp: "/omp-working.svg", claude: "/claude-working.svg" };
 const has = (map, key) => Object.prototype.hasOwnProperty.call(map, key);
 // omp and OpenCode drive any vendor's model, so their own logo can't say whose is running.

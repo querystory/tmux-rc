@@ -110,7 +110,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .pane-icon > img[src="/claude.png"]:first-child { clip-path: circle(48.5% at 48.5% 48.5%); }
 .pane-icon .model-badge { width: 18px; height: 18px; right: -2px; bottom: -2px; }
 /* Working logo: one treatment for the list row and the dashboard tile (see markWorking). A soft
-   glow ring that breathes with the logo; transform only, so it never relayouts or repaints. */
+   glow ring that breathes with the logo (Claude's holds still); transform only, so it never relayouts or repaints. */
 .working, .pane-icon > .working:first-child, :is(.pane-icon, .sb-logo, .atlas-agent):has(> .working[data-tool="claude"])::before { border-radius: 50%; background: var(--accent-bg); box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow, var(--accent)) 22%, transparent), 0 0 0 1px var(--glow, var(--accent)); }
 @media (prefers-reduced-motion: no-preference) {
   .working { animation: logo-clench 1.4s ease-in-out infinite; }
