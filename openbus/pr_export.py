@@ -253,6 +253,23 @@ def impact(body: str) -> list[dict] | None:
             for name, word, why, _ in rows]
 
 
+def decided(body: str) -> list[str]:
+    """What the author chose without asking the user: the "- " lines under that heading, up to
+    the next. Agents write it in that fixed format (the shared agent rules), so it is read as
+    lines rather than rendered. A long one is cut and says so, as is a long list."""
+    rows, inside, fenced = [], False, False
+    for line in body.splitlines():
+        bare = line.strip()
+        fenced ^= bare.startswith("```")
+        if fenced or bare.startswith("```"):
+            continue
+        if bare.startswith("#") and bare.lstrip("#")[:1] in ("", " "):
+            inside = bare.lstrip("# ") == "Decided without asking"
+        elif inside and bare.startswith("- ") and (row := bare[2:].strip()):
+            rows.append(row[:299] + "…" if len(row) > 300 else row)
+    return rows[:10] + ([f"{len(rows) - 10} more in its description"] if len(rows) > 10 else [])
+
+
 class _Opening(HTMLParser):
     """The text of a page's first paragraph that has some, outside quotes, folds, tables,
     code blocks, callouts and footnote marks."""

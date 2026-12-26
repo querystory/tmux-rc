@@ -186,6 +186,18 @@ def test_a_summary_is_the_descriptions_opening_sentence(body, said):
     assert pr_export.summary(body) == said
 
 
+def test_the_decisions_are_the_bullets_under_their_heading():
+    body = ("Beds water at dawn.\r\n\r\n```\r\n### Decided without asking\r\n- An example\r\n"
+            "```\r\n\r\n### Decided without asking\r\n\r\n- Kept the old file: `jobs` read it\r\n"
+            "  - only on main\r\nA note.\r\n- \r\n- " + "long " * 80 + "\r\n#12 is prose\r\n"
+            "- Named it\r\n\r\n## Testing\r\n\r\n- Ran it")
+    assert pr_export.decided(body)[:4] == [
+        "Kept the old file: `jobs` read it", "only on main", "long " * 59 + "long…", "Named it"]
+    many = "### Decided without asking\n\n" + "".join(f"- Choice {n}\n" for n in range(12))
+    assert pr_export.decided(many)[-1] == "2 more in its description"
+    assert pr_export.decided("Beds water at dawn.\n\n- Not a decision") == []
+
+
 def test_the_screenshots_ci_moved_largest_first():
     table = "| shot | changed |\n|---|---|\n"
     assert pr_export.moved(
