@@ -1184,10 +1184,12 @@ const pageKey = (to = viewerTo) => `page:${to.archived ? ".archive/" : ""}${to.f
 function moveDrafts(action, names) {
   const [off, on] = { archive: ["", ".archive/"], unarchive: [".archive/", ""] }[action] || [];
   if (off === undefined) return;
-  for (const n of names) for (const [k, v] of [...viewerDrafts]) {
-    const from = `page:${off}${n}/`;
-    if (!k.startsWith(from)) continue;
-    let key = `page:${on}${n}/${k.slice(from.length)}`;
+  // One still under its pane (typed there, never tapped in the sheet) goes by the page it was typed on, after the page's own.
+  const own = ([k]) => k.startsWith("page:");
+  for (const n of names) for (const [k, v] of [...viewerDrafts].sort((a, b) => own(b) - own(a))) {
+    const from = `page:${off}${n}/`, was = own([k]) ? k : v.page?.key;
+    if (!was?.startsWith(from)) continue;
+    let key = `page:${on}${n}/${was.slice(from.length)}`;
     while (viewerDrafts.has(key)) key += " "; // put by, as bringDraft does
     viewerDrafts.delete(k); viewerDrafts.set(key, v);
     if (!v.page) continue;

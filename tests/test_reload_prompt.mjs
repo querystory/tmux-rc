@@ -435,14 +435,16 @@ test("a shared link waiting for a pane, until its notice is cancelled", opts, as
   assert.equal(await reload(page), "");
 });
 
-test("a page archived keeps its draft, and a new live page of its name starts with none", opts, async () => {
+for (const tapped of [true, false]) test(`a page archived keeps its draft${tapped ? "" : ", never tapped in the sheet"}, and a new live page of its name starts with none`, opts, async () => {
   const archived = "/scratch/.archive/checkout-variants/";
   const page = await open(`#view=scratch&open=${VARIANTS}`, { prepare: (p) => p.route("**/api/scratch", (route) => route.request().method() === "POST"
     ? route.fulfill({ json: { done: JSON.parse(route.request().postData()).names } }) : route.fallback()) });
   await typeUnder(page, "use the second");
-  await reload(page); await tap(page, DRAFT); // the page's own draft from now on
-  await says(page, "#viewer-reply", "use the second");
-  await closeViewer(page);
+  if (tapped) {
+    await reload(page); await tap(page, DRAFT); // the page's own draft from now on
+    await says(page, "#viewer-reply", "use the second");
+    await closeViewer(page);
+  }
   const gallery = () => page.frames().find((f) => new URL(f.url()).pathname === "/scratch/");
   const view = async (href) => {
     const asked = page.waitForResponse((r) => r.url().includes("/api/scratch/checkout-variants/pane"));
@@ -458,8 +460,9 @@ test("a page archived keeps its draft, and a new live page of its name starts wi
   await closeViewer(page);
   await gallery().evaluate(() => parent.postMessage({ scratch: "archive", names: ["checkout-variants"] }, "*"));
   await page.waitForFunction(() => document.getElementById("notice").textContent.startsWith("Archived 1 page."));
-  await view(archived);
+  await reload(page); await tap(page, DRAFT); // the sheet opens the archived page, not a new one of its name
   await says(page, "#viewer-reply", "use the second");
+  assert.ok(page.url().includes(`open=${archived}`));
   await closeViewer(page);
   await view(VARIANTS); // a new live page of its name starts empty
   await page.locator("#viewer-reply").waitFor();
