@@ -170,9 +170,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     list = list.filter((a) => PROFILED.includes(a.provider));
     if (!profiles.length) return [...list, ...named];
     const on = active();
-    // A row's dirs can be several profiles of one login: the filtered one, if it is among them.
-    return list.map((a) => { const mine = (a.dirs || []).map(byDir).filter((p) => p?.signed_in); return { ...a, acct: mine.find((p) => on.includes(p)) || mine[0] }; })
-      .filter((a) => a.acct && (!on.length || on.includes(a.acct)))
+    // A row's dirs can be several profiles of one login (`accts`): those filtered on, if any are.
+    return list.map((a) => { const accts = (a.dirs || []).map(byDir).filter((p) => p?.signed_in && (!on.length || on.includes(p))); return { ...a, accts, acct: accts[0] }; })
+      .filter((a) => a.acct)
       .map((a) => several(a.provider) ? { ...a, label: a.acct.name, chip: badge(familied(a.acct, a.family)) } : { ...a, label: null })
       .concat(on.length ? [] : named); // a pick of profiles is a pick away from these
   }
