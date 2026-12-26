@@ -9,13 +9,16 @@ const source = readFileSync(new URL("../web/m/stale.js", import.meta.url), "utf8
 
 // Just enough DOM for render(): each node keeps its markup, the card its parts, and the card
 // remembers its focused control and finds it again.
-const focused = [];
+const focused = [], scrolled = [], bar = { clientWidth: 250, scrollLeft: 0 }; // the action bar, a control 300px along it
 const node = () => ({ dataset: {}, listeners: {}, kids: [], html: "", addEventListener(t, fn) { this.listeners[t] = fn; }, append(...k) { this.kids = k; },
   contains: (el) => !!el && el === document.activeElement, set innerHTML(html) { this.html = html; },
-  querySelector: (sel) => ({ focus: () => focused.push(sel) }),
+  // focus is recorded only when it scrolls nothing itself; the bar's top is at 750
+  querySelector: (sel) => ({ focus: (how) => focused.push(how?.preventScroll && sel), scrollIntoView: (how) => scrolled.push([sel, how]), getBoundingClientRect: () => ({ top: 750 }),
+    closest: () => sel.startsWith("[data-act") && bar, offsetLeft: 300, offsetWidth: sel.includes("stop") ? 400 : 100 }),
   querySelectorAll() { return [...this.html.matchAll(/data-go="([^"]*)"/g)].map(([, go]) => ({ dataset: { go } })); } });
-globalThis.document = { createElement: node, activeElement: null };
+globalThis.document = { createElement: node, activeElement: null, getElementById: () => ({ getBoundingClientRect: () => ({ top: 60, bottom: innerHeight }) }) }; // the scroller, under a 60px header
 globalThis.CSS = { escape: (s) => s };
+globalThis.innerHeight = 800;
 const { setupStale, ranked } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
 
 const pane = (birth, id = "%4", verdict) => ({ pane_id: id, birth, tool: "claude", activity: "idle", title: "Tidy docs", headline: `ended ${id}`,
@@ -52,10 +55,30 @@ test("a pick is dropped when its pane is replaced under it", () => {
 test("a redraw keeps the ticked checkbox focused", () => {
   const { card, update } = view();
   update({ panes: [pane("100")] });
-  document.activeElement = { dataset: { pane: "%4 100 s-1" } };
-  focused.length = 0;
+  const at = (top, dataset = { pane: "%4 100 s-1" }) => ({ dataset, getBoundingClientRect: () => ({ top, bottom: top + 20 }) });
+  const near = { block: "nearest" };
+  document.activeElement = at(700);
+  focused.length = scrolled.length = 0;
   tick(card, "%4 100 s-1");
   assert.deepEqual(focused, ['[data-pane="%4 100 s-1"]']);
+  // in sight, so kept in sight (a taller bar could cover it)
+  assert.deepEqual(scrolled, [['[data-pane="%4 100 s-1"]', near]]);
+  // scrolled away, under the header, behind the bar, or below a short window's fold with the bar further down:
+  // a background update leaves the list still
+  for (const [top, id, h] of [[-500, "%5", 800], [30, "%8", 800], [760, "%6", 800], [650, "%7", 600]]) {
+    globalThis.innerHeight = h; document.activeElement = at(top); update({ panes: [pane("100"), pane("200", id)] });
+  }
+  assert.equal(scrolled.length, 1);
+  globalThis.innerHeight = 800;
+  // a control in the bar is kept in sight along it, the list left still: Select all becomes Select none under the finger
+  document.activeElement = at(770, { act: "all" });
+  tap(card, { act: "all" });
+  assert.deepEqual([focused.at(-1), scrolled.length, bar.scrollLeft], ['[data-act="all"]', 1, 150]);
+  // one wider than the bar keeps its start, where its label begins
+  document.activeElement = at(770, { act: "stop" });
+  update({ panes: [pane("100"), pane("200", "%9")] });
+  assert.deepEqual([focused.at(-1), bar.scrollLeft], ['[data-act="stop"]', 300]);
+  assert.ok(focused.every(Boolean), "focus never scrolls by itself");
   document.activeElement = null;
 });
 
