@@ -497,7 +497,7 @@ function route() {
 function makeRow(pane) {
   const button = document.createElement("a");
   button.className = "pane-row";
-  button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span>${licon("chevron", 14)}</span><span class="row-status"></span><span class="row-meta"><span class="session-chip" hidden></span><span class="row-acct"></span><span class="row-details"></span><span class="badge"></span></span></span>`;
+  button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span>${licon("chevron", 14)}</span><span class="row-status"></span><span class="row-meta"><span class="session-chip" hidden></span><span class="row-acct"></span><span class="badge"></span></span></span>`;
   return button;
 }
 function updateRow(button, pane) {
@@ -510,10 +510,11 @@ function updateRow(button, pane) {
   logo.alt = pane.tool || "tmux";
   markWorking(logo, pane, LOGOS);
   text(button.querySelector("strong"), paneName(pane));
-  text(button.querySelector(".row-age"), age(pane));
-  const badge = button.querySelector(".badge");
-  badge.className = `badge ${badgeOf(pane).cls}`;
-  text(badge, badgeOf(pane).label);
+  const badge = button.querySelector(".badge"), { cls, label } = badgeOf(pane), idle = cls === "idle" && !pane.ending;
+  badge.className = `badge ${cls}`;
+  text(badge, idle ? "" : label);
+  // Working: the animated logo says it. Idle: "Idle 25m", one phrase, or just "Idle" in the first minute.
+  text(button.querySelector(".row-age"), isRunning(pane) ? "" : idle ? `${label} ${age(pane).replace(/^\d+s$/, "")}`.trim() : age(pane));
   markLine(button.querySelector(".row-status"), paneActivity(pane), pane);
   const sessionChip = button.querySelector(".session-chip");
   const session = sessionOf(pane);
@@ -521,7 +522,6 @@ function updateRow(button, pane) {
   text(sessionChip, session);
   sessionChip.title = session ? `Session: ${session}` : "";
   html(button.querySelector(".row-acct"), accounts.badge(pane.pane_id));
-  text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
 }
 const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
   active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
@@ -1219,7 +1219,7 @@ function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null
   const aim = (p) => { // at nobody yet, when `picked` is to say who
     pane = p; name = p && paneName(p);
     text($("send-what"), p ? `Send "${line}" to ${name}?` : `Send "${line}" to which session?`);
-    text($("send-where"), `${p ? `${p.tool} in ${p.session}, window ${p.window_index}. ` : ""}Asked by ${by}.`);
+    text($("send-where"), `${p ? `${p.tool} in ${p.session}. ` : ""}Asked by ${by}.`);
     $("send-edit").disabled = !p;
     go.disabled = true; clearTimeout(sendReady); if (p) sendReady = setTimeout(() => { go.disabled = false; }, 500);
   };

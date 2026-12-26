@@ -232,7 +232,7 @@ export function lastActivity(pane) {
 // session holds five unrelated projects. The phone used to render `label` alone and threw
 // the agent's name away.
 // With one tmux session its name tells no row apart, so its tmux label ("misc-0:4") reads
-// as the window it is ("Window 4"), the same words the details line and search use.
+// as the window it is ("Window 4"), the same words search uses.
 export function paneName(pane) {
   const label = pane.label && !sessionOf(pane) && pane.label === `${pane.session}:${pane.window_index}` ? `Window ${pane.window_index}` : pane.label;
   return pane.title || label || pane.window_name || pane.pane_id;
