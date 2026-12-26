@@ -358,7 +358,8 @@ test("a tap on the merge nudge lands on its first PR's Not yet, and a hold there
   try {
     const page = await demo.open(browser.PHONE, "light", "#view=prs"), nudge = page.locator("#nudge");
     await page.locator(".prs-view article").first().waitFor();
-    await page.getByRole("searchbox", { name: "Find a pull request" }).fill("nothing like it"); // a search left behind, and the list kept
+    await page.locator('[data-group="ready"] > summary').click(); // Ready folded, then a search left behind, and the list kept
+    await page.getByRole("searchbox", { name: "Find a pull request" }).fill("nothing like it");
     await page.goto(page.url().replace(/#.*/, "#filter=attention"));
     await nudge.locator("b").waitFor();
     const before = await nudge.locator("b").textContent(), first = (await nudge.locator("span").textContent()).match(/^#(\d+)/)[1];

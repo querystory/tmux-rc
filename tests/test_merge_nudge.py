@@ -104,8 +104,8 @@ def test_a_hold_made_during_a_check_waits_for_it_and_counts(tmp_path):
                   lambda: now[0])
     read = nudge.annotate
 
-    def annotate(report):  # the check has read the holds: a hold now must wait for its end
-        report = read(report)
+    def annotate(report, now=None):  # the check has read the holds: a hold now must wait
+        report = read(report, now)
         if not blocked:
             t = threading.Thread(target=nudge.hold, args=("example-org/shop", 1, "a", "", 21 * H))
             t.start()
@@ -237,23 +237,36 @@ def test_the_cap_counts_only_what_the_user_can_merge_and_shows_with_none_overdue
 
 
 def test_the_latest_hold_decides_whatever_head_it_was_made_on(tmp_path):
-    nudge, _ = _nudge(tmp_path, [20 * H])
+    nudge, sent = _nudge(tmp_path, [20 * H])
     held = lambda head: nudge.annotate({"prs": [_pr(1, head=head)]})["prs"][0]["held"]  # noqa: E731
     nudge.hold("example-org/shop", 1, "a", "Waits on another team", None)
-    nudge.hold("example-org/shop", 1, "b", "", None)  # released on b
+    _look(nudge, _pr(1, head="b", since=19 * H))
+    assert sent == []
+    nudge.hold("example-org/shop", 1, "a", "", None)  # released from a page still showing a
     assert held("b") is None and held("c") is None  # a push since does not revive the Not yet
-    release = merge_nudge.load(nudge.store, {})["holds"][-1]
-    assert release["until"] == release["at"]  # to a daemon from before releases, an over Later
+    _look(nudge, _pr(1, head="b", since=19 * H))
+    assert sent[-1]["body"] == "#1 Change 1"  # back, however new its last commit
     nudge.hold("example-org/shop", 1, "c", "Again", None)
     nudge.hold("example-org/shop", 1, "c", "", 30 * H)  # a Later over the Not yet, then a push
     assert held("c")["kind"] == "later" and held("d") is None
+    # Held and released name no head, so a daemon from before releases sees neither; a held
+    # one it saved still ends on a push.
+    assert {h["kind"]: h["head"] for h in merge_nudge.load(nudge.store, {})["holds"]} == {
+        "held": None, "released": None, "later": "c"}
+    merge_nudge.save(nudge.store, {"holds": [{"pr": "example-org/shop#1", "head": "a",
+                                              "reason": "no", "at": 0, "until": None,
+                                              "kind": "held"}]})
+    assert held("a")["reason"] == "no" and held("b") is None
 
 
-def test_a_later_on_an_old_head_keeps_the_new_one_counted(tmp_path, monkeypatch):
+def test_a_hold_recounts_the_last_list_at_once(tmp_path, monkeypatch):
     monkeypatch.setattr(merge_nudge, "CAP", 0)
     nudge, _ = _nudge(tmp_path, [20 * H])
+    count = lambda: merge_nudge.load(tmp_path / "work-cap.json", {})["ready"]  # noqa: E731
     _look(nudge, _pr(1, head="b"), _pr(2))
-    nudge.hold("example-org/shop", 1, "a", "", 25 * H)  # a page still showing a
-    assert merge_nudge.load(tmp_path / "work-cap.json", {})["ready"] == 2
+    nudge.hold("example-org/shop", 1, "a", "", 25 * H)  # a Later from a page still showing a
+    assert count() == 2
     nudge.hold("example-org/shop", 1, "a", "Waits on another team", None)  # a Not yet: any head
-    assert merge_nudge.load(tmp_path / "work-cap.json", {})["ready"] == 1
+    assert count() == 1
+    nudge.hold("example-org/shop", 1, "a", "", 25 * H)  # a Later on a replaces it: b counts again
+    assert count() == 2

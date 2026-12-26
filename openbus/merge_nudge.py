@@ -12,11 +12,12 @@ silent for the same set (restarts re-notifying old asks was a standing complaint
 A hold is the user's "not yet" on one PR: "held" with a reason (the board then tries to send the
 reason, to fix and to turn into a rule, to its own session), kept through pushes until the user
 releases it, since what it waits on may be outside the code; or "later" until a time, kept while
-its head stays put. A held PR leaves the batch and the cap's count; a later one joins it when its
-time comes, however new its review, and so does a released one, which re-tells, since the batch
-grew. The store keeps each PR's latest
-hold, which the view shows while it stands, and the last KEEP superseded ones as a short record
-of the user's past noes, newest last; older ones are dropped."""
+its head stays put. A held or released record names no head (None): a daemon from before
+releases, rolled back to, sees neither, and a held record from then still ends on a push. A
+held PR leaves the batch and the cap's count; a later one joins it when its time comes, however
+new its review, and so does a released one, which re-tells, since the batch grew. The store
+keeps each PR's latest hold, which the view shows while it stands, and the last KEEP superseded
+ones as a short record of the user's past noes, newest last; older ones are dropped."""
 from __future__ import annotations
 
 import logging
@@ -62,9 +63,14 @@ def _kept(holds: list[dict]) -> list[dict]:
 
 
 def _last(holds: list[dict], p: dict) -> dict | None:
-    """The PR's latest hold, over or not, if it applies: a held one on any head, else on its own."""
+    """The PR's latest hold, over or not, if it applies: one on no head (held, released), or on
+    the PR's own."""
     h = next((h for h in reversed(holds) if h["pr"] == _key(p)), None)
-    return h if h and (h["kind"] == "held" or h["head"] == p["head"]) else None
+    return h if h and h["head"] in (None, p["head"]) else None
+
+
+def _stands(h: dict | None, now: float) -> bool:
+    return bool(h) and h["kind"] != "released" and (h["until"] or now + 1) > now
 
 
 class Nudge:
@@ -74,6 +80,7 @@ class Nudge:
         self._due: list[dict] = []  # the PRs it names
         self._ready: list[dict] = []  # the whole Ready list, less holds: what the cap counts
         self._at: float | None = None  # when the batch's list was read; None until a look
+        self._report: tuple[dict, float] | None = None  # the last complete list, when looked at
         self._lock = threading.RLock()  # each change to the store reads and writes it whole
 
     def _change(self, change) -> None:
@@ -88,27 +95,35 @@ class Nudge:
             if until is not None and until <= self.clock():
                 raise ValueError("that time has passed")
             kind = "later" if until else "held" if reason.strip() else "released"
-            held = {"pr": pr, "head": head, "reason": reason.strip(),  # stamped in the order saved
-                    "at": self.clock(), "until": self.clock() if kind == "released" else until,
-                    "kind": kind}
+            held = {"pr": pr, "head": head if until else None, "reason": reason.strip(),
+                    "at": self.clock(), "until": until, "kind": kind}  # stamped in the order saved
             self._change(lambda data: {**data, "holds": _kept([*data.get("holds", []), held]),
                                        "told": [t for t in data.get("told", [])
-                                                if t != f"{pr}@{head}"]})
-            # Out of the Needs-you item now; the push, and a release's return, are the next check's.
-            self._show(*([p for p in ps if kind == "released" or _key(p) != pr
-                          or (kind == "later" and p["head"] != head)]
-                         for ps in (self._due, self._ready)))
+                                                if not t.startswith(f"{pr}@")]})
+            if self._report:  # recounted now, as of the last look; the push is the next check's
+                self._show(*self._lists(*self._report))
         return held
 
-    def annotate(self, report: dict) -> dict:
+    def annotate(self, report: dict, now: float | None = None) -> dict:
         """Each PR of GET /api/prs with the hold that stands on it, if one does (_last), until
         its time comes or the user releases it."""
-        now, holds = self.clock(), load(self.store, {}).get("holds", [])
+        now, holds = self.clock() if now is None else now, load(self.store, {}).get("holds", [])
         for p in report["prs"]:
             h = _last(holds, p)
-            stands = h and h["kind"] != "released" and (h["until"] or now + 1) > now
-            p["held"] = h if stands else None
+            p["held"] = h if _stands(h, now) else None
         return report
+
+    def _lists(self, report: dict, now: float) -> tuple[list[dict], list[dict]]:
+        """The batch `report` names (not held, Ready 12 hours, or back from a hold: a Later over,
+        from any group, as More offers Later too, or a release) and the Ready list the cap
+        counts, as of `now`."""
+        holds = load(self.store, {}).get("holds", [])
+        self.annotate(report, now)
+        due = [p for p in report["prs"] if p["state"] == "ready" and not p["held"]
+               and ((p["group"] == "ready" and now - p["since"] >= HOURS * 3600)
+                    or _last(holds, p))]
+        return due, [p for p in report["prs"]
+                     if p["state"] == "ready" and p["group"] == "ready" and not p["held"]]
 
     def check(self, report: dict) -> None:
         """Tell the user of the Ready batch in `report` (GET /api/prs), if it grew since told."""
@@ -118,7 +133,7 @@ class Nudge:
                 self._show(self._due, self._ready)
             return
         with self._lock:  # the holds read, the push and what was told, as one: a hold waits
-            self._check(self.annotate(report))
+            self._check(report)
 
     def _show(self, due: list[dict], ready: list[dict]) -> None:
         """Name `due` in the Needs-you item (/api/state); count `ready` against the cap. Over it
@@ -144,13 +159,8 @@ class Nudge:
 
     def _check(self, report: dict) -> None:
         now, data = self.clock(), load(self.store, {})
-        # Not held, yet with a hold on its head: a Later that is over, due when it said, from
-        # any group (More offers Later too). Unasked, only the Ready list's PRs are told.
-        due = [p for p in report["prs"] if p["state"] == "ready" and not p["held"]
-               and ((p["group"] == "ready" and now - p["since"] >= HOURS * 3600)
-                    or _last(data.get("holds", []), p))]
-        ready = [p for p in report["prs"]
-                 if p["state"] == "ready" and p["group"] == "ready" and not p["held"]]
+        self._report = report, now
+        due, ready = self._lists(report, now)
         batch = sorted(f"{_key(p)}@{p['head']}" for p in due)
         # The list's age, not this look's: a stale export ages out.
         self._at = now if report["read_at"] is None else report["read_at"]
