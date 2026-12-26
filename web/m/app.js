@@ -473,7 +473,7 @@ function route() {
   // off it. The other way round the events request left on the old controller and was
   // aborted at once, so every navigation fetched events twice.
   restartDetail();
-  render();
+  render(true);
   if (page !== "graph" || !dashboardVisible()) graphView._full?.(false); // its full screen left the page inert, and focus goes there next
   // Focus follows: into the view's Back, then back to the card's Details.
   if (CARDS[wasPage] && !page && dashboardVisible()) { $(CARDS[wasPage]).scrollIntoView({ block: "center" }); $(CARDS[wasPage]).querySelector('[data-key^="details:"]')?.focus({ preventScroll: true }); }
@@ -1286,7 +1286,7 @@ function paintTab() {
   document.title = tabTitle(tab, panes, panes.filter(asks).length, host);
   paintTabIcon(tabIconKey(tab, panes, asks, awayPane === active));
 }
-function render() {
+function render(moved = false) {
   paintViewerForm(); // its pane may have closed, or a send started or ended
   const pane = panes.find((p) => p.pane_id === active);
   const inPane = !!active;
@@ -1304,6 +1304,9 @@ function render() {
   const wide = WIDE.matches;
   if (document.hidden && pane && isRunning(pane)) awayPane = active;
   paintTab();
+  // All a hidden tab shows; visibilitychange draws the rest as it is seen. Drawn even so: a move
+  // (route() then focuses what it drew), and a pane not in the list, which may be one to leave.
+  if (document.hidden && !moved && (pane || !inPane)) return;
   show("sessions", (!inPane && !dashboard) || wide); show("list-nav", !inPane && !wide);
   const list = !inPane && !dashboard; // a phone's list screen: the only one with search and sort
   show("brand", wide || !list); show("find", wide || list);
@@ -3526,7 +3529,7 @@ function scratchNews(news = []) {
 }
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done"
+document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done", and a page now seen catches up
 window.addEventListener("online", () => { startState(); restartDetail(); });
 window.addEventListener("pageshow", () => { startState(); restartDetail(); fitViewport(); });
 window.addEventListener("pagehide", () => { stateController?.abort(); detailController?.abort(); });
