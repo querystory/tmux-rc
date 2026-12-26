@@ -413,7 +413,7 @@ DETAIL = {
                        "headline": "Preview deployed; the checks are yours to run.",
                        # A link the question names: its card leads with it (and Copy link).
                        "question": {"prompt": "Open it, then check it before I merge:",
-                                    "options": [], "answer_style": "text",
+                                    "options": [], "answer_style": "text", "kind": "hands",
                                     "link": f"https://{ORG}/shop-api/deployments/preview"},
                        "links": [{"href": f"https://{ORG}/shop-api/deployments/preview",
                                   "text": "Preview link"}]},
@@ -861,7 +861,8 @@ def _pane(i: int, line: str, window: int) -> dict:
         pane |= {"headline": extra, "status_line": extra, "session_summary": "",
                  "waiting_on": "user",
                  "question": {"prompt": extra, "options": text.split(",") if text else [],
-                              "answer_style": "text"},
+                              "answer_style": "text", "kind": "merge",  # each a merge ask
+                              "pick": text.split(",")[0]},
                  "asked_prs": DETAIL.get(title, {}).get("prs", [])}  # it asks about each it has
     if title in STALE_PANES:
         days, mb = STALE_PANES[title]

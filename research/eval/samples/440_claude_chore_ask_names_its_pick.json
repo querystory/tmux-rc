@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: a finished turn asks whether to do a local, reversible chore (running a test suite) and says which answer it would pick. The ask's kind is \"other\" (nothing on the six-kind list: no merge, sign-in, outside reach, irreversible step, private fact or taste) and its pick is the answer it recommends, quoted from it.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ the linter is failing on the watering schedule module, fix it\n\n● The lint fix is committed on fix/schedule-lint and the tests pass (41 passed).\n  Two unused imports went, and one shadowed name in the frost check is renamed.\n\n  Should I also run the slow integration suite? I'd run it now.\n\n\n✻ Worked for 27s · done 3:05 PM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/fernhill/planter on fix/schedule-lint | Opus 5.5 | dev@example.com\n  session: +6/-9 lines · 9% ctx · 12m · $0.84\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "kind": "other",
+      "pick": "run it now"
+    },
+    "headline": "Lint fix committed; asking whether to run the slow integration suite too"
+  }
+}
