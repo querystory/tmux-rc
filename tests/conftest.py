@@ -49,6 +49,12 @@ def _no_leftover_watcher():
 
 
 @pytest.fixture(autouse=True)
+def _no_leftover_backoff(monkeypatch):
+    """A failure one test provokes pauses every model call for 15s: not the next test's."""
+    monkeypatch.setattr(llm, "_backoff", {"delay": 0.0, "until": 0.0, "armed": 0.0, "reason": ""})
+
+
+@pytest.fixture(autouse=True)
 def _vertex_project(monkeypatch):
     """Vertex entries are offered only when a project is set. Supply one so the suite does
     not depend on the checkout's .env (a worktree has none) for what it offers."""

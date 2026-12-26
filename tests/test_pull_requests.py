@@ -2,6 +2,7 @@
 to go back to. Looked up in an export and in local git, never asked of GitHub. All invented."""
 import csv
 import json
+import os
 import subprocess
 import time
 from threading import Event
@@ -382,6 +383,35 @@ def test_an_export_that_is_gone_keeps_the_last_and_one_never_set_says_so(world, 
     world.start()
     assert world.look()[1]["title"] == f"{REPO}#1"
     assert world.client.get("/api/prs").json()["configured"] is False
+
+
+def test_a_list_is_never_dated_by_a_newer_export_than_it_came_from(world, monkeypatch):
+    def written(at):
+        world.write()
+        for file in world.folder.iterdir():
+            os.utime(file, (at, at))
+
+    world.pane(1)
+    written(1000)
+    world.look()
+    during, find = [], world.board.clones.find  # by then the export is read, the list yet to be
+    monkeypatch.setattr(world.board.clones, "find", lambda *a: during.append(
+        world.client.get("/api/prs").json()["read_at"]) or find(*a))
+    written(2000)
+    world.look()
+    assert during[0] == 1000 and world.client.get("/api/prs").json()["read_at"] == 2000
+
+
+def test_a_first_look_that_ends_during_a_read_leaves_it_incomplete_not_undated(world, monkeypatch):
+    board = world.board
+
+    def stale():  # read() asks between the date and the list: the look ends right then
+        board._read_at, board._complete = 1000, True
+        return {}
+    monkeypatch.setattr(board.clones, "stale", stale)
+    first, then = board.read([], None), board.read([], None)
+    assert (first["read_at"], first["complete"]) == (None, False)
+    assert (then["read_at"], then["complete"]) == (1000, True)
 
 
 def test_the_export_is_read_again_only_when_it_changed(world, monkeypatch):

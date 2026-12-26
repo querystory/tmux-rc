@@ -158,6 +158,7 @@ class Board:
         self._running = self._pool.submit(running, root)
         self._looking, self._looked, self._indexed = None, 0.0, 0.0
         self._found: dict[tuple[str, int], dict] = {}
+        self._read_at: float | None = None  # when the export _found came from was written
         self._panes: dict[str, str] = {}  # session -> the pane it is open in
         self._openers: dict[tuple[str, int], tuple[str, float]] = {}  # agent_history.opened's
         self._failed, self._complete, self._finished = "", False, set()
@@ -199,11 +200,12 @@ class Board:
             if key not in self._finished and (key not in self.export.asked or key in self.export.prs
                                               or not self.export.ruled_out(*key))}
         # `stale` first: a look that ends between the two leaves one too many, not too few.
-        return {"merging": self._pending(),
+        # `read_at` before `prs`, too: a list may look older than it is, never newer. And
+        # `complete` before both, so a whole list always has its date.
+        return {"complete": self._complete, "merging": self._pending(), "read_at": self._read_at,
                 "stale": self.clones.stale() if self.export.source else {},
                 "prs": {**named, **self._found}, "panes": self._panes,
-                "openers": self._openers, "read_at": self.export.at,
-                "complete": self._complete, "failed": self._failed,
+                "openers": self._openers, "failed": self._failed,
                 "configured": bool(self.export.source)}
 
     def _look(self, states: list[dict], rows: list[dict]) -> None:
@@ -310,6 +312,7 @@ class Board:
                 self._found |= {k: f for k, f in found.items() if f["state"] == "OPEN"}
         self._finished = {k for k, f in found.items() if f["state"] != "OPEN"}
         self._found = {k: f for k, f in found.items() if f["state"] == "OPEN"}
+        self._read_at = self.export.at
         # One on no pane that the export doesn't list is forgotten once the export has passed its
         # number (or there is no export to wait for): before, it may be too new for the export.
         # Kept, it is neither shown nor fetched for.

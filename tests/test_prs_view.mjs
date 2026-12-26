@@ -366,7 +366,7 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
 });
 
 test("the folded sidebar shows the merge nudge as an icon that fits, with its words as the label", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
-  const demo = await browser.startDemo(undefined, { TMUXRC_MERGE_NUDGE_HOURS: "12" }); // the demo's PRs are older than that, whatever this shell sets
+  const demo = await browser.startDemo(undefined, { TMUXRC_MERGE_NUDGE_HOURS: "12", TMUXRC_WORK_CAP: "10" }); // the demo's PRs are older than that, whatever this shell sets
   try {
     const page = await demo.open(browser.WIDE, "light", "#pane=%259"), nudge = page.locator("#nudge");
     await nudge.locator("b").waitFor();

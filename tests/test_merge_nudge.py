@@ -13,11 +13,12 @@ H = 3600
 @pytest.fixture(autouse=True)
 def _twelve_hours(monkeypatch):
     monkeypatch.setattr(merge_nudge, "HOURS", 12)
+    monkeypatch.setattr(merge_nudge, "CAP", 10)  # whatever this shell sets
 
 
 def _pr(n, since=0, group="ready", head="a", state="ready"):
     return {"repo": "Example-Org/shop", "number": n, "title": f"Change {n}", "group": group,
-            "since": since, "head": head, "state": state}
+            "since": since, "head": head, "state": state, "url": f"u/{n}", "pane": f"%{n}"}
 
 
 def _nudge(tmp_path, now):
@@ -26,9 +27,9 @@ def _nudge(tmp_path, now):
                  lambda: now[0]), sent
 
 
-def _look(nudge, *prs, complete=True):
+def _look(nudge, *prs, complete=True, read_at=None):
     nudge.check(nudge.annotate({"prs": [dict(p) for p in prs], "complete": complete,
-                                "failed": ""}))
+                                "failed": "", "read_at": read_at}))
 
 
 def test_tells_once_per_batch_and_not_after_a_restart(tmp_path):
@@ -107,11 +108,11 @@ def test_a_hold_made_during_a_check_waits_for_it_and_counts(tmp_path):
         return report
 
     nudge._lock, nudge.annotate = Spy(nudge._lock), annotate
-    nudge.check({"prs": [_pr(1)], "complete": True, "failed": ""})
+    nudge.check({"prs": [_pr(1)], "complete": True, "failed": "", "read_at": None})
     blocked[0].join()
     assert len(sent) == 1
     now[0] = 22 * H  # the Later is over: news again
-    nudge.check({"prs": [_pr(1)], "complete": True, "failed": ""})
+    nudge.check({"prs": [_pr(1)], "complete": True, "failed": "", "read_at": None})
     assert len(sent) == 2
 
 
@@ -170,3 +171,58 @@ def test_a_later_in_more_is_told_when_over_and_only_then(tmp_path):
     now[0] = 23 * H
     _look(nudge, _pr(1, group="more"), _pr(2, group="more"))
     assert [m["body"] for m in sent] == ["#1 Change 1"]
+
+
+def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(merge_nudge, "CAP", 1)
+    now = [20 * H]
+    nudge, sent = _nudge(tmp_path, now)
+    cap = tmp_path / "work-cap.json"
+    nudge.hold("example-org/shop", 9, "a", "", None)  # before any look: no file yet
+    _look(nudge, _pr(1), _pr(2), complete=False)
+    assert not cap.exists()  # half read: no count, so no cap
+    _look(nudge, _pr(1))
+    assert sent[-1]["title"] == "1 PR is ready: merge or say why not"
+    _look(nudge, _pr(1), _pr(4, since=19 * H))  # Ready an hour: not named yet, but counted
+    assert nudge.shown["title"] == "1 PR is ready: merge or say why not; new work waits"
+    assert merge_nudge.load(cap, {})["ready"] == 2 and len(sent) == 1
+    _look(nudge, _pr(1), _pr(2))
+    assert sent[-1]["title"] == "2 PRs are ready: merge or say why not; new work waits"
+    assert merge_nudge.load(cap, {}) == {"ready": 2, "cap": 1, "at": 20 * H, "prs": [
+        {"pr": "example-org/shop#1", "url": "u/1", "pane": "%1"},
+        {"pr": "example-org/shop#2", "url": "u/2", "pane": "%2"}]}
+    _look(nudge, _pr(1), _pr(2), read_at=19 * H)  # same batch: no push; the file dates the list
+    assert len(sent) == 2 and merge_nudge.load(cap, {})["at"] == 19 * H
+    assert "waits" not in nudge.shown["title"]  # an hour old: no cap, for the phone either
+    nudge.hold("example-org/shop", 2, "a", "", None)  # held: out of the count at once, no fresher
+    assert merge_nudge.load(cap, {})["ready"] == 1 and merge_nudge.load(cap, {})["at"] == 19 * H
+    _look(nudge, _pr(1), _pr(3))
+    assert nudge.shown["title"].endswith("new work waits")
+    now[0] = 21 * H + 1  # an hour on, with only failed reads since: the word goes
+    nudge.check({"prs": [], "complete": True, "failed": "unreadable", "read_at": None})
+    assert "waits" not in nudge.shown["title"]
+    assert nudge.shown["titles"] == ["#1 Change 1", "#3 Change 3"]
+    again, _ = _nudge(tmp_path, now)  # a restart, and a hold before its first look
+    again.hold("example-org/shop", 1, "a", "", None)
+    assert merge_nudge.load(cap, {})["ready"] == 2  # the last run's file stands
+    _look(again, _pr(3), read_at=0)  # a look at an epoch-dated export replaces it
+    assert merge_nudge.load(cap, {})["at"] == 0
+
+
+def test_the_cap_counts_only_what_the_user_can_merge_and_shows_with_none_overdue(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(merge_nudge, "CAP", 1)
+    nudge, sent = _nudge(tmp_path, [20 * H])
+    nudge.hold("example-org/shop", 3, "a", "", None)
+    new = {"since": 19 * H}
+    _look(nudge, _pr(1, **new), _pr(3, **new), _pr(4, group="more", **new),
+          _pr(5, state="merging", **new))
+    assert [p["pr"] for p in merge_nudge.load(tmp_path / "work-cap.json", {})["prs"]] == [
+        "example-org/shop#1"]  # not the held, the folded or the merging one
+    assert nudge.shown is None
+    _look(nudge, _pr(1, **new), _pr(2, **new), _pr(3, **new))
+    assert nudge.shown == {"title": "2 PRs are ready: new work waits",
+                           "titles": ["#1 Change 1", "#2 Change 2"]}
+    assert not sent  # none is overdue: no push
+    nudge.hold("example-org/shop", 2, "a", "", None)
+    assert nudge.shown is None  # back under the cap
