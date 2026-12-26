@@ -312,6 +312,7 @@ def test_a_step_goes_only_to_the_screen_it_was_read_off(tmp_path, monkeypatch):
     try:
         monkeypatch.setattr(tmux, "_run", run)
         monkeypatch.setattr(tmux, "pane_pid", lambda p: tmux.find_pane(p).pid)
+        monkeypatch.setattr(server, "PICKER_SETTLE_S", 0.05)  # a real menu redraws in its time
         parsed = {"pane_id": pane, "question": {}}
         def reparse():  # the watcher's parse records the picker as it is drawn now
             screen = tmux.capture_pane(pane, mark_dim=True)

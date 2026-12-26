@@ -63,6 +63,18 @@ def test_history_fills_the_chart(tmp_path):
     day = history.query("24h", now=demo.NOW)["samples"]
     assert all(s["source"] == "daemon" for s in day)
     assert day[-1]["n"][1] == sum(p["activity"] == "running" for p in demo.fleet())
+    slept = demo.NOW - sum(demo.GAPS[0]) // 2 * demo.STEP  # a night the laptop slept
+    assert history.query("1h", now=slept)["samples"][-1]["source"] == "gap"
+
+
+def test_only_the_suites_demos_get_blank_thumbnails(tmp_path, monkeypatch):
+    """A render that fails leaves no thumbnail, so a published shot's check still sees it."""
+    monkeypatch.delenv("TMUXRC_DEMO_THUMBS", raising=False)  # as for a published shot
+    for thumbs in ("unset", "blank"):
+        (root := tmp_path / thumbs).mkdir()
+        demo.seed_scratch(root)
+        assert {(f / "thumb.webp").exists() for f in root.iterdir()} == {thumbs == "blank"}
+        monkeypatch.setenv("TMUXRC_DEMO_THUMBS", "blank")
 
 
 def test_plan_usage_reads_like_a_typical_day(tmp_path):
