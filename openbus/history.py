@@ -15,6 +15,8 @@ import re
 import shutil
 import socket
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -30,6 +32,7 @@ VISITS = 200  # the drawer shows a handful; this many outlast the panes and fold
 BACKFILL_TTL = 4 * 3600
 STATES = ("Needs you", "Running", "Idle", "Unknown", "Compacting", "Waiting", "Quota blocked")
 MAX_SPAN = 90 * 86400  # bounds a request; the database itself is never pruned
+BAD_RANGE = 3  # chart()'s process exits with this for a window or lead it can't read
 GOAL_KEY = "running_goal"
 USAGE_KEEP = 8 * 86400  # plan_usage keeps raw samples this long, then one an hour: see record_usage
 LEAD_BUCKETS = 2880  # 24h of 5-minute buckets plus a 7d lead fits; a 90d lead at 1h does not
@@ -625,6 +628,21 @@ class History:
             if goal is not None:
                 db.execute("INSERT INTO metadata VALUES (?, ?)", (GOAL_KEY, str(goal)))
 
+    def chart(self, window: str, *, lead: str | None = None, now: float | None = None) -> bytes:
+        """query() as JSON, worked out in a process of its own. It decodes hundreds of whole
+        inventories, and here each one would hold the interpreter, then set off a garbage
+        collection that stops every thread for as long as the daemon's whole heap takes: a
+        voice call, which sends audio ten times a second, hears that."""
+        args = json.dumps({"window": window, "lead": lead, "now": now})
+        done = subprocess.run([sys.executable, "-m", __name__, str(self.path), args],
+                              capture_output=True, timeout=30, check=False)
+        if done.returncode == BAD_RANGE:
+            raise ValueError(args)
+        if done.returncode or not done.stdout:  # empty: a checkout whose module answers nothing
+            raise RuntimeError(f"the chart's process failed ({done.returncode}): "
+                               + done.stderr.decode(errors="replace")[-2000:])
+        return done.stdout
+
     def query(self, window: str = "24h", now: float | None = None, lead: str | None = None) -> dict:
         """`window` sets the bucket size; `lead` adds that much earlier history at the same
         bucket size, so a client can average over a window that starts before the chart."""
@@ -703,3 +721,13 @@ class History:
                                   "matched states carried "
                                   "forward up to 4 hours within verified pane lifetimes. "
                                   "Historical tmux sessions are unknown.")}
+
+
+if __name__ == "__main__":
+    reader = History.__new__(History)  # only read: the daemon has made and checked the file
+    reader.path = Path(sys.argv[1])
+    try:
+        answer = reader.query(**json.loads(sys.argv[2]))
+    except ValueError:
+        sys.exit(BAD_RANGE)
+    sys.stdout.write(json.dumps(answer, separators=(",", ":")))

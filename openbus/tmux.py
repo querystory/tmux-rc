@@ -18,6 +18,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import termios
 import threading
 import time
@@ -27,7 +28,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache, wraps
 
 from .agents import PROCESS_TOOLS
 
@@ -1126,6 +1127,23 @@ _CELL_RE = re.compile(_ANSI.pattern + "|.")
 _TRAILING_BLANK = re.compile(r"[ \t]+(?=(?:" + _SGR.pattern + r"|[ \t])*$)")
 
 
+# The watcher captures every pane every tick, nearly all unchanged, and reading a screen (here
+# and in watcher._screen_print) walks it a character at a time: so the last readings are kept.
+# More of them than a big fleet has panes, or the oldest would go just before its turn; only
+# of a tick's captures, since the 800 rows a first summary reads would add up, read once.
+SCREENS_KEPT = 256
+SCREEN_MAX = 1 << 16  # bytes it holds: one emoji makes every character take four
+
+
+def kept(read: Callable[..., str]) -> Callable[..., str]:
+    cached = lru_cache(maxsize=SCREENS_KEPT)(read)
+
+    @wraps(read)
+    def look(screen: str, *args: int) -> str:
+        return (cached if sys.getsizeof(screen) <= SCREEN_MAX else read)(screen, *args)
+    return look
+
+
 def _cell_width(ch: str) -> int:
     if unicodedata.category(ch) in ("Mn", "Me", "Cf"):  # marks, selectors, joiners
         return 0
@@ -1163,6 +1181,7 @@ def _panel_halves(rows: list[str], bars, width: int, col: int) -> dict[int, tupl
     return halves if any(lefts) and any(rights) and not closed else None
 
 
+@kept
 def split_side_panel(text: str, width: int) -> str:
     """Move a side panel out of the raw viewport rows into a SIDE_PANEL block above it,
     trying each column of bars, most common first (a gutter may tie with the panel's).
@@ -1282,6 +1301,7 @@ def _mark_dim(text: str) -> str:
 VIEWPORT_ROWS = 150
 
 
+@kept
 def _bottom_viewport(out: str, width: int) -> str:
     """Move the VISIBLE_SCREEN boundary down to VIEWPORT_ROWS inked rows above the last,
     counted in the physical rows a -J-joined line wrapped across at `width` cells."""
