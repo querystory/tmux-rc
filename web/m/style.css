@@ -153,7 +153,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .row-line { display: flex; align-items: baseline; gap: 10px; }
 .row-line .row-status { flex: 1; min-width: 0; }
 .row-where { display: inline-flex; flex: none; align-items: center; gap: 5px; line-height: 1.35; white-space: nowrap; }
-.row-where > :first-child { max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+.row-where > :first-child, .row-where .acct-badge { max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
 .row-where, #side-filter-picker [aria-label="Session"] [data-v]:not([data-v=""]) { font-size: 12px; color: var(--muted); } /* a session's name, on a row and in the filter that picks it */
 .badge { font-size: 11px; line-height: 1.6; font-weight: 600; white-space: nowrap; color: var(--muted); }
 .row-title .badge { max-width: 60%; white-space: normal; text-align: right; } /* a long reset time wraps, and the name stays */
