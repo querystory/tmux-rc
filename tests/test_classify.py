@@ -2580,6 +2580,26 @@ def test_superseded_ask_keeps_its_link_only_on_screen(history, shown, kept):
     assert result.get("links") == ([{"text": "Sign in", "href": KILN_URL}] if kept else None)
 
 
+@pytest.mark.parametrize("shown", [KILN_URL, f"[settings]({KILN_URL})"])
+@pytest.mark.parametrize("place", ["draft", "footer"])
+def test_superseded_ask_drops_a_link_from_below_the_conversation(shown, place):
+    """A URL in the unsent draft or the status footer is not one the agent offers, so the
+    first read's mistaken link to it does not outlive the re-read, which never sees it."""
+    ask = "Open the sign-in link and paste the code here?"
+    newest = "Still waiting on the code from the link above."
+    replies = iter([
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": ask}, "links": [{"text": "settings", "href": KILN_URL}]},
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": newest}},
+    ])
+    capture = (_kiln_screen(ask, newest, draft=shown) if place == "draft"
+               else _kiln_screen(ask, newest) + f"  {shown}\n")
+    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
+    assert result["question"]["prompt"] == newest
+    assert "links" not in result
+
+
 @pytest.mark.parametrize("junk", [{"href": ["x"]}, {"href": {"x": 1}}])
 def test_superseded_ask_keeps_its_link_beside_the_rereads(junk):
     """The re-read's links join the on-screen one above them, in screen order, and a
