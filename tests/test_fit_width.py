@@ -234,7 +234,8 @@ def app(pane, monkeypatch, tmp_path):
 
 def resize_and_wait(app, cols):
     fit.view(app.id, cols)
-    while len(app.screen().split("\n")[0]) != cols:  # redrawn at the new width
+    # redrawn at the new width, down to the body's last word
+    while len((screen := app.screen()).split("\n")[0]) != cols or "published" not in screen:
         pass
 
 
