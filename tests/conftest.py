@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from openbus import google_quota, push, tmux, transcript, watcher
+from openbus import google_quota, push, server, tmux, transcript, watcher
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -24,6 +24,13 @@ def _no_github(tmp_path_factory):
     stub.chmod(0o755)
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
+        # Nor the dev's login profile: a server tmux-rc starts asks `$SHELL -lc` for PATH
+        # (tmux.server_env), and a profile can take a second or more, every time.
+        shell = stub.parent / "login-shell"
+        shell.write_text('#!/bin/sh\n[ "$1" = -lc ] && shift && set -- -c "$@"\n'
+                         'exec /bin/sh "$@"\n')
+        shell.chmod(0o755)
+        patch.setenv("SHELL", str(shell))
         yield
 
 
@@ -36,12 +43,11 @@ def _test_client_host(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_leftover_watcher():
     """Tests put a stand-in on the shared app; the next test, whichever it is, starts without."""
-    if server := sys.modules.get("openbus.server"):
-        server.app.state._state.pop("watcher", None)
+    server.app.state._state.pop("watcher", None)
 
 
 @pytest.fixture(autouse=True)
-def _vertex_project(monkeypatch):
+def _vertex_project(monkeypatch, tmp_path):
     """Vertex entries are offered only when a project is set. Supply one so the suite does
     not depend on the checkout's .env (a worktree has none) for what it offers."""
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-project")
@@ -50,6 +56,11 @@ def _vertex_project(monkeypatch):
     monkeypatch.delenv("TMUXRC_SUMMARY_LANGUAGE", raising=False)  # nor the dev's summary language
     monkeypatch.delenv("TMUXRC_PR_EXPORT", raising=False)  # nor the dev's pull requests
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")  # nor recordings in the dev's state dir
+    # Nor the dev's agent-history: its index and binary would have tests grep and reconcile
+    # every real transcript, for seconds, as CI (which has neither) never does.
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "agent-history"))
+    monkeypatch.setenv("TMUXRC_AGENT_HISTORY", "/nonexistent")
+    monkeypatch.setenv("TMUXRC_THUMB_BROWSER", "/nonexistent")  # nor a Chromium per thumbnail
 
 
 @pytest.fixture(autouse=True)
@@ -76,6 +87,8 @@ def _no_enter_settle(monkeypatch):
     zero by default here. test_send_enter_settle.py opts back in."""
     monkeypatch.setattr(tmux, "_ENTER_SETTLE_S", 0)
     monkeypatch.setattr(watcher, "CONFIRM_SECONDS", 0)  # likewise a new question's recapture
+    # and a send's wait for the screen to redraw, which a stand-in screen never does
+    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)
     monkeypatch.setattr(watcher, "SUMMARY_UNVIEWED_SECONDS",  # never the dev's setting
                         watcher.SUMMARY_REFRESH_SECONDS)
     # Unit tests never address a real pane. Identity-specific tests override this.
