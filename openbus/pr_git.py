@@ -8,6 +8,7 @@ import queue
 import time
 from collections.abc import Iterator
 from contextlib import suppress
+from functools import lru_cache
 from pathlib import Path
 from threading import Event, Thread
 
@@ -39,6 +40,22 @@ def kind(path: str) -> str:
             or any(mark in name for mark in ("_test.", ".test.", ".spec.")):
         return "tests"
     return "docs" if "docs" in dirs or name.endswith((".md", ".mdx", ".rst")) else "code"
+
+
+@lru_cache(maxsize=4096)  # a commit's parents and tree never change; a failure raises, uncached
+def _clean_merge(at: str, tree: str, *parents: str) -> bool:
+    """Whether a merge commit's tree is just its parents merged. LookupError where git can't say
+    (it also fails on a merge with conflicts, which is no clean one either)."""
+    if (merged := git(at, "merge-tree", "--write-tree", "--no-messages", *parents)) is None:
+        raise LookupError(tree)
+    return merged.strip() == tree
+
+
+def _own_merge(at: str, tree: str, *parents: str) -> bool:
+    try:
+        return not _clean_merge(at, tree, *parents)
+    except LookupError:
+        return True
 
 
 def running(root: Path) -> tuple[str, frozenset[str]] | None:
@@ -222,16 +239,18 @@ class Clones:
             size[kind(path)] = [was[0] + lines[0], was[1] + lines[1]]
             area = path.partition("/")[0] if "/" in path else "the top folder"
             areas[area] = areas.get(area, 0) + lines[0] + lines[1]
-        # The last commit that is the branch's own: a clean merge of the base changes nothing of
-        # it, where one of any other branch, or one that changes its tree, does.
-        wrote = next((float(stamp) for stamp, tree, *parents in (
-            line.split() for line in (git(at, "log", "--first-parent", "--format=%ct %T %P",
-                                          f"{base}..{head}") or "").splitlines())
-            if len(parents) < 2 or any(git(at, "merge-base", "--is-ancestor", p, base) is None
-                                       for p in parents[1:])
-            or (git(at, "merge-tree", "--write-tree", "--no-messages", *parents) or "").strip()
-            != tree), 0.0)
-        return {**changed, "head": head, "size": size, "wrote_at": wrote,
+        # The branch's own commits, newest first: a clean merge of the base changes nothing of
+        # it, where one of any other branch (a parent not on the base), or one that changes its
+        # tree, does. One list of what the base lacks, and each merge's tree checked once ever.
+        listed = git(at, "rev-list", f"{base}..{head}")  # None: unknown, so every merge is its own
+        mine = None if listed is None else set(listed.split())
+        log = git(at, "log", "--first-parent", "--no-show-signature", "--format=%ct %T %P",
+                  f"{base}..{head}")  # a signature's text would break the parse
+        own = [float(stamp) for stamp, tree, *parents in map(str.split, (log or "").splitlines())
+            if len(parents) < 2 or mine is None or mine.intersection(parents[1:])
+            or _own_merge(at, tree, *parents)]
+        return {**changed, "head": head, "size": size, "own": own,
+                "wrote_at": max(own, default=0.0),
                 "flags": [flag for flag, has in FLAGS.items() if any(
                     has(path.lower()) for path, *_ in changed["files"])],
                 "areas": sorted(areas, key=areas.get, reverse=True),

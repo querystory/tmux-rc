@@ -33,6 +33,7 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
       await page.click("#send-cancel");
     }
     assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 1);
+    await line(377).locator(".pr-name b").evaluate((el) => el.scrollIntoView({ block: "center" })); // clear of the tab bar: opened lines are tall
     await line(377).locator(".pr-name b").click({ force: true }); // a tap on the title: the row's cover button takes it, shutting the line
     assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 0);
   } finally { await demo.close(); }
@@ -110,7 +111,8 @@ test("a merge sent shows its line as Merging at once, with no Merge and nothing 
     await page.click("#send-go");
     await line(414).locator(".pr-s", { hasText: "Merging" }).waitFor({ timeout: 5000 }); // not at the next poll, 30 s on
     assert.equal(await line(414).locator("a.pr-disc, button", { hasText: "Merge" }).count(), 0);
-    const press = async (n) => { const at = await line(n).locator(".pr-name").boundingBox(); await page.mouse.move(at.x + 40, at.y + 8); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up(); };
+    // A long press on a line's title, scrolled clear of the tab bar: opened lines are tall.
+    const press = async (n) => { await line(n).locator(".pr-name").evaluate((el) => el.scrollIntoView({ block: "center" })); const at = await line(n).locator(".pr-name").boundingBox(); await page.mouse.move(at.x + 40, at.y + 8); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up(); };
     await press(414); // Merging: no select mode
     assert.ok(await page.locator(".pr-pick").isHidden());
     await press(377); // a Ready one starts it
@@ -350,5 +352,50 @@ test("the folded sidebar shows the merge nudge as an icon that fits, with its wo
     assert.match(await nudge.getAttribute("aria-label"), /ready: merge or say why not: #\d+/);
     const { x, width } = await nudge.boundingBox();
     assert.ok(x >= 0 && x + width <= 60, `${x} + ${width}`);
+  } finally { await demo.close(); }
+});
+
+test("with anything outstanding, Merge anyway lists it above and sends it with the head the user saw", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const sent = []; // the demo answers sends without a daemon: what reached it
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
+      p.on("request", (r) => { if (r.url().endsWith("/compose")) sent.push(`${decodeURIComponent(r.url())} ${r.postData()}`); });
+      await p.route(/\/api\/prs(\?|$)/, async (route) => { // #409's own session is another pane than the one that lists it
+        const response = await route.fetch(), json = await response.json();
+        for (const pr of json.prs || []) if (pr.number === 409) pr.pane = "%9";
+        await route.fulfill({ response, json });
+      });
+    });
+    await page.click('.prs-view [data-group="more"] summary');
+    const line = page.locator(".prs-view article", { hasText: "#409" });
+    await line.locator("[data-pr-open]").click();
+    assert.match(await line.locator(".pr-checks.out").textContent(), /4 unresolved threads.*qs-review found 4 to fix \(4 P2\), but hasn't seen the last 2 commits/);
+    await line.locator(".pr-finding summary").first().click();
+    assert.match(await line.locator(".pr-finding[open]").textContent(), /units it reserved stay held.*the thread on GitHub/);
+    assert.equal(await line.getByRole("button", { name: "Merge", exact: true }).count(), 0);
+    await line.getByRole("button", { name: "Merge anyway" }).click();
+    const override = /merge https:\S*\/409 with --match-head-commit 0{37}199 anyway: I have seen what is outstanding \(4 unresolved threads; qs-review found 4 to fix \(4 P2\), but hasn't seen the last 2 commits\) and want it merged as it is/;
+    assert.match(await page.textContent("#send-what"), override);
+    await page.waitForTimeout(700); // past the half second Send always waits
+    assert.deepEqual(sent, []); // nothing goes before the sheet's Send
+    await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
+    await page.click("#send-go");
+    for (let i = 0; i < 50 && !sent.length; i++) await page.waitForTimeout(100);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], override); // the form the daemon types into the pane
+    await page.evaluate(() => { location.hash = "#pane=%4"; }); // the pane that lists it offers it too
+    const entry = page.locator("#pr-links .pr-entry", { hasText: "#409" });
+    assert.equal(await entry.locator(".pr-body").count(), 0);
+    await entry.getByRole("button", { name: "Merge anyway" }).click(); // its first tap opens it on what is outstanding
+    await entry.locator(".pr-checks.out").waitFor();
+    assert.ok(!await page.isVisible("#send-go") && sent.length === 1); // and drafts nothing
+    await entry.locator(".pr-body > .pr-checks.out + .pr-acts .pr-anyway").click(); // then the button is under it, not atop
+    assert.equal(await entry.locator(".pr-from button").count(), 0);
+    assert.match(await page.textContent("#send-what"), override);
+    await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
+    await page.click("#send-go");
+    for (let i = 0; i < 50 && sent.length < 2; i++) await page.waitForTimeout(100);
+    assert.ok(sent.length === 2 && override.test(sent[1]) && sent[1].includes("/%4/compose"), sent[1]); // to the pane on screen, not its own (%9)
   } finally { await demo.close(); }
 });

@@ -488,7 +488,7 @@ PULLS = [
     (401, "shop-web", "Remember the shipping address", "ready",
      "reviewed and clean, no approval needed", 30, None, {"code": [58, 4]}),
     (409, "shop-api", "Move stock reservation to a background job", "fix",
-     "2 unresolved threads", 0.1, "%4", {"code": [126, 48], "tests": [57, 9]}),
+     "4 unresolved threads", 0.1, "%4", {"code": [126, 48], "tests": [57, 9]}),
     (77, "docs", "Reference pages for the v3 endpoints", "wait",
      "draft: its session is still building it", 0.2, "%21", {"docs": [420, 35]}),
     (414, "shop-api", "Refund button on the order page", "ready", "approved by mara", 4, "%48",
@@ -550,6 +550,32 @@ PULL_TEST_DIFF = """@@ -8,3 +8,5 @@ def test_a_refund_that_fails(provider):
      provider.down()
 +    refund(ORDER, provider, queue)
 +    assert queue.delays == [60]"""
+# What its reviews left outstanding (pull_requests.facts' review): every other one is clean on its
+# latest commit. 409's latest round found four things to fix; two commits since, no round has seen
+# whether they fixed them, and Copilot missed the last.
+def _finding(level, title, text, path, n):
+    return {"level": level, "title": title, "text": text, "path": path,
+            "url": f"https://{ORG}/shop-api/pull/409#discussion_r{n}"}
+
+
+PULL_REVIEW = {409: {"threads": 4, "review": {"qs": {"behind": 2, "fix": True, "findings": [
+    _finding("P2", "Release the reservation when the job gives up",
+             "After the third failed try the job stops, but the units it reserved stay held, so "
+             "the shop shows them as sold out until someone frees them by hand.",
+             "src/stock/jobs.py", 1),
+    _finding("P2", "Keep two jobs from reserving the same last unit",
+             "Both jobs read the count before either writes it, so two orders can each get the "
+             "last unit.", "src/stock/reserve.py", 2),
+    _finding("P2", "Show the order as pending while the job runs",
+             "The order page says Confirmed before the job has reserved anything.",
+             "src/orders/status.py", 3),
+    _finding("P2", "Test a job that runs after its order was cancelled",
+             "Nothing covers a cancel arriving first, which is the case the old code got wrong.",
+             "tests/test_reserve_job.py", 4),
+    _finding("P3", "Name the retry delay", "The 30 is a bare number in two places.",
+             "src/stock/jobs.py", 5)]}, "copilot": {"behind": 1}}}}
+PULL_CLEAN = {"threads": 0, "review": {"qs": {"behind": 0, "fix": False, "findings": []},
+                                       "copilot": None}}
 PULL_SHOTS = {412: ["wide-checkout", "mobile-checkout"], 377: ["mobile-search"]}
 
 
@@ -565,7 +591,7 @@ def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
         "changed": PULL_FILES.get(n) or [
             [{"code": "src/app.py", "tests": "tests/test_app.py", "docs": "docs/guide.md"}[kind],
              *lines] for kind, lines in size.items()], "at": "demo", "head": f"{n:040x}",
-        "threads": 0,
+        **PULL_REVIEW.get(n, PULL_CLEAN), "draft": n == 77,
         "flags": ["Workflow changed"] if n == 388 else [],
         "impact": {"older": False, "lines": [
             {"name": name, "word": word, "why": why.strip("-")}
