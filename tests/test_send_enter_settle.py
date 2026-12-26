@@ -421,13 +421,10 @@ def test_input_invalidation_waits_for_an_inflight_push_submit(monkeypatch):
 
 
 def test_per_pane_locks_are_retired_only_after_all_users_release_them():
-    import gc
-
     first = tmux._pane_lock("%lock-test")
     assert tmux._pane_lock("%lock-test") is first
     assert tmux._pane_lock("%other-test") is not first
-    del first
-    gc.collect()
+    del first  # its last reference: freed at once, no collection needed
     assert "%lock-test" not in tmux._send_locks
 
 

@@ -433,7 +433,7 @@ def test_build_never_merges_into_a_live_session_and_leaves_out_what_wasnt_chosen
 
 def test_launch_types_each_resume_and_skips_one_running_meanwhile(server, monkeypatch):
     monkeypatch.delenv("INVOCATION_ID", raising=False)
-    monkeypatch.setattr(R, "READY", 1)
+    monkeypatch.setattr(R, "READY", 0)  # no wait for the stub to reach a prompt
     server()
     tmux("new-session", "-d", "-s", "work")
     a = tmux("display-message", "-p", "-t", "work:0", "#{pane_id}")
@@ -649,7 +649,7 @@ def test_e2e_restored_agent_starts_on_its_recorded_account(server, tmp_path, mon
     that prints the config dir it was started with. The id also sits in the default dir
     (an older copy, which agent-history names), as after a Move."""
     monkeypatch.delenv("INVOCATION_ID", raising=False)
-    monkeypatch.setattr(R, "READY", 1)
+    monkeypatch.setattr(R, "READY", 0)  # no wait for the stub to reach a prompt
     bin_dir, personal = tmp_path / "bin", tmp_path / ".claude-personal"
     bin_dir.mkdir()
     stub = bin_dir / "claude"
