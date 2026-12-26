@@ -507,6 +507,12 @@ def test_keys_expectation_pins_each_action_to_its_key():
         assert not ok and any("keys" in d for d in diffs)
 
 
+def test_picker_expectation_requires_grounded_picker_digest():
+    want = {"question": {"answer_style": "cursor", "picker": True}}
+    assert score_structured({"question": {"answer_style": "cursor", "picker": "abc123"}}, want)[0]
+    assert not score_structured({"question": {"answer_style": "cursor"}}, want)[0]
+
+
 def test_a_pinned_free_text_rejects_a_hidden_button():
     """The phone hides the free_text row's button, so a sample pinning none (Qwen Code's
     decline) must fail a model that marks one, and the phone's !== keeps false apart from 0."""
