@@ -1746,6 +1746,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 :is(.fg-st, .fg-key) i, .fg-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
 .fg-key { display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: 9.5px; text-transform: uppercase; letter-spacing: .12em; }
 .fg-key span { white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+.fg-key span.fg-wrap { white-space: normal; } /* a sentence, not a swatch: it wraps on a phone */
 .fg-key .fg-warn-key { border: 2px dashed var(--amber); box-sizing: border-box; }
 .fg-key .fg-acct-key { border: 1px dashed var(--muted); box-sizing: border-box; }
 /* A phone, upright or on its side (graph.js phone()): one row of counts at the bottom, the key
