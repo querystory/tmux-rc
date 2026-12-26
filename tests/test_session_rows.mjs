@@ -17,6 +17,8 @@ test("a row says its state once, and a window number only between twins; the pag
         const row = (pane, title, more) => Object.assign(pane, { title, tool: "codex", session: "work" }, more);
         row(busy, "busy"); row(idle[0], "just stopped", { state_since: now - 20 }); row(idle[1], "stopped", { state_since: now - 1500 });
         row(idle[2], "twin", { window_index: "3" }); row(idle[3], "twin", { window_index: "7" });
+        const href = `${demo.base}/scratch/page-3/`; // the fourth page, shown by the question instead
+        Object.assign(data.panes.find((pane) => pane.pane_id === "%11"), { activity: "waiting", waiting_on: "user", links: [{ href, text: "Page 3" }], question: { prompt: "Does the page look right?", link: href } });
         await route.fulfill({ response, json: data });
       });
       await p.route("**/api/panes/*/scratch", (route) => route.fulfill({ json: Array.from({ length: pages }, (_, i) => ({ href: `page-${i}/`, title: `Page ${i}`, at: 1 })) }));
@@ -26,12 +28,14 @@ test("a row says its state once, and a window number only between twins; the pag
     await row("busy").waitFor();
     assert.deepEqual([await says("busy", ".row-age"), await says("busy", ".badge"), await row("busy").locator(".pane-icon img").first().getAttribute("alt")], [[""], ["Running"], "codex"]);
     assert.deepEqual([await says("just stopped", ".row-age"), await says("just stopped", ".badge")], [["Idle"], [""]]);
-    assert.deepEqual([await says("stopped", ".row-age"), await says("stopped", ".row-twin")], [["Idle 25m"], [""]]);
+    assert.deepEqual([await says("stopped", ".row-age"), await says("stopped", ".badge"), await says("stopped", ".row-twin")], [["Idle 25m"], [""], [""]]);
     assert.deepEqual((await says("twin", ".row-twin")).sort(), ["Window 3", "Window 7"]);
 
     const link = async (id) => { await page.goto(`${demo.base}/m/#pane=${encodeURIComponent(id)}`); await page.locator("#page-links > *").nth(2).waitFor(); return page.textContent("#more-pages"); };
     assert.equal(await link("%9"), "Details");
     pages = 4;
     assert.equal(await link("%10"), "See all 4");
+    assert.equal(await link("%11"), "Details");
+    assert.match(await page.textContent("#ask-link"), /Page 3/);
   } finally { await demo.close(); }
 });
