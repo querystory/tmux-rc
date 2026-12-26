@@ -13,6 +13,8 @@ test("Try another agent folds the missing agents under one row", { skip: !demo &
     const page = await api.open(demo.PHONE, "light");
     const more = page.locator("#launch-more");
     const open = async () => { await page.click("#new-window"); await page.waitForSelector("#launch-more:not([hidden])"); };
+    // The sheet opens on the list it last had: a reload starts from the server's answer.
+    const refresh = async () => { const state = page.waitForResponse((r) => r.url().includes("/api/state")); await page.reload(); await state; };
     await open();
     assert.equal(await more.locator(":scope > summary").textContent(), "Try another agent…");
     assert.equal(await more.evaluate((d) => d.open), false);
@@ -29,11 +31,13 @@ test("Try another agent folds the missing agents under one row", { skip: !demo &
       const response = await route.fetch(), data = await response.json();
       await route.fulfill({ response, json: { ...data, more: [] } });
     });
+    await refresh();
     await page.click("#new-window");
     await page.waitForSelector("#launch-choices button");
     assert.equal(await more.isHidden(), true);
     await page.click("#close-launch");
     await page.unroute("**/api/launchers");
+    await refresh();
     await open();
     await more.locator(":scope > summary").click();
     await more.locator("details summary", { hasText: "Gemini" }).click();
