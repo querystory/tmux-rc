@@ -203,7 +203,9 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
                      if k == "items" else bool(field.get(k)) if k in _PRESENCE
                      else (isinstance(v := field.get(k), bool), v) if k == "free_text"
                      else field.get(k) for k in extra)  # free_text: JS false !== 0
-        return ("present", field.get("answer_style"), *vals)
+        # A question that names no style is answered as text (models.py).
+        style = field.get("answer_style", "text" if field else None)
+        return ("present", style, *vals)
     return ("present", None) if field else None
 
 
