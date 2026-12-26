@@ -356,16 +356,23 @@ func withLock(name string, wait bool, fn func()) {
 // claudeDirs are the config dirs whose sessions are indexed: CLAUDE_CONFIG_DIR when
 // set (a hook runs inside one account), else every account in HOME, ~/.claude and each
 // ~/.claude-<name>, so a session started under a second account can still be resumed.
-func claudeDirs() []string {
-	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+func claudeDirs() []string { return accountDirs("CLAUDE_CONFIG_DIR", ".claude", "-*") }
+
+// codexDirs are Codex's, the same way: CODEX_HOME, else ~/.codex and each ~/.codex<name>
+// (~/.codex-work, ~/.codex2), as tmux-rc's accounts list them.
+func codexDirs() []string { return accountDirs("CODEX_HOME", ".codex", "?*") }
+
+// accountDirs leaves out the backup an import keeps of a dir it replaced.
+func accountDirs(env, name, more string) []string {
+	if dir := os.Getenv(env); dir != "" {
 		return []string{dir}
 	}
 	home, _ := os.UserHomeDir()
-	dirs := []string{filepath.Join(home, ".claude")}
-	more, _ := filepath.Glob(filepath.Join(home, ".claude-*"))
-	for _, dir := range more {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() { // not a stray ~/.claude-backup file
-			dirs = append(dirs, dir)
+	dirs := []string{filepath.Join(home, name)}
+	others, _ := filepath.Glob(filepath.Join(home, name+more))
+	for _, dir := range others {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() && !strings.Contains(dir, ".pre-import-") {
+			dirs = append(dirs, dir) // not a stray ~/.claude-backup file
 		}
 	}
 	return dirs
