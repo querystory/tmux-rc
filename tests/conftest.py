@@ -26,17 +26,22 @@ def _no_github(tmp_path_factory):
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
         # Nor the dev's login profile: a server tmux-rc starts asks `$SHELL -lc` for PATH
-        # (tmux.server_env), and a profile can take a second or more, every time. The stand-in
-        # runs the real shell under its own name, so a pane's process and window are named
-        # as ever, and a pane (no arguments) still gets a login shell. A $SHELL that
-        # does not run stays as is: tmux falls back past it, and so does server_env, at once.
-        real = os.environ.get("SHELL") or "/bin/sh"
-        if os.access(real, os.X_OK):
-            shell = tmp_path_factory.mktemp("shell") / os.path.basename(real)
-            shell.write_text('#!/bin/sh\ncase "$1" in -lc) shift; set -- -c "$@";;'
-                             f' "") set -- -l;; esac\nexec {shlex.quote(real)} "$@"\n')
+        # (tmux.server_env), and a profile can take a second or more, every time. Only that
+        # lookup runs the stand-in, a plain shell; the server and its panes keep the real one.
+        # A $SHELL that does not run is left as is: server_env falls back past it at once.
+        real = os.environ.get("SHELL")
+        if real and os.access(real, os.X_OK):
+            shell = stub.parent / "login-shell"
+            shell.write_text(f'#!/bin/sh\nshift\nexec {shlex.quote(real)} -c "$@"\n')
             shell.chmod(0o755)
-            patch.setenv("SHELL", str(shell))
+
+            def server_env(lookup=tmux.server_env):
+                if os.environ.get("SHELL") != real:  # a test's own login shell
+                    return lookup()
+                with pytest.MonkeyPatch.context() as m:
+                    m.setenv("SHELL", str(shell))
+                    return {**lookup(), "SHELL": real}
+            patch.setattr(tmux, "server_env", server_env)
         yield
 
 
