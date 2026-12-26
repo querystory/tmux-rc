@@ -219,6 +219,7 @@ class Session:
         # calls a tool is followed by one continuation, so a turn is over at the first of its
         # responses to end with no call; which turn a response belongs to never matters.
         self.composing = 0
+        self.composer = None  # the request those turns are, set as they are typed (send_text)
         self.caption_end = {}
         self.replies = {}  # delegation id -> the backend's text so far, for the recording
         self.ended = set()  # response ids already completed: a repeat ends nothing again
@@ -274,6 +275,8 @@ class Session:
         # refused rather than reached.
         if not self.composing:
             self.meter.answered = True
+            self.composer = self.meter.asking()
+            self.meter.nth(self.composer)  # its place too, before a newer handoff's
         self.composing += 1
         await self.send({"type": "response.item.create",
                          "item": live_providers.openai_message("user", text, images)})
@@ -472,7 +475,8 @@ class Session:
                 self.meter.note(f"[typed] {args}")
                 # One delegation is one user request, whatever the transcript does meanwhile.
                 await live._handle_tool_call(  # noqa: SLF001 - shared Live adapter internals
-                    self.browser, self, fc, self.watcher, self.meter, delegation
+                    self.browser, self, fc, self.watcher, self.meter,
+                    self.composer if delegation is None else delegation
                 )
             if not self.closing:
                 # All outputs must precede continuation, even if a backend emits
