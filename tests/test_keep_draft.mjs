@@ -18,7 +18,7 @@ async function launched(viewport = demo.PHONE) {
   const page = await api.open(viewport, "light", "", undefined, async (p) => {
     let n = 1000;
     await p.route("**/api/state*", async (r) => {
-      await new Promise((done) => setTimeout(done, 200));
+      do await new Promise((done) => setTimeout(done, 200)); while (fake.held); // a long poll
       const data = await fetch(`${api.base}/api/state`).then((d) => d.json()).catch(() => null); // the test ended meanwhile
       if (!data) return;
       if (fake.listed) data.panes.push({ ...data.panes[0], pane_id: "%99", title: "Seed drawers", question: null, activity: "idle", secret: !!fake.secret });
@@ -26,12 +26,12 @@ async function launched(viewport = demo.PHONE) {
     });
     await p.route("**/api/windows", (r) => r.fulfill({ json: { ok: true, pane_id: "%99" } }));
     await p.route("**/api/panes/%2599/**", async (r) => {
-      if (!r.request().url().includes("/live")) return r.fulfill({ json: { ok: true } });
+      if (!r.request().url().includes("/live")) return r.fulfill({ json: { ok: true, killed: [["%99", null]] } });
       fake.asked++;
       await new Promise((done) => setTimeout(done, 200));
       await r.fulfill(fake.live === 200 ? { json: { frame: "f", alt: false, text: "$ ", top: 0, screen: "120" } } : { status: fake.live, json: { detail: "pane not found" } }).catch(() => {});
     });
-    await p.route("**/api/version", async (r) => { const d = await (await r.fetch()).json(); await r.fulfill({ json: { ...d, version: fake.version || d.version } }); });
+    await p.route("**/api/version", async (r) => { const d = await r.fetch().then((x) => x.json()).catch(() => null); if (d) await r.fulfill({ json: { ...d, version: fake.version || d.version } }).catch(() => {}); });
   });
   await page.click("#new-window");
   await page.click('#launch-choices button:has-text("Shell")');
@@ -80,6 +80,25 @@ test("a pane that is really gone keeps its draft on screen, editable and unsenda
   await page.click("#reply"); await page.keyboard.press("Control+A"); await page.keyboard.press("Delete");
   await page.waitForFunction(() => !location.hash.includes("99"));
   assert.match(await page.textContent("#notice"), /isn't running/);
+  await page.context().close();
+});
+
+test("the terminal's word that a pane is gone blocks Send while state still lists it, and Kill keeps the draft", { skip }, async () => {
+  const { page, fake } = await launched(demo.WIDE);
+  fake.listed = true;
+  await says(page, "pane-title", "Seed drawers");
+  await type(page);
+  fake.held = true;
+  await page.waitForTimeout(500);
+  fake.live = 404;
+  await says(page, "draft-status", GONE);
+  assert.equal(await page.getAttribute("#send", "aria-disabled"), "true");
+  fake.live = 200; fake.held = false;
+  await says(page, "draft-status", "Draft");
+  await page.click("#pane-menu-button"); await page.click("#kill-pane");
+  await page.click('dialog[open] button:has-text("Kill")');
+  await says(page, "draft-status", GONE);
+  assert.equal(await page.textContent("#reply"), PROMPT);
   await page.context().close();
 });
 

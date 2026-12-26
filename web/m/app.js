@@ -415,10 +415,16 @@ function clearFilters() {
 // (see pane-model.js). A pane this page is still closing is endPane's to leave, once its
 // request answers: the live stream 404s on it as soon as the window dies. Nor is a pane left
 // while its composer holds anything, or while a send that may yet hand its draft back is out:
-// the user stays with their text, and the page says the pane isn't running (updateComposer).
+// the user stays with their text, and the page says the pane isn't running (updateComposer),
+// at once: a state that still lists it is only behind.
 function leaveMissingPane(id) {
+  const known = paneDeliverable(panes, id, launched);
   if (launched?.id === id) launched = null;
-  if (!stillOnPane(location.hash, id) || (ending.has(id) && !ending.get(id).done) || sending || holdsDraft(draft(id))) return;
+  if (!stillOnPane(location.hash, id) || (ending.has(id) && !ending.get(id).done)) return;
+  if (sending || holdsDraft(draft(id))) {
+    if (known) { panes = panes.filter((p) => p.pane_id !== id); render(); }
+    return;
+  }
   navigate(null, "summary", { mode: "replace" });
   notice("That pane isn't running.");
 }
@@ -1982,7 +1988,7 @@ function showPanes() {
   for (const [id, e] of ending) if (!e.done && !listed.has(id)) panes.push({ ...e.pane, ending: e.label });
   noteSessions(panes);
 }
-const leavePane = (id) => { if (stillOnPane(location.hash, id)) navigate(null, "summary", { mode: "replace" }); };
+const leavePane = (id) => { if (stillOnPane(location.hash, id) && !holdsDraft(draft(id))) navigate(null, "summary", { mode: "replace" }); };
 // Kill or expunge a pane's window. The window as last seen is greyed while the request runs;
 // what then hides for good is what the server says it killed, since tmux listed those in the
 // kill's own command (a split moved in or out meanwhile is counted right). Errors are rethrown
@@ -3035,12 +3041,13 @@ let launching = false, launched = null;
 // reaches render() while `panes` is still the previous poll's, without the pane that was
 // created a moment ago. State can take many slow ticks to list it (after a restart, say), so
 // its absence there means nothing; /live asks tmux itself, and only its 404 ends the wait
-// (a launcher that resolved and then died). render() ends it once state lists the pane.
+// (a launcher that resolved and then died). render() ends it once state lists the pane. Asked
+// only while the pane is on screen: opening it again asks afresh (route's select).
 async function openLaunched(id, draft, tab = "summary") {
   const mine = launched = { id };
   startState(); navigate(id, tab, { draft });
   while (await pause(2000), launched === mine) {
-    await request(paneUrl(id, "live")).catch((error) => { if (error.status === 404) leaveMissingPane(id); });
+    if (active === id) await request(paneUrl(id, "live")).catch((error) => { if (error.status === 404 && launched === mine) leaveMissingPane(id); });
   }
 }
 async function launchWindow(launcher, button) {
