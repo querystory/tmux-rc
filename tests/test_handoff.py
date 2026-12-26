@@ -551,6 +551,22 @@ def test_full_transcript_moves_the_session_the_sheet_verified(desk, monkeypatch,
     first = desk.opened[0][0][2][-1]  # the moved agent's opening note
     assert str(moved[0]) in first and "Read" in first
     assert "/projects/q/" not in first and "Grep" not in first
+    monkeypatch.setattr(expunge, "identify", lambda *_a: shown)
+    r = desk.post("move", agent=None, agent_token=desk.live.token)  # a copy: not the sheet's
+    assert r.status_code == 409 and "other agent only" in r.json()["detail"]
+
+
+def test_the_menu_describes_one_pick_of_the_transcript(desk, monkeypatch, tmp_path):
+    pick = handoff.transcript_paths
+
+    def then_an_empty_newer_copy(session):
+        paths = pick(session)
+        _jsonl(tmp_path / f"one/projects/q/{SID}.jsonl", [{"type": "summary"}])
+        return paths
+    monkeypatch.setattr(handoff, "transcript_paths", then_an_empty_newer_copy)
+    shown = desk.options().json()
+    assert (shown["evidence_kind"], shown["native_targets"], shown["size"]) == (
+        "transcript", ["codex"], desk.shown["size"])
 
 
 def test_full_transcript_reads_the_last_record_as_each_importer_does(tmp_path):

@@ -2685,7 +2685,8 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     try:
         if body.agent_token:  # from the handoff sheet: the session, agent and account it showed
             pane, _, s, _ = _handoff_source(pane_id, body.birth, body)
-            _require(s, 409, "this pane's conversation can't be told, so it can't be moved")
+            _require(s and body.agent not in (None, s.harness), 409,
+                     "the sheet carries a told conversation to the other agent only")
         else:
             pane, s, _ = _pane_session(pane_id, body.birth, body.session_id)
         cwd = os.readlink(f"/proc/{s.pid}/cwd")
