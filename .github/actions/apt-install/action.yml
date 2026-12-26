@@ -1,8 +1,8 @@
 name: apt install
 description: >
-  Installs Ubuntu packages without the slow parts of apt. `apt-get update` (a fetch of every
-  index) runs only when the lists already on the runner can't serve the package, missing or
-  stale; and the man-db trigger, which rebuilds the man page index after every
+  Installs Ubuntu packages without the slow parts of apt. The install is tried first against the
+  lists already on the runner, and only if it fails (most often lists missing or too stale to
+  serve the package) does `apt-get update`, a fetch of every index, run before one retry; and the man-db trigger, which rebuilds the man page index after every
   install, is turned off since CI never reads a man page.
 inputs:
   packages:
