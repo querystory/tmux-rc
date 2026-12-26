@@ -26,6 +26,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from . import use_daemon_google
+
+if __name__ == "__main__":  # before openbus.llm reads the daemon's model and price, once
+    use_daemon_google()
+
 import openbus.classify as C
 from openbus import llm
 from openbus.tmux import Pane
@@ -66,9 +71,11 @@ def _call(model: str, system: str, text: str, kind: str) -> dict | None:
         config=types.GenerateContentConfig(
             system_instruction=system, response_mime_type="application/json", temperature=0.0),
     )
+    priced = None if model == llm._MODEL else model  # the daemon's model at its pinned price
+    llm._record(llm._tokens_cost(resp, priced), llm.provider(), model, "eval")
     u = resp.usage_metadata
     try:
-        out = llm._parse_json(resp.text)
+        out = llm._parse_json(resp.text or "")
     except (json.JSONDecodeError, ValueError):
         out = None
     if kind != "judge":

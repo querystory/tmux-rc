@@ -35,6 +35,7 @@ ENTRY = live_providers.LiveModel(
     flags={"hint": "OpenAI · $0.05/min + backend"},
 )
 BACKEND = "gpt-5.6-luna"
+BACKEND_RATES = (0.2, 0.02, 1.2)  # its list price per 1M tokens: input, cached, output
 URL = "wss://api.openai.com/v1/live/sessions"
 logger = logging.getLogger(__name__)
 # A socket can outlive its phone: a relay held one open for minutes after the uplink died,
@@ -141,22 +142,23 @@ class Usage:
     """Voice duration snapshots + backend usage per response; never price seconds as tokens."""
 
     # _Meter emits from one usage surface whatever the provider is. GPT-Live prices voice
-    # by DURATION rather than audio tokens, and its backend reports no cached input, so
+    # by DURATION rather than audio tokens, so
     # these are zeros rather than absent: a missing attribute would crash the shared emit
     # path, while a zero is the honest number. The seconds it does bill travel in
     # meter.details.
-    audio_in = audio_out = cached = 0
+    audio_in = audio_out = 0
+    unpriced = False  # it does not start without its rates
     split = live_providers.Split(*[0] * len(live_providers.Split._fields))
 
     def __init__(self, backend):
         self.seconds = 0.0
-        self.in_tokens = self.out_tokens = 0
+        self.in_tokens = self.cached = self.out_tokens = 0
         self.backend_cost = 0.0
         self.final = False
         self.seen = set()
         self.long_context_pricing = backend == BACKEND
         # A backend override must carry its own rates, rather than silently use Luna's.
-        defaults = ("0.2", "0.02", "1.2") if backend == BACKEND else (None,) * 3
+        defaults = BACKEND_RATES if backend == BACKEND else (None,) * 3
         self.rates = []
         for name, default in zip(("INPUT", "CACHED", "OUTPUT"), defaults, strict=True):
             value = os.environ.get(f"TMUXRC_GPT_LIVE_{name}_PER_M", default)
@@ -201,6 +203,7 @@ class Usage:
                 (incoming - cached) * i + cached * c + written * i * 0.25 + outgoing * o
             ) / 1e6
             self.in_tokens += incoming
+            self.cached += cached
             self.out_tokens += outgoing
 
     def cost(self):

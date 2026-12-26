@@ -69,7 +69,8 @@ class Split(NamedTuple):
 
 
 # gemini-2.5-flash native-audio's published card, and the default for any rate an entry
-# omits — visibly 2.5's number, never a silent zero. The exception is the cached rates,
+# omits and list_rates doesn't know — visibly 2.5's number, never a silent zero, and flagged
+# unpriced in the metrics log. The exception is the cached rates,
 # which default to the entry's OWN uncached rate: no published discount means no discount.
 # Cached matters most on OpenAI, where Realtime re-bills the whole context on every
 # response, most of it cached at a 97-99% discount — pricing that uncached overstates a
@@ -89,10 +90,16 @@ class LiveModel:
     backend: str = "vertex"
     rates: Split = _RATES_25
     flags: dict = field(default_factory=dict)
+    guessed: frozenset = frozenset()  # rates neither stated nor known: Gemini 2.5's stand in
 
     @property
     def needs(self) -> tuple[str, ...]:
         return _NEEDS[self.backend]
+
+    @property
+    def provider(self) -> str:
+        """Who bills it: vertex-chat rides the classifier's client, so wherever that one goes."""
+        return llm.provider() if self.backend == "vertex-chat" else self.backend
 
     @property
     def hint(self) -> str:
@@ -106,9 +113,7 @@ class LiveModel:
             return own
         kind, i = ("text", 0) if self.text else ("audio", 2)  # a chat model bills text only
         price = f"${self.rates[i]:g}/${self.rates[i + 1]:g}"
-        # vertex-chat rides the classifier's client, so it names wherever that one goes.
-        where = llm.provider() if self.backend == "vertex-chat" else self.backend
-        return f"{_BACKEND_NAME[where]} · {price} per 1M {kind}"
+        return f"{_BACKEND_NAME[self.provider]} · {price} per 1M {kind}"
 
     @property
     def text(self) -> bool:
@@ -140,8 +145,10 @@ def _coerce(e: dict) -> LiveModel:
     if backend not in _NEEDS:
         raise ValueError(f"unknown backend {backend!r}")
     given = e.get("rates") or {}
-    rates = {k: float(given.get(k, d)) for k, d in _RATES_25._asdict().items()}
-    rates.update({c: rates[full] for c, full in _CACHED.items() if c not in given})
+    known = _RATES_25 if model.strip() == _DEFAULT[0].model else list_rates(model.strip(), backend)
+    rates = {k: float(given.get(k, d)) for k, d in (known or _RATES_25)._asdict().items()}
+    rates.update({c: rates[full] for c, full in _CACHED.items()
+                  if c not in given and (full in given or not known)})
     # A rate card is multiplied by token counts and summed into the status bar, so a
     # negative or non-finite one does not merely look wrong — it SUBTRACTS from the
     # session total, or poisons it with NaN, and the picker advertises the same number.
@@ -159,6 +166,8 @@ def _coerce(e: dict) -> LiveModel:
             for k, v in e.items()
             if k not in ("label", "model", "backend", "rates")
         },
+        guessed=frozenset() if known else frozenset(
+            k for k in rates if k not in given and _CACHED.get(k) not in given),
     )
 
 
@@ -182,6 +191,15 @@ _CHAT_DEFAULT = [
     LiveModel("Claude Sonnet 5.5", "claude-sonnet-5-5", "anthropic",
               Split(2.00, 10.00, 0, 0, 0.20, 0)),
 ]
+
+
+def list_rates(model: str, backend: str) -> Split | None:
+    """A chat model's list price, from the defaults above or the parser's table; None unknown."""
+    if backend not in _CHAT:
+        return None
+    text_in, text_out = llm.list_price(model)
+    return next((m.rates for m in _CHAT_DEFAULT if (m.model, m.backend) == (model, backend)),
+                Split(text_in, text_out, 0, 0, text_in * 0.1, 0) if text_in else None)
 
 
 def models() -> list[LiveModel]:

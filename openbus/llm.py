@@ -21,12 +21,14 @@ from concurrent.futures import Future
 from contextlib import suppress
 from functools import cache, partial
 from http.client import HTTPException
+from pathlib import Path
+from typing import NamedTuple
 
 from . import llm_compatible
 from .telemetry import emit_parse
 
 # config sorts above telemetry, on lines the compatible-endpoint client also fills in.
-from .config import summary_language_prompt  # isort: skip
+from .config import metrics_log, summary_language_prompt  # isort: skip
 
 logger = logging.getLogger(__name__)
 
@@ -48,15 +50,27 @@ def genai_types():
 # Gemini 3.1 Flash Lite — cheap/fast, strong at reading terminal text & screenshots.
 # Override with TMUXRC_GEMINI_MODEL if a newer flash-lite ships.
 _MODEL = os.environ.get("TMUXRC_GEMINI_MODEL", "gemini-3.1-flash-lite")
-# Flash-Lite pricing (USD per 1M tokens); override if it changes. These defaults were
-# 2.5-flash-lite's prices ($0.10/$0.40) long after the model moved to 3.1 — every cost
-# this daemon ever reported was ~2.5x under reality. Cached input bills at 10% of list.
-_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", "0.25"))
-_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "1.50"))
-# The list prices of a model a call may name in place of _MODEL, each from when it applies: its
-# cost is its own, never _MODEL's. (from, USD per 1M tokens in, out); ai.google.dev, Dec 2026.
+# List prices by model, each from when it applies: (from, USD per 1M text tokens in, out);
+# ai.google.dev, Dec 2026. One price for whatever model ran once put every cost ~2.5x under
+# reality. A model not here logs its tokens at $0, which `make llm-costs` flags as unpriced.
+# Cached input bills at 10% of list. A call may name QUALITY in place of _MODEL.
 QUALITY = "gemini-3.8-flash"
-_RATES = {QUALITY: ((0, 0.75, 3.75), (1798761600, 1.50, 7.50))}  # doubles on 2027-01-01
+_RATES = {"gemini-3.1-flash-lite": ((0, 0.25, 1.50),),
+          "gemini-3.5-flash-lite": ((0, 0.30, 2.50),),
+          "gemini-3-flash-preview": ((0, 0.50, 3.00),),
+          QUALITY: ((0, 0.75, 3.75), (1798761600, 1.50, 7.50))}  # doubles on 2027-01-01
+_UNPRICED = (0.0, 0.0)
+
+
+def list_price(model: str) -> tuple[float, float]:
+    """`model`'s list price now, USD per 1M tokens in and out; zeros when it has none."""
+    return next((r[1:] for r in reversed(_RATES.get(model, ())) if r[0] <= time.time()),
+                _UNPRICED)
+
+
+# The daemon's own model's price, where the environment sets one; else its list price, now.
+_IN_PER_M = float(v) if (v := os.environ.get("TMUXRC_IN_PER_M")) else None
+_OUT_PER_M = float(v) if (v := os.environ.get("TMUXRC_OUT_PER_M")) else None
 _COMPAT_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", "0"))
 _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 
@@ -64,12 +78,43 @@ _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 # so "add it all up / averages" is a real query (and the seed for QueryStory
 # introspection). We had this data in every response's usage_metadata and were throwing
 # it away — now it's recorded. Live totals also kept in-memory (see usage_totals()).
+# Each line names its feature (`kind`), so `make llm-costs` can price one feature alone.
+class _Ledger(logging.Handler):
+    """Opened per line, so an eval can name the daemon's log after this module loads, and a
+    path that can't be written costs a warning, not the call. New files are owner-only."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            path = Path(metrics_log())
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", opener=partial(os.open, mode=0o600)) as f:
+                f.write(record.getMessage() + "\n")
+        except OSError as e:
+            logger.warning("LLM metrics log not written: %s", e)
+
+
+class Usage(NamedTuple):
+    """One call's tokens (`in_tok` includes `cached`) and cost. `unpriced`: it spent tokens of a
+    sort with no price, so the cost is short."""
+
+    in_tok: int
+    cached: int
+    out_tok: int
+    cost: float
+    unpriced: bool = False
+
+
+def _unpriced(in_tok: int, out_tok: int, per_in: float, per_out: float, *,
+              named: bool = False) -> bool:
+    """Whether tokens were spent at no price. A $0 the environment sets is one, except for a
+    model the call `named`, whose price it doesn't set."""
+    return bool((in_tok and not per_in and (named or _IN_PER_M is None))
+                or (out_tok and not per_out and (named or _OUT_PER_M is None)))
+
+
 _metrics = logging.getLogger("openbus.llm.metrics")
 if not _metrics.handlers:
-    _mpath = os.environ.get("TMUXRC_METRICS_LOG", "/tmp/tmux-rc-metrics.jsonl")
-    _mh = logging.FileHandler(_mpath)
-    _mh.setFormatter(logging.Formatter("%(message)s"))
-    _metrics.addHandler(_mh)
+    _metrics.addHandler(_Ledger())
     _metrics.setLevel(logging.INFO)
     _metrics.propagate = False
 
@@ -83,7 +128,9 @@ _live_totals = {"sessions": 0, "cost": 0.0, "in_tokens": 0, "out_tokens": 0}
 _started = time.time()
 
 
-def record_live_usage(*, in_tokens: int, out_tokens: int, cost: float) -> None:
+def record_live_usage(*, in_tokens: int, cached: int, out_tokens: int, cost: float,
+                      provider: str, model: str, unpriced: bool = False,
+                      kind: str = "live") -> None:
     """Fold one Live Mode session's cumulative usage into the running totals (called once
     at session end with the session's totals). Best-effort — metering never breaks a
     session."""
@@ -92,6 +139,9 @@ def record_live_usage(*, in_tokens: int, out_tokens: int, cost: float) -> None:
         _live_totals["in_tokens"] += in_tokens
         _live_totals["out_tokens"] += out_tokens
         _live_totals["cost"] += cost
+        if in_tokens or out_tokens or cost:  # one that never connected is no sample of the cost
+            _log_usage(kind, provider, model,
+                       Usage(in_tokens, cached, out_tokens, cost, unpriced))
     except Exception:  # noqa: BLE001
         pass
 
@@ -939,13 +989,15 @@ def _complete(
     model: str | None = None,
     timeout: float | None = None,
     slots=None,
-) -> tuple[str, tuple[int, int, int, float]]:
+) -> tuple[str, Usage]:
     # A `timeout` other than the panes' (the client's own) moves the overall deadline too.
     deadline = timeout and timeout + 10
     if endpoint is not None:
         def priced(in_tok, cached, out_tok):
-            return in_tok, cached, out_tok, (
-                in_tok * _COMPAT_IN_PER_M + out_tok * _COMPAT_OUT_PER_M) / 1e6
+            return Usage(
+                in_tok, cached, out_tok,
+                (in_tok * _COMPAT_IN_PER_M + out_tok * _COMPAT_OUT_PER_M) / 1e6,
+                _unpriced(in_tok, out_tok, _COMPAT_IN_PER_M, _COMPAT_OUT_PER_M))
         try:
             answer, usage = _with_deadline(partial(
                 llm_compatible.complete, endpoint, system, text, image_png=image_png,
@@ -1010,11 +1062,20 @@ def _success(t0: float) -> None:
             last_error["msg"] = None
 
 
+def _log_error(exc: Exception, backend: str, kind: str) -> None:
+    """A failed call's metrics line: the error's type and status only. Its message may echo what
+    was sent, and this log holds no pane text; the daemon's own log has the message."""
+    code = getattr(exc, "status", None) if isinstance(
+        exc, llm_compatible.ClassifierHTTPError) else _error_code(exc)
+    _metrics.info(json.dumps({"ts": time.time(), "kind": kind, "provider": backend,
+                              "error": type(exc).__name__ + (f" {code}" if code else "")}))
+
+
 def _failure(exc: Exception, t0: float, backend: str, kind: str, epoch: int) -> str:
     msg = _handle_llm_error(exc, t0, backend)
     last_error["msg"] = msg
     _totals["errors"] += 1
-    _metrics.info(json.dumps({"ts": time.time(), "kind": kind, "provider": backend, "error": msg}))
+    _log_error(exc, backend, kind)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s error={msg}")
     return msg
 
@@ -1054,7 +1115,7 @@ def classify_text(
     changed: bool = True,
     pane_uid: str = "",
     pane_label: str = "",
-    kind: str = "parse",
+    kind: str = "eval",
     thinking: str | None = None,
 ) -> dict | None:
     """Send pane text (and optionally a screenshot) to the classifier. Returns the parsed
@@ -1087,8 +1148,7 @@ def classify_text(
                f"OUT: {json.dumps(result)}")
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
         _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
-        usage = usage or getattr(e, "usage", None)
-        if usage:  # an answer that would not parse was still billed
+        if usage := usage or getattr(e, "usage", None):  # an unusable answer was still billed
             _record(usage, backend, model, kind)
         msg = _failure(e, t0, backend, kind, epoch)
         if model is not None:
@@ -1129,13 +1189,12 @@ def ask(system: str, text: str, *, kind: str, model: str | None = None,
         # At 0: before any pause, so none. Private: its words are a person's pages, not the
         # pane text the logs are for, and an unknown error's text may echo them.
         result, msg = None, _handle_llm_error(e, 0, backend, private=True)
-        usage = usage or getattr(e, "usage", None)
+        usage, failed = usage or getattr(e, "usage", None), e
     if usage:  # an answer of no use was still billed
         _record(usage, backend, used, kind)
     if msg:
         _totals["errors"] += 1
-        _metrics.info(json.dumps(
-            {"ts": time.time(), "kind": kind, "provider": backend, "error": msg}))
+        _log_error(failed, backend, kind)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s {msg or 'ok'}")
     _emit("", None, time.time() - t0, usage, changed=True, pane_uid="", pane_label="",
           error=msg, kind=kind, backend=backend, model=used)
@@ -1171,8 +1230,8 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
         answer, usage = _complete(endpoint, None, prompt)
     except Exception as e:  # noqa: BLE001
-        if billed := getattr(e, "usage", None):
-            _record(billed, backend, model, kind)
+        if usage := getattr(e, "usage", None):
+            _record(usage, backend, model, kind)
         _failure(e, t0, backend, kind, epoch)
         return None
     _record(usage, backend, model, kind)
@@ -1183,13 +1242,15 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
 
 def rates(model: str | None = None) -> tuple[float, float]:
     """USD per 1M tokens, in and out, of a `model` a call named, now; with none, _MODEL's."""
-    if model is None:
-        return _IN_PER_M, _OUT_PER_M
-    return next(r[1:] for r in reversed(_RATES[model]) if r[0] <= time.time())
+    listed = list_price(model or _MODEL)
+    if model is not None:  # a model named is at its own list price, never the parser's
+        return listed
+    return (listed[0] if _IN_PER_M is None else _IN_PER_M,
+            listed[1] if _OUT_PER_M is None else _OUT_PER_M)
 
 
-def _tokens_cost(resp, model: str | None = None) -> tuple[int, int, int, float]:
-    """(in_tokens, cached_tokens, out_tokens, cost) off a Gemini response — one source of
+def _tokens_cost(resp, model: str | None = None) -> Usage:
+    """The Usage off `model`'s response — one source of
     truth for how usage comes off the wire, shared by _record (running totals) and _emit
     (telemetry). prompt_token_count INCLUDES cached tokens, which bill at 10% of list —
     cost must subtract them or a cache hit looks as expensive as a miss."""
@@ -1201,14 +1262,16 @@ def _tokens_cost(resp, model: str | None = None) -> tuple[int, int, int, float]:
         getattr(u, "thoughts_token_count", 0) or 0)
     per_in, per_out = rates(model)
     cost = ((in_tok - cached) + cached * 0.1) / 1e6 * per_in + out_tok / 1e6 * per_out
-    return in_tok, cached, out_tok, cost
+    return Usage(in_tok, cached, out_tok, cost,
+                 _unpriced(in_tok, out_tok, per_in, per_out, named=model is not None))
 
 
 def _log_usage(kind: str, backend: str, model: str, usage) -> None:
-    in_tok, cached, out_tok, cost = usage
+    u = Usage(*usage)
     _metrics.info(json.dumps({
         "ts": time.time(), "kind": kind, "provider": backend, "model": model,
-        "in": in_tok, "cached": cached, "out": out_tok, "cost": round(cost, 6),
+        "in": u.in_tok, "cached": u.cached, "out": u.out_tok, "cost": u.cost,
+        "unpriced": u.unpriced,
     }))
 
 
@@ -1216,7 +1279,7 @@ def _record(usage, backend: str, model: str, kind: str) -> None:
     """Update running totals and append a metrics line. Best-effort — metering must
     never break a parse."""
     try:
-        in_tok, _cached, out_tok, cost = usage
+        in_tok, _cached, out_tok, cost = usage[:4]
         _totals["calls"] += 1
         _totals["in_tokens"] += in_tok
         _totals["out_tokens"] += out_tok
@@ -1242,7 +1305,7 @@ def _emit(  # noqa: PLR0913, PLR0917 - one argument per field of the benchmark r
     """Adapt a classifier call to the OTLP benchmark record. Best-effort. TTFT isn't
     exposed by the non-streaming call, so it's left None (a streaming path can fill it)."""
     try:
-        in_tok, cached, out_tok, cost = usage or (0, 0, 0, 0.0)
+        in_tok, cached, out_tok, cost = usage[:4] if usage else (0, 0, 0, 0.0)
         emit_parse(
             model=model,
             provider=backend,
