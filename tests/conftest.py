@@ -1,6 +1,6 @@
 import ctypes
 import os
-import shlex
+import subprocess
 import sys
 
 import pytest
@@ -16,6 +16,18 @@ if sys.platform == "linux":
         raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS")
 
 
+class _NoLoginShell:
+    """subprocess, but a `shell -lc cmd` runs as `shell -c cmd`."""
+
+    def __getattr__(self, name):
+        return getattr(subprocess, name)
+
+    def run(self, argv, *args, **kwargs):
+        if argv[1:2] == ["-lc"]:
+            argv = [argv[0], "-c", *argv[2:]]
+        return subprocess.run(argv, *args, **kwargs)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _no_github(tmp_path_factory):
     """A gh that fails stands before the real one, for everything a test starts, so a run of the
@@ -26,22 +38,9 @@ def _no_github(tmp_path_factory):
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
         # Nor the dev's login profile: a server tmux-rc starts asks `$SHELL -lc` for PATH
-        # (tmux.server_env), and a profile can take a second or more, every time. Only that
-        # lookup runs the stand-in, a plain shell; the server and its panes keep the real one.
-        # A $SHELL that does not run is left as is: server_env falls back past it at once.
-        real = os.environ.get("SHELL")
-        if real and os.access(real, os.X_OK):
-            shell = stub.parent / "login-shell"
-            shell.write_text(f'#!/bin/sh\nshift\nexec {shlex.quote(real)} -c "$@"\n')
-            shell.chmod(0o755)
-
-            def server_env(lookup=tmux.server_env):
-                if os.environ.get("SHELL") != real:  # a test's own login shell
-                    return lookup()
-                with pytest.MonkeyPatch.context() as m:
-                    m.setenv("SHELL", str(shell))
-                    return {**lookup(), "SHELL": real}
-            patch.setattr(tmux, "server_env", server_env)
+        # (tmux.server_env), and a profile can take a second or more, every time. That one
+        # call runs as `$SHELL -c`; $SHELL itself, and so the server and its panes, is untouched.
+        patch.setattr(tmux, "subprocess", _NoLoginShell())
         yield
 
 
