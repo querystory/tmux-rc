@@ -178,12 +178,15 @@ print(starting, ask(), int(links == ["mine/"]), c.get("/api/panes/%259/scratch")
 # A thumbnail asked for by its version (the gallery's, the app's) is kept for good by the
 # browser alone, still sandboxed; its bare name, an old version or a missing one is not
 (root / "sub" / "thumb.webp").write_bytes(b"RIFF")
+(root / "sub" / "img").mkdir()
+os.link(root / "sub" / "thumb.webp", root / "sub" / "img" / "thumb.webp")  # one inode: one v
 v = os.stat(root / "sub" / "thumb.webp").st_ctime_ns
 kept = lambda u: c.get(u).headers["cache-control"] == "private, max-age=31536000, immutable"
 server._redraw()
 print(int(kept(f"/scratch/sub/thumb.webp?v={v}") and not kept("/scratch/sub/thumb.webp")
           and c.get(f"/scratch/sub/thumb.webp?v={v}").content == b"RIFF"
           and not kept("/scratch/sub/thumb.webp?v=1") and not kept("/scratch/nope/thumb.webp?v=1")
+          and not kept(f"/scratch/sub/img/thumb.webp?v={v}")  # a page's own image
           and f"sub/thumb.webp?v={v}" in c.get("/scratch/").text
           and c.get(f"/scratch/sub/thumb.webp?v={v}").headers["content-security-policy"] == csp))
 # Unwatched, an open gallery's check reads the folder: a page landing since is a change

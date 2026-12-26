@@ -228,9 +228,10 @@ class Files(StaticFiles):
             ranged = any(k == b"range" for k, _ in scope["headers"])  # a FileResponse's own
             # A folder's thumbnail asked for by the shot it is (scratch._thumb), as this very
             # lookup found it: kept for good, by the browser alone (server.no_cache).
-            st = getattr(response, "stat_result", None)
-            if st and query.get("v") == [str(st.st_ctime_ns)] and re.fullmatch(
-                    rf"({ARCHIVE}/)?[^/]+/thumb\.webp", path):
+            st, parts = getattr(response, "stat_result", None), Path(path).parts
+            if (st and response.status_code == 200 and query.get("v") == [str(st.st_ctime_ns)]
+                    and Path(response.path).name == parts[-1] == "thumb.webp"  # the file sent
+                    and len(parts) == 2 + (parts[0] == ARCHIVE)):  # a folder's own
                 response.headers["cache-control"] = IMMUTABLE
             return response if ranged else await _out(response)
         if response.status_code == 202:  # nothing to save yet (a placeholder): stay on the app
