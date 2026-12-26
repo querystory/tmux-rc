@@ -1023,8 +1023,10 @@ def get_usage_sessions(provider: str, dir: str, since: int, until: int):  # noqa
     mine = homes.pop(account)
     found = _spend.report(mine, [d for dirs in homes.values() for d in dirs], since, until)
     shown = {s["pane_id"] for s in app.state.watcher.states if s.get("tool") == "claude"}
-    panes = transcript.claude_panes([p for p in tmux.list_panes() if p.id in shown])
-    return {**found, "sessions": [{**s, "pane": panes.get(s["id"])} for s in found["sessions"]]}
+    panes = transcript.claude_panes([p for p in _panes() if p.id in shown])
+    return {**found, "sessions": [  # by its dir too: a moved session's id is open on both sides
+        {**s, "pane": next((panes[k] for d in mine if (k := (d, s["id"])) in panes), None)}
+        for s in found["sessions"]]}
 
 
 def _adc_launcher(command: str) -> bool:

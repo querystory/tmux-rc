@@ -3,7 +3,10 @@ an account's plan usage each one drove. See docs/design/plan-usage.md, "Which se
 """
 from __future__ import annotations
 
+import ctypes
 import json
+import os
+import struct
 import threading
 from collections.abc import Iterator
 from contextlib import suppress
@@ -28,14 +31,31 @@ def cost(model: str, usage: dict) -> float:
             + (n("cache_creation_input_tokens") * 1.25 + hour * .75) * i) / 1e6
 
 
-def transcripts(config: str | Path) -> Iterator[tuple[Path, str, bool]]:
-    """(file, session id, whether a helper wrote it) under one config dir, the sessions' own
-    first. A workflow's helpers sit in folders of their own below subagents/."""
-    root = Path(config, "projects")
-    for f in root.glob("*/*.jsonl"):
-        yield f, f.stem, False
-    for f in root.glob("*/*/subagents/**/*.jsonl"):
-        yield f, f.parts[len(root.parts) + 1], True
+def transcripts(configs: list[str]) -> list[tuple[str, Path, str, bool]]:
+    """(config dir, file, session id, whether a helper wrote it) under these dirs, in the
+    order that owns a call several of them hold: a copy's earlier calls are its original's, so
+    the older file first. The sessions' own come before their helpers', which may start from
+    them. A workflow's helpers sit in folders of their own below subagents/."""
+    found = []
+    for config in configs:
+        root = Path(config, "projects")
+        found += [(config, f, f.stem, False) for f in root.glob("*/*.jsonl")]
+        found += [(config, f, f.parts[len(root.parts) + 1], True)
+                  for f in root.glob("*/*/subagents/**/*.jsonl")]
+    return sorted(found, key=lambda t: (t[3], _made(t[1])))
+
+
+def _made(path: Path) -> float:
+    """When the file was created, epoch seconds: Linux has it only from statx(2), which os.stat
+    does not read. 0 where nothing says."""
+    with suppress(OSError, AttributeError):
+        return path.stat().st_birthtime
+    with suppress(AttributeError):
+        buf = ctypes.create_string_buffer(256)  # struct statx: stx_btime at 80
+        if ctypes.CDLL(None).statx(-100, os.fsencode(path), 0, 0x800, buf) == 0:
+            seconds, nanos = struct.unpack_from("<qI", buf, 80)
+            return seconds + nanos / 1e9
+    return 0.0
 
 
 def records(f, needles: tuple[bytes, ...]) -> Iterator[dict]:
@@ -58,15 +78,18 @@ def records(f, needles: tuple[bytes, ...]) -> Iterator[dict]:
 
 
 def call(record: dict) -> tuple[str, float, float] | None:
-    """(id, epoch seconds, dollars) of the model call this record reports. A call has one
-    record per content block, all under its id: the last stands for it."""
-    m = record.get("message")
-    if record.get("type") != "assistant" or not isinstance(m, dict) or not m.get("usage"):
+    """(id, epoch seconds, dollars) of the model call this record reports, None for any other
+    record or a malformed one. A call has one record per content block, all under its id: the
+    last stands for it."""
+    if record.get("type") != "assistant":
         return None
-    stamp = record.get("timestamp")
-    return (m.get("id") or record.get("requestId"),
-            datetime.fromisoformat(stamp).timestamp() if stamp else 0.0,
-            cost(m.get("model") or "", m["usage"]))
+    try:
+        m = record["message"]
+        return (m.get("id") or record["requestId"],
+                datetime.fromisoformat(record["timestamp"]).timestamp(),
+                cost(m.get("model") or "", m["usage"]))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
 
 
 class _File:
@@ -113,48 +136,43 @@ class Spend:
 
     def _report(self, dirs: list[str], others: list[str], since: int, until: int) -> dict:
         self._files = {p: f for p, f in self._files.items() if p.exists()}  # expunged: forgotten
-        listed = [(d, *t) for d in dirs for t in transcripts(d)]
+        listed = transcripts([*dirs, *others])
         fresh = {path for _, path, _, _ in listed if _touched(path) >= since}
-        active = {sid for _, path, sid, _ in listed if path in fresh}
-        found = []  # (whose, file, path): whose is None for another account's copy
+        # What this account's sessions wrote: another's file is read only where it is a copy.
+        ours = {path.relative_to(d): sid for d, path, sid, _ in listed
+                if d in dirs and path in fresh}
+        active = set(ours.values())
         titles: dict[str, dict[str, str]] = {sid: {} for sid in active}
-        for config, path, sid, helper in listed:
-            if path not in fresh and (helper or sid not in active):
-                continue
-            twins = [Path(o, path.relative_to(config)) for o in others]
-            for whose, p in [(sid, path), *((None, t) for t in twins if _touched(t) >= since)]:
-                with suppress(OSError):  # gone since it was listed
-                    file = self._file(p)
-                    # A copy goes on from where its original stopped, so a call in several
-                    # files was made by the one that ended first; of two that end alike, by
-                    # the older. A helper may start from its session's own calls.
-                    order = (helper, max((t for t, _ in file.calls.values()), default=0),
-                             p.stat().st_ctime)
-                    found.append((order, whose, file))
-                    if whose:
-                        titles[sid] |= file.titles
         step = bucket(until - since)
         start = since - since % step  # on round times, so the bars stand still as now moves on
         rows, seen = {}, set()
-        for _, sid, file in sorted(found, key=lambda f: f[0]):
+        for config, path, sid, helper in listed:
+            mine = config in dirs
+            if not ((path in fresh and path.relative_to(config) in ours)
+                    or (mine and not helper and sid in active)):  # idle, but its title is wanted
+                continue
+            try:
+                file = self._file(path)
+            except OSError:  # gone since it was listed
+                continue
+            if mine:
+                titles[sid] |= file.titles
             for key, (at, usd) in file.calls.items():
                 ms = at * 1000
                 if key in seen:
                     continue
                 seen.add(key)
-                if sid is None or not since <= ms < until or not usd:
+                if not mine or not since <= ms < until or not usd:
                     continue
                 row = rows.setdefault(sid, {
-                    "id": sid, "title": titles[sid].get("custom-title") or titles[sid].get(
-                        "ai-title"), "total": 0.0, "buckets": [0.0] * -(-(until - start) // step)})
+                    "id": sid, "total": 0.0, "buckets": [0.0] * -(-(until - start) // step)})
                 row["total"] += usd
                 row["buckets"][int(ms - start) // step] += usd
         sessions = sorted(rows.values(), key=lambda r: -r["total"])
-        total = sum(r["total"] for r in sessions)
         for r in sessions:
-            r.update(total=round(r["total"], 4), buckets=[round(b, 4) for b in r["buckets"]])
+            r["title"] = titles[r["id"]].get("custom-title") or titles[r["id"]].get("ai-title")
         return {"bucket_ms": step, "start": start, "sessions": sessions,
-                "total": round(total, 4)}
+                "total": sum(r["total"] for r in sessions)}
 
 
 def _touched(path: Path) -> float:

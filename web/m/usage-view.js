@@ -359,7 +359,7 @@ const live = c => {
   for (const ev of ['pointerdown', 'pointerenter']) c.chartEl.addEventListener(ev, () => { view.touched = c; }, true); // capture: before echarts moves the line; a mouse's hover too
   return c;
 };
-const shut = c => { c?.sized?.disconnect(); c?.chart?.dispose(); };
+const shut = c => { c?.asked?.abort(); c?.sized?.disconnect(); c?.chart?.dispose(); };
 
 function build(types) {
   for (const c of view.cards) { shut(c); shut(c.by); }
@@ -441,28 +441,35 @@ function sessions(card, css) {
   };
   init(by);
   by.tipEl.style.top = `${by.el.firstChild.offsetTop}px`; // over the label, clear of the list
-  const base = option(card, view.extent, view.now, false, css);
+  const base = option(card, view.extent, view.now, false, css), tops = rows[0]?.buckets.map(() => 0);
   by.chart.setOption({ ...base, grid: { ...base.grid, top: 8 }, yAxis: { type: 'value', show: false },
     tooltip: { ...base.tooltip, formatter: ([{ axisValue: t }]) => [`<b>${stamp(t)}</b>`, ...by.read(t)].join('<br>') },
-    series: rows.map(r => ({ type: 'bar', stack: 'sessions', barCategoryGap: '20%', emphasis: { disabled: true }, itemStyle: { color: css.getPropertyValue(`--sess-${r.slot}`).trim() },
-      data: r.buckets.map((v, i) => [got.start + (i + 0.5) * got.bucket_ms, v]) })) }, true);
+    // Drawn by hand: a bar series centres each bar on its bucket, so one that starts before the
+    // span asked for is clipped away, and the current one runs on into the forecast.
+    series: rows.map(r => ({ type: 'custom', clip: true, encode: { x: 0, y: 4 }, itemStyle: { color: css.getPropertyValue(`--sess-${r.slot}`).trim() },
+      data: r.buckets.map((v, i) => { const start = got.start + i * got.bucket_ms, from = Math.max(start, by.from), to = Math.min(start + got.bucket_ms, by.until); return [(from + to) / 2, from, to, tops[i], tops[i] += v]; }),
+      renderItem: (_, api) => {
+        const [x, y] = api.coord([api.value(1), api.value(4)]), [right, base] = api.coord([api.value(2), api.value(3)]);
+        return { type: 'rect', shape: { x, y, width: Math.max(1, (right - x) * 0.8), height: base - y }, style: { fill: api.visual('color') } };
+      } })) }, true);
 }
-// Fetch an open breakdown for the span on screen, to the minute, once a zoom or pan settles; what it
-// shows stays till the answer lands. The daemon's first read of a week of transcripts takes seconds.
+// Fetch an open breakdown for the span on screen once a zoom or pan settles; what it shows stays
+// till the answer lands. The daemon's first read of a week of transcripts takes seconds.
 function ask({ by }) {
   if (!by) return;
-  const { startValue, endValue } = zoom || windowOf(view.extent, view.now), minute = t => Math.ceil(t / 6e4) * 6e4;
-  const url = `/api/usage/sessions?provider=claude&dir=${encodeURIComponent(by.dir)}&since=${minute(startValue)}&until=${minute(Math.min(endValue, view.now))}`;
+  const { startValue, endValue } = zoom || windowOf(view.extent, view.now), since = Math.ceil(startValue), until = Math.floor(Math.min(endValue, view.now));
+  const url = `/api/usage/sessions?provider=claude&dir=${encodeURIComponent(by.dir)}&since=${since}&until=${until}`;
   if (by.url === url) return;
   by.url = url;
-  const say = html => { by.sayEl.innerHTML = html && ` · ${html}`; by.el.classList.toggle('stale', !!html); };
-  clearTimeout(by.wait); clearTimeout(by.slow);
-  by.slow = setTimeout(say, by.got ? 600 : 0, 'adding up…'); // not a flash on each minute's quick one
-  by.wait = setTimeout(async () => {
-    const got = await view.request(url, {}, 6e4).catch(() => null);
-    if (by.url !== url) return; // the span moved on
-    clearTimeout(by.slow);
-    if (got) by.got = got;
+  by.asked?.abort();
+  const { signal } = by.asked = new AbortController();
+  const say = html => { if (signal.aborted) return; by.sayEl.innerHTML = html && ` · ${html}`; by.el.classList.toggle('stale', !!html); };
+  const slow = setTimeout(say, by.got ? 600 : 0, 'adding up…'); // not a flash on each minute's quick one
+  setTimeout(async () => {
+    const got = !signal.aborted && await view.request(url, { signal }, 6e4).catch(() => null);
+    clearTimeout(slow);
+    if (signal.aborted) return; // the span moved on, or it closed
+    if (got) Object.assign(by, { got, from: since, until });
     say(!got ? 'could not be read <button type="button">Try again</button>' : got.sessions.length ? '' : 'none in this range');
     paint();
   }, by.got ? 250 : 0);

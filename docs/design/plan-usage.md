@@ -467,13 +467,13 @@ own, write separate transcripts and can be nearly all of a session's spend. They
 the session that started them, the one a person can recognise and open.
 
 **A call is counted once, for whoever made it.** A session moved between accounts leaves its
-earlier calls in both config dirs, and a fork starts from its parent's. A copy goes on from
-where its original stopped, so a shared call belongs to the transcript that ended first; when
-a copy was never resumed, to the older file. The other accounts' copies are read only for that.
-A session moved away and back again over its old copy is the limit: nothing tells its stays
-apart, so its shared calls go to the account it left. The `session-owner` records Claude Code
-now writes could settle that, but they have no time, helpers and older sessions lack them, and
-they agreed with the config dir whenever both were there, so they are not read.
+earlier calls in both config dirs, and a fork starts from its parent's. The older file is the
+original, so a shared call is its. Which file ended first is no guide: the original may run on
+after the move. The other accounts' copies are read only for that. The limit is a session moved
+away and back over its old copy: its original is gone, so its shared calls go to the account it
+left. The `session-owner` records Claude Code now writes could settle that, but they have no
+time, helpers and older sessions lack them, and they agreed with the config dir whenever both
+were there, so they are not read.
 
 **The shares are of this machine's sessions.** The label says so. Scaling them to add up to the
 meter would charge them for use from elsewhere, which the transcripts cannot see.
@@ -486,7 +486,7 @@ but could not drop a copied call or cut a window at its exact edge, and the call
 are only tens of megabytes. A database was not worth a second copy of what the files say.
 
 The digest (`scripts/digest.py`) reads transcripts and prices calls through the same module,
-so the two cannot disagree on what a session's helpers are.
+so the two cannot disagree on a session's helpers, or on whose a copied call is.
 
 ## Projection
 

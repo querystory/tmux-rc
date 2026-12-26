@@ -948,7 +948,7 @@ def usage_sessions(config: str, since: int, until: int) -> dict:
     start = since - since % step
     for i, (home, title, pane, began, ended, rate) in enumerate(SPENDERS):
         row = [0.0] * -(-(until - start) // step)
-        for t in range(-(-since // 1000 // tick) * tick, min(until // 1000, int(NOW)), tick):
+        for t in range(-(-since // (tick * 1000)) * tick, min(until // 1000, int(NOW)), tick):
             busy = ended <= (NOW - t) / 3600 <= began and 7 <= t / 3600 % 24 < 23
             wave = math.sin(t / 5400 + i * 2.1) + math.sin(t / 2100 + i) / 2
             row[(t * 1000 - start) // step] += busy * max(0, rate * (1 + 0.6 * wave))

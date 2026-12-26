@@ -1,6 +1,7 @@
 """Plan usage by session: whose calls they are, when, and reading only what is new."""
 import json
 import os
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,6 +36,12 @@ def write(path, *rows):
 def report(*dirs, others=(), spend=None, since=START, until=END):
     return (spend or Spend()).report([str(d) for d in dirs], [str(o) for o in others], since,
                                      until)
+
+
+def raising(error):
+    def fail():
+        raise error
+    return fail
 
 
 def totals(found):
@@ -117,20 +124,36 @@ def test_a_replaced_cut_or_deleted_file_is_not_remembered(tmp_path):
     assert not spend._files
 
 
-def test_a_moved_sessions_calls_stay_with_the_account_that_made_them(tmp_path):
+def later():
+    time.sleep(.02)  # past the clock's tick: which file is the older is what is tested
+
+
+@pytest.mark.parametrize("on", [90, 4])  # the original runs on till minute 5
+def test_a_moved_sessions_calls_stay_with_the_account_that_made_them(tmp_path, on):
     home, work = tmp_path / "home", tmp_path / "work"
-    for config, more in ((home, []), (work, [call("c", 90, 4.0)])):  # goes on at work
-        write(config / "projects/p/s.jsonl", call("a", 1), call("b", 2), *more)
+    for config, more in ((home, call("o", 5)), (work, call("c", on, 4.0))):
+        write(config / "projects/p/s.jsonl", call("a", 1), call("b", 2), more)
         write(config / "projects/p/s/subagents/agent-1.jsonl", call("h", 3, 8.0))
-    assert totals(report(home, others=[work])) == {"s": 10.0}
+        later()
+    assert totals(report(home, others=[work])) == {"s": 11.0}
     assert totals(report(work, others=[home])) == {"s": 4.0}
-    assert totals(report(home, work)) == {"s": 14.0}  # two dirs of one account
+    assert totals(report(home, work)) == {"s": 15.0}  # two dirs of one account
+    rows = digest.spend([str(work), str(home)], [], END / 1000)  # the digest credits them alike
+    assert sum(r["d"] for r in rows if r["acct"] == str(work)) == 4.0
 
 
 def test_a_forks_shared_calls_are_its_parents(tmp_path):
+    write(tmp_path / "projects/p/parent.jsonl", call("a", 1), call("y", 20))
+    later()
     write(tmp_path / "projects/p/fork.jsonl", call("a", 1), call("z", 9, 2.0))
-    write(tmp_path / "projects/p/parent.jsonl", call("a", 1))
-    assert totals(report(tmp_path)) == {"fork": 2.0, "parent": 1.0}
+    assert totals(report(tmp_path)) == {"fork": 2.0, "parent": 2.0}
+
+
+def test_a_malformed_record_is_passed_over(tmp_path):
+    bad = [{**call("x", 1), "timestamp": "noon"}, {**call("y", 1), "timestamp": None},
+           {"type": "assistant", "message": {"id": "z", "usage": "lots"}}]
+    write(tmp_path / "projects/p/s.jsonl", *bad, call("a", 1, 1e-6))
+    assert totals(report(tmp_path)) == {"s": pytest.approx(1e-6)}  # nor is a tiny call lost
 
 
 @pytest.fixture
@@ -141,22 +164,29 @@ def client(tmp_path, monkeypatch):
         ("claude", "u1"): account("home"), ("claude", "u2"): account("work"),
         ("codex", "c"): account("codex")}), raising=False)
     monkeypatch.setattr(S.app.state, "watcher", SimpleNamespace(
-        states=[{"pane_id": "%1", "tool": "claude"}, {"pane_id": "%2", "tool": "codex"}]),
+        states=[{"pane_id": "%1", "tool": "claude"}, {"pane_id": "%2", "tool": "claude"}]),
         raising=False)
     monkeypatch.setattr(S, "_spend", Spend())
     monkeypatch.setattr(S.tmux, "list_panes", lambda: [
         SimpleNamespace(id=i, pid=i[1:]) for i in ("%1", "%2", "%3")])
-    monkeypatch.setattr(S.transcript, "claude_session", lambda p: {"sessionId": f"s{p.pid}"})
+    monkeypatch.setattr(S.transcript, "claude_session", lambda p: {
+        "sessionId": "s1", "home": str(tmp_path / {"1": "home", "2": "work"}.get(p.pid, ""))})
     return TestClient(S.app)
 
 
-def test_the_route_names_each_sessions_pane(client, tmp_path):
-    for sid in ("s1", "s3"):  # s3's pane is not one the daemon shows
+def test_the_route_names_each_sessions_pane(client, tmp_path, monkeypatch):
+    for sid in ("s1", "s3"):
         write(tmp_path / f"home/projects/p/{sid}.jsonl", call(sid, 1))
     query = {"provider": "claude", "dir": f"{tmp_path}/home/", "since": START, "until": END}
-    found = client.get("/api/usage/sessions", params=query).json()
-    assert {s["id"]: s["pane"] for s in found["sessions"]} == {"s1": "%1", "s3": None}
-    assert (found["start"], found["total"]) == (START, 2.0)
+
+    def panes():
+        found = client.get("/api/usage/sessions", params=query).json()
+        assert (found["start"], found["total"]) == (START, 2.0)
+        return {s["id"]: s["pane"] for s in found["sessions"]}
+
+    assert panes() == {"s1": "%1", "s3": None}  # not %2, its copy on another account
+    monkeypatch.setattr(S.tmux, "list_panes", raising(OSError))
+    assert panes() == {"s1": None, "s3": None}  # no tmux: the sums all the same
 
 
 @pytest.mark.parametrize(("over", "says"), [

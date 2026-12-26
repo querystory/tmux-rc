@@ -113,35 +113,34 @@ def spend(dirs: list[str], paths: list[str], now: float) -> list[dict]:
     # A whole path: /wt/reader is not named by /wt/reader-old, since removed, nor by
     # /old/wt/reader.
     whole = [(p, re.compile(rf"(?<![\w.+-]){re.escape(p)}(?![\w.+-])")) for p in paths]
-    for d in dirs:
-        for f, _, _ in transcripts(d):
-            if f.stat().st_mtime < now - 14 * DAY:
-                continue
-            row, votes, links, cwd = {"d": 0.0, "w": 0.0, "p": 0.0}, Counter(), set(), ""
-            calls = {}
-            with f.open("rb") as lines:
-                for r in records(lines, (b'"assistant"', b'"pr-link"')):
-                    if r.get("type") == "pr-link":
-                        links.add(f'{r.get("prRepository")}#{r.get("prNumber")}')
-                    msg = r.get("message")
-                    if r.get("type") != "assistant" or not isinstance(msg, dict):
-                        continue
-                    cwd = r.get("cwd") or cwd
-                    used = re.sub(r"\\[nrt]", " ", json.dumps([cwd, *(  # a line break is a gap
-                        b.get("input") for b in msg.get("content") or []
-                        if isinstance(b, dict) and b.get("type") == "tool_use")]))
-                    votes.update([p for p, rx in whole if p in used and rx.search(used)][:1])
-                    if c := call(r):
-                        calls[c[0]] = c[1:]
-            for key, (at, usd) in calls.items():
-                ago = now - at
-                if key not in seen and ago < 14 * DAY:
-                    seen.add(key)
-                    row["d" if ago < DAY else "w" if ago < 7 * DAY else "p"] += usd
-            if any(row.values()):
-                rows.append({**row, "acct": d, "cwd": cwd,
-                             "wt": votes.most_common(1)[0][0] if votes else None,
-                             "pr": next(iter(links)) if len(links) == 1 else None})
+    for d, f, _, _ in transcripts(dirs):
+        if f.stat().st_mtime < now - 14 * DAY:
+            continue
+        row, votes, links, cwd = {"d": 0.0, "w": 0.0, "p": 0.0}, Counter(), set(), ""
+        calls = {}
+        with f.open("rb") as lines:
+            for r in records(lines, (b'"assistant"', b'"pr-link"')):
+                if r.get("type") == "pr-link":
+                    links.add(f'{r.get("prRepository")}#{r.get("prNumber")}')
+                msg = r.get("message")
+                if r.get("type") != "assistant" or not isinstance(msg, dict):
+                    continue
+                cwd = r.get("cwd") or cwd
+                used = re.sub(r"\\[nrt]", " ", json.dumps([cwd, *(  # a line break is a gap
+                    b.get("input") for b in msg.get("content") or []
+                    if isinstance(b, dict) and b.get("type") == "tool_use")]))
+                votes.update([p for p, rx in whole if p in used and rx.search(used)][:1])
+                if c := call(r):
+                    calls[c[0]] = c[1:]
+        for key, (at, usd) in calls.items():
+            ago = now - at
+            if key not in seen and ago < 14 * DAY:
+                seen.add(key)
+                row["d" if ago < DAY else "w" if ago < 7 * DAY else "p"] += usd
+        if any(row.values()):
+            rows.append({**row, "acct": d, "cwd": cwd,
+                         "wt": votes.most_common(1)[0][0] if votes else None,
+                         "pr": next(iter(links)) if len(links) == 1 else None})
     return rows
 
 
