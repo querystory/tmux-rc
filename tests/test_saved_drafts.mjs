@@ -12,11 +12,11 @@ after(() => api?.close());
 
 // The fleet with births (the demo has none), a plain pane to type in, and a new app version.
 async function open(broken = false) {
-  const fake = { birth: 7, secret: false, hidden: false, version: null, id: null };
+  const fake = { birth: 7, secret: false, hidden: false, booted: true, version: null, id: null };
   const page = await api.open(demo.WIDE, "light", "", undefined, async (p) => {
     let n = 1000;
     await p.route("**/api/state*", async (r) => {
-      await new Promise((done) => setTimeout(done, 200));
+      for (let i = 0; !i || fake.held && i < 100; i++) await new Promise((done) => setTimeout(done, 200)); // a long poll
       const data = await fetch(`${api.base}/api/state`).then((d) => d.json()).catch(() => null); // the test ended meanwhile
       if (!data) return;
       fake.id ||= data.panes.find((q) => q.activity === "idle").pane_id;
@@ -24,7 +24,7 @@ async function open(broken = false) {
       const pane = data.panes.find((q) => q.pane_id === fake.id);
       Object.assign(pane, { birth: fake.birth, secret: fake.secret });
       if (fake.hidden) data.panes.splice(data.panes.indexOf(pane), 1);
-      await r.fulfill({ json: { ...data, version: ++n } }).catch(() => {});
+      await r.fulfill({ json: { ...data, booted: fake.booted, version: ++n } }).catch(() => {});
     });
     await p.route("**/api/version", async (r) => { const d = await r.fetch().then((x) => x.json()).catch(() => null); if (d) await r.fulfill({ json: { ...d, version: fake.version || d.version } }).catch(() => {}); });
     if (broken) await p.addInitScript(() => { Storage.prototype.setItem = () => { throw new Error("full"); }; });
@@ -69,16 +69,36 @@ test("Reload brings a typed draft back without asking, and never reloads by itse
 test("a draft waits for a slow list, joins what was typed meanwhile, and never reaches a recycled id", { skip }, async () => {
   const { page, fake } = await open();
   await type(page);
-  await page.evaluate(() => { location.hash = ""; }); // a missing pane would be left
-  fake.hidden = true;
-  await page.waitForFunction((id) => !document.querySelector(`[href*="${encodeURIComponent(encodeURIComponent(id))}"]`), fake.id).catch(() => {});
-  fake.hidden = false;
-  await page.waitForTimeout(1500);
-  await page.goBack(); await back(page);
-  await page.reload(); await back(page);
-  fake.birth = 8;
-  await page.reload(); await listed(page); await page.waitForTimeout(500);
-  assert.equal(await page.textContent("#reply"), "");
+  fake.held = true;
+  await page.reload();
+  await page.click("#reply"); await page.keyboard.type("Twice.");
+  await page.waitForTimeout(500);
+  assert.equal(await page.textContent("#reply"), "Twice.");
+  fake.hidden = true; fake.booted = false; fake.held = false; // a list still loading
+  await page.waitForTimeout(1000);
+  assert.equal(await page.textContent("#reply"), "Twice.");
+  fake.hidden = false; fake.booted = true;
+  await back(page, `${PROMPT}\nTwice.`);
+  await page.keyboard.type(" Done.");
+  await back(page, `${PROMPT}\nTwice. Done.`);
+  // The id is another agent's now, seen by this page before it reloads or not.
+  for (const seen of [true, false]) {
+    fake.birth++;
+    if (seen) await page.waitForTimeout(1000);
+    await page.reload(); await listed(page); await page.waitForTimeout(500);
+    assert.equal(await page.textContent("#reply"), "");
+    await type(page);
+  }
+  await page.context().close();
+});
+
+test("a sidebar Reply's draft comes back in its Reply", { skip }, async () => {
+  const { page } = await open();
+  await page.evaluate(() => { location.hash = ""; });
+  const reply = () => page.locator('#pane-list button:has-text("Reply"), .sb-card button:has-text("Reply")').first().click();
+  await reply(); await page.keyboard.type("Label them.");
+  await page.reload(); await reply();
+  await page.waitForFunction(() => document.getElementById("side-reply")?.textContent === "Label them.");
   await page.context().close();
 });
 
@@ -103,10 +123,11 @@ test("nothing typed is kept for a password prompt", { skip }, async () => {
 
 test("a file is still listed as lost, and the text around it comes back", { skip }, async () => {
   const { page, fake, dialogs } = await open();
-  await type(page);
+  await page.click("#reply"); await page.keyboard.type("Compare");
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("#attach")]);
   await chooser.setFiles({ name: "drawer.txt", mimeType: "text/plain", buffer: Buffer.from("beans") });
   await page.waitForSelector("#reply .attach-chip");
+  await page.keyboard.type("with yesterday");
   fake.version = "next";
   await page.clock.fastForward(120000);
   await page.waitForSelector("#update-notice:not([hidden])");
@@ -115,7 +136,7 @@ test("a file is still listed as lost, and the text around it comes back", { skip
   assert.equal(await stored(page), null, "a declined reload leaves nothing behind");
   fake.accept = true;
   await Promise.all([page.waitForNavigation(), page.click("#reload-update")]);
-  await back(page);
+  await back(page, "Compare with yesterday");
   await page.context().close();
 });
 

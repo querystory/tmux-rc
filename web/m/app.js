@@ -2099,36 +2099,42 @@ function pruneDrafts() {
 }
 // Typed drafts outlive a reload of this tab: stored only as the page goes (so nothing sent or
 // emptied since can come back) and taken out as the next one starts, each to wait for its pane.
-// Held to the pane's birth, so a recycled id never gets another agent's text; a pane not listed
-// has none to hold it to, and a file can't be stored: those are lost, and Reload says so.
+// Only by a reload: after any other move the browser may still hold this page, text and all.
+// Held to the birth of the pane it was typed for, so a recycled id never gets another agent's
+// text; a pane not listed has none, and a file can't be stored: those are lost, and Reload says so.
 const SAVED_DRAFTS = "tmuxrc-drafts";
 const dropSaved = () => { try { sessionStorage.removeItem(SAVED_DRAFTS); } catch {} };
-let savedDrafts = []; // [pane id, birth, text]
-try { savedDrafts = JSON.parse(sessionStorage.getItem(SAVED_DRAFTS)) || []; } catch {}
+let savedDrafts = []; // [pane id, birth, text, whether from its sidebar Reply]
+try { if ((performance.getEntriesByType("navigation")[0]?.type ?? "reload") === "reload") savedDrafts = JSON.parse(sessionStorage.getItem(SAVED_DRAFTS)) || []; } catch {}
 dropSaved();
 // Returns the composers whose whole draft a reload now brings back.
 function saveDrafts() {
   const saved = [...savedDrafts], whole = new Set();
   for (const [id, value] of [...drafts, ...renderSidebar.drafts]) {
     const pane = panes.find((p) => p.pane_id === id), segments = value.segments();
-    if (!pane?.birth || pane.secret) continue; // at a password prompt, as pruneDrafts
-    const typed = segments.map((s) => s.text || "").join("");
-    if (typed) saved.push([id, pane.birth, typed]);
+    if (!pane?.birth || (value.birth ??= pane.birth) !== pane.birth || pane.secret) continue; // at a password prompt, as pruneDrafts
+    const typed = segments.map((s) => s.text || " ").join(""); // a file leaves a space
+    if (typed.trim()) saved.push([id, pane.birth, typed, value !== drafts.get(id)]);
     if (!segments.some((s) => s.file)) whole.add(value);
   }
   try { sessionStorage.setItem(SAVED_DRAFTS, JSON.stringify(saved)); return whole; }
   catch { dropSaved(); return new Set(); } // no room, or no storage: all of it is lost
 }
 function restoreDrafts() {
-  savedDrafts = savedDrafts.filter(([id, birth, saved]) => {
+  savedDrafts = savedDrafts.filter(([id, birth, saved, side]) => {
     const pane = panes.find((p) => p.pane_id === id);
     if (pane?.birth === birth && !pane.secret) {
-      const { editor } = draft(id), typed = draft(id).segments();
-      draft(id).replace([{ text: saved }, ...typed.length ? [{ text: "\n" }] : [], ...typed]);
+      const value = side ? renderSidebar.compose(id) : draft(id), { editor } = value, typed = value.segments();
+      value.replace([{ text: saved }, ...typed.length ? [{ text: "\n" }] : [], ...typed]);
       if (document.activeElement === editor) { getSelection().selectAllChildren(editor); getSelection().collapseToEnd(); }
     }
     return !pane;
   });
+  // The pane a draft is for: the one listed as it began, or, just launched, once listed.
+  for (const [id, value] of [...drafts, ...renderSidebar.drafts]) {
+    const pane = panes.find((p) => p.pane_id === id);
+    if (pane && (!value.birth || !value.segments().length)) value.birth = pane.birth;
+  }
 }
 function updateComposer() {
   if (!active) return;
