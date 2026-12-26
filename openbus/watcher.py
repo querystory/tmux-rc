@@ -395,31 +395,39 @@ def _append_snapshot(hist: list[dict], snap_id: str, text: str, ts: float) -> No
 
 class _Waves:
     """A pass's screens, read in tmux processes of up to WAVE panes each by the first worker
-    to reach one of them: that pane and the next ones the silent-pane skip will not reuse
-    (as of then), looking past those it will. A fork per wave rather than per pane, and each
-    screen taken just before the workers get to it rather than all at the pass's start.
+    to reach one that needs a read: that pane and the next ones the silent-pane skip will
+    not reuse (as of then), looking past those it will. A fork per wave rather than per
+    pane, and each screen taken just before the workers get to it rather than all at the
+    pass's start.
     Each read carries its process's start and end (the capture lies between) and every
     pane's input generation from before it."""
 
     def __init__(self, watcher, panes, listed_at: float | None = None) -> None:
         self._watcher, self._listed_at = watcher, listed_at
-        self._queue = list(panes)  # not yet in a wave, in the pass's order
+        self._panes = list(panes)
+        self._at = {p.id: i for i, p in enumerate(self._panes)}
+        self._taken: set[str] = set()  # in a wave, or read without one
         self._lock = threading.Lock()
         self._reads: dict[str, Future] = {}
 
     def take(self, pane_id: str) -> tuple | None:
+        reused = partial(self._watcher._likely_reused, listed_at=self._listed_at)  # noqa: SLF001
         wave = None
         with self._lock:
-            ids = [p.id for p in self._queue]
-            if pane_id not in self._reads and pane_id in ids:
-                reused = partial(self._watcher._likely_reused,  # noqa: SLF001
-                                 listed_at=self._listed_at)
-                wave = [p for p in self._queue[ids.index(pane_id):]
-                        if not reused(p)][:WAVE]
-                self._queue.remove(self._queue[ids.index(pane_id)])  # read alone if left out
-                self._queue = [p for p in self._queue if p not in wave]
-                done = Future()
-                self._reads.update((p.id, done) for p in wave)
+            # Only a pane that needs a read starts a wave: it and the next such panes.
+            if (i := self._at.get(pane_id)) is not None and pane_id not in self._taken:
+                self._taken.add(pane_id)
+                if not reused(self._panes[i]):
+                    wave = [self._panes[i]]
+                    for j in range(i + 1, len(self._panes)):
+                        if len(wave) == WAVE:
+                            break
+                        p = self._panes[j]
+                        if p.id not in self._taken and not reused(p):
+                            wave.append(p)
+                            self._taken.add(p.id)
+                    done = Future()
+                    self._reads.update((p.id, done) for p in wave)
         if wave:
             try:
                 before = {p.id: self._watcher.pane_input_generation(p.id) for p in wave}

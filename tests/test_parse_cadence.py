@@ -935,6 +935,25 @@ def test_refreshes_batch_the_screens_the_skip_will_not_reuse_and_use_them(monkey
     w._tick()
     assert batches[2:] == [["%0", "%3"]] and alone == []  # one wave, past the quiet ones
     assert all(w._captured[pid][1] == clock[0] for pid in ("%0", "%3"))  # its screens used
+    clock[0] += 5
+    key, _, *rest = w._captured["%0"]
+    w._captured["%0"] = (key, clock[0] - W.IDLE_RECAPTURE_SECONDS + 1, *rest)
+
+    def slow(ps, **_):  # the rest come due while queued behind this one
+        clock[0] += W.IDLE_RECAPTURE_SECONDS
+        batches.append([p.id for p in ps])
+        return {p.id: "$ quiet" for p in ps}
+    monkeypatch.setattr(W.tmux, "capture_panes", slow)
+    w._tick()
+    assert batches[3:] == [["%0"], ["%1", "%2"], ["%3"]] and alone == []
+    clock[0] += 5
+    for pid, (key, _, *rest) in list(w._captured.items()):  # all fresh again
+        w._captured[pid] = (key, clock[0] - 5, *rest)
+    monkeypatch.setattr(W.tmux, "capture_panes", lambda ps, **_: batches.append(
+        [p.id for p in ps]) or {p.id: "$ quiet" for p in ps})
+    monkeypatch.setattr(W, "POLL_SECONDS", 0)  # a listing too old to trust: nothing reused
+    w._tick()
+    assert batches[6:] == [["%0", "%1"], ["%2", "%3"]] and alone == []
     w._pool.shutdown()
 
 
@@ -950,8 +969,9 @@ def test_a_pass_reads_its_screens_in_one_batch_and_publishes_every_card(monkeypa
 
     def capture_panes(ids, **_):  # %1 left out, as when a pane before it closed
         batches.append([p.id for p in ids])  # the panes themselves, for their checks
-        return {"%0": "$ batched 0"}
+        return {p.id: "$ batched 0" for p in ids if p.id == "%0"}
     monkeypatch.setattr(W.tmux, "capture_panes", capture_panes)
+    monkeypatch.setattr(w, "_pool", ThreadPoolExecutor(max_workers=1))  # in the pass's order
     monkeypatch.setattr(W.tmux, "capture_pane",
                         lambda pid, mark_dim=False, **_: alone.append(pid) or f"$ alone {pid}")
     monkeypatch.setattr(W, "classify", lambda pane, text, **_kw: {
