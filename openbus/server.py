@@ -652,6 +652,8 @@ async def lifespan(app: FastAPI):
              asyncio.create_task(_nudging())]
     if app.state.scratch_index:
         tasks.append(asyncio.create_task(app.state.scratch_index.run()))
+    if _scratch_dir:
+        tasks.append(asyncio.create_task(_keep_gallery()))
     if app.state.fleet:
         tasks.append(asyncio.create_task(app.state.fleet.run()))
     # Opt-in, and not in single-pane mode, which could not show the windows it opens.
@@ -742,7 +744,11 @@ async def no_cache(request, call_next):
         resp = await call_next(request)
     # The version (a scan of web/) is computed only for a hit under /v/, never for the API.
     versioned = path.startswith("/v/") and resp.status_code < 400
-    if versioned and path.startswith(f"/v/{_web_version()}/"):
+    # A thumbnail named by when it was shot (scratch._thumb) is as immutable: the app redraws
+    # its lists and side by side often, and each redraw downloaded every thumbnail again.
+    shot = path.startswith("/scratch/") and path.endswith("/thumb.webp/") and "v=" in query
+    if (shot and resp.status_code == 200) or (
+            versioned and path.startswith(f"/v/{_web_version()}/")):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     else:
         resp.headers["Cache-Control"] = "no-store, must-revalidate"
@@ -3473,6 +3479,42 @@ if _scratch_dir:
             return idx.listing(archived=archived)
         return scratch.listing(Path(_scratch_dir), archived=archived)
 
+    _gallery: dict = {}  # the gallery's page as last drawn, and what it was drawn from
+    _drawing = threading.Lock()
+
+    def _gallery_page() -> str:
+        """The gallery as it is now, drawn again only once what it shows changed
+        (scratch.drawn_from): _keep_gallery asks every two seconds, so a visit finds it
+        drawn, and drawing it (who made each page, from agent-history and every pane's
+        account) is never the visit's wait. One being drawn meanwhile is the open gallery's
+        next reload (its tag)."""
+        if not _drawing.acquire(blocking="page" not in _gallery):
+            return _gallery["page"]
+        try:
+            listed, states = _scratch_listing(), list(app.state.watcher.states)
+            key = (scratch.drawn_from(listed, states), scratch_publish.configured(), DOCS_MOUNTED)
+            if _gallery.get("key") != key:
+                _gallery.update(key=key, page=_draw(listed))
+            return _gallery["page"]
+        finally:
+            _drawing.release()
+
+    def _draw(listed: list[dict], *, archived: bool = False) -> str:
+        return scratch.page(Path(_scratch_dir), *_who(), _sidecars,
+                            "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS,
+                            archived=archived, publishing=scratch_publish.configured(),
+                            listed=listed)
+
+    async def _keep_gallery() -> None:
+        """Keep the gallery drawn (_gallery_page) from boot on, off the event loop."""
+        while True:
+            await asyncio.sleep(2)
+            if app.state.watcher.booted():
+                try:
+                    await asyncio.to_thread(_gallery_page)
+                except Exception:
+                    logger.warning("drawing the scratch gallery failed", exc_info=True)
+
     @app.get("/scratch/", include_in_schema=False)
     async def scratch_listing(archived: str | None = None, seen: str | None = None) -> Response:
         """The gallery of scratch's folders (openbus/scratch.py), ahead of the mount;
@@ -3487,11 +3529,8 @@ if _scratch_dir:
                 _scratch_listing(archived=is_archived), list(app.state.watcher.states)))
             return Response(None, 204) if seen == now else Response(
                 _PIXEL, media_type="image/gif")
-        return HTMLResponse(await asyncio.to_thread(lambda: scratch.page(
-            Path(_scratch_dir), *_who(), _sidecars,
-            "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS,
-            archived=is_archived, publishing=scratch_publish.configured(),
-            listed=_scratch_listing(archived=is_archived))))
+        return HTMLResponse(await asyncio.to_thread(lambda: _draw(
+            _scratch_listing(archived=True), archived=True) if is_archived else _gallery_page()))
 
     _PIXEL = bytes.fromhex("47494638396101000100000000002c00000000010001000002024401003b")
 

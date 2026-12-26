@@ -476,6 +476,20 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                              for i in listed if i["pending"] or i["updating"]))))
 
 
+def drawn_from(listed: list[dict], states: list[dict]) -> int:
+    """What the gallery's page shows, as one value, to draw it again only once that changed:
+    the listing as the open gallery compares it (tag), each pane as a card names it, how each
+    page in progress is coming along (working or quiet, which tag leaves out), and the five
+    minutes it falls in, so what neither says (a writer found or exited, an account) shows
+    within those."""
+    moving = [dict(i) for i in listed if i["pending"] or i["updating"]]
+    _progress(moving, states)
+    return hash((tag(listed, states), int(time.time() // 300),
+                 tuple(tuple(map(s.get, ("pane_id", "birth", "tool", "session", "title", "label",
+                                         "window_name"))) for s in states),
+                 tuple((i["name"], i["state"]) for i in moving)))
+
+
 def prepare(listed: list[dict]) -> list[dict]:
     """Sort `listed` newest-updated first and fill in any cached author lookups (_due)."""
     listed.sort(key=lambda i: -i["updated"])
@@ -962,8 +976,14 @@ def thumbed(i: dict) -> dict:
     """A page as the app links it, with its thumbnail if one shows this page (a pending
     folder's is an earlier page's, as on its card), named by when it was shot so a new shot
     is fetched anew."""
-    return {**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
-            if i["thumb"] and not i["pending"] else None}
+    return {**_link(i, i["updated"]),
+            "thumb": _thumb(i) if i["thumb"] and not i["pending"] else None}
+
+
+def _thumb(i: dict) -> str:
+    """Its thumbnail's URL, named by when it was shot: kept for good (server.no_cache), so
+    the gallery, side by side and the app share one download, and a new shot is a new URL."""
+    return f'{i.get("under", "")}{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
 
 
 def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
@@ -1029,8 +1049,7 @@ def _card(i: dict) -> str:
     wait = label if i["pending"] else i.get("shot") == "pending" and "Making a preview…"
     # A pending folder's thumbnail is an earlier page's: its state shows instead, until the
     # page lands and is shot, which the open gallery sees (its tag) and reloads to show.
-    src = f'{i.get("under", "")}{quote(i["name"])}/thumb.webp'
-    thumb = (f'<img src="{src}" alt="" loading="lazy">'
+    thumb = (f'<img src="{_thumb(i)}" alt="" loading="lazy">'
              if i["thumb"] and not i["pending"]
              else f'<span class="{i["state"] if i["pending"] else ""}">{wait}</span>'
              if wait else "No preview") + (  # an update: the page so far, with a badge

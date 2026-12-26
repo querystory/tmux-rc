@@ -175,6 +175,21 @@ server.app.state.watcher.states = [{"pane_id": "%1"}]
 (rev.parent / "mine" / "meta.json").write_text('{"title": "Mine", "pane": "%1"}')
 links = [p["href"] for p in c.get("/api/panes/%251/scratch").json()]
 print(starting, ask(), int(links == ["mine/"]), c.get("/api/panes/%259/scratch").status_code)
+# A thumbnail named by when it was shot (the gallery's, the app's) is kept for good, still
+# sandboxed; its bare name, or a missing one, is not
+(root / "sub" / "thumb.webp").write_bytes(b"RIFF")
+kept = lambda u: c.get(u).headers["cache-control"] == "public, max-age=31536000, immutable"
+print(int(kept("/scratch/sub/thumb.webp?v=1") and not kept("/scratch/sub/thumb.webp")
+          and not kept("/scratch/nope/thumb.webp?v=1") and "sub/thumb.webp?v=" in c.get(
+              "/scratch/").text and c.get("/scratch/sub/thumb.webp?v=1").headers[
+              "content-security-policy"] == csp))
+# The gallery is drawn once per change in what it shows, not per visit
+drawn, draw = [], server.scratch.page
+server.scratch.page = lambda *a, **k: drawn.append(1) or draw(*a, **k)
+c.get("/scratch/")
+c.get("/scratch/")
+(root / "sub" / "meta.json").write_text('{"title": "Renamed"}')
+print(len(drawn), int("Renamed" in c.get("/scratch/").text), len(drawn))
 """
 
 
@@ -217,7 +232,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 0, 1, 1]
 
 
 def test_scratch_is_off_unless_configured(tmp_path):

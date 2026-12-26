@@ -543,7 +543,8 @@ def test_an_updating_page_keeps_its_thumbnail_and_says_so(tmp_path, monkeypatch)
     assert not items["done"]["updating"]
     assert items["done"]["pane"] == "%1"  # an update just finished: its reviser still named
     card = scratch._card(items["rev"])
-    assert 'thumb.webp" alt="" loading="lazy"><span class="badge working">Updating</span>' in card
+    assert (f'rev/thumb.webp?v={int(items["rev"]["thumb"])}" alt="" loading="lazy">'
+            '<span class="badge working">Updating</span>') in card  # the app's URL (thumbed)
     assert 'aria-label="rev: Updating">rev</a>' in card
     assert '<span class="badge stopped">Update stopped</span>' in scratch._card(items["gone"])
     assert "badge" not in scratch._card(items["done"]) and "aria-label" not in scratch._card(
