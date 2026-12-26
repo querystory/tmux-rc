@@ -131,10 +131,10 @@ def check() -> int:
     if google_quota.credits_off():
         print("WARN     agy leaves Google One AI credits unused on its personal login: set "
               f'"useG1Credits": true in {google_quota.settings()}')
-    for p in accounts.profiles():
+    for p in accounts.profiles(save=False):
         if p.get("animated"):
-            print(f"WARN     {p['tilde']} has animations on, which cost tokens: turn them off in "
-                  "Settings, Accounts (docs/agent-setup.md)")
+            print(f"WARN     {p['tilde']} has animations on, which can cost tokens: turn them off "
+                  "in Settings, Accounts (docs/agent-setup.md)")
     if problems:
         print("Fix with `make install-agent-hooks`, or the make target named beside a unit.")
         return 1

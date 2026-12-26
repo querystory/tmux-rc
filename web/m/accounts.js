@@ -108,7 +108,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   const edit = (body) => request("/api/accounts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   // An account whose agent animates, in Settings: its own row, with the way to stop it. A
   // running Claude session follows its settings file; Codex reads its own only at start.
-  const animated = (p) => p.animated ? `<div class="set-row"><span><b>${esc(p.name)} has animations on</b><small>They make tmux-rc read its panes again, which costs tokens.${p.provider === "codex" ? " Restart running Codex sessions after turning them off." : ""}</small>${refused[p.dir] ? `<small class="acct-msg err" role="alert">${esc(refused[p.dir])}</small>` : ""}</span><button type="button" class="primary" data-still="${esc(p.dir)}">Turn off</button></div>` : "";
+  const animated = (p) => p.animated ? `<div class="set-row"><span><b>${esc(p.name)} has animations on</b><small>They can make tmux-rc read its panes again, which costs tokens.${p.provider === "codex" ? " Restart running Codex sessions after turning them off." : ""}</small>${refused[p.dir] ? `<small class="acct-msg err" role="alert">${esc(refused[p.dir])}</small>` : ""}</span><button type="button" class="primary" data-still="${esc(p.dir)}">Turn off</button></div>` : "";
 
   // Only the newest answer counts: an older one landing late would undo a change. A caller
   // whose request was overtaken gets the newer one's outcome: true once the data is fresh.

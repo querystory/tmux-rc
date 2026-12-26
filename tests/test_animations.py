@@ -23,6 +23,7 @@ def managed(tmp_path, monkeypatch):
     ("claude", '{"prefersReducedMotion": false}', True),
     ("claude", '{"prefersReducedMotion": true}', False),
     ("codex", None, True), ("codex", "[tui]\nanimations = false\n", True),
+    ("claude", '[["prefersReducedMotion", true]]', True),
     ("codex", "tui = 3\n", True), ("codex", "[tui]\nanimations = false\nwhimsy = false\n", False),
     ("antigravity", None, False)])
 def test_on(tmp_path, provider, text, on):
@@ -37,6 +38,20 @@ def test_machine_wide_settings_count(tmp_path, managed):
     managed["codex"].write_text("[tui]\nanimations = true\n")
     with pytest.raises(ValueError, match="whole machine"):
         animations.turn_off("codex", tmp_path)
+    assert not (tmp_path / "config.toml").exists()
+
+
+def test_a_setting_saved_meanwhile_is_kept(tmp_path, monkeypatch):
+    path, dumps = tmp_path / "settings.json", json.dumps
+    path.write_text("{}")
+
+    def slow(*a, **kw):  # the agent saves while the new text is made
+        path.write_text('{"theme": "light"}')
+        return dumps(*a, **kw)
+    monkeypatch.setattr(json, "dumps", slow)
+    with pytest.raises(ValueError, match="try again"):
+        animations.turn_off("claude", tmp_path)
+    assert path.read_text() == '{"theme": "light"}' and list(tmp_path.iterdir()) == [path]
 
 
 def test_claude_keeps_every_other_key_and_the_link(tmp_path):

@@ -126,6 +126,8 @@ Settings, **Accounts** names each Claude Code and Codex account whose animations
 a **Turn off** button that writes the settings below to that account and nothing else; `make
 doctor` warns about them too. An account that machine-wide settings already cover
 (`/etc/claude-code/managed-settings.json`, `/etc/codex/managed_config.toml`) isn't named.
+Accounts that share one settings file (a link, as Add account can make) share this too. A
+Codex profile or a flag you launch with can still turn them back on.
 
 ### Claude Code: reduce motion
 

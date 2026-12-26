@@ -8,6 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from openbus import animations
+from scripts import agent_hooks as hooks
+
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
 
@@ -162,14 +165,18 @@ def test_check_warns_while_agy_credits_are_off(tmp_path, settings, warned):
 
 
 @pytest.mark.parametrize("still", [False, True])
-def test_check_warns_while_an_account_animates(tmp_path, still):
+def test_check_warns_while_an_account_animates(tmp_path, monkeypatch, capsys, still):
+    for var, value in {"HOME": tmp_path, "XDG_STATE_HOME": tmp_path / "state", "PATH": ""}.items():
+        monkeypatch.setenv(var, str(value))
+    name, _, *rest = animations.SETTINGS["claude"]  # never this machine's own managed settings
+    monkeypatch.setitem(animations.SETTINGS, "claude", (name, tmp_path / "none", *rest))
     config = tmp_path / ".claude-side"
     config.mkdir()
     (config / ".claude.json").write_text('{"oauthAccount": {"accountUuid": "u-side"}}')
     (config / "settings.json").write_text(json.dumps({"prefersReducedMotion": still}))
-    out = agent_hooks("check", tmp_path)
-    assert ("WARN     ~/.claude-side has animations on" in out.stdout) != still
-    assert "Traceback" not in out.stderr
+    hooks.check()
+    assert ("WARN     ~/.claude-side has animations on" in capsys.readouterr().out) != still
+    assert not (tmp_path / "state").exists()  # it only looks
 
 
 @pytest.mark.parametrize("harness", ["opencode", "freehand"])
