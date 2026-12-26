@@ -1,0 +1,20 @@
+name: apt install
+description: >
+  Installs Ubuntu packages without the slow parts of apt. `apt-get update` (a fetch of every
+  index) runs only when the lists already on the runner can't serve the package, missing or
+  stale; and the man-db trigger, which rebuilds the man page index after every
+  install, is turned off since CI never reads a man page.
+inputs:
+  packages:
+    description: Space-separated package names.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        sudo rm -f /var/lib/man-db/auto-update
+        get() { sudo apt-get install -y --no-install-recommends $PACKAGES; }  # split on spaces
+        get || { sudo apt-get update && get; }
