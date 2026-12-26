@@ -3511,9 +3511,10 @@ if _scratch_dir:
 
     async def _keep_gallery() -> None:
         """Keep the gallery drawn (_redraw) from boot on, off the event loop, while scratch is
-        watched: without its index each check would scan the folder (visits draw then). The
-        first is drawn the moment the panes and scratch are read: a visit before it ends waits
-        for it (_drawn), and every visit after is served the page as drawn."""
+        watched: without its index each check would scan the folder (visits draw then). Until
+        the panes and scratch are both read it checks ten times a second, and draws the first
+        page once they are: a visit before that draws it or waits for the draw under way
+        (_drawn), and every visit after is served the page as drawn."""
         while True:
             if up := app.state.watcher.booted() and (idx := _scratch_index()) and idx.active:
                 try:

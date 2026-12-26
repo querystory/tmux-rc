@@ -743,3 +743,13 @@ def test_real_isolated_tmux_unlinked_socket_replacement(monkeypatch, tmp_path):
         if sock_a_moved:
             with suppress(FileNotFoundError):
                 os.unlink(sock_a_moved)
+
+
+def test_a_process_start_follows_a_clock_correction(monkeypatch):
+    clock = {"wall": 10_000.0}
+    monkeypatch.setattr(T.time, "time", lambda: clock["wall"])
+    monkeypatch.setattr(T.time, "clock_gettime", lambda _c: 4_000.0)
+    ticks = str(100 * os.sysconf("SC_CLK_TCK"))  # 100 s after boot
+    first = T.started_at(ticks)
+    clock["wall"] -= 120  # the clock set back two minutes, time since boot unchanged
+    assert (first, T.started_at(ticks)) == (6_100.0, 5_980.0)

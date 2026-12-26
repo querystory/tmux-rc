@@ -229,15 +229,22 @@ server._gallery.pop("key")  # read as it is drawn: else within the REDRAW window
 server._redraw()
 print(int(dated and c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif"
           and ">Work</span>" in c.get("/scratch/").text))
-# A page drawn before the panes were read (a visit as the daemon starts) is drawn again once
-# they are, though nothing it lists changed
-server.app.state.watcher.booted = lambda: False
+# A page drawn before the panes were found (a visit as the daemon starts) is drawn again once
+# they are, though nothing it lists changed: its card links its pane and open copies reload.
+# Panes found while it draws are read in, as they are asked for after whether they were.
+w, linked = server.app.state.watcher, lambda: "#pane=%251" in c.get("/scratch/").text
+w.booted, w.states = lambda: False, []
 server._redraw()
-n = len(drawn)
+was = tag()
+w.booted, w.states = lambda: True, [{"pane_id": "%1"}]
 server._redraw()
-server.app.state.watcher.booted = lambda: True
+told = linked() and c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif"
+w.states = []
+w.booted = lambda: bool(setattr(w, "states", [{"pane_id": "%1"}])) or True
+server._gallery.clear()
 server._redraw()
-print(len(drawn) - n)
+print(int(told and linked()))
+w.booted = lambda: True
 # Drawn ahead of a visit, it asks for thumbnails alone: a description (the model) is asked for
 # by the visit, as before
 asks = []
