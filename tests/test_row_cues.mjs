@@ -51,6 +51,8 @@ test("a row says its state, session and account once, each where there are sever
       const drawn = await dot.evaluate(look);
       await page.click("#side-filter-picker summary");
       assert.deepEqual(await page.locator("#acct-filter .acct-opt", { hasText: name }).locator(".acct-dot").evaluate(look), drawn);
+      const [codex] = await page.locator("#acct-filter .acct-opt", { hasText: "Codex" }).locator(".acct-dot").evaluate(look);
+      assert.equal(codex, "rgba(0, 0, 0, 0)"); // its rows have no dot to explain
       await page.keyboard.press("Escape");
 
       // Needs you: the question's full width, and Reply beside Snooze.
