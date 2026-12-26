@@ -255,33 +255,36 @@ def impact(body: str) -> list[dict] | None:
 
 class _Decided(HTMLParser):
     """The list items under a "Decided without asking" heading, as GitHub shows them: code,
-    comments, quotes, footnotes and other sections' items are not it, the next heading of any
-    kind ends it, and a nested list stays with the item it is in."""
+    comments, quotes, callouts, footnotes and other sections' items are not it, the next
+    heading outside a list ends it, and a nested list stays with the item it is in."""
 
     HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
+    HIDES = ("blockquote", "div", "sup", "pre")  # a div or sup only as a callout or footnote
 
     def __init__(self):
         super().__init__()
         self.heading, self.inside, self.depth, self.said, self.hidden = None, False, 0, [], []
 
     def handle_starttag(self, tag, attrs):
-        if tag in ("blockquote", "div", "sup"):  # a quote, the footnotes, or a footnote's mark
+        if tag in self.HIDES:
             got = {k: v or "" for k, v in attrs}
-            self.hidden.append(tag == "blockquote" or "footnote" in got.get("class", "")
-                               or got.get("id", "").startswith("fnref"))
+            self.hidden.append(tag in ("blockquote", "pre") or got.get("id", "").startswith(
+                "fnref") or bool({"footnote", "admonition"} & set(got.get("class", "").split())))
         elif any(self.hidden):
             return
-        elif tag in self.HEADINGS:
+        elif tag in self.HEADINGS and not self.depth:
             self.heading, self.inside = "", False
-        elif tag == "li" and self.inside:
-            self.said += [""] if not self.depth else []
+        elif tag == "li":  # every list's, so a heading inside one opens or ends nothing
+            self.said += [""] if self.inside and not self.depth else []
             self.depth += 1
         elif tag == "br":
             self.handle_data(" ")
 
     def handle_endtag(self, tag):
-        if tag in ("blockquote", "div", "sup") and self.hidden:
+        if tag in self.HIDES and self.hidden:
             self.hidden.pop()
+        elif any(self.hidden):
+            return
         elif tag == "li" and self.depth:
             self.depth -= 1
         elif tag in self.HEADINGS and self.heading is not None:
@@ -293,7 +296,7 @@ class _Decided(HTMLParser):
             return
         if self.heading is not None:
             self.heading += data
-        elif self.inside and self.depth:
+        elif self.inside and self.depth and self.said:
             self.said[-1] += data
 
 
@@ -358,8 +361,9 @@ def _html(body: str) -> str:
     """A description as scratch renders Markdown, but a line that opens with # and no space
     ("#123 tracks it") is prose, as on GitHub, not a heading."""
     return scratch_markdown.convert("\n".join(
-        "\\" + line if line.startswith("#") and line.lstrip("#")[:1] not in ("", " ") else line
-        for line in body.splitlines()))[1]
+        line[:len(line) - len(bare)] + "\\" + bare
+        if bare.startswith("#") and bare.lstrip("#")[:1] not in ("", " ", "\t") else line
+        for line, bare in ((line, line.lstrip()) for line in body.splitlines())))[1]
 
 
 def summary(body: str) -> str:

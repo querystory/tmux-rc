@@ -199,6 +199,11 @@ def test_the_decisions_are_the_bullets_under_their_heading():
               "- Kept it<br>for now[^1]\n    - only on main\n\n    Until June.\n\n"
               "#12 tracks it.\n\n- Named it\n\n[^1]: A footnote.")
     assert pr_export.decided(nested) == ["Kept it for now only on main Until June.", "Named it"]
+    wrapped = ("> [!NOTE]\n> ### Decided without asking\n> - Not this\n\n## Testing\n\n- Ran it\n"
+               "    ## A heading inside it\n\n### Decided without asking\n\n- Kept it\n\n"
+               "    ```\n    make it\n    ```\n\n    #12 tracks it.\n\n- Named it\n\n"
+               "##\tNext\n\n- No")
+    assert pr_export.decided(wrapped) == ["Kept it #12 tracks it.", "Named it"]
     many = "### Decided without asking\n\n" + "".join(f"- Choice {n}\n" for n in range(12))
     assert pr_export.decided(many)[-1] == "2 more in its description"
     assert pr_export.decided("Beds water at dawn.") == []
