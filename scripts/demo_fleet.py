@@ -1236,6 +1236,8 @@ def seed_scratch(root) -> None:
                 "pane": pane, "created": datetime.fromtimestamp(created, UTC).isoformat(),
                 **dict(zip(["updating"], updating, strict=False)),
                 **SCRATCH_PUBLISHED.get(name, {})}))
-            scratch_sidecars.shoot(f"{url}/{name}/", folder / "thumb.webp", root)
+            if not scratch_sidecars.shoot(f"{url}/{name}/", folder / "thumb.webp", root):
+                # No headless shell (CI, and the suite): a blank card, so every card has one.
+                Image.new("RGB", scratch_sidecars.THUMB, "white").save(folder / "thumb.webp")
             for path in folder.iterdir():
                 os.utime(path, (created, changed if path.suffix != ".json" else created))

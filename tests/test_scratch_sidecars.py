@@ -369,13 +369,15 @@ def test_a_capture_draws_the_viewed_page_and_nothing_outside_its_folder(tmp_path
     assert S.capture(tmp_path, WEB_DIR, "p", "", (390, 844), 2, dark=False) == 2  # sharp on a phone
 
 
+BROWSER = S.browser()  # read at collection, before conftest keeps it from every test
+
+
 @pytest.fixture
 def real_browser(monkeypatch):
-    """The bundled headless shell, which conftest keeps from every other test."""
-    monkeypatch.delenv("TMUXRC_THUMB_BROWSER", raising=False)
+    monkeypatch.setenv("TMUXRC_THUMB_BROWSER", BROWSER)
 
 
-@pytest.mark.skipif(not S.browser(), reason="no bundled headless shell here")
+@pytest.mark.skipif(not BROWSER, reason="no bundled headless shell here")
 @pytest.mark.usefixtures("real_browser")
 def test_a_whole_page_is_drawn_at_its_width_and_ratio_and_cut_when_tall(tmp_path):
     _page(tmp_path, "tall", page="".join(f"<p>row {i}</p>" for i in range(400)))
@@ -388,7 +390,7 @@ def test_a_whole_page_is_drawn_at_its_width_and_ratio_and_cut_when_tall(tmp_path
 GREEN = "<body style='margin:0;background:#0a0'>"
 
 
-@pytest.mark.skipif(not S.browser(), reason="no bundled headless shell here")
+@pytest.mark.skipif(not BROWSER, reason="no bundled headless shell here")
 @pytest.mark.usefixtures("real_browser")
 @pytest.mark.parametrize("page", [  # what a sandboxed frame draws below the fold; a footer
     # under a section as tall as the window, which a taller window would push out of the shot
