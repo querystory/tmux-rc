@@ -9,7 +9,7 @@
   --chart-s0: #f1bd53; --chart-s1: #60c992; --chart-s2: #3f4a55; --chart-s3: #4a5261; --chart-s4: #bea5ee; --chart-s5: #8bbdf5; --chart-s6: #ff9696;
   /* Agent accounts (accounts.js), by the colour index openbus/accounts.py hands out. */
   --acct-0: #5eead4; --acct-1: #c4b5fd; --acct-2: #a8b3c4; --acct-3: #fcd34d; --acct-4: #7dd3fc; --acct-5: #fda4af;
-  /* A Claude account's sessions (usage-view.js), none an account's colour, orange or red; the last is Other. */
+  /* A Claude account's sessions (usage-view.js), none an account's colour, orange or red; the last, grey, is the rest. */
   --sess-0: #41a6d9; --sess-1: #b8388f; --sess-2: #bf9339; --sess-3: #5a4ff2; --sess-4: #2b7d22; --sess-5: #6b7570;
 }
 :root.light {
