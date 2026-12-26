@@ -904,17 +904,26 @@ def test_a_batch_left_unused_leaves_the_prompt_check_to_the_fresh_read(monkeypat
     assert checked == [False]
 
 
-def test_a_silent_pane_due_its_periodic_reread_is_batched(monkeypatch):
-    w, _ = _harness(monkeypatch, ["unused"])
-    pane = W.tmux.Pane("work", "0", "agent-0", "0", "%0", "bash", "Task 0",
-                       window_activity="1000", width="80", height="24")
-    key = W._capture_key(pane)
-    assert key is not None  # a real key, as the silent-pane skip records
-    w._captured[pane.id] = (key, time.time(), None, True, "$ quiet")
-    assert w._likely_reused(pane)
-    due = time.time() - W.IDLE_RECAPTURE_SECONDS + W.POLL_SECONDS / 2  # due while queued
-    w._captured[pane.id] = (key, due, None, True, "$ quiet")
-    assert not w._likely_reused(pane)
+def test_a_wave_reads_the_quiet_screens_due_by_then_and_uses_them(monkeypatch):
+    w, _ = _harness(monkeypatch, ["$ alone"])
+    quiet, due = (W.tmux.Pane("work", str(i), f"agent-{i}", "0", f"%{i}", "bash", f"Task {i}",
+                              window_activity="1000", width="80", height="24") for i in range(2))
+    clock = [time.time()]
+    monkeypatch.setattr(W.time, "time", lambda: clock[0])
+    for pane in (quiet, due):
+        w._captured[pane.id] = (W._capture_key(pane), clock[0], None, True, "$ quiet")
+    batches, alone = [], []
+    monkeypatch.setattr(W.tmux, "capture_pane",
+                        lambda pid, mark_dim=False, **_: alone.append(pid) or "$ alone")
+    monkeypatch.setattr(W.tmux, "capture_panes", lambda panes, **_: batches.append(
+        [p.id for p in panes]) or {p.id: "$ batched" for p in panes})
+    w._forced_this_tick = set()
+    w._waves = W._Waves(w, [quiet, due])  # both fresh as the pass begins
+    clock[0] += W.IDLE_RECAPTURE_SECONDS - 1  # %1 comes due while queued
+    w._captured[quiet.id] = (W._capture_key(quiet), clock[0], None, True, "$ quiet")
+    w._tick_pane(due)
+    assert batches == [[due.id]] and alone == []  # batched, and its screen used, not refetched
+    assert W._snap_text(w.snapshots[due.id][-1]) == "$ batched"
 
 
 def test_a_pass_reads_its_screens_in_one_batch_and_publishes_every_card(monkeypatch):

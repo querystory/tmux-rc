@@ -413,9 +413,12 @@ class _Waves:
         with self._locks[i]:
             if (wave := self._waves[i]) is not None:
                 self._waves[i] = None
+                # Not the screens the silent-pane skip will reuse, as of when workers arrive.
+                wave = [p for p in wave if not self._watcher._likely_reused(p)]  # noqa: SLF001
                 before = {p.id: self._watcher.pane_input_generation(p.id) for p in wave}
                 began, start = time.time(), time.monotonic()
-                screens = tmux.capture_panes(wave, mark_dim=True)  # with each one's prompt check
+                screens = (tmux.capture_panes(wave, mark_dim=True)  # with each one's prompt check
+                           if wave else {})
                 end = time.monotonic()
                 self._read.update((pid, (text, began, start, end, before[pid]))
                                   for pid, text in screens.items())
@@ -1189,8 +1192,7 @@ class Watcher:
         try:
             with transcript.session_scan():
                 ctx = contextvars.copy_context
-                # Batched reads for the panes a silent-pane skip will not reuse.
-                self._waves = _Waves(self, [p for p in panes if not self._likely_reused(p)])
+                self._waves = _Waves(self, panes)
                 tick_pane = (partial(self._tick_pane, listed_at=listed_at)
                              if getattr(self._tick_pane, "__func__", None) is Watcher._tick_pane
                              else self._tick_pane)
@@ -2151,7 +2153,18 @@ class Watcher:
         generation = self.pane_input_generation(pane.id)  # read first: later input wins
         captured = time.monotonic()  # and what _confirmed's second capture waits out
         cap_key = _capture_key(pane)
-        reused = self._reuse_capture(pane, since, now, captured, cap_key, listed_at)
+        # A batched screen (_Waves) stands only while it is what a read now would have seen:
+        # no input since, nothing newer read, young, and no resize of ours pending (whose
+        # settling needs the capture's own moment). One that stands is this pass's look,
+        # the silent-pane skip's periodic reread included: never fetched to be thrown away.
+        batched = (read and read[4] == generation and not fit.resize_pending(pane.id)
+                   and read[2] >= self._looked.get(pane.id, float("-inf"))
+                   and time.monotonic() - read[2] < BATCH_AGE)
+        if read and not batched:  # its prompt check is as old as its screen: look afresh
+            pane.__dict__.pop("secret", None)
+            pane.__dict__.pop("secret_state", None)
+        reused = None if batched else self._reuse_capture(pane, since, now, captured, cap_key,
+                                                          listed_at)
         if reused is not None:
             text, cached_secret = reused
             capture_at = self._captured[pane.id][1]
@@ -2160,21 +2173,13 @@ class Watcher:
             skipped, hold, moved = True, False, False
         else:
             skipped, cached_secret = False, None
-            # A batched screen (_Waves) stands only while it is what a read now would have
-            # seen: no input since, nothing newer read, young, and no resize of ours
-            # pending (whose settling needs the capture's own moment). Its process's start
-            # is when the screen may be from (stamps, the silent-pane skip's clock,
-            # freshness); its end is when it may be as late as (the confirmation wait, a
-            # resize begun before).
-            if (read and read[4] == generation and not fit.resize_pending(pane.id)
-                    and read[2] >= self._looked.get(pane.id, float("-inf"))
-                    and time.monotonic() - read[2] < BATCH_AGE):
+            # A batched screen's process start is when it may be from (stamps, the skip's
+            # clock, freshness); its end is when it may be as late as (the confirmation
+            # wait, a resize begun before).
+            if batched:
                 text, now, began, captured, _ = read
                 capture_at, looked = now, captured
             else:
-                if read:  # its prompt check is as old as its screen: capture_pane's looks afresh
-                    pane.__dict__.pop("secret", None)
-                    pane.__dict__.pop("secret_state", None)
                 capture_at = now
                 began = captured = time.monotonic()  # and what _confirmed's recapture waits out
                 text = tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
