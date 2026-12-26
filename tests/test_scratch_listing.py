@@ -334,6 +334,42 @@ def test_indexed_opens_only_the_entries_asked_for(tmp_path, monkeypatch):
     assert sorted(opened) == ["a", "sub"]
 
 
+def test_indexed_walks_the_index_again_only_for_an_entry_not_where_it_was(tmp_path, monkeypatch):
+    # The gallery asks for the same few entries on every load: one walk of thousands answers
+    # them until one is new, has moved, or was copied (a subagent under another parent), or
+    # for at most a minute (a copy into a parent dir already there stamps no harness dir).
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    monkeypatch.setattr(agent_history.time, "monotonic", lambda: 0)  # within one minute
+    index, when = tmp_path / "index", "2026-01-01T10:00:00Z"
+    _entry(index, "claude", "a", "/none", when, when)
+    real, walks = Path.glob, []
+    monkeypatch.setattr(Path, "glob", lambda p, *a, **k: walks.append(p) or real(p, *a, **k))
+    assert set(agent_history.indexed(["a"])) == {"a"}
+    assert set(agent_history.indexed(["a"])) == {"a"}
+    assert len(walks) == 1
+    _entry(index, "codex", "sub", "/none", when, when, parent="b")
+    assert set(agent_history.indexed(["a", "sub"])) == {"a", "sub"}
+    assert len(walks) == 2
+    (index / "codex" / "c").mkdir()
+    (index / "codex" / "b" / "sub.md").rename(index / "codex" / "c" / "sub.md")
+    assert agent_history.indexed(["sub"])["sub"]["entry"] == str(index / "codex/c/sub.md")
+    assert len(walks) == 3
+    assert agent_history.indexed(["sub"])["sub"]["entry"] == str(index / "codex/c/sub.md")
+    assert len(walks) == 3
+    _entry(index, "codex", "sub", "/copy", when, when, parent="d")  # a copy, under a new parent
+    assert {e["source"] for e in agent_history._entries(only={"sub"})} == {"/none", "/copy"}
+    assert len(walks) == 4
+    _entry(index, "codex", "other", "/none", when, when, parent="e")
+    assert {e["source"] for e in agent_history._entries(only={"sub"})} == {"/none", "/copy"}
+    assert len(walks) == 5
+    _entry(index, "codex", "sub", "/again", when, when, parent="e")  # into a dir already there
+    assert {e["source"] for e in agent_history._entries(only={"sub"})} == {"/none", "/copy"}
+    monkeypatch.setattr(agent_history.time, "monotonic", lambda: agent_history._REWALK)
+    assert {e["source"] for e in agent_history._entries(only={"sub"})} == {
+        "/none", "/copy", "/again"}
+    assert len(walks) == 6
+
+
 def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
     index = tmp_path / "index"

@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import subprocess
+import time
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
@@ -220,6 +221,11 @@ def live(claude_home: str | None = None) -> dict | None:
     return result
 
 
+_ENTRIES = "*/**/*.md"  # every entry under the index, subagents' under their parent's
+_WALKED: dict[Path, tuple] = {}  # the index's harness dirs as walked, its entries by id (_paths)
+_REWALK = 60  # seconds a walk answers at most: a copy into a parent dir already there stamps none
+
+
 def _entries(root: Path | None = None, only: set[str] | None = None):
     """Every index entry's front matter, read straight from the index (its documented
     contract, see agent-history/README.md) rather than via the binary: no `resolve` call
@@ -227,9 +233,8 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
     `only` these sessions', by file name, opens no other: each of thousands of opens waits
     on the GIL in a busy daemon."""
     root = root or Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
-    for path in (root / "index").glob("*/**/*.md"):
-        if only is not None and path.stem not in only:
-            continue
+    index = root / "index"
+    for path in index.glob(_ENTRIES) if only is None else _paths(index, only):
         meta = {}
         try:
             with path.open() as f:
@@ -242,6 +247,33 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
         except (OSError, ValueError, UnicodeDecodeError):
             continue
         yield {**meta, "entry": str(path)}
+
+
+def _paths(index: Path, only: set[str]) -> list[Path]:
+    """The index entries of the sessions `only` names, by the last walk's map while it still
+    holds every one of them where it was and no harness dir has changed since (a new session
+    or a copy's new parent dir changes one), for at most _REWALK: the gallery asks for the
+    same few on every load, and a walk opens thousands of folders. A copied session's
+    subagents share their ids."""
+    stamp, known = _WALKED.get(index, (None, {}))
+    now = _stamp(index)
+    if not (now == stamp and only <= known.keys()
+            and all(os.path.isfile(p) for s in only for p in known[s])):
+        known = {}  # whole before it is shared: another load may be reading the last one
+        for path in index.glob(_ENTRIES):
+            known.setdefault(path.stem, []).append(path)
+        _WALKED.clear()
+        _WALKED[index] = (now, known)
+    return [p for s in only for p in known.get(s, ())]
+
+
+def _stamp(index: Path) -> tuple:
+    """The current minute and when each harness dir of the index last gained or lost an
+    entry (None for no index)."""
+    dirs = None
+    with suppress(OSError):
+        dirs = sorted((e.name, e.stat().st_mtime_ns) for e in os.scandir(index))
+    return int(time.monotonic() // _REWALK), dirs
 
 
 def family(session_id: str, root: Path) -> list[dict]:
