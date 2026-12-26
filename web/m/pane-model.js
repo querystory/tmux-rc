@@ -237,6 +237,10 @@ export function paneName(pane) {
   const label = pane.label && !sessionOf(pane) && pane.label === `${pane.session}:${pane.window_index}` ? `Window ${pane.window_index}` : pane.label;
   return pane.title || label || pane.window_name || pane.pane_id;
 }
+// "Window 3", only for a pane another one reads the same as: all that tells the two apart
+// (the daemon's live._pane_name, by the same rule).
+export const twinWindow = (pane, panes) => panes.some((p) => p.pane_id !== pane.pane_id && p.tool === pane.tool
+  && p.session === pane.session && paneName(p) === paneName(pane)) ? `Window ${pane.window_index}` : "";
 // The tab's title (docs/design/tab-icons.md): the Needs-you count, the most specific subject,
 // then the host, the order a narrow tab keeps them in as it cuts from the right. Dialogs
 // (Settings, Chat) sit over a view and leave its title alone, but for the scratch viewer
