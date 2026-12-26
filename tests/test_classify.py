@@ -242,7 +242,8 @@ def test_omp_status_row_sets_cost_and_context(spend, cost, bar):
     ("bash", "π ⠧ x", "bun\0/home/x/.bun/bin/omp\0--model\0x\0", "omp"),  # `omp …; exec bash`
     ("bash", "π ⠧ x", "/usr/local/bin/omp\0", "omp"),
     ("bash", "π ⠧ x", "vim\0notes.txt\0", "opencode"),  # omp has exited; its title lingers
-    ("bash", "x", "/usr/local/bin/codex\0", "opencode"),  # no title: a stopped agent proves nothing
+    # any agent behind a wrapper (side-by-side's `sh -c 'agy …'`) shares the shell's group
+    ("sh", "x", "/home/x/.local/bin/agy\0--sandbox\0", "antigravity"),
     # an npm-installed agent's foreground is `node`; the script it runs names the agent
     ("node", "x", "node\0/opt/nvm/bin/codex\0", "codex"),
     ("node", "x", "node\0/opt/nvm/bin/claude\0--resume\0", "claude"),
@@ -267,23 +268,84 @@ def test_omp_status_row_sets_cost_and_context(spend, cost, bar):
 ])
 def test_host_tool_from_the_process_tree(monkeypatch, command, title, child, tool):
     proc = {("10", "cmdline"): "bash\0", ("10", "task/10/children"): "11 ",
-            ("11", "cmdline"): child}
+            ("10", "stat"): "10 (bash) S 1 10 10 0 10",
+            ("11", "stat"): "11 (x) S 10 10 10 0 10", ("11", "cmdline"): child}
     monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
-    pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10")
+    monkeypatch.setattr(classify_mod, "proc_stdin", lambda _pid: "/dev/pts/1")
+    pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10",
+                tty="/dev/pts/1")
+    sent = []
+    r = classify(pane, "…", lambda _system, text: sent.append(text) or {"tool": "opencode"})
+    assert r["tool"] == tool
+    # a wrapper shell's agent is what the model is told runs here, not the shell
+    named = tool if command in tmux.SHELLS and tool != "opencode" else command
+    assert sent[0].startswith(f"[tmux: this pane's foreground process is '{named}'")
+
+
+TTY, NULL = "/dev/pts/1", "/dev/null"
+
+
+@pytest.mark.parametrize(("command", "title", "foreground", "tree", "tool"), [
+    # a Freehand job stopped under the shell (group 11), beside a foreground server (group
+    # 12) or with the shell itself at its prompt (group 10)
+    ("python3", "x", "12", {"11": ("freehand", "11", TTY, "10"),
+                            "12": ("python3 server.py", "12", TTY, "10")}, "opencode"),
+    ("bash", "x", "10", {"11": ("freehand", "11", TTY, "10"),
+                         "12": ("python3 server.py", "12", TTY, "10")}, "opencode"),
+    # no job control: a background job shares the shell's group but reads /dev/null
+    ("sh", "x", "10", {"11": ("codex exec x", "10", NULL, "10")}, "opencode"),
+    ("sh", "x", "10", {"10": ("sh", "10", NULL, "1"), "11": ("codex exec x", "10", NULL, "10")},
+     "opencode"),  # ...even when the wrapper's own stdin is /dev/null too
+    # the pane's terminal is what counts, not where the wrapper's own stdin points
+    ("sh", "x", "10", {"10": ("sh", "10", NULL, "1"), "11": ("codex", "10", TTY, "10")}, "codex"),
+    ("sh", "x", "10", {"10": ("sh", "10", NULL, "1"),
+                       "11": ("codex", "10", "/dev/tty", "10")}, "codex"),
+    ("sh", "x", "10", {"10": ("sh", "10", "/dev/pts/2", "1"),
+                       "11": ("codex", "10", "/dev/pts/2", "10")}, "opencode"),
+    # an interpreter in front is the foreground job: its agent may read a pipe
+    ("node", "x", "10", {"11": ("node /opt/bin/claude -p", "10", "pipe:[7]", "10")}, "claude"),
+    # the outermost agent wins: omp running `codex exec` is still omp
+    ("sh", "π ⠧ x", "10", {"11": ("omp", "10", TTY, "10"),
+                            "12": ("codex exec x", "10", TTY, "11")}, "omp"),
+    # an agent stopped without leaving the wrapper's group is not in front
+    ("sh", "x", "10", {"11": ("codex", "10", TTY, "10", "T")}, "opencode"),
+    # two of the same agent in one pipeline agree on the tool
+    ("node", "x", "10", {"11": ("node /opt/bin/claude -p", "10", TTY, "10"),
+                         "12": ("node /opt/bin/claude -p", "10", "pipe:[7]", "10")}, "claude"),
+    # ...as do two omps, one of them running codex
+    ("sh", "x", "10", {"11": ("omp", "10", TTY, "10"), "12": ("omp", "10", TTY, "10"),
+                       "13": ("codex exec x", "10", TTY, "12")}, "omp"),
+    # different agents side by side under one wrapper prove neither: the model decides
+    ("sh", "x", "10", {"11": ("claude", "10", TTY, "10"),
+                       "12": ("codex", "10", TTY, "10")}, "opencode"),
+])
+def test_host_tool_walks_only_the_foreground_group(monkeypatch, command, title, foreground,
+                                                   tree, tool):
+    tree = {"10": ("bash", "10", TTY, "1"), **tree}
+    proc = {}
+    for pid, (argv, group, _stdin, parent, *state) in tree.items():
+        proc[pid, "stat"] = f"{pid} (x) {(state or ['S'])[0]} {parent} {group} 10 0 {foreground}"
+        proc[pid, "cmdline"] = argv.replace(" ", "\0")
+        kids = parent, f"task/{parent}/children"
+        proc[kids] = f"{proc.get(kids, '')} {pid}"
+    monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
+    monkeypatch.setattr(classify_mod, "proc_stdin", lambda pid: tree[pid][2])
+    pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10", tty=TTY)
     r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
     assert r["tool"] == tool
 
 
-def test_host_tool_walks_only_the_foreground_group(monkeypatch):
-    # a Freehand job stopped under the shell (group 11) beside a foreground server (group 12)
-    proc = {("10", "stat"): "10 (bash) S 1 10 10 0 12", ("10", "task/10/children"): "11 12",
-            ("11", "stat"): "11 (freehand) T 10 11 10 0 12", ("11", "cmdline"): "freehand\0",
-            ("12", "stat"): "12 (python3) S 10 12 10 0 12",
-            ("12", "cmdline"): "python3\0server.py\0"}
-    monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
-    pane = Pane("work", "0", "bash", "0", "%0", "python3", "x", "/x", pid="10")
-    r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
-    assert r["tool"] == "opencode"
+@pytest.mark.parametrize(("command", "stat", "tty"), [
+    ("node", "", TTY), ("sh", "", TTY),  # the foreground group can't be read
+    ("sh", "10 (x) S 1 10 10 0 10", ""),  # no terminal path, and stdin can't be read either
+])
+def test_host_tool_needs_foreground_evidence(monkeypatch, command, stat, tty):
+    monkeypatch.setattr(classify_mod, "processes", lambda _pid: ["10"])
+    monkeypatch.setattr(classify_mod, "proc_stdin", lambda _pid: "")
+    monkeypatch.setattr(tmux, "proc_read",
+                        lambda _pid, name: "codex\0" if name == "cmdline" else stat)
+    pane = Pane("work", "0", "bash", "0", "%0", command, "x", "/x", pid="10", tty=tty)
+    assert classify_mod._host_tool(pane) is None
 
 
 @pytest.mark.parametrize("parsed", [

@@ -118,7 +118,7 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
     is the model call (the harness injects a real-Vertex one; tests can inject a stub).
     A synthetic Pane carries the sample's foreground process so the `[tmux: …]` prefix
     and tool-anchoring behave exactly as in production; `processes` stands in for the /proc
-    walk under the pane that names an agent hosted by node or bun."""
+    walk under the pane that names an agent hosted by node or bun or a shell wrapper."""
     procs = {str(i): argv.replace(" ", "\0") for i, argv in enumerate(sample.processes)}
     pane = Pane(
         session="eval",
@@ -129,11 +129,15 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
         current_command=sample.current_command,
         title=sample.title or sample.name,
         pid="0" if procs else "",
+        tty="/dev/pts/0",
     )
     with patch.dict(os.environ, {
         "TMUXRC_SUMMARY_LANGUAGE": sample.summary_language or "",
-    }), patch.object(classify_mod, "processes", lambda _pid: list(procs)), \
-         patch.object(tmux, "proc_read", lambda p, _name: procs[p]), \
+    }), patch.object(classify_mod, "processes",  # each one the parent of the next
+                    lambda pid: list(procs)[int(pid):]), \
+         patch.object(classify_mod, "proc_stdin", lambda _pid: pane.tty), \
+         patch.object(tmux, "proc_read", lambda p, name:  # one foreground group, group 0
+                      procs[p] if name == "cmdline" else f"{p} (x) S 0 0 0 0 0"), \
          patch.dict(classify_mod._replies, clear=True):  # each run asks for its own buttons
         return classify(
             pane, sample.capture, llm_fn=llm_fn, prior=list(sample.prior),
