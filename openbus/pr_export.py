@@ -22,7 +22,6 @@ from collections.abc import Iterator
 from datetime import datetime
 from functools import cache, lru_cache
 from html.parser import HTMLParser
-from itertools import takewhile
 from pathlib import Path
 from urllib.parse import quote
 
@@ -254,13 +253,45 @@ def impact(body: str) -> list[dict] | None:
             for name, word, why, _ in rows]
 
 
+class _Decided(HTMLParser):
+    """The list items under a "Decided without asking" heading, as GitHub shows them: code,
+    comments and other sections' items are not it, and the next heading of any kind ends it."""
+
+    HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
+
+    def __init__(self):
+        super().__init__()
+        self.heading, self.inside, self.item, self.said = None, False, False, []
+
+    def handle_starttag(self, tag, _attrs):
+        if tag in self.HEADINGS:
+            self.heading, self.inside = "", False
+        elif tag == "li" and self.inside:
+            self.item = True
+            self.said.append("")
+
+    def handle_endtag(self, tag):
+        self.item = self.item and tag != "li"
+        if tag in self.HEADINGS and self.heading is not None:
+            # Less the ¶ link scratch_markdown puts on a heading.
+            self.inside, self.heading = self.heading.strip(" ¶") == "Decided without asking", None
+
+    def handle_data(self, data):
+        if self.heading is not None:
+            self.heading += data
+        elif self.inside and self.item:
+            self.said[-1] += data
+
+
+@lru_cache(maxsize=256)
 def decided(body: str) -> list[str]:
-    """What the author chose without asking the user, one line each under its own heading (the
-    shared agent rules ask for it), up to the next heading."""
-    rows = takewhile(lambda row: {*row.partition(" ")[0]} != {"#"},  # a heading: #s, a space
-                     body.partition("### Decided without asking")[2].splitlines()[1:])
-    rows = [row[2:] if row[:2] in ("- ", "* ") else row for row in map(str.strip, rows)]
-    return [row[:300] for row in rows if row][:10]
+    """What the author chose without asking the user, a bullet each under its own heading (the
+    shared agent rules ask for it). A long one is cut and says so, as is a long list."""
+    parse = _Decided()
+    parse.feed(scratch_markdown.convert(body)[1])
+    rows = [row[:299] + "…" if len(row) > 300 else row
+            for row in (" ".join(said.split()) for said in parse.said) if row]
+    return rows[:10] + ([f"{len(rows) - 10} more in its description"] if len(rows) > 10 else [])
 
 
 class _Opening(HTMLParser):

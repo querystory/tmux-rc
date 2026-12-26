@@ -186,12 +186,17 @@ def test_a_summary_is_the_descriptions_opening_sentence(body, said):
     assert pr_export.summary(body) == said
 
 
-def test_the_decisions_are_the_lines_under_their_heading():
-    body = ("Beds water at dawn.\r\n\r\n### Decided without asking\r\n\r\n"
+def test_the_decisions_are_the_bullets_under_their_heading():
+    body = ("Beds water at dawn.\r\n\r\n```\r\n### Decided without asking\r\n- An example\r\n```"
+            "\r\n\r\n### Decided without asking\r\n\r\n<!-- one bullet each -->\r\n\r\n"
             "- Kept the old schedule file: two jobs still read it\r\n* Named it `dawn`\r\n"
-            "#12 stays open\r\n\r\n## Why\r\n- Not a decision")
-    assert pr_export.decided(body) == [
-        "Kept the old schedule file: two jobs still read it", "Named it `dawn`", "#12 stays open"]
+            "- " + "long " * 80 + "\r\n\r\nA note after the list.\r\n\r\n"
+            "Why\r\n---\r\n\r\n- Not a decision")
+    got = pr_export.decided(body)
+    assert got[:2] == ["Kept the old schedule file: two jobs still read it", "Named it dawn"]
+    assert len(got) == 3 and len(got[2]) == 300 and got[2].endswith("…")
+    many = "### Decided without asking\n\n" + "".join(f"- Choice {n}\n" for n in range(12))
+    assert pr_export.decided(many)[-1] == "2 more in its description"
     assert pr_export.decided("Beds water at dawn.") == []
 
 
