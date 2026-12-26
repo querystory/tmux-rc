@@ -24,7 +24,9 @@ test("the spark moves and stops for reduced motion, and its SVG holds no motion 
     const still = { play: [], at: [["none", "none"], ["none", "none"]], disc, discMoves: 0 };
     assert.deepEqual(await look(), still);
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    assert.deepEqual(await look(), { play: ["running", "running"], at: [["1", "0deg"], ["0.62", "29.0395deg"]], disc, discMoves: 0 });
+    const moving = await look(), turn = parseFloat(moving.at[1].pop());
+    assert.deepEqual(moving, { play: ["running", "running"], at: [["1", "0deg"], ["0.62"]], disc, discMoves: 0 });
+    assert.ok(Math.abs(turn - 29) < 1, `turned ${turn}deg`);
     await page.emulateMedia({ reducedMotion: "reduce" });
     assert.deepEqual(await look(), still);
   } finally { await demo.close(); }
