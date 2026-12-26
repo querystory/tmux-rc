@@ -88,7 +88,6 @@ def test_resume_with_no_tmux_server_starts_one(monkeypatch, tmp_path):
     # A trailing ';' would end the tmux command unescaped: it must reach the program.
     monkeypatch.setattr(L.accounts, "resume_command", lambda *_: ["sh", "-c", "sleep 30", "a;"])
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
-    monkeypatch.setattr(tmux, "server_env", tmux.safe_env)  # no ~1s login shell for a PATH
     r = _call("resume_session", {"session_id": "live-1"})[1]
     assert r["status"] == "opened"
     want = f'tmuxrc live mode|sh -c "sleep 30" "a;"|{tmp_path}'
@@ -450,7 +449,7 @@ def test_new_window_argv_reaches_the_program_unparsed(tmp_path, monkeypatch):
     try:
         tmux.new_window("t", "n", ["sh", "-c", 'printf "%s|" "$@" > "$0"', str(out),
                                    f"a b;touch {marker}", "$(x)"], str(tmp_path))
-        for _ in range(50):
+        for _ in range(250):  # up to 2.5s for a slow terminal
             if out.exists() and out.read_text():
                 break
             time.sleep(0.01)
