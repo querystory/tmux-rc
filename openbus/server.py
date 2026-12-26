@@ -748,12 +748,8 @@ async def no_cache(request, call_next):
     versioned = path.startswith("/v/") and resp.status_code < 400
     if versioned and path.startswith(f"/v/{_web_version()}/"):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-    elif resp.status_code == 200 and (shot := await asyncio.to_thread(
-            _shot, path, parse_qs(query).get("v"))) is not None:
-        async for _ in resp.body_iterator:  # the mount's copy, read from another open
-            pass
-        resp = Response(shot, media_type="image/webp",
-                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    elif resp.status_code == 200 and _shot(path, parse_qs(query).get("v")):
+        resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
     else:
         resp.headers["Cache-Control"] = "no-store, must-revalidate"
         for h in ("etag", "last-modified"):
@@ -800,22 +796,19 @@ async def no_cache(request, call_next):
     return resp
 
 
-def _shot(path: str, version: list[str] | None) -> bytes | None:
-    """The bytes of the scratch thumbnail at `path` (as no_cache spells it, the mount having
-    served it), if it is the shot the URL names (scratch._thumb), read from the very file
-    checked: as immutable as /v/, but the browser's alone, never a proxy's, since scratch is
-    behind the front door. The app redraws its lists and side by side often, and each redraw
-    downloaded every thumbnail again."""
+def _shot(path: str, version: list[str] | None) -> bool:
+    """Whether `path` (as no_cache spells it) is a scratch thumbnail asked for by the version
+    it has (scratch._thumb): as immutable as /v/, but the browser's alone, never a proxy's,
+    since scratch is behind the front door. The app redraws its lists and side by side
+    often, and each redraw downloaded every thumbnail again."""
     if not (_scratch_dir and version and path.startswith("/scratch/")
             and path.endswith("/thumb.webp/")):
-        return None
+        return False
     try:
-        with open(os.open(_scratch_dir + path[8:-1], os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
-            st = os.fstat(f.fileno())
-            return f.read() if stat.S_ISREG(st.st_mode) and version[0] == str(
-                st.st_ctime_ns) else None
+        st = os.stat(_scratch_dir + path[8:-1])
     except OSError:
-        return None
+        return False
+    return stat.S_ISREG(st.st_mode) and version[0] == str(st.st_ctime_ns)
 
 
 # Later registrations run first: refuse malformed authorities before no_cache parses URLs.
