@@ -410,14 +410,14 @@ CASES = [
         "a move that never shows up in a frame gives up without committing",
         {"options": ROWS, "selected": 0, "keymap": NO_SEARCH_KM, "frozen": True},
         "gamma", 2,
-        {"sent": ["Down"], "selected": 0, "notes": 1, "ms": [15000, 15500]},
+        {"sent": ["Down"], "selected": 0, "notes": 1, "ms": [15000, 15120]},
     ),
     (
         # The post-commit hold is bounded: an old screen that never clears still frees picking.
         "the post-commit hold ends even if the picker never clears",
         {"options": ROWS, "selected": 0, "keymap": FULL_KM, "hold_open": True},
         "gamma", 2,
-        {"sent": ["Down", "Down", "Enter"], "selected": 2, "notes": [], "ms": [4000, 5500]},
+        {"sent": ["Down", "Down", "Enter"], "selected": 2, "notes": [], "ms": [4000, 4120]},
     ),
 ]
 
@@ -517,6 +517,7 @@ function fake(spec) {{
       return ok && spec.reads ? {{ picker: digest() }} : ok;
     }},
     note: (m) => p.notes.push(m),
+    committed: () => {{ p.committed_at = Date.now(); }},
   }};
   return p;
 }}
@@ -526,8 +527,8 @@ async function check(description, spec, target, index, want) {{
   try {{
     const p = fake(spec), start = Date.now();
     await pickCursorRow(p.io, target, index);
-    // A deadline (`ms`, virtual) must run out neither early nor late.
-    const took = Date.now() - start;
+    // A deadline (`ms`, virtual, from the commit if there was one) runs out within a poll.
+    const took = Date.now() - (p.committed_at ?? start);
     if (want.ms) assert.ok(took >= want.ms[0] && took <= want.ms[1], `took ${{took}}ms`);
     assert.deepEqual(p.sent, want.sent, "keys sent");
     if (!spec.filters) assert.deepEqual(p.selected, want.selected, "final highlight");
