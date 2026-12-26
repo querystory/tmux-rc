@@ -362,11 +362,21 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
                     time.sleep(0.1)
                 time.sleep(0.5)  # what the page draws once loaded (a chart, a fetch-free table)
 
-                def layout():  # every element's place, two frames on (a resize drawn)
+                def layout():  # every element's place, two frames on (a resize drawn), from
+                    # the top: the clip starts at the window's, wherever a #fragment scrolled
+                    # it and the panels around its anchor, slotted or not (at once, even where
+                    # CSS says smooth or snaps)
                     return call("Runtime.evaluate", tab, awaitPromise=True, returnByValue=True,
-                                expression="new Promise(r => requestAnimationFrame(() => "
-                                "requestAnimationFrame(() => r(JSON.stringify([...document."
-                                "querySelectorAll('*')].map(e => e.getBoundingClientRect()))))))"
+                                expression="for (let e = document.querySelector(':target') || "
+                                "document.scrollingElement; e; e = e.assignedSlot || "
+                                "e.parentElement || e.getRootNode().host) getComputedStyle(e)."
+                                "scrollSnapType === 'none' || e.style.setProperty("
+                                "'scroll-snap-type', 'none', 'important'), Element.prototype."
+                                "scrollTo.call(e, {top: 0, left: 0, behavior: 'instant'}); "
+                                "new Promise(r => "
+                                "requestAnimationFrame(() => requestAnimationFrame(() => r("
+                                "JSON.stringify([...document.querySelectorAll('*')].map(e => "
+                                "e.getBoundingClientRect()))))))"
                                 )["result"]
 
                 height = math.ceil(call("Page.getLayoutMetrics", tab)["cssContentSize"]["height"])

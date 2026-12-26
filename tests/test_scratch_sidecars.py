@@ -398,6 +398,24 @@ def test_the_foot_of_a_page_is_in_its_shot(tmp_path, page):
         assert (0, 170, 0) in {px for _, px in im.convert("RGB").getcolors()}
 
 
+@pytest.mark.skipif(not S.browser(), reason="no bundled headless shell here")
+@pytest.mark.parametrize("page", [  # the window scrolled to the anchor; a panel around it,
+    # snapping to it, or in a component the anchor is slotted into
+    "<body style='margin:0'>{}",
+    "<body style='margin:0'><div style='height:800px;overflow:auto'>{}</div>",
+    ("<body style='margin:0'><div id=p style='height:800px;overflow:auto'>{}</div><style>"
+     "#p{{scroll-snap-type:y mandatory!important}}#on{{scroll-snap-align:start}}</style>"),
+    ("<body style='margin:0'><x-p>{}</x-p><script>customElements.define('x-p', class extends "
+     "HTMLElement {{constructor() {{ super(); this.attachShadow({{mode: 'open'}}).innerHTML = "
+     "'<div style=\"height:800px;overflow:auto\"><slot></slot></div>' }} }})</script>")])
+def test_the_head_of_a_page_viewed_at_an_anchor_is_in_its_shot(tmp_path, page):
+    _page(tmp_path, "head", page=page.format("<div style='height:300px;background:#0a0'></div>"
+                                             "<p id=on>On</p><div style='height:9000px'></div>"))
+    png, *_ = S.capture(tmp_path, WEB_DIR, "head", "index.html#on", (390, 844), 1, dark=False)
+    with Image.open(io.BytesIO(png)) as im:
+        assert im.convert("RGB").getpixel((100, 100)) == (0, 170, 0)
+
+
 def test_a_folder_archived_before_its_shot_is_shot_once_restored(tmp_path, monkeypatch):
     shots = []
     monkeypatch.setattr(S, "_tried", set())
