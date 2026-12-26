@@ -17,10 +17,11 @@ const options = (over = {}) => ({
 test("the consent line names what is read, its cut, the model and the target before anything is sent", () => {
   const codex = options().targets[0];
   const said = consent(options(), codex, { name: "Work" });
-  for (const part of [/84 kB transcript/, /newest turns/, /160,000 characters/, /from Claude to Google Gemini/, /Codex on Work, which sends it to OpenAI/, /may read it, so more of it can go to OpenAI/]) assert.match(said, part);
+  for (const part of [/84 kB transcript/, /newest turns/, /saved summary of older turns/, /160,000 characters/, /from Claude to Google Gemini/, /Codex on Work, which sends it to OpenAI/, /may read it, so more of it can go to OpenAI/]) assert.match(said, part);
   assert.match(consent(options({ evidence_kind: "screen", size: 0 }), codex), /screen and up to 2,000 rows of scrollback \(at most 32,000 characters\)/);
+  for (const paste of [false, true]) assert.doesNotMatch(consent(options({ evidence_kind: "screen", size: 0 }), codex, null, paste), /summary/);
   const pasted = consent(options({ daemon_vendor: null }), codex, null, true);
-  for (const part of [/your messages and the replies/, /word for word, newest first until 10 kB is full/, /No AI writes it, and nothing is sent until you start/, /Codex, which sends it to OpenAI/]) assert.match(pasted, part);
+  for (const part of [/your messages and the replies \(and any saved summary of older turns\)/, /word for word, newest first until 10 kB is full/, /No AI writes it, and nothing is sent until you start/, /Codex, which sends it to OpenAI/]) assert.match(pasted, part);
 });
 
 test("a target can't be picked without its program, a signed-in account, or a way to move", () => {
