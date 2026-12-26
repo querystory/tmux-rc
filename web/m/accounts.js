@@ -72,7 +72,7 @@ export function bareNames(list) {
 // A row of one login's model family (an Antigravity login's Gemini or Claude & GPT pool) is
 // its profile named with the family, as usage.js's series names it, so its chips differ.
 export const familied = (p, family) => family ? { ...p, name: `${p.name} · ${family}` } : p;
-const dot = (p) => `<i class="acct-dot" style="--a:var(--acct-${p.color})"></i>`;
+const dot = (p, says = "") => `<i class="acct-dot" style="--a:var(--acct-${p.color})"${says && ` role="img" aria-label="${esc(says)}" title="${esc(says)}"`}></i>`;
 // An account's chip: its colour and name, after `lead` (Plan usage's provider logo), before `after`.
 export const badge = (p, after = "", lead = "") => `<span class="acct-badge" style="--a:var(--acct-${p.color})" title="${esc(`${p.name}: ${p.tilde}`)}">${lead}${dot(p)}<span>${esc(p.name)}</span>${after}</span>`;
 export function setupAccounts({ request, post, licon, notice, repaint, navigate, sessions, paneAlive, openPane, query, clearQuery, chips, clearChip, clearAll }) {
@@ -479,6 +479,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     key: () => filter, follow: (k) => { if (JSON.stringify(k) === JSON.stringify(filter)) return false; filter = k; paintFilter(); return true; },
     matches, profiled: (provider) => PROFILED.includes(provider),
     badge: (paneId) => { const p = ofPane(paneId); return p ? badge(p) : ""; },
+    dot: (paneId) => { const p = ofPane(paneId); return p ? dot(p, `${p.name} account`) : ""; }, // a phone row's: the filter menu's own dot
     // A session's own default, per provider with several: where its dir differs from the
     // global environment's (under "", which the server folds into every session).
     sessionBadge: (session) => Object.keys(ENV).filter((pr) => several(pr) && set(session, pr) && defaults[session][pr] !== defaults[""]?.[pr]).map((pr) => defaultOf(session, pr)).filter(Boolean).map((p) => badge(p)).join(""),
