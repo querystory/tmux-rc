@@ -62,7 +62,9 @@ function checks(p, words) {
   const lines = outstanding(p, words);
   if (!lines) return "";
   const finding = (f) => `<details class="pr-finding${f.level === "P3" ? " minor" : ""}" data-k="${esc(f.url)}"><summary><b>${esc(f.level)}</b> ${esc(f.title)}</summary><p>${esc(f.text)}</p><p class="muted">${esc(f.path)} · <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">the thread on GitHub</a></p></details>`;
-  return `<div class="pr-checks${issues(p, words).length ? " out" : ""}">${lines.map(([out, said]) => `<p class="${out ? "pr-out" : "muted"}">${esc(said)}</p>${said.startsWith("qs-review") ? p.review.qs.findings.map(finding).join("") : ""}`).join("")}</div>`;
+  const found = (p.review.qs?.findings || []).map(finding).join(""); // under its round's line; a clean one is one line
+  return issues(p, words).length ? `<div class="pr-checks out">${lines.map(([out, said]) => `<p class="${out ? "pr-out" : "muted"}">${esc(said)}</p>${said.startsWith("qs-review") ? found : ""}`).join("")}</div>`
+    : `<div class="pr-checks"><p class="muted">${esc(lines.map(([, said]) => said).join(" · "))}</p>${found}</div>`;
 }
 
 const img = (p, side, name, wide) => `<img src="/api/prs/shot?${esc(new URLSearchParams({ repo: p.repo, number: p.number, side, name, ...wide && { wide } }))}" alt="${{ base: "Before", head: "After", diff: "Changed pixels" }[side]}" loading="lazy">`;
