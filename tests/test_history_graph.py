@@ -277,6 +277,7 @@ def test_only_a_pr_link_loses_its_pull_number():
 
 def test_graph_hands_the_app_each_session_with_its_area_parent_and_links(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    monkeypatch.setattr(agent_history, "binary", lambda: None)  # never index real sessions
     fake_index(tmp_path)
     g = json.loads(json.dumps(history_graph.graph(7)))  # it travels as JSON
     sessions = g["sessions"]

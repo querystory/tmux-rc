@@ -699,12 +699,14 @@ export function renderGraphView(root, panes, ctx) {
     root._history = () => { // drawn when its sessions land or the range changes, not on every poll
       const data = hist.load(days, () => renderGraphView(root, root._panes, ctx));
       const key = data || hist.summary(data, days); // the sessions, or what is said while there are none
+      hv.status(hist.stale(days));
       if (root._drawn === key) return;
       root._drawn = key;
       if (!data?.sessions.length) { hv.draw({ areas: [], sessions: [], links: [] }, `${hist.summary(data, days)}.`); counts([]); callouts([]); legend.innerHTML = ''; return; } // Live's are gone, never left tappable
       const h = hist.hud(hv.draw(data), data, days);
       counts(h.stats); legend.innerHTML = h.legend; callouts(h.calls);
       hv.fit(); // again, now the HUD it fits around is filled
+      hv.status(hist.stale(days));
     };
     root.append(box);
     const paint = root._paint = () => {

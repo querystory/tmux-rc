@@ -19,15 +19,22 @@ export function load(days, redraw) {
   const g = got[days] ||= { at: 0 };
   if (!g.busy && Date.now() - g.at > 6e5) {
     g.busy = true;
-    fetch(`/api/history-graph?days=${DAYS[days]}`).then(r => r.ok ? r.json() : null).catch(() => null)
-      .then(data => { Object.assign(g, { busy: false, failed: !data, at: Date.now() - (data ? 0 : 54e4), data: data || g.data }); redraw(); });
+    fetch(`/api/history-graph?days=${DAYS[days]}`, { signal: AbortSignal.timeout(6e4) }).then(r => r.ok ? r.text() : null).catch(() => null)
+      .then(text => { // an unchanged answer keeps its object, so nothing redraws and a zoomed-in view keeps its place
+        Object.assign(g, { busy: false, failed: !text, at: Date.now() - (text ? 0 : 54e4) });
+        if (text && text !== g.text) Object.assign(g, { text, data: JSON.parse(text) });
+        redraw();
+      });
   }
   return g.data;
 }
-// What the card's line and the view's key say of the range: its counts, or why there are none.
-export const summary = (data, days) => !data ? (got[days]?.failed ? 'Could not read your sessions; trying again in a minute' : 'Reading your sessions…')
+// What the card's line and the view say of the range: its counts, or why there are none, and
+// whether the last refresh failed.
+export const stale = days => got[days]?.failed && got[days].data ? 'Could not refresh: showing earlier results' : '';
+export const summary = (data, days) => (!data ? (got[days]?.failed ? 'Could not read your sessions; trying again in a minute' : 'Reading your sessions…')
   : !data.sessions.length ? `No agent sessions in ${span(days)}`
-  : `${runs(data.sessions)} sessions in ${span(days)} · you typed into ${data.sessions.filter(s => s.steered).length}${got[days]?.failed ? ' (could not refresh)' : ''}`;
+  : `${runs(data.sessions)} sessions in ${span(days)} · you typed into ${data.sessions.filter(s => s.steered).length}`) + (stale(days) ? ` (${stale(days).toLowerCase()})` : '');
+const KEY = 'Circle: a session, sized by its transcript; a pale one can be several headless runs on one branch. Solid: you typed into it; pale: an agent started it. Grey line: same branch, PR or parent. History covers every account.';
 
 // Circles along a spiral, each at the first spot touching none placed before (history_graph.py
 // _pack). Placed circles sit in a grid of cells as wide as two of the biggest, so a spot is
@@ -37,7 +44,7 @@ function pack(ms) {
   const clear = n => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const o of grid.get(cell(n.x + i * C, n.y + j * C)) || []) if (Math.hypot(n.x - o.x, n.y - o.y) < n.r + o.r + 1.5) return false; return true; };
   let t = 0;
   for (const n of ms) {
-    t = Math.max(0, t - 2 * Math.PI);
+    if (ms.length < 400) t = Math.max(0, t - 2 * Math.PI); // a turn back fills gaps; a big area only spirals on, or it takes seconds
     for (;;) {
       n.x = 0.7 * t * Math.cos(t); n.y = 0.7 * t * Math.sin(t);
       if (clear(n)) break;
@@ -88,7 +95,8 @@ export function layout(data, W, room, gap = 18, rowGap = 30) {
     <text x="${bx + bw / 2}" y="17" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">${name}</text>
     <text x="${bx + bw / 2}" y="32" text-anchor="middle" fill="#e6efe9" font-size="11">${runs(ms)} sessions</text>`).join('')
     + nodes.map((n, i) => `<circle data-i="${i}" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.r.toFixed(1)}" fill="${colour[n.area]}" fill-opacity="${n.steered ? 1 : .42}" stroke="${n.r > 2 ? '#fff' : 'none'}" stroke-width=".6" vector-effect="non-scaling-stroke"/>`).join('');
-  return { nodes, labels, colour, svg, W, H: y - 14, you: you.length, boxes: boxes.map(([, , , , bx, bw]) => [bx, bw]) };
+  const X0 = Math.min(0, ...nodes.map(n => n.x - n.r)), X1 = Math.max(W, ...nodes.map(n => n.x + n.r)); // a blob of tiny circles can outgrow W
+  return { nodes, labels, colour, svg, X0, W: X1 - X0, H: y - 14, you: you.length, boxes: boxes.map(([, , , , bx, bw]) => [bx, bw]) };
 }
 
 const label = (x, y, text, fill, more = '') => `<text x="${x}" y="${y}" style="fill:${fill};stroke:var(--surface)" font-size="12" font-weight="700" stroke-width="3" paint-order="stroke" ${more}>${esc(text)}</text>`;
@@ -98,11 +106,12 @@ const label = (x, y, text, fill, more = '') => `<text x="${x}" y="${y}" style="f
 export function card(box, data, days, width) {
   const W = Math.round(Math.min(Math.max(width, 300), 720)), L = layout(data, W, W * W * 0.14);
   const named = data.areas.slice(0, 3).map(([a]) => L.nodes.filter(n => n.steered && n.title && n.area === a).sort((x, y) => y.size - x.size)[0]).filter(Boolean);
-  const rings = named.map((n, i) => `<circle cx="${n.x}" cy="${n.y}" r="${Math.max(n.r, 8)}" fill="${L.colour[n.area]}" stroke="#111" stroke-width="1.6"/><text x="${n.x}" y="${n.y + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">${i + 1}</text>`).join('');
+  // A ring round the circle and its number beside it, so neither hides a neighbour.
+  const rings = named.map((n, i) => `<circle cx="${n.x}" cy="${n.y}" r="${n.r + 2.5}" fill="none" stroke="#111" stroke-width="1.6"/>${label(n.x + n.r + 4, n.y - n.r - 1, String(i + 1), '#111')}`).join('');
   if (!data.sessions.length) { box.innerHTML = `<p class="muted">${summary(data, days)}.</p>`; return; }
-  box.innerHTML = `<svg viewBox="0 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`
+  box.innerHTML = `<svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`
     + (named.length ? `<p class="fg-hist-key">${named.map((n, i) => `<span><i style="background:${L.colour[n.area]}">${i + 1}</i>${esc(n.title)}</span>`).join('')}</p>` : '')
-    + '<p class="muted">Circle: a session, sized by its transcript. Solid: you typed into it; pale: an agent started it. Grey line: same branch, PR or parent.</p>';
+    + `<p class="muted">${KEY}</p>`;
 }
 
 // The full view's picture: pan with one finger, pinch with two, wheel to zoom, tap a circle for
@@ -118,7 +127,7 @@ export function view(stage, inset) {
   const measure = document.createElement('canvas').getContext('2d');
   let L = null, t = { x: 0, y: 0, k: 1 }, home = t, sel = null;
   const free = () => { const b = stage.getBoundingClientRect(), i = inset(); return { x: i.left + 10, y: i.top, w: b.width - i.left - i.right - 10, h: b.height - i.top - i.bottom, W: b.width, tools: i.tools }; };
-  const fit = () => { const f = free(), k = Math.min(f.w / L.W, f.h / L.H); home = { k, x: f.x + (f.w - L.W * k) / 2, y: f.y + (f.h - L.H * k) / 2 }; t = { ...home }; apply(); };
+  const fit = () => { const f = free(), k = Math.min(f.w / L.W, f.h / L.H); home = { k, x: f.x + (f.w - L.W * k) / 2 - L.X0 * k, y: f.y + (f.h - L.H * k) / 2 }; t = { ...home }; apply(); };
   function apply() {
     g.setAttribute('transform', `translate(${t.x},${t.y}) scale(${t.k})`);
     const f = free(), placed = [], out = [], S = n => ({ x: t.x + n.x * t.k, y: t.y + n.y * t.k, r: n.r * t.k });
@@ -161,7 +170,7 @@ export function view(stage, inset) {
     pop.innerHTML = `<b>${esc(n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session'))}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''}${n.tool ? ` · ${esc(n.tool)}` : ''}</p>
       <p class="muted">${mb(n)} transcript · ${ago(n.last)}</p><p class="muted">${by}${n.kids ? ` · started ${n.kids} agent session${n.kids > 1 ? 's' : ''}` : ''}</p>`;
   }
-  const zoom = (f, mx, my) => { if (!L) return; const r = stage.getBoundingClientRect(); mx ??= r.width / 2; my ??= r.height / 2; const k = Math.min(home.k * 40, Math.max(home.k / 2, t.k * f)); t = { k, x: mx - (mx - t.x) * k / t.k, y: my - (my - t.y) * k / t.k }; apply(); };
+  const zoom = (f, mx, my) => { if (!L?.nodes.length) return; const r = stage.getBoundingClientRect(); mx ??= r.width / 2; my ??= r.height / 2; const k = Math.min(home.k * 40, Math.max(home.k / 2, t.k * f)); t = { k, x: mx - (mx - t.x) * k / t.k, y: my - (my - t.y) * k / t.k }; apply(); };
   const pts = new Map();
   let start = null, moved = false, on = null; // on: what the pointer went down on, as capture retargets the up
   const begin = () => { start = { t: { ...t }, pts: new Map([...pts].map(([k, v]) => [k, { ...v }])) }; };
@@ -175,15 +184,26 @@ export function view(stage, inset) {
     const r = stage.getBoundingClientRect();
     zoom(Math.hypot(a.x - b.x, a.y - b.y) / Math.hypot(a0.x - b0.x, a0.y - b0.y), (a0.x + b0.x) / 2 - r.left, (a0.y + b0.y) / 2 - r.top);
   });
-  const up = e => { pts.delete(e.pointerId); if (!moved && !pts.size) select(on?.dataset?.i == null ? null : +on.dataset.i); begin(); };
+  const up = e => { if (!pts.delete(e.pointerId)) return; if (!moved && !pts.size) select(on?.dataset?.i == null ? null : +on.dataset.i); begin(); };
   stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
   stage.addEventListener('wheel', e => { e.preventDefault(); const r = stage.getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+  // The keyboard's way through every session: arrows step through them biggest first, Escape closes.
+  Object.assign(stage, { tabIndex: 0, ariaLabel: 'Your sessions: arrow keys step through them' });
+  stage.addEventListener('keydown', e => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (e.key === 'Escape' && sel != null) { e.preventDefault(); select(null); }
+    if (!step || !L?.nodes.length) return;
+    e.preventDefault();
+    const order = L.order ||= L.nodes.map((_, i) => i).sort((a, b) => L.nodes[b].size - L.nodes[a].size), at = order.indexOf(sel);
+    select(order[(at + step + order.length) % order.length], true);
+  });
   new ResizeObserver(() => { if (L && stage.offsetWidth) fit(); }).observe(stage);
   return {
-    zoom, fit: () => L && fit(), select: i => select(i, true),
+    zoom, fit: () => L?.nodes.length && fit(), select: i => select(i, true),
+    status(text) { if (L?.nodes.length) Object.assign(note, { textContent: text }).style.top = `${free().y}px`; }, // a failed refresh, atop a picture still shown
     draw(data, why = '') { // laid out wider than the screen and fitted, so a pinch opens room for titles
       const f = free();
-      note.textContent = why; svg.hidden = !!why; pts.clear(); on = null; // a gesture begun on the old picture ends with it
+      note.textContent = why; note.style.top = ''; svg.style.display = why ? 'none' : ''; pts.clear(); on = null; // a gesture begun on the old picture ends with it
       L = layout(data, Math.max(f.w, 340) * 1.25, (Math.max(f.w, 340) * 1.25) ** 2 * 0.3, 60, 70);
       g.innerHTML = L.svg; sel = null; pop.hidden = true;
       fit();
@@ -199,7 +219,7 @@ export function hud(L, data, days) {
   return {
     stats: [['', runs(data.sessions), 'Sessions'], ['go', L.you, 'You typed into'], ['', runs(data.sessions) - L.you, 'Agents started'],
       ['opt', data.areas.length, 'Repos'], ['opt', days === 'All' ? `${Math.ceil(Math.max(0, ...ages) / 86400)}d` : days, 'Days']],
-    legend: `<p>${summary(data, days)}.</p><div class="fg-key">${[['border:1.5px solid var(--muted)', 'Size: transcript'], ['background:#4e79a7', 'You typed'],
+    legend: `<p>${KEY}</p><div class="fg-key">${[['border:1.5px solid var(--muted)', 'Size: transcript'], ['background:#4e79a7', 'You typed'],
       ['background:#4e79a7;opacity:.42', 'Agent started'], ...[['#2e8b57', 'You started'], [SLATE, 'Agent started'], ['#9a9a9a', 'Same branch / PR']]
         .map(([c, t]) => [`width:16px;height:0;border-radius:0;border-top:2px solid ${c}`, t])].map(([css, t]) => `<span><i style="${css}"></i>${t}</span>`).join('')}</div>`,
     calls: [['', 'Biggest session', big(n => n.size), n => mb(n)], ['', 'Most agents started', big(n => n.kids), n => String(n.kids)]]

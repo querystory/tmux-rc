@@ -27,9 +27,9 @@ test("an empty range lays out a finite picture, and a folded loop counts each of
   assert.match(summary({ areas, sessions: [sessions[0], loop], links: [] }, "7d"), /^21 sessions in the last 7 days · you typed into 1$/);
 });
 
-test("thousands of sessions in one repository lay out quickly", () => {
-  const many = Array.from({ length: 3000 }, (_, i) => ({ ...sessions[i % 300], area: "widgets", parent: -1, size: 2000 }));
-  const t = performance.now();
-  layout({ areas, sessions: many, links: [] }, 430, 430 * 430 * 0.3);
+test("ten thousand sessions in one repository lay out quickly, every circle inside the picture", () => {
+  const many = Array.from({ length: 10000 }, (_, i) => ({ ...sessions[i % 300], area: "widgets", parent: -1, size: 2000 }));
+  const t = performance.now(), L = layout({ areas, sessions: many, links: [] }, 358, 358 * 358 * 0.14);
   assert.ok(performance.now() - t < 3000, `${Math.round(performance.now() - t)}ms`);
+  assert.ok(L.nodes.every((n) => n.x - n.r >= L.X0 && n.x + n.r <= L.X0 + L.W), "a circle outside the view box");
 });

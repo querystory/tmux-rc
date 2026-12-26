@@ -18,7 +18,6 @@ import shutil
 import string
 import subprocess
 import sys
-import threading
 import time
 import unicodedata
 from pathlib import Path
@@ -32,7 +31,7 @@ CAP = 12  # a key more sessions share links each only to the biggest, or it draw
 GREEN, SLATE, GREY, OTHER = "#1f5c3a", "#46536a", "#6b6b6b", "#bab0ac"
 COLOURS = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b07aa1",
            "#ff9da7", "#9c755f")
-_FRESH = threading.Lock()  # graph(): who typed, read once per request
+_RECONCILED = [0.0]  # graph(): when it last brought the index up to date
 TRUNK = {"main", "master", "HEAD"}  # every session shares these: not a link
 
 
@@ -111,14 +110,19 @@ def _temp() -> set[str]:
     return {"/tmp", "/var/tmp", *(os.path.abspath(t) for t in found if t)}
 
 
-@functools.cache
 def _typed(path: str) -> int:
     """How many messages a person typed into the session of this index entry; none if it
-    has since been expunged."""
+    has since been expunged. Read again once the index rewrites the entry: the daemon asks
+    for weeks while sessions go on."""
     try:
-        return len(agent_history.typed({"entry": path}))
+        return _typed_at(path, os.stat(path).st_mtime_ns)
     except OSError:
         return 0
+
+
+@functools.lru_cache(maxsize=50000)
+def _typed_at(path: str, _mtime: int) -> int:
+    return len(agent_history.typed({"entry": path}))
 
 
 def _headless(e: dict) -> bool:
@@ -264,11 +268,12 @@ def _edges(nodes: list[dict]) -> collections.Counter:
 def graph(days: float) -> dict:
     """The picture's data for the app's Fleet graph in History mode (/api/history-graph): each
     session's area, colour, size and who started it, and the links draw() would join. The app
-    lays it out itself, at the size of the screen it has. Who typed is read afresh each time:
-    the index rewrites a session's entry as it goes on, and the daemon lives for weeks."""
-    with _FRESH:  # one at a time, so no older request refills the cache with a stale count
-        _typed.cache_clear()
-        nodes = sessions(days)
+    lays it out itself, at the size of the screen it has. The index is brought up to date at
+    most every ten minutes first, as the CLI does each run: Codex sessions reach it no other way."""
+    if time.time() - _RECONCILED[0] > 600:
+        _RECONCILED[0] = time.time()
+        agent_history.reconcile()
+    nodes = sessions(days)
     areas = _areas(nodes, None)
     colour = dict(zip(areas, COLOURS, strict=False)) | {"Other": OTHER}
     index = {n["id"]: i for i, n in enumerate(nodes)}
