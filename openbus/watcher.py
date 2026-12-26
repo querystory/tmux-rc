@@ -2046,9 +2046,11 @@ class Watcher:
 
     def _likely_reused(self, pane) -> bool:
         """The silent-pane skip will most likely reuse this pane's last capture: the same
-        activity and geometry as then. A pane it does not reuse after all is read alone."""
+        activity and geometry as then, and not yet due its periodic reread. A pane it does
+        not reuse after all is read alone."""
         prev = self._captured.get(pane.id)
-        return prev is not None and prev[0] == _capture_key(pane)
+        return (prev is not None and prev[0] == _capture_key(pane)
+                and 0 <= time.time() - prev[1] < IDLE_RECAPTURE_SECONDS)
 
     def _reuse_capture(
         self, pane, since: float, now: float, captured: float,
@@ -2170,6 +2172,9 @@ class Watcher:
                 text, now, began, captured, _ = read
                 capture_at, looked = now, captured
             else:
+                if read:  # its prompt check is as old as its screen: capture_pane's looks afresh
+                    pane.__dict__.pop("secret", None)
+                    pane.__dict__.pop("secret_state", None)
                 capture_at = now
                 began = captured = time.monotonic()  # and what _confirmed's recapture waits out
                 text = tmux.capture_pane(pane.id, mark_dim=True, pane=pane)

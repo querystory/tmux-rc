@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from openbus import server, tmux, watcher
 
 AT_PROMPT = tmux.at_password_prompt  # the real one: conftest stubs it for unit tests
+CAPTURE_PANES = tmux.capture_panes  # likewise
 
 SECRET = "hunter2-correct-horse"
 ENV = {k: v for k, v in os.environ.items() if k != "TMUX"}
@@ -102,6 +103,14 @@ tty.setraw(0); sys.stdin.read(1)'""")
             assert len(private_tmux.argvs) == 1
         else:
             assert len(private_tmux.argvs) <= 2
+
+    # A batch carries each pane's prompt check too, in the same one tmux call.
+    fresh = [pane(p) for p in (prompt, canonical, echoing, raw, shell)]
+    private_tmux.argvs.clear()
+    assert set(CAPTURE_PANES(fresh, mark_dim=True)) == {p.id for p in fresh}
+    assert [p.secret for p in fresh] == [True, True, False, False, False]
+    if has_proc:
+        assert len(private_tmux.argvs) == 1
 
     state = {}
     watcher._stamp_identity(state, pane(prompt))

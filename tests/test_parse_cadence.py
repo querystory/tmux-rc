@@ -4,6 +4,7 @@ calls no matter how long it sits, and a slowly-drifting screen must still re-par
 alone (the parse-cadence note atop openbus/watcher.py; the ~58%-duplicate finding)."""
 
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -886,6 +887,32 @@ def test_a_tick_reads_the_batched_screen_unless_it_is_stale(monkeypatch):
     w._waves = Waves(time.monotonic(), time.monotonic())
     w._tick_pane(pane, since=2.0)  # an input-driven read looks afresh
     assert seen == [pane.id] * 5
+
+
+def test_a_batch_left_unused_leaves_the_prompt_check_to_the_fresh_read(monkeypatch):
+    w, _ = _harness(monkeypatch, ["$ read alone"])
+    checked = []
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False, pane=None:
+                        checked.append("secret" in pane.__dict__) or "$ read alone")
+    pane = _Pane()
+    pane.__dict__["secret"] = False  # the batch's check, as old as its screen
+    w._forced_this_tick = set()
+    stale = ("$ batched", time.time(), time.monotonic() - 3, time.monotonic() - 2,
+             w.pane_input_generation(pane.id))
+    w._waves = SimpleNamespace(take=lambda _pane_id: stale)
+    w._tick_pane(pane)
+    assert checked == [False]
+
+
+def test_a_silent_pane_due_its_periodic_reread_is_batched(monkeypatch):
+    w, _ = _harness(monkeypatch, ["unused"])
+    pane = W.tmux.Pane("work", "0", "agent-0", "0", "%0", "bash", "Task 0",
+                       window_activity="1000")
+    key = W._capture_key(pane)
+    w._captured[pane.id] = (key, time.time(), None, True, "$ quiet")
+    assert w._likely_reused(pane)
+    w._captured[pane.id] = (key, time.time() - W.IDLE_RECAPTURE_SECONDS, None, True, "$ quiet")
+    assert not w._likely_reused(pane)
 
 
 def test_a_pass_reads_its_screens_in_one_batch_and_publishes_every_card(monkeypatch):
