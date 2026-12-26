@@ -88,6 +88,22 @@ def test_the_index_refreshed_is_the_panes_own_the_one_expunge_clears(world, monk
     assert ran == [(["session", world.path], str(world.root))]
 
 
+def test_a_claude_session_its_hook_indexed_is_not_read_whole_again(world, monkeypatch):
+    """Claude's Stop hook keeps the entry current, so a long session's report reads only
+    its transcript's tail: the index is not rebuilt from the whole file on each open."""
+    ran = []
+    monkeypatch.setattr(agent_history, "binary", lambda: "/bin/agent-history")
+    monkeypatch.setattr(agent_history.subprocess, "run", lambda *a, **_: ran.append(a))
+    entry(world.root, f"claude/{SID}.md", session_id=SID, messages=[("typed", "Plan the beds.")])
+    result = {"type": "tool_result", "content": "x" * 4000}
+    said = {"type": "user", "message": {"content": [result]}}
+    with world.path.open("a") as f:  # far more than the tail any read of the ending takes
+        f.writelines(json.dumps(said) + "\n" for _ in range(2 * transcript._TAIL // 4000))
+        f.write(json.dumps({"type": "assistant", "message": {"content": "Beds planned."}}) + "\n")
+    out = world.build()
+    assert ran == [] and out["stepped_in"] == 0 and "Beds planned." in world.asked[-1]
+
+
 def test_a_session_the_index_lacks_is_not_counted_as_zero(world):
     out = world.build()
     assert out["stepped_in"] is None and out["prs"] == [] and out["left"] == LEFT

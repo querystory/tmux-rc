@@ -34,7 +34,10 @@ def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> di
     with _ONE:
         sid, index = session.session_id, session.index.parents[1]  # the one Expunge clears
         with expunge.lock:  # an entry written while its session is deleted would outlive it,
-            agent_history.refresh(session.harness, sid, files[-1], session.root, index)
+            # Claude's Stop hook already indexes each turn, and indexing re-reads the whole
+            # transcript: a minute for one of 800 MB. Codex has no hook, so it is read here.
+            if session.harness != "claude" or not (session.index / f"{sid}.md").exists():
+                agent_history.refresh(session.harness, sid, files[-1], session.root, index)
             family = agent_history.family(sid, index)  # and one read then could vanish
             own = family[0] if family and family[0]["session_id"] == sid else None
             typed = agent_history.typed(own) if own else None
