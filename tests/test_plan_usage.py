@@ -432,11 +432,25 @@ def test_an_omp_pane_is_a_pane_of_each_claude_account_its_profile_holds(tmp_path
                         lambda pid: (BUN, {"1": (), "2": (("OMP_PROFILE", "spare"),)}[pid]))
     usage = PlanUsage(None, fetch=lambda config, now: [], profiles=lambda: [
         ("claude", home / ".claude"), ("claude", work), ("claude", again)])
+    monkeypatch.setattr(plan_usage, "_agent", lambda pid, tool: f"{tool}{pid}")
+    calls = []
+    def reborn(pane_id):  # each read finds a newer process under the same id
+        calls.append(pane_id)
+        return f"{pane_id[1:]}{'' if calls.count(pane_id) == 1 else 'x'}"
     found = usage.discover([{"pane_id": "%1", "tool": "omp"}, {"pane_id": "%2", "tool": "omp"}],
-                           lambda pane_id: pane_id[1:])
+                           reborn)
     assert {k: a["panes"] for (_, k), a in found.items()} == {"u-home": [], "u-omp": ["%1", "%2"]}
     assert found[("claude", "u-omp")]["homes"] == [work, again]
     assert sorted(p for *_, p in runs) == ["", "spare"]
+    # Born as the process whose env was read, though the id was reborn since.
+    assert found[("claude", "u-omp")]["sole"] == {
+        "%1": ("1", "omp", "omp1"), "%2": ("2", "omp", "omp2")}
+    # %1's profile holds a second login no listed dir has: it could be on either.
+    plan_usage._omp[()] = (plan_usage._omp[()][0], {"u-omp", "u-other"})
+    found = usage.discover([{"pane_id": "%1", "tool": "omp"}, {"pane_id": "%2", "tool": "omp"}],
+                           lambda pane_id: pane_id[1:])
+    assert found[("claude", "u-omp")]["panes"] == ["%1", "%2"]
+    assert found[("claude", "u-omp")]["sole"] == {"%2": ("2", "omp", "omp2")}
 
 
 def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
@@ -452,3 +466,154 @@ def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
     for kids, personal in ((["2"], True), (["3"], False), ([], False), (["4"], False)):
         monkeypatch.setattr(plan_usage.tmux, "processes", lambda pid, k=kids: [pid, *k])
         assert plan_usage.personal_agy("1") is personal
+
+
+
+@pytest.fixture
+def foreground(monkeypatch):
+    """The made-up agent processes hold their panes' terminals."""
+    monkeypatch.setattr(plan_usage, "_foreground", lambda pid: True)
+
+
+def _blocked(tmp_path, readings, error=None):
+    """Pane %1's account, metered by these (window, t, pct, resets_at) readings."""
+    history = History(tmp_path / "h.sqlite3")
+    history.record_usage([("claude", "a", w, 18000, t, pct, r) for w, t, pct, r in readings])
+    usage = PlanUsage(history, fetch=None)
+    usage.accounts = {("claude", "a"): {"key": "a", "homes": [], "panes": ["%1"],
+                                        "sole": {"%1": ("b1", "claude", "b1")}, "error": error}}
+    return usage
+
+
+@pytest.mark.usefixtures("foreground")
+@pytest.mark.parametrize(("readings", "error", "lifted"), [
+    ([("5h", 900, 100, 2000), ("5h", 2900, 100, 20000)], None, None),  # at its limit again
+    ([("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)], None, 2000),  # reset: idle since then
+    ([("5h", 900, 100, 2000), ("5h", 1500, 4, 20000)], "unavailable", None),  # meter down
+    ([("5h", 900, 100, 950), ("5h", 2900, 4, 20000)], None, None),  # reset before the notice
+    ([("5h", 900, 60, 2000), ("5h", 2900, 4, 20000)], None, None),  # a limit it never saw
+    # Codex logs only when it works: the full window reset, the week read under at the time.
+    ([("5h", 900, 100, 2000), ("7d", 900, 4, 90000)], None, 2000),
+    # A Google pool read as 5h at its limit, and as 1d after its reset.
+    ([("5h", 900, 100, 2000), ("1d", 2900, 0, 90000)], None, 2000),
+])
+def test_a_quota_blocked_pane_lifts_only_once_its_meter_saw_the_reset(tmp_path, readings, error,
+                                                                      lifted):
+    usage = _blocked(tmp_path, readings, error)
+    assert usage.lifted("%1", "b1", since=1000, now=3000) == lifted
+    assert usage.lifted("%2", "b2", since=1000, now=3000) is None  # on no metered account
+    # %1 reborn since discovery: the account it was on says nothing of the new one.
+    assert usage.lifted("%1", "b9", since=1000, now=3000) is None
+
+
+@pytest.mark.usefixtures("foreground")
+def test_a_failed_write_keeps_the_pane_blocked_until_its_samples_land(tmp_path):
+    usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
+    usage.discover = lambda panes, birth: {k: {**a, "homes": [tmp_path]}
+                                           for k, a in usage.accounts.items()}
+    usage.fetch = lambda config, now: [{"window": "5h", "seconds": 18000, "t": now,
+                                        "pct": 100, "resets_at": 20000}]  # at it again
+    record, usage.history.record_usage = usage.history.record_usage, None  # write fails
+    with pytest.raises(TypeError):
+        usage.poll([], None, now=3000)
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None
+    usage.poll([], None, now=3001)  # throttled: no fetch, and still not lifted
+    assert usage.lifted("%1", "b1", since=1000, now=3001) is None
+    usage.history.record_usage, usage._fetched = record, {}
+    usage.poll([], None, now=3002)  # the samples land: the limit is back, not lifted
+    assert usage.lifted("%1", "b1", since=1000, now=3002) is None
+    assert ("claude", "a") not in usage._unsaved
+
+
+@pytest.mark.usefixtures("foreground")
+def test_a_pane_on_several_accounts_stays_blocked(tmp_path):
+    usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
+    usage.accounts[("claude", "b")] = {**usage.accounts[("claude", "a")], "key": "b"}
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None  # omp: which login is unknown
+    del usage.accounts[("claude", "b")]
+    usage.accounts[("claude", "a")]["sole"] = {}  # its profile holds a login not listed
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None
+
+
+@pytest.mark.usefixtures("foreground")
+def test_a_lifted_card_reads_idle_from_the_reset_and_stays(tmp_path):
+    from openbus.watcher import Watcher
+    w = Watcher(target=None)
+    w._birth["%1"] = "b1"
+    w.quota_lifted = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)]).lifted
+    # Restarted since: the screen last moved at the notice, before state_since.
+    card = {"pane_id": "%1", "activity": "quota_blocked", "resets": "2pm",
+            "state_since": 2500, "last_activity_at": 1000,
+            "subagents": [{"state": "quota_blocked"}, {"state": "done"}]}
+    w._lift_quota(card, "%1", 3000)
+    assert card == {"pane_id": "%1", "activity": "idle", "state_since": 2000,
+                    "last_activity_at": 1000, "subagents": [{"state": "idle"}, {"state": "done"}]}
+    assert w._state_since_for("%1", card, 4000) == 2000  # kept on an unchanged screen
+    retried = {"pane_id": "%3", "activity": "quota_blocked", "state_since": 1000,
+               "last_activity_at": 2500}  # a retry's fresh notice, after that reset
+    w._lift_quota(retried, "%1", 3000)
+    assert retried["activity"] == "quota_blocked"
+    def unreadable(*_):
+        raise OSError
+    w.quota_lifted = unreadable
+    # A reparse of the same screen (phone input) with the meter down since: still lifted.
+    reread = {"pane_id": "%1", "activity": "quota_blocked", "state_since": 2000,
+              "last_activity_at": 1000}
+    w._lift_quota(reread, "%1", 5000)
+    assert (reread["activity"], reread["state_since"]) == ("idle", 2000)
+    blocked = {"pane_id": "%2", "activity": "quota_blocked", "state_since": 1000}
+    w._lift_quota(blocked, "%2", 3000)
+    assert blocked["activity"] == "quota_blocked"
+
+
+@pytest.mark.usefixtures("foreground")
+def test_a_client_started_since_discovery_is_not_lifted_by_the_last_ones_reset(tmp_path,
+                                                                               monkeypatch):
+    usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
+    assert usage.lifted("%1", "b1", since=1000, now=3000) == 2000
+    # Suspended behind another client, whose notice the screen shows.
+    with monkeypatch.context() as m:
+        m.setattr(plan_usage, "_foreground", lambda pid: False)
+        assert usage.lifted("%1", "b1", since=1000, now=3000) is None
+    # Same shell, another claude: maybe on another account, until discovery reads it.
+    monkeypatch.setattr(plan_usage, "_agent", lambda pid, tool: "newer")
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None
+
+
+@pytest.mark.usefixtures("foreground")
+def test_a_reading_missing_a_pool_lifts_nothing_until_a_whole_one(tmp_path):
+    class Google:
+        partial = True
+
+        def fetch(self, tool, account, now, prior):
+            account["partial"] = self.partial
+            return [{"window": "5h Claude & GPT", "seconds": 18000, "t": now, "pct": 4,
+                     "resets_at": 20000}]
+    history = History(tmp_path / "h.sqlite3")
+    history.record_usage([("antigravity", "g", "5h Claude & GPT", 18000, 900, 100, 2000)])
+    usage = PlanUsage(history, fetch=None, google=Google())
+    usage.discover = lambda panes, birth: {("antigravity", "g"): {
+        "key": "g", "homes": [], "panes": ["%1"], "sole": {"%1": ("b1", "agy", "b1")}}}
+    def lifted(now):
+        usage.poll([], None, now=now)
+        return usage.lifted("%1", "b1", since=1000, now=now)
+    first = 3000 + plan_usage.CLAUDE_TTL
+    assert lifted(first) is None  # Gemini's pool unread: it may be the spent one
+    assert lifted(first + 1) is None  # throttled: still the partial answer
+    Google.partial = False
+    assert lifted(first + plan_usage.CLAUDE_TTL) == 2000
+
+
+@pytest.mark.usefixtures("foreground")
+def test_a_google_pane_lifts_from_discovery(tmp_path):
+    class Google:
+        def accounts(self, envs, agy_dirs):
+            return {("gemini", "g"): {"key": "g", "homes": [], "panes": ["%1"]}}
+    history = History(tmp_path / "h.sqlite3")
+    history.record_usage([("gemini", "g", w, 18000, t, pct, r)
+                          for w, t, pct, r in (("5h", 900, 100, 2000), ("1d", 2900, 0, 90000))])
+    usage = PlanUsage(history, fetch=None, profiles=list, google=Google())
+    found = usage.discover([{"pane_id": "%1", "tool": "gemini"}], lambda p: "b" + p[1:])
+    assert found[("gemini", "g")]["sole"] == {"%1": ("b1", "gemini", "b1")}
+    usage.accounts = {k: {**a, "error": None} for k, a in found.items()}
+    assert usage.lifted("%1", "b1", since=1000, now=3000) == 2000

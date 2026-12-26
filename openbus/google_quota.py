@@ -331,6 +331,8 @@ class GoogleQuota:
                     if not found:
                         raise
                     logger.info("agy's per-model quota is unreadable: %s", e)
+            # Still no Gemini: the pools read are shown, but prove nothing of the one missing.
+            account["partial"] = not any(s["window"].endswith(" Gemini") for s in found)
             return _some(found)
         project = account.get("project") or self._projects.get(account["key"])
         if not project:  # as Gemini CLI finds it: the project Code Assist assigns the login

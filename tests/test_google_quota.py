@@ -123,6 +123,7 @@ def test_a_failed_gemini_fallback_keeps_the_summarys_pools(monkeypatch, tmp_path
     [account] = q.accounts([]).values()
     got = q.fetch("antigravity", account, NOW, {})
     assert [s["window"] for s in got] == ["7d Claude & GPT", "5h Claude & GPT"]
+    assert account["partial"]
 
 
 def test_gemini_cli_buckets_by_family():
