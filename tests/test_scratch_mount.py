@@ -209,12 +209,17 @@ to = lambda name: c.get(f"/api/scratch/{name}/pane").json()
 print(to("made")["session"], to("anon")["session"], to("old")["session"],  # old: archived
       to("unsure")["session"], to("outside")["session"])
 tap = lambda name, s="s1": c.post(f"/api/scratch/{name}/resume?session={s}")
-# The page is given to another conversation while its Resume queues: nothing opens.
+# The page is given to another conversation while its Resume queues: nothing opens, though the
+# gallery's index has yet to see the rewrite.
 meta = server.Path(server._scratch_dir, "made", "meta.json")
 kept = meta.read_text()
+root = server.Path(server._scratch_dir)
+stale = SimpleNamespace(lookup={"made": (server.scratch.named(root, "made"),)}.get)
+server.scratch.register_index([str(root)], stale)
 server.live.resume = lambda *a, **k: (
     meta.write_text('{"agent_session": "s9"}'), resume(*a, **k))[1]
 print(tap("made").json()["detail"].replace(" ", "-"), len(opened))
+server.scratch.unregister_index([str(root)], stale)
 meta.write_text(kept)
 server.live.resume = resume
 print(tap("made").json()["waking"])  # at once: GET .../pane then says where it is
@@ -262,6 +267,25 @@ async def starting():
     # Its page's own fields come with it, and a viewer opening asks without waiting at all.
     print(held["waking"], held["pane"], held["about"] is not None,
           (await asyncio.wait_for(server.scratch_pane("made", wait=False), 1))["waking"])
+    # Its agent reaches its prompt during the lookup, which read the panes too early: again.
+    watcher.states = []
+    def settled(*args):
+        to = find(*args)
+        if "s1" in server.live.starting:
+            watcher.states = [here, other]
+            server.live._settled("s1", woke)
+        return to
+    server.scratch_maker = settled
+    print((await asyncio.wait_for(server.scratch_pane("made"), 5))["pane"])
+    # A reviser only the transcripts name is held back while it starts, too.
+    (root / "revised").mkdir()
+    (root / "revised" / "index.html").write_text("page")
+    (root / "revised" / "meta.json").write_text('{"updating": "the intro"}')
+    server.scratch._found[server.scratch._key(server.scratch.named(root, "revised"))] = "s1"
+    server.scratch_maker, running["s1"] = find, {"session_id": "s1", "running": "%40"}
+    print((await server.scratch_pane("revised"))["pane"])
+    server.live.starting["s1"] = woke = asyncio.Event()
+    print((await server.scratch_pane("revised", wait=False))["waking"])
     # Another device moves it once the starting pane was found: answered at once, with its pick.
     def picked(*args):
         to = find(*args)
@@ -294,7 +318,7 @@ def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path
         "True", "%40", "77", "None", "True", "1",
         "session-directory-is-gone", "no-conversation-was-recorded-for-this-page",
         "this-page-has-changed-since-it-was-opened:-open-it-again", "None", "None", "%40", "None",
-        "True", "%40", "True", "None", "True", "True", "%41"]
+        "True", "%40", "True", "None", "True", "True", "%40", "%40", "True", "%41"]
     # Single-pane mode shows no new window: Resume is neither offered nor run.
     single = RESUME.partition('print(tap("made")')[0] + 'print(tap("made").status_code)'
     assert _probe({**env, "TMUXRC_TARGET": "%1"}, tmp_path, single, str) == [

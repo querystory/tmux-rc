@@ -572,6 +572,13 @@ def maker(root: Path, name: str, states: list[dict],
     return panes.get(item["pane"]) if item["sure"] else None
 
 
+def writer(root: Path, name: str) -> str | None:
+    """The conversation folder `name` was last found to be from (resolve): meta.json's, else
+    the one a search of the transcripts found, as an update's reviser only ever is."""
+    item = named(root, name)
+    return item and (item["session_id"] or _found.get(_key(item)))
+
+
 def about(root: Path, name: str) -> str | None:
     """What a message sent from the scratch viewer opens with, so its agent knows the page:
     one line naming the folder. None for no folder of scratch, or one whose name a shell

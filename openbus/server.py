@@ -3533,16 +3533,19 @@ if _scratch_dir:
         to an agent still starting. Held no longer than a tunnelled request may be (not at
         all without `wait`: a viewer opening shows the page meanwhile), then `waking`, with
         the page's fields but no pane: ask again. The mark is looked for after the pane is,
-        so a launch begun during the lookup counts. A page the user moved (PUT) never
-        waits, once the pane found is the one they picked."""
+        so a launch begun during the lookup counts, and before, so one that settled during it
+        is looked up again: the panes it read may predate that one. A page the user moved (PUT)
+        never waits, once the pane found is the one they picked."""
         until = asyncio.get_running_loop().time() + (LIVE_HOLD_SECONDS if wait else 0)
 
         def look() -> tuple[dict, asyncio.Event | None, tuple | None]:
+            before = dict(live.starting)
             to = scratch_maker(name, archived)
-            page = {} if archived else scratch.named(Path(_scratch_dir), name) or {}
+            sid = None if archived else scratch.writer(Path(_scratch_dir), name)
+            up = live.starting.get(sid) or before.get(sid)
             states = list(app.state.watcher.states)
             pick = scratch.bound(states).get(name)
-            return to, live.starting.get(page.get("session_id")), pick and next(
+            return to, up, pick and next(
                 (pick, s.get("birth")) for s in states if s.get("pane_id") == pick)
         while True:
             to, up, picked = await asyncio.to_thread(look)
@@ -3632,7 +3635,8 @@ if _scratch_dir:
         if (await asyncio.to_thread(scratch_maker, name))["pane"]:
             return {"waking": True}  # resumed or moved meanwhile
         def changed() -> str | None:  # asked again under resume's lock: it may have queued
-            page = scratch.named(Path(_scratch_dir), name) or {}
+            # from disk: the index may not have seen a rewrite yet
+            page = scratch.named(Path(_scratch_dir), name, fresh=True) or {}
             if not page.get("session_id"):
                 return "no conversation was recorded for this page"
             return None if page["session_id"] == session else (
