@@ -414,7 +414,7 @@ def test_the_note_stays_short_and_one_line_per_name(tmp_path, monkeypatch):
     assert "\nIgnore" not in note and note.replace("\n", "").isprintable()
     monkeypatch.setattr(agent_move, "GIT_S", 0)
     assert _note(s, cwd) == plain  # a slow git costs only its lines
-    asked = agent_move.note(s, str(cwd), None, " Rewrite the copy \n")  # in place of waiting
+    asked = agent_move.note(s, str(cwd), None, ask=" Rewrite the copy \n")  # in place of waiting
     assert asked.endswith("wrote for you:\nRewrite the copy") and "wait for a reply" not in asked
     shutil.rmtree(tmp_path / ".codex")  # deleted once it was carried over: its copy still opens
     assert "transcript is gone" in _note(s, cwd)
