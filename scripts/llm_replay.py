@@ -155,8 +155,20 @@ def main(argv: list[str] | None = None) -> int:
         if not base.strip():
             sys.exit(f"{a.base or a.prompt.name}: nothing to replace")
     old = new = 0.0
-    done = priced = changed = failed = 0
+    done = billed = priced = changed = failed = 0
     skipped = Counter()
+
+    def charge(call: dict, usage) -> str:
+        nonlocal old, new, billed, priced
+        billed += 1
+        was, now = cost(call["model"], call["usage"]), cost(llm._MODEL, usage)  # noqa: SLF001
+        if was is None or now is None:
+            return "cost unknown"
+        priced += 1
+        old += was
+        new += now
+        return f"${was:.6f} -> ${now:.6f}"
+
     for c in calls[-a.n:]:
         system = c["system"]
         if c.get("dest") != dest:
@@ -173,16 +185,12 @@ def main(argv: list[str] | None = None) -> int:
             out, usage = llm._ask(to, system, c["text"], thinking=c["thinking"])  # noqa: SLF001
         except Exception as e:  # noqa: BLE001 - one failed call is a result, not the end
             failed += 1
-            print(f"{c['ts']:.0f}  error: {e!r}")
+            usage = getattr(e, "usage", None)  # an answer that didn't parse is billed all the same
+            price = charge(c, usage) if usage else "no usage reported"
+            print(f"{c['ts']:.0f}  {price}  error: {e!r}")
             continue
         done += 1
-        was, now = cost(c["model"], c["usage"]), cost(llm._MODEL, usage)  # noqa: SLF001
-        price = "cost unknown"
-        if was is not None and now is not None:
-            priced += 1
-            old += was
-            new += now
-            price = f"${was:.6f} -> ${now:.6f}"
+        price = charge(c, usage)
         diff = list(difflib.unified_diff(lines(c["output"]), lines(out), "old", "new", lineterm=""))
         changed += bool(diff)
         verdict = "changed" if diff else "same"
@@ -194,8 +202,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\n{done} replayed, {changed} changed, {failed} failed")
     for why, n in skipped.items():
         print(f"{n} skipped: {why}")
-    if priced < done:
-        print(f"{done - priced} left out of the costs: a model's rates aren't known "
+    if priced < billed:
+        print(f"{billed - priced} left out of the costs: a model's rates aren't known "
               "(--rates, TMUXRC_IN_PER_M / TMUXRC_OUT_PER_M)")
     if priced:
         print(f"total ${old:.4f} -> ${new:.4f}, "

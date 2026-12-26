@@ -195,3 +195,23 @@ def test_the_diff_shows_invisible_differences():
     assert llm_replay.lines(nel) == ['"a\\u0085é"']
     assert llm_replay.lines(separator) == ['"a\\u2028é"']
     assert llm_replay.lines({"a": "x\ny"}) == ["{", ' "a": "x\\ny"', "}"]
+
+
+def test_a_billed_failure_counts_toward_the_cost(tmp_path, ask, monkeypatch, capsys):
+    path = tmp_path / "capture.jsonl"
+    path.write_text("\n".join(map(json.dumps, [
+        {"prompt": "p1", "system": "OLD rules"}, _call(1), _call(2), _call(3)])))
+    ok, unparsed = llm._ask, ValueError("not JSON")
+    unparsed.usage = (100, 0, 10, 0.0)
+    answers = iter([ok, unparsed, TimeoutError("never answered")])
+
+    def answer(*args, **kw):
+        if isinstance(a := next(answers), Exception):
+            raise a
+        return a(*args, **kw)
+    monkeypatch.setattr(llm, "_ask", answer)
+    assert llm_replay.main(["--capture", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "1 replayed" in out and "2 failed" in out
+    assert "total $0.0040 -> $0.0030" in out  # two billed calls, and not the one never answered
+    assert "left out of the costs" not in out
