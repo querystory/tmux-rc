@@ -3,6 +3,10 @@ forced reparse — never on a timer. An unchanged screen must cost zero classify
 calls no matter how long it sits, and a slowly-drifting screen must still re-parse on content
 alone (the parse-cadence note atop openbus/watcher.py; the ~58%-duplicate finding)."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
 import pytest
 
 import openbus.watcher as W
@@ -821,6 +825,212 @@ def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):
         "activity": "idle", "tool": "claude", "events": [], "links": [dict(link)]})
     [shown] = w._tick_pane(_Pane(current_command="node"))["links"]
     assert shown["seen"] > 1
+
+
+def test_a_pass_batches_its_screens_and_reads_the_rest_alone(monkeypatch):
+    w, _ = _harness(monkeypatch, ["$ alone"])
+    one, two = _Pane("%1"), _Pane("%2")
+    batches, alone = [], []
+    monkeypatch.setattr(W.tmux, "capture_pane",
+                        lambda pid, mark_dim=False, **_: alone.append(pid) or "$ alone")
+
+    def capture_panes(ids, **_):  # %2 left out, as when a pane before it closed
+        batches.append([p.id for p in ids])  # the panes themselves, for their checks
+        return {"%1": "$ batched"}
+    monkeypatch.setattr(W.tmux, "capture_panes", capture_panes)
+    w._forced_this_tick = set()
+    w._waves = W._Waves(w, [one, two])
+    w._tick_pane(one)
+    w._tick_pane(two)
+    assert batches == [["%1", "%2"]] and alone == ["%2"]  # one batch; the left-out read alone
+
+    def input_lands(ids, **_):  # a send reaches %1 while the batch is being read
+        w.invalidate_input_actions("%1")
+        return {"%1": "$ batched before the send"}
+    monkeypatch.setattr(W.tmux, "capture_panes", input_lands)
+    w._waves = W._Waves(w, [one])
+    w._tick_pane(one)
+    assert alone == ["%2", "%1"]  # a fresh screen, but from before the input: read again
+
+
+def test_a_tick_reads_the_batched_screen_unless_it_is_stale(monkeypatch):
+    w, _ = _harness(monkeypatch, ["$ read alone"])
+    seen = []
+    monkeypatch.setattr(W.tmux, "capture_pane",
+                        lambda pid, mark_dim=False, **_: seen.append(pid) or "$ read alone")
+    pane = _Pane()
+    w._forced_this_tick = set()
+    gen = w.pane_input_generation(pane.id)
+
+    class Waves:  # one batched read per pane, as _Waves hands them out
+        def __init__(self, began, ended, generation=gen):
+            self.read = ("$ batched", time.time(), began, ended, generation)
+
+        def take(self, _pane_id):
+            read, self.read = self.read, None
+            return read
+    t = time.monotonic()
+    w._waves = Waves(t, t)
+    w._tick_pane(pane)
+    assert seen == []  # the batch's screen
+    w._waves = Waves(t - 0.5, time.monotonic())  # begun before the screen just used
+    w._tick_pane(pane)
+    w._looked.clear()  # nothing newer read: only its age tells
+    w._waves = Waves(time.monotonic() - 3, time.monotonic() - 2)  # waited too long
+    w._tick_pane(pane)
+    w._looked.clear()
+    w._waves = Waves(time.monotonic() - 1.5, time.monotonic())  # a slow batch, just done
+    w._tick_pane(pane)
+    w._waves = Waves(time.monotonic(), time.monotonic())
+    with monkeypatch.context() as m:  # a resize of ours not yet settled
+        m.setattr(W.fit, "resize_pending", lambda _pane_id: True)
+        w._tick_pane(pane)
+    w._waves = Waves(time.monotonic(), time.monotonic())
+    w._tick_pane(pane, since=2.0)  # an input-driven read looks afresh
+    assert seen == [pane.id] * 5
+
+
+def test_a_batch_overlapping_an_input_driven_read_is_read_again(monkeypatch):
+    w, _ = _harness(monkeypatch, ["unused"])
+    pane, seen, overlap = _Pane(), [], []
+
+    def capture_pane(pid, mark_dim=False, **_):
+        seen.append(pid)
+        overlap.append(time.monotonic())  # a batch begins while this read is under way
+        return "$ newer"
+    monkeypatch.setattr(W.tmux, "capture_pane", capture_pane)
+    w._forced_this_tick = set()
+    w._tick_pane(pane, since=2.0)
+    batch = ("$ older", time.time(), overlap[0], time.monotonic(),
+             w.pane_input_generation(pane.id))
+    w._waves = SimpleNamespace(take=lambda _pane_id: batch)
+    w._tick_pane(pane)
+    assert seen == [pane.id] * 2
+    assert [W._snap_text(s) for s in w.snapshots[pane.id]] == ["$ newer"]
+
+
+def test_a_capture_from_its_activitys_own_second_is_not_expected_to_be_reused(monkeypatch):
+    w, _ = _harness(monkeypatch, ["unused"])
+    pane = W.tmux.Pane("work", "0", "agent", "0", "%1", "bash", "Task",
+                       window_activity="100", width="80", height="24")
+    monkeypatch.setattr(W.time, "time", lambda: 103.0)
+    likely = []
+    for cap_at in (100.4, 101.5):  # may have missed the rest of a burst; clear of it
+        w._captured[pane.id] = (W._capture_key(pane), cap_at, True, True, "$ quiet")
+        likely.append(w._likely_reused(pane))
+    assert likely == [False, True]
+
+
+def test_a_batch_left_unused_leaves_the_prompt_check_to_the_fresh_read(monkeypatch):
+    w, _ = _harness(monkeypatch, ["$ read alone"])
+    checked = []
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False, pane=None:
+                        checked.append("secret" in pane.__dict__) or "$ read alone")
+    pane = _Pane()
+    pane.__dict__["secret"] = False  # the batch's check, as old as its screen
+    w._forced_this_tick = set()
+    stale = ("$ batched", time.time(), time.monotonic() - 3, time.monotonic() - 2,
+             w.pane_input_generation(pane.id))
+    w._waves = SimpleNamespace(take=lambda _pane_id: stale)
+    w._tick_pane(pane)
+    assert checked == [False]
+
+
+def test_refreshes_batch_the_screens_the_skip_will_not_reuse_and_use_them(monkeypatch):
+    w, _ = _harness(monkeypatch, ["unused"])
+    panes = [W.tmux.Pane("work", str(i), f"agent-{i}", "0", f"%{i}", "bash", f"Task {i}",
+                         window_activity=str(1_000 + i), width="80", height="24")
+             for i in range(4)]
+    clock = [time.time()]
+    monkeypatch.setattr(W.time, "time", lambda: clock[0])
+    monkeypatch.setattr(W, "WAVE", 2)
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: panes)
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%0")
+    monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
+    monkeypatch.setattr(w, "_pool", ThreadPoolExecutor(max_workers=1))  # in the pass's order
+    batches, alone, takes, checks = [], [], [], []
+    take, likely = W._Waves.take, Watcher._likely_reused
+    monkeypatch.setattr(W._Waves, "take", lambda self, pid: takes.append(pid) or take(self, pid))
+    monkeypatch.setattr(Watcher, "_likely_reused",
+                        lambda self, p, **k: checks.append(p.id) or likely(self, p, **k))
+    monkeypatch.setattr(W.tmux, "capture_panes", lambda ps, **_: batches.append(
+        [p.id for p in ps]) or {p.id: "$ quiet" for p in ps})
+    monkeypatch.setattr(W.tmux, "capture_pane",
+                        lambda pid, mark_dim=False, **_: alone.append(pid) or "$ quiet")
+    monkeypatch.setattr(W, "classify", lambda pane, text, **_kw: {
+        "activity": "idle", "events": [], "tool": "shell", "pane_id": pane.id})
+    w._tick()  # first looks: every screen, WAVE at a time
+    clock[0] += 5
+    checks.clear()
+    w._tick()  # quiet and young: all reused, nothing read
+    assert batches == [["%0", "%1"], ["%2", "%3"]] and alone == []
+    assert sorted(checks) == ["%0", "%1", "%2", "%3"]  # each looked at once
+    for pid in ("%0", "%3"):  # due within a poll; %1 and %2 between them stay reusable
+        key, _, *rest = w._captured[pid]
+        w._captured[pid] = (key, clock[0] - W.IDLE_RECAPTURE_SECONDS + 1, *rest)
+    w._tick()
+    assert batches[2:] == [["%0", "%3"]] and alone == []  # one wave, past the quiet ones
+    assert all(w._captured[pid][1] == clock[0] for pid in ("%0", "%3"))  # its screens used
+    clock[0] += 5
+    key, _, *rest = w._captured["%0"]
+    w._captured["%0"] = (key, clock[0] - W.IDLE_RECAPTURE_SECONDS + 1, *rest)
+
+    def slow(ps, **_):  # the rest come due while queued behind this one
+        clock[0] += W.IDLE_RECAPTURE_SECONDS
+        batches.append([p.id for p in ps])
+        return {p.id: "$ quiet" for p in ps}
+    monkeypatch.setattr(W.tmux, "capture_panes", slow)
+    w._tick()
+    assert batches[3:] == [["%0"], ["%1", "%2"], ["%3"]] and alone == []
+    clock[0] += 5
+    for pid, (key, _, *rest) in list(w._captured.items()):  # all fresh again
+        w._captured[pid] = (key, clock[0] - 5, *rest)
+    monkeypatch.setattr(W.tmux, "capture_panes", lambda ps, **_: batches.append(
+        [p.id for p in ps]) or {p.id: "$ quiet" for p in ps})
+    poll = W.POLL_SECONDS
+    monkeypatch.setattr(W, "POLL_SECONDS", 0)  # a listing too old to trust: nothing reused
+    w._tick()
+    assert batches[6:] == [["%0", "%1"], ["%2", "%3"]] and alone == []
+    # Quiet panes ahead of active ones: the wave starts with the first active one.
+    monkeypatch.setattr(W, "POLL_SECONDS", poll)
+    monkeypatch.setattr(W.tmux, "capture_panes", lambda ps, **_: batches.append(
+        ([p.id for p in ps], list(takes))) or {p.id: "$ quiet" for p in ps})
+    clock[0] += 5
+    for pid, (key, _, *rest) in list(w._captured.items()):
+        w._captured[pid] = (key, clock[0] - (W.IDLE_RECAPTURE_SECONDS if pid > "%1" else 5),
+                            *rest)
+    takes.clear()
+    w._tick()
+    assert batches[8:] == [(["%2", "%3"], ["%0", "%1", "%2"])] and alone == []
+    w._pool.shutdown()
+
+
+def test_a_pass_reads_its_screens_in_one_batch_and_publishes_every_card(monkeypatch):
+    w, _ = _harness(monkeypatch, ["unused"])
+    panes = [W.tmux.Pane("work", str(i), f"agent-{i}", "0", f"%{i}", "bash", f"Task {i}",
+                         window_activity=str(1_000 + i)) for i in range(2)]
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: panes)
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%0")
+    monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
+    batches, alone = [], []
+
+    def capture_panes(ids, **_):  # %1 left out, as when a pane before it closed
+        batches.append([p.id for p in ids])  # the panes themselves, for their checks
+        return {p.id: "$ batched 0" for p in ids if p.id == "%0"}
+    monkeypatch.setattr(W.tmux, "capture_panes", capture_panes)
+    monkeypatch.setattr(w, "_pool", ThreadPoolExecutor(max_workers=1))  # in the pass's order
+    monkeypatch.setattr(W.tmux, "capture_pane",
+                        lambda pid, mark_dim=False, **_: alone.append(pid) or f"$ alone {pid}")
+    monkeypatch.setattr(W, "classify", lambda pane, text, **_kw: {
+        "activity": "idle", "events": [], "tool": "shell", "pane_id": pane.id})
+    w._tick()
+    assert batches == [["%0", "%1"]] and alone == ["%1"]
+    for pane, screen in zip(panes, ("$ batched 0", "$ alone %1"), strict=True):
+        card = next(s for s in w.states if s.get("pane_id") == pane.id)
+        shot = next(h for h in w.snapshots[pane.id] if h["id"] == card["snapshot_id"])
+        assert card["activity"] == "idle" and shot["text"] == screen  # parsed, from it
 
 
 def test_watcher_tick_scans_claude_sessions_once_across_panes(monkeypatch, tmp_path):

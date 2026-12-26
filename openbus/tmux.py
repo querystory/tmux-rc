@@ -1315,20 +1315,58 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
     be reused spawn no extra tmux subprocess (a fresh cursor-row check runs only when
     post-capture checks cannot already rule out a prompt — restored echo caches False
     immediately — and the batched row cannot be reused)."""
-    capture = ["capture-pane", "-p", "-J", "-e", "-t", pane_id]
+    args, finish = _capture_plan(pane_id, lines, mark_dim, pane)
+    return finish(_run(args))
+
+
+# tmux refuses a command line over 16 KB once packed ("command too long"), about 8 bytes an
+# argument on top of its text: a batch stays under it.
+COMMAND_BYTES = 14_000
+
+
+def capture_panes(panes: Sequence[Pane | str], lines: int = LIVE_ROWS,
+                  mark_dim: bool = False) -> dict[str, str]:
+    """capture_pane for many panes (each with its password-prompt check, given a Pane), in
+    as few tmux processes as fit the command-line limit (a fork per pane was most of a big
+    fleet's tmux load). A pane that closed mid-batch stops that process's queue: the panes
+    before it are answered, the rest are left out for the caller to read alone, as is
+    every pane of a batch that fails otherwise."""
+    batches: list[list[tuple[str, list[str], Callable[[str], str]]]] = [[]]
+    size = 0
+    for pane in panes:
+        pane_id = pane.id if isinstance(pane, Pane) else pane
+        args, finish = _capture_plan(pane_id, lines, mark_dim,
+                                     pane if isinstance(pane, Pane) else None)
+        cost = sum(len(a) + 9 for a in args) + 80  # and its separator
+        if batches[-1] and size + cost > COMMAND_BYTES:
+            batches.append([])
+            size = 0
+        batches[-1].append((pane_id, args, finish))
+        size += cost
+
+    def run(batch: list[tuple[str, list[str], Callable[[str], str]]]) -> dict[str, str]:
+        sep = os.urandom(16).hex()
+        try:
+            out = _run([a for _, args, _ in batch
+                        for a in (*args, ";", "display-message", "-p", sep, ";")][:-1])
+        except subprocess.CalledProcessError as e:
+            out = e.output or ""
+        except (OSError, ValueError):  # undecodable text, say: each pane is read alone
+            return {}
+        done = {}
+        for (pane_id, _, finish), part in zip(batch, out.split(sep + "\n")[:-1], strict=False):
+            with suppress(ValueError, IndexError):  # a malformed answer: read alone
+                done[pane_id] = finish(part)
+        return done
+    return {k: v for batch in batches if batch for k, v in run(batch).items()}
+
+
+def _capture_plan(pane_id: str, lines: int, mark_dim: bool,
+                  pane: Pane | None) -> tuple[list[str], Callable[[str], str]]:
+    """capture_pane's tmux commands, and what turns their output into its text."""
     nonce = os.urandom(16).hex()  # tmux <3.5 vis-escapes C0 in display-message.
-    args = [*capture, "-S", f"-{lines}"]
-    if mark_dim:
-        # Split in tmux's physical row coordinates BEFORE -J joins wrapped rows.
-        # One command queue captures both regions; no second-process resize race.
-        # -E -1 with no history clamps to row zero, so that capture is dropped below.
-        # (Not if-shell: its parsed command string leaks in tmux <3.8, like run-shell -C.)
-        args = ["display-message", "-p", "-t", pane_id, "#{history_size}",
-                ";", *capture, "-S", f"-{lines}", "-E", "-1",
-                ";", "display-message", "-p", nonce,
-                ";", *capture, "-S", "0",
-                ";", "display-message", "-p", "-t", pane_id,
-                "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"]
+    args = (_marked_args(pane_id, lines, nonce) if mark_dim
+            else ["capture-pane", "-p", "-J", "-e", "-t", pane_id, "-S", f"-{lines}"])
     prompt_nonce = ""
     before: tuple[bool, bool, int | None] | None = None
     check_secret = isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__
@@ -1340,42 +1378,67 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
             prompt_nonce = os.urandom(16).hex()
             args = [*args, ";", "display-message", "-p", prompt_nonce,
                     ";", *_prompt_capture_args(pane_id)]
-    out = _run(args)
-    if check_secret:
-        prompt_out: str | None = None
-        if prompt_nonce:
-            head, sep, tail_out = out.rpartition(f"{prompt_nonce}\n")
-            if sep:
-                out, prompt_out = head, tail_out
-        after = _tty_state(pane.tty, pane.pid)
-        if not after:
-            pane.__dict__["secret"] = False
-            pane.__dict__["secret_state"] = None
-        elif not after[0]:
-            pane.__dict__["secret"] = False
-            pane.__dict__["secret_state"] = False
-        elif prompt_out is not None and after == before:
-            quiet = after[1] or after[2] != int(pane.pid)
-            val = quiet and _prompt_line(prompt_out)
-            pane.__dict__["secret"] = val
-            pane.__dict__["secret_state"] = val
-    if mark_dim:
-        size, _, out = out.partition("\n")
-        out = out if size != "0" else out[out.find(nonce):]
+
+    def finish(out: str) -> str:
+        if check_secret:
+            out = _note_secret(pane, out, prompt_nonce, before)
+        if mark_dim:
+            return _marked(out, nonce)
+        return _ANSI.sub("", _materialize_links(out)).rstrip("\n")
+    return args, finish
+
+
+def _note_secret(pane: Pane, out: str, prompt_nonce: str, before) -> str:
+    """Cache Pane.secret from a capture (and the cursor row it carried, if it did): the
+    capture's own output back, without that row."""
+    prompt_out: str | None = None
+    if prompt_nonce:
+        head, sep, tail_out = out.rpartition(f"{prompt_nonce}\n")
+        if sep:
+            out, prompt_out = head, tail_out
+    after = _tty_state(pane.tty, pane.pid)
+    if not after:
+        pane.__dict__["secret"] = False
+        pane.__dict__["secret_state"] = None
+    elif not after[0]:
+        pane.__dict__["secret"] = False
+        pane.__dict__["secret_state"] = False
+    elif prompt_out is not None and after == before:
+        quiet = after[1] or after[2] != int(pane.pid)
+        val = quiet and _prompt_line(prompt_out)
+        pane.__dict__["secret"] = val
+        pane.__dict__["secret_state"] = val
+    return out
+
+
+def _marked_args(pane_id: str, lines: int, nonce: str) -> list[str]:
+    """capture_pane(mark_dim=True)'s tmux command list, for _marked to read."""
+    capture = ["capture-pane", "-p", "-J", "-e", "-t", pane_id]
+    # Split in tmux's physical row coordinates BEFORE -J joins wrapped rows.
+    # One command queue captures both regions; no second-process resize race.
+    # -E -1 with no history clamps to row zero, so that capture is dropped below.
+    # (Not if-shell: its parsed command string leaks in tmux <3.8, like run-shell -C.)
+    return ["display-message", "-p", "-t", pane_id, "#{history_size}",
+            ";", *capture, "-S", f"-{lines}", "-E", "-1",
+            ";", "display-message", "-p", nonce,
+            ";", *capture, "-S", "0",
+            ";", "display-message", "-p", "-t", pane_id,
+            "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"]
+
+
+def _marked(out: str, nonce: str) -> str:
+    """The text of _marked_args's output `out`, as capture_pane(mark_dim=True) returns it."""
+    size, _, out = out.partition("\n")
+    out = out if size != "0" else out[out.find(nonce):]
     out = out.replace(nonce, VISIBLE_SCREEN, 1)
-    tail, alt = "", []
-    if mark_dim:
-        # The cursor on a blank row below all output ends the text in one empty row, so
-        # the classifier can tell a prompt still awaiting input from one answered above.
-        out, cursor = out.rstrip("\n").rsplit("\n", 1)  # its row minus the height, the width
-        cursor, width, *alt = cursor.split()  # and whether the alternate screen is up
-        # Both add or move rows above the viewport only: the cursor's offset still holds.
-        out = split_side_panel(_bottom_viewport(out, int(width)), int(width))
-        tail = "\n" * (not _ANSI.sub("", "".join(out.split("\n")[int(cursor):])).strip())
-        out = _mark_placeholder(_mark_dim(_materialize_links(out)))
-    else:
-        out = _materialize_links(out)
-    out = _ANSI.sub("", out)
+    # The cursor on a blank row below all output ends the text in one empty row, so
+    # the classifier can tell a prompt still awaiting input from one answered above.
+    out, cursor = out.rstrip("\n").rsplit("\n", 1)  # its row minus the height, the width
+    cursor, width, *alt = cursor.split()  # and whether the alternate screen is up
+    # Both add or move rows above the viewport only: the cursor's offset still holds.
+    out = split_side_panel(_bottom_viewport(out, int(width)), int(width))
+    tail = "\n" * (not _ANSI.sub("", "".join(out.split("\n")[int(cursor):])).strip())
+    out = _ANSI.sub("", _mark_placeholder(_mark_dim(_materialize_links(out))))
     # Squeezed last, past all row math, by the rule of keptRows (web/terminal.js).
     return (re.sub("\n\n\n+", "\n\n", out) if alt == ["1"] else out).rstrip("\n") + tail
 

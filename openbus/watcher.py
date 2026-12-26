@@ -21,7 +21,7 @@ import subprocess
 import threading
 import time
 import zlib
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from functools import partial
 
 from . import fit, stale, tmux, transcript
@@ -64,6 +64,10 @@ MAX_KNOWN_REPOSITORIES = 20  # each is a few words in every parse's context line
 # subprocess per interval (negligible). A true event-driven source (tmux control mode,
 # `tmux -C`) would remove the poll entirely — see docs/design/control-mode-watcher.md.
 FAST_POLL = 0.1
+# Panes per batched read (_Waves): a few tmux processes a pass, each read moments before
+# the tick's workers reach its panes.
+WAVE = 16
+BATCH_AGE = 1.0  # seconds a batched screen may wait for its worker before it is read again
 # Input re-reads its pane this long after the send, so the capture sees the app's redraw
 # rather than the screen the key was typed on (request_reparse).
 SETTLE_SECONDS = 0.3
@@ -345,6 +349,13 @@ def _capture_key(pane) -> tuple[str, str, str, str, str] | None:
     return (act, width, height, getattr(pane, "in_mode", ""), getattr(pane, "dead", ""))
 
 
+def _past_activity(cap_key: tuple[str, str, str, str, str], cap_at: float, now: float) -> bool:
+    """A capture at `cap_at` started clear of its pane's last activity, which tmux stamps
+    only to the second: one inside that second may have missed the rest of a burst."""
+    act = float(cap_key[0])
+    return now > act + 2.0 and cap_at > act + 1.0
+
+
 def _latest(new: dict, shown: dict | None) -> dict:
     """`new`, unless the deck already shows a later read of its pane: an input-driven read
     (request_reparse) can land while a full pass still holds an older one to publish."""
@@ -387,6 +398,57 @@ def _append_snapshot(hist: list[dict], snap_id: str, text: str, ts: float) -> No
             break
         hist[i] = {"id": old["id"], "ts": old["ts"],
                    "z": zlib.compress(old["text"].encode(), 1)}
+
+
+class _Waves:
+    """A pass's screens, read in tmux processes of up to WAVE panes each by the first worker
+    to reach one that needs a read: that pane and the next ones the silent-pane skip will
+    not reuse (as of then), looking past those it will. A fork per wave rather than per
+    pane, and each screen taken just before the workers get to it rather than all at the
+    pass's start.
+    Each read carries its process's start and end (the capture lies between) and every
+    pane's input generation from before it."""
+
+    def __init__(self, watcher, panes, listed_at: float | None = None) -> None:
+        self._watcher, self._listed_at = watcher, listed_at
+        self._panes = list(panes)
+        self._at = {p.id: i for i, p in enumerate(self._panes)}
+        self._taken: set[str] = set()  # in a wave, or read without one
+        self._lock = threading.Lock()
+        self._reads: dict[str, Future] = {}
+
+    def take(self, pane_id: str) -> tuple | None:
+        reused = partial(self._watcher._likely_reused, listed_at=self._listed_at)  # noqa: SLF001
+        wave = None
+        with self._lock:
+            # Only a pane that needs a read starts a wave: it and the next such panes.
+            if (i := self._at.get(pane_id)) is not None and pane_id not in self._taken:
+                self._taken.add(pane_id)
+                if not reused(self._panes[i]):
+                    wave = [self._panes[i]]
+                    for j in range(i + 1, len(self._panes)):
+                        if len(wave) == WAVE:
+                            break
+                        p = self._panes[j]
+                        if p.id not in self._taken and not reused(p):
+                            wave.append(p)
+                            self._taken.add(p.id)
+                    done = Future()
+                    self._reads.update((p.id, done) for p in wave)
+        if wave:
+            try:
+                before = {p.id: self._watcher.pane_input_generation(p.id) for p in wave}
+                began, start = time.time(), time.monotonic()
+                screens = tmux.capture_panes(wave, mark_dim=True)  # with each one's prompt check
+                end = time.monotonic()
+                done.set_result({pid: (text, began, start, end, before[pid])
+                                 for pid, text in screens.items()})
+            except Exception:  # its panes read alone, and nobody waits on it forever
+                logger.warning("batched read failed", exc_info=True)
+                done.set_result({})
+        with self._lock:
+            read = self._reads.pop(pane_id, None)
+        return read and read.result().get(pane_id)
 
 
 class Watcher:
@@ -494,6 +556,8 @@ class Watcher:
         # they are keyed under, and pane_id -> what was last written (skip if unchanged).
         self._checkpoints: dict[str, dict] | None = None
         self._pool = ThreadPoolExecutor(max_workers=TICK_WORKERS, thread_name_prefix="tick")
+        self._waves: _Waves | None = None  # this pass's batched screens
+        self._looked: dict[str, float] = {}  # pane -> when its newest processed capture ended
         self._server: str | None = None
         self._checkpointed: dict[str, tuple] = {}
         self._boot: dict[
@@ -1154,6 +1218,7 @@ class Watcher:
         try:
             with transcript.session_scan():
                 ctx = contextvars.copy_context
+                self._waves = _Waves(self, panes, listed_at)
                 tick_pane = (partial(self._tick_pane, listed_at=listed_at)
                              if getattr(self._tick_pane, "__func__", None) is Watcher._tick_pane
                              else self._tick_pane)
@@ -1200,6 +1265,7 @@ class Watcher:
                         s["tmux_active"] = p.id == focused
                         self._finish(s, p)  # a restored name shows from the first publish
                         self._publish_states(states, record_history=False)
+                self._waves = None  # what no pane took (it closed) is stale by the next pass
                 # Mark the pane tmux currently has focused, so the phone can default its
                 # selection to the pane the user is actually on (not just the top-sorted one).
                 focused = tmux.active_pane_id()
@@ -1709,6 +1775,7 @@ class Watcher:
     def _stores(self):
         return (
             self._dropped,
+            self._looked,
             self._prev_fp,
             self._parsed_reply,
             self._parsed_turn,
@@ -1993,13 +2060,29 @@ class Watcher:
         """One pane's read, the full pass's and request_reparse's alike, which share its
         buffers and so take turns. `since`: parse even an unchanged screen, unless a parse
         of a capture taken after then has landed meanwhile (input changed the pane)."""
+        # This pass's batched screen, fetched before the pane's lock so a slow batch never
+        # holds up an input-driven read of the pane; _read_pane checks it under the lock.
+        read = None if since or self._waves is None else self._waves.take(pane.id)
         with self._pane_lock(pane.id):
             return self._first_seen(
-                self._read_pane(pane, since, repo_seq=repo_seq, listed_at=listed_at),
+                self._read_pane(pane, since, repo_seq=repo_seq, listed_at=listed_at,
+                                read=read),
             )
 
     def _pane_lock(self, pane_id: str) -> threading.RLock:
         return self._pane_locks.setdefault(pane_id, threading.RLock())
+
+    def _likely_reused(self, pane, listed_at: float | None = None) -> bool:
+        """The silent-pane skip will most likely reuse this pane's last capture: the same
+        activity and geometry as then, captured clear of that activity's second, not due its
+        periodic reread before a worker gets to it (within a poll), and a pane listing
+        (`listed_at`) still young enough to trust. A pane it does not reuse after all is
+        read alone."""
+        prev, now = self._captured.get(pane.id), time.time()
+        return (prev is not None and prev[0] == _capture_key(pane)
+                and _past_activity(prev[0], prev[1], now)
+                and 0 <= now - prev[1] < IDLE_RECAPTURE_SECONDS - POLL_SECONDS
+                and (listed_at is None or time.monotonic() - listed_at < POLL_SECONDS))
 
     def _reuse_capture(
         self, pane, since: float, now: float, captured: float,
@@ -2046,16 +2129,12 @@ class Watcher:
         ):
             return None
         prev_key, prev_cap_at, prev_quiet, prev_secret_ok, prev_text = prev
-        act_ts = float(cap_key[0])
         if (
             cap_key != prev_key
             or not prev_secret_ok
             or cached.get("secret")
-            or not (
-                0 <= now - prev_cap_at < IDLE_RECAPTURE_SECONDS
-                and now > act_ts + 2.0
-                and prev_cap_at > act_ts + 1.0
-            )
+            or not 0 <= now - prev_cap_at < IDLE_RECAPTURE_SECONDS
+            or not _past_activity(cap_key, prev_cap_at, now)
         ):
             return None
         tty = getattr(pane, "tty", "")
@@ -2089,7 +2168,7 @@ class Watcher:
 
     def _read_pane(
         self, pane, since: float, repo_seq: int | None = None,
-        listed_at: float | None = None,
+        listed_at: float | None = None, read: tuple | None = None,
     ) -> dict:
         # Dim-marked so the parser can tell drafts/suggestions/chrome from output.
         # Snapshots store the marked text too (prior frames must match the current
@@ -2100,7 +2179,19 @@ class Watcher:
         generation = self.pane_input_generation(pane.id)  # read first: later input wins
         captured = time.monotonic()  # and what _confirmed's second capture waits out
         cap_key = _capture_key(pane)
-        reused = self._reuse_capture(pane, since, now, captured, cap_key, listed_at)
+        # A batched screen (_Waves) stands only while it is what a read now would have seen:
+        # no input since, begun after the last read ended, young, and no resize of ours
+        # pending (whose settling needs the capture's own moment). One that stands is this
+        # pass's look, the silent-pane skip's periodic reread included: never fetched to be
+        # thrown away.
+        batched = (read and read[4] == generation and not fit.resize_pending(pane.id)
+                   and read[2] >= self._looked.get(pane.id, float("-inf"))
+                   and time.monotonic() - read[2] < BATCH_AGE)
+        if read and not batched:  # its prompt check is as old as its screen: look afresh
+            pane.__dict__.pop("secret", None)
+            pane.__dict__.pop("secret_state", None)
+        reused = None if batched else self._reuse_capture(pane, since, now, captured, cap_key,
+                                                          listed_at)
         if reused is not None:
             text, cached_secret = reused
             capture_at = self._captured[pane.id][1]
@@ -2109,9 +2200,18 @@ class Watcher:
             skipped, hold, moved = True, False, False
         else:
             skipped, cached_secret = False, None
-            capture_at = now
-            text = tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
-            looked = time.monotonic()  # a resize begun before this may be in the capture
+            # A batched screen's process start is when it may be from (stamps, the skip's
+            # clock, freshness); its end is when it may be as late as (the confirmation
+            # wait, a resize begun before).
+            if batched:
+                text, now, _, captured, _ = read
+                capture_at, looked = now, captured
+            else:
+                capture_at = now
+                captured = time.monotonic()  # and what _confirmed's recapture waits out
+                text = tmux.capture_pane(pane.id, mark_dim=True, pane=pane)
+                looked = time.monotonic()  # a resize begun before this may be in the capture
+            self._looked[pane.id] = looked  # its end: a batch overlapping it may be older
             fp = self.frame_fp(text)  # cheap to hold per pane; the checkpoint stores it too
             # First sighting since startup (or since a recycled id): resume from the
             # checkpoint when the screen is unchanged, else seed the clocks from tmux.
