@@ -200,6 +200,7 @@ def sessions(days: int) -> list[dict]:
         up = by_sid.get((e.get("harness"), parent))
         n = {"id": _nid(e), "repo": repo, "size": _size(e), "parent": up and _nid(up), "runs": 1,
              "title": e.get("title") or "", "messages": 0 if parent else _typed(e["entry"]),
+             "last": when(e.get("last_active")), "tool": e.get("harness") or "",
              "keys": {("pr", p) for p in prs} | {("branch", key, b) for b in branches}}
         n["steered"] = bool(n["messages"]) and not _headless(e)
         if not (root and _headless(root)):
@@ -214,6 +215,7 @@ def sessions(days: int) -> list[dict]:
             out.append(loops[loop_id])
         loop = loops[loop_id]
         loop["size"], loop["runs"] = loop["size"] + n["size"], loop["runs"] + 1
+        loop["last"] = max(loop["last"], n["last"])
         loop["keys"] |= n["keys"]
     return out
 
@@ -255,6 +257,23 @@ def _edges(nodes: list[dict]) -> collections.Counter:
         if n["parent"] in ids:
             weight[tuple(sorted((n["id"], n["parent"])))] += 1
     return weight
+
+
+def graph(days: float) -> dict:
+    """The picture's data for the app's Fleet graph in History mode (/api/history-graph): each
+    session's area, colour, size and who started it, and the links draw() would join. The app
+    lays it out itself, at the size of the screen it has."""
+    nodes = sessions(days)
+    areas = _areas(nodes, None)
+    colour = dict(zip(areas, COLOURS, strict=False)) | {"Other": OTHER}
+    index = {n["id"]: i for i, n in enumerate(nodes)}
+    keep = ("title", "area", "size", "steered", "runs", "messages", "last", "tool")
+    return {"areas": [[a, colour[a]] for a in areas],
+            "sessions": [{k: n[k] for k in keep} | {
+                "parent": index.get(n["parent"], -1),
+                "branch": next((k[2] for k in sorted(n["keys"]) if k[0] == "branch"), "")}
+                for n in nodes],
+            "links": [[index[a], index[b]] for a, b in _edges(nodes)]}
 
 
 def _radius(n: dict) -> float:

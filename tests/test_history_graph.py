@@ -273,3 +273,17 @@ def test_only_a_pr_link_loses_its_pull_number():
         assert history_graph._remote(clone)[2] == "123"
     assert history_graph._remote("https://gitlab.example/services/pull/123/pull/4",
                                  pr=True)[1:] == ("services/pull", "123")
+
+
+def test_graph_hands_the_app_each_session_with_its_area_parent_and_links(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    fake_index(tmp_path)
+    g = json.loads(json.dumps(history_graph.graph(7)))  # it travels as JSON
+    sessions = g["sessions"]
+    assert len(sessions) == 37
+    assert {s["area"] for s in sessions} <= {a for a, _ in g["areas"]}
+    started = [s for s in sessions if s["parent"] >= 0]
+    assert len(started) == 12 and all(sessions[s["parent"]]["steered"] for s in started)
+    assert g["links"] and all(0 <= i < len(sessions) for link in g["links"] for i in link)
+    assert sum(s["steered"] for s in sessions) == 12
+    assert all(s["last"] > 0 and s["tool"] for s in sessions)

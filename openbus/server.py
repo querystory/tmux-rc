@@ -1002,6 +1002,13 @@ def get_usage(past: float = 0):
                          for a in (usage.report(past=past) if usage else [])]}
 
 
+@app.get("/api/history-graph")
+def get_history_graph(days: float = 7):
+    """The Fleet graph's History mode: your agent sessions of the last `days`, read from the
+    agent-history index and local git, with no network or model call (docs/history-graph.md)."""
+    return history_graph.graph(min(max(days, 0.01), 3650))
+
+
 def _adc_launcher(command: str) -> bool:
     """A launcher that runs agy signed in by gcloud ADC: AGY_ADC_AUTH=true among its leading
     assignments, then agy itself, so no other entry can stand in for it and kill the pane.

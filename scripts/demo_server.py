@@ -252,6 +252,8 @@ def install() -> None:
     if hasattr(server, "report"):  # no transcript, index or GitHub is read
         server.report.build = lambda _s, _files, worked: (
             demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
+    if hasattr(demo, "history_sessions"):  # the Fleet graph's History: never this host's index
+        server.history_graph.sessions = demo.history_sessions
     if hasattr(server, "pull_requests"):  # no export, clone or index is read
         server.app.state.pr_board = SimpleNamespace(
             read=lambda *_: None, diff=lambda *asked: demo.pull_diff(asked[-1]),

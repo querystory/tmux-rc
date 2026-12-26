@@ -1,0 +1,195 @@
+// The Fleet graph's History mode (docs/history-graph.md): your agent sessions of the last days as
+// the picture `tmux-rc history-graph` draws. You and your agents sit in boxes on top, every
+// session is a circle packed with its repository's, and lines join who started what. The server
+// sends the sessions (/api/history-graph); the layout is made here, at the size of the screen.
+import { esc } from './pane-model.js';
+
+export const DAYS = { '1d': 1, '3d': 3, '7d': 7, All: 3650 };
+const BOX = 40, GREEN = '#1f5c3a', SLATE = '#46536a';
+const radius = s => 1.6 + 1.05 * Math.log2(1 + s.size / 2e4); // the transcript's bytes, on a log scale
+const ago = t => { const d = Math.max(0, Date.now() / 1000 - t) / 86400; return d < 1 / 24 ? `${Math.max(1, Math.round(d * 1440))}m ago` : d < 1 ? `${Math.round(d * 24)}h ago` : `${Math.round(d)}d ago`; };
+const mb = n => n.size >= 1e6 ? `${(n.size / 1e6).toFixed(1)} MB` : `${Math.round(n.size / 1e3)} kB`;
+const span = days => days === 'All' ? 'all saved history' : `the last ${DAYS[days]} day${days === '1d' ? '' : 's'}`;
+
+// One request per range, kept ten minutes: the index moves slowly, and a poll redraws the card
+// every few seconds. `redraw` runs when it lands.
+const got = {};
+export function load(days, redraw) {
+  const g = got[days] ||= { at: 0 };
+  if (!g.busy && Date.now() - g.at > 6e5) {
+    g.busy = true;
+    fetch(`/api/history-graph?days=${DAYS[days]}`).then(r => r.ok ? r.json() : null).catch(() => null)
+      .then(data => { Object.assign(g, { busy: false, at: data ? Date.now() : 0, data: data || g.data }); redraw(); });
+  }
+  return g.data;
+}
+
+// Circles along a spiral, each at the first spot touching none placed before (history_graph.py _pack).
+function pack(ms) {
+  let t = 0;
+  ms.forEach((n, i) => {
+    t = Math.max(0, t - 2 * Math.PI);
+    for (;;) {
+      n.x = 0.7 * t * Math.cos(t); n.y = 0.7 * t * Math.sin(t);
+      if (ms.slice(0, i).every(o => Math.hypot(n.x - o.x, n.y - o.y) >= n.r + o.r + 1.5)) break;
+      t += Math.max(1, n.r / 2) / Math.max(0.7 * t, 2);
+    }
+  });
+}
+
+// Each repository a packed blob, blobs in rows `W` wide. Circles shrink together until their
+// area fits `room`, so a repository of hundreds cannot push every other one off the screen.
+export function layout(data, W, room, gap = 18, rowGap = 30) {
+  const nodes = data.sessions.map(s => ({ ...s, kids: 0, r: radius(s) }));
+  nodes.forEach(n => { n.parent = nodes[n.parent]; if (n.parent) n.parent.kids++; });
+  const k = Math.min(1, Math.sqrt(room / nodes.reduce((a, n) => a + Math.PI * n.r * n.r, 0)));
+  nodes.forEach(n => { n.r = Math.max(0.9, n.r * k); });
+  const colour = Object.fromEntries(data.areas), blobs = data.areas.map(([key]) => {
+    const ms = nodes.filter(n => n.area === key).sort((a, b) => b.kids - a.kids || b.size - a.size);
+    pack(ms);
+    const x0 = Math.min(...ms.map(n => n.x - n.r)), x1 = Math.max(...ms.map(n => n.x + n.r));
+    const y0 = Math.min(...ms.map(n => n.y - n.r)), y1 = Math.max(...ms.map(n => n.y + n.r));
+    return { key, ms, x0, x1, y0, w: Math.max(x1 - x0, key.length * 7.2), h: y1 - y0 };
+  });
+  const rows = [[]], labels = [];
+  blobs.forEach(b => { const row = rows.at(-1); if (row.length && row.reduce((s, o) => s + o.w + gap, 0) + b.w > W - 4) rows.push([]); rows.at(-1).push(b); });
+  let y = BOX + 46;
+  rows.forEach(row => {
+    let x = (W - row.reduce((s, b) => s + b.w, 0) - gap * (row.length - 1)) / 2;
+    row.forEach(b => {
+      const dx = x - b.x0 + (b.w - (b.x1 - b.x0)) / 2;
+      b.ms.forEach(n => { n.x += dx; n.y += y + 16 - b.y0; });
+      labels.push({ x: x + b.w / 2, y: y + 6, text: b.key, colour: colour[b.key] });
+      x += b.w + gap;
+    });
+    y += Math.max(...row.map(b => b.h)) + rowGap;
+  });
+  const you = nodes.filter(n => n.steered), agents = nodes.filter(n => !n.steered);
+  const meW = Math.min(W - 124, Math.max(110, (W - 14) * you.length / Math.max(1, nodes.length)));
+  const boxes = [[GREEN, '#2e8b57', 'You', you, 2, meW, 0.5], [SLATE, SLATE, 'Your agents', agents, meW + 12, W - meW - 14, 0.12]];
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+  const lines = boxes.flatMap(([, stroke, , ms, bx, bw, op]) => ms.map(n => {
+    const x = bx + 8 + rnd() * (bw - 16), cy = n.y - n.r, mid = (cy - BOX) * 0.55;
+    return `<path d="M${x},${BOX} C${x},${BOX + mid} ${n.x},${cy - mid * .6} ${n.x},${cy}" fill="none" stroke="${stroke}" stroke-width=".8" stroke-opacity="${op}" vector-effect="non-scaling-stroke"/>`;
+  })).concat(data.links.map(([a, b]) => `<path d="M${nodes[a].x},${nodes[a].y} L${nodes[b].x},${nodes[b].y}" stroke="#6b6b6b" stroke-width=".9" stroke-opacity=".45" vector-effect="non-scaling-stroke"/>`));
+  const svg = lines.join('') + boxes.map(([fill, , name, ms, bx, bw]) => `<rect x="${bx}" y="0" width="${bw}" height="${BOX}" rx="6" fill="${fill}"/>
+    <text x="${bx + bw / 2}" y="17" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">${name}</text>
+    <text x="${bx + bw / 2}" y="32" text-anchor="middle" fill="#e6efe9" font-size="11">${ms.length} sessions</text>`).join('')
+    + nodes.map((n, i) => `<circle data-i="${i}" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.r.toFixed(1)}" fill="${colour[n.area]}" fill-opacity="${n.steered ? 1 : .42}" stroke="${n.r > 2 ? '#fff' : 'none'}" stroke-width=".6" vector-effect="non-scaling-stroke"/>`).join('');
+  return { nodes, labels, colour, svg, W, H: y - 14, you: you.length, boxes: boxes.map(([, , , , bx, bw]) => [bx, bw]) };
+}
+
+export const summary = (data, days) => `${data.sessions.length} sessions in ${span(days)} · you typed into ${data.sessions.filter(s => s.steered).length}`;
+const label = (x, y, text, fill, more = '') => `<text x="${x}" y="${y}" style="fill:${fill}" font-size="12" font-weight="700" stroke="var(--surface)" stroke-width="3" paint-order="stroke" ${more}>${esc(text)}</text>`;
+
+// The card: the picture at card width, the biggest typed session of the three busiest
+// repositories ringed and numbered, their titles in a key below, so no title covers a circle.
+export function card(box, data, width) {
+  const W = Math.round(Math.min(Math.max(width, 300), 720)), L = layout(data, W, W * W * 0.14);
+  const named = data.areas.slice(0, 3).map(([a]) => L.nodes.filter(n => n.steered && n.title && n.area === a).sort((x, y) => y.size - x.size)[0]).filter(Boolean);
+  const rings = named.map((n, i) => `<circle cx="${n.x}" cy="${n.y}" r="${Math.max(n.r, 8)}" fill="${L.colour[n.area]}" stroke="#111" stroke-width="1.6"/><text x="${n.x}" y="${n.y + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">${i + 1}</text>`).join('');
+  box.innerHTML = `<svg viewBox="0 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`
+    + (named.length ? `<p class="fg-hist-key">${named.map((n, i) => `<span><i style="background:${L.colour[n.area]}">${i + 1}</i>${esc(n.title)}</span>`).join('')}</p>` : '')
+    + '<p class="muted">Circle: a session, sized by its transcript. Solid: you typed into it; pale: an agent started it. Grey line: same branch, PR or parent.</p>';
+}
+
+// The full view's picture: pan with one finger, pinch with two, wheel to zoom, tap a circle for
+// its card. Titles are placed in screen space at a fixed size, biggest sessions first, each at
+// the first spot beside its circle that covers no circle, box or other title; one that fits
+// nowhere waits for a closer zoom. `inset()` is what the view's HUD covers.
+export function view(stage, inset) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const g = document.createElementNS(svg.namespaceURI, 'g'), top = document.createElementNS(svg.namespaceURI, 'g');
+  const pop = Object.assign(document.createElement('div'), { className: 'fg-pop sheet', hidden: true });
+  svg.append(g, top); stage.append(svg, pop);
+  const measure = document.createElement('canvas').getContext('2d');
+  let L = null, t = { x: 0, y: 0, k: 1 }, home = t, sel = null;
+  const free = () => { const b = stage.getBoundingClientRect(), i = inset(); return { x: i.left + 10, y: i.top, w: b.width - i.left - i.right - 10, h: b.height - i.top - i.bottom, W: b.width, tools: i.tools }; };
+  const fit = () => { const f = free(), k = Math.min(f.w / L.W, f.h / L.H); home = { k, x: f.x + (f.w - L.W * k) / 2, y: f.y + (f.h - L.H * k) / 2 }; t = { ...home }; apply(); };
+  function apply() {
+    g.setAttribute('transform', `translate(${t.x},${t.y}) scale(${t.k})`);
+    const f = free(), placed = [], out = [], S = n => ({ x: t.x + n.x * t.k, y: t.y + n.y * t.k, r: n.r * t.k });
+    const circles = L.nodes.map(S), boxes = L.boxes.map(([bx, bw]) => ({ x0: t.x + bx * t.k, y0: t.y, x1: t.x + (bx + bw) * t.k, y1: t.y + BOX * t.k }));
+    const over = (r, p) => r.x0 < p.x1 && r.x1 > p.x0 && r.y0 < p.y1 && r.y1 > p.y0;
+    const inView = r => r.x0 >= 2 && r.x1 <= (r.y0 < f.tools ? f.x + f.w : f.W - 4) && r.y0 >= f.y - 6 && r.y1 <= f.y + f.h + 6; // clear of the tools column
+    const hit = r => placed.some(p => over(r, p)) || boxes.some(p => over(r, p)) || circles.some(c => over(r, { x0: c.x - c.r, x1: c.x + c.r, y0: c.y - c.r, y1: c.y + c.r }));
+    const width = (s, w) => { measure.font = `${w} 12px ${getComputedStyle(stage).fontFamily}`; return measure.measureText(s).width; };
+    L.labels.forEach(gl => { // a repository's name lifts clear of circles, or waits
+      const w = width(gl.text, 700), x = t.x + gl.x * t.k, y = t.y + gl.y * t.k;
+      for (let lift = 0; lift <= 30; lift += 3) {
+        const r = { x0: x - w / 2 - 2, y0: y - lift - 12, x1: x + w / 2 + 2, y1: y - lift + 3 };
+        if (!hit(r)) { if (inView(r)) { placed.push(r); out.push(label(x, y - lift, gl.text, gl.colour, 'text-anchor="middle"')); } break; }
+      }
+    });
+    const order = L.nodes.map((n, i) => [n, i]).filter(([n]) => n.steered && n.title).sort(([a], [b]) => b.size * (1 + b.kids) - a.size * (1 + a.kids));
+    for (const [n, i] of order.slice(0, Math.round(10 * t.k / home.k))) {
+      const c = circles[i], w = width(n.title, 600), h = 15;
+      if (c.r < 2.5 && t.k < home.k * 1.6) continue; // a dot too small to point at
+      search: for (let d = 0; d <= 90; d += 8) for (let a = 0; a < 16; a++) { // beside it, else outward with a leader
+        const ux = Math.cos(a * Math.PI / 8), uy = Math.sin(a * Math.PI / 8), ax = c.x + ux * (c.r + 3 + d), ay = c.y + uy * (c.r + 3 + d);
+        const x = ux > 0.3 ? ax : ux < -0.3 ? ax - w : ax - w / 2, y = uy > 0.3 ? ay : uy < -0.3 ? ay - h : ay - h / 2, r = { x0: x - 2, y0: y, x1: x + w + 2, y1: y + h };
+        if (!inView(r) || hit(r)) continue;
+        placed.push(r);
+        if (d) out.unshift(`<path d="M${c.x + ux * c.r},${c.y + uy * c.r} L${ax},${ay}" stroke="var(--muted)" stroke-width="1" stroke-opacity=".7"/>`);
+        out.push(label(x, y + 11.5, n.title, 'var(--fg)', 'font-weight="600"'));
+        break search;
+      }
+    }
+    if (sel != null) { const c = circles[sel]; out.push(`<circle cx="${c.x}" cy="${c.y}" r="${Math.max(c.r, 4) + 3}" fill="none" stroke="var(--fg)" stroke-width="2"/>`); }
+    top.innerHTML = out.join('');
+  }
+  function select(i, centre) {
+    sel = i; pop.hidden = i == null;
+    if (i == null) return apply();
+    const n = L.nodes[i];
+    if (centre) { const f = free(); t.k = Math.max(t.k, home.k * 2); t.x = f.x + f.w / 2 - n.x * t.k; t.y = f.y + f.h / 2 - n.y * t.k; }
+    apply();
+    const by = n.steered ? 'You started it' : n.parent ? `Started by an agent from “${esc(n.parent.title || 'an untitled session')}”` : 'Started by an agent';
+    pop.innerHTML = `<b>${esc(n.title || (n.runs > 1 ? `${n.runs} headless runs` : 'Untitled session'))}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''}${n.tool ? ` · ${esc(n.tool)}` : ''}</p>
+      <p class="muted">${mb(n)} transcript · ${ago(n.last)}</p><p class="muted">${by}${n.kids ? ` · started ${n.kids} agent session${n.kids > 1 ? 's' : ''}` : ''}</p>`;
+  }
+  const zoom = (f, mx, my) => { const r = stage.getBoundingClientRect(); mx ??= r.width / 2; my ??= r.height / 2; const k = Math.min(home.k * 40, Math.max(home.k / 2, t.k * f)); t = { k, x: mx - (mx - t.x) * k / t.k, y: my - (my - t.y) * k / t.k }; apply(); };
+  const pts = new Map();
+  let start = null, moved = false;
+  const begin = () => { start = { t: { ...t }, pts: new Map([...pts].map(([k, v]) => [k, { ...v }])) }; };
+  stage.addEventListener('pointerdown', e => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = false; begin(); });
+  stage.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const [a, b] = [...pts.values()], [a0, b0] = [...start.pts.values()];
+    if (!b || !b0) { moved ||= Math.hypot(a.x - a0.x, a.y - a0.y) > 4; t = { ...start.t, x: start.t.x + a.x - a0.x, y: start.t.y + a.y - a0.y }; apply(); return; }
+    moved = true; t = { ...start.t };
+    const r = stage.getBoundingClientRect();
+    zoom(Math.hypot(a.x - b.x, a.y - b.y) / Math.hypot(a0.x - b0.x, a0.y - b0.y), (a0.x + b0.x) / 2 - r.left, (a0.y + b0.y) / 2 - r.top);
+  });
+  const up = e => { pts.delete(e.pointerId); if (!moved && !pts.size) select(e.target.dataset?.i == null ? null : +e.target.dataset.i); begin(); };
+  stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+  stage.addEventListener('wheel', e => { e.preventDefault(); const r = stage.getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+  new ResizeObserver(() => { if (L && stage.offsetWidth) fit(); }).observe(stage);
+  return {
+    zoom, fit: () => L && fit(), select: i => select(i, true),
+    draw(data) { // laid out wider than the screen and fitted, so a pinch opens room for titles
+      const f = free();
+      L = layout(data, Math.max(f.w, 340) * 1.25, (Math.max(f.w, 340) * 1.25) ** 2 * 0.3, 60, 70);
+      g.innerHTML = L.svg; sel = null; pop.hidden = true;
+      fit();
+      return L;
+    },
+  };
+}
+
+// The view's counts, key and jump-to callouts, in the shapes graph.js's Live ones take.
+export function hud(L, data, days) {
+  const you = L.nodes.filter(n => n.steered && n.title), big = (f) => you.reduce((a, n) => !a || f(n) > f(a) ? n : a, null);
+  const ages = data.sessions.map(s => Date.now() / 1000 - s.last);
+  return {
+    stats: [['', data.sessions.length, 'Sessions'], ['go', L.you, 'You typed into'], ['', data.sessions.length - L.you, 'Agents started'],
+      ['opt', data.areas.length, 'Repos'], ['opt', days === 'All' ? `${Math.ceil(Math.max(0, ...ages) / 86400)}d` : days, 'Days']],
+    legend: `<p>${summary(data, days)}.</p><div class="fg-key">${[['border:1.5px solid var(--muted)', 'Size: transcript'], ['background:#4e79a7', 'You typed'],
+      ['background:#4e79a7;opacity:.42', 'Agent started'], ...[['#2e8b57', 'You started'], [SLATE, 'Agent started'], ['#9a9a9a', 'Same branch / PR']]
+        .map(([c, t]) => [`width:16px;height:0;border-radius:0;border-top:2px solid ${c}`, t])].map(([css, t]) => `<span><i style="${css}"></i>${t}</span>`).join('')}</div>`,
+    calls: [['', 'Biggest session', big(n => n.size), n => mb(n)], ['', 'Most agents started', big(n => n.kids), n => String(n.kids)]]
+      .filter(c => c[2]).map(([cls, title, n, v]) => [cls, title, L.nodes.indexOf(n), `${n.area} / ${n.title}`, v(n)]),
+  };
+}

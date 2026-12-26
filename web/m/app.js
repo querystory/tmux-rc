@@ -922,7 +922,7 @@ $("digest-card").onclick = (e) => { if (!e.target.closest("a")) $("digest-card")
 // The Fleet graph (graph.js): the card's at a glance, the view's to pan, zoom and regroup.
 const graphView = Object.assign(document.createElement("section"), { className: "fg-view", ariaLabel: "Fleet graph" });
 const graphCtx = { icon: licon, logos: LOGOS, open: (id) => navigate(id), owner: accounts.owner, several: accounts.any };
-detailCard($("graph-card"), "Fleet graph", "", () => openPage("graph"));
+detailCard($("graph-card"), "Fleet", "", () => openPage("graph"));
 // The scratch gallery, in the content area so the app stays put (the page is sandboxed, so a frame).
 const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/scratch/", title: "Scratch", className: "scratch-frame" });
 // Its Grid/List sits on its filter's line. The sandboxed page cannot keep the choice, or read

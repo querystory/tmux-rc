@@ -837,6 +837,36 @@ def _counts(i: int, n: int, rng: random.Random, walk: float) -> tuple[int, int, 
     return 37 + round(trend * 8), run, need, walk
 
 
+# The Fleet graph's History mode: a month of the fleet's agent sessions by repository and topic.
+TOPICS = {"shop-web": ("Refund button", "Checkout copy", "Cart badge", "Order page layout"),
+          "shop-api": ("Partial refunds", "Money type v3", "Webhook retries", "Rate limiter"),
+          "infra": ("Kubernetes 1.31", "DNS cleanup", "Cert rotation"),
+          "research": ("Prompt A/B sweep", "Eval harness"),
+          "docs": ("Release notes", "API reference")}
+
+
+def history_sessions(days: float) -> list[dict]:
+    """openbus.history_graph.sessions() over the fleet: a third of the sessions typed into, the
+    rest an agent's, each joined to the biggest typed one on its topic's branch."""
+    rng, out = random.Random(11), []
+    for repo, topics in TOPICS.items():
+        for i in range(len(topics) * 7):
+            topic, steered = rng.choice(topics), rng.random() < 0.34
+            out.append({"id": f"{repo}/{i}", "repo": repo, "parent": None, "runs": 1,
+                        "size": int(2e4 * 2 ** (rng.random() * 10)), "steered": steered,
+                        "title": topic if steered else "", "tool": rng.choice(("claude", "codex")),
+                        "messages": rng.randint(1, 40) if steered else 0,
+                        "last": NOW - rng.random() ** 2 * 30 * 86400,
+                        "keys": {("branch", repo, topic.lower().replace(" ", "-"))}})
+    typed = {}
+    for n in sorted(out, key=lambda n: -n["size"]):
+        if n["steered"]:
+            typed.setdefault(min(n["keys"]), n["id"])
+    for n in out:
+        n["parent"] = None if n["steered"] else typed.get(min(n["keys"]))
+    return [n for n in out if n["last"] >= NOW - days * 86400]
+
+
 def seed_history(history: History) -> History:
     """Fill a fresh History with HISTORY_DAYS of inventories plus the goal. The real
     recorder writes one a minute; one every COVERAGE seconds is the fewest that leave

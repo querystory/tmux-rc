@@ -180,6 +180,28 @@ repository" until the next scan, at most a quarter of an hour later. Running a s
 lookup per pane on every poll was rejected: it would put subprocesses on the hot path for a
 view that is opened now and then.
 
+## Live and History
+
+The card and the view switch between two modes. Live is the graph above: the panes open now.
+History is the picture `tmux-rc history-graph` draws (docs/history-graph.md): your sessions of
+the last days, you and your agents on top, a circle per session packed with its repository's.
+The card's range menu keeps its place and changes meaning with the mode: panes idle within, or
+days of sessions. It is a menu, not four buttons, so the title, the switch, the range and
+Details share one row on a phone.
+
+History keeps the radial layout out on purpose. A week is hundreds of sessions, nine tenths of
+them started by an agent, and the radial's labels and arcs need a pane to be worth a label;
+packed circles keep the count readable at that scale. One layout for both modes was mocked and
+rejected: a dozen live panes packed as circles say less than the radial's states and arcs. So
+was a timeline of sessions: lanes of a busy repository turn into a solid bar within a week.
+
+The server sends the sessions and their links (`/api/history-graph`), and the app lays them
+out, at the width it has: the same packing at card width and at full screen, which a fixed
+SVG from the server could not do. Circles shrink together until their area fits the space, so
+one repository of hundreds cannot push the rest off the card, and titles are placed in screen
+space where they cover no circle and no other title, or wait for a closer zoom. The card names
+three sessions by number with their titles in a key underneath for the same reason.
+
 ## Deferred
 
 - **Files lens.** This lens would show panes and the files they touched, with two writers
