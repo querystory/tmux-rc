@@ -96,6 +96,9 @@ class Nudge:
             if until is not None and until <= self.clock():
                 raise ValueError("that time has passed")
             kind = "later" if until else "held" if reason.strip() else "released"
+            if kind == "released":  # on the head of the hold it ends, for a daemon from before
+                ended = [h["head"] for h in load(self.store, {}).get("holds", []) if h["pr"] == pr]
+                head = (ended or [None])[-1] or head
             held = {"pr": pr, "head": None if kind == "held" else head, "reason": reason.strip(),
                     "at": self.clock(), "until": self.clock() if kind == "released" else until,
                     "kind": kind}  # stamped in the order saved

@@ -382,3 +382,25 @@ test("a tap on the merge nudge lands on its first PR's Not yet, and a hold there
     await line.locator(".pr-chips", { hasText: "Held:" }).waitFor({ state: "detached" }); // the daemon's next look tells it again
   } finally { await demo.close(); }
 });
+
+test("a tap on the merge nudge keeps its PR through a reading that failed, and opens it on the next", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo(undefined, { TMUXRC_MERGE_NUDGE_HOURS: "12", TMUXRC_WORK_CAP: "10" });
+  try {
+    let fail = false;
+    const page = await demo.open(browser.PHONE, "light", "#filter=attention", undefined, (p) => p.route("**/api/prs", async (route) => {
+      const response = await route.fetch(), data = await response.json();
+      if (fail) Object.assign(data, { failed: "unreachable", prs: data.prs.filter((q) => q.number !== 388) });
+      fail = false; // one reading only
+      await route.fulfill({ response, json: data });
+    })), nudge = page.locator("#nudge");
+    await nudge.locator("b").waitFor();
+    assert.match(await nudge.locator("span").textContent(), /^#388 /);
+    fail = true;
+    const failed = page.waitForResponse((r) => r.url().endsWith("/api/prs"));
+    await nudge.click();
+    await failed;
+    await page.waitForTimeout(300);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // the next reading, sooner than its poll
+    await page.locator("article", { hasText: "#388" }).locator(".pr-hold textarea").waitFor();
+  } finally { await demo.close(); }
+});
