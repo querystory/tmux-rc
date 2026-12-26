@@ -896,12 +896,16 @@ def test_what_cannot_be_continued_says_why(client, repo, monkeypatch):
     assert carry_on(client, run, 5).status_code == 404
 
 
-def test_a_branch_is_pushable_where_there_is_a_remote_it_is_not_on(client, repo, tmp_path):
+def test_a_branch_is_pushable_where_there_is_a_remote_it_is_not_on(client, repo, tmp_path,
+                                                                   monkeypatch):
     run, _ = saved(client, repo)
     assert sbs.facts(run, 1)["pushable"] is False
     git(repo, "init", "-q", "--bare", str(tmp_path / "far"))
     git(repo, "remote", "add", "origin", str(tmp_path / "far"))
+    looks = []  # all of a look's git calls share one ask for tmux's PATH
+    monkeypatch.setattr(T, "server_path", lambda real=T.server_path: looks.append(1) or real())
     assert sbs.facts(run, 1)["pushable"] is True
+    assert len(looks) == 1
     git(repo, "push", "-q", "origin", run["entries"][1]["branch"])
     assert sbs.facts(run, 1)["pushable"] is False
 

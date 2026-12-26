@@ -228,7 +228,7 @@ def _git(cwd: str | Path, *args: str, env: dict | None = None, wait: float = 120
 def _path() -> dict[str, str]:
     """{"PATH": what the tmux server's shells look programs up in}, else the daemon's own. A
     look at tmux each time: an operation takes it once and hands it to all its git calls."""
-    return {"PATH": tmux.server_path() or os.environ.get("PATH", os.defpath)}
+    return {"PATH": p} if (p := tmux.server_path() or os.environ.get("PATH")) else {}
 
 
 def solo(entry: dict) -> str | None:
@@ -435,10 +435,11 @@ def _starting(picks: list[tuple[dict, str | None, str | None]], repo: str,
 
 def _worktrees(src: dict, entries: list[dict], save) -> None:
     """A worktree and branch at the run's commit for each, then `save`: all of it or none."""
-    made, top, env = [], src["repo"] if os.path.isdir(src["repo"]) else src["git"], _path()
+    made, top = [], src["repo"] if os.path.isdir(src["repo"]) else src["git"]
     # Never undo what was here before.
     if any(os.path.lexists(e["worktree"]) for e in entries) or _git(
-            top, "for-each-ref", *(f"refs/heads/{e['branch']}" for e in entries), env=env).strip():
+            top, "for-each-ref", *(f"refs/heads/{e['branch']}" for e in entries),
+            env=(env := _path())).strip():
         raise ValueError("Its folder or branch is taken. Try again.")
     try:
         for e in entries:
@@ -740,9 +741,10 @@ def commit(run_id: str, n: int) -> dict:
     is still where it started. Only ever the user's tap."""
     run = get(run_id)
     e = _entry(run, n)
-    wt, env = e["worktree"], _path()
+    wt = e["worktree"]
     if not os.path.isdir(wt):
         raise ValueError("Its folder is gone.")
+    env = _path()
     on = _git(wt, "rev-parse", "--abbrev-ref", "HEAD", env=env).strip()
     if on != e["branch"]:
         raise ValueError("Its folder is on " + ("no branch" if on == "HEAD" else on)
