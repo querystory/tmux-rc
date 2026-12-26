@@ -57,12 +57,12 @@ test("a title sent to a pane named by hand says that the list keeps that name", 
   assert.match(said(titled(), { names: ["my beds", "Garden bed plan"], byHand: "my beds" }), /Already set\. The list still shows/); // reopened
 });
 
-function view(answers, { blocked = () => "", rename = async () => true } = {}) {
+function view(answers, { blocked = () => "", rename = async () => true, name } = {}) {
   const node = () => ({ kids: [], html: "", attrs: {}, listeners: {}, append(...k) { this.kids = k; }, setAttribute(k, v) { this.attrs[k] = v; },
     addEventListener(t, fn) { this.listeners[t] = fn; }, set innerHTML(v) { this.html = v; } });
   globalThis.document = { createElement: node };
   const asked = [], mount = node();
-  const update = setupReport({ mount, licon, blocked, rename, slow: 0, request: async (url) => { asked.push(url); const a = answers.shift(); if (a instanceof Error) throw a; return a; } });
+  const update = setupReport({ mount, licon, blocked, rename, name, slow: 0, request: async (url) => { asked.push(url); const a = answers.shift(); if (a instanceof Error) throw a; return a; } });
   return { update, asked, mount, head: () => mount.kids[0].html, open: () => mount.kids[0].onclick(), body: () => mount.kids[1].html,
     tap: (what) => mount.kids[1].listeners.click({ target: { closest: (s) => s === what } }) };
 }
@@ -125,7 +125,7 @@ test("a reopening keeps its own answer, though the first one's arrives later", a
 });
 
 test("the button renames the pane on screen, and stays when nothing went out or it may not", async () => {
-  const went = []; let why = "Answer its question first.", sent = false;
+  const went = []; let why = "You are offline.", sent = false;
   const v = view([titled({ session_id: "s1" })], { blocked: () => why, rename: async (p, title, sid) => { went.push([p.pane_id, title, sid]); return sent; } });
   v.update(pane()); v.open(); await settle();
   await v.tap("[data-retitle]");
@@ -138,6 +138,22 @@ test("the button renames the pane on screen, and stays when nothing went out or 
   assert.match(v.body(), /Sent/);
   v.update(pane({ title: "Garden bed plan" }));
   assert.match(v.body(), /Already its name/);
+});
+
+test("under a question the pane is named at once, and the /rename waits for the question to end", async () => {
+  const went = [], named = [], asking = pane({ activity: "waiting", waiting_on: "user" });
+  const v = view([titled({ session_id: "s1" })], { rename: async (...a) => went.push(a), name: async (p, title) => named.push([p.pane_id, title]) });
+  v.update(asking); v.open(); await settle();
+  assert.match(v.body(), /data-retitle aria-disabled="false"/);
+  await v.tap("[data-retitle]");
+  assert.deepEqual(named, [["%4", "Garden bed plan"]]);
+  assert.match(v.body(), /Sent/);
+  v.update({ ...asking, name: "Garden bed plan", title: "Garden bed plan" });
+  assert.match(v.body(), /Already its name/);
+  assert.deepEqual(went, []); // typed now, it would land in the question's menu
+  v.update(pane({ name: "Garden bed plan", title: "Garden bed plan" }));
+  v.update(pane({ state_since: 2 }));
+  assert.deepEqual(went.map((a) => a.slice(1)), [["Garden bed plan", "s1"]]); // once
 });
 
 const spins = (v) => /acct-spin/.test(v.head());
