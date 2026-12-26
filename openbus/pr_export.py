@@ -371,6 +371,7 @@ class _Headings(BlockProcessor):
     def __init__(self, parser):
         super().__init__(parser)
         self.items = []  # the text indents of the list items open in the document so far
+        self.moved = None  # the block last moved into an item, for the list's processor
 
     def _open(self, parent) -> list[int]:
         """The items open before this block: a nested block has its own, and anything but a
@@ -410,6 +411,8 @@ class _Headings(BlockProcessor):
         """A heading, or a block inside the last list item, indented less than the 4 spaces
         Python-Markdown wants there (self.shift is how many it needs)."""
         found, items, self.end = self._at(parent, block)
+        if block is self.moved:
+            return False
         inside = [i for i in self._open(parent) if i <= len(block) - len(block.lstrip(" "))]
         self.shift = 4 * len(inside) - inside[-1] if inside else 0
         if parent is self.parser.root:
@@ -420,7 +423,8 @@ class _Headings(BlockProcessor):
         lines = blocks.pop(0).split("\n")
         if self.shift > 0:  # up to where the item ends; the list's own processor takes it
             end = self.end or len(lines)
-            blocks[:0] = ["\n".join(" " * self.shift + line for line in lines[:end])] + (
+            self.moved = "\n".join(" " * self.shift + line for line in lines[:end])
+            blocks[:0] = [self.moved] + (
                 ["\n".join(lines[end:])] if self.end else [])
             return
         n, level, text = self._at(parent, "\n".join(lines))[0]
@@ -436,7 +440,7 @@ class _Headings(BlockProcessor):
 
 class _GitHubHeadings(Extension):
     def extendMarkdown(self, md):  # noqa: N802 - Python-Markdown's name
-        md.parser.blockprocessors.register(_Headings(md.parser), "hashheader", 70)  # its own's
+        md.parser.blockprocessors.register(_Headings(md.parser), "hashheader", 95)  # before indents
 
 
 @lru_cache(maxsize=256)  # the export is read again on each change, mostly the same bodies

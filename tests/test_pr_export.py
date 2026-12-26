@@ -229,6 +229,9 @@ def test_the_decisions_are_the_bullets_under_their_heading():
     for after, said in (("- Kept\n\n* * *\n\n  ## Tests\n- No", ["Kept"]),
                         ("- Kept\n> Note\n  - Item\n\n  ## Tests\n\n- No", ["Kept", "Item"]),
                         ("- Kept\n\n  For June.\n## Tests\n- No", ["Kept For June."]),
+                        ("- Kept\n\n    For June.\n## Tests\n- No", ["Kept For June."]),
+                        ("- Kept\n\n  | a |\n  |---|\n  | b |\n\n  ## Details\n- Named",
+                         ["Kept a b Details", "Named"]),  # the table is in its item
                         ("- Kept\n\n| a |\n|---|\n| b |\n\n  ## Tests\n- No", ["Kept"])):
         assert pr_export.decided("### Decided without asking\n" + after) == said
     code = pr_export.decided("### Decided without asking\n-     run\n\n  ## Details\n\n- Named")
