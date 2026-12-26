@@ -58,10 +58,10 @@ h2 { font-size: 16px; line-height: 1.5; font-weight: 600; }
 /* The status is a dot (the word stays in the node, still read out): on the wide sidebar's
    logo, on a phone's ☰, and in a pane, where there is no ☰, on its Back. */
 #app > :is(#connection, #copied) { position: absolute; opacity: 0; pointer-events: none; }
-:is(#sb-head #brand, #menu-open, #back, #dash-page [data-key="page-back"]) { position: relative; }
-:is(#sb-head #brand, #menu-open, #back, #dash-page [data-key="page-back"])::before { content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
-#app:has(#connection.online) :is(#sb-head #brand, #menu-open, #back, #dash-page [data-key="page-back"])::before { background: var(--accent); }
-:is(#menu-open, #back, #dash-page [data-key="page-back"])::before { top: 10px; right: 9px; box-shadow: 0 0 0 2px var(--ring, var(--bg)); }
+:is(#sb-head #brand, #menu-open, #back, #dash-page :is([data-key="page-back"], .find-back)) { position: relative; }
+:is(#sb-head #brand, #menu-open, #back, #dash-page :is([data-key="page-back"], .find-back))::before { content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+#app:has(#connection.online) :is(#sb-head #brand, #menu-open, #back, #dash-page :is([data-key="page-back"], .find-back))::before { background: var(--accent); }
+:is(#menu-open, #back, #dash-page :is([data-key="page-back"], .find-back))::before { top: 10px; right: 9px; box-shadow: 0 0 0 2px var(--ring, var(--bg)); }
 .icon-button { width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } /* links into the app (middle-click opens a tab), drawn as the buttons they were: no callout, no selection */
 :is(#notice, #viewer-notice) { flex: none; background: var(--amber-bg); color: var(--amber); font-size: 13px; padding: 8px 16px; }
@@ -75,12 +75,15 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 /* The filter bar, one for every list (AGENTS.md): a raised pill, search filling it and the page's own buttons
    on its right, pinned at the top of its scroller on a strip of page colour that hides what scrolls under it;
    a phone's list header is the same pill. One line a rule: the Scratch gallery inlines them (scratch_markdown.tokens). */
-.find-bar, .app-header:has(> #find:not([hidden])) { min-height: 48px; border: 0; border-radius: 24px; background: var(--raised); color: var(--muted); --ring: var(--raised); }
-.find-row { position: sticky; top: var(--find-top, 0px); z-index: 3; margin: -8px 0 4px; padding: 8px 0; background: var(--bg); }
+.find-bar, .app-header { min-height: 48px; border: 0; border-radius: 24px; background: var(--raised); color: var(--muted); --ring: var(--raised); }
+.find-row { position: sticky; top: 0; z-index: 3; margin: -8px 0 4px; padding: 8px 0; background: var(--bg); }
 .find-bar { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; }
 .find-bar:has(input:focus), .app-header:has(.search:focus-within) { box-shadow: 0 0 0 2px var(--accent); }
 .find-bar input { flex: 1; min-width: 0; height: 44px; margin: 0; padding: 0; border: 0; outline: 0; background: none; box-shadow: none; font: inherit; font-size: 16px; color: var(--fg); }
 .find-bar input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
+.find-bar > .find-back:not([hidden]) + :is(svg, [data-icon]) { display: none; } /* Back leads instead of the lens, as ☰ does on Sessions */
+.find-bar > .find-back { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; margin-left: -14px; padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: none; color: var(--fg); cursor: pointer; }
+@media (min-width: 1100px) { .find-bar > .find-back { display: none; } .find-bar > .find-back + svg { display: block; } } /* wide, the view's head keeps its Back */
 @media (forced-colors: active) {
   .search:focus-within { outline: 2px solid Highlight; outline-offset: 2px; }
 }
@@ -579,7 +582,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
     column-gap: 0;
   }
   #app.rail     { grid-template-columns: 60px minmax(0, 1fr); }
-  .app-header, #pane-list, #dash-page [data-key="page-back"]::before { display: none; }
+  .app-header, #pane-list, #dash-page :is([data-key="page-back"], .find-back)::before { display: none; }
   #update-notice{ grid-column: 2; grid-row: 1; }
   #notice       { grid-column: 2; grid-row: 2; }
   #sessions     { grid-column: 1; grid-row: 1 / -1; border-right: 1px solid var(--line); background: var(--surface); --card: var(--surface); display: flex; flex-direction: column; overflow: hidden; position: relative; z-index: 4; } /* its menus and hover card overlay the main column's sticky panels */
@@ -1061,15 +1064,18 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
 @media (max-width: 1099px) {
   #landing { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   #landing .landing-inner { padding: 20px 16px; }
-  /* A card's view (or Scratch) heads the screen, as a pane does: the app's header goes and the
-     view's head is the bar: Back (with the status dot the ☰ had), the app's icon, the view's
-     title, and the filter and its chips where the view follows them (app.js placePill). Restore
-     keeps the header: its head has no Back, and the ☰ is its way out. */
+  /* A card's view heads the screen, as a pane does: the app's header goes and the view's head is
+     the bar: Back (with the status dot the ☰ had), the view's name, and the filter and its chips
+     where the view follows them (app.js placePill). Restore keeps the header: its head has no
+     Back, and the ☰ is its way out. */
   #app:has(#dash-page:not([hidden]) > .landing-head) > .app-header { display: none; }
   #landing #dash-page:has(> .landing-head) { padding-top: 0; }
-  #dash-page { --find-top: 60px; } /* the filter bar pins under the view's head, not behind it */
-  #dash-page > .landing-head { position: sticky; top: 0; z-index: 4; flex: none; flex-wrap: wrap; box-sizing: border-box; min-height: 60px; margin: 0 -16px 12px; padding: 8px 16px; gap: 0 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
-  #dash-page > .landing-head h2 { flex: 1; min-width: 0; margin: 0; padding-left: 32px; background: url(/icon.svg) left center / 24px no-repeat; font-size: 18px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* A view whose head only named it, as its pill's placeholder does, has none: the pill leads with its Back (app.js). */
+  #app:has(#dash-page:not([hidden]) .find-back) > .app-header, #dash-page:has(.find-back, > .scratch-frame) .landing-head { display: none; }
+  .restore-card:has(> .find-row) { display: flex; flex-direction: column; } .restore-card > .find-row { order: -1; } /* above Old sessions' tabs */
+  /* The head of a view with nothing to search is the same pill: Back, the view's name where a placeholder would be, its actions. */
+  #dash-page > .landing-head { position: sticky; top: 8px; z-index: 4; flex: none; flex-wrap: wrap; box-sizing: border-box; min-height: 48px; margin: 8px 0 12px; padding: 0 4px 0 2px; gap: 0 4px; border-radius: 24px; background: var(--raised); --ring: var(--raised); box-shadow: 0 0 0 8px var(--bg); }
+  #dash-page > .landing-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 16px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #dash-page > .landing-head > .acct-pill { flex-basis: 100%; padding: 0 0 2px; }
   #landing .atlas-panel { padding: 16px; }
   #landing .atlas-panel > .atlas-panel-heading:first-child { margin-top: -8px; } /* less pull: a phone wraps the controls off the title's line */
@@ -1375,7 +1381,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
    list's), and it and the list's foot say what is filtered: no chips under search. In a pane
    the header goes: #heading leads with Back, its actions on that row and the title under. */
 @media (max-width: 1099px) {
-  .app-header:has(> #find:not([hidden])) { margin: 8px 16px; padding: 0 2px; gap: 0; }
+  .app-header { margin: 8px 16px; padding: 0 2px; gap: 0; }
   .app-header #settings-open, #app:has(> #detail:not([hidden])) > .app-header, #search-icon { display: none; }
   #find { flex: 1; min-width: 0; display: flex; align-items: center; }
   #find .search { flex: 1; min-width: 0; margin: 0; padding: 0 0 0 4px; background: none; box-shadow: none; }

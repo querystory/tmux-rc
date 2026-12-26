@@ -399,6 +399,10 @@ const mergeTo = (repo) => panes.find((p) => AGENT_TOOLS.has(p.tool) && viewerKey
 const PLACES = ["scratch-nav", "graph-nav", "prs-nav", "scratch-tab", "usage-tab", "prs-tab"];
 const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); } };
 const closePage = () => history.state?.fromCard ? history.back() : navigate(null, "dashboard", { mode: "replace" });
+// A phone's view whose head only named it (Pull requests, Old sessions, Scratch's frame) shows none
+// (style.css): its filter pill leads with the Back the head had, as the Sessions pill leads with ☰.
+for (const bar of [prs.card, stale.card].map((c) => c.querySelector(".find-bar")))
+  bar.prepend(Object.assign(document.createElement("button"), { type: "button", className: "icon-button find-back", ariaLabel: "Back", title: "Back", innerHTML: licon("back", 18), onclick: closePage }));
 const stayPut = (opts) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", opts);
 // Clear all: every filter (the states, the accounts and the search), not the grouping or the
 // sort, which are not filters; focus goes to the search box, else (a phone's dashboard or
@@ -927,17 +931,17 @@ detailCard($("graph-card"), "Fleet graph", "", () => openPage("graph"));
 const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/scratch/", title: "Scratch", className: "scratch-frame" });
 // Its Grid/List sits on its filter's line. The sandboxed page cannot keep the choice, or read
 // the app's theme, so the app keeps the one and tells the page both (scratch.html listens).
-let scratchView = "grid";
-try { scratchView = localStorage.getItem("tmuxrc-scratch-view") || "grid"; } catch {}
+let scratchView = "grid", scratchAcross = 2; // and its phone grid's cards across, which a pinch sets (1 to 3)
+try { scratchView = localStorage.getItem("tmuxrc-scratch-view") || "grid"; scratchAcross = +localStorage.getItem("tmuxrc-scratch-across") || 2; } catch {}
 // The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
-const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
+const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ view: scratchView, across: scratchAcross, phone: !WIDE.matches, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
 // in progress links the pane making it) may open a pane, with a draft for its composer, and nothing else: its origin is opaque,
 // so the placeholder can't be told from another page, and a pane opened is only navigation.
 addEventListener("message", (e) => {
-  const { pane, view, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
+  const { pane, view, across, back, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
   const shown = viewer.querySelector("iframe");
   if (reload && e.source === shown?.contentWindow) return reloadViewer(); // a placeholder or an updating page (viewerFrame)
   // The page the viewer opened (a pinned one included) may ask to send a line, and only ask
@@ -949,6 +953,8 @@ addEventListener("message", (e) => {
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
   if (e.source !== scratchFrame.contentWindow) return;
   if (["grid", "list"].includes(view)) { scratchView = view; try { localStorage.setItem("tmuxrc-scratch-view", view); } catch {} }
+  if ([1, 2, 3].includes(across)) { scratchAcross = across; try { localStorage.setItem("tmuxrc-scratch-across", across); } catch {} }
+  if (back) closePage();
   if (href) viewScratch(href, title);
   if (["archive", "unarchive", "delete", "publish", "unpublish"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names);
 });
@@ -2723,7 +2729,7 @@ for (const d of document.querySelectorAll("dialog:not(#drawer)")) { // the drawe
   });
 }
 // Crossing the breakpoint changes which form a panel takes (sheet or docked): close it.
-WIDE.addEventListener?.("change", () => [$("settings"), $("launch-dialog"), $("drawer")].forEach((d) => d.close()));
+WIDE.addEventListener?.("change", () => { [$("settings"), $("launch-dialog"), $("drawer")].forEach((d) => d.close()); tellScratch(); }); // the gallery's Back is a phone's
 function zoom(delta) { fontSize = Math.max(9, Math.min(22, fontSize + delta)); $("terminal-scroll").style.setProperty("--term-font", `${fontSize}px`); text($("font-size"), fontSize); $("zoom-out").disabled = fontSize === 9; $("zoom-in").disabled = fontSize === 22; refit(); }
 $("zoom-in").onclick = () => zoom(1); $("zoom-out").onclick = () => zoom(-1);
 $("tail").onclick = () => { $("terminal-scroll").scrollTop = $("terminal-scroll").scrollHeight; wheelHome(active); };
