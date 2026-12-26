@@ -102,6 +102,7 @@ from . import (  # noqa: E402
     google_quota,
     handoff,
     mentions,
+    merge_nudge,
     plan_usage,
     pr_export,
     pull_requests,
@@ -130,6 +131,7 @@ from .peers import Fleet, PeerProxy  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .pr_lines import PrLines  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
+from .scratch_watch import ScratchIndex  # noqa: E402
 from .shared import Shared  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
 from .worktrees import Worktrees, holding  # noqa: E402
@@ -216,6 +218,7 @@ class SendBody(BaseModel):
     keys: str
     enter: bool = True
     literal: bool = True  # False ⇒ keys is a tmux key-name (Escape, Up, C-c)
+    prefix: bool = False  # True ⇒ send the pane's current prefix via `tmux send-prefix`
     question: str | None = None  # a menu answer's question fingerprint (its `fp`)
     # A cursor walk's step: the picker digest of the frame it was computed from (classify's
     # `picker`) and the prompt that locates that picker. Sent only to that very screen.
@@ -648,7 +651,9 @@ async def lifespan(app: FastAPI):
     names = side_by_side.kept_names(app.state.history)
     app.state.watcher.start()
     _advertise_scratch()
+    app.state.scratch_index = ScratchIndex(Path(_scratch_dir)) if _scratch_dir else None
     app.state.push = PushManager(app.state.watcher, scratch=_scratch_dir and Path(_scratch_dir),
+                                 scratch_index=app.state.scratch_index,
                                  shoot=lambda item: _sidecars([item]),
                                  settled=lambda item: _republish(item),  # defined below
                                  recent=_recent_scratch)
@@ -662,7 +667,10 @@ async def lifespan(app: FastAPI):
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
-             asyncio.create_task(side_by_side.run(app.state.watcher, names))]
+             asyncio.create_task(side_by_side.run(app.state.watcher, names)),
+             asyncio.create_task(_nudging())]
+    if app.state.scratch_index:
+        tasks.append(asyncio.create_task(app.state.scratch_index.run()))
     if app.state.fleet:
         tasks.append(asyncio.create_task(app.state.fleet.run()))
     # Opt-in, and not in single-pane mode, which could not show the windows it opens.
@@ -679,6 +687,7 @@ async def lifespan(app: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+        app.state.scratch_index = None
         app.state.pr_board.close()
         await app.state.push.stop()
         await app.state.watcher.stop()
@@ -700,6 +709,10 @@ app = FastAPI(
     redoc_url="/apiredoc" if _api_docs else None,
     telemetry={"auto_configure": False},
 )
+# Here, not in lifespan: GET /api/prs shows its holds whether or not the daemon's loops run.
+app.state.nudge = merge_nudge.Nudge(accounts.store_path().with_name("merge-nudge.json"),
+                                    lambda m: app.state.push.sender.send(m),
+                                    lambda: app.state.watcher.nudge())
 # Terminal frames are ~13KB raw but ~4.6x compressible (mostly repeated text/escapes).
 # The live stream sends one every screen change — gzip drops it to ~2.8KB, turning a
 # busy pane's ~100KB/s into ~22KB/s. minimum_size skips tiny replies (no-change frames).
@@ -1041,6 +1054,18 @@ def _adc_launcher(command: str) -> bool:
     return google_quota.adc("antigravity", env) and Path((rest or [""])[0]).name == "agy"
 
 
+async def _nudging() -> None:
+    """The merge nudge's look at the Ready list (merge_nudge.py): reading it keeps it fresh."""
+    while True:
+        await asyncio.sleep(merge_nudge.EVERY)
+        if not app.state.pr_board.export.source:  # no export: no PR is ever Ready
+            continue
+        try:
+            await asyncio.to_thread(lambda: app.state.nudge.check(get_prs()))
+        except Exception:
+            logger.warning("merge nudge failed", exc_info=True)
+
+
 @app.get("/api/prs")
 def get_prs(of: Annotated[list[str] | None, Query(max_length=64)] = None):
     """The Pull requests page (pull_requests.py): the PRs that come from the panes. Answers at
@@ -1049,8 +1074,25 @@ def get_prs(of: Annotated[list[str] | None, Query(max_length=64)] = None):
     states, held = app.state.watcher.states, getattr(app.state, "worktrees", None)
     read = app.state.pr_board.read(states, held.rows if held and held.scanned else None, *(
         [pull_requests.INDEX] if of else []))
-    return pull_requests.report(
-        read, states, {key for link in of if (key := pull_requests.key_of(link))} if of else None)
+    return app.state.nudge.annotate(pull_requests.report(
+        read, states, {key for link in of if (key := pull_requests.key_of(link))} if of else None))
+
+
+class HoldBody(BaseModel):
+    repo: str = Field(max_length=200)
+    number: int
+    head: str = Field(max_length=80)
+    reason: str = Field("", max_length=2000)
+    until: float | None = Field(None, allow_inf_nan=False, ge=0, le=4e9)  # a Later: when it ends
+
+
+@app.post("/api/prs/hold")
+def hold_pr(body: HoldBody):
+    """The user's Not yet or Later on a Ready PR (merge_nudge.Nudge.hold)."""
+    try:
+        return app.state.nudge.hold(body.repo, body.number, body.head, body.reason, body.until)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 @app.get("/api/prs/diff")
@@ -1166,11 +1208,12 @@ def _state() -> dict:
             "msg"
         ],  # transient; UI shows it subtly, not a big banner
         "usage": usage_totals(),  # running tokens/cost/calls/errors for the top-bar readout
-        "prefix": tmux.prefix_key(),  # auto-detected tmux prefix, so the phone button matches
+        "prefix": tmux.prefix_key(),  # compatibility fallback for older clients/peers
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
         "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
         "scratch_rev": push.recent_rev if push else "",  # Recent scratch's: changed, read it again
+        "nudge": app.state.nudge.shown,  # the Ready PRs that have waited (merge_nudge.py)
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
@@ -1528,16 +1571,21 @@ def send(pane_id: str, body: SendBody, request: Request):
             msg = f"The picker {body.prompt!r} changed since it was read; nothing was sent."
             raise tmux.PaneChangedError(msg)
 
+    is_prefix = body.prefix and not body.literal
+    guard = claim if fp else None if body.picker is None else same_picker
+    audit_key = "prefix" if is_prefix else body.keys
     try:
         with _pane_input(pane.id, invalidate=not fp,  # a menu answer's claim bumps it
                          reply=_is_reply(w, pane.id, body)):
-            tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
-                           expected_pid=birth,
-                           guard=claim if fp else None if body.picker is None else same_picker)
+            if is_prefix:
+                tmux.send_prefix(pane.id, expected_pid=birth, guard=guard)
+            else:
+                tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
+                               expected_pid=birth, guard=guard)
     except Exception as e:
         # Keys refused at a password prompt are probably the password: never recorded.
-        keys = None if isinstance(e, tmux.PasswordPromptError) else body.keys
-        _audit(request, "send_keys", pane_id, detail, keys, outcome=f"error: {e}"[:80])
+        audit_keys = None if isinstance(e, tmux.PasswordPromptError) else audit_key
+        _audit(request, "send_keys", pane_id, detail, audit_keys, outcome=f"error: {e}"[:80])
         if isinstance(e, (tmux.PaneChangedError, ValueError)):
             # The watcher reuses a card while its fingerprint holds, and that ignores
             # repaints (a timer, a cost) the picker digest counts: reread, so a refused
@@ -1545,7 +1593,7 @@ def send(pane_id: str, body: SendBody, request: Request):
             app.state.watcher.request_reparse(pane.id)
             raise HTTPException(409, str(e)) from e
         raise
-    _audit(request, "send_keys", pane_id, detail, body.keys)
+    _audit(request, "send_keys", pane_id, detail, audit_key)
     # A walk's step forces a second reparse once /send has read the redraw back: the one
     # pane_input forced as the key was queued can read the answered dialog still up.
     after = {} if body.picker is None else _picker_after(pane.id, body)
@@ -2064,7 +2112,7 @@ def teleport_session(body: TeleportBody, request: Request):
         refuse(404, "unknown account")
     # One account for the lookup and the launch: what a window there inherits from tmux
     # (its HOME too, which may not be the daemon's), the chosen profile over it, pinned.
-    env = {**tmux.show_env(), **tmux.show_env(body.session)}
+    env = {**tmux.show_env(fresh=True), **tmux.show_env(body.session, fresh=True)}
     if profile:
         env[accounts.ENV["claude"]] = "" if profile["default"] else profile["dir"]
     config = plan_usage.home("claude", env)
@@ -2843,7 +2891,7 @@ def _require(ok: object, status: int, why: str) -> None:
 def _session_path(session: str) -> str | None:
     """The PATH a window in `session` inherits: the session's own, if it sets one, else the
     tmux server's; None if unknown."""
-    env = tmux.show_env(session)
+    env = tmux.show_env(session, fresh=True)
     return env["PATH"] if "PATH" in env else tmux.server_path()
 
 
@@ -3480,6 +3528,11 @@ if _scratch_dir:
         states, profiles, _style, pane_of = _who()
         return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
 
+    def _scratch_listing(*, archived: bool = False) -> list[dict]:
+        if idx := _scratch_index():
+            return idx.listing(archived=archived)
+        return scratch.listing(Path(_scratch_dir), archived=archived)
+
     @app.get("/scratch/", include_in_schema=False)
     async def scratch_listing(archived: str | None = None, seen: str | None = None) -> Response:
         """The gallery of scratch's folders (openbus/scratch.py), ahead of the mount;
@@ -3488,15 +3541,17 @@ if _scratch_dir:
         sandbox of every /scratch/ page (no same origin, connect-src 'none'). Opening it
         to fetches would need CORS for the opaque origin "null", which every agent page
         shares, or the app's own origin, for a page that renders agent-written text."""
+        is_archived = archived is not None
         if seen is not None:
-            now = await asyncio.to_thread(lambda: scratch.tag(scratch.listing(
-                Path(_scratch_dir), archived=archived is not None), list(app.state.watcher.states)))
+            now = await asyncio.to_thread(lambda: scratch.tag(
+                _scratch_listing(archived=is_archived), list(app.state.watcher.states)))
             return Response(None, 204) if seen == now else Response(
                 _PIXEL, media_type="image/gif")
         return HTMLResponse(await asyncio.to_thread(lambda: scratch.page(
             Path(_scratch_dir), *_who(), _sidecars,
             "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS,
-            archived=archived is not None, publishing=scratch_publish.configured())))
+            archived=is_archived, publishing=scratch_publish.configured(),
+            listed=_scratch_listing(archived=is_archived))))
 
     _PIXEL = bytes.fromhex("47494638396101000100000000002c00000000010001000002024401003b")
 
@@ -3520,7 +3575,7 @@ if _scratch_dir:
                 return {"done": done}
             # deleted, a published folder's copy goes too, unless a live one of its name has it
             gone = {n for n in body.names if body.action == "delete" and scratch_publish.hosted(
-                n) and not (scratch.named(root, n) or {}).get("publish")}
+                n) and not (scratch.named(root, n, fresh=True) or {}).get("publish")}
             done = scratch.act(root, body.action, body.names)
             scratch_sidecars.forget(done)
             for name in gone.intersection(done):
@@ -3616,12 +3671,21 @@ def _visited(kind: str, key: str) -> None:
 RECENT = 5  # rows in the ☰ drawer's Recent, and its scratch
 
 
+def _scratch_index() -> ScratchIndex | None:
+    """The live ScratchIndex for `_scratch_dir` while the daemon's watcher is mounted."""
+    idx = getattr(app.state, "scratch_index", None)
+    return idx if idx is not None and _scratch_dir and idx.root == Path(_scratch_dir) else None
+
+
 def _recent_scratch(n: int = RECENT) -> list[dict]:
     """The scratch pages last opened or changed, newest first (scratch.opened)."""
+    if not _scratch_dir:
+        return []
     history = getattr(app.state, "history", None)
     seen = history.visits("scratch") if history else []
-    return scratch.opened(Path(_scratch_dir), seen, n,
-                          app.state.watcher.states) if _scratch_dir else []
+    if idx := _scratch_index():
+        return idx.opened(seen, n, app.state.watcher.states)
+    return scratch.opened(Path(_scratch_dir), seen, n, app.state.watcher.states)
 
 
 @app.get("/api/recent")

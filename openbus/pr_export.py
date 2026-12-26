@@ -7,7 +7,8 @@ github_prs.csv ends its last row with a newline (csv's own), and one that doesn'
 half written.
 
 TMUXRC_PR_EXPORT says where they are: a folder, or gs://bucket/prefix. It is read while someone
-looks at the page, and for the titles the watcher puts on panes, and only once it has changed."""
+looks at the page, for the titles the watcher puts on panes and every five minutes for the merge
+nudge (merge_nudge.py), and only once it has changed."""
 from __future__ import annotations
 
 import csv
@@ -19,11 +20,12 @@ import threading
 import time
 from collections.abc import Iterator
 from datetime import datetime
-from functools import cache
+from functools import cache, lru_cache
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
 
-from . import accounts
+from . import accounts, scratch_markdown
 
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
@@ -251,6 +253,64 @@ def impact(body: str) -> list[dict] | None:
             for name, word, why, _ in rows]
 
 
+class _Opening(HTMLParser):
+    """The text of a page's first paragraph that has some, outside quotes, folds, tables,
+    code blocks, callouts and footnote marks."""
+
+    # A div folds as a callout or footnotes, a sup as a footnote mark (another is a power, ^).
+    FOLDS = ("blockquote", "details", "table", "pre", "sup", "div")
+    # The tags whose start ends an open <p> (the HTML standard's list).
+    BLOCKS = frozenset((
+        "address", "article", "aside", "blockquote", "center", "dd", "details", "dialog", "dir",
+        "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3",
+        "h4", "h5", "h6", "header", "hgroup", "hr", "li", "listing", "main", "menu", "nav", "ol",
+        "p", "plaintext", "pre", "search", "section", "summary", "table", "ul", "xmp"))
+
+    def __init__(self):
+        super().__init__()
+        self.said, self.folds, self.inside, self.done = [], [], False, False
+        self.powers = []  # where each open sup's text starts in `said`, None for a hidden one
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.BLOCKS:
+            self.handle_endtag("p")
+        if tag in self.FOLDS:
+            got = {k: v or "" for k, v in attrs}
+            kinds = set(got.get("class", "").split())
+            self.folds.append({"div": bool({"admonition", "footnote"} & kinds),
+                               "sup": got.get("id", "").startswith("fnref")}.get(tag, True))
+        shown = self.inside and not any(self.folds)
+        if shown and tag in ("br", "sup"):
+            self.said.append(" " if tag == "br" else "^")
+        self.powers += [len(self.said) if shown else None] if tag == "sup" else []
+        self.inside = self.inside or (tag == "p" and not any(self.folds) and not self.done)
+
+    def handle_endtag(self, tag):
+        if tag in self.FOLDS and self.folds:
+            self.folds.pop()
+        if tag == "sup" and self.powers and (at := self.powers.pop()) is not None:  # 2^(n + 1)
+            power = "".join(self.said[at:])
+            self.said[at:] = [power if power.isalnum() else f"({power})"]
+        if tag == "p" and self.inside:  # one with no text (a screenshot) is passed over
+            self.inside, self.done = False, bool("".join(self.said).strip())
+
+    def handle_data(self, data):
+        if self.inside and not any(self.folds):
+            self.said.append(data)
+
+
+@lru_cache(maxsize=256)  # the export is read again on each change, mostly the same bodies
+def summary(body: str) -> str:
+    """A description's opening paragraph, the one sentence of what the user will notice
+    (AGENTS.md has each open so): rendered as scratch renders Markdown, GitHub's way,
+    and its first paragraph with text, so headings, comments, code, quotes and folds are
+    passed over. Rendered whole, off the export's lock (pull_requests.facts), so a link or
+    footnote defined at the end still reads as prose."""
+    opening = _Opening()
+    opening.feed(scratch_markdown.convert(body)[1])
+    return " ".join("".join(opening.said).split())[:300]
+
+
 def moved(comment: str) -> list[str]:
     """The screenshots CI says a pull request moved, the largest change first (a new or resized
     one is a whole one); [] when it moved none."""
@@ -300,6 +360,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
             total, resolved = r["pr_review_thread_count"], r["pr_resolved_thread_count"]
             prs[repo.lower(), int(r["pr_number"])] = {
                 "repo": repo, "number": int(r["pr_number"]), "title": r["pr_title"],
+                "body": r.get("pr_body") or "",  # an older export has none
                 "url": r["pr_url"], "state": r["pr_state"],
                 "author": r["pr_author"], "draft": r["pr_is_draft"] == "True",
                 "branch": r["pr_head_branch"], "base": r["pr_base_branch"],

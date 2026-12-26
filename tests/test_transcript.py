@@ -1,17 +1,21 @@
 """transcript.last_reply: the agent's latest message in its current turn, read from a
 Claude or Codex session file located from the pane."""
 
+import concurrent.futures
+import contextvars
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from openbus import transcript
+from openbus import plan_usage, transcript
 from openbus.tmux import Pane
 
 SID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
@@ -278,3 +282,528 @@ def test_codex_model_from_its_latest_turn_context(homes, monkeypatch):
                   context("gpt-6.1-sol")])
     assert transcript.model(_pane("7"), status) == "gpt-6.1-sol"  # Codex shows its id as is
     assert transcript.turn_live(_pane("7"), status) is True  # one read serves both
+
+
+def test_codex_rollout_index_scans_only_today_on_new_session(tmp_path, monkeypatch):
+    home = tmp_path / "codex"
+    tid_a = "11111111-2222-4333-8444-555555555555"
+    tid_b = "22222222-3333-4444-8555-666666666666"
+    tid_c = "33333333-4444-4555-8666-777777777777"
+    missing = "44444444-5555-4666-8777-888888888888"
+    monkeypatch.setattr(transcript.time, "strftime", lambda fmt: "2026/10/10")
+    hist1 = home / "sessions/2020/01/05"
+    hist2 = home / "sessions/2020/01/06"
+    old_a = hist1 / f"rollout-2020-01-05T09-00-00-{tid_a}.jsonl"
+    _write(old_a, [])
+    hist2.mkdir(parents=True)
+
+    assert transcript._codex_rollout(home, tid_a) == old_a
+
+    scanned: list[Path] = []
+    real_scandir = os.scandir
+
+    def spy_scandir(path):
+        scanned.append(Path(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", spy_scandir)
+
+    # A new session in today's folder scans only today, never historical date folders.
+    today = home / "sessions/2026/10/10"
+    today_b = today / f"rollout-2026-10-10T10-00-00-{tid_b}.jsonl"
+    _write(today_b, [])
+    assert transcript._codex_rollout(home, tid_a) == old_a
+    assert transcript._codex_rollout(home, tid_b) == today_b
+    assert scanned == [today]
+
+    # Steady state with today unchanged scans nothing.
+    scanned.clear()
+    assert transcript._codex_rollout(home, tid_a) == old_a
+    assert transcript._codex_rollout(home, tid_b) == today_b
+    assert scanned == []
+
+    # A brand-new thread added to a historical dir is found without rescanning untouched days.
+    hist_c = hist2 / f"rollout-2020-01-06T12-00-00-{tid_c}.jsonl"
+    _write(hist_c, [])
+    st = hist2.stat()
+    os.utime(hist2, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    assert transcript._codex_rollout(home, tid_c) == hist_c
+    assert hist1 not in scanned
+    assert hist2 in scanned
+
+    # An absent thread is negative-cached so repeated lookups do not rescan.
+    assert transcript._codex_rollout(home, missing) is None
+    scanned.clear()
+    assert transcript._codex_rollout(home, missing) is None
+    assert scanned == []
+
+
+def test_codex_rollout_index_resume_midnight_and_deletion(tmp_path, monkeypatch):
+    home = tmp_path / "codex"
+    tid_a = "55555555-6666-4777-8888-999999999999"
+    tid_late = "66666666-7777-4888-8999-aaaaaaaaaaaa"
+    tid_next = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+    clock = ["2020/01/06"]
+    monkeypatch.setattr(transcript.time, "strftime", lambda fmt: clock[0])
+
+    old_a = home / f"sessions/2020/01/05/rollout-2020-01-05T09-00-00-{tid_a}.jsonl"
+    _write(old_a, [])
+    assert transcript._codex_rollout(home, tid_a) == old_a
+
+    # Resumed in today's folder: supersedes the older rollout.
+    day6 = home / "sessions/2020/01/06"
+    resumed_a = day6 / f"rollout-2020-01-06T10-00-00-{tid_a}_0001.jsonl"
+    _write(resumed_a, [])
+    assert transcript._codex_rollout(home, tid_a) == resumed_a
+
+    # Midnight rollover: rollouts written to yesterday's dir just before midnight (both a
+    # newer segment of an already-indexed thread and a new thread) are picked up when the
+    # clock advances, even when the first post-midnight lookup is the known thread.
+    resumed_a_late = day6 / f"rollout-2020-01-06T23-59-58-{tid_a}_0002.jsonl"
+    late = day6 / f"rollout-2020-01-06T23-59-59-{tid_late}.jsonl"
+    _write(resumed_a_late, [])
+    _write(late, [])
+    st = day6.stat()
+    os.utime(day6, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    clock[0] = "2020/01/07"
+    day7 = home / "sessions/2020/01/07"
+    day7_file = day7 / f"rollout-2020-01-07T00-00-02-{tid_next}.jsonl"
+    _write(day7_file, [])
+    assert transcript._codex_rollout(home, tid_a) == resumed_a_late
+    assert transcript._codex_rollout(home, tid_late) == late
+    assert transcript._codex_rollout(home, tid_next) == day7_file
+
+    # Deleting the resumed files falls back to the older rollout; deleting that yields None.
+    resumed_a_late.unlink()
+    assert transcript._codex_rollout(home, tid_a) == resumed_a
+    resumed_a.unlink()
+    assert transcript._codex_rollout(home, tid_a) == old_a
+    old_a.unlink()
+    assert transcript._codex_rollout(home, tid_a) is None
+
+    # cache_clear drops the index so a newer historical segment added off-today is loaded.
+    day6_newer = day6 / f"rollout-2020-01-06T23-59-59-{tid_late}_2.jsonl"
+    _write(day6_newer, [])
+    st = day6.stat()
+    os.utime(day6, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    assert transcript._codex_rollout(home, tid_late) == late
+    transcript._codex_rollout.cache_clear()
+    assert transcript._codex_rollout(home, tid_late) == day6_newer
+
+
+def test_codex_rollout_index_imports_errors_and_broken_links(tmp_path, monkeypatch):
+    home = tmp_path / "codex"
+    tid_known = "12121212-3434-4565-8787-909090909090"
+    tid_imported = "23232323-4545-4676-8898-a1a1a1a1a1a1"
+    tid_retry = "34343434-5656-4787-89a9-b2b2b2b2b2b2"
+    tid_sibling = "45454545-6767-4898-8aba-c3c3c3c3c3c3"
+    now = [100.0]
+    monkeypatch.setattr(transcript.time, "strftime", lambda fmt: "2026/10/10")
+    monkeypatch.setattr(transcript.time, "monotonic", lambda: now[0])
+
+    hist1 = home / "sessions/2020/01/05"
+    hist_clean = home / "sessions/2020/01/06"
+    hist_link = home / "sessions/2020/01/09"
+    old_known = hist1 / f"rollout-2020-01-05T09-00-00-{tid_known}.jsonl"
+    _write(old_known, [])
+    hist_clean.mkdir(parents=True)
+    hist_link.mkdir(parents=True)
+
+    # Broken symlink in its own folder must never shadow a valid rollout, while hist_clean
+    # scans cleanly and has its stamp recorded.
+    target = tmp_path / "returned-target.jsonl"
+    broken = hist_link / f"rollout-2020-01-09T12-00-00-{tid_known}_9.jsonl"
+    broken.symlink_to(target)
+    assert transcript._codex_rollout(home, tid_known) == old_known
+    assert transcript._codex_rollout(home, tid_imported) is None
+
+    # After the periodic refresh window, imports into a previously-clean historical folder
+    # update both known threads and previously-missing threads via its changed mtime.
+    newer_known = hist_clean / f"rollout-2020-01-06T10-00-00-{tid_known}_2.jsonl"
+    imported = hist_clean / f"rollout-2020-01-06T11-00-00-{tid_imported}.jsonl"
+    _write(newer_known, [])
+    _write(imported, [])
+    st = hist_clean.stat()
+    os.utime(hist_clean, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    now[0] += transcript._HISTORY_REFRESH_S
+    assert transcript._codex_rollout(home, tid_known) == newer_known
+    assert transcript._codex_rollout(home, tid_imported) == imported
+
+    # When the broken symlink's target returns, periodic refresh discovers it without a dir mtime
+    # bump because hist_link was not marked clean while the dangling symlink existed.
+    _write(target, [])
+    now[0] += transcript._HISTORY_REFRESH_S
+    assert transcript._codex_rollout(home, tid_known) == broken
+
+    # One unreadable entry yielded first must not hide other valid rollouts in the same day dir.
+    hist4 = home / "sessions/2020/01/08"
+    good_sibling = hist4 / f"rollout-2020-01-08T10-00-00-{tid_sibling}.jsonl"
+    _write(good_sibling, [])
+    bad_name = f"rollout-2020-01-08T09-00-00-{tid_known}_bad.jsonl"
+    _write(hist4 / bad_name, [])
+    real_scandir = os.scandir
+
+    class _BadEntry:
+        name = bad_name
+        path = str(hist4 / bad_name)
+
+        def is_file(self, *, follow_symlinks=True):
+            raise PermissionError("unreadable link")
+
+    class _WrappedScan:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            entries = list(self._inner.__enter__())
+            return [_BadEntry(), *(e for e in entries if e.name != bad_name)]
+
+        def __exit__(self, *args):
+            return self._inner.__exit__(*args)
+
+    # A transient OSError scanning a folder is retried on the periodic schedule, not every tick.
+    hist3 = home / "sessions/2020/01/07"
+    retry_file = hist3 / f"rollout-2020-01-07T09-00-00-{tid_retry}.jsonl"
+    _write(retry_file, [])
+    fail = [True]
+    hist3_attempts = [0]
+
+    def flaky_scandir(path):
+        p = Path(path)
+        if p == hist4:
+            return _WrappedScan(real_scandir(path))
+        if p == hist3:
+            hist3_attempts[0] += 1
+            if fail[0]:
+                raise PermissionError("transient")
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", flaky_scandir)
+    assert transcript._codex_rollout(home, tid_sibling) == good_sibling
+    assert transcript._codex_rollout(home, tid_retry) is None
+    before_repeat = hist3_attempts[0]
+    assert transcript._codex_rollout(home, tid_retry) is None
+    assert hist3_attempts[0] == before_repeat  # gated until the refresh interval elapses
+    fail[0] = False
+    now[0] += transcript._HISTORY_REFRESH_S
+    assert transcript._codex_rollout(home, tid_retry) == retry_file
+
+    # An OSError from path.exists() degrades cleanly to None instead of raising.
+    real_exists = Path.exists
+
+    def denied_exists(self):
+        if self == retry_file:
+            raise PermissionError("denied")
+        return real_exists(self)
+
+    monkeypatch.setattr(Path, "exists", denied_exists)
+    assert transcript._codex_rollout(home, tid_retry) is None
+
+    # Eviction removes only the least-recently-used home, keeping active homes cached.
+    transcript._codex_rollout.cache_clear()
+    homes = [tmp_path / f"acct-{i}" for i in range(65)]
+    for h in homes[:64]:
+        transcript._codex_rollout(h, tid_known)
+    transcript._codex_rollout(homes[0], tid_known)  # refresh acct-0 so acct-1 is LRU
+    transcript._codex_rollout(homes[64], tid_known)
+    assert homes[0] in transcript._rollouts
+    assert homes[1] not in transcript._rollouts
+    assert homes[64] in transcript._rollouts
+    assert len(transcript._rollouts) == 64
+
+
+def test_codex_rollout_index_concurrent_lookups(tmp_path, monkeypatch):
+    home = tmp_path / "codex"
+    monkeypatch.setattr(transcript.time, "strftime", lambda fmt: "2026/10/10")
+    today = home / "sessions/2026/10/10"
+    stable = {}
+    for i in range(6):
+        tid = f"0000000{i}-1111-4222-8333-444444444444"
+        path = home / f"sessions/2020/01/0{i + 1}/rollout-2020-01-0{i + 1}T09-00-00-{tid}.jsonl"
+        _write(path, [])
+        stable[tid] = path
+    churn_tid = "99999999-1111-4222-8333-444444444444"
+
+    def reader(tid: str, expected: Path) -> None:
+        for _ in range(40):
+            assert transcript._codex_rollout(home, tid) == expected
+
+    def writer() -> None:
+        for n in range(15):
+            extra = today / f"rollout-2026-10-10T10-00-{n:02d}-{churn_tid}_{n}.jsonl"
+            _write(extra, [])
+            st = today.stat()
+            os.utime(today, ns=(st.st_atime_ns, st.st_mtime_ns + (n + 1) * 1_000_000))
+            got = transcript._codex_rollout(home, churn_tid)
+            assert got is not None and got.exists()
+            extra.unlink()
+            transcript._codex_rollout(home, churn_tid)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        futs = [pool.submit(reader, tid, path) for tid, path in stable.items()]
+        futs.append(pool.submit(writer))
+        for fut in futs:
+            fut.result()
+
+
+def test_rollout_thread_parses_known_filename_shapes():
+    seg = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    assert transcript._rollout_thread(f"rollout-2026-10-09T09-00-00-{SID}.jsonl") == SID
+    assert transcript._rollout_thread(f"rollout-2026-10-09T09-00-00-{SID}_{seg}.jsonl") == SID
+    assert transcript._rollout_thread(f"rollout-2026-10-09T09-00-{SID}.jsonl") == SID
+    assert transcript._rollout_thread("rollout-2-t7.jsonl") == "t7"
+    assert transcript._rollout_thread("rollout-2026-01-01T09-00-00-t1_1.jsonl") == "t1"
+    assert transcript._rollout_thread("rollout-x.jsonl") is None
+    assert transcript._rollout_thread("other-2026-10-09T09-00-00-t1.jsonl") is None
+def test_read_pane_resolves_claude_and_codex_once(homes, monkeypatch):
+    """Watcher._read_pane asks for reply, live turn, turn token and model together: resolve
+    the pane's transcript once rather than four times."""
+    pane = _pane(str(os.getppid()))
+    _write(homes / f"claude/sessions/{os.getpid()}.json", [_registration()])
+    cpath = homes / f"claude/projects/-x/{SID}.jsonl"
+    _write(cpath, [
+        _say("user", "bake bread"),
+        {"type": "assistant", "message": {"role": "assistant", "model": "claude-opus-5-5",
+                                          "content": [{"type": "text", "text": "Baked."}]}},
+    ])
+    calls = {"claude": 0, "codex": 0, "follow": 0}
+    real_claude, real_codex = transcript.claude_session, transcript.codex_session
+    real_follow = transcript._follow
+    monkeypatch.setattr(transcript, "claude_session",
+                        lambda p: (calls.__setitem__("claude", calls["claude"] + 1),
+                                   real_claude(p))[1])
+    monkeypatch.setattr(transcript, "codex_session",
+                        lambda p, t: (calls.__setitem__("codex", calls["codex"] + 1),
+                                      real_codex(p, t))[1])
+    monkeypatch.setattr(transcript, "_follow",
+                        lambda p: (calls.__setitem__("follow", calls["follow"] + 1),
+                                   real_follow(p))[1])
+
+    state = transcript.read_pane(pane, "")
+    assert state == transcript.PaneTranscript("Baked.", None, transcript._turn(
+        cpath, transcript._stamp(cpath)), "Opus 5.5")
+    assert calls == {"claude": 1, "codex": 1, "follow": 0}
+
+    # Codex pane: checks Claude once, Codex once, and follows the rollout once for both
+    # turn_live and model.
+    monkeypatch.setattr(transcript, "_programs", lambda pid: {"codex"} if pid == "7" else set())
+    xpath = homes / f"codex/sessions/2026/10/09/rollout-2026-10-09T09-00-00-{SID}.jsonl"
+    status = f"› Ask Codex to do anything\n  {SID} · GPT-6…"
+    _write(xpath, [
+        {"type": "turn_context", "payload": {"cwd": "/x", "model": "gpt-6.1-sol"}},
+        {"type": "event_msg", "payload": {"type": "task_started"}},
+        {"type": "event_msg", "payload": {"type": "agent_message", "message": "Rising."}},
+    ])
+    calls.update(claude=0, codex=0, follow=0)
+    xstate = transcript.read_pane(_pane("7"), status)
+    assert (xstate.reply, xstate.turn_live, xstate.model) == ("Rising.", True, "gpt-6.1-sol")
+    assert xstate.turn == transcript._turn(xpath, transcript._stamp(xpath))
+    assert calls == {"claude": 1, "codex": 1, "follow": 1}
+
+    # Suspended Claude behind active Codex in the same pane still reports Codex's turn_live.
+    monkeypatch.setattr(transcript, "_programs",
+                        lambda pid: {"codex"} if pid in ("7", str(os.getppid())) else set())
+    calls.update(claude=0, codex=0, follow=0)
+    both = transcript.read_pane(pane, status)
+    assert both == transcript.PaneTranscript(
+        "Baked.", turn_live=True, turn=transcript._turn(cpath, transcript._stamp(cpath)),
+        model="Opus 5.5")
+    assert calls == {"claude": 1, "codex": 1, "follow": 1}
+
+    # A non-agent pane checks Claude once and Codex once.
+    calls.update(claude=0, codex=0, follow=0)
+    assert transcript.read_pane(_pane("999999999"), "") == (None, None, None, None)
+    assert calls == {"claude": 1, "codex": 1, "follow": 0}
+
+    # Monkeypatching an individual reader still takes effect through read_pane.
+    monkeypatch.setattr(transcript, "model", lambda _p, _t: "Custom 1")
+    assert transcript.read_pane(_pane("999999999"), "").model == "Custom 1"
+
+
+def test_session_scan_shares_one_directory_scan_across_panes_and_threads(homes, monkeypatch):
+    """During a watcher tick, every pane shares one scan of claude/sessions per config dir,
+    while live process checks still run per pane and the next tick picks up new files."""
+    pid = os.getpid()
+    sessions_dir = homes / "claude/sessions"
+    _write(sessions_dir / f"{pid}.json", [_registration()])
+    path = homes / f"claude/projects/-x/{SID}.jsonl"
+    _write(path, [_say("assistant", "ready")])
+    scans, reads, globs = [], [], []
+    real_scandir, real_read, real_glob = os.scandir, Path.read_text, Path.glob
+
+    def spy_scandir(p):
+        if Path(p) == sessions_dir:
+            scans.append(Path(p))
+        return real_scandir(p)
+
+    monkeypatch.setattr(os, "scandir", spy_scandir)
+    monkeypatch.setattr(Path, "read_text", lambda p, **k: reads.append(p) or real_read(p, **k))
+    monkeypatch.setattr(Path, "glob", lambda p, g: globs.append(g) or real_glob(p, g))
+
+    panes = [_pane(str(os.getppid())), *(_pane(str(900000 + i)) for i in range(15))]
+    with transcript.session_scan(), ThreadPoolExecutor(max_workers=6) as pool:
+        futures = [pool.submit(contextvars.copy_context().run, transcript._claude_file, p)
+                   for p in panes]
+        results = [f.result() for f in futures]
+    assert results[0] == path and all(r is None for r in results[1:])
+    assert (len(scans), len(reads), len(globs)) == (1, 1, 1)
+
+    # A brand-new session written after tick 1 is discovered on tick 2.
+    sid2, pid2 = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", 880002
+    path2 = homes / f"claude/projects/-x/{sid2}.jsonl"
+    _write(path2, [_say("assistant", "second")])
+    with transcript.session_scan():
+        assert transcript._claude_file(_pane("880001")) is None
+    _write(sessions_dir / f"{pid2}.json",
+           [{"pid": pid2, "sessionId": sid2, "procStart": "start2"}])
+    real_started, real_ancestors = transcript._started, transcript.tmux.ancestors
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(transcript, "_started",
+                   lambda p: "start2" if p == pid2 else real_started(p))
+        mp.setattr(transcript.tmux, "ancestors",
+                   lambda p: [p, 880001] if p == pid2 else real_ancestors(p))
+        with transcript.session_scan():
+            assert transcript._claude_file(_pane("880001")) == path2
+    (sessions_dir / f"{pid2}.json").unlink()
+
+    # A transient /proc ancestry failure on a brand-new registration's very first lookup
+    # must not be cached: the next scan finds it without rewriting the registration file.
+    sid3, pid3 = "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f", 880003
+    path3 = homes / f"claude/projects/-x/{sid3}.jsonl"
+    _write(path3, [_say("assistant", "recovered")])
+    _write(sessions_dir / f"{pid3}.json",
+           [{"pid": pid3, "sessionId": sid3, "procStart": "start3"}])
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(transcript, "_started",
+                   lambda p: "start3" if p == pid3 else real_started(p))
+        mp.setattr(transcript.tmux, "ancestors",
+                   lambda p: [p] if p == pid3 else real_ancestors(p))
+        with transcript.session_scan():
+            assert transcript._claude_file(_pane("880004")) is None
+        mp.setattr(transcript.tmux, "ancestors",
+                   lambda p: [p, 880004] if p == pid3 else real_ancestors(p))
+        with transcript.session_scan():
+            assert transcript._claude_file(_pane("880004")) == path3
+    (sessions_dir / f"{pid3}.json").unlink()
+
+    # An exited or reparented process is still dropped inside a cached scan.
+    with transcript.session_scan():
+        assert transcript._claude_file(panes[0]) == path
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(transcript, "_started", lambda _pid: None)
+            assert transcript._claude_file(panes[0]) is None
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(transcript.tmux, "ancestors", lambda _pid: [])
+            assert transcript._claude_file(panes[0]) is None
+
+    # A moved or temporarily inaccessible cached transcript path falls back to glob.
+    moved = homes / f"claude/projects/-y/{SID}.jsonl"
+    moved.parent.mkdir()
+    path.rename(moved)
+    assert transcript._claude_file(panes[0]) == moved
+    real_exists, denied = Path.exists, [False]
+    globs_before = len(globs)
+    with pytest.MonkeyPatch.context() as mp:
+        def deny_once(p):
+            if p == moved and not denied[0]:
+                denied[0] = True
+                raise PermissionError("denied")
+            return real_exists(p)
+        mp.setattr(Path, "exists", deny_once)
+        assert transcript._claude_file(panes[0]) == moved
+        assert denied[0] and len(globs) == globs_before + 1
+
+    # Empty or non-numeric pids skip _home entirely.
+    monkeypatch.setattr(transcript, "_home", lambda *_: (_ for _ in ()).throw(AssertionError()))
+    assert transcript.claude_session(_pane("")) is None
+    assert transcript.claude_session(_pane("not-a-pid")) is None
+
+
+def test_reused_pid_registration_and_failed_scan_recovery(homes, monkeypatch):
+    """Overwriting a registration for a reused pid under another pane is seen on the next
+    look, transient read errors are not cached, and a failing scan wakes a blocked waiter."""
+    pid, above = os.getpid(), [70]
+    file = homes / f"claude/sessions/{pid}.json"
+    _write(file, [{**_registration(), "pid": str(pid)}])
+    monkeypatch.setattr(transcript.tmux, "ancestors", lambda p: [p, *above])
+
+    # A transient OSError reading a registration is retried on the next call (not cached).
+    real_read, failed_once = Path.read_text, [False]
+
+    def flaky_read(p, **kw):
+        if p == file and not failed_once[0]:
+            failed_once[0] = True
+            raise OSError("transient read error")
+        return real_read(p, **kw)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, "read_text", flaky_read)
+        assert transcript.claude_session(_pane("70")) is None
+        assert transcript.claude_session(_pane("70"))["pid"] == str(pid)
+
+    # A damaged registration file with invalid UTF-8 is skipped without breaking valid ones.
+    bad = homes / "claude/sessions/damaged.json"
+    bad.write_bytes(b"\xff\xfe\x00not-utf8")
+    assert transcript.claude_session(_pane("70"))["pid"] == str(pid)
+    bad.unlink()
+
+    assert transcript.claude_session(_pane("80")) is None
+    above[:] = [80]
+    assert transcript.claude_session(_pane("70")) is None
+    file.write_text(json.dumps({**_registration(), "status": "busy"}), encoding="utf-8")
+    assert transcript.claude_session(_pane("80"))["pid"] == pid
+    assert transcript.claude_session(_pane("70")) is None
+
+    # If the first thread's scan fails while a second thread is blocked waiting on it,
+    # the waiter wakes and retries cleanly without deadlocking or poisoning the scope.
+    entered, waiter_blocked, release = threading.Event(), threading.Event(), threading.Event()
+    calls, real_scan = [0], transcript._scan_sessions
+
+    def flaky_scan(claude):
+        calls[0] += 1
+        if calls[0] == 1:
+            entered.set()
+            assert release.wait(timeout=5)
+            raise RuntimeError("transient")
+        return real_scan(claude)
+
+    monkeypatch.setattr(transcript, "_scan_sessions", flaky_scan)
+    with transcript.session_scan(), ThreadPoolExecutor(max_workers=2) as pool:
+        scope = transcript._scan_scope.get()
+        f1 = pool.submit(contextvars.copy_context().run, transcript.claude_session, _pane("80"))
+        assert entered.wait(timeout=5)
+        inflight = scope._inflight[homes / "claude"]
+        real_wait, woke = inflight.wait, []
+
+        def track_wait(timeout=None):
+            waiter_blocked.set()
+            notified = real_wait(5 if timeout is None else timeout)
+            woke.append(notified)
+            return notified
+
+        monkeypatch.setattr(inflight, "wait", track_wait)
+        f2 = pool.submit(contextvars.copy_context().run, transcript.claude_session, _pane("80"))
+        assert waiter_blocked.wait(timeout=5)
+        release.set()
+        with pytest.raises(RuntimeError, match="transient"):
+            f1.result(timeout=5)
+        assert f2.result(timeout=5)["pid"] == pid
+        assert woke == [True]
+
+
+def test_plan_usage_agent_short_circuits_on_first_match(monkeypatch):
+    walked, programs = [], []
+
+    def fake_processes(_pid):
+        for p in ("10", "11", "12"):
+            walked.append(p)
+            yield p
+
+    monkeypatch.setattr(plan_usage.tmux, "processes", fake_processes)
+    monkeypatch.setattr(plan_usage.tmux, "proc_read",
+                        lambda p, name: "claude\n" if (p, name) == ("11", "comm") else "bash\n")
+    monkeypatch.setattr(plan_usage.tmux, "program",
+                        lambda p: programs.append(p) or "bash")
+    assert plan_usage._agent("10", "claude") == "11"
+    assert walked == ["10", "11"]  # stopped before descendant 12
+    assert programs == ["10"]  # skipped cmdline read once comm matched "claude"
