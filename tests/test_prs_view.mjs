@@ -352,3 +352,20 @@ test("the folded sidebar shows the merge nudge as an icon that fits, with its wo
     assert.ok(x >= 0 && x + width <= 60, `${x} + ${width}`);
   } finally { await demo.close(); }
 });
+
+test("with anything outstanding, Merge anyway lists it above and sends it with the head the user saw", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.PHONE, "light", "#view=prs");
+    await page.click('.prs-view [data-group="more"] summary');
+    const line = page.locator(".prs-view article", { hasText: "#409" });
+    await line.locator("[data-pr-open]").click();
+    assert.match(await line.locator(".pr-checks.out").textContent(), /4 unresolved threads.*qs-review found 4 to fix \(4 P2\), but hasn't seen the last 2 commits/);
+    await line.locator(".pr-finding summary").first().click();
+    assert.match(await line.locator(".pr-finding[open]").textContent(), /units it reserved stay held.*the thread on GitHub/);
+    assert.equal(await line.getByRole("button", { name: "Merge", exact: true }).count(), 0);
+    await line.getByRole("button", { name: "Merge anyway" }).click();
+    assert.match(await page.textContent("#send-what"), /^Send "merge https:.*\/409 with --match-head-commit 0{37}199 anyway: I have seen what is outstanding \(4 unresolved threads; qs-review found 4 to fix \(4 P2\), but hasn't seen the last 2 commits\) and want it merged as it is"/);
+    await page.click("#send-cancel");
+  } finally { await demo.close(); }
+});

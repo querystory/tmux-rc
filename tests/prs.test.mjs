@@ -143,5 +143,7 @@ test("what is outstanding before a merge: open threads, the latest findings by l
   assert.deepEqual(outstanding(clean).map(([, said]) => said), ["ready: reviewed and clean", "No unresolved threads", "qs-review clean on the latest commit", "CI: not in the export"]);
   assert.deepEqual(issues({ ...clean, threads: null, review: { qs: null, copilot: { behind: null } } }), ["Over 100 review threads; can't tell if all are resolved", "Copilot reviewed, on a commit unknown here (no clone)"]);
   assert.deepEqual(issues({ ...pr, state: "fix", why: "conflicts with main" }, { fix: "Needs a fix" }).slice(0, 2), ["Needs a fix: conflicts with main", "4 unresolved threads"]);
+  assert.deepEqual(issues({ ...clean, state: "fix", why: "4 unresolved threads", threads: 4, changes: ["ana"], review: { qs: { behind: 0, fix: true, findings: [] }, copilot: null } }),
+    ["4 unresolved threads", "Changes requested by ana", "qs-review's latest round isn't clean on the latest commit"]); // a blocker the why leaves out, and a round that can't be read
   assert.equal(outstanding({ state: "wait" }), null); // nothing known of it: no list
 });

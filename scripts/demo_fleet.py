@@ -551,8 +551,8 @@ PULL_TEST_DIFF = """@@ -8,3 +8,5 @@ def test_a_refund_that_fails(provider):
 +    refund(ORDER, provider, queue)
 +    assert queue.delays == [60]"""
 # What its reviews left outstanding (pull_requests.facts' review): every other one is clean on its
-# latest commit. 409 had a clean round, took two commits of fixes no review has seen since, and the
-# round run on them found four things to fix.
+# latest commit. 409's latest round found four things to fix; two commits since, no round has seen
+# whether they fixed them, and Copilot missed the last.
 def _finding(level, title, text, path, n):
     return {"level": level, "title": title, "text": text, "path": path,
             "url": f"https://{ORG}/shop-api/pull/409#discussion_r{n}"}

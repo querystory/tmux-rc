@@ -8,6 +8,7 @@ import queue
 import time
 from collections.abc import Iterator
 from contextlib import suppress
+from functools import lru_cache
 from pathlib import Path
 from threading import Event, Thread
 
@@ -39,6 +40,12 @@ def kind(path: str) -> str:
             or any(mark in name for mark in ("_test.", ".test.", ".spec.")):
         return "tests"
     return "docs" if "docs" in dirs or name.endswith((".md", ".mdx", ".rst")) else "code"
+
+
+@lru_cache(maxsize=4096)  # a commit's parents and tree never change
+def _clean_merge(at: str, tree: str, *parents: str) -> bool:
+    """Whether a merge commit's tree is just its parents merged."""
+    return (git(at, "merge-tree", "--write-tree", "--no-messages", *parents) or "").strip() == tree
 
 
 def running(root: Path) -> tuple[str, frozenset[str]] | None:
@@ -223,14 +230,14 @@ class Clones:
             area = path.partition("/")[0] if "/" in path else "the top folder"
             areas[area] = areas.get(area, 0) + lines[0] + lines[1]
         # The branch's own commits, newest first: a clean merge of the base changes nothing of
-        # it, where one of any other branch, or one that changes its tree, does.
+        # it, where one of any other branch (a parent not on the base), or one that changes its
+        # tree, does. One list of what the base lacks, and each merge's tree checked once ever.
+        mine = set((git(at, "rev-list", f"{base}..{head}") or "").split())
         own = [float(stamp) for stamp, tree, *parents in (
             line.split() for line in (git(at, "log", "--first-parent", "--format=%ct %T %P",
                                           f"{base}..{head}") or "").splitlines())
-            if len(parents) < 2 or any(git(at, "merge-base", "--is-ancestor", p, base) is None
-                                       for p in parents[1:])
-            or (git(at, "merge-tree", "--write-tree", "--no-messages", *parents) or "").strip()
-            != tree]
+            if len(parents) < 2 or mine.intersection(parents[1:])
+            or not _clean_merge(at, tree, *parents)]
         return {**changed, "head": head, "size": size, "own": own,
                 "wrote_at": max(own, default=0.0),
                 "flags": [flag for flag, has in FLAGS.items() if any(

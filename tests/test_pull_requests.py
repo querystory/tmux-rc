@@ -255,6 +255,20 @@ def test_a_round_cut_short_takes_it_out_of_ready(world):
     assert world.look()[1]["state"] == "fix"
 
 
+def test_the_latest_rounds_findings_reach_the_page_with_their_threads(world):
+    world.pane(1)
+    world.events = [event(1, at="2036-01-01T00:00:00Z", text=(
+        "<sub>Codex review, round 1: P0 0, P1 0, P2 1</sub>\n" + pr_export.QS_REVIEW)),
+        event(1, at="2036-01-01T00:00:01Z", event_type="review_commented", detail="beds/plan.py",
+              url=f"{link(1)}#discussion_r7", text="**[P2] Water the bed**\r\n\r\nIt dries.")]
+    world.write()
+    card = world.look()[1]
+    assert card["state"] == "fix"
+    assert card["review"]["qs"] == {"behind": 0, "fix": True, "findings": [
+        {"level": "P2", "title": "Water the bed", "text": "It dries.", "path": "beds/plan.py",
+         "url": f"{link(1)}#discussion_r7"}]}
+
+
 def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world):
     """No GitHub call: the export still says open, git says it landed."""
     world.pane(1, 2)

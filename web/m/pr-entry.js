@@ -44,18 +44,19 @@ export function plainPr({ href, text, state }, change, diffs) {
 // nothing of it. The export counts open threads but names only the latest qs-review round's
 // findings, and has no CI.
 const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here (no clone)" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
-export function outstanding({ state, why, threads, review }, words = {}) {
+export function outstanding({ state, why, threads, review, changes = [] }, words = {}) {
   if (!review) return null;
   const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];
   const levels = ["P0", "P1", "P2"].map((l) => [fix.filter((f) => f.level === l).length, l]).filter(([n]) => n).map((x) => x.join(" ")).join(", ");
-  // Threads worded as the state's why (pull_requests.status), so a why that only repeats them goes.
-  const said = threads === null ? [true, "over 100 review threads; can't tell if all are resolved"] : [threads > 0, `${threads || "no"} unresolved thread${threads === 1 ? "" : "s"}`];
-  return [
-    ...why === said[1] ? [] : [[state !== "ready", `${words[state] || state}: ${why}`]],
-    [said[0], said[1][0].toUpperCase() + said[1].slice(1)],
-    ...qs ? [[qs.fix || qs.behind !== 0, `qs-review ${qs.fix ? `found ${fix.length ? `${fix.length} to fix (${levels})` : "something to fix"}` : "clean"}${seen(qs.behind)}`]] : [],
+  const round = !qs?.fix ? "qs-review clean" : fix.length ? `qs-review found ${fix.length} to fix (${levels})` : "qs-review's latest round isn't clean";
+  const lines = [
+    threads === null ? [true, "Over 100 review threads; can't tell if all are resolved"] : [threads > 0, `${threads || "No"} unresolved thread${threads === 1 ? "" : "s"}`],
+    ...changes.length ? [[true, `Changes requested by ${changes.join(", ")}`]] : [],
+    ...qs ? [[qs.fix || qs.behind !== 0, round + seen(qs.behind)]] : [],
     ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed${seen(copilot.behind)}`]] : [],
     [false, "CI: not in the export"]];
+  // The state's why first, unless a line below says it already (pull_requests.status words them alike).
+  return lines.some(([, line]) => line.toLowerCase() === why.toLowerCase()) ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
 }
 export const issues = (p, words) => (outstanding(p, words) || []).filter(([out]) => out).map(([, said]) => said);
 function checks(p, words) {

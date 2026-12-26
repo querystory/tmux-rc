@@ -108,7 +108,7 @@ def to_fix(text: str) -> bool:
 def finding(text: str) -> dict | None:
     """A review comment that is a qs-review finding: "**[P2] Its title**", then why. None for any
     other comment."""
-    head, _, why = text.partition("\n")
+    head, _, why = text.replace("\r\n", "\n").partition("\n")
     level, _, title = head.removeprefix("**[").removesuffix("**").partition("] ")
     if not (head.startswith("**[") and head.endswith("**") and level in (*LEVELS, "P3") and title):
         return None

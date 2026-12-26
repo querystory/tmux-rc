@@ -95,6 +95,12 @@ def unlisted(repo: str, number: int, title: str | None = None) -> dict:
             "at": "", "head": "", "since": 0, "people": {}, "unlisted": True}
 
 
+def changes(f: dict) -> list[str]:
+    """Who asked for changes and hasn't been asked to review again."""
+    return [who for who, said in f["people"].items()
+            if said == "CHANGES_REQUESTED" and who not in f.get("asked", ())]
+
+
 def status(f: dict) -> tuple[str, str]:
     """(state, why) of a PR (facts): the one open question is the user's to settle."""
     state, why = _status(f)
@@ -111,8 +117,7 @@ def _status(f: dict) -> tuple[str, str]:
     if f.get("unlisted"):
         return "wait", "not in the export yet"
     approved = [who for who, said in people.items() if said == "APPROVED"]
-    blocked = [who for who, said in people.items()
-               if said == "CHANGES_REQUESTED" and who not in f["asked"]]
+    blocked = changes(f)
     if f["draft"]:
         return "wait", "draft: its session is still building it"
     if f["conflicts"]:
@@ -369,7 +374,8 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
                     "state": state, "why": why, "group": group,
                     "stale": read["stale"].get(key[0]),  # its clone can't be fetched (Clones.stale)
                     "people": list(f["people"]), "threads": f.get("threads", 0),
-                    "review": f.get("review"), "draft": f.get("draft", False),
+                    "review": f.get("review"), "changes": changes(f),
+                    **{k: f.get(k, False) for k in ("draft", "conflicts")},
                     # Not before the index was read: a lister would pass for its session.
                     **(whose(f, read["openers"].get(key), panes, on_panes.get(key, (None,))[0])
                        if read["complete"] else {"pane": None, "session_id": None,
