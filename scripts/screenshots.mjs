@@ -65,7 +65,8 @@ const SHOTS = [
   // The Fleet graph (docs/design/fleet-graph.md): the Worktree lens wide, the default on a phone, under its bar.
   ["wide-graph", WIDE, "light", "#view=graph", (page) => page.click('.fg-lenses [data-lens="worktree"]')],
   ["mobile-graph", PHONE, "dark", "#view=graph"],
-  ["mobile-graph-history", PHONE, "light", "#view=graph", async (page) => { await page.click('.fg-modes button:has-text("History")'); await page.waitForSelector(".fg-stage circle"); }],
+  ["mobile-graph-history", PHONE, "light", "#view=graph", async (page) => { if (!await hasView(page, "/m/history-graph.js")) return SKIP; // a new shot, not a changed one
+    await loud(page.click('.fg-modes button:has-text("History")').then(() => page.waitForSelector(".fg-stage circle")), "History did not draw"); }],
   ["wide-prs", WIDE, "light", "#view=prs", prsView],
   ["mobile-prs", PHONE, "light", "#view=prs", prsView],
   ["wide-prs-select", WIDE, "light", "#view=prs", prsSelect], // select mode: two Ready lines ticked, and Merge 2

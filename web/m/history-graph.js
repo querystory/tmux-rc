@@ -9,32 +9,43 @@ const BOX = 40, GREEN = '#1f5c3a', SLATE = '#46536a';
 const radius = s => 1.6 + 1.05 * Math.log2(1 + s.size / 2e4); // the transcript's bytes, on a log scale
 const ago = t => { const d = Math.max(0, Date.now() / 1000 - t) / 86400; return d < 1 / 24 ? `${Math.max(1, Math.round(d * 1440))}m ago` : d < 1 ? `${Math.round(d * 24)}h ago` : `${Math.round(d)}d ago`; };
 const mb = n => n.size >= 1e6 ? `${(n.size / 1e6).toFixed(1)} MB` : `${Math.round(n.size / 1e3)} kB`;
+const runs = ns => ns.reduce((a, n) => a + n.runs, 0); // a folded loop of headless runs counts each run
 const span = days => days === 'All' ? 'all saved history' : `the last ${DAYS[days]} day${days === '1d' ? '' : 's'}`;
 
 // One request per range, kept ten minutes: the index moves slowly, and a poll redraws the card
-// every few seconds. `redraw` runs when it lands.
+// every few seconds. `redraw` runs when it lands; one that failed is tried again a minute later.
 const got = {};
 export function load(days, redraw) {
   const g = got[days] ||= { at: 0 };
   if (!g.busy && Date.now() - g.at > 6e5) {
     g.busy = true;
     fetch(`/api/history-graph?days=${DAYS[days]}`).then(r => r.ok ? r.json() : null).catch(() => null)
-      .then(data => { Object.assign(g, { busy: false, at: data ? Date.now() : 0, data: data || g.data }); redraw(); });
+      .then(data => { Object.assign(g, { busy: false, failed: !data, at: Date.now() - (data ? 0 : 54e4), data: data || g.data }); redraw(); });
   }
   return g.data;
 }
+// What the card's line and the view's key say of the range: its counts, or why there are none.
+export const summary = (data, days) => !data ? (got[days]?.failed ? 'Could not read your sessions; trying again in a minute' : 'Reading your sessions…')
+  : !data.sessions.length ? `No agent sessions in ${span(days)}`
+  : `${runs(data.sessions)} sessions in ${span(days)} · you typed into ${data.sessions.filter(s => s.steered).length}`;
 
-// Circles along a spiral, each at the first spot touching none placed before (history_graph.py _pack).
+// Circles along a spiral, each at the first spot touching none placed before (history_graph.py
+// _pack). Placed circles sit in a grid of cells as wide as two of the biggest, so a spot is
+// checked against its neighbours only: thousands of sessions lay out in a blink.
 function pack(ms) {
+  const C = 2 * Math.max(...ms.map(n => n.r)) + 1.5, grid = new Map(), cell = (x, y) => `${Math.floor(x / C)},${Math.floor(y / C)}`;
+  const clear = n => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const o of grid.get(cell(n.x + i * C, n.y + j * C)) || []) if (Math.hypot(n.x - o.x, n.y - o.y) < n.r + o.r + 1.5) return false; return true; };
   let t = 0;
-  ms.forEach((n, i) => {
+  for (const n of ms) {
     t = Math.max(0, t - 2 * Math.PI);
     for (;;) {
       n.x = 0.7 * t * Math.cos(t); n.y = 0.7 * t * Math.sin(t);
-      if (ms.slice(0, i).every(o => Math.hypot(n.x - o.x, n.y - o.y) >= n.r + o.r + 1.5)) break;
+      if (clear(n)) break;
       t += Math.max(1, n.r / 2) / Math.max(0.7 * t, 2);
     }
-  });
+    const k = cell(n.x, n.y);
+    grid.set(k, [...grid.get(k) || [], n]);
+  }
 }
 
 // Each repository a packed blob, blobs in rows `W` wide. Circles shrink together until their
@@ -62,7 +73,7 @@ export function layout(data, W, room, gap = 18, rowGap = 30) {
       labels.push({ x: x + b.w / 2, y: y + 6, text: b.key, colour: colour[b.key] });
       x += b.w + gap;
     });
-    y += Math.max(...row.map(b => b.h)) + rowGap;
+    y += Math.max(0, ...row.map(b => b.h)) + rowGap;
   });
   const you = nodes.filter(n => n.steered), agents = nodes.filter(n => !n.steered);
   const meW = Math.min(W - 124, Math.max(110, (W - 14) * you.length / Math.max(1, nodes.length)));
@@ -75,20 +86,20 @@ export function layout(data, W, room, gap = 18, rowGap = 30) {
   })).concat(data.links.map(([a, b]) => `<path d="M${nodes[a].x},${nodes[a].y} L${nodes[b].x},${nodes[b].y}" stroke="#6b6b6b" stroke-width=".9" stroke-opacity=".45" vector-effect="non-scaling-stroke"/>`));
   const svg = lines.join('') + boxes.map(([fill, , name, ms, bx, bw]) => `<rect x="${bx}" y="0" width="${bw}" height="${BOX}" rx="6" fill="${fill}"/>
     <text x="${bx + bw / 2}" y="17" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">${name}</text>
-    <text x="${bx + bw / 2}" y="32" text-anchor="middle" fill="#e6efe9" font-size="11">${ms.length} sessions</text>`).join('')
+    <text x="${bx + bw / 2}" y="32" text-anchor="middle" fill="#e6efe9" font-size="11">${runs(ms)} sessions</text>`).join('')
     + nodes.map((n, i) => `<circle data-i="${i}" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.r.toFixed(1)}" fill="${colour[n.area]}" fill-opacity="${n.steered ? 1 : .42}" stroke="${n.r > 2 ? '#fff' : 'none'}" stroke-width=".6" vector-effect="non-scaling-stroke"/>`).join('');
   return { nodes, labels, colour, svg, W, H: y - 14, you: you.length, boxes: boxes.map(([, , , , bx, bw]) => [bx, bw]) };
 }
 
-export const summary = (data, days) => `${data.sessions.length} sessions in ${span(days)} · you typed into ${data.sessions.filter(s => s.steered).length}`;
 const label = (x, y, text, fill, more = '') => `<text x="${x}" y="${y}" style="fill:${fill};stroke:var(--surface)" font-size="12" font-weight="700" stroke-width="3" paint-order="stroke" ${more}>${esc(text)}</text>`;
 
 // The card: the picture at card width, the biggest typed session of the three busiest
 // repositories ringed and numbered, their titles in a key below, so no title covers a circle.
-export function card(box, data, width) {
+export function card(box, data, days, width) {
   const W = Math.round(Math.min(Math.max(width, 300), 720)), L = layout(data, W, W * W * 0.14);
   const named = data.areas.slice(0, 3).map(([a]) => L.nodes.filter(n => n.steered && n.title && n.area === a).sort((x, y) => y.size - x.size)[0]).filter(Boolean);
   const rings = named.map((n, i) => `<circle cx="${n.x}" cy="${n.y}" r="${Math.max(n.r, 8)}" fill="${L.colour[n.area]}" stroke="#111" stroke-width="1.6"/><text x="${n.x}" y="${n.y + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">${i + 1}</text>`).join('');
+  if (!data.sessions.length) { box.innerHTML = `<p class="muted">${summary(data, days)}.</p>`; return; }
   box.innerHTML = `<svg viewBox="0 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`
     + (named.length ? `<p class="fg-hist-key">${named.map((n, i) => `<span><i style="background:${L.colour[n.area]}">${i + 1}</i>${esc(n.title)}</span>`).join('')}</p>` : '')
     + '<p class="muted">Circle: a session, sized by its transcript. Solid: you typed into it; pale: an agent started it. Grey line: same branch, PR or parent.</p>';
@@ -149,7 +160,7 @@ export function view(stage, inset) {
     pop.innerHTML = `<b>${esc(n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session'))}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''}${n.tool ? ` · ${esc(n.tool)}` : ''}</p>
       <p class="muted">${mb(n)} transcript · ${ago(n.last)}</p><p class="muted">${by}${n.kids ? ` · started ${n.kids} agent session${n.kids > 1 ? 's' : ''}` : ''}</p>`;
   }
-  const zoom = (f, mx, my) => { const r = stage.getBoundingClientRect(); mx ??= r.width / 2; my ??= r.height / 2; const k = Math.min(home.k * 40, Math.max(home.k / 2, t.k * f)); t = { k, x: mx - (mx - t.x) * k / t.k, y: my - (my - t.y) * k / t.k }; apply(); };
+  const zoom = (f, mx, my) => { if (!L) return; const r = stage.getBoundingClientRect(); mx ??= r.width / 2; my ??= r.height / 2; const k = Math.min(home.k * 40, Math.max(home.k / 2, t.k * f)); t = { k, x: mx - (mx - t.x) * k / t.k, y: my - (my - t.y) * k / t.k }; apply(); };
   const pts = new Map();
   let start = null, moved = false, on = null; // on: what the pointer went down on, as capture retargets the up
   const begin = () => { start = { t: { ...t }, pts: new Map([...pts].map(([k, v]) => [k, { ...v }])) }; };
@@ -184,7 +195,7 @@ export function hud(L, data, days) {
   const you = L.nodes.filter(n => n.steered && n.title), big = (f) => you.reduce((a, n) => !a || f(n) > f(a) ? n : a, null);
   const ages = data.sessions.map(s => Date.now() / 1000 - s.last);
   return {
-    stats: [['', data.sessions.length, 'Sessions'], ['go', L.you, 'You typed into'], ['', data.sessions.length - L.you, 'Agents started'],
+    stats: [['', runs(data.sessions), 'Sessions'], ['go', L.you, 'You typed into'], ['', runs(data.sessions) - L.you, 'Agents started'],
       ['opt', data.areas.length, 'Repos'], ['opt', days === 'All' ? `${Math.ceil(Math.max(0, ...ages) / 86400)}d` : days, 'Days']],
     legend: `<p>${summary(data, days)}.</p><div class="fg-key">${[['border:1.5px solid var(--muted)', 'Size: transcript'], ['background:#4e79a7', 'You typed'],
       ['background:#4e79a7;opacity:.42', 'Agent started'], ...[['#2e8b57', 'You started'], [SLATE, 'Agent started'], ['#9a9a9a', 'Same branch / PR']]

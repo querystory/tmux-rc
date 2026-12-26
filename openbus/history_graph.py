@@ -262,7 +262,9 @@ def _edges(nodes: list[dict]) -> collections.Counter:
 def graph(days: float) -> dict:
     """The picture's data for the app's Fleet graph in History mode (/api/history-graph): each
     session's area, colour, size and who started it, and the links draw() would join. The app
-    lays it out itself, at the size of the screen it has."""
+    lays it out itself, at the size of the screen it has. Who typed is read afresh each time:
+    the index rewrites a session's entry as it goes on, and the daemon lives for weeks."""
+    _typed.cache_clear()
     nodes = sessions(days)
     areas = _areas(nodes, None)
     colour = dict(zip(areas, COLOURS, strict=False)) | {"Other": OTHER}

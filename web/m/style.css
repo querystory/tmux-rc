@@ -1713,7 +1713,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .fg-hist-key i { font-style: normal; color: #fff; font-size: 11px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 0 1.5px #111; }
 .fg-modes { grid-area: mode; display: flex; align-items: center; gap: 8px; }
 .fg-stage, .fg-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
-.fg-view.hist :is(.fg-box > canvas, .fg-nodes, .fg-lenses), .fg-view:not(.hist) .fg-stage { display: none; }
+.fg-view.hist :is(.fg-box > canvas, .fg-box > .fg-pop, .fg-nodes, .fg-lenses), .fg-view:not(.hist) .fg-stage { display: none; }
 .fg-lenses { grid-area: lens; align-self: start; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .fg-lenses > span { flex: none; font-size: 10.5px; color: var(--muted); margin-right: 6px; text-transform: uppercase; letter-spacing: .14em; }
 .fg-lenses button { flex: none; min-height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: color-mix(in oklab, var(--surface) 85%, transparent); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .1em; }

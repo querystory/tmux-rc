@@ -17,3 +17,19 @@ test("a busy repository shrinks every circle to fit, and no two circles overlap"
   assert.ok(L.H < 2.5 * W, `a card-sized picture, not ${L.H}px tall`);
   assert.deepEqual(L.labels.map((l) => l.text), ["widgets", "gadgets", "garden-planner"]);
 });
+
+test("an empty range lays out a finite picture, and a folded loop counts each of its runs", async () => {
+  const L = layout({ areas: [], sessions: [], links: [] }, 358, 1000);
+  assert.ok(Number.isFinite(L.H) && L.H > 0);
+  const { summary } = await import("../web/m/history-graph.js");
+  assert.equal(summary({ areas, sessions: [], links: [] }, "1d"), "No agent sessions in the last 1 day");
+  const loop = { ...sessions[1], runs: 20 };
+  assert.match(summary({ areas, sessions: [sessions[0], loop], links: [] }, "7d"), /^21 sessions in the last 7 days · you typed into 1$/);
+});
+
+test("thousands of sessions in one repository lay out quickly", () => {
+  const many = Array.from({ length: 3000 }, (_, i) => ({ ...sessions[i % 300], area: "widgets", parent: -1, size: 2000 }));
+  const t = performance.now();
+  layout({ areas, sessions: many, links: [] }, 430, 430 * 430 * 0.3);
+  assert.ok(performance.now() - t < 3000, `${Math.round(performance.now() - t)}ms`);
+});
