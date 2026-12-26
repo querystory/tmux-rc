@@ -81,7 +81,7 @@ export function layout(data, W, room, gap = 18, rowGap = 30) {
 }
 
 export const summary = (data, days) => `${data.sessions.length} sessions in ${span(days)} · you typed into ${data.sessions.filter(s => s.steered).length}`;
-const label = (x, y, text, fill, more = '') => `<text x="${x}" y="${y}" style="fill:${fill}" font-size="12" font-weight="700" stroke="var(--surface)" stroke-width="3" paint-order="stroke" ${more}>${esc(text)}</text>`;
+const label = (x, y, text, fill, more = '') => `<text x="${x}" y="${y}" style="fill:${fill};stroke:var(--surface)" font-size="12" font-weight="700" stroke-width="3" paint-order="stroke" ${more}>${esc(text)}</text>`;
 
 // The card: the picture at card width, the biggest typed session of the three busiest
 // repositories ringed and numbered, their titles in a key below, so no title covers a circle.
@@ -131,12 +131,12 @@ export function view(stage, inset) {
         const x = ux > 0.3 ? ax : ux < -0.3 ? ax - w : ax - w / 2, y = uy > 0.3 ? ay : uy < -0.3 ? ay - h : ay - h / 2, r = { x0: x - 2, y0: y, x1: x + w + 2, y1: y + h };
         if (!inView(r) || hit(r)) continue;
         placed.push(r);
-        if (d) out.unshift(`<path d="M${c.x + ux * c.r},${c.y + uy * c.r} L${ax},${ay}" stroke="var(--muted)" stroke-width="1" stroke-opacity=".7"/>`);
+        if (d) out.unshift(`<path d="M${c.x + ux * c.r},${c.y + uy * c.r} L${ax},${ay}" style="stroke:var(--muted)" stroke-width="1" stroke-opacity=".7"/>`);
         out.push(label(x, y + 11.5, n.title, 'var(--fg)', 'font-weight="600"'));
         break search;
       }
     }
-    if (sel != null) { const c = circles[sel]; out.push(`<circle cx="${c.x}" cy="${c.y}" r="${Math.max(c.r, 4) + 3}" fill="none" stroke="var(--fg)" stroke-width="2"/>`); }
+    if (sel != null) { const c = circles[sel]; out.push(`<circle cx="${c.x}" cy="${c.y}" r="${Math.max(c.r, 4) + 3}" fill="none" style="stroke:var(--fg)" stroke-width="2"/>`); }
     top.innerHTML = out.join('');
   }
   function select(i, centre) {
@@ -146,14 +146,14 @@ export function view(stage, inset) {
     if (centre) { const f = free(); t.k = Math.max(t.k, home.k * 2); t.x = f.x + f.w / 2 - n.x * t.k; t.y = f.y + f.h / 2 - n.y * t.k; }
     apply();
     const by = n.steered ? 'You started it' : n.parent ? `Started by an agent from “${esc(n.parent.title || 'an untitled session')}”` : 'Started by an agent';
-    pop.innerHTML = `<b>${esc(n.title || (n.runs > 1 ? `${n.runs} headless runs` : 'Untitled session'))}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''}${n.tool ? ` · ${esc(n.tool)}` : ''}</p>
+    pop.innerHTML = `<b>${esc(n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session'))}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''}${n.tool ? ` · ${esc(n.tool)}` : ''}</p>
       <p class="muted">${mb(n)} transcript · ${ago(n.last)}</p><p class="muted">${by}${n.kids ? ` · started ${n.kids} agent session${n.kids > 1 ? 's' : ''}` : ''}</p>`;
   }
   const zoom = (f, mx, my) => { const r = stage.getBoundingClientRect(); mx ??= r.width / 2; my ??= r.height / 2; const k = Math.min(home.k * 40, Math.max(home.k / 2, t.k * f)); t = { k, x: mx - (mx - t.x) * k / t.k, y: my - (my - t.y) * k / t.k }; apply(); };
   const pts = new Map();
-  let start = null, moved = false;
+  let start = null, moved = false, on = null; // on: what the pointer went down on, as capture retargets the up
   const begin = () => { start = { t: { ...t }, pts: new Map([...pts].map(([k, v]) => [k, { ...v }])) }; };
-  stage.addEventListener('pointerdown', e => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = false; begin(); });
+  stage.addEventListener('pointerdown', e => { on = e.target; stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = false; begin(); });
   stage.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId)) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -163,7 +163,7 @@ export function view(stage, inset) {
     const r = stage.getBoundingClientRect();
     zoom(Math.hypot(a.x - b.x, a.y - b.y) / Math.hypot(a0.x - b0.x, a0.y - b0.y), (a0.x + b0.x) / 2 - r.left, (a0.y + b0.y) / 2 - r.top);
   });
-  const up = e => { pts.delete(e.pointerId); if (!moved && !pts.size) select(e.target.dataset?.i == null ? null : +e.target.dataset.i); begin(); };
+  const up = e => { pts.delete(e.pointerId); if (!moved && !pts.size) select(on?.dataset?.i == null ? null : +on.dataset.i); begin(); };
   stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
   stage.addEventListener('wheel', e => { e.preventDefault(); const r = stage.getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
   new ResizeObserver(() => { if (L && stage.offsetWidth) fit(); }).observe(stage);
