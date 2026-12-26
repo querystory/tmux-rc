@@ -326,9 +326,9 @@ def _text(content) -> str:
     """A message's text: a string, or the text of its parts, an image's place marked."""
     if isinstance(content, str):
         return content
-    return "\n".join(c.get("text") or ("[An image was here; it did not carry over.]"
-                                       if "image" in str(c.get("type")) else "")
-                     for c in content if isinstance(c, dict)) if isinstance(content, list) else ""
+    return "\n".join(filter(None, (t if isinstance(t := c.get("text"), str) and t else (
+        "[An image was here; it did not carry over.]" if "image" in str(c.get("type")) else "")
+        for c in content if isinstance(c, dict)))) if isinstance(content, list) else ""
 
 
 def _note(kind: str, body: str, name: str = "") -> str:
@@ -347,7 +347,7 @@ def codex_items(rows: Iterable[dict]) -> Iterator[tuple[str, str, str, str]]:
         if not isinstance(p, dict):
             continue
         item = p["item"] if isinstance(p.get("item"), dict) else p
-        kind, t = d.get("type"), item.get("type")
+        kind, t = d.get("type"), str(item.get("type"))  # a malformed one matches nothing
         if kind == "event_msg" and t in ("UserMessage", "user_message"):
             yield "user", "", _text(item.get("content")) or _text(item.get("message")), ""
         elif kind != "response_item":

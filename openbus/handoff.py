@@ -13,7 +13,7 @@ import json
 import os
 import time
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -106,17 +106,14 @@ def live_agent(pane: tmux.Pane) -> LiveAgent | None:
     return native[0] if wrapper and len(native) == 1 else agent
 
 
-def _iter_json_lines(path: Path, blobs: bool = False, ended: bool = False,
-                     ) -> Iterator[dict | None]:
-    """Stream JSON objects in bounded reads, draining >MAX_JSONL_LINE blobs in 64 KiB chunks:
-    with `blobs`, each whole one as None; with `ended`, only newline-ended records."""
+def _iter_json_lines(path: Path, ended: bool = False) -> Iterator[dict]:
+    """Stream JSON objects in bounded reads, draining >MAX_JSONL_LINE blobs in 64 KiB chunks;
+    with `ended`, only newline-ended records."""
     with contextlib.suppress(OSError), path.open("rb") as f:
         while raw := f.readline(MAX_JSONL_LINE + 1):
             if len(raw) > MAX_JSONL_LINE:
                 while not raw.endswith(b"\n") and (raw := f.readline(65_536)):
                     pass
-                if blobs and (raw or not ended):
-                    yield None
                 continue
             if ended and not raw.endswith(b"\n"):
                 continue
@@ -238,14 +235,24 @@ def transcript_paths(session: expunge.Session | None) -> list[Path]:
 
 
 def movable(harness: str, paths: list[Path]) -> bool:
-    """Whether Full transcript has a message to carry in `paths`, read as the move reads: a
-    Claude record only once it ends its line, and one too long to hold here (an inline
-    image) taken for a message unread."""
+    """Whether Full transcript has a message to carry in `paths`, by the move's own readers, so
+    the sheet offers no move that finds nothing. Records within a brief's bound come first, in
+    bounded reads; only with no message among them are the long ones (an inline image may share
+    a message's record) parsed whole."""
     claude = harness == "claude"
-    message = agent_move._message if claude else (  # noqa: SLF001
-        lambda r: any(kind or body for _, kind, body, _ in agent_move.codex_items([r])))
-    return any(r is None or message(r) for p in paths
-               for r in _iter_json_lines(p, blobs=True, ended=claude))
+    def says(rows: Iterable[dict]) -> bool:
+        return any(map(agent_move._message, rows)) if claude else any(  # noqa: SLF001
+            kind or body for _, kind, body, _ in agent_move.codex_items(rows))
+    def carries(path: Path) -> bool:
+        if not claude:
+            return says(agent_move._records(path))  # noqa: SLF001
+        with path.open("rb") as f:
+            return says(d for _, _, d in agent_move._lines(  # noqa: SLF001
+                f, 0, os.fstat(f.fileno()).st_size))
+    with contextlib.suppress(OSError, LookupError, TypeError):  # gone, cut short, malformed
+        return any(says(_iter_json_lines(p, ended=claude)) for p in paths) \
+            or any(map(carries, paths))
+    return False
 
 
 def extract_source(

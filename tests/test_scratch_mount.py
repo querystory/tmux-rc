@@ -69,6 +69,15 @@ print(int(c.get("/scratch/sub/x%20v2.html?a=1", headers=doc).headers.get("locati
           and c.get("/scratch/sub/").status_code == 200))
 if not server._scratch_dir:
     sys.exit()
+# A thumbnail revalidates to a 304 instead of downloading again; a page is never kept
+thumb = c.get("/scratch/sub/thumb.webp")
+again = [c.get("/scratch/sub/thumb.webp", headers={k: thumb.headers[v]}) for k, v in (
+    ("If-None-Match", "etag"), ("If-Modified-Since", "last-modified"))]
+print(int(all(r.headers["cache-control"] == "no-cache" for r in (thumb, *again))
+          and [r.status_code for r in again] == [304, 304]
+          and all({"etag", "last-modified"}.isdisjoint(r.headers)
+                  and r.headers["cache-control"] == "no-store, must-revalidate"
+                  for r in map(c.get, ("/scratch/mock.html", "/scratch/", "/scratch/notes.md")))))
 # Archive: gone from the gallery, still served at its old link and at the archive's; a
 # name that is a path is refused whole; Delete empties the archive, then the link 404s.
 act = lambda action, *names: c.post("/api/scratch", json={"action": action, "names": names})
@@ -312,6 +321,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     (scratch / "sub").mkdir(parents=True)
     (scratch / "mock.html").write_text("mock")
     (scratch / "sub" / "index.html").write_text("site")
+    (scratch / "sub" / "thumb.webp").write_bytes(b"RIFF")
     (scratch / "viewed").mkdir()
     (scratch / "viewed" / "index.html").write_text("site")
     (scratch / "notes.md").write_text("# Notes")
@@ -336,7 +346,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     # Hidden files and directories (an .env, a .git) are refused, as the gallery skips them.
     # The placeholder marks itself apart from the page, and a plain 404 scans no accounts.
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
-        200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+        200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
         1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1206, 200, 1, 200]  # 1206: 503 + 503 + 200
 

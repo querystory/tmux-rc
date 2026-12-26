@@ -1133,8 +1133,7 @@ def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
         "DOCS_URL", docs).replace("LISTING_TAG", seen).replace("<html>", f'<html class="{shown}">')
     if not (listed or archived):  # what scratch is, and how agents come to publish here
         out = out.replace('<section id="empty" hidden>', '<section id="empty">').replace(
-            '<input type="search"', '<input hidden type="search"').replace(
-            '<span class="seg"', '<span hidden class="seg"')
+            '<div class="find-row"', '<div hidden class="find-row"')
     return out.replace("<!--cards-->", "".join(_card(i) for i in listed))
 
 

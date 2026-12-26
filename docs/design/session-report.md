@@ -95,6 +95,11 @@ An open card is read again when the session next goes quiet, never while it work
 runs only when a closed pull request has candidates. Merged is final and never asked about
 again, so a session with hundreds of pull requests is slow once.
 
+The session index is read as Claude's Stop hook last left it, not rebuilt for the report:
+indexing reads the whole transcript, which took a minute for one of 800 MB and outlasted the
+phone's request. A Claude session not yet indexed, and every Codex one (it has no hook), is
+indexed first.
+
 ## GitHub never holds the report up
 
 `gh` can wait for minutes, on a locked keyring for one, and the relay in front of the daemon
