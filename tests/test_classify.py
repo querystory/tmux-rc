@@ -1970,6 +1970,17 @@ def test_the_agents_pick_is_the_reply_button_that_gives_it(replies):
     q = _ask(make({"options": ["Yes, run it", "No"]}),  # no button named: no pick
              {"prompt": asked, "answer_style": "text", "pick": "run it now"}, message=asked)
     assert "pick" not in q
+    classify_mod._replies.clear()  # one it was not given is none the agent made
+    q = _ask(make({"options": ["Yes, run it", "No"], "pick": "Yes, run it"}),
+             {"prompt": asked, "answer_style": "text"}, message=asked)
+    assert "pick" not in q
+    classify_mod._replies.clear()  # an either-or needs no new buttons: the pick is an offer
+    screen = _auto_screen("Tall card or short card? I'd go tall.")
+    result = classify(_pane("claude"), screen, _llm({"tool": "claude", "offers": [
+        "Tall card", "Short card"], "question": {"prompt": "Tall card or short card? I'd go tall.",
+                                                 "answer_style": "text", "pick": "tall"}}),
+        replies_fn=make({"options": [], "pick": "Tall card"}))
+    assert result["question"]["pick"] == "Tall card"
 
 
 def test_a_text_questions_ask_is_what_the_phone_prints_and_what_buttons_answer(replies):

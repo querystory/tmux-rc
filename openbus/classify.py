@@ -1029,9 +1029,10 @@ def _reply_options(prompt: str, replies_fn, offers: list[str],
                 sent = {o.casefold() for o in offers}
                 if len(_replies) > 256:
                     _replies.clear()
+                named = reply.get("pick")  # only a pick it was given: it adds none
                 _replies[key] = got, [o for o in offers if not (
                     isinstance(kept, list) and said <= sent) or o.casefold() in said], (
-                    reply.get("pick") if got and isinstance(reply.get("pick"), str) else pick)
+                    named if pick and isinstance(named, str) else pick)
     return _replies.get(key, ([], offers, pick))
 
 
@@ -1530,9 +1531,10 @@ def classify(  # noqa: PLR0913
             and (asked := _question_prompt(question))):
         # Buttons for the question as the phone prints it, so they read alone as it does. It
         # sees the offers as the screen shows them, never a transcript's longer text.
-        options, kept, question["pick"] = _reply_options(
+        options, kept, picked = _reply_options(
             _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn, offers,
-            _card_line(question.get("pick"), ASK_MAX) or "")
+            _card_line(question.get("pick"), ASK_MAX))
+        question["pick"] = _from_reply(picked, reply)  # an offer's pick, as the card shows it
         if options:
             question["options"] = generated = options
             question.pop("free_text", None)  # neither button opens the agent's own text field
@@ -1611,19 +1613,13 @@ def classify(  # noqa: PLR0913
             question.pop("keys", None)
         if style == "text" and worded:
             question["ask"] = worded
-        # An agent's typed question's kind, one of the list the card names, and the answer it
-        # recommends: exactly one of the card's answers, its replies or offers, never a button
-        # of its own, and no `! command` (an offer's to send, screen_offers). A program that is
-        # no known agent (agents.py) reads its own input: neither is offered to it.
-        pick = _card_line(question.pop("pick", None), ASK_MAX)
+        # An agent's typed question's kind, one of the list the card names. A program that is
+        # no known agent (agents.py) reads its own input: it gets no kind, nor a pick (below).
         agent = result.get("tool") in AGENTS
-        replies = got if isinstance(got := question.get("options"), list) else []
-        replies = [r for i, r in enumerate(replies) if i != question.get("free_text")]
         if style != "text" or not agent or str(question.get("kind")) not in ASK_KINDS:
             question.pop("kind", None)
-        if (style == "text" and agent and pick and not pick.startswith("!")
-                and pick in [*replies, *result.get("offers", ())]):
-            question["pick"] = pick
+        if style != "text" or not agent:
+            question.pop("pick", None)
         # Numbered menus only: a cursor picker is a plain choice, never an approval.
         if context := style == "menu" and asked and _widget_text(asked, visible):
             question["context"] = context
@@ -1822,8 +1818,15 @@ def classify(  # noqa: PLR0913
         offers = [o for o in result.pop("offers", ()) if o not in repeated]
         if offers:
             result["offers"] = offers
-        if shown.get("pick") in repeated:  # the pick is the card's answers', never a new one
-            shown.pop("pick")
+    # The answer the agent recommends is exactly one of the card's final answers, its replies
+    # or offers, never a button of its own, and no `! command` (an offer's to send).
+    if isinstance(shown, dict) and (pick := shown.pop("pick", None)):
+        rows = shown.get("options") if isinstance(shown.get("options"), list) else []
+        free = shown.get("free_text")
+        answers = [r for i, r in enumerate(rows) if i != free or isinstance(free, bool)]
+        if isinstance(pick, str) and not pick.startswith("!") and pick in [
+                *answers, *result.get("offers", ())]:
+            shown["pick"] = pick
     _ground_fresh(result, text, visible)
     result["pane_id"] = pane.id
     # Prefer the agent's own session name (read from the pane by the LLM, e.g.

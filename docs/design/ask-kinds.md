@@ -20,7 +20,8 @@ The pane read reports two more things about a typed question:
   card already reads as Needs you, and the word only informs.
 - **Its pick**: the answer the agent's own message recommends, written as one of the card's
   answers exactly. That answer is the card's black button. A message that leans neither way
-  has no pick.
+  has no pick. Where the reply buttons are written by their own call (a yes/no ask), that
+  call is told the recommendation and names the button that gives it, in the same call.
 
 An ask of kind "other" also gets **Your call**, which tells the agent to take its pick and list
 it under "Decided without asking", in the PR description if there is one. It handles agents that ask out of
