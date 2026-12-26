@@ -3530,11 +3530,13 @@ if _scratch_dir:
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
         composer. And its title and icon, for the viewer's bar and the tab; an archived
-        folder's are all it has."""
+        folder's are all it has, and whether a live folder has its name (whose drafts are
+        then not the archived one's)."""
         root = Path(_scratch_dir)
         if archived:  # a live folder may have its name since
             page = scratch.named(scratch.archive(root), name) or {}
-            return {"title": page.get("title"), "icon": page.get("icon")}
+            return {"title": page.get("title"), "icon": page.get("icon"),
+                    "live": scratch.named(root, name) is not None}
         watcher = app.state.watcher
         pane = scratch.maker(root, name, list(watcher.states),
                              lambda entry: live.running_pane(entry, watcher)) or {}
