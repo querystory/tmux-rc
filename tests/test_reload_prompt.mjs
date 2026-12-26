@@ -266,7 +266,7 @@ test("a scratch draft whose session has closed, or whose page moved or was archi
   await goesTo(to);
   await closeViewer(page);
 
-  await answer("**/api/scratch/checkout-variants/pane?archived=1", () => ({ title: "Checkout flow, two variants" }))(page);
+  await answer("**/api/scratch/checkout-variants/pane?archived=1", () => ({ title: "Checkout flow, two variants", live: false }))(page);
   await page.evaluate(() => { location.hash = "view=scratch&open=/scratch/.archive/checkout-variants/"; }); // the same page, from the Archive
   await says(page, "#viewer-reply", "use the second");
   await page.locator("#viewer-reply").fill("use the first"); // typed in there too
@@ -449,6 +449,13 @@ test("a page archived keeps its draft, and a new live page of its name starts wi
     await gallery().evaluate((open) => parent.postMessage({ open }, "*"), href);
     await asked;
   };
+  await view(archived); // an older page of its name, archived: the live one's draft is not its
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator("#viewer-reply").isVisible(), false);
+  await closeViewer(page);
+  await view(VARIANTS); // where it still is
+  await says(page, "#viewer-reply", "use the second");
+  await closeViewer(page);
   await gallery().evaluate(() => parent.postMessage({ scratch: "archive", names: ["checkout-variants"] }, "*"));
   await page.waitForFunction(() => document.getElementById("notice").textContent.startsWith("Archived 1 page."));
   await view(archived);

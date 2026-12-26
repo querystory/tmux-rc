@@ -1118,9 +1118,10 @@ async function findMaker(href) {
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
   const at = folder ? { folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash, archived } : {};
-  if (archived && !viewerDrafts.has(pageKey(at))) moveDrafts("archive", [at.folder]); // archived elsewhere: its live drafts are its
   if (viewerDrafts.get(pageKey(at))?.unsent("")) useMaker(at); // a draft of its own shows now; Send waits for its pane
   const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`, {}, 180000).catch(() => ({})), ...at } : {};
+  // archived elsewhere, its drafts are under its live name still: its own, unless a live page has that name
+  if (archived && to.live === false && !viewerDrafts.has(pageKey(at))) moveDrafts("archive", [at.folder]);
   if (viewer.querySelector("iframe") !== frame) return; // another visit meanwhile, if to the same page
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
   const own = folder && viewerDrafts.get(pageKey(at));
@@ -1178,7 +1179,7 @@ const viewerEdited = (value, typed) => { // `page`: where it was last typed in, 
   paintViewerForm();
 };
 // An archived page and a live one may share a name: each its own drafts. moveDrafts carries them over an Archive or Restore
-// made here, and to an archived page opened with none of its own (archived on another device).
+// made here, and to an archived page opened with none of its own and no live page of its name (archived on another device).
 const pageKey = (to = viewerTo) => `page:${to.archived ? ".archive/" : ""}${to.folder}/${to.view}`;
 function moveDrafts(action, names) {
   const [off, on] = { archive: ["", ".archive/"], unarchive: [".archive/", ""] }[action] || [];
