@@ -122,10 +122,10 @@ test("a message refused after its pane was replaced is still the old pane's", { 
 });
 
 test("a held message is the pane's the server named, whoever is listed next", { skip }, async () => {
-  const { page, fake } = await open();
+  const { page, fake } = await open(), sent = [];
   await page.route("**/api/windows", (r) => r.fulfill({ json: { ok: true, pane_id: "%99" } }));
   await page.route("**/api/panes/%2599/**", (r) => r.request().url().includes("/compose")
-    ? r.fulfill({ status: 409, json: { detail: { held: true, message: "It is asking something.", birth: 7 } } })
+    ? r.fulfill({ status: 409, json: { detail: sent.push(r.request().postData()) === 1 ? { held: true, message: "It is asking something.", birth: 7 } : "the pane changed" } })
     : r.fulfill({ json: { ok: true, frame: "f", alt: false, text: "$ ", top: 0, screen: "120" } }));
   await page.click("#new-window"); await page.click('#launch-choices button:has-text("Shell")');
   await page.waitForFunction(() => location.hash.includes("99"));
@@ -133,6 +133,10 @@ test("a held message is the pane's the server named, whoever is listed next", { 
   await page.click("#send");
   await page.waitForFunction(() => /Held, not sent/.test(document.getElementById("notice").textContent));
   fake.extra = 8; await caughtUp(page, fake); // another agent, under the same id
+  await page.click('#notice button:has-text("Send anyway")');
+  await page.waitForFunction(() => /Draft kept/.test(document.getElementById("notice").textContent));
+  assert.match(sent[1], /name="birth"\s+7\s/);
+  await back(page);
   await page.reload(); await listed(page); await page.waitForTimeout(500);
   assert.equal(await page.textContent("#reply"), "");
   await page.context().close();
