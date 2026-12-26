@@ -106,18 +106,19 @@ def live_agent(pane: tmux.Pane) -> LiveAgent | None:
     return native[0] if wrapper and len(native) == 1 else agent
 
 
-def _iter_json_lines(path: Path, whole: bool = False) -> Iterator[dict | None]:
-    """Stream JSON objects in bounded reads, draining >MAX_JSONL_LINE blobs in 64 KiB chunks.
-    `whole`: only newline-ended records, as a move reads them, and a blob as None."""
+def _iter_json_lines(path: Path, blobs: bool = False, ended: bool = False,
+                     ) -> Iterator[dict | None]:
+    """Stream JSON objects in bounded reads, draining >MAX_JSONL_LINE blobs in 64 KiB chunks:
+    with `blobs`, each whole one as None; with `ended`, only newline-ended records."""
     with contextlib.suppress(OSError), path.open("rb") as f:
         while raw := f.readline(MAX_JSONL_LINE + 1):
             if len(raw) > MAX_JSONL_LINE:
                 while not raw.endswith(b"\n") and (raw := f.readline(65_536)):
                     pass
-                if whole and raw:
+                if blobs and (raw or not ended):
                     yield None
                 continue
-            if whole and not raw.endswith(b"\n"):
+            if ended and not raw.endswith(b"\n"):
                 continue
             with contextlib.suppress(ValueError):
                 if isinstance(row := json.loads(raw.decode("utf-8", errors="replace")), dict):
@@ -237,15 +238,15 @@ def transcript_paths(session: expunge.Session | None) -> list[Path]:
     return agent_move.transcripts(session) if session else []
 
 
-def movable(session: expunge.Session | None) -> bool:
-    """Whether Full transcript has a message to carry, read as the move reads: newline-ended
-    records only, and one too long to hold here (an inline image) taken for a message."""
-    if session is None:
-        return False
-    message = agent_move._message if session.harness == "claude" else (  # noqa: SLF001
+def movable(harness: str, paths: list[Path]) -> bool:
+    """Whether Full transcript has a message to carry in `paths`, read as the move reads: a
+    Claude record only once it ends its line, and one too long to hold here (an inline
+    image) taken for a message unread."""
+    claude = harness == "claude"
+    message = agent_move._message if claude else (  # noqa: SLF001
         lambda r: any(kind or body for _, kind, body, _ in agent_move.codex_items([r])))
-    return any(r is None or message(r) for p in transcript_paths(session)
-               for r in _iter_json_lines(p, whole=True))
+    return any(r is None or message(r) for p in paths
+               for r in _iter_json_lines(p, blobs=True, ended=claude))
 
 
 def extract_source(

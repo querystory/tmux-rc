@@ -54,19 +54,20 @@ def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | No
 
 
 def _logs(s: Session) -> list[Path]:
-    """The session's transcript: one file, or a Codex thread's rollout, then its later segments."""
-    return sorted((p for p in files(s, s.root) if p.suffix == ".jsonl" and p.is_file()),
+    """What a move carries: Claude's newest copy of the session (another may sit in a second
+    project dir), or a Codex thread's rollout, then its later segments."""
+    logs = sorted((p for p in files(s, s.root) if p.suffix == ".jsonl" and p.is_file()),
                   key=lambda p: p.name)
+    return [max(logs, key=lambda p: p.stat().st_mtime)] if s.harness == "claude" and logs else logs
 
 
 def transcripts(s: Session) -> list[Path]:
-    """What a move carries: Claude's newest copy of the session (another may sit in a second
-    project dir), or every Codex rollout. Refused if one is a link, which could carry another
-    conversation under this one's name, or resolves out of the account."""
+    """_logs, refused if one is a link, which could carry another conversation under this
+    one's name, or resolves out of the account."""
     logs = confined(_logs(s), s.root)
     if any(p.is_symlink() for p in logs):
         raise ValueError("a transcript is a link, not the file itself")
-    return [max(logs, key=lambda p: p.stat().st_mtime)] if s.harness == "claude" and logs else logs
+    return logs
 
 
 def note(s: Session, cwd: str, path: str | None) -> str:

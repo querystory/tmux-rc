@@ -2846,11 +2846,12 @@ def handoff_options(pane_id: str, birth: str):
     """The agents this pane's work can move to, and what would be read from it."""
     pane, live, session, account = _handoff_source(pane_id, birth)
     try:  # its type only: it may hold a path
-        size = sum(p.stat().st_size for p in handoff.transcript_paths(session))
+        paths = handoff.transcript_paths(session)
+        size = sum(p.stat().st_size for p in paths)
         kind = handoff.evidence_kind(session)
-        native = handoff.movable(session)  # however much of it a brief could read
     except (OSError, ValueError) as e:
         raise HTTPException(409, f"the transcript can't be read ({type(e).__name__})") from e
+    native = handoff.movable(live.tool, paths)  # however little of it a brief could read
     vendor, path = None, _session_path(pane.session)
     with suppress(ValueError, RuntimeError):  # a misconfigured endpoint: Full transcript stays
         vendor = handoff.daemon_vendor()

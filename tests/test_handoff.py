@@ -542,6 +542,13 @@ def test_full_transcript_moves_the_session_the_sheet_verified(desk, monkeypatch,
     assert moved == [shown.root.resolve()]
 
 
+def test_full_transcript_reads_the_last_record_as_each_importer_does(tmp_path):
+    claude, codex = tmp_path / "c.jsonl", tmp_path / "x.jsonl"
+    claude.write_text(json.dumps(_said("Check the pump")))
+    codex.write_text(json.dumps(CODEX_ROWS[0]))
+    assert not handoff.movable("claude", [claude]) and handoff.movable("codex", [codex])
+
+
 def test_nothing_is_sent_once_the_model_is_turned_off(desk, monkeypatch):
     monkeypatch.setenv("TMUXRC_NO_LLM", "1")
     assert desk.post("handoff/preview").status_code == 409 and desk.sent == []
