@@ -910,6 +910,6 @@ def test_accumulate_prs_sees_claude_session_started_mid_tick(monkeypatch, tmp_pa
             # The outer tick scan stays intact for subsequent lookups.
             assert W.transcript.claude_session(pane) is None
         assert w._prs[pane.id] == [
-            {"repo": "example-org/app", "number": 42, "session": sid, "said": True}]
+            {"repo": "example-org/app", "number": 42, "session": sid, "named": True}]
     finally:
         w._pool.shutdown(wait=True)

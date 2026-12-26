@@ -1635,7 +1635,7 @@ class Watcher:
         conversation in the same pane must not inherit the last one's PRs into its stale
         verdict (_finish) or its report. One whose number the session's transcript never has
         is refused: the model read it off the agent's status line, which names the PR of
-        whatever branch the folder has checked out. `said` marks one found there, so it is
+        whatever branch the folder has checked out. `named` marks one found there, so it is
         looked for once."""
         if not candidates:
             return
@@ -1648,23 +1648,24 @@ class Watcher:
                 sid = (claude.get("sessionId")
                        or (transcript.codex_session(pane, text) or (None, None))[1])
         if sid:
-            said = {(q["repo"].lower(), q["number"]) for q in self._prs.get(pane_id, [])
-                    if q.get("session") == sid and q.get("said")}
+            named = {(q["repo"].lower(), q["number"]) for q in self._prs.get(pane_id, [])
+                     if q.get("session") == sid and q.get("named")}
             # Registered, its transcript not yet written: nothing has been said.
             new = claude.get("transcript", "") is None
             found, refused = [], set()
             for pr in candidates:
                 key = (pr["repo"].lower(), pr["number"])
-                told = key in said or (not new and transcript.mentions(pane, sid, pr["number"]))
+                told = key in named or (not new and transcript.mentions(
+                    pane, sid, pr["number"], pr["repo"]))
                 if told is False:
                     refused.add(key)
                 else:
-                    found.append({**pr, "session": sid, "said": bool(told)})
+                    found.append({**pr, "session": sid, "named": bool(told)})
             if refused:  # one linked while no transcript could tell goes, too
                 with self._prs_lock:
                     self._prs[pane_id] = [
                         q for q in self._prs.get(pane_id, [])
-                        if q.get("session") != sid or q.get("said")  # a move's, meanwhile
+                        if q.get("session") != sid or q.get("named")  # a move's, meanwhile
                         or (q["repo"].lower(), q["number"]) not in refused]
             candidates = found
         self._add_prs(pane_id, candidates)
@@ -1672,7 +1673,7 @@ class Watcher:
     def carry_prs(self, pane_id: str, session_id: str, new_id: str, moved_id: str) -> None:
         """A session moved to pane `new_id`, as `moved_id` there: its PRs go with it. One
         never tied to a session stays untied."""
-        # `said` goes along: a transcript carried to another agent leaves things out.
+        # `named` goes along: a transcript carried to another agent leaves things out.
         carried = [{**pr, "session": moved_id} if pr.get("session") else pr
                    for pr in self.session_prs(pane_id, session_id)]
         if carried:
@@ -1689,9 +1690,9 @@ class Watcher:
             for pr in found:
                 key = (pr["repo"].lower(), pr["number"])
                 known = indexed.pop(key, None) or pr
-                tie = {k: pr[k] for k in ("session", "said") if k in pr}
-                if known.get("said") and known.get("session") == pr.get("session"):
-                    tie["said"] = True  # found once is found
+                tie = {k: pr[k] for k in ("session", "named") if k in pr}
+                if known.get("named") and known.get("session") == pr.get("session"):
+                    tie["named"] = True  # found once is found
                 indexed[key] = {**known, **tie}
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
 
@@ -1915,10 +1916,11 @@ class Watcher:
         if prs:
             self._prs[pid] = kept = []
             for pr in prs:
-                if not pr.get("session") or pr.get("said"):
+                if not pr.get("session") or pr.get("named"):
                     kept.append(pr)
-                elif (told := transcript.mentions(pane, pr["session"], pr["number"])) is not False:
-                    kept.append({**pr, "said": bool(told)})
+                elif (told := transcript.mentions(
+                        pane, pr["session"], pr["number"], pr["repo"])) is not False:
+                    kept.append({**pr, "named": bool(told)})
             if kept != prs:
                 self._checkpointed.pop(pid, None)  # the row holds what was just corrected
         if card:  # its log and counter, whatever the screen or parser
@@ -1952,7 +1954,7 @@ class Watcher:
                        s.get("bootstrap_title"),
                        *map((self._boot.get(p.id) or {}).get, ("seq", "tries")),
                        tuple((q["repo"], q["number"], q.get("state"), q.get("draft"),
-                              q.get("session"), q.get("said"))
+                              q.get("session"), q.get("named"))
                              for q in self._prs.get(p.id) or []))
                 held = self._checkpointed.get(p.id, ())
                 if held is None:  # restored this tick: the row already holds this card

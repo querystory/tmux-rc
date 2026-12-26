@@ -1009,8 +1009,10 @@ def test_a_link_no_transcript_could_tell_goes_once_one_can(claude, monkeypatch):
 
 
 def test_links_stored_before_the_check_get_it_once_at_the_restart(claude, monkeypatch):
-    claude("review PR 7")
-    stored = [{**PR, "session": SID}, {**PR, "number": 7, "session": SID}, {**PR, "number": 8},
+    claude("review PR 7, then example-org/seed-swap#418")
+    # 418 was linked by its number alone, before the check knew another repository's 418.
+    stored = [{**PR, "session": SID, "said": True}, {**PR, "number": 7, "session": SID},
+              {**PR, "number": 8},
               {**PR, "number": 9, "session": "0a1b2c3d-0000-4a6b-8c7d-9e0f1a2b3c4d"}]
     w = Watcher(None, use_llm=False)
 
@@ -1036,20 +1038,20 @@ def test_links_stored_before_the_check_get_it_once_at_the_restart(claude, monkey
 def test_a_moved_sessions_pr_outlives_a_transcript_that_leaves_it_out(claude, monkeypatch, told):
     claude("a conversation cut short on its way to another agent")
     w = Watcher(None, use_llm=False)
-    w._prs["%1"] = [{**PR, "session": "old", "said": True}]
+    w._prs["%1"] = [{**PR, "session": "old", "named": True}]
     if told == "moved first":
         w.carry_prs("%1", "old", "%7", SID)
     else:
         monkeypatch.setattr(W.transcript, "mentions",
                             lambda *_: w.carry_prs("%1", "old", "%7", SID) or told)
     w._accumulate_prs("%7", [PR], _Pane())
-    assert _numbers(w._prs["%7"]) == [(418, SID)] and w._prs["%7"][0]["said"]
+    assert _numbers(w._prs["%7"]) == [(418, SID)] and w._prs["%7"][0]["named"]
 
 
 def test_a_move_confirms_no_link_its_source_could_not(claude):
     claude("which seeds need cold?")
     w = Watcher(None, use_llm=False)
-    w._prs["%1"] = [{**PR, "session": "old", "said": False}]
+    w._prs["%1"] = [{**PR, "session": "old", "named": False}]
     w.carry_prs("%1", "old", "%7", SID)
     assert _numbers(w._prs["%7"]) == [(418, SID)]
     w._accumulate_prs("%7", [PR], _Pane())
