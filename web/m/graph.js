@@ -539,6 +539,7 @@ export function fleetGraph(box, mini, ctx) {
   new ResizeObserver(size).observe(box);
   const close = () => { pop?.remove(); pop = null; sel = null; draw(); };
   const api = {
+    selected: () => pop && sel?.id, // the node whose card is open
     update(list) {
       panes = list; relayout(false);
       // A node gone takes its hover, selection and popover with it; an open popover follows the
@@ -743,14 +744,12 @@ export function renderGraphView(root, panes, ctx) {
       g.focus(b.dataset.id);
       const card = box.querySelector(':scope > .fg-pop');
       (card?.querySelector('[data-open]') || card?.querySelector('.fg-x'))?.focus();
-      root._opener = b; // kept through pans and redraws of its card, until it closes or another opens one
+      root._opener = { b, id: b.dataset.id }; // for that session's card, however it is redrawn or panned meanwhile
     };
-    let down = null;
-    box.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
-    box.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6 && e.target.tagName === 'CANVAS') root._opener = null; }); // a tap on the graph, not a pan or a control
-    box.addEventListener('click', e => {
-      if (e.target.closest('.fg-nodes')) root._opener = null; // a node opened its own card
-      if (e.target.closest('.fg-pop .fg-x') && root._opener) { const b = root._opener; root._opener = null; setTimeout(() => b.focus()); }
+    box.addEventListener('click', e => { // before the card's own Close runs, while it is still the open one
+      if (!e.target.closest('.fg-pop .fg-x')) return;
+      const o = root._opener; root._opener = null;
+      if (o && o.id === g.selected()) setTimeout(() => o.b.focus());
     }, true);
     hud.append(modes, lenses, groups, call, stats, legend);
     box.append(stage, hud, tools);
