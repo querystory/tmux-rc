@@ -39,6 +39,30 @@ export function plainPr({ href, text, state }, change, diffs) {
     size: { all: [1, 2].map((i) => files.reduce((sum, file) => sum + file[i], 0)) } };
 }
 
+// What stands between a PR and a clean merge, as [outstanding, said] lines: one source for the
+// list above its Merge, the button's look and what an override says. Null where the export knows
+// nothing of it. The export counts open threads but names only the latest qs-review round's
+// findings, and has no CI.
+const seen = (n) => n === 0 ? "on the latest commit" : n == null ? "(on which commit is unknown: no clone here)" : n === 1 ? "but not the latest commit" : `but not the last ${n} commits`;
+export function outstanding({ state, why, threads, review }, words = {}) {
+  if (!review) return null;
+  const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];
+  const levels = ["P0", "P1", "P2"].map((l) => [fix.filter((f) => f.level === l).length, l]).filter(([n]) => n).map((x) => x.join(" ")).join(", ");
+  return [
+    [state !== "ready", `${words[state] || state}: ${why}`],
+    threads === null ? [true, "Over 100 review threads: can't tell if all are resolved"] : [threads > 0, `${threads || "No"} unresolved review thread${threads === 1 ? "" : "s"}`],
+    ...qs ? [[qs.fix || qs.behind !== 0, `qs-review ${qs.fix ? `found ${fix.length ? `${fix.length} to fix (${levels})` : "something to fix"}` : "clean"} ${seen(qs.behind)}`]] : [],
+    ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed ${seen(copilot.behind)}`]] : [],
+    [false, "CI: not in the export"]];
+}
+export const issues = (p, words) => (outstanding(p, words) || []).filter(([out]) => out).map(([, said]) => said);
+function checks(p, words) {
+  const lines = outstanding(p, words);
+  if (!lines) return "";
+  const finding = (f) => `<details class="pr-finding${f.level === "P3" ? " minor" : ""}" data-k="${esc(f.url)}"><summary><b>${esc(f.level)}</b> ${esc(f.title)}</summary><p>${esc(f.text)}</p><p class="muted">${esc(f.path)} · <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">the thread on GitHub</a></p></details>`;
+  return `<div class="pr-checks${issues(p, words).length ? " out" : ""}">${lines.map(([out, said], i) => `<p class="${out ? "pr-out" : "muted"}">${esc(said)}</p>${i === 2 && p.review.qs ? p.review.qs.findings.map(finding).join("") : ""}`).join("")}</div>`;
+}
+
 const img = (p, side, name, wide) => `<img src="/api/prs/shot?${esc(new URLSearchParams({ repo: p.repo, number: p.number, side, name, ...wide && { wide } }))}" alt="${{ base: "Before", head: "After", diff: "Changed pixels" }[side]}" loading="lazy">`;
 const pair = ([, sides]) => ["base", "head"].filter((side) => sides.includes(side));
 function effects({ impact }) {
@@ -74,8 +98,8 @@ export function setupPrEntries({ request, html, text, repaint }) {
     if (!isOpen) return row;
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
-    return `${row}<div class="pr-body">${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${screens(p)}${files(p)}
-      <p class="muted"><b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · ${link}</p></div>`;
+    return `${row}<div class="pr-body">${checks(p, words)}${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${screens(p)}${files(p)}
+      <p class="muted">${p.review ? "" : `<b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · `}${link}</p></div>`;
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws
   // anew makes another, and must not shut the file being read.

@@ -1582,7 +1582,7 @@ function renderRichContent(pane) {
 $("more-pages").onclick = () => { scratchFrom = active; openPage("scratch"); };
 $("more-prs").onclick = () => foldPrs($("more-prs").getAttribute("aria-expanded") !== "true");
 // Merge, on a PR in a pane's overview, asks the agent you are with, and no other.
-$("link-section").addEventListener("click", (e) => { const node = e.target.closest("[data-act]")?.closest(".pr-entry"); const here = panes.find((p) => p.pane_id === active && AGENT_TOOLS.has(p.tool)); if (node) prs.ask(node._pr, here, !!here); });
+$("link-section").addEventListener("click", (e) => { const node = e.target.closest("[data-act]")?.closest(".pr-entry"); const here = panes.find((p) => p.pane_id === active && AGENT_TOOLS.has(p.tool)); if (node) prs.ask(node._pr, here, !!here, e.target.closest("[data-act]")); });
 function foldPrs(open) { $("more-prs").setAttribute("aria-expanded", String(open)); show("pr-more", open); }
 for (const id of ["more-pages", "more-prs"]) $(id).insertAdjacentHTML("beforeend", licon(id === "more-prs" ? "chevronDown" : "chevron", 14));
 for (const [id, name] of [["screen-group", "external"], ["pr-group", "pullRequest"], ["page-group", "images"]]) $(id).firstChild.insertAdjacentHTML("afterbegin", licon(name, 15));

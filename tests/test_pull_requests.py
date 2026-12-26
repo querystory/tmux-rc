@@ -31,9 +31,10 @@ def row(reviews=(ROUND,), **over):
             **over}
 
 
-def clone(wrote_at=100.0, **over):
-    return {"head": "c1", "wrote_at": wrote_at, "size": {"code": [9, 2]}, "files": [],
-            "areas": ["beds"], "flags": [], "conflicts": False, "stacked": False, **over}
+def clone(wrote_at=100.0, **over):  # one commit of its own
+    return {"head": "c1", "wrote_at": wrote_at, "own": [wrote_at], "size": {"code": [9, 2]},
+            "files": [], "areas": ["beds"], "flags": [], "conflicts": False, "stacked": False,
+            **over}
 
 
 REQUIRED = {"decision": "REVIEW_REQUIRED"}
@@ -71,12 +72,27 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(reviews=[review("COMMENTED")], **REQUIRED), clone(), "call", "ana reviewed an earlier"),
     (row(**REQUIRED), clone(), "wait", "not sent for human review"),
     (row(reviews=[]), clone(), "wait", "no review yet"),
+    # Where qs-review runs, a Copilot review of commits its last round never saw isn't clean.
+    (row(reviews=[ROUND, review("COMMENTED", pr_export.COPILOT, 400.0)]), clone(wrote_at=300.0),
+     "wait", "new commits have not been reviewed"),
     # Anyone can write the marker: a stranger's round is none.
     (row(reviews=[{**ROUND, "who": "ana"}]), clone(), "call", "ana reviewed an earlier"),
 ])
 def test_what_a_pr_waits_for(pr, git, state, why):
     got = status(facts(pr, git))
     assert got[0] == state and why in got[1]
+
+
+def test_merge_shows_the_latest_findings_and_the_commits_no_review_saw():
+    found = {"who": "qs-review", "at": 202.0, "level": "P2", "title": "Keep the bed watered",
+             "text": "It dries out.", "path": "beds.py", "url": "https://example.org/r1"}
+    pr = row(reviews=[{**ROUND, "fix": True}, review("COMMENTED", pr_export.COPILOT, 270.0)],
+             findings=[found, {**found, "at": 100.0}, {**found, "who": "ana"}])
+    shown = {k: found[k] for k in ("level", "title", "text", "path", "url")}
+    assert facts(pr, clone(wrote_at=300.0, own=[300.0, 260.0, 150.0]))["review"] == {
+        "qs": {"behind": 2, "fix": True, "findings": [shown]}, "copilot": {"behind": 1}}
+    assert facts(row(reviews=[]), None)["review"] == {"qs": None, "copilot": None}
+    assert facts(row(), None)["review"]["qs"]["behind"] is None  # no clone: unknown, not zero
 
 
 def test_the_page_lists_what_a_pane_works_on_and_the_user_can_decide():

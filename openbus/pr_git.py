@@ -222,16 +222,17 @@ class Clones:
             size[kind(path)] = [was[0] + lines[0], was[1] + lines[1]]
             area = path.partition("/")[0] if "/" in path else "the top folder"
             areas[area] = areas.get(area, 0) + lines[0] + lines[1]
-        # The last commit that is the branch's own: a clean merge of the base changes nothing of
+        # The branch's own commits, newest first: a clean merge of the base changes nothing of
         # it, where one of any other branch, or one that changes its tree, does.
-        wrote = next((float(stamp) for stamp, tree, *parents in (
+        own = [float(stamp) for stamp, tree, *parents in (
             line.split() for line in (git(at, "log", "--first-parent", "--format=%ct %T %P",
                                           f"{base}..{head}") or "").splitlines())
             if len(parents) < 2 or any(git(at, "merge-base", "--is-ancestor", p, base) is None
                                        for p in parents[1:])
             or (git(at, "merge-tree", "--write-tree", "--no-messages", *parents) or "").strip()
-            != tree), 0.0)
-        return {**changed, "head": head, "size": size, "wrote_at": wrote,
+            != tree]
+        return {**changed, "head": head, "size": size, "own": own,
+                "wrote_at": max(own, default=0.0),
                 "flags": [flag for flag, has in FLAGS.items() if any(
                     has(path.lower()) for path, *_ in changed["files"])],
                 "areas": sorted(areas, key=areas.get, reverse=True),

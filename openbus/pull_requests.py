@@ -32,6 +32,7 @@ STATES = {"call": "Your call", "ready": "Ready", "notlive": "Not live", "fix": "
 # fetch after it. One the session couldn't do comes back as it was.
 MERGING = 1200
 SHOTS = 6  # screenshots shown of one, the largest changes
+FINDINGS = 5  # seconds between a review and its inline comments in the export
 DECIDE = ("call", "ready")  # the user's move
 
 
@@ -47,6 +48,8 @@ def facts(row: dict, git: dict | None) -> dict:
     review is taken to stand for them."""
     reviews, author = row["reviews"], row["author"]
     def covers(r: dict) -> bool: return bool(git) and r["at"] >= git["wrote_at"]
+    def behind(r: dict) -> int | None:  # the branch's own commits since, None with no clone
+        return sum(at > r["at"] for at in git["own"]) if git else None
     people, stands = {}, set()  # each other person's last decisive review, else their last
     for r in reviews:  # comment; and whose came after the last commit
         if not bot(r["who"]) and r["who"] != author and (
@@ -57,14 +60,23 @@ def facts(row: dict, git: dict | None) -> dict:
     # Anyone can write the marker: a round is its app's, or the author's own run of it.
     rounds = [r for r in reviews if r["round"] and (bot(r["who"]) or r["who"] == author)]
     last = rounds[-1] if rounds else {"impact": None}
-    bots = rounds + [r for r in reviews if r["who"] == COPILOT]
+    copilot = [r for r in reviews if r["who"] == COPILOT]
     fix = bool(rounds) and covers(last) and last["fix"]  # the latest round, on these commits
     return {
         # Off the export's lock, open ones only: each body is rendered once per edit (cached)
         "summary": summary(row.get("body", "")) if row["state"] == "OPEN" else "", **row,
         "impact": last["impact"] and {"lines": last["impact"], "older": not covers(last)},
-        "people": people, "stands": stands, "reviewed": bool(bots),
-        "fix": fix, "clean": not fix and any(covers(r) for r in bots),
+        "people": people, "stands": stands, "reviewed": bool(rounds or copilot),
+        # Where qs-review runs, only its latest round on these commits makes it clean: a Copilot
+        # review of a fix the round never saw doesn't.
+        "fix": fix, "clean": not fix and any(covers(r) for r in ([last] if rounds else copilot)),
+        # What the merge button shows is outstanding: the latest round's findings (the export
+        # says which threads are open only as a count) and how many commits each bot hasn't seen.
+        "review": {"qs": {"behind": behind(last), "fix": last["fix"], "findings": [
+            {k: c[k] for k in ("level", "title", "text", "path", "url")}
+            for c in row.get("findings", ()) if c["who"] == last["who"]
+            and abs(c["at"] - last["at"]) <= FINDINGS]} if rounds else None,
+            "copilot": {"behind": behind(copilot[-1])} if copilot else None},
         # How long the user has been waited on: since anyone wrote or reviewed.
         "since": max([row["opened_at"], git["wrote_at"] if git else 0]
                      + [r["at"] for r in reviews]),
@@ -357,6 +369,7 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
                     "state": state, "why": why, "group": group,
                     "stale": read["stale"].get(key[0]),  # its clone can't be fetched (Clones.stale)
                     "people": list(f["people"]), "threads": f.get("threads", 0),
+                    "review": f.get("review"), "draft": f.get("draft", False),
                     # Not before the index was read: a lister would pass for its session.
                     **(whose(f, read["openers"].get(key), panes, on_panes.get(key, (None,))[0])
                        if read["complete"] else {"pane": None, "session_id": None,
