@@ -170,7 +170,8 @@ export function isRecent(pane, nowMs = Date.now(), within = PARKED_IDLE_SECS) {
 // state_since says), and Just finished or Idle among the rest.
 const working = (pane, nowMs) => !rawNeedsYou(pane) && isRunning(pane, nowMs), blocked = (pane) => !rawNeedsYou(pane) && pane.activity === "quota_blocked";
 const rest = (pane, nowMs) => !rawNeedsYou(pane) && !isRunning(pane, nowMs) && !blocked(pane), quiet = (pane, nowMs) => rest(pane, nowMs) && !pane.stale;
-export const FILTERS = { attention: needsYou, working, blocked, snoozed: isSnoozed, finished: (pane, nowMs) => quiet(pane, nowMs) && isRecent(pane, nowMs), stale: (pane, nowMs) => rest(pane, nowMs) && !!pane.stale, idle: (pane, nowMs) => quiet(pane, nowMs) && !isRecent(pane, nowMs) };
+const finished = (pane, nowMs) => quiet(pane, nowMs) && pane.activity === "idle" && isRecent(pane, nowMs); // not one still unread, whose activity is unknown
+export const FILTERS = { attention: needsYou, working, blocked, snoozed: isSnoozed, finished, stale: (pane, nowMs) => rest(pane, nowMs) && !!pane.stale, idle: (pane, nowMs) => quiet(pane, nowMs) && !finished(pane, nowMs) };
 // `filters` is a list of FILTERS' names: a pane shows if it matches any; none (or only
 // unknown names) shows every pane.
 export function matchesFilter(pane, filters, nowMs = Date.now()) {

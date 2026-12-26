@@ -8,7 +8,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, chordTap, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink, askPrs } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, snoozeIntent, loadedAssetVersion, recommended } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, snoozeIntent, loadedAssetVersion, recommended } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -580,32 +580,34 @@ function route() {
 function makeRow(pane) {
   const button = document.createElement("a");
   button.className = "pane-row";
-  button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span>${licon("chevron", 14)}</span><span class="row-status"></span><span class="row-meta"><span class="session-chip" hidden></span><span class="row-acct"></span><span class="row-twin"></span><span class="badge"></span></span></span>`;
+  button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span><span class="badge"></span></span><span class="row-line"><span class="row-status"></span><span class="row-where"><span></span><span class="row-twin"></span><span class="row-acct"></span></span></span></span>`;
   return button;
 }
 function updateRow(button, pane) {
   paneLink(button, pane.pane_id);
   if (pane.pane_id === active) button.setAttribute("aria-current", "true");
   else button.removeAttribute("aria-current");
+  const { cls, label } = badgeOf(pane), idle = cls === "idle" && !pane.ending, fresh = FILTERS.finished(pane);
   button.classList.toggle("needs-you", asks(pane));
-  button.classList.toggle("fresh", pane.activity === "idle" && isRecent(pane));
+  button.classList.toggle("fresh", fresh);
   const logo = button.querySelector(".pane-icon img");
   logo.alt = pane.tool || "tmux";
   markWorking(logo, pane, LOGOS);
   text(button.querySelector("strong"), paneName(pane));
-  const badge = button.querySelector(".badge"), { cls, label } = badgeOf(pane), idle = cls === "idle" && !pane.ending;
+  // One slot says the state: nothing while the animated logo does, "Idle 25m" (just "Idle" in the
+  // first minute), a Needs-you row's wait, else the state's name. What only a mark says is text for screen readers.
+  const ageEl = button.querySelector(".row-age"), badge = button.querySelector(".badge");
+  text(ageEl, idle ? `${label} ${age(pane).replace(/^\d+s$/, "")}`.trim() : asks(pane) ? age(pane) : "");
   badge.className = `badge ${cls}`;
-  text(badge, idle ? "" : label);
-  // Working: the animated logo says it. Idle: "Idle 25m", one phrase, or just "Idle" in the first minute.
-  text(button.querySelector(".row-age"), isRunning(pane) ? "" : idle ? `${label} ${age(pane).replace(/^\d+s$/, "")}`.trim() : age(pane));
+  text(badge, !idle ? label : fresh ? "Just finished" : "");
   markLine(button.querySelector(".row-status"), paneActivity(pane), pane);
-  const sessionChip = button.querySelector(".session-chip");
-  const session = sessionOf(pane);
-  sessionChip.hidden = sort !== "updated" && !shared && !pane.pinned || !session; // a session label already says it
-  text(sessionChip, session);
-  sessionChip.title = session ? `Session: ${pane.session}` : ""; // a peer's whole name, machine and all
-  html(button.querySelector(".row-acct"), chipsOf(pane.pane_id));
-  text(button.querySelector(".row-twin"), twinWindow(pane, panes));
+  // The tmux session and account, each only where there are several (and no session heading says it):
+  // after the summary, or by a Needs-you row's time, so its question keeps the full width.
+  const where = button.querySelector(".row-where"), home = asks(pane) ? ageEl.parentElement : button.querySelector(".row-line");
+  if (where.parentElement !== home) home.insertBefore(where, home === ageEl.parentElement ? ageEl : null);
+  text(where.firstChild, sort === "updated" || shared || pane.pinned ? sessionOf(pane) : "");
+  text(where.children[1], twinWindow(pane, panes));
+  html(where.lastChild, machineChipOf(pane.pane_id) + accounts.dot(pane.pane_id));
 }
 // Help, beside Needs you once enough waits there: an agent maps it all on one scratch page
 // (docs/design/help.md). A tap runs it in the background: the button follows the run
