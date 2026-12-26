@@ -76,6 +76,15 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .search input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
 .search-clear { width: 44px; height: 44px; padding: 0; margin-right: -12px; display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
 .search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* The filter bar, one for every list (AGENTS.md): a raised pill, search filling it and the page's own buttons
+   on its right, pinned at the top of its scroller on a strip of page colour that hides what scrolls under it;
+   a phone's list header is the same pill. One line a rule: the Scratch gallery inlines them (scratch_markdown.tokens). */
+.find-bar, .app-header:has(> #find:not([hidden])) { min-height: 48px; border: 0; border-radius: 24px; background: var(--raised); color: var(--muted); --ring: var(--raised); }
+.find-row { position: sticky; top: var(--find-top, 0px); z-index: 3; margin: -8px 0 4px; padding: 8px 0; background: var(--bg); }
+.find-bar { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; }
+.find-bar:has(input:focus), .app-header:has(.search:focus-within) { box-shadow: 0 0 0 2px var(--accent); }
+.find-bar input { flex: 1; min-width: 0; height: 44px; margin: 0; padding: 0; border: 0; outline: 0; background: none; box-shadow: none; font: inherit; font-size: 16px; color: var(--fg); }
+.find-bar input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
 @media (forced-colors: active) {
   .search:focus-within { outline: 2px solid Highlight; outline-offset: 2px; }
 }
@@ -1099,6 +1108,7 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
      keeps the header: its head has no Back, and the ☰ is its way out. */
   #app:has(#dash-page:not([hidden]) > .landing-head) > .app-header { display: none; }
   #landing #dash-page:has(> .landing-head) { padding-top: 0; }
+  #dash-page { --find-top: 60px; } /* the filter bar pins under the view's head, not behind it */
   #dash-page > .landing-head { position: sticky; top: 0; z-index: 4; flex: none; flex-wrap: wrap; box-sizing: border-box; min-height: 60px; margin: 0 -16px 12px; padding: 8px 16px; gap: 0 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
   #dash-page > .landing-head h2 { flex: 1; min-width: 0; margin: 0; padding-left: 32px; background: url(/icon.svg) left center / 24px no-repeat; font-size: 18px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #dash-page > .landing-head > .acct-pill { flex-basis: 100%; padding: 0 0 2px; }
@@ -1466,8 +1476,7 @@ button[aria-busy="true"]::before { width: 1.1em; height: 1.1em; margin: 0; } but
    list's), and it and the list's foot say what is filtered: no chips under search. In a pane
    the header goes: #heading leads with Back, its actions on that row and the title under. */
 @media (max-width: 1099px) {
-  .app-header:has(> #find:not([hidden])) { min-height: 48px; margin: 8px 16px; padding: 0 2px; gap: 0; border: 0; border-radius: 24px; background: var(--raised); --ring: var(--raised); }
-  .app-header:has(.search:focus-within) { box-shadow: 0 0 0 2px var(--accent); }
+  .app-header:has(> #find:not([hidden])) { margin: 8px 16px; padding: 0 2px; gap: 0; }
   .app-header #settings-open, #app:has(> #detail:not([hidden])) > .app-header, #search-icon { display: none; }
   #find { flex: 1; min-width: 0; display: flex; align-items: center; }
   #find .search { flex: 1; min-width: 0; margin: 0; padding: 0 0 0 4px; background: none; box-shadow: none; }
@@ -1770,10 +1779,6 @@ dialog label.mv-s { margin: 0; color: var(--fg); cursor: pointer; }
 .stale-tabs button { flex: 1; min-height: 34px; border: 0; border-radius: 7px; background: none; box-shadow: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--muted); }
 .stale-tabs button[aria-pressed="true"] { background: var(--surface); color: var(--fg); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .stale-tabs span { font-weight: 400; color: var(--muted); }
-.stale-search { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 0 10px; min-height: 40px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--muted); }
-.stale-search[hidden] { display: none; }
-.stale-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.stale-search input { flex: 1; min-width: 0; min-height: 0; padding: 0; border: 0; outline: 0; background: none; box-shadow: none; font: inherit; font-size: 15px; color: var(--fg); }
 .stale-back { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 8px -4px; padding: 4px 6px; border: 0; background: none; box-shadow: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--accent); }
 .stale-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
 .stale-head h2 { margin: 0; font-size: 19px; }
@@ -2008,7 +2013,6 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .sb-prs .pr-row:has([aria-expanded="false"]) :is(.pr-chips, .pr-thumb) { display: none; } /* a card is short: they are a tap away */
 .sb-prs > .pr-entry:has(> .pr-body) { width: calc(100% + var(--in)); margin: 4px 0 4px calc(-1 * var(--in)); padding: 2px 12px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .sb-prs .pr-row:has([aria-expanded="false"]) .pr-s { padding: 0; background: none; font-size: 12.5px; }
-.prs-view .search { position: sticky; top: 8px; z-index: 2; margin: 0 0 8px; }
 .pr-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
 .pr-bar .header-picker summary { min-height: 40px; padding-right: 6px; color: var(--accent); font-size: 13px; font-weight: 600; }
 .pr-fresh, .pr-n, .pr-row .muted, .pr-from { color: var(--muted); font-size: 12.5px; }

@@ -545,7 +545,7 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
 
 def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
     page = scratch.page(tmp_path, [], [], STYLE, docs="/docs/x/")
-    assert '<section id="empty">' in page and '<input hidden type="search"' in page
+    assert '<section id="empty">' in page and '<div hidden class="find-row"' in page
     assert page.count('href="/docs/x/"') == 2  # the header's About, and the empty state's
     # the snippet shown is the one documented, word for word
     doc = (WEB_DIR.parent / "docs/scratch.md").read_text()
