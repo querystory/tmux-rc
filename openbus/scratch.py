@@ -476,18 +476,22 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                              for i in listed if i["pending"] or i["updating"]))))
 
 
-def drawn_from(listed: list[dict], states: list[dict]) -> int:
+REDRAW = 300  # seconds: how stale the gallery may be on what drawn_from cannot see
+
+
+def drawn_from(listed: list[dict], states: list[dict], shown=()) -> int:
     """What the gallery's page shows, as one value, to draw it again only once that changed:
-    the listing as the open gallery compares it (tag), each pane as a card names it, how each
-    page in progress is coming along (working or quiet, which tag leaves out), and the five
-    minutes it falls in, so what neither says (a writer found or exited, an account) shows
-    within those."""
+    every card's fields and what the open gallery compares (tag), how each page in progress
+    is coming along (working or quiet, which tag leaves out), the panes there are, the names
+    of those its cards linked when `shown`, and the REDRAW window it falls in, so what none
+    says (a writer found elsewhere or exited, an account) shows within that."""
     moving = [dict(i) for i in listed if i["pending"] or i["updating"]]
     _progress(moving, states)
-    return hash((tag(listed, states), int(time.time() // 300),
-                 tuple(tuple(map(s.get, ("pane_id", "birth", "tool", "session", "title", "label",
-                                         "window_name"))) for s in states),
-                 tuple((i["name"], i["state"]) for i in moving)))
+    return hash((tag(listed, states), json.dumps(listed, sort_keys=True, default=str),
+                 int(time.time() // REDRAW), tuple((i["name"], i["state"]) for i in moving),
+                 tuple((s.get("pane_id"), s.get("birth"), s.get("tool"), *(map(s.get, (
+                     "session", "title", "label", "window_name")) if s.get("pane_id") in shown
+                     else ())) for s in states)))
 
 
 def prepare(listed: list[dict]) -> list[dict]:
@@ -981,9 +985,15 @@ def thumbed(i: dict) -> dict:
 
 
 def _thumb(i: dict) -> str:
-    """Its thumbnail's URL, named by when it was shot: kept for good (server.no_cache), so
-    the gallery, side by side and the app share one download, and a new shot is a new URL."""
-    return f'{i.get("under", "")}{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
+    """Its thumbnail's URL, named by its version: kept for good (server.no_cache), so the
+    gallery, side by side and the app share one download, and a new shot is a new URL."""
+    return f'{i.get("under", "")}{quote(i["name"])}/thumb.webp?v={shot(i["thumb"])}'
+
+
+def shot(mtime: float) -> str:
+    """A thumbnail's version, by its mtime to the microsecond: a shot is dated by the edit it
+    shows (scratch_sidecars.shoot), and two edits can fall in one second."""
+    return str(round(mtime * 1e6))
 
 
 def page(root: Path, states: list[dict], profiles: list[dict], style: Path,

@@ -25,7 +25,8 @@ no scheme) every request gets `400 Host is not allowed` and WebSockets close wit
 daemon. They are DNS-rebinding and cross-site defences, not a login; see
 [SECURITY.md](https://github.com/querystory/tmux-rc/blob/main/SECURITY.md). Let the proxy
 pass the daemon's `Cache-Control` headers through untouched: everything is `no-store`
-except the immutable assets under `/v/<version>/`, so a proxy with caching rules of its own
+except the immutable assets under `/v/<version>/` and scratch thumbnails asked for by
+their version (those `private`, for the browser alone), so a proxy with caching rules of its own
 serves stale JS after an upgrade.
 
 ## More than one machine

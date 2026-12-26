@@ -744,12 +744,10 @@ async def no_cache(request, call_next):
         resp = await call_next(request)
     # The version (a scan of web/) is computed only for a hit under /v/, never for the API.
     versioned = path.startswith("/v/") and resp.status_code < 400
-    # A thumbnail named by when it was shot (scratch._thumb) is as immutable: the app redraws
-    # its lists and side by side often, and each redraw downloaded every thumbnail again.
-    shot = path.startswith("/scratch/") and path.endswith("/thumb.webp/") and "v" in parse_qs(query)
-    if (shot and resp.status_code == 200) or (
-            versioned and path.startswith(f"/v/{_web_version()}/")):
+    if versioned and path.startswith(f"/v/{_web_version()}/"):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif resp.status_code == 200 and _shot(path, parse_qs(query).get("v")):
+        resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
     else:
         resp.headers["Cache-Control"] = "no-store, must-revalidate"
         for h in ("etag", "last-modified"):
@@ -794,6 +792,20 @@ async def no_cache(request, call_next):
     if cl and request.url.path.endswith("/live"):
         logger.debug("%s -> %s bytes", request.url.path, cl)
     return resp
+
+
+def _shot(path: str, version: list[str] | None) -> bool:
+    """Whether `path` (as no_cache spells it) is a scratch thumbnail asked for by the version
+    it has (scratch._thumb): as immutable as /v/, but the browser's alone, never a proxy's,
+    since scratch is behind the front door. The app redraws its lists and side by side
+    often, and each redraw downloaded every thumbnail again."""
+    if not (_scratch_dir and version and path.startswith("/scratch/")
+            and path.endswith("/thumb.webp/")):
+        return False
+    try:
+        return version[0] == scratch.shot(os.stat(_scratch_dir + path[8:-1]).st_mtime)
+    except OSError:
+        return False
 
 
 # Later registrations run first: refuse malformed authorities before no_cache parses URLs.
@@ -3460,11 +3472,12 @@ if _scratch_dir:
     def _republish(item: dict) -> None:
         scratch_publish.ready(Path(_scratch_dir), item["name"], WEB_DIR, app.state.push.sender.send)
 
-    def _sidecars(listed: list[dict]) -> None:
+    def _sidecars(listed: list[dict], *, describe: bool = True) -> None:
         """Queue the listed folders' missing thumbnails and descriptions; a published one is
         copied again once they are made, so its copy has the new thumbnail."""
         scratch_sidecars.queue(Path(_scratch_dir), WEB_DIR, listed,
-                               getattr(app.state.watcher, "use_llm", False), then=_republish)
+                               describe and getattr(app.state.watcher, "use_llm", False),
+                               then=_republish)
 
     @app.get("/api/panes/{pane_id}/scratch")
     def pane_scratch(pane_id: str) -> list[dict]:
@@ -3479,41 +3492,47 @@ if _scratch_dir:
             return idx.listing(archived=archived)
         return scratch.listing(Path(_scratch_dir), archived=archived)
 
-    _gallery: dict = {}  # the gallery's page as last drawn, and what it was drawn from
+    _gallery: dict = {}  # the gallery as last drawn: its page and tag, its key, the panes named
     _drawing = threading.Lock()
 
-    def _gallery_page() -> str:
-        """The gallery as it is now, drawn again only once what it shows changed
-        (scratch.drawn_from): _keep_gallery asks every two seconds, so a visit finds it
-        drawn, and drawing it (who made each page, from agent-history and every pane's
-        account) is never the visit's wait. One being drawn meanwhile is the open gallery's
-        next reload (its tag)."""
-        if not _drawing.acquire(blocking="page" not in _gallery):
-            return _gallery["page"]
-        try:
+    def _redraw() -> None:
+        """Draw the gallery again if what it shows changed (scratch.drawn_from): every two
+        seconds (_keep_gallery), after a change made from it (scratch_act) and for the first
+        visit, so no other visit waits on drawing it (who made each page, from agent-history
+        and every pane's account). The open gallery reloads once its tag is the new page's."""
+        with _drawing:
             listed, states = _scratch_listing(), list(app.state.watcher.states)
-            key = scratch.drawn_from(listed, states), scratch_publish.configured()
-            if _gallery.get("key") != key:
-                _gallery.update(key=key, page=_draw(listed))
-            return _gallery["page"]
-        finally:
-            _drawing.release()
+            unresolved, publishing = [dict(i) for i in listed], scratch_publish.configured()
+            drawn_from = partial(scratch.drawn_from, unresolved, states)
+            if _gallery.get("key") == (drawn_from(_gallery.get("panes", ())), publishing):
+                return
+            who = _who()
+            # Thumbnails only: a description is asked of the model for a visit (scratch_listing).
+            page = scratch.page(Path(_scratch_dir), *who, partial(_sidecars, describe=False),
+                                _docs(), publishing=publishing, listed=listed)
+            panes = {i["pane"] for i in listed}  # as the cards name them now
+            _gallery.update(key=(drawn_from(panes), publishing), panes=panes,
+                            drawn=(page, scratch.tag(unresolved, who[0])))
 
-    def _draw(listed: list[dict], *, archived: bool = False) -> str:
-        return scratch.page(Path(_scratch_dir), *_who(), _sidecars,
-                            "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS,
-                            archived=archived, publishing=scratch_publish.configured(),
-                            listed=listed)
+    def _docs() -> str:
+        return "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS
 
     async def _keep_gallery() -> None:
-        """Keep the gallery drawn (_gallery_page) from boot on, off the event loop."""
+        """Keep the gallery drawn (_redraw) from boot on, off the event loop."""
         while True:
             await asyncio.sleep(2)
             if app.state.watcher.booted():
                 try:
-                    await asyncio.to_thread(_gallery_page)
+                    await asyncio.to_thread(_redraw)
                 except Exception:
                     logger.warning("drawing the scratch gallery failed", exc_info=True)
+
+    def _visit() -> str:
+        """The gallery as last drawn, its missing sidecars asked for as a visit always has."""
+        if "drawn" not in _gallery:
+            _redraw()
+        _sidecars([i for i in _scratch_listing() if not i["pending"]])
+        return _gallery["drawn"][0]
 
     @app.get("/scratch/", include_in_schema=False)
     async def scratch_listing(archived: str | None = None, seen: str | None = None) -> Response:
@@ -3525,12 +3544,15 @@ if _scratch_dir:
         shares, or the app's own origin, for a page that renders agent-written text."""
         is_archived = archived is not None
         if seen is not None:
-            now = await asyncio.to_thread(lambda: scratch.tag(
-                _scratch_listing(archived=is_archived), list(app.state.watcher.states)))
+            now = _gallery["drawn"][1] if "drawn" in _gallery and not is_archived else (
+                await asyncio.to_thread(lambda: scratch.tag(
+                    _scratch_listing(archived=is_archived), list(app.state.watcher.states))))
             return Response(None, 204) if seen == now else Response(
                 _PIXEL, media_type="image/gif")
-        return HTMLResponse(await asyncio.to_thread(lambda: _draw(
-            _scratch_listing(archived=True), archived=True) if is_archived else _gallery_page()))
+        return HTMLResponse(await asyncio.to_thread(lambda: scratch.page(
+            Path(_scratch_dir), *_who(), _sidecars, _docs(), archived=True,
+            publishing=scratch_publish.configured(), listed=_scratch_listing(archived=True))
+            if is_archived else _visit()))
 
     _PIXEL = bytes.fromhex("47494638396101000100000000002c00000000010001000002024401003b")
 
@@ -3541,7 +3563,12 @@ if _scratch_dir:
     @app.post("/api/scratch")
     def scratch_act(body: ScratchBody, request: Request) -> dict:
         """Archive, unarchive, delete (from the archive), publish or unpublish the gallery's
-        selected folders."""
+        selected folders: drawn again before the answer, on which the gallery reloads."""
+        done = _scratch_act(body, request)
+        _redraw()
+        return done
+
+    def _scratch_act(body: ScratchBody, request: Request) -> dict:
         publishing = body.action.endswith("publish")
         if publishing and not scratch_publish.configured():
             raise HTTPException(400, "publishing is not set up: TMUXRC_SCRATCH_PUBLISH")

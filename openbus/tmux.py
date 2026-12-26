@@ -27,7 +27,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from functools import cache, cached_property
+from functools import cached_property
 
 from .agents import PROCESS_TOOLS
 
@@ -1628,14 +1628,9 @@ def running_pane(running: dict, birth: str | None = None) -> str | None:
 
 def started_at(ticks: str) -> float:
     """The wall-clock time of a /proc start time (proc_stat's [19], ticks after boot)."""
-    return _boot() + int(ticks) / os.sysconf("SC_CLK_TCK")
-
-
-@cache  # read once: the gallery asks for each of hundreds of cards
-def _boot() -> int:
-    """When this machine booted (/proc/stat's btime), in epoch seconds."""
     with open("/proc/stat") as f:
-        return next(int(line.split()[1]) for line in f if line.startswith("btime "))
+        btime = next(int(line.split()[1]) for line in f if line.startswith("btime "))
+    return btime + int(ticks) / os.sysconf("SC_CLK_TCK")
 
 
 INTERPRETERS = ("bun", "node")  # an agent installed through npm or bun runs as one

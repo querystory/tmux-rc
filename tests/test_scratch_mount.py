@@ -175,21 +175,28 @@ server.app.state.watcher.states = [{"pane_id": "%1"}]
 (rev.parent / "mine" / "meta.json").write_text('{"title": "Mine", "pane": "%1"}')
 links = [p["href"] for p in c.get("/api/panes/%251/scratch").json()]
 print(starting, ask(), int(links == ["mine/"]), c.get("/api/panes/%259/scratch").status_code)
-# A thumbnail named by when it was shot (the gallery's, the app's) is kept for good, still
-# sandboxed; its bare name, or a missing one, is not
+# A thumbnail asked for by its version (the gallery's, the app's) is kept for good by the
+# browser alone, still sandboxed; its bare name, an old version or a missing one is not
 (root / "sub" / "thumb.webp").write_bytes(b"RIFF")
-kept = lambda u: c.get(u).headers["cache-control"] == "public, max-age=31536000, immutable"
-print(int(kept("/scratch/sub/thumb.webp?v=1") and not kept("/scratch/sub/thumb.webp")
-          and not kept("/scratch/nope/thumb.webp?v=1") and "sub/thumb.webp?v=" in c.get(
-              "/scratch/").text and c.get("/scratch/sub/thumb.webp?v=1").headers[
-              "content-security-policy"] == csp))
-# The gallery is drawn once per change in what it shows, not per visit
+v = server.scratch.shot(os.stat(root / "sub" / "thumb.webp").st_mtime)
+kept = lambda u: c.get(u).headers["cache-control"] == "private, max-age=31536000, immutable"
+server._redraw()
+print(int(kept(f"/scratch/sub/thumb.webp?v={v}") and not kept("/scratch/sub/thumb.webp")
+          and not kept("/scratch/sub/thumb.webp?v=1") and not kept("/scratch/nope/thumb.webp?v=1")
+          and f"sub/thumb.webp?v={v}" in c.get("/scratch/").text
+          and c.get(f"/scratch/sub/thumb.webp?v={v}").headers["content-security-policy"] == csp))
+# The gallery is drawn once per change in what it shows, and never by a visit but the first
 drawn, draw = [], server.scratch.page
 server.scratch.page = lambda *a, **k: drawn.append(1) or draw(*a, **k)
+server.scratch.REDRAW = 1e12  # no timed redraw mid-check
+server._redraw()
+n = len(drawn)
 c.get("/scratch/")
-c.get("/scratch/")
+server._redraw()
 (root / "sub" / "meta.json").write_text('{"title": "Renamed"}')
-print(len(drawn), int("Renamed" in c.get("/scratch/").text), len(drawn))
+stale = "Renamed" not in c.get("/scratch/").text
+server._redraw()
+print(len(drawn) - n, int(stale and "Renamed" in c.get("/scratch/").text), len(drawn) - n)
 """
 
 

@@ -543,7 +543,7 @@ def test_an_updating_page_keeps_its_thumbnail_and_says_so(tmp_path, monkeypatch)
     assert not items["done"]["updating"]
     assert items["done"]["pane"] == "%1"  # an update just finished: its reviser still named
     card = scratch._card(items["rev"])
-    assert (f'rev/thumb.webp?v={int(items["rev"]["thumb"])}" alt="" loading="lazy">'
+    assert (f'rev/thumb.webp?v={scratch.shot(items["rev"]["thumb"])}" alt="" loading="lazy">'
             '<span class="badge working">Updating</span>') in card  # the app's URL (thumbed)
     assert 'aria-label="rev: Updating">rev</a>' in card
     assert '<span class="badge stopped">Update stopped</span>' in scratch._card(items["gone"])
@@ -818,10 +818,15 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
         (tmp_path / name / "thumb.webp").write_bytes(b"RIFF")
         os.utime(tmp_path / name / "thumb.webp", (now, now))
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
-    assert [m["thumb"] for m in made] == [f"status/thumb.webp?v={int(now)}", None]
-    os.utime(tmp_path / "status" / "thumb.webp", (now + 5, now + 5))  # shot again: a new URL
+    def shot() -> str:
+        return scratch.shot((tmp_path / "status" / "thumb.webp").stat().st_mtime)
+
+    first = shot()
+    assert [m["thumb"] for m in made] == [f"status/thumb.webp?v={first}", None]
+    # shot again within the second (dated by its edit): a new URL all the same
+    os.utime(tmp_path / "status" / "thumb.webp", (now + 0.5, now + 0.5))
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
-    assert made[0]["thumb"] == f"status/thumb.webp?v={int(now) + 5}"
+    assert made[0]["thumb"] == f"status/thumb.webp?v={shot()}" != f"status/thumb.webp?v={first}"
 
 
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
