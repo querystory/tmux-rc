@@ -85,11 +85,11 @@ function boot(M) {
   // frame with the hash writeHash() last told it. Choices the rebuilt mock dropped fall back.
   const q = new URLSearchParams((window.name.startsWith("#") ? window.name : location.hash).slice(1));
   const names = M.variants.map((v) => v.name);
-  const known = (value, all, or) => all.includes(value) ? value : or;
+  const known = (text, all, or) => all.find((value) => String(value) === text) ?? or; // the hash holds text
   const s = {
     v: [known(q.get("v"), names, names[0]), known(q.get("b"), names, names[1] || names[0])],
     view: known(q.get("view"), M.views.map((v) => v.name), M.views[0].name),
-    width: +q.get("w") || widest(M.widths, innerWidth),
+    width: known(q.get("w"), M.widths, widest(M.widths, innerWidth)),
     ab: q.get("ab") === "1",
     theme: q.get("theme") || store(key("theme")) || "light", // dark only when asked (the toggle, #theme=dark)
     // A phone starts on the app alone, controls folded into the pill.
@@ -196,11 +196,11 @@ function boot(M) {
     $("#note-desc").textContent = `${variant(s.v[0]).label}: ${variant(s.v[0]).description || ""}`;
     $("#pill").hidden = !s.hidden;
     $("#pill").textContent = `${label(variant(s.v[0]))} · h`;
+    writeHash(); // before the wait for a snapshot: an update may replace the page meanwhile
     const frames = await Promise.all((two ? s.v : s.v.slice(0, 1)).map((v, i) => frame(v, i, width, extra)));
     if (mine !== renders) return; // a superseded render leaves `once` for the one that lands
     $("#stage").replaceChildren(...frames);
     if (once === extra) once = {};
-    writeHash();
   }
   function set(change) {
     Object.assign(s, change);

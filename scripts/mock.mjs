@@ -209,11 +209,16 @@ async function check(out) {
       if (frames.length !== count || frames.some(([got, asked]) => got !== (viewport === PHONE ? PHONE.width : asked))) {
         failures.push(`${name}: frames ${JSON.stringify(frames)} ([rendered, asked] px), expected ${count}`);
       }
-      // On a phone each option is a tap.
-      if (name === "phone-hidden") for (const [i, b] of (await page.locator("#options button").all()).entries()) {
-        await b.tap();
-        await page.waitForFunction((n) => document.querySelectorAll("#options button")[n].ariaPressed === "true", i, { timeout: 5000 })
-          .catch(() => failures.push(`${name}: a tap did not pick ${data.variants[i].name}`));
+      // On a phone each option is a tap, the first one last: it starts picked.
+      if (name === "phone-hidden" && second) {
+        const buttons = page.locator("#options button");
+        if (await buttons.count() !== data.variants.length) failures.push(`${name}: ${await buttons.count()} option buttons, expected ${data.variants.length}`);
+        else for (const [i, v] of [...data.variants.entries()].reverse()) {
+          await buttons.nth(i).tap();
+          await page.waitForFunction(([n, label]) => document.querySelectorAll("#options button")[n].ariaPressed === "true"
+            && document.querySelector("#stage iframe").title === label, [i, v.label], { timeout: 5000 })
+            .catch(() => failures.push(`${name}: a tap did not show ${v.name}`));
+        }
       }
       console.log(`shot ${path.join(dir, name)}.png`);
       await page.context().close();
