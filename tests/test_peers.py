@@ -82,6 +82,11 @@ def test_machine_query_and_body_addresses():
     assert str(seen[-1].url) == "http://lab.test:18030/api/launchers"
     client.post("/api/windows", json={"session": "lab:main", "launcher": "Claude"})
     assert json.loads(seen[-1].content) == {"session": "main", "launcher": "Claude"}
+    # A quota restart names its pane inside `replace`.
+    client.post("/api/windows", json={"session": "lab:main", "launcher": "Agy",
+                                      "replace": ["lab:%3", "41"]})
+    assert json.loads(seen.pop().content) == {"session": "main", "launcher": "Agy",
+                                              "replace": ["%3", "41"]}
     # The hub's own: no prefix, and the body it read to look still reaches the route.
     assert client.post("/api/windows", json={"session": "main"}).json() == {
         "local": {"session": "main"}}
@@ -106,7 +111,8 @@ def test_ids_in_bodies_and_killed_replies():
     # Two machines in one request: refused, not sent to either.
     for url, body in (("/api/panes/%253/rename", {"was": "lab:main"}),
                       ("/api/panes/lab%3A0.0/rename", {"session": "lab:work"}),
-                      ("/api/windows?machine=lab", {"session": "other:main"})):
+                      ("/api/windows?machine=lab", {"session": "other:main"}),
+                      ("/api/windows", {"session": "other:main", "replace": ["lab:%3", "41"]})):
         assert client.post(url, json=body).status_code == 400
     assert len(seen) == 2
 
@@ -352,6 +358,23 @@ def test_fetch_asks_each_online_peer_and_drops_a_failure():
         p.state = STATE
     assert asyncio.run(fleet.fetch("/api/usage", past=3)) == {
         "lab": {"profiles": [], "asked": "/api/usage", "past": "3"}}
+
+
+def test_agys_launcher_and_credits_are_each_machines_own():
+    def agy(**kw):
+        return profile("/home/u/.gemini", "u@example.com", "ggg", 0, ["%7"],
+                       provider="antigravity") | kw
+    row = {"provider": "antigravity", "family": "Gemini", "dirs": ["/home/u/.gemini"],
+           "panes": ["%7"], "windows": [{"pct": 100}]}
+    merged = peers.merge_accounts({"profiles": [agy()]}, {"lab": {"profiles": [
+        agy(credits_off=True)]}})
+    assert merged["profiles"][0]["credits_off_on"] == ["lab"]
+    out, = peers.merge_usage(merged, [row], {"lab": [{**row, "adc": "Agy (gcloud)"}]})
+    assert (out["adc_on"], "adc" in out) == ({"lab": "Agy (gcloud)"}, False)
+    # The hub's launcher stays the hub's, and lab's reading in for the hub's keeps both.
+    out, = peers.merge_usage(merged, [{**row, "adc": "Mine", "windows": []}],
+                             {"lab": [{**row, "adc": "Theirs"}]})
+    assert out["adc_on"] == {"": "Mine", "lab": "Theirs"}
 
 
 def test_usage_is_one_meter_per_login():

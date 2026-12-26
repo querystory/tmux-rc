@@ -125,7 +125,7 @@ def _card(e: dict, states: list[dict], shoot) -> list[dict]:
         e["exit"] = {"code": int(code), "output": "\n".join(lines[-20:])[-2000:]}
     found, reply = produced(e, states)
     shoot([p for p in found if not (p["pending"] or p["thumb"])])
-    e["pages"] = [scratch.linked(p) | {"description": p["description"]} for p in found]
+    e["pages"] = [scratch.thumbed(p) | {"description": p["description"]} for p in found]
     e["resumes"] = bool(e.pop("session", None))
     for mine in ("source", "capture", "made"):  # of no use to the client
         e.pop(mine, None)

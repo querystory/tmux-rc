@@ -145,6 +145,10 @@ test("a quota-blocked agy pane names why from its own login's meters and offers 
   assert.deepEqual(quotaNext(pane, [{ ...login, adc: undefined, windows: [] }]), { why: "", launcher: undefined });
   assert.equal(quotaNext(pane, [login], later + 1).why, ""); // a cached reading past its reset is spent no more
   assert.equal(quotaNext(pane, [{ ...login, panes: ["%8"] }]), null); // on ADC already: no metered login
+  // With peers each machine has its own launchers: a pane is offered its own machine's, or none.
+  const shared = { ...login, panes: ["%7", "lab:%7"], adc_on: { lab: "Lab's" } };
+  assert.equal(quotaNext({ ...pane, pane_id: "lab:%7" }, [shared]).launcher, "Lab's");
+  assert.equal(quotaNext(pane, [shared]).launcher, undefined);
   assert.equal(quotaNext({ ...pane, activity: "running" }, [login]), null);
   assert.equal(quotaNext({ ...pane, tool: "claude" }, [login]), null);
 });

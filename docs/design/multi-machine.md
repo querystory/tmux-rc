@@ -103,11 +103,12 @@ again.
 Each page stays on the machine that made it, beside the repo and the agent that wrote it.
 The hub only lists and forwards:
 
-- **Listing.** Wherever the hub lists pages (the Scratch gallery, Recent scratch, a pane's
-  Links), it adds each online peer's, read from that peer's `GET /api/scratch` (the gallery
-  as data, cards resolved there, where the panes and transcripts are). A peer's folder
-  `wip` is `lab:wip` on the hub, and the pane that made it `lab:%9`, so "made by this pane"
-  needs no special case. A peer offline, slow (5s) or without scratch adds nothing. The
+- **Listing.** The hub's Scratch gallery adds each online peer's pages, read from that peer's
+  `GET /api/scratch` (the gallery as data, cards resolved there, where the panes and
+  transcripts are). A peer's folder `wip` is `lab:wip` on the hub, and the pane that made it
+  `lab:%9`. Listing a gallery makes its missing previews and descriptions, so nothing else
+  reads it: Recent asks each peer's `GET /api/scratch/recent`, and a peer pane's Links are
+  that peer's own `/api/panes/%9/scratch`, both read-only. A peer offline, slow (5s) or without scratch adds nothing. The
   open gallery's five-second check compares the hub's tag with every peer's, so a page
   landing on any machine reloads it.
 - **Serving.** `/scratch/lab:wip/...` goes to lab's `/scratch/wip/...` through
@@ -121,13 +122,17 @@ The hub only lists and forwards:
   stay on the hub, and lab's `wip` is left out of the hub's lists until the name is free
   (`Fleet.folder`). Local first, so adding a peer never takes over a page that was there.
 - **Ready and Updated.** The hub already follows each peer's `/api/state`, which carries
-  that peer's news (push.py). The hub adds it to its own, renamed, so every open app shows
+  that peer's news (push.py). The hub adds it to its own, renamed and marked with its
+  machine (its times are on that machine's clock, so the app keeps a mark for each), so
+  every open app shows
   the notice, and pushes each one that is new since it last looked: the phone subscribes
   only at the hub. What a peer lists as it comes online is old news.
 - **Feedback.** The viewer's composer asks the page's machine for its maker, so a peer's
   page answers with a peer pane (`lab:%9`) and the message goes there, its `Re scratch
   wip: ` naming the folder as that agent knows it. The To chip offers only that machine's
-  panes. Archive and Delete of a peer's page go to the peer.
+  panes. Archive and Delete of a peer's page go to the peer. The gallery sends whose each
+  page was as it was picked, and Undo keeps it, so a folder made here since under the name
+  `lab:wip` is never archived in its place.
 
 ## Accounts: one login, one account
 
@@ -139,13 +144,15 @@ phone asks it, and merges them (`peers.merge_accounts`, `peers.merge_usage`):
   that `accounts.py` reports for each signed-in profile. Never by dir, which is each
   machine's own, nor by name, which two people in one organisation can share.
 - A peer's profile on a login the hub already has joins it: its panes (prefixed) are the
-  account's, so the chip, the filter, the graph's Account lens and Move all see one
-  account. The profile keeps `on`, its dir on each machine (`""` is the hub), and `also`,
+  account's, so the chip, the filter and the graph's Account lens all see one account.
+  The profile keeps `on`, its dir on each machine (`""` is the hub), and `also`,
   those dirs as the phone names them, so a call to a machine names that machine's dir.
 - A login only a peer has is its own account, named `Work · lab`, in a free colour, and
   listed read-only in Settings: its rename and removal belong to that machine.
 - Usage is one meter per login: a peer's row for a login already metered is the same
-  plan, so its panes join that meter and it is not counted twice.
+  plan, so its panes join that meter and it is not counted twice. A quota-blocked
+  Antigravity pane is still offered its own machine's launcher (`adc_on`), and told its own
+  machine's credits setting (`credits_off_on`).
 - The New session sheet offers, for a window on a peer, the accounts signed in there,
   and sends that machine's dir. A machine that does not answer is left out, as its panes
   are.
@@ -178,6 +185,9 @@ refused, or has no route.
 
 ## Not yet
 
+- **Move to another account or agent** is for the hub's own panes, between the hub's own
+  accounts: a peer's pane shows neither, however many accounts that peer has. Its own app
+  moves it.
 - **Push notifications** come from each daemon's own watcher, and the phone subscribes
   only at the hub, so a peer's pane that needs you shows up in the list but sends no
   push. Next step: the hub raises pushes from the peer states it already follows.

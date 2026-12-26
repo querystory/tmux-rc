@@ -543,10 +543,10 @@ def opened(root: Path, visits: list[tuple[str, float]], n: int,
         found = [(dict(cached[name]), t)
                  for name, t in sorted(at.items(), key=lambda a: -a[1])[:n]]
     _progress([i for i, _ in found], states)
-    return [link(i, t) for i, t in found]
+    return [_link(i, t) for i, t in found]
 
 
-def link(i: dict, at: float) -> dict:
+def _link(i: dict, at: float) -> dict:
     """A page as the app links it: its title and link, `at`, whether it is still being made,
     and what its update mark says, a new page's too, while it is (not stopped)."""
     live = i.get("state") != "stopped"  # unresolved: not stopped
@@ -955,15 +955,14 @@ def made_by(root: Path, pane: str, *who) -> list[dict]:
     one made before a restore still finds the session in its new pane."""
     listed = items(root)
     resolve(listed, *who, wait=True)  # the app keeps this list a minute: whole, or not yet
-    return [linked(i) for i in listed if i["pane"] == pane]
+    return [thumbed(i) for i in listed if i["pane"] == pane]
 
 
-def linked(i: dict) -> dict:
-    """A card as a pane's Links show it: its link with its thumbnail, if one shows this page
-    (a pending folder's is an earlier page's, as on its card), named by when it was shot so
-    a new shot is fetched anew. A peer's card (peers.card) is named under its machine, so
-    the same name finds its thumbnail through the hub."""
-    return {**link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
+def thumbed(i: dict) -> dict:
+    """A page as the app links it, with its thumbnail if one shows this page (a pending
+    folder's is an earlier page's, as on its card), named by when it was shot so a new shot
+    is fetched anew."""
+    return {**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
             if i["thumb"] and not i["pending"] else None}
 
 
@@ -1084,7 +1083,7 @@ def _card(i: dict) -> str:
     words = " ".join([i["title"], i["description"], i["who"], i["where"],  # account: a
                       i.get("account") or "", i.get("machine") or ""]).lower()  # peer's, renamed
     return (f'<article data-q="{escape(words)}" data-name="{e["name"]}"'
-            f' data-pane="{e.get("pane", "")}">'
+            f' data-machine="{e.get("machine", "")}" data-pane="{e.get("pane", "")}">'
             f'<a class="thumb" href="{e["href"]}" tabindex="-1" aria-hidden="true">{thumb}</a>'
             f'<h2><a href="{e["href"]}"'
             + (f' aria-label="{e["title"]}: {label}"' if label else "")  # the thumb's

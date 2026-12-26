@@ -38,10 +38,12 @@ const creditsOff = a => !!a.acct?.credits_off;
 // no metered login (already on ADC) gets none.
 export function quotaNext(pane, accounts, now = Date.now()) {
   if (pane?.tool !== 'antigravity' || pane.activity !== 'quota_blocked') return null;
+  // With peers, each machine's own launcher (adc_on: openbus/peers.py), "" the hub's.
+  const on = pane.pane_id.includes(':') ? pane.pane_id.split(':')[0] : '';
   const mine = accounts.filter(a => a.provider === 'antigravity' && a.panes?.includes(pane.pane_id));
   const why = [...mine.flatMap(a => (a.windows || []).filter(w => w.pct >= 100 && w.resets_at > now).map(w => `${w.window} ${a.family} pool spent`)),
     ...pane.credits_off ? ['Google One AI credits off'] : []];
-  return mine.length ? { why: why.join(' · '), launcher: mine.find(a => a.adc)?.adc } : null;
+  return mine.length ? { why: why.join(' · '), launcher: mine.map(a => a.adc_on ? a.adc_on[on] : a.adc).find(Boolean) } : null;
 }
 
 // What a window's meter or card says: its level, when it resets or runs out, how old the

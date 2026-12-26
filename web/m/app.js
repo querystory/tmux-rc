@@ -979,7 +979,7 @@ scratchFrame.addEventListener("load", tellScratch);
 // in progress links the pane making it) may open a pane, with a draft for its composer, and nothing else: its origin is opaque,
 // so the placeholder can't be told from another page, and a pane opened is only navigation.
 addEventListener("message", (e) => {
-  const { pane, view, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
+  const { pane, view, open, title, scratch, names, machines, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
   const shown = viewer.querySelector("iframe");
   if (reload && e.source === shown?.contentWindow) return reloadViewer(); // a placeholder or an updating page (viewerFrame)
   // The page the viewer opened (a pinned one included) may ask to send a line, and only ask
@@ -992,21 +992,23 @@ addEventListener("message", (e) => {
   if (e.source !== scratchFrame.contentWindow) return;
   if (["grid", "list"].includes(view)) { scratchView = view; try { localStorage.setItem("tmuxrc-scratch-view", view); } catch {} }
   if (href) viewScratch(href, title);
-  if (["archive", "unarchive", "delete", "publish", "unpublish"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names);
+  if (["archive", "unarchive", "delete", "publish", "unpublish"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names, machines);
 });
 // The gallery's Archive, Restore, Delete, Publish and Unpublish, which its sandbox can't: Delete (only ever from
 // the archive) asks first, here where no page can click it; Archive offers an Undo.
-async function scratchAct(action, names) {
+// `machines`: whose each page was when picked (name -> peer, "" the hub), kept through Undo, so
+// one made since under the same name is never taken for it.
+async function scratchAct(action, names, machines = {}) {
   const what = (n) => (n === 1 ? "1 page" : `${n} pages`);
   const idle = () => scratchFrame.contentWindow?.postMessage({ idle: true }, "*"); // its bar, usable again
   if (action === "delete" && !confirm(`Delete ${what(names.length)} for good? This cannot be undone.`)) return idle();
   let done, failed;
-  try { ({ done, failed = {} } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
+  try { ({ done, failed = {} } = await post("/api/scratch", { action, names, machines }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
   scratchFrame.contentWindow?.postMessage({ reload: true }, "*");
   // A machine that failed is named; what the others did stands, Undo included.
   const missed = Object.entries(failed).map(([m, why]) => `${m} (${why})`).join(", ");
   notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.${missed ? ` Not on ${missed}.` : ""}`, 8000,
-    action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done)] : null);
+    action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done, machines)] : null);
 }
 // The pane whose pages it shows (?pane=, scratch.html), opened from that pane's Links.
 let scratchFrom = null;
@@ -1077,7 +1079,7 @@ function paintPublish(pub = viewerPub) {
 }
 async function viewerPublish(action, folder = viewedFolder()) {
   publishing = `${action}ing`; paintPublish();
-  try { await scratchAct(action, [folder]); } finally { publishing = ""; paintPublish(); checkUpdate(); }
+  try { await scratchAct(action, [folder], viewerMachine === null ? {} : { [folder]: viewerMachine }); } finally { publishing = ""; paintPublish(); checkUpdate(); }
 }
 $("viewer-publish").onclick = () => viewerPublish(viewerPub.publish ? "unpublish" : "publish");
 $("viewer-link").onclick = () => viewerPub.publish_failed // the folder shown now, not one opened before the tap
@@ -2094,7 +2096,7 @@ async function pollState(signal) {
       const ids = (data.panes || []).map((p) => `${p.pane_id}:${p.birth}:${p.tool}`).join(); // birth: a recycled id is a new pane
       if (ids !== paneIds || Date.now() - accountsAt > 20000) { paneIds = ids; accountsAt = Date.now(); accounts.refresh(); }
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
-      scratchNews(data.scratch); nudged = data.nudge; recentScratch.seen(data.scratch_rev); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || []; noteMachines(machines);
+      scratchNews(data.scratch, data.machines); nudged = data.nudge; recentScratch.seen(data.scratch_rev); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || []; noteMachines(machines);
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
       // The notice says which machines are down now: it changes as they do, and goes once all answer.
       const said = ["notice", "viewer-notice"].some((id) => !$(id).hidden && $(id).textContent.startsWith("Can't reach ")); // notice() shows it in either
@@ -3564,10 +3566,16 @@ checkTaps();
 // to the page itself, or to the gallery for several) and the Recent pages read again. A
 // notification is the push's alone, so a device that turned them off gets none, and two tabs
 // never show one twice. A first state's news is old.
-let newsAt = null;
-function scratchNews(news = []) {
-  const fresh = newsAt === null ? [] : news.filter((n) => n.at > newsAt);
-  newsAt = Math.max(newsAt ?? 0, ...news.map((n) => n.at));
+// Each machine's news is on its own clock, so each has its own mark ("" the hub), set as it is
+// first seen online: what a peer lists then is old too.
+const newsAt = new Map();
+function scratchNews(news = [], machines = []) {
+  const fresh = [];
+  for (const m of ["", ...machines.slice(1).filter((m) => m.online).map((m) => m.name)]) {
+    const its = news.filter((n) => (n.machine || "") === m);
+    if (newsAt.has(m)) fresh.push(...its.filter((n) => n.at > newsAt.get(m)));
+    newsAt.set(m, Math.max(newsAt.get(m) ?? 0, ...its.map((n) => n.at)));
+  }
   const one = fresh.length === 1 && fresh[0]; // several at once: one notice, the gallery to open
   const gallery = () => { viewer.close(); scratchFrom = null; openLink("#view=scratch"); }; // all of it, out of any page
   const open = one ? [() => openLink(one.url), parseHash(new URL(one.url, location.href).hash).open] : [gallery, "#view=scratch"];

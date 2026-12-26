@@ -31,7 +31,7 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 import httpx
 from dotenv import load_dotenv
@@ -65,10 +65,10 @@ BOOTING = 1.0  # a peer whose watcher has not ticked answers at once: asked agai
 # Fields, in a body or a reply, that name a peer's object (`was`: the session a rename showed).
 ROUTED = ("pane_id", "pane", "session", "was")
 BODY_MAX = 1 << 20  # a JSON body larger than this is an upload, not an address: never parsed
+VISITS = 50  # a peer's pages opened here that its Recent weighs: the newest, to bound the URL
 LISTING_READ = 5.0  # a peer's scratch listing: a gallery waits on it, so a slow peer is left out
 # Paths whose next segment names a peer's object: a pane, or a folder of its scratch.
 PATHS = ("/api/panes/", "/api/scratch/", "/scratch/")
-HUB_ANSWERS = {("/api/panes/", "scratch")}  # a peer pane's Links: from the listing (server.py)
 IAP = "iap+"  # a peer URL's prefix: the peer sits behind an identity-aware proxy
 # Not forwarded: the hop's own framing, the browser's origin headers, which the hub has
 # already checked and which name the hub, not the peer (browser_security.py), and whatever
@@ -148,7 +148,7 @@ def card(c, name: str, slot: int = 0) -> dict | None:
         return None
     pending = bool(c.get("pending"))
     color = c.get("color") if type(c.get("color")) is int else None
-    thumb = c.get("thumb")  # when it was shot, which versions its link (scratch.linked)
+    thumb = c.get("thumb")  # when it was shot, which versions its link (scratch.thumbed)
     thumb = float(thumb) if type(thumb) in (int, float) else False
     return {**out, "pending": pending, "thumb": thumb, "machine": name,
             "machine_color": slot, "color": color,
@@ -156,8 +156,7 @@ def card(c, name: str, slot: int = 0) -> dict | None:
             "title": out["title"] or out["name"], "description": out["description"] or "",
             "who": out["who"] or "unknown", "where": tag(out["where"], name) or "",
             "name": tag(out["name"], name), "pane": tag(out["pane"], name),
-            "href": under(name, out["href"]), "updating": out["updating"] or "",
-            "revising": out["updating"] or ""}
+            "href": under(name, out["href"]), "updating": out["updating"] or ""}
 
 
 def news(n, name: str) -> dict | None:
@@ -168,7 +167,8 @@ def news(n, name: str) -> dict | None:
     where = dict(parse_qsl(urlsplit(str(n.get("url", ""))).fragment))
     if (page := where.get("open", "")).startswith("/scratch/"):
         where["open"] = "/scratch/" + under(name, page.removeprefix("/scratch/"))
-    return {**n, "tag": f"scratch:{tag(str(n.get('tag', '')).removeprefix('scratch:'), name)}",
+    return {**n, "machine": name,  # whose clock `at` is on (app.js scratchNews)
+            "tag": f"scratch:{tag(str(n.get('tag', '')).removeprefix('scratch:'), name)}",
             "url": "/m#" + urlencode(where)}
 
 
@@ -272,7 +272,7 @@ class Fleet:
             if n["at"] <= peer.news_at:
                 continue
             if (message := self._news(peer, n)) and not self.announce(
-                    {k: v for k, v in message.items() if k != "at"}):
+                    {k: v for k, v in message.items() if k not in ("at", "machine")}):
                 return
             peer.news_at = n["at"]
         peer.news_at = max([peer.news_at or 0, *(n["at"] for n in fresh)])
@@ -287,6 +287,36 @@ class Fleet:
         whose link would open the hub's page."""
         m = news(n, peer.name)
         return m if m and self.folder(m["tag"].removeprefix("scratch:")) else None
+
+    def links(self, peer: Peer, pages) -> list[dict]:
+        """A peer's pages as the app links them (scratch._link), opened through the hub: never
+        one the hub's own folder names (folder), nor one of another shape (its version's)."""
+        out = []
+        for p in pages if isinstance(pages, list) else ():
+            if not (isinstance(p, dict) and isinstance(p.get("href"), str)
+                    and type(p.get("at")) in (int, float)
+                    and self.folder(tag(unquote(p["href"].partition("/")[0]), peer.name))):
+                continue
+            thumb = p.get("thumb")
+            out.append({**p, "href": under(peer.name, p["href"]),
+                        **({"thumb": under(peer.name, thumb)} if isinstance(thumb, str) else {})})
+        return out
+
+    async def recent(self, visits: list[tuple[str, float]], n: int) -> list[dict]:
+        """Each online peer's `n` pages last changed, or opened here (`visits`, (folder, when),
+        newest first): its GET /api/scratch/recent, which reads only those pages."""
+        async def one(peer: Peer) -> list[dict]:
+            mine = [("visit", f"{at}:{hit[1]}") for k, at in visits
+                    if (hit := self.folder(k)) and hit[0] is peer]
+            doc = await self._ask(peer, "/api/scratch/recent", [("n", n), *mine[:VISITS]])
+            return self.links(peer, doc.get("pages")) if isinstance(doc, dict) else []
+        online = [p for p in self.peers.values() if p.state is not None]
+        return [i for pages in await asyncio.gather(*map(one, online)) for i in pages]
+
+    def scratch_rev(self) -> str:
+        """Every peer's scratch_rev (/api/state): it changes as any one's Recent scratch does."""
+        return "".join(f" {p.name}={p.state.get('scratch_rev', '')}"
+                       for p in self.peers.values() if p.state is not None)
 
     async def scratch(self, *, pages: bool = True) -> tuple[list[str], list[dict]]:
         """Each online peer's scratch, from its own listing (GET /api/scratch): the tag its
@@ -344,21 +374,23 @@ class Fleet:
     async def fetch(self, path: str, **params) -> dict[str, dict]:
         """Each answering peer's JSON at `path`, by name. One that is down, slow or refuses
         is left out, as its panes are: the hub answers with what it has."""
-        async def one(peer: Peer):
-            try:
-                async with asyncio.timeout(FETCH):
-                    r = await self.client.get(f"{peer.url}{path}", params=params,
-                                              headers=await peer_auth.headers_for(peer))
-                if refusal(peer, r):
-                    return None
-                r.raise_for_status()
-                return r.json()
-            except (TimeoutError, httpx.HTTPError, ValueError, peer_auth.AuthError) as e:
-                logger.info("Machine %s: %s failed: %s", peer.name, path, e or type(e).__name__)
-                return None
         online = [p for p in self.peers.values() if p.state is not None]
-        docs = await asyncio.gather(*(one(p) for p in online))
+        docs = await asyncio.gather(*(self._ask(p, path, params) for p in online))
         return {p.name: d for p, d in zip(online, docs, strict=True) if isinstance(d, dict)}
+
+    async def _ask(self, peer: Peer, path: str, params):
+        """The peer's JSON at `path`; None from one that is slow, fails or refuses."""
+        try:
+            async with asyncio.timeout(FETCH):
+                r = await self.client.get(f"{peer.url}{path}", params=params,
+                                          headers=await peer_auth.headers_for(peer))
+            if refusal(peer, r):
+                return None
+            r.raise_for_status()
+            return r.json()
+        except (TimeoutError, httpx.HTTPError, ValueError, peer_auth.AuthError) as e:
+            logger.info("Machine %s: %s failed: %s", peer.name, path, e or type(e).__name__)
+            return None
 
     def machines(self, host: str) -> list[dict]:
         # `booted`: its inventory is known, so a pane missing from it is gone, not pending.
@@ -422,6 +454,9 @@ class Fleet:
         # it is: the viewer can't tell from the name (the hub's own `lab:wip`, Fleet.folder).
         with suppress(ValueError, TypeError):
             doc = json.loads(data)
+            if isinstance(doc, list) and path.startswith("/api/panes/") and path.endswith(
+                    "/scratch"):  # a pane's Links: its pages, opened through the hub
+                data = json.dumps(self.links(peer, doc)).encode()
             if isinstance(doc, dict):
                 theirs = {"machine": peer.name} if path.startswith("/api/scratch/") else {}
                 if (tagged := {**_tag_reply(doc, peer.name), **theirs}) != doc:
@@ -435,14 +470,16 @@ class Fleet:
 # one chip, one graph hub, one meter. A login is matched by `identity` (a digest of its
 # account and organisation ids), never by dir or name, which are each machine's own. A
 # profile carries `on`, its dir on each machine ("" is the hub), so a call that names an
-# account to a machine names that machine's dir; `also`, its other machines' dirs as the
-# phone knows them, so a usage row or session default naming one finds it.
+# account to a machine names that machine's dir (`default_on` and `credits_off_on`, the
+# machines where that dir is the standard one, and has agy's credits off); `also`, its other
+# machines' dirs as the phone knows them, so a usage row or session default naming one finds it.
 
 
 def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
     """GET /api/accounts across the fleet: `local` is the hub's report, `remote` each
     answering peer's, by name. A peer's ids come back prefixed, as its panes do."""
-    out = [{**p, "on": {"": p["dir"]}, "also": [], "default_on": [""] if p["default"] else []}
+    out = [{**p, "on": {"": p["dir"]}, "also": [], "default_on": [""] if p["default"] else [],
+            "credits_off_on": [""] if p.get("credits_off") else []}
            for p in local.get("profiles", [])]
     by_identity = {p["identity"]: p for p in out if p.get("identity") and p["signed_in"]}
     sessions = dict(local.get("sessions", {}))
@@ -457,6 +494,8 @@ def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
                 same["on"] = {**same["on"], name: p["dir"]}
                 same["also"] = [*same["also"], dir_]
                 same["default_on"] = same["default_on"] + [name] * bool(p["default"])
+                same["credits_off_on"] = (same["credits_off_on"]
+                                          + [name] * bool(p.get("credits_off")))
                 continue
             # The login is this machine's alone: its own account, named for the machine,
             # in the first colour no account before it has.
@@ -466,6 +505,7 @@ def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
                     "name": f"{p['name']} · {name}", "color": free[0], "default": False,
                     "panes": [tag(x, name) for x in p["panes"]], "on": {name: p["dir"]},
                     "also": [], "default_on": [name] * bool(p["default"]),
+                    "credits_off_on": [name] * bool(p.get("credits_off")),
                     "same_as": [tag(d, name) for d in p.get("same_as", [])]}
             out.append(mine)
             if mine.get("identity") and mine["signed_in"]:
@@ -502,14 +542,17 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
     rather than counted twice; one on a login of its own comes in, its ids prefixed. A
     meter is its account's dir and, as one Google login meters each model family apart
     (plan_usage.by_family), its provider and family. A Google login has no profile to
-    own its dirs, so its email (the row's name) is a meter's key as well."""
+    own its dirs, so its email (the row's name) is a meter's key as well. `adc`, a machine's
+    launcher for a spent agy pane, becomes `adc_on`, each machine's own by name ("" the hub)."""
     owner = {}
     for p in accounts.get("profiles", []):
         for d in [p["dir"], *p.get("also", [])]:
             owner[d] = p["dir"]
     out, metered = [], {}  # each meter's row, by (provider, family, the account's dir)
     for name, rows in [("", local), *remote.items()]:
-        for row in rows:
+        for given in rows:
+            row = {k: v for k, v in given.items() if k != "adc"}
+            adc = {name: given["adc"]} if given.get("adc") else {}
             dirs = [tag(d, name) if name else d for d in row.get("dirs", [])]
             panes = [tag(x, name) if name else x for x in row.get("panes", [])]
             meter = (row.get("provider"), row.get("family"))
@@ -517,6 +560,7 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
             keys = by_dir + ([(*meter, ("login", row["name"]))] if row.get("name") else [])
             if kept := next((metered[k] for k in keys if k in metered), None):
                 both = kept["panes"] + panes  # its panes on this machine, on one meter
+                adc = {**kept.get("adc_on", {}), **adc}
                 # The row may also carry an account the hub keeps apart (a second dir on
                 # that login there): its dir joins this meter, so filtering to it finds one.
                 more = [k for k in keys if k not in metered]
@@ -525,10 +569,12 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
                     kept.clear()
                     kept.update({**row, "dirs": kept_dirs})
                 kept["panes"] = both
+                kept.update({"adc_on": adc} if adc else {})
                 kept["dirs"] = kept["dirs"] + [k[2] for k in more if k in by_dir]
                 metered.update(dict.fromkeys(more, kept))
                 continue
-            out.append(kept := {**row, "dirs": dirs, "panes": panes})
+            out.append(kept := {**row, "dirs": dirs, "panes": panes,
+                                **({"adc_on": adc} if adc else {})})
             metered.update(dict.fromkeys(keys, kept))
     return out
 
@@ -582,6 +628,10 @@ class PeerProxy:
                 doc = json.loads(body)
                 routes = {k: r for k in ROUTED
                           if isinstance(doc, dict) and (r := fleet.route(doc.get(k)))}
+                # A restart's pane (server.NewWindowBody.replace): [pane id, birth].
+                again = doc.get("replace") if isinstance(doc, dict) else None
+                if isinstance(again, list) and again and (r := fleet.route(again[0])):
+                    routes["replace"] = r[0], [r[1], *again[1:]]
                 named |= {r[0].name: r[0] for r in routes.values()}
                 if folder and isinstance(doc, dict) and any(
                         str(doc.get(k)).startswith("%") for k in ("pane", "pane_id")):
@@ -608,7 +658,6 @@ def _by_path(fleet: Fleet, path: str) -> tuple[str, tuple[Peer, str] | None]:
         first, slash, rest = path.removeprefix(base).partition("/")
         route = fleet.route if base == "/api/panes/" else fleet.folder
         if not path.startswith(base) or not (hit := route(first)) or (
-                (base, rest) in HUB_ANSWERS) or (
                 base == "/api/panes/" and not hit[1].startswith("%")):  # lab:0.0: the hub's
             continue
         if any(s in (".", "..") or "\\" in s or "\0" in s for s in rest.split("/")) or (

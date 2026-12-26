@@ -1178,7 +1178,8 @@ async def get_state(v: int | None = None, bg: int | None = None):
         # The pages that landed last (push.py), on any machine.
         "scratch": sorted([*(push.news if push else []), *(fleet.news() if fleet else [])],
                           key=lambda n: n["at"]),
-        "scratch_rev": push.recent_rev if push else "",  # Recent scratch's: changed, read it again
+        # Recent scratch's, on any machine: changed, read it again
+        "scratch_rev": (push.recent_rev if push else "") + (fleet.scratch_rev() if fleet else ""),
         "nudge": app.state.nudge.shown,  # the Ready PRs that have waited (merge_nudge.py)
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
@@ -3469,6 +3470,7 @@ if DOCS_MOUNTED:
 # Only an explicitly configured dir is served — there is no default — because whatever
 # lands in it is published to everyone the tunnel admits. Mocks worth keeping belong in
 # docs-site/static/mocks/ instead, which ships with the docs at /docs/mocks/.
+RECENT = 5  # rows in the ☰ drawer's Recent, and its scratch
 _scratch_dir = scratch.configured()
 if _scratch_dir:
     def _who() -> tuple:
@@ -3492,20 +3494,13 @@ if _scratch_dir:
                                getattr(app.state.watcher, "use_llm", False), then=_republish)
 
     @app.get("/api/panes/{pane_id}/scratch")
-    async def pane_scratch(pane_id: str) -> list[dict]:
+    def pane_scratch(pane_id: str) -> list[dict]:
         """The scratch pages this pane's session made, for its overview's Links. A peer's
-        pane's, from that peer's listing, which names each page's pane as the hub does
-        (PeerProxy leaves this one to the hub)."""
-        if (fleet := _fleet()) and fleet.route(pane_id):
-            _tags, cards = await fleet.scratch()
-            return [scratch.linked(c) for c in cards if c["pane"] == pane_id]
-
-        def mine() -> list[dict]:
-            if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
-                raise HTTPException(503, "the daemon is starting; try again")
-            states, profiles, _style, pane_of = _who()
-            return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
-        return await asyncio.to_thread(mine)
+        pane is asked of that peer (PeerProxy)."""
+        if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
+            raise HTTPException(503, "the daemon is starting; try again")
+        states, profiles, _style, pane_of = _who()
+        return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
 
     @app.get("/api/scratch")
     def scratch_cards(pages: bool = True) -> dict:
@@ -3520,6 +3515,20 @@ if _scratch_dir:
         if idx := _scratch_index():
             return idx.listing(archived=archived)
         return scratch.listing(Path(_scratch_dir), archived=archived)
+
+    @app.get("/api/scratch/recent")
+    def scratch_recent(visit: Annotated[list[str], Query()] = (),
+                       n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
+        """The pages here last changed, or opened on the hub that asks (`visit`, each
+        `<when>:<folder>`), for that hub's Recent (peers.Fleet.recent). Only read: no preview
+        or description is made for them, as the gallery's are."""
+        try:
+            visits = [(name, float(at)) for at, _, name in (v.partition(":") for v in visit)]
+        except ValueError:
+            visits = [("", math.nan)]
+        if not all(math.isfinite(at) for _, at in visits):
+            raise HTTPException(422, "a visit is <when>:<folder>")
+        return {"pages": _recent_scratch(n, visits)}
 
     @app.get("/scratch/", include_in_schema=False)
     async def scratch_listing(archived: str | None = None, seen: str | None = None) -> Response:
@@ -3555,6 +3564,9 @@ if _scratch_dir:
     class ScratchBody(BaseModel):
         action: Literal["archive", "unarchive", "delete", "publish", "unpublish"]
         names: list[str]
+        # Whose each name was as it was picked, "" the hub's: a folder made here since may
+        # have taken a peer's name. A name left out goes to whoever has it now.
+        machines: dict[str, str] = {}
 
     def _act_here(action: str, names: list[str]) -> list[str]:
         """Archive, unarchive, delete (from the archive), publish or unpublish this
@@ -3580,7 +3592,11 @@ if _scratch_dir:
         that peer."""
         fleet, mine, theirs = _fleet(), [], {}
         for name in body.names:
-            if fleet and (hit := fleet.folder(name)):
+            machine = body.machines.get(name)
+            hit = fleet.folder(name) if fleet and machine is None else None
+            if machine and not (fleet and (hit := fleet.route(name)) and hit[0].name == machine):
+                raise HTTPException(400, f"{name[:120]!r} is not a page of {machine[:80]!r}")
+            if hit:
                 theirs.setdefault(hit[0].name, []).append(hit[1])
             else:
                 mine.append(name)
@@ -3685,21 +3701,20 @@ def _visited(kind: str, key: str) -> None:
         history.visit(kind, key)
 
 
-RECENT = 5  # rows in the ☰ drawer's Recent, and its scratch
-
-
 def _scratch_index() -> ScratchIndex | None:
     """The live ScratchIndex for `_scratch_dir` while the daemon's watcher is mounted."""
     idx = getattr(app.state, "scratch_index", None)
     return idx if idx is not None and _scratch_dir and idx.root == Path(_scratch_dir) else None
 
 
-def _recent_scratch(n: int = RECENT) -> list[dict]:
-    """The scratch pages last opened or changed, newest first (scratch.opened)."""
+def _recent_scratch(n: int = RECENT, seen: list[tuple[str, float]] | None = None) -> list[dict]:
+    """The scratch pages last opened (`seen`, else as History has it) or changed, newest first
+    (scratch.opened)."""
     if not _scratch_dir:
         return []
-    history = getattr(app.state, "history", None)
-    seen = history.visits("scratch") if history else []
+    if seen is None:
+        history = getattr(app.state, "history", None)
+        seen = history.visits("scratch") if history else []
     if idx := _scratch_index():
         return idx.opened(seen, n, app.state.watcher.states)
     return scratch.opened(Path(_scratch_dir), seen, n, app.state.watcher.states)
@@ -3709,23 +3724,21 @@ def _recent_scratch(n: int = RECENT) -> list[dict]:
 async def recent(n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
     """The ☰ drawer's Recent: the panes last opened and the scratch pages last opened or
     changed, newest first, those still there. Read again as /api/state's scratch_rev moves.
-    A peer's page (lab:<folder>) is looked up in that peer's listing."""
+    Each peer's pages too, from that peer's own (peers.Fleet.recent)."""
     fleet = getattr(app.state, "fleet", None)
     history = getattr(app.state, "history", None)
     seen = history.visits if history else lambda _kind: []
 
-    def mine() -> tuple[list, list, list]:
+    def mine() -> tuple[list, list]:
         watcher, server = app.state.watcher, tmux.server_uid()
         alive = {pane_key(server, s["pane_id"], watcher.pane_birth(s["pane_id"])): s["pane_id"]
                  for s in watcher.states}
-        theirs = [(k, at) for k, at in seen("scratch") if fleet and fleet.folder(k)]
         panes = [{"pane_id": alive[k], "at": at} for k, at in seen("pane") if k in alive]
-        return panes, _recent_scratch(n), theirs
-    panes, pages, theirs = await asyncio.to_thread(mine)
-    if theirs:
-        cards = {c["name"]: c for c in (await fleet.scratch())[1]}
-        pages = sorted([*pages, *(scratch.link(cards[k], at) for k, at in theirs if k in cards)],
-                       key=lambda p: -p["at"])[:n]
+        return panes, _recent_scratch(n)
+    panes, pages = await asyncio.to_thread(mine)
+    if fleet:
+        visits = await asyncio.to_thread(seen, "scratch")
+        pages = sorted([*pages, *await fleet.recent(visits, n)], key=lambda p: -p["at"])[:n]
     return {"panes": panes[:n], "scratch": pages}
 
 

@@ -118,7 +118,8 @@ def test_the_peer_machine_is_fictional_and_merges_onto_work():
     assert not PRIVATE.findall(json.dumps([demo.peer_panes(), lab]))
     merged = peers.merge_accounts(demo.accounts(), {"lab": lab})
     names = {p["name"]: p for p in merged["profiles"]}
-    assert set(names) == {"Work", "Codex", "Antigravity", "Codex · lab"}  # lab's Claude is the hub's Work login
+    # lab's Claude is the hub's Work login
+    assert set(names) == {"Work", "Codex", "Antigravity", "Codex · lab"}
     assert names["Work"]["on"] == {"": "~/.claude", "lab": "~/.claude-work"}
     assert names["Codex · lab"]["panes"] == ["lab:%2"]
 

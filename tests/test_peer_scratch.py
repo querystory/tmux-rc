@@ -14,12 +14,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from openbus import peers, scratch
+from openbus import peers
 
 CARD = {"name": "wip", "title": "A chart", "description": "", "pane": "%9", "href": "wip/",
         "created": 1000.0, "updated": 2000.0, "updating": "", "pending": True,
         "state": "working", "thumb": False, "shot": None, "who": "claude",
         "where": "main:charts", "tool": "claude", "account": None, "color": None, "icon": None}
+LINK = {"title": "A chart", "href": "wip/", "at": 2000.0, "pending": True, "updating": ""}
 NEWS = {"title": "Ready: A chart", "body": "b", "tag": "scratch:wip", "actions": [],
         "url": "/m#view=scratch&open=%2Fscratch%2Fwip%2F", "at": 5}
 
@@ -28,6 +29,12 @@ NEWS = {"title": "Ready: A chart", "body": "b", "tag": "scratch:wip", "actions":
 def peer(request: httpx.Request) -> httpx.Response:
     """lab's daemon, as far as these tests ask it."""
     path = request.url.path
+    if path == "/api/panes/%9/scratch":
+        return httpx.Response(200, json=[{**LINK, "thumb": None}])
+    if path == "/api/scratch/recent":  # as the peer dates them: changed, or opened on the hub
+        at = {n: float(t) for t, n in (v.split(":", 1)
+                                       for v in request.url.params.get_list("visit"))}
+        return httpx.Response(200, json={"pages": [{**LINK, "at": at.get("wip", LINK["at"])}]})
     if path == "/api/scratch" and request.method == "GET":
         pages = request.url.params.get("pages") != "0"
         return httpx.Response(200, json={"tag": "t1", **({"pages": [CARD, {"name": "../x"}]}
@@ -64,9 +71,16 @@ def test_a_peer_card_is_named_under_its_machine():
     assert peers.card(["wip"], "lab") is None
     # A state from another version reads as in progress, never a KeyError in the gallery.
     assert peers.card({**CARD, "state": "odd"}, "lab")["state"] == "working"
-    # A pane's Links show a done page's thumbnail through the hub, versioned by its shot.
-    done = peers.card({**CARD, "pending": False, "thumb": 1234.5}, "lab")
-    assert scratch.linked(done)["thumb"] == "lab%3Awip/thumb.webp?v=1234"
+
+
+def test_a_peers_links_open_through_the_hub():
+    fleet = fleet_with(peer)
+    # A pane's Links show a done page's thumbnail through the hub too, versioned by its shot.
+    done = {**LINK, "pending": False, "thumb": "wip/thumb.webp?v=1234"}
+    odd = [{"href": 3, "at": 1}, {"href": "wip/"}, "wip"]
+    assert fleet.links(fleet.peers["lab"], [done, *odd]) == [
+        {**done, "href": "lab%3Awip/", "thumb": "lab%3Awip/thumb.webp?v=1234"}]
+    assert fleet.links(fleet.peers["lab"], {"detail": "no"}) == []
 
 
 def test_listing_merges_online_peers_and_skips_the_rest():
@@ -86,7 +100,7 @@ def test_listing_merges_online_peers_and_skips_the_rest():
 
 def test_peer_news_opens_through_the_hub_and_is_pushed_once():
     fleet = fleet_with(peer)
-    assert fleet.news() == [{**NEWS, "tag": "scratch:lab:wip",
+    assert fleet.news() == [{**NEWS, "tag": "scratch:lab:wip", "machine": "lab",
                              "url": "/m#view=scratch&open=%2Fscratch%2Flab%253Awip%2F"}]
     pushed, full = [], False
     fleet.announce = lambda m: not full and not pushed.append(m)
@@ -97,7 +111,7 @@ def test_peer_news_opens_through_the_hub_and_is_pushed_once():
     fleet._landed(lab, {"scratch": [NEWS, {**NEWS, "at": 6, "title": "Ready: B"}]})
     fleet._landed(lab, {"scratch": [NEWS, {**NEWS, "at": 6, "title": "Ready: B"}]})
     assert [m["title"] for m in pushed] == ["Ready: B"]
-    assert "at" not in pushed[0] and pushed[0]["tag"] == "scratch:lab:wip"
+    assert not {"at", "machine"} & set(pushed[0]) and pushed[0]["tag"] == "scratch:lab:wip"
     # A full queue refuses one: it is not marked seen, so the next poll sends it.
     full, later = True, [NEWS, {**NEWS, "at": 7, "title": "Ready: C"}]
     fleet._landed(lab, {"scratch": later})
@@ -197,13 +211,17 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, sys.argv[2])
 from test_peer_scratch import fleet_with, peer
 from openbus import server
+asked = []
+def lab(request):
+    asked.append(request.url.path)
+    return peer(request)
 server.app.state.watcher = SimpleNamespace(states=[], pane_birth=lambda _: None,
                                            state_version=lambda: 1, booted=lambda: True)
 server.accounts.report = lambda *_: {"profiles": []}
 server.scratch_sidecars.browser = lambda: None
 server.agent_history.reconcile = lambda: None
 server.app.state.history = server.History(server.Path(sys.argv[1]))
-fleet = server.app.state.fleet = fleet_with(peer)
+fleet = server.app.state.fleet = fleet_with(lab)
 fleet.scratch_root = server.scratch.configured()
 c = TestClient(server.app, follow_redirects=False)
 out = {}
@@ -216,11 +234,24 @@ out["page"] = [page.status_code, page.headers.get("content-security-policy"),
 out["sandbox"] = server.scratch.SANDBOX
 out["climb"] = c.get("/scratch/lab:wip/%2e%2e/%2e%2e/api/state").status_code
 out["links"] = c.get("/api/panes/lab%3A%259/scratch").json()
+server.app.state.watcher.booted = lambda: False  # the hub starting: lab answers for its own
+out["links_starting"] = c.get("/api/panes/lab%3A%259/scratch").status_code
+server.app.state.watcher.booted = lambda: True
 out["mine"] = [p["title"] for p in c.get("/api/panes/%259/scratch").json()]
 out["listing"] = [p["name"] for p in c.get("/api/scratch").json()["pages"]]
+del asked[:]
+out["unopened"] = [p["href"] for p in c.get("/api/recent").json()["scratch"]]
 c.get("/scratch/lab:wip/", headers={"Sec-Fetch-Dest": "iframe"})
 c.get("/scratch/mine/", headers={"Sec-Fetch-Dest": "iframe"})
 out["recent"] = [p["href"] for p in c.get("/api/recent").json()["scratch"]]
+out["recent_asks"] = sorted({p for p in asked if p.startswith("/api/")})
+queued, queue = [], server.scratch_sidecars.queue
+server.scratch_sidecars.queue = lambda *_a, **_k: queued.append(1)
+mine = c.get("/api/scratch/recent", params={"visit": ["9e9:lab:own"], "n": 1}).json()["pages"]
+out["for_a_hub"] = [[p["href"], p["at"]] for p in mine] + queued
+server.scratch_sidecars.queue = queue
+out["bad_visit"] = [c.get("/api/scratch/recent", params={"visit": v}).status_code
+                    for v in ("wip", "nan:wip")]
 out["act"] = c.post("/api/scratch", json={"action": "archive", "names": ["lab:wip"]}).json()
 # A peer that fails leaves the hub's half done, and says so (the client still offers Undo).
 mixed = c.post("/api/scratch", json={"action": "archive", "names": ["mine", "lab:boom"]}).json()
@@ -229,6 +260,15 @@ out["all_failed"] = c.post("/api/scratch",
                            json={"action": "archive", "names": ["lab:boom"]}).status_code
 # The hub's own folder lab:own is archived here, never sent to lab as its "own".
 out["own"] = c.post("/api/scratch", json={"action": "archive", "names": ["lab:own"]}).json()
+# Whose a page was as it was picked holds, whatever folder has its name by now.
+(server.Path(fleet.scratch_root) / "lab:wip").mkdir()
+act = lambda name, machine, action="archive": c.post("/api/scratch", json={
+    "action": action, "names": [name], "machines": {name: machine}})
+out["picked_lab"] = act("lab:wip", "lab").json()
+out["still_here"] = (server.Path(fleet.scratch_root) / "lab:wip").is_dir()
+out["undo_lab"] = act("lab:wip", "lab", "unarchive").json()
+out["picked_hub"] = act("lab:gone", "").json()  # the hub's, gone since: never lab's "gone"
+out["stale"] = [act("lab:wip", "gpu").status_code, act("mine", "lab").status_code]
 print(json.dumps(out))
 """
 
@@ -253,10 +293,21 @@ def test_the_hub_serves_its_peers_scratch(tmp_path):
     # lab's %9 is lab:%9 here, and the hub's own %9 never gets lab's page.
     assert out["links"] == [{"title": "A chart", "href": "lab%3Awip/", "at": 2000.0,
                              "pending": True, "updating": "", "thumb": None}]
+    assert out["links_starting"] == 200
     assert "A chart" not in out["mine"]
     # what the hub lists for a hub: its own, never a peer's
     assert sorted(out["listing"]) == ["lab:own", "mine"]
-    assert out["recent"] == ["mine/", "lab%3Awip/"]
+    # A peer's changed page is Recent before it is opened here, then dated by the opening.
+    assert "lab%3Awip/" in out["unopened"]
+    assert out["recent"][:2] == ["mine/", "lab%3Awip/"]
+    # Read from lab's own Recent: never its gallery, which would queue every preview there.
+    assert out["recent_asks"] == ["/api/scratch/recent"]
+    assert out["for_a_hub"] == [["lab%3Aown/", 9e9]]
+    assert out["bad_visit"] == [422, 422]
+    assert out["picked_lab"] == out["undo_lab"] == {"done": ["lab:wip"]}
+    assert out["still_here"]
+    assert out["picked_hub"] == {"done": []}
+    assert out["stale"] == [400, 400]
     assert out["act"] == {"done": ["lab:wip"]}
     assert out["mixed"] == [["mine"], ["lab"]]
     assert out["all_failed"] == 502
