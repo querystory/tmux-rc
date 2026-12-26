@@ -208,6 +208,18 @@ with server._drawing:  # a draw under way: a visit gets the page last drawn, at 
 server._redraw()
 g = c.get("/scratch/").text  # its date too, which the listing's tag never read
 print(quiet, int(stale and "Renamed" in g and 'data-t="1577923200"' in g), len(drawn) - n)
+# The open copy's check sees any change its cards show: a date alone (which the listing's tag
+# never read), or an account's badge found while drawing
+was = tag()
+(root / "sub" / "meta.json").write_text('{"title": "Renamed", "created": "2021-01-02T00:00:00Z"}')
+server._redraw()
+dated, was = c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif", tag()
+server.accounts.report = lambda *_: {"profiles": [{"name": "Work", "color": "blue",
+                                                   "panes": ["%1"], "dir": "/w"}]}
+server._gallery.pop("key")  # read as it is drawn: else within the REDRAW window
+server._redraw()
+print(int(dated and c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif"
+          and ">Work</span>" in c.get("/scratch/").text))
 # Drawn ahead of a visit, it asks for thumbnails alone: a description (the model) is asked for
 # by the visit, as before
 asks = []
@@ -260,7 +272,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 0, 1, 1, 1]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 0, 1, 1, 1, 1]
 
 
 def test_scratch_is_off_unless_configured(tmp_path):

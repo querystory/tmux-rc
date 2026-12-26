@@ -482,11 +482,12 @@ REDRAW = 300  # seconds: how stale the gallery may be on what drawn_from cannot 
 
 
 def drawn_from(listed: list[dict], states: list[dict], shown=()) -> int:
-    """What the gallery's page is drawn from, as one value, to draw it again only once that
-    changed: every card's fields and what the open gallery compares (tag), how each page in
-    progress is coming along (working or quiet, which tag leaves out), the panes its cards
-    linked (`shown`) as they are now, and the REDRAW window it falls in, so what none says (a
-    writer found in another pane, or exited, an account) shows within that."""
+    """What the kept gallery's page is drawn from, as one value, to draw it again only once
+    that changed: every card's fields and what tag reads, how each page in progress is coming
+    along (working or quiet, which tag leaves out), the panes its cards linked (`shown`) as
+    they are now, and the REDRAW window it falls in, so what none says (a writer found in
+    another pane, or exited, an account) shows within that. What its open copy compares to
+    reload is the drawn page's own hash (server._redraw), not this."""
     moving = [dict(i) for i in listed if i["pending"] or i["updating"]]
     _progress(moving, states)
     return hash((tag(listed, states), json.dumps(listed, sort_keys=True, default=str),

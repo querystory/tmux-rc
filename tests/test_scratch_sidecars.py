@@ -319,10 +319,11 @@ def test_a_thumbnail_asked_for_alone_still_leaves_the_description_to_ask(tmp_pat
     monkeypatch.setattr(S, "browser", lambda: "/bundled/shell")
     _page(tmp_path)
     for describe in (False, True):  # the gallery drawn before its first visit, then the visit
-        S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path), describe=describe)
+        S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path), describe=describe,
+                then=lambda _i: done.append("then"))
         while (worker := S._worker) is not None:
             worker.join()
-    assert done == ["shot", "said"]
+    assert done == ["shot", "said"]  # neither wrote anything: its copy is not synced again
 
 
 def test_a_worker_that_cannot_serve_lets_the_next_listing_start_another(tmp_path, monkeypatch):

@@ -3516,7 +3516,8 @@ if _scratch_dir:
             seen = str(hash(page))  # whatever its cards say changed, an open copy reloads
             panes = {i["pane"] for i in listed}  # as the cards name them now
             _gallery.update(key=(drawn_from(panes), publishing), panes=panes,
-                            drawn=(page.replace("seen=LISTING_TAG", f"seen={seen}"), seen))
+                            drawn=(f"seen={seen}".join(page.rsplit("seen=LISTING_TAG", 1)),
+                                   seen))  # its script's, after every card
         return unresolved
 
     def _docs() -> str:
@@ -3544,7 +3545,8 @@ if _scratch_dir:
     def _visit() -> str:
         """The gallery as drawn, its missing sidecars asked for as a visit always has."""
         (page, _), listed = _drawn()
-        _sidecars([i for i in listed or _scratch_listing() if not i["pending"]])
+        _sidecars([i for i in (_scratch_listing() if listed is None else listed)
+                   if not i["pending"]])
         return page
 
     @app.get("/scratch/", include_in_schema=False)
