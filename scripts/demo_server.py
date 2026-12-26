@@ -270,6 +270,12 @@ def install() -> None:
             get_many=lambda ids: {e["session_id"]: e for e in demo.SCRATCH_WRITERS.values()
                                   if e["session_id"] in ids}, reconcile=lambda: None)
         server.scratch_sidecars.browser = lambda: None  # thumbnails are seeded, never shot
+        # a stopped page's maker, as Resume's eligibility reads it: resumable, in a dir that
+        # exists (the demo's own scratch), so the viewer offers Resume (live.refusal)
+        stopped = {e["session_id"]: e | {"cwd": str(made)} for e in
+                   demo.SCRATCH_WRITERS.values() if e.get("resume_argv")}
+        index_get = server.agent_history.get
+        server.agent_history.get = lambda sid, *a, **k: stopped.get(sid) or index_get(sid, *a, **k)
         live.running_pane = lambda entry, _watcher: entry.get("running", {}).get("tmux_pane")
     live.enabled = lambda: True
     live.offered = lambda: [live_providers.LiveModel("Demo chat", "demo", "anthropic")]

@@ -41,6 +41,7 @@ from . import (
     llm,
     plan_usage,
     push,
+    restore,
     scratch,
     scratch_sidecars,
     telemetry,
@@ -1350,6 +1351,64 @@ async def _find_sessions(_websocket, args: dict, watcher, rec: dict) -> dict:
 _resume_lock = asyncio.Lock()
 # session id -> (pane id, pid, audit rec, the config dir it runs in)
 _resumed: dict[str, tuple[str, str, dict, str | None]] = {}
+# session id -> set once its agent is at its prompt (restore.ready). Marked before its window
+# opens, so whoever finds that pane meanwhile can tell the agent in it is still starting.
+starting: dict[str, asyncio.Event] = {}
+
+
+def _settled(sid: str, up: asyncio.Event) -> None:
+    up.set()
+    if starting.get(sid) is up:  # not a later launch's
+        del starting[sid]
+
+
+async def _settle(sid: str, up: asyncio.Event, watcher, pane: str, pid: str) -> None:
+    """Hold `sid` as starting till its agent, process `pid`, is at its prompt or has left."""
+    try:
+        await restore.ready(watcher, pane, pid, lambda: tmux.pane_pid(pane) == pid
+                            and not tmux.pane_dead(pane))
+    finally:
+        _settled(sid, up)
+
+
+def resumed_at(sid: str) -> tuple[str, str] | None:
+    """The pane resume opened `sid` in and its process, while that same process lives there
+    (tmux reuses pane ids, and a pane it keeps after its program left still reports the old
+    pid). Blocking (it asks tmux)."""
+    if not (held := _resumed.get(sid)):
+        return None
+    pane, pid = held[:2]
+    return (pane, pid) if tmux.pane_pid(pane) == pid and not tmux.pane_dead(pane) else None
+
+
+def resumed_pane(sid: str) -> str | None:
+    """resumed_at's pane."""
+    return (at := resumed_at(sid)) and at[0]
+
+
+def showing(sid: str, watcher) -> str | None:
+    """The pane `sid` runs in, asked of the account resume opened it on: agent-history's
+    default scan may not look there, and that process may have moved on to another
+    conversation (/new, /clear) since. Blocking."""
+    account = _resumed[sid][3] if sid in _resumed else None
+    entry = agent_history.get(sid, account)
+    return running_pane(entry, watcher, account) if entry else None
+
+
+def refusal(entry: dict, pane: str | None = None, *, alone: bool = False) -> str | None:
+    """Why resume would neither open agent-history `entry` nor find it running, or None:
+    shared with what offers Resume, so it offers only what resume will do. `pane` is where
+    it runs in this tmux, if it does; `alone` is resume's."""
+    if entry.get("running_unknown") and not alone:
+        return "can't tell whether it's already running"
+    if entry.get("running"):
+        return None if pane else "already running outside this tmux"
+    argv = entry.get("resume_argv") or []
+    if not argv or argv[0] not in agent_history.RESUMABLE:
+        return "session can't be resumed"
+    if not os.path.isdir(entry.get("cwd") or ""):
+        return "session directory is gone"
+    return None
 
 
 def running_pane(entry: dict, watcher, account: str | None = None) -> str | None:
@@ -1431,19 +1490,17 @@ async def resume(sid: str, watcher, rec: dict, websocket=None, **how) -> dict:
 
 async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str = "",
                          home: str = "", model: str | None = None, alone: bool = False,
-                         account: str | None = None) -> dict:
+                         account: str | None = None, still=None) -> dict:
     """`near` and `home` are open_window's, `model` what the session ran on, `alone` a
-    caller's word that nothing has it open, where its harness can't tell, and `account` the
-    config dir to resume it in, where Move may have left a copy in another."""
+    caller's word that nothing has it open, where its harness can't tell, `account` the
+    config dir to resume it in, where Move may have left a copy in another, and `still` a
+    caller's blocking check, made under the lock just before a window opens, that returns
+    why it no longer wants one (its page changed while this call queued), or None."""
     if sid in _resumed and account in (None, _resumed[sid][3]):  # else another account's copy
-        pane, pid, launched, _ = _resumed[sid]
-        # Held while that same process lives in the pane (tmux reuses pane ids).
-        # A pane tmux keeps after its program left still reports the old pid.
-        if await asyncio.to_thread(tmux.pane_pid, pane) == pid and not (
-                await asyncio.to_thread(tmux.pane_dead, pane)):
-            rec.update({**launched, **rec}, detail="resumed moments ago")  # this call's id
+        if pane := await asyncio.to_thread(resumed_pane, sid):
+            rec.update({**_resumed[sid][2], **rec}, detail="resumed moments ago")  # this call's id
             return {"status": "already_running", "pane_id": pane}
-        _resumed.pop(sid)  # that pane is gone; fall through to the registry
+        _resumed.pop(sid, None)  # that pane is gone; fall through to the registry
     entry = await asyncio.to_thread(agent_history.get, sid, account)
     if entry is None:
         return {"status": "rejected", "reason": "unknown session"}
@@ -1453,39 +1510,49 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
     # Never start a second process on a live session's transcript — including when
     # agent-history couldn't tell whether one is running.
     if entry.get("running_unknown") and not alone:
-        return {"status": "error", "reason": "can't tell whether it's already running"}
+        return {"status": "error", "reason": refusal(entry)}
     running = entry.get("running")
     if running:
         # The registry, not the watcher's last tick, is what says which pane it's in.
         pane = await asyncio.to_thread(running_pane, entry, watcher, account)
         if not pane:
-            return {"status": "rejected", "reason": "already running outside this tmux"}
+            return {"status": "rejected", "reason": refusal(entry, alone=True)}
         rec["pane_id"] = pane
         labels = _labels(watcher)
         if pane not in labels:
             watcher.request_reparse(pane)  # publish it before the model types there
+            pid = await asyncio.to_thread(tmux.pane_pid, pane)
+            if pid and sid not in starting:  # just opened, by hand say
+                starting[sid] = up = asyncio.Event()
+                _background(asyncio.create_task(_settle(sid, up, watcher, pane, pid)))
         return {"status": "already_running", "pane_id": pane, "pane": labels.get(pane, pane)}
 
-    if not argv or argv[0] not in agent_history.RESUMABLE:
-        return {"status": "rejected", "reason": "session can't be resumed"}
-    if not os.path.isdir(cwd):
-        return {"status": "rejected", "reason": "session directory is gone"}
+    if why := refusal(entry, alone=True) or (still and await asyncio.to_thread(still)):
+        return {"status": "rejected", "reason": why}
 
     argv = [*accounts.resume_command(entry, account), *(["--model", model] if model else [])]
     title = entry.get("title") or entry["session_id"][:8]
     name = title[:24]
-    try:  # tmux can fail here too; report, don't kill the session
-        pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd, near, home)
-    except Exception as e:
-        logger.warning("[live] resume_session failed for %s", entry["session_id"], exc_info=True)
-        rec["detail"] = (getattr(e, "stderr", None) or str(e)).strip()[:120]
-        return {"status": "error", "reason": "could not open a window", "detail": rec["detail"]}
-    rec.update(pane_id=pane_id, window=name, tmux_session=target)
-    pid = await _launched_pid(pane_id)
-    if pid is None:  # the window closed at once: the command failed to start
-        return {"status": "error", "reason": "the resumed session exited immediately"}
-    _resumed[sid] = (pane_id, pid, dict(rec), account or agent_history.account_of(entry))
-    watcher.request_reparse(pane_id)  # wakes a full tick, so the new pane is addressable
+    starting[sid], settling = (up := asyncio.Event()), None
+    try:
+        try:  # tmux can fail here too; report, don't kill the session
+            pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd, near, home)
+        except Exception as e:
+            logger.warning("[live] resume_session failed for %s", entry["session_id"],
+                           exc_info=True)
+            rec["detail"] = (getattr(e, "stderr", None) or str(e)).strip()[:120]
+            return {"status": "error", "reason": "could not open a window", "detail": rec["detail"]}
+        rec.update(pane_id=pane_id, window=name, tmux_session=target)
+        pid = await _launched_pid(pane_id)
+        if pid is None:  # the window closed at once: the command failed to start
+            return {"status": "error", "reason": "the resumed session exited immediately"}
+        _resumed[sid] = (pane_id, pid, dict(rec), account or agent_history.account_of(entry))
+        settling = asyncio.create_task(_settle(sid, up, watcher, pane_id, pid))
+        _background(settling)
+        watcher.request_reparse(pane_id)  # wakes a full tick, so the new pane is addressable
+    finally:
+        if not settling:  # it never opened
+            _settled(sid, up)
     if websocket:
         await _delivered(websocket, {"pane_id": pane_id, "label": name,
                                      "text": f"[resumed {title}]", "submitted": True})

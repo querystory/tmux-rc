@@ -349,7 +349,7 @@ def bind(root: Path, name: str, pane: str, birth: str, states: list[dict]) -> No
         save(BINDINGS, {**kept, name: {"pane": pane, "birth": birth}})
 
 
-def _bound(states: list[dict]) -> dict:
+def bound(states: list[dict]) -> dict:
     """{folder: pane} of the folders bind() moved to a pane that is still that one."""
     live = {(s.get("pane_id"), s.get("birth")) for s in states if s.get("birth")}
     return {n: b["pane"] for n, b in load(BINDINGS, {}).items()
@@ -570,6 +570,13 @@ def maker(root: Path, name: str, states: list[dict],
     # waits for the author's search: a message must not go to the wrong agent
     panes = resolve([item], states, [], pane_of, wait=True)
     return panes.get(item["pane"]) if item["sure"] else None
+
+
+def writer(root: Path, name: str) -> str | None:
+    """The conversation folder `name` was last found to be from (resolve): meta.json's, else
+    the one a search of the transcripts found, as an update's reviser only ever is."""
+    item = named(root, name)
+    return item and (item["session_id"] or _found.get(_key(item)))
 
 
 def about(root: Path, name: str) -> str | None:
@@ -881,7 +888,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
-    bound = _bound(states)
+    moves = bound(states)
     for i in listed:
         s = running.get(i["session_id"]) or {}
         # The writer's pane, if open; else the pane named, which stands when nobody can say
@@ -896,11 +903,11 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         # A writer alive in no pane found (a lookup that missed) leaves a sure pane named
         # standing, as a link only: no reply goes there, and progress reads as for no pane.
         missed = (s.get("running") and not open_in.get(s["session_id"]) and i["pane"] in sure
-                  and i["name"] not in bound)  # a pane the page was moved to stands as chosen
+                  and i["name"] not in moves)  # a pane the page was moved to stands as chosen
         located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
         at = open_in[s["session_id"]] if located else stand
         i["sure"] = bool(at) if located else i["pane"] in sure and not missed
-        if moved := bound.get(i["name"]):
+        if moved := moves.get(i["name"]):
             at, i["sure"] = moved, True
         if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
             named = at or (None if unknown or s.get("running") else i["pane"])
