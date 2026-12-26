@@ -72,7 +72,7 @@ if not server._scratch_dir:
 # name that is a path is refused whole; Delete empties the archive, then the link 404s.
 act = lambda action, *names: c.post("/api/scratch", json={"action": action, "names": names})
 root = server.Path(server._scratch_dir)
-tag = lambda: server.re.search(r"seen=([^&]+)&", c.get("/scratch/").text)[1]  # as it asks
+tag = lambda: server.re.search(r"seen=(-?[0-9]+)&", c.get("/scratch/").text)[1]  # as it asks
 before = tag()
 print(int(act("archive", "viewed").json() == {"done": ["viewed"]}))
 print(int('data-name="viewed"' not in c.get("/scratch/").text
@@ -182,6 +182,7 @@ v = os.stat(root / "sub" / "thumb.webp").st_ctime_ns
 kept = lambda u: c.get(u).headers["cache-control"] == "private, max-age=31536000, immutable"
 server._redraw()
 print(int(kept(f"/scratch/sub/thumb.webp?v={v}") and not kept("/scratch/sub/thumb.webp")
+          and c.get(f"/scratch/sub/thumb.webp?v={v}").content == b"RIFF"
           and not kept("/scratch/sub/thumb.webp?v=1") and not kept("/scratch/nope/thumb.webp?v=1")
           and f"sub/thumb.webp?v={v}" in c.get("/scratch/").text
           and c.get(f"/scratch/sub/thumb.webp?v={v}").headers["content-security-policy"] == csp))
@@ -190,6 +191,11 @@ was = tag()
 (root / "landed").mkdir()
 (root / "landed" / "index.html").write_text("<title>Landed</title>")
 print(int(c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif"))
+# Its tag goes into its script alone: a card saying the placeholder keeps its words
+(root / "said").mkdir()
+(root / "said" / "index.html").write_text("<title>seen=LISTING_TAG</title>")
+g = c.get("/scratch/").text
+print(int(">seen=LISTING_TAG</a>" in g and "seen=LISTING_TAG&" not in g))
 # The gallery is drawn once per change in what it shows, never by a visit but the first
 # while scratch is watched (here an index that reads the disk)
 server.app.state.scratch_index = SimpleNamespace(root=root, active=True, listing=lambda **k:
@@ -272,7 +278,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 0, 1, 1, 1, 1]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 1, 0, 1, 1, 1, 1]
 
 
 def test_scratch_is_off_unless_configured(tmp_path):
