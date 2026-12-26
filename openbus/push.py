@@ -327,8 +327,10 @@ class PushSender:
                 # _deliver contains and logs endpoint-specific errors; never log an endpoint.
                 sent = sum(future.result() for future in futures)
             if sent:
-                logger.info("push sent to %d of %d devices: %s %r", sent, len(subscriptions),
-                            payload.get("tag"), payload.get("title"))
+                # kind and silent: asks counted by kind, a silent refresh of one apart.
+                logger.info("push sent to %d of %d devices: %s %r kind=%s silent=%s", sent,
+                            len(subscriptions), payload.get("tag"), payload.get("title"),
+                            payload.get("kind"), bool(payload.get("silent")))
 
     def _deliver(self, subscription: dict, payload: dict, private: str) -> bool:
         try:
@@ -995,6 +997,7 @@ class PushManager:
                 ),
                 "body": body,
                 "tag": f"block:{pane_id}",
+                "kind": (question or {}).get("kind"),  # logged, so asks can be counted by kind
                 "url": url,
                 "nonce": nonce,
                 "silent": quiet,
