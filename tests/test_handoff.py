@@ -552,8 +552,9 @@ def test_full_transcript_moves_the_session_the_sheet_verified(desk, monkeypatch,
     assert str(moved[0]) in first and "Read" in first
     assert "/projects/q/" not in first and "Grep" not in first
     monkeypatch.setattr(expunge, "identify", lambda *_a: shown)
-    r = desk.post("move", agent=None, agent_token=desk.live.token)  # a copy: not the sheet's
-    assert r.status_code == 409 and "other agent only" in r.json()["detail"]
+    for same in (None, "claude"):  # a copy: not the sheet's
+        r = desk.post("move", agent=same, agent_token=desk.live.token)
+        assert r.status_code == 409 and "other agent only" in r.json()["detail"]
 
 
 def test_the_menu_describes_one_pick_of_the_transcript(desk, monkeypatch, tmp_path):
@@ -561,7 +562,9 @@ def test_the_menu_describes_one_pick_of_the_transcript(desk, monkeypatch, tmp_pa
 
     def then_an_empty_newer_copy(session):
         paths = pick(session)
-        _jsonl(tmp_path / f"one/projects/q/{SID}.jsonl", [{"type": "summary"}])
+        newer = _jsonl(tmp_path / f"one/projects/q/{SID}.jsonl", [{"type": "summary"}])
+        os.utime(newer, (paths[0].stat().st_mtime + 60,) * 2)
+        assert pick(session) == [newer]
         return paths
     monkeypatch.setattr(handoff, "transcript_paths", then_an_empty_newer_copy)
     shown = desk.options().json()
