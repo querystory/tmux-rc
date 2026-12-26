@@ -13,7 +13,7 @@ import json
 import os
 import time
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -106,13 +106,16 @@ def live_agent(pane: tmux.Pane) -> LiveAgent | None:
     return native[0] if wrapper and len(native) == 1 else agent
 
 
-def _iter_json_lines(path: Path) -> Iterator[dict]:
-    """Stream JSON objects in bounded reads, draining >MAX_JSONL_LINE blobs in 64 KiB chunks."""
+def _iter_json_lines(path: Path, ended: bool = False) -> Iterator[dict]:
+    """Stream JSON objects in bounded reads, draining >MAX_JSONL_LINE blobs in 64 KiB chunks;
+    with `ended`, only newline-ended records."""
     with contextlib.suppress(OSError), path.open("rb") as f:
         while raw := f.readline(MAX_JSONL_LINE + 1):
             if len(raw) > MAX_JSONL_LINE:
                 while not raw.endswith(b"\n") and (raw := f.readline(65_536)):
                     pass
+                continue
+            if ended and not raw.endswith(b"\n"):
                 continue
             with contextlib.suppress(ValueError):
                 if isinstance(row := json.loads(raw.decode("utf-8", errors="replace")), dict):
@@ -233,17 +236,22 @@ def transcript_paths(session: expunge.Session | None) -> list[Path]:
 
 def movable(harness: str, paths: list[Path]) -> bool:
     """Whether Full transcript has a message to carry in `paths`, by the move's own readers, so
-    the sheet offers no move that finds nothing. Read only up to the first message, and
-    unlike a brief's records whole, however long: an inline image may share its record."""
+    the sheet offers no move that finds nothing. Records within a brief's bound come first, in
+    bounded reads; only with no message among them are the long ones (an inline image may share
+    a message's record) parsed whole. A record the move cannot read offers no move."""
+    claude = harness == "claude"
+    def says(rows: Iterable[dict]) -> bool:
+        return any(map(agent_move._message, rows)) if claude else any(  # noqa: SLF001
+            kind or body for _, kind, body, _ in agent_move.codex_items(rows))
     def carries(path: Path) -> bool:
-        if harness == "codex":
-            return any(kind or body for _, kind, body, _ in agent_move.codex_items(
-                agent_move._records(path)))  # noqa: SLF001
+        if not claude:
+            return says(agent_move._records(path))  # noqa: SLF001
         with path.open("rb") as f:
-            return any(agent_move._message(d) for _, _, d in agent_move._lines(  # noqa: SLF001
+            return says(d for _, _, d in agent_move._lines(  # noqa: SLF001
                 f, 0, os.fstat(f.fileno()).st_size))
-    with contextlib.suppress(OSError, LookupError):  # gone, or cut short while being read
-        return any(map(carries, paths))
+    with contextlib.suppress(OSError, LookupError, TypeError):  # gone, cut short, or malformed
+        return any(says(_iter_json_lines(p, ended=claude)) for p in paths) \
+            or any(map(carries, paths))
     return False
 
 
