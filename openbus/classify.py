@@ -1613,7 +1613,7 @@ def classify(  # noqa: PLR0913
         replies = got if isinstance(got := question.get("options"), list) else []
         if style != "text" or not agent or str(question.get("kind")) not in ASK_KINDS:
             question.pop("kind", None)
-        if (style == "text" and agent and not pick.startswith(("!", "/"))
+        if (style == "text" and agent and pick and not pick.startswith(("!", "/"))
                 and (pick in replies or _quoted(pick, view, whole=True))):
             question["pick"] = pick
         # Numbered menus only: a cursor picker is a plain choice, never an approval.
