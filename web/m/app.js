@@ -497,7 +497,7 @@ function route() {
 function makeRow(pane) {
   const button = document.createElement("a");
   button.className = "pane-row";
-  button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span><span class="badge"></span></span><span class="row-line"><span class="row-status"></span><span class="row-where"><span></span><span class="row-acct"></span></span></span></span>`;
+  button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span><span class="badge"></span></span><span class="row-line"><span class="row-status"></span><span class="row-where"><span></span><span class="row-twin"></span><span class="row-acct"></span></span></span></span>`;
   return button;
 }
 function updateRow(button, pane) {
@@ -514,7 +514,7 @@ function updateRow(button, pane) {
   // One slot says the state: nothing while the animated logo does, "Idle 25m" (just "Idle" in the
   // first minute), a Needs-you row's wait, else the state's name. What only a mark says is text for screen readers.
   const ageEl = button.querySelector(".row-age"), badge = button.querySelector(".badge");
-  text(ageEl, idle ? `${label} ${since(pane).replace(/^\d+s$/, "")}`.trim() : asks(pane) ? since(pane) : "");
+  text(ageEl, idle ? `${label} ${age(pane).replace(/^\d+s$/, "")}`.trim() : asks(pane) ? age(pane) : "");
   badge.className = `badge ${cls}`;
   text(badge, !idle ? label : fresh ? "Just finished" : "");
   markLine(button.querySelector(".row-status"), paneActivity(pane), pane);
@@ -522,7 +522,8 @@ function updateRow(button, pane) {
   // after the summary, or by a Needs-you row's time, so its question keeps the full width.
   const where = button.querySelector(".row-where"), home = asks(pane) ? ageEl.parentElement : button.querySelector(".row-line");
   if (where.parentElement !== home) home.insertBefore(where, home === ageEl.parentElement ? ageEl : null);
-  text(where.firstChild, [sort === "updated" || shared ? sessionOf(pane) : "", twinWindow(pane, panes)].filter(Boolean).join(" · "));
+  text(where.firstChild, sort === "updated" || shared ? sessionOf(pane) : "");
+  text(where.children[1], twinWindow(pane, panes));
   html(where.lastChild, accounts.dot(pane.pane_id));
 }
 const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,

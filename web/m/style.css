@@ -152,11 +152,10 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .needs-you .row-status { -webkit-line-clamp: 3; }
 .row-line { display: flex; align-items: baseline; gap: 10px; }
 .row-line .row-status { flex: 1; min-width: 0; }
-.row-where { display: inline-flex; flex: none; align-items: center; gap: 5px; max-width: 104px; line-height: 1.35; white-space: nowrap; }
-.row-where > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.row-where { display: inline-flex; flex: none; align-items: center; gap: 5px; line-height: 1.35; white-space: nowrap; }
+.row-where > :first-child { max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
 .row-where, #side-filter-picker [aria-label="Session"] [data-v]:not([data-v=""]) { font-size: 12px; color: var(--muted); } /* a session's name, on a row and in the filter that picks it */
 .badge { font-size: 11px; line-height: 1.6; font-weight: 600; white-space: nowrap; color: var(--muted); }
-.row-title .badge { max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
 .badge.waiting { color: var(--amber); }
 .badge.running { color: var(--accent); }
 .pane-row .badge:is(.running, .waiting, .idle) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* the animated logo, amber time or gutter dot says it; the text stays for screen readers */
@@ -1314,7 +1313,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 [data-s="blocked"] { --a: var(--red); }
 [data-s="snoozed"] { --a: var(--muted); }
 .acct-badge > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* names are user-chosen: the chip stays in its box */
-.row-acct:empty, .sb-acct:empty { display: none; }
+.row-where > :empty, .sb-acct:empty { display: none; }
 .sb-open .sb-acct { flex: none; max-width: 50%; padding-left: 4px; } /* a long label takes the badge's own ellipsis */
 .sb-acct .acct-badge { font-size: 10.5px; }
 #pane-location .acct-badge { vertical-align: 1px; }

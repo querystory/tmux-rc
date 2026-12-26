@@ -190,7 +190,8 @@ tags (session, account, agent, model, window) that read nearly the same on every
 list was busy and few sessions fit. Each fact is now said once, by the thing that says it best:
 
 - **State** has the top right corner to itself, and only when the logo cannot say it: nothing
-  while it animates, "Idle 25m", the amber wait of a question, or the name of a rarer state.
+  while it animates, "Idle 25m", the amber wait of a question, or the name of a rarer state
+  (Compacting, which the same animation would pass off as work). A stale session adds its memory.
 - **Session and account** follow the summary as a small grey name and a dot in the account's
   colour. A question's row has them by its time instead, so the question keeps the full width.
   Each shows only where there are several, so someone with one of each sees no tmux at all.

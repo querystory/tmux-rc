@@ -19,6 +19,7 @@ test("a row says its state, session and account once, each where there are sever
           Object.assign(idle[0], { title: "delegating", state_since: now - 120, agents: 2 });
           Object.assign(idle[1], { title: "finished", state_since: now - 120 });
           Object.assign(idle[2], { title: "older", state_since: now - 7200 });
+          Object.assign(idle[3], { title: "unread", activity: "unknown" });
           if (!several) for (const pane of data.panes) pane.session = "solo";
           await route.fulfill({ response, json: data });
         });
@@ -36,6 +37,8 @@ test("a row says its state, session and account once, each where there are sever
       assert.deepEqual(await state("delegating"), [[false, true], "", "Working"]);
       assert.deepEqual(await state("finished"), [[true, false], "Idle 2m", "Just finished"]);
       assert.deepEqual(await state("older"), [[false, false], "Idle 2h", ""]);
+      for (const title of ["delegating", "finished"]) assert.equal((await row(title).locator(".badge").boundingBox()).width, 1); // the words are a screen reader's
+      assert.deepEqual(await state("unread"), [[false, false], "", "Unknown"]);
 
       assert.equal(await says("api contract diff", ".row-where"), several ? "shop-api" : "");
       assert.equal(await dot.count(), several ? 1 : 0);
