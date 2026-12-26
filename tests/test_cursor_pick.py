@@ -404,6 +404,21 @@ CASES = [
         "gamma", 2,
         {"sent": [], "selected": 0, "notes": 1},
     ),
+    (
+        # A delivered move whose frame never shows it, with nothing read back: the walk
+        # gives up at its deadline instead of waiting (and holding the lock) for ever.
+        "a move that never shows up in a frame gives up without committing",
+        {"options": ROWS, "selected": 0, "keymap": NO_SEARCH_KM, "frozen": True},
+        "gamma", 2,
+        {"sent": ["Down"], "selected": 0, "notes": 1},
+    ),
+    (
+        # The post-commit hold is bounded: an old screen that never clears still frees picking.
+        "the post-commit hold ends even if the picker never clears",
+        {"options": ROWS, "selected": 0, "keymap": FULL_KM, "hold_open": True},
+        "gamma", 2,
+        {"sent": ["Down", "Down", "Enter"], "selected": 2, "notes": []},
+    ),
 ]
 
 
