@@ -32,11 +32,31 @@ test("a row says its state once, and a window number only between twins; the pag
     assert.deepEqual((await says("twin", ".row-twin")).sort(), ["Window 3", "Window 7"]);
 
     const link = (id, says) => page.goto(`${demo.base}/m/#pane=${encodeURIComponent(id)}`)
-      .then(() => page.locator("#more-pages", { hasText: says }).waitFor()); // waited for: the last pane's shows until this one's is in
+      .then(() => page.locator("#more-pages", { hasText: new RegExp(`^${says}$`) }).waitFor()); // waited for: the last pane's shows until this one's is in
     await link("%9", "Details");
     pages = 4;
     await link("%10", "See all 4");
     await link("%11", "Details");
     assert.match(await page.textContent("#ask-link"), /Page 3/);
   } finally { await demo.close(); }
+});
+
+test("a row names its account and tmux session only when there are several, whatever the search", { skip: !browser && "no Playwright", timeout: 240000 }, async () => {
+  for (const several of [false, true]) { // one account a provider, and one session; then two Claude accounts, and the fleet's sessions
+    const demo = await browser.startDemo(undefined, several ? { TMUXRC_DEMO_ACCOUNTS: "2" } : {});
+    try {
+      const page = await demo.open(browser.PHONE, "light", "", undefined, (p) => several ? null : p.route("**/api/state*", async (route) => {
+        if (/[?&]v=/.test(route.request().url())) return;
+        const response = await route.fetch({ timeout: 60000 }), data = await response.json();
+        for (const pane of data.panes) pane.session = "solo";
+        await route.fulfill({ response, json: data });
+      }));
+      const shown = async () => { await page.waitForTimeout(1000); return Promise.all([".session-chip", ".acct-badge"].map(async (tag) => await page.locator(`.pane-row ${tag}:visible`).count() > 0)); };
+      await page.locator(".pane-row").first().waitFor();
+      assert.deepEqual(await shown(), [several, several]);
+      await page.fill("#search", "api contract diff"); // it and the Needs you rows stay: all one account and session
+      await page.waitForFunction(() => document.querySelectorAll(".pane-row").length <= 3);
+      assert.deepEqual(await shown(), [several, several]);
+    } finally { await demo.close(); }
+  }
 });

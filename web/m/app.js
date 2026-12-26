@@ -1207,8 +1207,8 @@ enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && 
 $("close-viewer").onclick = () => viewer.close();
 // The ask, in the app's own sheet outside the frame, where the page can neither draw nor tap:
 // the exact line, the pane by name, agent and session (and window, if another reads the same),
-// and the page that asked. Only
-// a tap here sends it, through the composer's path, and the user stays on the page. Send waits
+// and the page that asked. Only a tap here sends it, through the composer's path, and the user
+// stays on the page. Send waits
 // half a second, so a tap already in flight when the sheet appears can't land on it. There is
 // no "don't ask again": a silent send is what an injected page would want.
 // `picked` offers another pane, for the app's own asks only (a page names its one), and is told it.
