@@ -481,19 +481,24 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
 REDRAW = 300  # seconds: how stale the gallery may be on what drawn_from cannot see
 
 
+def shows(listed: list[dict], states: list[dict], shown=()) -> str:
+    """What the kept gallery's open copy compares to reload (its tag, for page): what tag
+    says, every card's fields, and the panes its cards linked (`shown`) as they are now."""
+    return str(hash((tag(listed, states), json.dumps(listed, sort_keys=True, default=str),
+                     tuple(tuple(map(s.get, ("pane_id", "birth", "tool", "session", "title",
+                                             "label", "window_name"))) for s in states
+                           if s.get("pane_id") in shown))))
+
+
 def drawn_from(listed: list[dict], states: list[dict], shown=()) -> int:
-    """What the gallery's page shows, as one value, to draw it again only once that changed:
-    every card's fields and what the open gallery compares (tag), how each page in progress
-    is coming along (working or quiet, which tag leaves out), the panes its cards linked
-    (`shown`) as they are now, and the REDRAW window it falls in, so what none says (a writer
-    found in another pane, or exited, an account) shows within that."""
+    """What the gallery's page is drawn from, as one value, to draw it again only once that
+    changed: what it shows, how each page in progress is coming along (working or quiet,
+    for which the open gallery does not reload), and the REDRAW window it falls in, so what
+    neither says (a writer found in another pane, or exited, an account) shows within that."""
     moving = [dict(i) for i in listed if i["pending"] or i["updating"]]
     _progress(moving, states)
-    return hash((tag(listed, states), json.dumps(listed, sort_keys=True, default=str),
-                 int(time.time() // REDRAW), tuple((i["name"], i["state"]) for i in moving),
-                 tuple(tuple(map(s.get, ("pane_id", "birth", "tool", "session", "title", "label",
-                                         "window_name"))) for s in states
-                       if s.get("pane_id") in shown)))
+    return hash((shows(listed, states, shown), int(time.time() // REDRAW),
+                 tuple((i["name"], i["state"]) for i in moving)))
 
 
 def prepare(listed: list[dict]) -> list[dict]:
@@ -992,20 +997,21 @@ def _thumb(i: dict) -> str:
     return f'{i.get("under", "")}{quote(i["name"])}/thumb.webp?v={i["thumb_id"]}'
 
 
-def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
+def page(root: Path, states: list[dict], profiles: list[dict], style: Path,  # noqa: PLR0913
          pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
          *, archived: bool = False, publishing: bool = False,
-         listed: list[dict] | None = None) -> str:
+         listed: list[dict] | None = None, seen: str | None = None) -> str:
     """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
     agent-history entry is in (live.running_pane), `sidecars` what queues the missing
     thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
     `archived`, the archive's instead (an archived page is still served at its link);
-    `publishing`, with Publish and Unpublish (scratch_publish.configured)."""
+    `publishing`, with Publish and Unpublish (scratch_publish.configured); `seen`, the tag the
+    open gallery compares, if not tag's."""
     listed = listing(root, archived=archived) if listed is None else listed
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
     unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
     resolve(listed, states, profiles, pane_of)
-    seen = tag(unresolved, states)  # by the panes resolve read each card from
+    seen = seen or tag(unresolved, states)  # by the panes resolve read each card from
     for i in listed if archived else ():  # its own link: the name may be taken again since
         i["under"] = f"{scratch_markdown.ARCHIVE}/"
         i["href"] = i["under"] + i["href"]

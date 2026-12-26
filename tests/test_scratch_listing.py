@@ -825,7 +825,8 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
 
     first = shot()
     assert [m["thumb"] for m in made] == [f"status/thumb.webp?v={first}", None]
-    # shot again, even dated as before (by its edit): a new URL all the same
+    # shot again, dated as before (by its edit): a new URL all the same
+    (tmp_path / "status" / "thumb.webp").write_bytes(b"RIFF again")
     os.utime(tmp_path / "status" / "thumb.webp", (now, now))
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
     assert made[0]["thumb"] == f"status/thumb.webp?v={shot()}" != f"status/thumb.webp?v={first}"

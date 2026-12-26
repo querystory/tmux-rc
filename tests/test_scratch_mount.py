@@ -186,6 +186,9 @@ print(int(kept(f"/scratch/sub/thumb.webp?v={v}") and not kept("/scratch/sub/thum
           and f"sub/thumb.webp?v={v}" in c.get("/scratch/").text
           and c.get(f"/scratch/sub/thumb.webp?v={v}").headers["content-security-policy"] == csp))
 # The gallery is drawn once per change in what it shows, never by a visit but the first
+# while scratch is watched (here an index that reads the disk)
+server.app.state.scratch_index = SimpleNamespace(root=root, active=True, listing=lambda **k:
+                                                 server.scratch.listing(root, **k))
 drawn, draw = [], server.scratch.page
 server.scratch.page = lambda *a, **k: drawn.append(1) or draw(*a, **k)
 server.scratch.REDRAW = 1e12  # no timed redraw mid-check
@@ -198,6 +201,16 @@ with server._drawing:  # a draw under way: a visit gets the page last drawn, at 
     stale = "Renamed" not in c.get("/scratch/").text
 server._redraw()
 print(len(drawn) - n, int(stale and "Renamed" in c.get("/scratch/").text), len(drawn) - n)
+# Drawn ahead of a visit, it asks for thumbnails alone: a description (the model) is asked for
+# by the visit, as before
+asks = []
+server.app.state.watcher.use_llm = True
+server.scratch_sidecars.queue = lambda _r, _w, _l, describe=True, then=None: asks.append(describe)
+server._gallery.clear()
+server._redraw()
+warm = list(asks)
+c.get("/scratch/")
+print(int(warm == [False] and asks == [False, True]))
 """
 
 
@@ -240,7 +253,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 0, 1, 1]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 0, 1, 1, 1]
 
 
 def test_scratch_is_off_unless_configured(tmp_path):

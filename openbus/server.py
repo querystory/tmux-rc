@@ -3502,29 +3502,30 @@ if _scratch_dir:
         """Draw the gallery again if what it shows changed (scratch.drawn_from): every two
         seconds (_keep_gallery), after a change made from it (scratch_act) and for the first
         visit, so no other visit waits on drawing it (who made each page, from agent-history
-        and every pane's account). The open gallery reloads once its tag is the new page's."""
+        and every pane's account). The open gallery reloads once there is a page that shows
+        something else (scratch.shows)."""
         with _drawing:
             listed, states = _scratch_listing(), list(app.state.watcher.states)
             unresolved, publishing = [dict(i) for i in listed], scratch_publish.configured()
             drawn_from = partial(scratch.drawn_from, unresolved, states)
             if _gallery.get("key") == (drawn_from(_gallery.get("panes", ())), publishing):
                 return
-            who = _who()
+            seen = scratch.shows(unresolved, states, _gallery.get("panes", ()))
             # Thumbnails only: a description is asked of the model for a visit (scratch_listing).
-            page = scratch.page(Path(_scratch_dir), *who, partial(_sidecars, describe=False),
-                                _docs(), publishing=publishing, listed=listed)
+            page = scratch.page(Path(_scratch_dir), *_who(), partial(_sidecars, describe=False),
+                                _docs(), publishing=publishing, listed=listed, seen=seen)
             panes = {i["pane"] for i in listed}  # as the cards name them now
-            _gallery.update(key=(drawn_from(panes), publishing), panes=panes,
-                            drawn=(page, scratch.tag(unresolved, who[0])))
+            _gallery.update(key=(drawn_from(panes), publishing), panes=panes, drawn=(page, seen))
 
     def _docs() -> str:
         return "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS
 
     async def _keep_gallery() -> None:
-        """Keep the gallery drawn (_redraw) from boot on, off the event loop."""
+        """Keep the gallery drawn (_redraw) from boot on, off the event loop, while scratch is
+        watched: without its index each check would scan the folder (visits draw then)."""
         while True:
             await asyncio.sleep(2)
-            if app.state.watcher.booted():
+            if app.state.watcher.booted() and (idx := _scratch_index()) and idx.active:
                 try:
                     await asyncio.to_thread(_redraw)
                 except Exception:
@@ -3532,7 +3533,7 @@ if _scratch_dir:
 
     def _visit() -> str:
         """The gallery as last drawn, its missing sidecars asked for as a visit always has."""
-        if "drawn" not in _gallery:
+        if "drawn" not in _gallery or not ((idx := _scratch_index()) and idx.active):
             _redraw()
         _sidecars([i for i in _scratch_listing() if not i["pending"]])
         return _gallery["drawn"][0]
