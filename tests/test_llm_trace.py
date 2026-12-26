@@ -17,7 +17,6 @@ def log(tmp_path, monkeypatch):
     monkeypatch.setattr(llm, "_TRACE_LOG", str(path))
     monkeypatch.setattr(llm, "_record", lambda *_a: None)
     monkeypatch.setattr(llm, "_emit", lambda *_a: None)
-    monkeypatch.setattr(llm, "_backoff", {"delay": 0.0, "until": 0.0, "armed": 0.0})
     return path
 
 

@@ -128,7 +128,6 @@ def _warm_cache(
 @pytest.fixture
 def env(monkeypatch):
     llm._clear_prompt_caches()
-    llm._backoff.update(delay=0.0, until=0.0, armed=0.0, reason="")
     llm.last_error["msg"] = None
     monkeypatch.setattr(llm, "_bad_ttl_warned", None)
     monkeypatch.delenv("TMUXRC_LLM_CACHE", raising=False)
@@ -147,7 +146,6 @@ def env(monkeypatch):
     yield fake, clock
     llm._wait_prompt_caches()
     llm._clear_prompt_caches()
-    llm._backoff.update(delay=0.0, until=0.0, armed=0.0, reason="")
     llm.last_error["msg"] = None
 
 
@@ -812,7 +810,6 @@ def test_cache_now_uses_boottime_and_stays_aligned_across_host_suspend(monkeypat
 
     # Simulate a 60s host suspend: monotonic() freezes while CLOCK_BOOTTIME & Gemini advance 60s.
     llm._clear_prompt_caches()
-    llm._backoff.update(delay=0.0, until=0.0, armed=0.0, reason="")
     monkeypatch.delenv("TMUXRC_LLM_CACHE", raising=False)
     monkeypatch.delenv("TMUXRC_LLM_CACHE_TTL_S", raising=False)
     monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
@@ -911,7 +908,6 @@ def test_cache_now_uses_boottime_and_stays_aligned_across_host_suspend(monkeypat
     finally:
         llm._wait_prompt_caches()
         llm._clear_prompt_caches()
-        llm._backoff.update(delay=0.0, until=0.0, armed=0.0, reason="")
 
 
 @pytest.mark.parametrize("probe_exc", [
