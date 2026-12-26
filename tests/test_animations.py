@@ -47,6 +47,8 @@ def test_claude_keeps_every_other_key_and_the_link(tmp_path):
     assert after == {**before, "prefersReducedMotion": True} and list(after)[:3] == list(before)
     assert link.is_symlink() and real.stat().st_mode & 0o777 == 0o640
     assert sorted(p.name for p in tmp_path.iterdir()) == ["account", "shared.json"]
+    animations.turn_off("claude", tmp_path)  # no file yet: a private one
+    assert (tmp_path / "settings.json").stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize("text", [
