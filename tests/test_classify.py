@@ -1836,6 +1836,17 @@ def test_items_and_subject_the_model_cites_must_be_on_screen():
     assert "items" not in q and "subject" not in q
 
 
+def test_a_typed_asks_kind_is_from_the_list_and_its_pick_on_screen():
+    screen = _auto_screen("Both mocks are ready.\n\n  Which card, A or B? I'd go with B.")
+    question = {"prompt": "Which card, A or B? I'd go with B.", "answer_style": "text",
+                "kind": "taste", "pick": "B"}
+    def read(**fields):
+        return classify(_pane("claude"), screen, _llm(
+            {"tool": "claude", "question": question | fields}))["question"]
+    assert (read()["kind"], read()["pick"]) == ("taste", "B")
+    assert "kind" not in read(kind="urgent") and "pick" not in read(pick="C")
+
+
 def test_a_block_quoted_draft_is_copyable_without_its_bars():
     draft = "Line one of the post.\n\nLine two.\nhttps://example.com/x"
     quoted = "\n".join(f"  ▎ {row}" if row else "  ▎" for row in draft.split("\n"))

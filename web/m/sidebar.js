@@ -12,7 +12,7 @@
 import { dismissable } from "/m/header-picker.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { Composer, enterSubmits, sendBlock, block } from "/m/composer.js";
-import { needsYou, isSnoozed, snoozeRemaining, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, paneActivity, paneHeadline, markLine, paneMeta, questionItems, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
+import { needsYou, isSnoozed, snoozeRemaining, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, paneActivity, paneHeadline, markLine, paneMeta, questionItems, ASK_KINDS, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
 import { paneLinks, askLink, askPrs } from "/pr-links.js";
 
 const KEY = "tmuxrc-sidebar-list";
@@ -252,6 +252,7 @@ export function setupSidebar(ctx) {
     renderItems(list, list.hidden ? [] : agents, true);
     if (card) {
       markLine(node.querySelector("p"), paneActivity(p), p);
+      node.querySelector("p").dataset.kind = needsYou(p) && ASK_KINDS[p.question?.kind] || "";
       text(node.querySelector(".sb-items"), needsYou(p) ? questionItems(p.question, ctx.answers(p.question).map((o) => o.option)) : "");
       replies(node, p);
     }
@@ -283,7 +284,7 @@ export function setupSidebar(ctx) {
       if (o.note != null) return text(el, o.note);
       if (o.part === "text") return text(el, o.offer);
       if (o.link) { text(el.firstChild, `${o.link.text || "Open link"} ↗`); el.firstChild.title = o.link.href; return; }
-      const label = o.reply ? "Reply" : o.snooze ? "Snooze" : o.wake ? "Wake" : o.part === "send" ? "Send it" : o.part === "copy" ? "Copy" : o.option;
+      const label = o.reply ? "Reply" : o.snooze ? "Snooze" : o.wake ? "Wake" : o.part === "send" ? "Send it" : o.part === "copy" ? "Copy" : o.label || o.option;
       el.classList.toggle("sb-snooze", !!o.snooze || !!o.wake);
       if (o.snooze) ctx.html(el, `${licon("clock", 13)}<span>Snooze</span>`);
       else text(el, label);
