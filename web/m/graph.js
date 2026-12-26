@@ -747,7 +747,7 @@ export function renderGraphView(root, panes, ctx) {
     };
     let down = null;
     box.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
-    box.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6 && !e.target.closest('.fg-call, .fg-pop')) root._opener = null; }); // a tap, not a pan
+    box.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6 && e.target.tagName === 'CANVAS') root._opener = null; }); // a tap on the graph, not a pan or a control
     box.addEventListener('click', e => {
       if (e.target.closest('.fg-nodes')) root._opener = null; // a node opened its own card
       if (e.target.closest('.fg-pop .fg-x') && root._opener) { const b = root._opener; root._opener = null; setTimeout(() => b.focus()); }
@@ -783,7 +783,7 @@ export function renderGraphView(root, panes, ctx) {
       if (!data?.sessions.length) { counts([]); callouts([]); legend.innerHTML = ''; return; } // Live's are gone, never left tappable
       const h = hist.hud(data, days, top);
       counts(h.stats); callouts(h.calls);
-      legend.innerHTML = root._src.radial ? `<p>${LEGEND[g.lens()]}</p><div class="fg-key"><span class="fg-wrap">Only the sessions you typed into, faded by age: draw as Sessions for your agents'</span></div>` : h.legend;
+      legend.innerHTML = root._src.radial ? `<p>${g.lens() === 'session' ? 'A ring is a repository, its sessions round it.' : LEGEND[g.lens()]}</p><div class="fg-key"><span class="fg-wrap">Only the sessions you typed into, faded by age: draw as Sessions for your agents'</span></div>` : h.legend;
     };
     // The sessions picture, drawn when what it shows changed, not on every poll, so a zoomed-in
     // view keeps its place; a warning alone only moves its line.
