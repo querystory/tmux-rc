@@ -110,11 +110,9 @@ line of what to do, then its why; if a rule already covers the case, sharpen tha
 
 ## Review before merge
 
-No PR merges with unaddressed review comments. Each Copilot review round is billed to the
-maintainers, so do the fix rounds locally: open the PR as a draft, self-review the diff with
-whatever reviewer your setup has until it comes back clean, then mark it ready, which gets
-one automatic Copilot review. Resolve every Copilot thread; re-request Copilot only if that
-round found real bugs, and at most twice. Merge only on the user's explicit word.
+No PR merges with unaddressed review comments. Review the diff with whatever reviewer your
+setup has, fix and rerun until it comes back clean, resolve every thread, then mark the PR
+ready. Merge only on the user's explicit word.
 
 ## A PR description opens with what the user will notice
 
