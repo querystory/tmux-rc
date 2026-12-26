@@ -42,7 +42,7 @@ test("a diff is text, and says what it leaves out", () => {
 });
 
 test("Explain is a button until asked, then what it changes, how, and what it cut, until a push", async () => {
-  const { explainHtml } = await import(entry), icon = () => "", got = { head: "a1", what: "Beds water <themselves>.", how: ["`water` runs daily."], risks: [], trimmed: ["poetry.lock"] };
+  const { explainHtml: parts } = await import(entry), explainHtml = (...a) => parts(...a).join(""), icon = () => "", got = { head: "a1", what: "Beds water <themselves>.", how: ["`water` runs daily."], risks: [], trimmed: ["poetry.lock"] };
   assert.match(explainHtml({}, "a1", icon), /data-explain aria-label="Explain"[^>]*>.*> Explain</s);
   assert.match(explainHtml({ asking: true }, "a1", icon), /data-explain [^>]* disabled>.*Reading this pull request/s);
   const shown = explainHtml({ got }, "a1", icon);

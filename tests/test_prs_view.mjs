@@ -44,12 +44,13 @@ test("Explain in an opened PR asks once and shows what it changes", { skip: !bro
   try {
     // Explain is one more move in the opened line's row: the line is as tall with it as without it.
     const tall = (line) => line.evaluate((el) => el.getBoundingClientRect().height);
-    for (const size of [browser.WIDE, browser.PHONE]) {
-      const page = await demo.open(size, "light", "#view=prs"), line = page.locator(".prs-view article", { hasText: "#413" });
-      await line.locator("[data-pr-open]").click();
+    // In a pane it joins Merge on the line of counts and age, or stands there alone on a question's.
+    for (const [size, hash, at] of [[browser.WIDE, "#view=prs", ".prs-view article"], [browser.PHONE, "#view=prs", ".prs-view article"], [browser.PHONE, "#pane=%2548", "#ask-link article"], [browser.PHONE, "#pane=%2548", "#pr-links article"]]) {
+      const page = await demo.open(size, "light", hash), line = page.locator(at, { hasText: "#413" });
+      await line.locator("[data-pr-open]").click({ force: true });
       const was = await tall(line);
       await line.locator("[data-explain]").evaluate((el) => el.remove());
-      assert.equal(await tall(line), was, `${size.width}px`);
+      assert.equal(await tall(line), was, `${size.width}px ${at}`);
       await page.close();
     }
     const page = await demo.open(browser.PHONE, "light", "#view=prs"), line = page.locator(".prs-view article", { hasText: "#413" });
