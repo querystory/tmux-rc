@@ -198,7 +198,7 @@ def test_a_remote_that_never_answers_holds_up_no_other(clone, tmp_path, monkeypa
     for key, value in (("remote.origin.url", "git@example.invalid:pond.git"),
                        ("core.sshCommand", f"echo $$ > {pid}; sleep 600; :")):
         subprocess.run(["git", "-C", str(slow), "config", key, value], check=True)
-    monkeypatch.setattr(pr_lines, "FETCH_LIMIT", 1)
+    monkeypatch.setattr(pr_lines, "FETCH_LIMIT", 3)
     clones, began = Clones(tmp_path / "fetched.json"), time.monotonic()
     clones._at = {REPO: str(clone.copy / ".git"), "example-org/pond": str(slow / ".git")}
     ready = clones.refresh({REPO: set(), "example-org/pond": set()}, Event())

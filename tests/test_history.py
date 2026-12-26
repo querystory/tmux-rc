@@ -778,9 +778,9 @@ def test_payload_hash_migration_recovers_from_disk_full_mid_copy(tmp_path, monke
     capped = False
 
     @contextmanager
-    def capped_connect(self):
+    def capped_connect(self, **how):
         nonlocal capped
-        with real_connect(self) as db:
+        with real_connect(self, **how) as db:
             if not capped:
                 capped = True
                 # Leave room for metadata/user_version on retry, not for table creation/copy.
@@ -840,8 +840,8 @@ def test_deferred_history_adopts_concurrent_hash_upgrade(tmp_path, monkeypatch):
     traced = []
 
     @contextmanager
-    def tracing_connect(self):
-        with real_connect(self) as db:
+    def tracing_connect(self, **how):
+        with real_connect(self, **how) as db:
             db.set_trace_callback(traced.append)
             yield db
 

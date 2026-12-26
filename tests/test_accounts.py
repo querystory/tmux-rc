@@ -1003,8 +1003,10 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
     with contextlib.closing(sqlite3.connect(data / f"conversations/{SID}.db")) as held:
         held.execute("CREATE TABLE steps (said TEXT)")
         held.execute("BEGIN EXCLUSIVE")
+        began = time.monotonic()
         with pytest.raises(TimeoutError):
             accounts.copy_session(session, dst, replace=True)
+        assert time.monotonic() - began < 4  # by SNAPSHOT_S, not sqlite's 5s busy timeout
         held.rollback()
     (data / f"conversations/{SID}.db").write_bytes(b"not a database, but not empty either")
     with pytest.raises(OSError, match="database"):

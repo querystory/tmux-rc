@@ -26,6 +26,12 @@ def guard(event, root):
         return agent_guard.main()
 
 
+def test_the_installed_guard_blocks_with_its_exit_code():
+    event = {"tool_name": "Bash", "tool_input": {"command": "tmux kill-server"}, "cwd": "/"}
+    assert subprocess.run([sys.executable, SCRIPTS / "agent_guard.py"], input=json.dumps(event),
+                          text=True, capture_output=True).returncode == 2
+
+
 @pytest.mark.parametrize(("cmd", "code"), [
     ("tmux kill-server", 2),
     ("TMUX_TMPDIR=/tmp/x tmux kill-server", 2),

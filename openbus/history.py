@@ -432,13 +432,12 @@ class History:
             logger.warning("Could not VACUUM history database after migration", exc_info=True)
 
     @contextmanager
-    def connect(self):
+    def connect(self, *, durable: bool = True):
         # Per-operation connections: watcher writes from its worker, FastAPI reads from
         # another thread. WAL readers cannot block the daemon's next observation.
         db = sqlite3.connect(self.path, timeout=0.5)
-        # WAL's recommended level: a commit skips its fsync; a power cut can lose the last
-        # few commits, never corrupt the file.
-        db.execute("PRAGMA synchronous=NORMAL")
+        if not durable:  # an observation, repeated each tick: a power cut may lose the last
+            db.execute("PRAGMA synchronous=NORMAL")  # few, never corrupt the file
         try:
             with db:
                 yield db
@@ -461,7 +460,7 @@ class History:
         if payload == self._last and now - self._written < HEARTBEAT: return
         if self._failed and now - self._failed < HEARTBEAT: return
         try:
-            with self.connect() as db:
+            with self.connect(durable=False) as db:
                 if not self._has_payload_hash:
                     # Take the write lock before inspecting the schema so another process
                     # cannot upgrade inventory_payloads between the check and insert.
@@ -524,7 +523,7 @@ class History:
         now = time.time() if now is None else now
         if self._failed and now - self._failed < HEARTBEAT: return False
         try:
-            with self.connect() as db:
+            with self.connect(durable=False) as db:
                 db.executemany(
                     "INSERT INTO pane_checkpoints VALUES (:uid, :server, :fp, "
                     ":last_activity_at, :idle_since, :card) "
