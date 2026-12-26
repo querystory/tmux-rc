@@ -47,7 +47,7 @@ test("Explain in an opened PR asks once and shows what it changes", { skip: !bro
     // In a pane it joins Merge on the line of counts and age, or stands there alone on a question's.
     for (const [size, hash, at] of [[browser.WIDE, "#view=prs", ".prs-view article"], [browser.PHONE, "#view=prs", ".prs-view article"], [browser.PHONE, "#pane=%2548", "#ask-link article"], [browser.PHONE, "#pane=%2548", "#pr-links article"]]) {
       const page = await demo.open(size, "light", hash), line = page.locator(at, { hasText: "#413" });
-      await line.locator("[data-pr-open]").click({ force: true });
+      await line.locator("[data-pr-open]").dispatchEvent("click"); // in a pane, under the composer: no tap through it
       const was = await tall(line);
       await line.locator("[data-explain]").evaluate((el) => el.remove());
       assert.equal(await tall(line), was, `${size.width}px ${at}`);
