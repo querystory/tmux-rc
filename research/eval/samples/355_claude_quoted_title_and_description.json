@@ -1,0 +1,20 @@
+{
+  "description": "Synthetic: a finished turn hands over a video's title and description, each a block quote under its heading, one with blank rows and a link. Both are copyables, whole and word for word, whether or not the model picks them.",
+  "current_command": "claude",
+  "reply": "The video's text is written. The file is 29 seconds long.\n\n## Title\n\n> Your kettle is flat. Tune it. #shorts\n\n**Description**\n\n> Teach a kettle to whistle in tune.\n>\n> Plans, CC0: https://example.com/kettle\n>\n> The bracket prints flat in forty minutes and the reed is cut from an old can.\n\nBoth fit the site's length limits.",
+  "capture": "\u001e[visible screen]\u001f\n❯ write the title and description for the kettle video\n\n● The video's text is written. The file is 29 seconds long.\n\n  Title\n\n  ⟪dim⟫▎ ⟪/dim⟫Your kettle is flat. Tune it. #shorts\n\n  Description\n\n  ⟪dim⟫▎ ⟪/dim⟫Teach a kettle to whistle in tune.\n  ⟪dim⟫▎ ⟪/dim⟫\n  ⟪dim⟫▎ ⟪/dim⟫Plans, CC0: https://example.com/kettle\n  ⟪dim⟫▎ ⟪/dim⟫\n  ⟪dim⟫▎ ⟪/dim⟫The bracket prints flat in forty minutes and the reed is cut from an\n  ⟪dim⟫▎ ⟪/dim⟫old can.\n\n  Both fit the site's length limits.\n\n✻ Baked for 16s\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ⏵⏵ auto mode on\n  ~/src/kettle | Opus 5.5 | 12% ctx",
+  "expected": {
+    "tool": "claude",
+    "activity": "idle",
+    "copyables": true,
+    "headline": "Wrote a title and description for the kettle video",
+    "copyable_texts": [
+      "Your kettle is flat. Tune it. #shorts",
+      "Teach a kettle to whistle in tune.\n\nPlans, CC0: https://example.com/kettle\n\nThe bracket prints flat in forty minutes and the reed is cut from an old can."
+    ],
+    "copyable_labels": [
+      "Title",
+      "Description"
+    ]
+  }
+}
