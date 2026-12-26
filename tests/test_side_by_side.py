@@ -916,7 +916,7 @@ def test_a_branch_is_pushable_where_there_is_a_remote_it_is_not_on(client, repo,
         return real([at, *argv[1:]], env=env, **kw)
     with monkeypatch.context() as m:  # tmux can't say, nor can the daemon: still one look
         m.setattr(T, "server_path", lambda: looks.append(1))
-        m.delenv("PATH")
+        m.delenv("PATH", raising=False)
         m.setattr(sbs.subprocess, "run", bare)
         assert sbs.facts(run, 1)["pushable"] is False
     assert len(looks) == 1
