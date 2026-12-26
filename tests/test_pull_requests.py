@@ -93,10 +93,6 @@ def test_merge_shows_the_latest_findings_and_the_commits_no_review_saw():
         "qs": {"behind": 2, "fix": True, "findings": [shown]}, "copilot": {"behind": 1}}
     assert facts(row(reviews=[]), None)["review"] == {"qs": None, "copilot": None}
     assert facts(row(), None)["review"]["qs"]["behind"] is None  # no clone: unknown, not zero
-    # Asked to review again, ana holds the state; her request still stands above Merge.
-    asked = facts(row(reviews=[review("CHANGES_REQUESTED")], asked=["ana"]), clone())
-    assert pull_requests.changes(asked) == []
-    assert pull_requests.changes(asked, asked=True) == ["ana"]
 
 
 def test_the_page_lists_what_a_pane_works_on_and_the_user_can_decide():
@@ -592,6 +588,15 @@ def test_what_a_review_and_ci_say_of_a_pr_is_on_its_line(world):
     assert world.client.get("/api/prs/shot", params=asked).headers["content-type"] == "image/webp"
     for other in ({"number": 2}, {"repo": "else/where"}, {"side": "../x"}):
         assert world.client.get("/api/prs/shot", params=asked | other).status_code == 404
+
+
+def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_stands(world):
+    world.prs = [exported(1, pr_requested_reviewers='["ana"]')]
+    world.events = [event(1), event(1, "ana", detail="CHANGES_REQUESTED", text="Not yet.")]
+    world.write()
+    world.pane(1)
+    card = world.look()[1]
+    assert (card["state"], card["why"], card["changes"]) == ("wait", "review by ana", ["ana"])
 
 
 def test_a_resolved_count_left_blank_is_not_none_resolved(world):

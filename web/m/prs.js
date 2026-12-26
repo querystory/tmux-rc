@@ -113,7 +113,8 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   const anyway = (p) => p.head && !p.draft && !p.conflicts && ["ready", "notlive", "call", "fix", "wait"].includes(p.state) && issues(p).length > 0;
   const override = (p) => `merge ${p.url} with --match-head-commit ${p.head} anyway: I have seen what is outstanding (${oneLine(issues(p).join("; "))}) and want it merged as it is`;
   const move = (p) => p.state === "ready" ? (anyway(p) ? null : ["Merge", merge(p)]) : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`];
-  const button = (p) => `${move(p) ? `<button type="button" class="${p.state === "ready" ? "primary" : ""}" data-act="send">${move(p)[0]}</button>` : ""}${anyway(p) ? '<button type="button" class="pr-anyway" data-act="anyway">Merge anyway</button>' : ""}`;
+  const anywayButton = (p) => anyway(p) ? '<button type="button" class="pr-anyway" data-act="anyway">Merge anyway</button>' : "";
+  const button = (p) => `${move(p) ? `<button type="button" class="${p.state === "ready" ? "primary" : ""}" data-act="send">${move(p)[0]}</button>` : ""}${anywayButton(p)}`;
   // `here`: that one, with no other to choose. Only a merge names its repository: the session that
   // merges it may be a coordinator, where asking for a review goes to the PR's own. Merge anyway on
   // a shut line first opens it, on what is outstanding.
@@ -287,6 +288,9 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   // bar back over the screen's foot, under the finger, and the release would land on it. The typing
   // ends once the tap has done its work (unfocus): a box taken away ends nothing in every browser.
   card.addEventListener("mousedown", (e) => { if (e.target.closest(".pr-hold button, [data-act=held], [data-act=later]")) e.preventDefault(); });
-  // `merge` is the button on a ready one, or Merge anyway, wherever else it is shown, and `ask` what a tap on it does.
-  return { card, render, refresh, ask, merge: (p) => p.state === "ready" || anyway(p) ? button(p) : "" };
+  // Wherever else a line is shown: `merge` is its button atop (Merge on a ready one, else only Merge
+  // anyway, as asking for a review goes to its own session), `below` where Merge anyway moves once the
+  // line is open, under what is outstanding, and `ask` what a tap on either does.
+  return { card, render, refresh, ask, merge: (p) => p.state === "ready" ? button(p) : anywayButton(p),
+    below: (p) => anyway(p) ? `<div class="pr-acts">${anywayButton(p)}</div>` : "" };
 }

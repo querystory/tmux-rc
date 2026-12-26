@@ -359,7 +359,7 @@ test("with anything outstanding, Merge anyway lists it above and sends it with t
   const demo = await browser.startDemo();
   try {
     const sent = []; // the demo answers sends without a daemon: what reached it
-    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => { if (r.url().endsWith("/compose")) sent.push(r.postData()); }));
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => { if (r.url().endsWith("/compose")) sent.push(`${decodeURIComponent(r.url())} ${r.postData()}`); }));
     await page.click('.prs-view [data-group="more"] summary');
     const line = page.locator(".prs-view article", { hasText: "#409" });
     await line.locator("[data-pr-open]").click();
@@ -378,6 +378,14 @@ test("with anything outstanding, Merge anyway lists it above and sends it with t
     assert.equal(sent.length, 1);
     assert.match(sent[0], override); // the form the daemon types into the pane
     await page.evaluate(() => { location.hash = "#pane=%4"; }); // the pane that lists it offers it too
-    await page.locator("#pr-links .pr-entry", { hasText: "#409" }).getByRole("button", { name: "Merge anyway" }).waitFor();
+    const entry = page.locator("#pr-links .pr-entry", { hasText: "#409" });
+    await entry.getByRole("button", { name: "Merge anyway" }).click(); // its first tap opens it on what is outstanding
+    await entry.locator(".pr-body > .pr-checks.out + .pr-acts .pr-anyway").click(); // then the button is under it, not atop
+    assert.equal(await entry.locator(".pr-from button").count(), 0);
+    assert.match(await page.textContent("#send-what"), override);
+    await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
+    await page.click("#send-go");
+    for (let i = 0; i < 50 && sent.length < 2; i++) await page.waitForTimeout(100);
+    assert.ok(sent.length === 2 && override.test(sent[1]) && sent[1].includes("/%4/compose"), sent[1]); // to the pane on screen
   } finally { await demo.close(); }
 });

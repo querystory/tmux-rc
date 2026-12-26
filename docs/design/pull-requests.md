@@ -175,8 +175,9 @@ An opened line lists, right above its moves, everything that stands between it a
 merge: its state and why, the open threads, what the latest qs-review round found (each finding
 by level, opening on its text and a link to its thread), and how many of the branch's own
 commits qs-review and Copilot have not seen. With anything outstanding, Merge becomes an amber
-**Merge anyway**: on a shut line it first opens the line, and its message to the session names
-what the user saw, so the agent merges rather than stopping on it. It stays tappable rather than
+**Merge anyway**: on a shut line it first opens the line, where it then stands under the list
+(in a pane's list too, so the warnings are read before the tap that drafts it), and its message
+to the session names what the user saw, so the agent merges rather than stopping on it. It stays tappable rather than
 disabled: the user decides, and sometimes an open finding is one they accept. Lines that are
 not Ready get it too, as that is where an override is needed. There is none for a draft or a
 pull request with conflicts, which GitHub can't merge as they are, nor before its head is known
