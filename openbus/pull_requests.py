@@ -199,11 +199,12 @@ class Board:
             if key not in self._finished and (key not in self.export.asked or key in self.export.prs
                                               or not self.export.ruled_out(*key))}
         # `stale` first: a look that ends between the two leaves one too many, not too few.
-        # `read_at` before `prs`, too: a list may look older than it is, never newer.
-        return {"merging": self._pending(), "read_at": self._read_at,
+        # `read_at` before `prs`, too: a list may look older than it is, never newer. And
+        # `complete` before both, so a whole list always has its date.
+        return {"complete": self._complete, "merging": self._pending(), "read_at": self._read_at,
                 "stale": self.clones.stale() if self.export.source else {},
                 "prs": {**named, **self._found}, "panes": self._panes,
-                "openers": self._openers, "complete": self._complete, "failed": self._failed,
+                "openers": self._openers, "failed": self._failed,
                 "configured": bool(self.export.source)}
 
     def _look(self, states: list[dict], rows: list[dict]) -> None:

@@ -402,6 +402,18 @@ def test_a_list_is_never_dated_by_a_newer_export_than_it_came_from(world, monkey
     assert during[0] == 1000 and world.client.get("/api/prs").json()["read_at"] == 2000
 
 
+def test_a_first_look_that_ends_during_a_read_leaves_it_incomplete_not_undated(world, monkeypatch):
+    board = world.board
+
+    def stale():  # read() asks between the date and the list: the look ends right then
+        board._read_at, board._complete = 1000, True
+        return {}
+    monkeypatch.setattr(board.clones, "stale", stale)
+    first, then = board.read([], None), board.read([], None)
+    assert (first["read_at"], first["complete"]) == (None, False)
+    assert (then["read_at"], then["complete"]) == (1000, True)
+
+
 def test_the_export_is_read_again_only_when_it_changed(world, monkeypatch):
     reads, read = [], pr_export._read
     monkeypatch.setattr(pr_export, "_read", lambda *a: reads.append(1) or read(*a))
