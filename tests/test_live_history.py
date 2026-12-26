@@ -363,10 +363,12 @@ def test_tools_offered_only_with_agent_history(monkeypatch):
     monkeypatch.setattr(agent_history, "resolve", lambda q: [])
     assert {"find_sessions", "resume_session"} <= offered()
     monkeypatch.setenv("TMUXRC_TARGET", "%3")  # single-pane mode can't address new windows
-    assert offered() == {"type_in_pane", "press_key", "send_image_to_pane", "open_pane"}
+    assert offered() == {"type_in_pane", "press_key", "send_image_to_pane", "open_pane",
+                         "read_pane"}
     monkeypatch.delenv("TMUXRC_TARGET")
     monkeypatch.setattr(agent_history, "binary", lambda: None)
-    assert offered() == {"type_in_pane", "press_key", "send_image_to_pane", "open_pane"}
+    assert offered() == {"type_in_pane", "press_key", "send_image_to_pane", "open_pane",
+                         "read_pane"}
 
 
 def test_client_runs_the_binary_with_a_literal_query(monkeypatch, tmp_path):
@@ -378,13 +380,42 @@ def test_client_runs_the_binary_with_a_literal_query(monkeypatch, tmp_path):
     [p] = agent_history.resolve("-all live mode")
     assert p["argv"].endswith("-- -all live mode")  # never read as a flag
     assert "-harness" not in p["argv"]  # every harness Live can resume is searched
-    assert "codex" in agent_history.RESUMABLE
+    assert {"codex", "agy"} <= agent_history.RESUMABLE
 
     fake.write_text("#!/bin/sh\nexit 1\n")
     assert agent_history.get("x") is None
     assert agent_history.get_many(["x"]) == {}  # 1: only an unknown id
     fake.write_text("#!/bin/sh\necho usage >&2\nexit 2\n")
     assert agent_history.get_many(["x", "y"]) is None  # an outdated binary's usage error
+    # An inherited account override must not narrow the liveness scan to one account.
+    fake.write_text('#!/bin/sh\nprintf \'{"session_id":"x","cfg":"%s"}\\n\' '
+                    '"${CLAUDE_CONFIG_DIR-unset}"\n')
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/home/dev/.claude-work")
+    assert agent_history.get_many(["x"]) == {"x": {"session_id": "x", "cfg": "unset"}}
+    # ...but one outside the default scan (~/.claude, ~/.claude-*) is scanned too, and a
+    # writer running there is running.
+    fake.write_text('#!/bin/sh\n'
+                    'if [ -n "$CLAUDE_CONFIG_DIR" ]; then r=\',"running":{"pid":7}\'; fi\n'
+                    'printf \'{"session_id":"x"%s}\\n\' "$r"\n')
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "work"))
+    assert agent_history.get_many(["x"]) == {"x": {"session_id": "x", "running": {"pid": 7}}}
+    # A writer the extra scan could not check, or failed on, is not a confirmed exit.
+    quiet = {"session_id": "x", "running_unknown": True}
+    fake.write_text('#!/bin/sh\n'
+                    'if [ -n "$CLAUDE_CONFIG_DIR" ]; then r=\',"running_unknown":true\'; fi\n'
+                    'printf \'{"session_id":"x"%s}\\n\' "$r"\n')
+    assert agent_history.get_many(["x"]) == {"x": quiet}
+    fake.write_text('#!/bin/sh\n[ -n "$CLAUDE_CONFIG_DIR" ] && exit 2\n'
+                    'printf \'{"session_id":"x"}\\n\'\n')
+    assert agent_history.get_many(["x"]) == {"x": quiet}
+    # An account only the writer's pane chose, the daemon having none, is scanned too.
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    src = tmp_path / "solo" / "projects" / "p" / "x.jsonl"
+    fake.write_text('#!/bin/sh\n'
+                    f'[ "$CLAUDE_CONFIG_DIR" = "{tmp_path / "solo"}" ] && r=\',"running":1\'\n'
+                    'printf \'{"session_id":"x","harness":"claude","source":"%s"%s}\\n\' '
+                    f'"{src}" "$r"\n')
+    assert agent_history.get_many(["x"])["x"]["running"] == 1
     monkeypatch.setenv("TMUXRC_AGENT_HISTORY", str(tmp_path / "missing"))
     assert agent_history.binary() is None and agent_history.resolve("q") is None
 
@@ -409,8 +440,8 @@ def test_new_window_argv_reaches_the_program_unparsed(tmp_path, monkeypatch):
     real = subprocess.run
 
     def private(argv, *a, **k):
-        if argv[:1] == ["tmux"]:
-            argv = ["tmux", "-S", socket, *argv[1:]]
+        if argv and os.path.basename(argv[0]) == "tmux":
+            argv = [argv[0], "-S", socket, *argv[1:]]
         return real(argv, *a, **k)
     monkeypatch.setattr(tmux.subprocess, "run", private)
     out, marker = tmp_path / "argv", tmp_path / "PWNED"

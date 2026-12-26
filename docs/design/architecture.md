@@ -53,9 +53,11 @@ stay attached to the same session at the same time.
 - **tmux** — the system of record. Every pane is a running program (an AI agent, a
   shell). tmux-rc reads panes with `capture-pane` (non-disruptive, works from an
   unrelated process) and injects input with `send-keys`. Nothing here holds a pty.
-- **The watcher** — a background poll loop in the daemon. Each tick it captures the
-  target panes, decides whether anything meaningful changed, and (when it did) asks the
-  LLM to turn the raw screen into a structured card. See [the observation loop](#the-observation-loop).
+- **The watcher** — a background poll loop in the daemon. Each tick it polls pane
+  metadata, captures active panes (reusing the previous capture for settled silent panes
+  between periodic reconciliations), decides whether anything meaningful changed, and
+  (when it did) asks the LLM to turn the raw screen into a structured card. See
+  [the observation loop](#the-observation-loop).
 - **The parser LLM** — a small, cheap model given a context-cached prompt. It reads a
   screen of terminal text and returns JSON: a headline, an activity state
   (running / waiting / idle), a pending question with its options, a task list, links,
@@ -132,12 +134,19 @@ feed the LLM economically, not to drive the eyes (that's live mode's job, below)
 
 ```mermaid
 flowchart TD
-  tick["every tick"] --> cap["capture-pane (all panes)"]
+  tick["every tick: poll pane metadata"] --> idle{"settled silent pane<br/>within reconcile window?"}
+  idle -->|yes| skip["reuse cached capture<br/>(skip capture-pane)"]
+  idle -->|no: activity, resize/mode,<br/>tty change, input, or 30s reconcile| cap["capture-pane"]
   cap --> fp["fingerprint:<br/>strip volatile churn<br/>(timers, spinners, token counts)"]
-  fp --> changed{"changed vs<br/>last fingerprint?"}
-  changed -->|no, and no heartbeat due| reuse["reuse cached card<br/>(just tick idle timer)"]
-  changed -->|yes, or heartbeat| parse["LLM parse<br/>→ structured card"]
-  parse --> store["update per-pane state<br/>+ append to events log<br/>+ ring-buffer snapshot"]
+  fp --> moved{"screen moved?"}
+  moved -->|yes| snap["append ring-buffer snapshot"]
+  moved -->|no| trigger
+  snap --> trigger
+  skip --> trigger
+  trigger{"changed vs last parse,<br/>transcript updated,<br/>or forced by input?"}
+  trigger -->|no| reuse["reuse cached card<br/>(tick idle timer + identity)"]
+  trigger -->|yes| parse["LLM parse<br/>→ structured card"]
+  parse --> store["update per-pane state<br/>+ append to events log"]
   reuse --> serve
   store --> serve["/api/state serves the cards"]
 ```
@@ -206,7 +215,9 @@ staged image as un-sent draft state the auto-update reload won't eat. On send, t
 image is staged to disk on the daemon and delivered by clipboard-paste when the desktop
 session is unlocked, or by typing the file path when it's locked or headless — a small
 **presence-aware** decision, since a locked GNOME session blocks clipboard reads (see
-[deployment](deployment.md)).
+[deployment](deployment.md)). Freehand is the exception: it reads the clipboard only
+through the display its own environment names, which a pane started outside the desktop
+lacks, so it always gets the path, sent as a paste, which it attaches as an image.
 
 ## Live mode
 
@@ -309,10 +320,24 @@ refused every send. That group check keeps sudo on a raw tty (its own job) and `
 shell" alone was rejected as the rule: it would miss `read -s`, and an agent TUI is never
 the shell anyway. Asking the classifier instead would cost a model call, and a misread would put a
 password field over an agent's prompt, or leave a plain composer echoing a password onto
-the screen. The check is one ioctl, plus that group read, plus two tmux calls only when
-echo is off. `ps` runs only when the first two lookups cannot say, so the watcher can
-still run it every tick, and the send path runs the same helper again under the pane's
-send lock.
+the screen. The check reads the tty's termios flags with a local ioctl before and after the screen
+capture (plus the foreground process group from `tcgetpgrp` or Linux `/proc` whenever echo
+is off, never spawning `ps` inside `capture_pane`), and at most one tmux call when echo is
+off (`capture-pane -E #{cursor_y}` — skipped when the tty and foreground checks already
+rule out a prompt, as with an idle macOS Bash readline shell). Steady-state watcher reads piggyback that cursor-row
+capture onto the existing screen capture whenever echo is off and a cheap non-subprocess
+foreground sample (`tcgetpgrp` or Linux `/proc`) is available. After the capture, if echo
+is on (or the tty is unreadable), `capture_pane` caches `False` immediately with no extra
+tmux or `ps` calls (including when echo returned mid-capture); if the cursor row was
+piggybacked and `(echo_off, icanon, fg_pgrp)` stayed identical across the capture, it
+caches the result directly with zero extra tmux calls. Otherwise — any mid-capture
+transition while echo stays off, or platforms without `/proc` when echo is off (such as
+macOS readline shells, TUIs, or `read -s`) — it leaves `secret` uncached so `Pane.secret`
+performs its single standalone check (avoiding repeated `ps` forks inside `capture_pane`).
+A changed screen that runs slow classification also rechecks password mode fresh before
+publishing. The send path runs the same standalone helper fresh under the pane's send lock
+(with a separate pane lookup for its tty and pid, re-reading the tty after a matching
+cursor row).
 
 **The secret takes its own narrow path.** Ordinary text goes through `send-keys`, whose
 argv any local `ps` can read, and the audit line carries typed keys by default. The
@@ -326,6 +351,60 @@ Live Mode and push answers together, so a page that is out of date, or a model t
 password aloud, can't send it down a path that records it. A secret aimed at a pane that is not at a prompt is refused too, so a stale page
 can't type a password into an agent's prompt. The browser keeps the value only in the
 input, which is never a draft and never stored, and is cleared once it is sent.
+
+## Typed messages at a pick list
+
+A typed message goes in as a paste and an Enter. At a permission box or a multiple-choice
+question most agents ignore the paste, and the Enter takes the highlighted row, usually
+Yes: "no, leave it alone" ran the command in every agent tried except Claude Code, which
+keeps its box open and queues the text. So while the pane's last read shows a menu, cursor
+list or key notice, `/compose` holds the message: nothing is typed, the draft comes back,
+and the phone says why and offers **Send anyway**, which sends it with one more tap. Tapped
+answers are unchanged, since each is the pick itself.
+
+Claude Code is left out. It already does the safe thing, so a hold there would only cost
+the user a tap. It is known by its process, as the classifier knows it, and never by its
+screen: a pane that merely looks like Claude Code is still held.
+
+**The model's read decides, not the screen's wording.** A check of our own for boxes would
+be a regex on each agent's chrome, which breaks the day an agent redraws it. The risk is
+the read lagging the screen: a box that opened after the last read. So when the screen
+has changed since it was read, the pane is read again before the message goes, and that
+read decides. It is not compared with the screen again: a working agent keeps printing
+output (its whole-second clock alone is ignored), so no read would ever match, and
+holding on a moving screen held every message to every busy agent, the most common time
+to type to one. With no read in time the message is held as unread, with Send anyway on
+the phone and a retry for Live Mode; with no model at all (`TMUXRC_NO_LLM`) nothing
+reads choices, so nothing is held. That costs a few seconds and one read on a message to
+a busy pane, and nothing on one to a pane sitting still.
+
+**The check holds the pane's send lock**, the one its keys then go in under, so no other
+send through tmux-rc (a tapped answer, a push action, Live Chat) can open a box between the
+check and the keys. Workspace restore is the exception: it types its resume line into the
+shell it just built without that lock. A Live Chat that ends during the check sends nothing. That lock can now be held for the few seconds of a fresh read, but only
+against other sends to that one pane, which would otherwise race the message. Splitting it
+into a cheap check outside the lock and a decisive one inside saves nothing: on a busy pane
+the screen has moved by the time the lock is taken, so the inside check reads again anyway.
+The hold is checked ahead of the send's invalidation of the pane's answer buttons, since a
+held message sends nothing. What remains is the agent itself: it can open a box between
+the read and the keys, and tmux has no compare-and-send to refuse them then, the same gap
+a tapped answer has.
+
+**The check is on the server**, so the pane composer, a sidebar Reply, a scratch page's
+box and its Send-to sheet all get it through the one route. **Send anyway** is offered
+only in the pane's composer and a sidebar Reply, and only while that composer holds the
+held draft alone: a scratch message also carries a page and a screenshot the user can
+change while it is checked, so there it says Held and goes again as a new, checked send.
+Live Mode types for the user too: there `type_in_pane` with its Enter is refused with
+the reason, and the model is told to type the option's own number or key without Enter,
+or press keys, which are deliberate picks; a screen that could not be read is refused as
+nothing sent, to try again. A push notification's buttons are answers, so they are not
+held.
+
+An agent whose No asks for a reason (a text field after No) needs no special case: once
+that field opens it is read as a question answered in words, and the typed reason goes
+straight in. Sending the No and the words in one tap would need to know beforehand which
+agents open a field, which only per-agent code could say.
 
 ## Where to go deeper
 

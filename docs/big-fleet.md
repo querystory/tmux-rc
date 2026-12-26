@@ -16,7 +16,7 @@ do need the model that reads each pane: with `TMUXRC_NO_LLM=1` no pane is classi
 nothing reaches Quota blocked or the Idle list.
 
 <p align="center">
-  <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone, last 7 days: a 5-hour chart with the Claude plan at 15%, red triangles along the top where past windows hit the limit, and a Weekly chart with the Claude plan at 89% and Codex at 40% with a forecast in red, full Fri 3:36a, beside its reset time" width="280">
+  <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone, last 7 days: a 5-hour chart with the Claude plan at 15% and Antigravity's two pools, its Gemini line solid at 100% and its Claude & GPT pool dotted under it, red triangles along the top where past windows hit the limit, and a Weekly chart with the Claude plan at 89%, its Fable quota dotted in the same colour at 52%, and Codex at 40% with a forecast in red, full Fri 3:36a, beside its reset time" width="280">
   <img src="../docs/img/website-stale-phone.png" alt="Old sessions on the phone: Idle and Stopped tabs under a search box, a banner reading 3 look done, nothing left to do in them, with a Select them button, then a row per session with its folder, days idle, memory held, where it ended and a Done, Unclear or Loose end chip with the reason, such as Done: Records removed; PR merged" width="280">
 </p>
 
@@ -32,9 +32,12 @@ one meter per agent vendor: Claude, Codex, Antigravity (as two pools, "Gemini" a
 "Claude & GPT") and Gemini CLI. The same meters ride along as a strip above the session list, so the answer is
 in view while you work.
 
-- **One chart per kind of limit**: 5-hour, Weekly, Weekly for a single model where a
-  plan has one, and Daily for Gemini CLI. Every plan is a line on it, because the comparison you make is across
-  plans on the same limit.
+- **One chart per kind of limit**: 5-hour, Weekly, and Daily for Gemini CLI. Every plan is
+  a line on it, because the comparison you make is across plans on the same limit. A
+  separate quota within a plan (Claude's weekly Fable limit, Antigravity's Gemini and
+  Claude & GPT pools) is another line in its account's colour, each quota with its own
+  pattern (solid, dotted, dashed), and its row names it: "Work · Fable".
+- **Tap a row** to pick its quota out of a busy chart; tap again to let go.
 - **Each plan's row** gives the percent used, the time to its reset, and, when the
   current pace would fill the window before then, a forecast in red: "full Fri 3:36a".
 - **The line is the history.** Each window climbs and drops to zero at its reset. A red
@@ -79,8 +82,15 @@ conversation to Codex, or a Codex one to Claude Code, in a new window beside the
 The item shows only when the other agent is signed in on this machine. Your messages and
 the replies go over word for word, and each tool call and its output as a text note cut
 to 4,000 characters, so the other vendor sees those too. Images become a placeholder, and
-the model's private reasoning stays behind. On its way to Claude Code, a very long Codex
+the model's private reasoning is not copied. On its way to Claude Code, a very long Codex
 conversation also loses middle turns, and a very long single turn its end.
+
+The new agent starts by checking where things stand. It gets a short note with the git
+branch, the first lines of `git status` (a new folder is one line), recent tool calls that
+may have been cut off, and the path of the full transcript. It can search that for what
+did not carry over, the full tool output and any saved reasoning included, and what it
+reads there goes to its vendor too. The note asks it to tell you what is done and what is
+left, then wait for you. That is one turn on the account it moved to.
 
 The move is a copy. The old pane keeps running until you exit it, and the original
 conversation stays readable where it was. What a move copies:
@@ -116,8 +126,10 @@ What to keep in mind:
 - **The verdict is a cheap model's reading of the last few turns and the state of the
   session's pull requests.** It can be wrong. It orders the rows and offers the Done ones
   to select; it never stops or hides anything. Tap a row to read it yourself before you decide.
-- **Pull request states are facts** from GitHub, not a model's guess. A session with pull
-  requests gets no verdict on a machine where `gh` does not work.
+- **Pull request states are facts** from GitHub, not a model's guess. Until GitHub gives
+  one, an Idle row says so and has no verdict, and a session stopped meanwhile keeps none.
+  On a machine without `gh` that is every session with pull requests
+  ([set it up](getting-started.md#github-cli-optional)).
 - **A row without a verdict yet** can still be read and stopped by hand.
 - **Nothing is stopped automatically,** however long it has been idle.
 - **Only Claude Code sessions are listed** today.
@@ -137,6 +149,6 @@ Why it works this way: [stale sessions](design/stale-sessions.md) and
   and is still on disk, resumes into it. Anything else comes back as a shell in its folder.
   [What comes back](https://github.com/querystory/tmux-rc#reboot-without-losing-your-fleet),
   and [the design](design/reboot-restore.md).
-- **A digest of what got done.** With [Scratch](scratch.md) set up and `gh` signed in, `make install-digest`
+- **A digest of what got done.** With [Scratch](scratch.md) set up and [`gh` signed in](getting-started.md#github-cli-optional), `make install-digest`
   adds a daily and a weekly page there, and a card on the dashboard, that sort the
   fleet's changes by theme of work and say what needs you. [Design note](design/digest.md).

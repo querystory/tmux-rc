@@ -2,10 +2,11 @@
 each card saying who made it and linking to that pane while it is still open
 (docs/deploy/previews.md).
 
-Who made a folder comes from its meta.json "pane" while that pane lives, unless Codex may
-have written it: a Codex pane, or the pane a Codex app-server daemon was started from
-(daemon_panes), which every Codex session names as its own. Otherwise the
-agent transcripts are searched for the folder's path, once per folder: a found author
+Who made a folder is the agent session whose transcript wrote its path, found where that
+session runs now; its meta.json "pane" stands only until that session is found, or while
+nobody can say where it runs. Never at all once Codex may have written it: a Codex pane, or
+the pane a Codex app-server daemon was started from (daemon_panes), which every Codex
+session names as its own. The transcripts are searched once per folder: a found author
 never changes, so its session id goes into the folder's meta.json (marked generated, like
 a description) and is never searched for again; a miss is retried after a while, since
 agent-history indexes a session only some time after it starts."""
@@ -49,6 +50,9 @@ _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches
 _ACT = threading.Lock()  # one Archive, Restore or Delete batch at a time
 _BIND = threading.Lock()  # one bind() read-merge-replace at a time
 _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors, descriptions)
+_INDEX_LOCK = threading.Lock()
+_INDEXES: dict[str, object] = {}  # scratch root path -> active ScratchIndex
+_FIND = shutil.which("find") or "find"  # resolved once: avoid PATH execve probes per call
 _missed: dict[tuple, float] = {}  # when each (name, inode, update mark) was last not found
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
 _found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
@@ -139,7 +143,8 @@ def _meta(folder: Path) -> dict | None:
         return None
     if not isinstance(meta, dict):
         return None
-    return {k: v.strip() for k, v in meta.items() if isinstance(v, str) and v.strip()}
+    return {k: v.strip().encode(errors="replace").decode()  # a lone surrogate: no JSON reply
+            for k, v in meta.items() if isinstance(v, str) and v.strip()}
 
 
 def _when(stamp: str | None) -> float | None:
@@ -147,6 +152,48 @@ def _when(stamp: str | None) -> float | None:
         return datetime.fromisoformat(stamp).timestamp() if stamp else None
     except ValueError:
         return None
+
+
+def register_index(roots, index) -> None:
+    """Register a live ScratchIndex for `roots` so read/items hit memory instead of find."""
+    with _INDEX_LOCK:
+        for key in roots:
+            _INDEXES[key] = index
+
+
+def unregister_index(roots, index) -> None:
+    """Remove `index` from the active ScratchIndex registry on stop or failure."""
+    with _INDEX_LOCK:
+        for key in roots:
+            if _INDEXES.get(key) is index:
+                del _INDEXES[key]
+
+
+def _active_index(root: Path):
+    if not _INDEXES:
+        return None
+    key = str(root).rstrip(os.sep)
+    with _INDEX_LOCK:
+        if idx := _INDEXES.get(key):
+            return idx
+    real = os.path.realpath(root).rstrip(os.sep)
+    if real == key:
+        return None
+    with _INDEX_LOCK:
+        return _INDEXES.get(real)
+
+
+def _notify_index(root: Path, names) -> None:
+    """Eagerly refresh `names` on an active index; drop the index if refresh raises so a
+    committed disk mutation still reports success and callers fall back to disk."""
+    if (idx := _active_index(root)) is None:
+        return
+    try:
+        idx.refresh(names)
+    except Exception:
+        logger.warning("scratch: index refresh failed; falling back to on-disk scans",
+                       exc_info=True)
+        idx.invalidate()
 
 
 def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
@@ -159,7 +206,7 @@ def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
     out: dict[str, list[tuple[float, str]]] = defaultdict(list)
     try:
         listed = subprocess.run(
-            ["find", str(top), "-mindepth", "1", "-name", ".*", "-prune", "-o", "(",
+            [_FIND, str(top), "-mindepth", "1", "-name", ".*", "-prune", "-o", "(",
              "-type", "f", "-o", "-type", "l", ")", "-printf", r"%y %T@ %p\0"],
             capture_output=True, check=False).stdout
     except OSError as e:  # no find: an empty gallery, not a 500
@@ -223,21 +270,27 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "named": named, "since": named if updating else created,
             "inode": folder.stat().st_ino,  # the folder until replaced, however rewritten
             "page": page, "pending": pending, "files": len(files),
-            "revising": bool(meta.get("updating")),  # its mark, pending a moment or not
+            "listing": hash(frozenset(files)),  # its files and their mtimes: any one's change
+            "revising": meta.get("updating", ""),  # its mark, pending a moment or not
             "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet
             "thumb": inside(thumb, folder) and thumb.is_file() and thumb.stat().st_mtime}
 
 
-def read(root: Path, folder: Path, files: list | None = None) -> dict | None:
-    """A folder's card, None for one hidden, a symlink, or gone (deleted or rebuilt mid-scan,
-    which leaves it out, not the whole gallery)."""
+def read(root: Path, folder: Path, files: list | None = None, *,
+         fresh: bool = False) -> dict | None:
+    """A folder's card, None for one hidden, a symlink, gone (deleted or rebuilt mid-scan,
+    which leaves it out, not the whole gallery) or named in bytes no link can carry."""
+    if (files is None and not fresh and folder.parent == root and folder_name(folder.name)
+            and (idx := _active_index(root)) is not None
+            and (hit := idx.lookup(folder.name)) is not None):
+        return hit[0]
     try:
         if not (folder.name.startswith(".") or folder.is_symlink()) and folder.is_dir():
             return _item(root, folder, _files(root, folder)[folder.name]
                          if files is None else files)
-    except OSError:
+    except (OSError, UnicodeError):
         pass
     return None
 
@@ -326,7 +379,10 @@ def act(root: Path, action: str, names: list[str]) -> list[str]:
         raise ValueError("a name is one folder of scratch")
     archive_dir = scratch_markdown.ARCHIVE
     with _ACT:  # overlapping batches (a Delete and a Restore) never share a folder midway
-        return _act(root, action, names, archive_dir)
+        done = _act(root, action, names, archive_dir)
+    if action != "delete" and done:
+        _notify_index(root, done)
+    return done
 
 
 def _act(root: Path, action: str, names: list[str], archive_dir: str) -> list[str]:
@@ -420,39 +476,88 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                              for i in listed if i["pending"] or i["updating"]))))
 
 
-def items(root: Path) -> list[dict]:
-    """Every folder of scratch, most recently updated first."""
-    if not root.is_dir():  # an archive not made yet
-        return []
-    files = _files(root, root)
-    listed = sorted(filter(None, (read(root, f, files[f.name]) for f in root.iterdir())),
-                    key=lambda i: -i["updated"])
+def prepare(listed: list[dict]) -> list[dict]:
+    """Sort `listed` newest-updated first and fill in any cached author lookups (_due)."""
+    listed.sort(key=lambda i: -i["updated"])
     _due(listed)  # the authors found, for tag
     return listed
 
 
+def items(root: Path, *, fresh: bool = False) -> list[dict]:
+    """Every folder of scratch, most recently updated first."""
+    if (not fresh and (idx := _active_index(root)) is not None
+            and (listed := idx.try_listing()) is not None):
+        return listed
+    if not root.is_dir():  # an archive not made yet
+        return []
+    files = _files(root, root)
+    return prepare([i for f in root.iterdir() if (i := read(root, f, files[f.name]))])
+
+
+def changes(root: Path) -> dict[str, float]:
+    """When each folder of scratch last changed (_newest), gone or unreadable ones left out.
+    One level only: cheap enough for every scan (push.reread)."""
+    out = {}
+    with suppress(OSError):  # no scratch: nothing changed
+        for d in os.scandir(root):
+            with suppress(OSError):  # gone mid-scan
+                if not d.name.startswith(".") and d.is_dir(follow_symlinks=False):
+                    out[d.name] = _newest(d.path) or 0.0
+    return out
+
+
+def _newest(folder: str | Path) -> float | None:
+    """The time of the newest entry at a folder's top (its page, meta.json, a folder of its
+    assets): its thumbnail aside (made after, no edit), nor anything hidden; None for none."""
+    times = []
+    for e in os.scandir(folder):
+        if not e.name.startswith(".") and e.name != "thumb.webp":
+            with suppress(OSError):  # gone meanwhile
+                times.append(e.stat(follow_symlinks=False).st_mtime)
+    return max(times, default=None)
+
+
+def folder_newest(folder: str | Path) -> float:
+    """Newest non-hidden, non-thumbnail entry mtime in `folder` (`0.0` if empty/gone)."""
+    with suppress(OSError):
+        return _newest(folder) or 0.0
+    return 0.0
+
+
 def opened(root: Path, visits: list[tuple[str, float]], n: int,
-           states: list[dict] = ()) -> list[dict]:
-    """The first `n` folders of these visits, (name, when), still in scratch: the title and
-    link the gallery gives each, whether its page is still in progress (not stopped), and
-    when it was opened."""
-    found = list(islice(((item, at) for name, at in visits
-                         if (item := read(root, root / name))), n))
+           states: list[dict] = (), *, cached: dict[str, dict] | None = None,
+           newest: dict[str, float] | None = None) -> list[dict]:
+    """The first `n` folders of scratch by when each was last opened (`visits`, (name,
+    when)) or changed (changes): the title and link the gallery gives each, whether its page
+    is still in progress or being updated (not stopped), and that time."""
+    seen = dict(visits)
+    if cached is None:
+        at = {name: max(when, seen.get(name, 0)) for name, when in changes(root).items()}
+        found = list(islice(((item, t) for name, t in sorted(at.items(), key=lambda a: -a[1])
+                             if (item := read(root, root / name))), n))
+    else:
+        when_of = newest if newest is not None else {
+            name: max(i["updated"], i["named"]) for name, i in cached.items()
+        }
+        at = {name: max(when_of.get(name, 0.0), seen.get(name, 0)) for name in cached}
+        found = [(dict(cached[name]), t)
+                 for name, t in sorted(at.items(), key=lambda a: -a[1])[:n]]
     _progress([i for i, _ in found], states)
-    return [_link(i, at) for i, at in found]
+    return [_link(i, t) for i, t in found]
 
 
 def _link(i: dict, at: float) -> dict:
-    """A page as the app links it: its title and link, `at`, and whether it is still being
-    made (not stopped)."""
+    """A page as the app links it: its title and link, `at`, whether it is still being made,
+    and what its update mark says, a new page's too, while it is (not stopped)."""
+    live = i.get("state") != "stopped"  # unresolved: not stopped
     return {"title": i["title"], "href": i["href"], "at": at,
-            "pending": i["pending"] and i.get("state") != "stopped"}  # unresolved: not stopped
+            "pending": i["pending"] and live, "updating": i["revising"] if live else ""}
 
 
-def named(root: Path, name: str) -> dict | None:
+def named(root: Path, name: str, *, fresh: bool = False) -> dict | None:
     """The card of the folder of scratch called `name`, None for any name that is not one
     folder directly in it (a path, absolute or climbing out)."""
-    return read(root, root / name) if name and Path(name).name == name else None
+    return read(root, root / name, fresh=fresh) if name and Path(name).name == name else None
 
 
 def maker(root: Path, name: str, states: list[dict],
@@ -607,6 +712,7 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
                 return False
             fresh = not os.path.lexists(meta)
             was = None if fresh else meta.stat(follow_symlinks=False)
+            newest = _newest(meta.parent) if fresh else None  # read before anything is staged
             current = {} if fresh else None if meta.is_symlink() else json.loads(
                 meta.read_text())
             if not isinstance(current, dict) or (data := change(current)) is None:
@@ -617,9 +723,13 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
                 tmp.write_text(text)
                 if was:
                     os.utime(tmp, ns=(was.st_atime_ns, was.st_mtime_ns))
+                elif newest is not None:  # one made here dates from its page: no edit for
+                    os.utime(tmp, (newest, newest))  # Recent scratch (changes)
             replace(meta, root, write, exclusive=fresh)
     except (OSError, ValueError):
         return False
+    if meta.parent.parent == root:
+        _notify_index(root, (meta.parent.name,))
     return True
 
 
@@ -760,17 +870,20 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # (a daemon on another CODEX_HOME may have exited since its sessions wrote).
     daemons = daemon_panes()
     sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
+    # Every page is its writer session's, wherever that session runs now: a pane id is only
+    # a hint, as a tmux restart deals the old ids out to other panes, and an agent can write
+    # one it noted before the restart (a subagent resumed days later). The named pane stands
+    # only while nobody can say where the writer is.
     account = {p: a for a in profiles for p in a.get("panes", [])}
-    todo = [i for i in listed if i["pane"] not in sure]
-    searching = _writers(todo, wait=wait)
-    ids = sorted({i["session_id"] for i in todo if i["session_id"]})
+    searching = _writers(listed, wait=wait)
+    ids = sorted({i["session_id"] for i in listed if i["session_id"]})
     running = agent_history.get_many(ids) or {} if ids else {}
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     bound = _bound(states)
     for i in listed:
-        s = running.get(i["session_id"]) or {} if i["pane"] not in sure else {}
+        s = running.get(i["session_id"]) or {}
         # The writer's pane, if open; else the pane named, which stands when nobody can say
         # where the writer is: only the index knows it (no binary, a subagent), or the
         # process scan failed (`running_unknown`). A pending card follows its writer; one
@@ -780,16 +893,23 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         # Nor does an unsure pane while its writer is first searched for: it may be another's.
         unknown = i["name"] in searching and i["pane"] not in sure
         stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
-        at = stand if s.get("running_unknown") else open_in.get(s.get("session_id"), stand)
-        i["sure"] = i["pane"] in sure or (bool(at) and at == open_in.get(s.get("session_id")))
+        # A writer alive in no pane found (a lookup that missed) leaves a sure pane named
+        # standing, as a link only: no reply goes there, and progress reads as for no pane.
+        missed = (s.get("running") and not open_in.get(s["session_id"]) and i["pane"] in sure
+                  and i["name"] not in bound)  # a pane the page was moved to stands as chosen
+        located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
+        at = open_in[s["session_id"]] if located else stand
+        i["sure"] = bool(at) if located else i["pane"] in sure and not missed
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
         if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
             named = at or (None if unknown or s.get("running") else i["pane"])
             i["pane"] = at
             _read(i, panes, at, named)
+        if missed:
+            _read(i, panes, None, None)
         if (pane := panes.get(i["pane"])) is not None:
-            if s:  # its session, found in a new pane: its page comes along as that pane does
+            if s and not missed:  # its session, found in a new pane: its page comes along
                 _read(i, panes, i["pane"], i["pane"])
             _author(i, pane.get("tool"), account.get(i["pane"]) or {})
             i["where"] = where(pane)
@@ -848,13 +968,14 @@ def thumbed(i: dict) -> dict:
 
 def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
          pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
-         *, archived: bool = False, publishing: bool = False) -> str:
+         *, archived: bool = False, publishing: bool = False,
+         listed: list[dict] | None = None) -> str:
     """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
     agent-history entry is in (live.running_pane), `sidecars` what queues the missing
     thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
     `archived`, the archive's instead (an archived page is still served at its link);
     `publishing`, with Publish and Unpublish (scratch_publish.configured)."""
-    listed = listing(root, archived=archived)
+    listed = listing(root, archived=archived) if listed is None else listed
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
     unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
     resolve(listed, states, profiles, pane_of)

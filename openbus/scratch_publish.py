@@ -12,11 +12,13 @@ import fcntl
 import hashlib
 import json
 import logging
+import math
 import mimetypes
 import os
 import sys
 import tempfile
 import threading
+import time
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
@@ -140,9 +142,12 @@ def _sync(root: Path, name: str, web: Path | None) -> bool:
     target = _target()[0]
     held = scratch.locked(root / name) if web and (root / name).is_dir() else (
         contextlib.nullcontext())  # the folder's lock while it is exported: no update starts
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=store().parent) as tmp:  # beside the record: never
+        # a /tmp tmpfs, which fills apart from the disk
         with held:  # (stamp) between the check and the export; released before any upload
-            card = scratch.named(root, name)  # a job superseded (out, or in again) does nothing
+            # Re-read disk under the folder lock so a cached card never publishes an
+            # in-progress revision or a folder unpublished since the last watch batch.
+            card = scratch.named(root, name, fresh=True)
             if not (_copyable(card) if web else not (card and card["publish"])):
                 return False
             if web:
@@ -195,7 +200,7 @@ def _copyable(card: dict | None) -> bool:
 def publish(root: Path, name: str, web: Path) -> str:
     """Copy the folder's current version to the target; its URL. Only while it is opted in
     and not being revised: a job queued before an unpublish or an update copies nothing."""
-    if not _copyable(card := scratch.named(root, name)):
+    if not _copyable(card := scratch.named(root, name, fresh=True)):
         raise SystemExit(f"{name} is not published, has no index, or is being updated: it "
                          "is copied once it is ready")
     with _alone():
@@ -254,13 +259,14 @@ def opt(root: Path, name: str, on: bool) -> str:
     for at in () if on else (root, scratch.archive(root)):
         scratch.rewrite(at / name / "meta.json", at, lambda m: _without(
             m, "publish", "publish_failed") if {"publish", "publish_failed"} & m.keys() else None)
-        if (scratch.named(at, name) or {}).get("publish"):
+        if (scratch.named(at, name, fresh=True) or {}).get("publish"):
             raise ValueError(f"{at / name / 'meta.json'} could not be rewritten")
     return there
 
 
 def _refused(root: Path, name: str, on: bool) -> str | None:
-    if not scratch.folder_name(name) or (on and not _indexed(scratch.named(root, name))):
+    if not scratch.folder_name(name) or (on and not _indexed(
+            scratch.named(root, name, fresh=True))):
         return f"{name} is not a folder of {root} with an index.html or index.md"
     return None
 
@@ -295,12 +301,34 @@ def later(job, name: str, tell) -> None:
     threading.Thread(target=run, daemon=True, name="scratch-publish").start()
 
 
+RETRY = (60.0, 3600.0)  # a failed copy's first wait for a retry, doubled to at most this
+_retries: dict[str, tuple[float, float]] = {}  # name -> (when to retry, the last wait)
+_admit = threading.Lock()
+
+
 def ready(root: Path, name: str, web: Path, tell) -> None:
-    """A folder changed and is whole (push.landed), or its thumbnail landed: copy it again if
-    it is published and not being revised. Not after a failed copy: that waits for the user's
-    retry (Publish), so a refusal is not pushed again at every change."""
-    if _copyable(card := scratch.named(root, name)) and not card["publish_failed"]:
+    """A folder changed and is whole (push.landed), or its thumbnail landed, or its last copy
+    failed: copy it again if it is published and not being revised. A failed one is tried
+    again a wait after it failed, or after its last retry finished, the wait doubling each
+    time; its failure is not pushed again: the user was told once."""
+    if not _copyable(card := scratch.named(root, name, fresh=True)):
+        return
+    if not card["publish_failed"]:
+        _retries.pop(name, None)
         later(lambda: publish(root, name, web), name, tell)
+        return
+    with _admit:  # the scan and the thumbnail worker alike: one retry admitted
+        due, wait = _retries.setdefault(name, (time.monotonic() + RETRY[0], RETRY[0]))
+        if time.monotonic() < due:  # waiting, or a retry still running (due never)
+            return
+        _retries[name] = (math.inf, wait)
+
+    def retry() -> None:
+        try:
+            publish(root, name, web)
+        finally:
+            _retries[name] = (time.monotonic() + (w := min(2 * wait, RETRY[1])), w)
+    later(retry, name, lambda _m: None)
 
 
 def cli(argv: list[str], web: Path) -> object:
