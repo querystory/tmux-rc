@@ -697,13 +697,14 @@ export function renderGraphView(root, panes, ctx) {
       call.hidden = !items.length;
     };
     // +, - and Fit stay greyed, saying why, while History has no picture.
-    const zooms = () => [...tools.children].slice(1).forEach(b => { const off = mode === 'History' && !hv.drawn(); b.setAttribute('aria-disabled', String(off)); b.title = off ? 'No sessions drawn in this range' : b.ariaLabel; });
+    const zooms = () => tools.querySelectorAll('[aria-label^="Zoom"], [aria-label="Fit to view"]').forEach(b => {
+      const off = mode === 'History' && !hv.drawn(); b.setAttribute('aria-disabled', String(off)); b.dataset.why = off ? 'No sessions drawn in this range' : ''; });
     root._zooms = zooms;
     root._history = () => { // drawn when its sessions land or the range changes, not on every poll
-      const data = hist.load(days, () => renderGraphView(root, root._panes, ctx));
+      const data = hist.load(days, root._redrawHist ||= () => renderGraphView(root, root._panes, ctx));
       const key = `${hist.summary(data, days)}`; // what is said of the range, its staleness too
       hv.status(hist.stale(days));
-      if (root._drawn === data && root._said === key) return zooms();
+      if (root._drawn === data && (data?.sessions.length || root._said === key)) return zooms(); // a warning alone redraws nothing drawn
       root._drawn = data; root._said = key;
       if (!data?.sessions.length) { hv.draw({ areas: [], sessions: [], links: [] }, `${key}.`); counts([]); callouts([]); legend.innerHTML = ''; return zooms(); } // Live's are gone, never left tappable
       const h = hist.hud(hv.draw(data), data, days);
@@ -757,7 +758,7 @@ export function renderGraphCard(card, panes, ctx) {
   card._ctl.sync();
   box.hidden = mode === 'History'; card._hist.hidden = mode === 'Live';
   if (mode === 'History') {
-    const data = hist.load(days, redraw);
+    const data = hist.load(days, card._redraw ||= redraw);
     sum.textContent = hist.summary(data, days);
     if (card._drawn !== data || card._said !== sum.textContent) { card._drawn = data; card._said = sum.textContent; if (data) hist.card(card._hist, data, days, card.clientWidth - 32); else card._hist.innerHTML = `<p class="muted">${sum.textContent}</p>`; }
     return;

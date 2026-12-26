@@ -1708,6 +1708,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
    in the view on a stage of its own that takes the canvas's place. */
 .fg-hist svg { display: block; width: 100%; height: auto; }
 .fg-hist p { margin: 6px 0 0; font-size: 12px; }
+.fg-hist .fg-hist-stale { margin: 0 0 6px; color: var(--amber); }
 .fg-hist .fg-hist-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; font-weight: 600; }
 .fg-hist-key span { display: inline-flex; align-items: center; gap: 6px; }
 .fg-hist-key i { font-style: normal; color: #fff; font-size: 11px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 0 1.5px #111; }

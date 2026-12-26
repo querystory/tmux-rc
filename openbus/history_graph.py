@@ -275,7 +275,7 @@ def graph(days: float) -> dict:
     most every ten minutes first, as the CLI does each run: Codex sessions reach it no other way."""
     with _RECONCILING:
         if time.time() - _RECONCILED[0] > 600:
-            for home in dict.fromkeys([None, *accounts.codex_homes()]):  # each Codex account
+            for home in accounts.codex_homes() or [None]:  # each Codex account; every pass scans the rest
                 agent_history.reconcile(home)
             _RECONCILED[0] = time.time()
     nodes = sessions(days)

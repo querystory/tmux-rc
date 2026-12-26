@@ -17,25 +17,23 @@ const span = days => days === 'All' ? 'all saved history' : `the last ${DAYS[day
 const got = {};
 export function load(days, redraw) {
   const g = got[days] ||= { at: 0, waiting: new Set() };
-  g.waiting.add(redraw); // every screen that asked meanwhile hears when it lands
-  if (!g.busy && Date.now() - g.at > 6e5) {
-    g.busy = true;
-    fetch(`/api/history-graph?days=${DAYS[days]}`, { signal: AbortSignal.timeout(6e4) }).then(r => r.ok ? r.text() : null)
-      .then(text => { // an unchanged answer keeps its object: nothing redraws
-        if (text === g.text) return true;
-        const data = JSON.parse(text);
-        if (!Array.isArray(data?.sessions)) throw new Error('not History');
-        return Object.assign(g, { data, text });
-      })
-      .catch(() => false) // offline, an error, or a page that is not History's (a login, say)
-      .then(ok => {
-        Object.assign(g, { busy: false, failed: !ok, at: Date.now() - (ok ? 0 : 54e4) });
-        const calls = [...g.waiting];
-        g.waiting.clear(); calls.forEach(f => f());
-      });
-  }
+  if (!g.busy && Date.now() - g.at > 6e5) { g.busy = true; fetchRange(days, g); }
+  if (g.busy) g.waiting.add(redraw); // each screen (one function apiece) that asked meanwhile hears when it lands
   return g.data;
 }
+const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, { signal: AbortSignal.timeout(6e4) }).then(r => r.ok ? r.text() : null)
+  .then(text => { // an unchanged answer keeps its object: nothing redraws
+    if (text === g.text) return true;
+    const data = JSON.parse(text), n = data?.sessions?.length;
+    if (![data?.sessions, data?.areas, data?.links].every(Array.isArray) || !data.links.every(l => l.every(i => i < n))) throw new Error('not History');
+    return Object.assign(g, { data, text });
+  })
+  .catch(() => false) // offline, an error, or a page that is not History's (a login, say)
+  .then(ok => {
+    Object.assign(g, { busy: false, failed: !ok, at: Date.now() - (ok ? 0 : 54e4) });
+    const calls = [...g.waiting];
+    g.waiting.clear(); calls.forEach(f => f());
+  });
 // What the card's line and the view say of the range: its counts, or why there are none, and
 // whether the last refresh failed.
 export const stale = days => got[days]?.failed && got[days].data ? 'Could not refresh: showing earlier results' : '';
@@ -113,18 +111,19 @@ const label = (x, y, text, fill, more = '') => `<text x="${x}" y="${y}" style="f
 // repositories ringed and numbered, their titles in a key below, so no title covers a circle.
 export function card(box, data, days, width) {
   const W = Math.round(Math.min(Math.max(width, 300), 720)), L = layout(data, W, W * W * 0.14);
-  const named = data.areas.slice(0, 3).map(([a]) => L.nodes.filter(n => n.steered && n.title && n.area === a).sort((x, y) => y.size - x.size)[0]).filter(Boolean);
+  const top = data.areas.slice(0, 3).map(([a]) => L.nodes.filter(n => n.steered && n.title && n.area === a).sort((x, y) => y.size - x.size)[0]).filter(Boolean);
   // Each named circle outlined, its number at the nearest spot that covers no circle, with a
   // leader back to it: nothing hides a neighbour.
   const free = (x, y) => L.nodes.every(o => Math.hypot(o.x - x, o.y - y) > o.r + 7);
+  const spot = n => { for (let d = n.r + 9; d < 120; d += 4) for (let a = 0; a < 12; a++) { const x = n.x + d * Math.cos(a * Math.PI / 6 - Math.PI / 2), y = n.y + d * Math.sin(a * Math.PI / 6 - Math.PI / 2); if (free(x, y)) return [x, y]; } return null; };
+  const named = top.map(n => [n, spot(n)]).filter(([, at]) => at).map(([n, at]) => Object.assign(n, { at })); // no clear spot: not named
   const rings = named.map((n, i) => {
-    let x = n.x, y = n.y - n.r - 10;
-    search: for (let d = n.r + 9; d < 120; d += 4) for (let a = 0; a < 12; a++) { x = n.x + d * Math.cos(a * Math.PI / 6 - Math.PI / 2); y = n.y + d * Math.sin(a * Math.PI / 6 - Math.PI / 2); if (free(x, y)) break search; }
+    const [x, y] = n.at;
     return `<circle cx="${n.x}" cy="${n.y}" r="${n.r}" fill="none" stroke="#111" stroke-width="1.6"/><path d="M${n.x + (x - n.x) * n.r / Math.hypot(x - n.x, y - n.y)},${n.y + (y - n.y) * n.r / Math.hypot(x - n.x, y - n.y)} L${x},${y}" stroke="#111" stroke-width="1"/>`
       + `<circle cx="${x}" cy="${y}" r="7" fill="#fff" stroke="#111" stroke-width="1.2"/><text x="${x}" y="${y + 3.5}" text-anchor="middle" font-size="10" font-weight="700" fill="#111">${i + 1}</text>`;
   }).join('');
   if (!data.sessions.length) { box.innerHTML = `<p class="muted">${summary(data, days)}.</p>`; return; }
-  box.innerHTML = `<svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`
+  box.innerHTML = (stale(days) ? `<p class="fg-hist-stale">${stale(days)}</p>` : '') + `<svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`
     + (named.length ? `<p class="fg-hist-key">${named.map((n, i) => `<span><i style="background:${L.colour[n.area]}">${i + 1}</i>${esc(n.title)}</span>`).join('')}</p>` : '')
     + `<p class="muted">${KEY}</p>`;
 }
@@ -182,6 +181,7 @@ export function view(stage, inset) {
     if (centre) { const f = free(); t.k = Math.max(t.k, home.k * 2); t.x = f.x + f.w / 2 - n.x * t.k; t.y = f.y + f.h / 2 - n.y * t.k; }
     apply();
     const by = n.steered ? 'You started it' : n.parent ? `Started by an agent from “${esc(n.parent.title || 'an untitled session')}”` : 'Started by an agent';
+    say.textContent = `${n.title || 'Untitled'}, ${n.area}, ${ago(n.last)}`;
     pop.innerHTML = `<b>${esc(n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session'))}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''}${n.tool ? ` · ${esc(n.tool)}` : ''}</p>
       <p class="muted">${mb(n)} transcript · ${ago(n.last)}</p><p class="muted">${by}${n.kids ? ` · started ${n.kids} agent session${n.kids > 1 ? 's' : ''}` : ''}</p>`;
   }
@@ -204,7 +204,9 @@ export function view(stage, inset) {
   stage.addEventListener('wheel', e => { e.preventDefault(); const r = stage.getBoundingClientRect(); zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
   // The keyboard's way through every session: arrows step through them biggest first, Escape closes.
   Object.assign(stage, { tabIndex: 0, role: 'application', ariaRoleDescription: 'session map', ariaLabel: 'Your sessions: arrow keys step through them, biggest first' });
-  Object.assign(pop, { role: 'status', ariaLive: 'polite' }); // a reader hears each session the arrows reach
+  const say = Object.assign(document.createElement('p'), { role: 'status', ariaLive: 'polite' }); // a reader hears each session the arrows reach
+  say.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)';
+  stage.append(say);
   stage.addEventListener('keydown', e => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
     if (e.key === 'Escape' && sel != null) { e.preventDefault(); select(null); }

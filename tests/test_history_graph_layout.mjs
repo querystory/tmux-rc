@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { layout } = await import("../web/m/history-graph.js");
+const { layout, card } = await import("../web/m/history-graph.js");
 
 // An invented month: one busy repository of 300 sessions and two quiet ones.
 const areas = [["widgets", "#4e79a7"], ["gadgets", "#f28e2b"], ["garden-planner", "#59a14f"]];
@@ -27,9 +27,13 @@ test("an empty range lays out a finite picture, and a folded loop counts each of
   assert.match(summary({ areas, sessions: [sessions[0], loop], links: [] }, "7d"), /^21 sessions in the last 7 days · you typed into 1$/);
 });
 
-test("ten thousand sessions in one repository lay out quickly, every circle inside the picture", () => {
+test("ten thousand sessions in one repository draw quickly, every circle inside the card's view box", () => {
   const many = Array.from({ length: 10000 }, (_, i) => ({ ...sessions[i % 300], area: "widgets", parent: -1, size: 2000 }));
-  const t = performance.now(), L = layout({ areas, sessions: many, links: [] }, 358, 358 * 358 * 0.14);
+  const box = {}, t = performance.now();
+  card(box, { areas, sessions: many, links: [] }, "All", 358);
   assert.ok(performance.now() - t < 3000, `${Math.round(performance.now() - t)}ms`);
-  assert.ok(L.nodes.every((n) => n.x - n.r >= L.X0 && n.x + n.r <= L.X0 + L.W), "a circle outside the view box");
+  const [x0, , w] = box.innerHTML.match(/viewBox="([^"]+)"/)[1].split(" ").map(Number);
+  const circles = [...box.innerHTML.matchAll(/<circle data-i="\d+" cx="([-\d.]+)" cy="[-\d.]+" r="([\d.]+)"/g)].map((m) => [+m[1], +m[2]]);
+  assert.equal(circles.length, 10000);
+  assert.ok(circles.every(([x, r]) => x - r >= x0 - 0.1 && x + r <= x0 + w + 0.1), "a circle outside the view box");
 });
