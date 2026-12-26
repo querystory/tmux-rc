@@ -94,6 +94,7 @@ def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, tmp_path
     monkeypatch.setattr(server.Watcher, "start", lambda _self: seen.append("start"))
     monkeypatch.setattr(server.Watcher, "stop", nothing)
     monkeypatch.setattr(server, "_advertise_scratch", lambda: None)  # never the live tmux
+    monkeypatch.setattr(server, "_scratch_dir", None)  # read at import: never the live folder
 
     async def check():
         async with server.lifespan(server.app):
