@@ -24,6 +24,13 @@ def _no_github(tmp_path_factory):
     stub.chmod(0o755)
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
+        # Nor the dev's login profile: a server tmux-rc starts asks `$SHELL -lc` for PATH
+        # (tmux.server_env), and a profile can take a second or more, every time.
+        shell = stub.parent / "login-shell"
+        shell.write_text('#!/bin/sh\n[ "$1" = -lc ] && shift && set -- -c "$@"\n'
+                         'exec /bin/sh "$@"\n')
+        shell.chmod(0o755)
+        patch.setenv("SHELL", str(shell))
         yield
 
 
