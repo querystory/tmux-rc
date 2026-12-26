@@ -24,8 +24,10 @@ PROVENANCE = re.compile(r"real (?:capture|pane)|anonymi[sz]ed|saniti[sz]ed", re.
 # The longest invented sample is under 5k; a whole real pane runs to 9k and more.
 CAPTURE_CAP = 6000
 
-FIXTURES = [*SAMPLES, *(ROOT / "research/eval").glob("*/*.json"),
-            *(ROOT / "research/samples").glob("*.txt")]
+# Sorted: the ids are basenames, and a repeated one is numbered in listing order, which must
+# be the same on every runner for CI's shards (tests/conftest.py) to agree on each test.
+FIXTURES = sorted([*SAMPLES, *(ROOT / "research/eval").glob("*/*.json"),
+                   *(ROOT / "research/samples").glob("*.txt")])
 
 
 @pytest.mark.parametrize(("text", "private"), [
