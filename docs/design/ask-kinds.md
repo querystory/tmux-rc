@@ -18,15 +18,17 @@ The pane read reports two more things about a typed question:
   a fact only they know, taste or a standing rule); everything else is "other". The card shows
   it as a small grey word above the question ("Could decide" for other). Grey, not orange: the
   card already reads as Needs you, and the word only informs.
-- **Its pick**: the answer the agent's own message recommends, quoted from it. That answer is
-  the card's black button, its own button where no reply already says it.
+- **Its pick**: the answer the agent's own message recommends, quoted from it or naming one of
+  the question's replies ("Yes" for "I'd send it as is"). That answer is the card's black
+  button, its own button where no reply already says it.
 
 An ask of kind "other" also gets **Your call**, which tells the agent to take its pick and list
 it under "Decided without asking", in the PR description if there is one. It handles agents that ask out of
 habit, whatever rules they run with.
 
 Each Needs-you push logs its kind, so asks per kind can be counted before and after agents get
-a rule that lists the six.
+a rule that lists the six. The log counts deliveries: a silent refresh is marked, while a
+reminder after a snooze counts again, so both weeks are counted the same way.
 
 ## Why these choices
 
@@ -40,7 +42,8 @@ a rule that lists the six.
   measures whether the rule took; Your call handles the habit directly.
 - **In the existing pane read.** Two small fields in the read that already finds the question,
   rather than a second model call per ask. Code only checks them: the kind must be one of the
-  seven, and the pick must be words on screen, like every other quote the model makes.
+  seven, and the pick must be words on screen, like every other quote the model makes, or a reply
+  the card already shows.
 - **An agent's typed questions only.** A numbered menu answers with a digit, a tool's permission
   prompt is the tool's, not the agent's choice to ask, and a shell's program reads its own input,
   so none gets a kind or a pick. Nor is a command a pick: it is sent through its own offer.

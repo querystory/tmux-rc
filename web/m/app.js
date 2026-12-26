@@ -2174,7 +2174,7 @@ function answerOptions(question, pane) {
   // from an offer's -1); an ask it could decide itself also offers Your call (docs/design/ask-kinds.md).
   const options = [...pick && !listed.some((o) => o.pick) ? [{ option: pick, index: -2, pick: true }] : [], ...listed.sort((a, b) => b.pick - a.pick)];
   if (question?.kind === "other") options.push({ option: YOUR_CALL, label: "Your call", index: -1 });
-  return [...options, ...offersOf(pane).filter((o) => !isCommand(o) && !options.some((x) => same(x.option, o))).map((option) => ({ option, index: -1, offer: true }))];
+  return [...options, ...offersOf(pane).filter((o) => !isCommand(o) && !options.some((x) => x.pick ? x.option.trim() === o.trim() : same(x.option, o))).map((option) => ({ option, index: -1, offer: true }))];
 }
 const isCommand = (offer) => offer.startsWith("! ");
 // What makes a question the same ask: its prompt, context, items and subject, and its options unless
