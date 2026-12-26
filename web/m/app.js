@@ -2355,7 +2355,7 @@ const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal be
 async function compose(id, value, birth, fields = {}) {
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && rawNeedsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
-  const secret = value === $("secret"), sent = secret ? value.value : value.segments(), typedFor = value.birth;
+  const secret = value === $("secret"), sent = secret ? value.value : value.segments(), typedFor = value.birth || birth;
   if (secret) value.value = "";
   else value.replace([]);
   sending = true;
