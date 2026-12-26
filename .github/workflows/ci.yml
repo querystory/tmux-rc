@@ -10,10 +10,11 @@ permissions:
   contents: read
 
 # A new push to a PR cancels the run it supersedes: nobody reads that result, and it holds
-# runners the new run is queued behind. Pushes to main and merge-queue runs each get their
-# own group (the run id), so they always finish.
+# runners the new run is queued behind. Pushes to main, merge-queue runs and re-runs each get
+# their own group (the run id), so they always finish: a re-run of an older commit keeps that
+# commit's ref, and in the PR's group it would cancel the checks of the latest push.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ci-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
