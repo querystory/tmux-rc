@@ -1093,6 +1093,7 @@ def test_a_recent_read_held_up_delays_no_alert(tmp_path, monkeypatch):
     held, started, ran = threading.Event(), threading.Event(), []
 
     def recent():  # held up on a folder's lock, say
+        ran.append("held")
         started.set()
         held.wait(10)
         ran.append("recent")
@@ -1102,16 +1103,18 @@ def test_a_recent_read_held_up_delays_no_alert(tmp_path, monkeypatch):
     service.evaluate = lambda: ran.append("evaluate")
     service.landed = lambda: ran.append("landed")
 
+    def ran_while_held():  # alerts and the Ready scan, counted from the read's start
+        since = ran[ran.index("held"):] if started.is_set() else []
+        return since.count("evaluate") >= 2 and "landed" in since and "recent" not in since
+
     async def run():
         service.start()
         try:
-            # Recent is held, and alerts and the Ready scan still run
             for _ in range(500):
-                if started.is_set() and ran.count("evaluate") >= 2 and "landed" in ran:
+                if ran_while_held():
                     break
                 await asyncio.sleep(0.01)
-            assert started.is_set() and ran.count("evaluate") >= 2 and "landed" in ran
-            assert "recent" not in ran  # all while the read was still held
+            assert ran_while_held()
         finally:
             held.set()
             await service.stop()
