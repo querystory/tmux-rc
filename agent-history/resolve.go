@@ -26,6 +26,7 @@ type Entry struct {
 	Title         string   `json:"title,omitempty"`
 	LastActive    string   `json:"last_active"`
 	PRs           []string `json:"prs,omitempty"`
+	Subagents     []string `json:"subagents,omitempty"`
 	ResumeArgv    []string `json:"resume_argv,omitempty"`
 	Resume        string   `json:"resume,omitempty"`
 	Path          string   `json:"entry"`
