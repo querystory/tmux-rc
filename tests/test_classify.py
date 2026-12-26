@@ -2604,3 +2604,21 @@ def test_a_links_repeated_address_is_left_out_per_link():
     assert found("Resume session", screen, row=True) == ["Resume session"]
     assert not found("Use café", "Use cafés?") and not found("Use item", "Use item_count?")
     assert not found("[a](https://example.org/a))", "a)")  # a ")" right after a short label
+
+
+def test_an_address_a_quote_spells_out_is_the_one_on_screen():
+    """Spelled out plainly it is held to the case drawn; one linked to itself is captured
+    bare; and punctuation wrapped below an address the quote leaves out is still its own."""
+    def found(prompt, screen):
+        return bool(classify_mod._occurrences(prompt, screen))
+    u = "https://example.org/Plan"
+    linked = f"Ship [plan]({u}) ({u})?"
+    assert found(f"Ship plan ({u})?", linked) and not found(f"Ship plan ({u.lower()})?", linked)
+    assert found(f"Open [{u}]({u})?", f"Open {u}?")
+    for screen in (f"Open {u.lower()}?", f"Open [{u}](https://example.org/other)?"):
+        assert not found(f"Open [{u}]({u})?", screen)
+    assert not found(f"Open [{u}](https://example.org/other)?", f"Open {u}?")
+    wrapped = _sample("421_codex_linked_question_address_wraps").replace(")?", ")\n  ?")
+    assert found("Should I publish the brewing guide?", wrapped)
+    assert not found("Ship plan?", linked.replace("?", "\n\n?"))
+    assert not found("Ship plannow?", linked.replace("?", "\nnow?"))

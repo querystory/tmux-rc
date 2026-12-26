@@ -21,7 +21,7 @@ import re
 import subprocess
 import textwrap
 from functools import lru_cache
-from itertools import islice, pairwise, product
+from itertools import groupby, islice, pairwise, product
 from pathlib import Path
 
 from . import agents
@@ -564,6 +564,10 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
         words[-1].append(k)
     long = {k for word in words if len(word) >= 24 or any(quote[k][0] == "/" for k in word)
             for k in word}
+    # A quoted link whose label is its own address: the capture has that address bare.
+    runs = [(url, [*run]) for url, run in groupby(range(len(asked)), key=lambda k: quote[k][2])]
+    bare = {k for url, run in runs if url == "".join(quote[k][0] for k in run) for k in run}
+    address = {i for start, size in repeats.items() for i in range(start, start + size)}
     found = []
     for at in [i for i, c in enumerate(screen) if asked[:1] == c]:
         if (pos := _match(asked, screen, repeats, at)) is None or pos[0] != at:
@@ -575,13 +579,17 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
         cut = any(not seen[i][3]
                   and all(x.isalnum() or x == "_" for x in (screen[i - 1], screen[i]))
                   for i in (at, end))
-        # Words break where the quote's do (a program may wrap one after its hyphen), and a
-        # link it quotes is the one there.
+        # Words break where the quote's do (a program may wrap one after its hyphen, or the
+        # punctuation after an address the quote leaves out), a link it quotes is the one
+        # there, and an address it spells out is spelled the same, case included.
         if cut or any(
-                url not in ("", seen[i][2]) or (k and bool(gap) != bool(seen[i][3])
-                and not ((screen[pos[k - 1]] == "-" or k in long)
-                         and seen[i][3].count("\n") == 1))
-                for k, ((*_, url, gap), i) in enumerate(zip(quote[:-1], pos, strict=True))):
+                (url not in ("", seen[i][2]) and (k not in bare or seen[i][2]))
+                or ((k in bare or i in address) and c != seen[i][0])
+                or (k and bool(gap) != bool(seen[i][3])
+                    and not ((screen[pos[k - 1]] == "-" or k in long
+                              or (pos[k - 1] != i - 1 and not c.isalnum()))
+                             and seen[i][3].count("\n") == 1))
+                for k, ((c, _, url, gap), i) in enumerate(zip(quote[:-1], pos, strict=True))):
             continue
         lo, (_, after, _, gap) = seen[at][1], seen[end]
         hi = lo + len(visible[lo:after].rstrip(_FRAME + gap))  # past a link's markup
