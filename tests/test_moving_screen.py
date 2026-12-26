@@ -6,6 +6,7 @@ screen."""
 
 import pytest
 
+from openbus import server
 from openbus.classify import picker_digest, still
 from openbus.watcher import _fingerprint
 from tests.test_push import Watcher, _screen, _send_app, waiting  # noqa: F401
@@ -93,6 +94,7 @@ def test_a_tap_lands_while_the_screen_around_it_moves(monkeypatch, _screen, layo
     watcher = Watcher()
     watcher.states = [waiting(question(layout), frame(layout, 0))]
     tap, token, sent = _send_app(monkeypatch, watcher)
+    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)  # the fake screen never redraws
     assert len(changed(layout)) >= 2
     for later in changed(layout):
         _screen[0] = later
