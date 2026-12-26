@@ -46,7 +46,7 @@ def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | No
     """Carry session `s` to agent `to` on the account at `target`; the new session's id.
     `agent` is the target's executable, run on `path` (the tmux session's PATH); `busy`
     says whether a thread id is running on the target (an earlier move's, appended to)."""
-    if not (logs := confined(_logs(s), s.root)):
+    if not (logs := transcripts(s)):
         raise LookupError("this session has no transcript to move yet")
     if to == "codex":
         return to_codex(logs[0], agent, target, cwd, path, busy)
@@ -59,11 +59,14 @@ def _logs(s: Session) -> list[Path]:
                   key=lambda p: p.name)
 
 
-def movable(s: Session) -> bool:
-    """Whether a move has a message to carry, read as it reads: whole records, however long."""
-    if s.harness == "claude":
-        return any(_message(d) for log in _logs(s)[:1] for d in _records(log))
-    return any(kind or body for log in _logs(s) for _, kind, body, _ in codex_items(_records(log)))
+def transcripts(s: Session) -> list[Path]:
+    """What a move carries: Claude's newest copy of the session (another may sit in a second
+    project dir), or every Codex rollout. Refused if one is a link, which could carry another
+    conversation under this one's name, or resolves out of the account."""
+    logs = confined(_logs(s), s.root)
+    if any(p.is_symlink() for p in logs):
+        raise ValueError("a transcript is a link, not the file itself")
+    return [max(logs, key=lambda p: p.stat().st_mtime)] if s.harness == "claude" and logs else logs
 
 
 def note(s: Session, cwd: str, path: str | None) -> str:

@@ -2848,7 +2848,7 @@ def handoff_options(pane_id: str, birth: str):
     try:  # its type only: it may hold a path
         size = sum(p.stat().st_size for p in handoff.transcript_paths(session))
         kind = handoff.evidence_kind(session)
-        native = session is not None and agent_move.movable(session)  # however its summary reads
+        native = handoff.movable(session)  # however much of it a brief could read
     except (OSError, ValueError) as e:
         raise HTTPException(409, f"the transcript can't be read ({type(e).__name__})") from e
     vendor, path = None, _session_path(pane.session)

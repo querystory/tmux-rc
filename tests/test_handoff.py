@@ -515,7 +515,17 @@ def test_a_large_screenshot_keeps_full_transcript_and_a_screen_brief_names_no_tr
     assert desk.shown["evidence_kind"] == "screen" and desk.shown["native_targets"] == ["codex"]
     for paste in (False, True):
         brief = desk.post("handoff/preview", paste=paste).json()["brief"]
-        assert "Watering" in (brief + desk.sent[0]) and SID not in brief
+        assert SID not in brief
+    assert "Watering" in brief and len(desk.sent) == 1 and "Watering" in desk.sent[0]
+
+
+def test_full_transcript_waits_for_a_whole_record_and_takes_no_linked_one(desk, tmp_path):
+    log = tmp_path / f"one/projects/p/{SID}.jsonl"
+    log.write_text(json.dumps(_said("Check the pump")))  # still being written
+    assert desk.options().json()["native_targets"] == []
+    log.unlink()
+    log.symlink_to(_jsonl(log.with_name("another-conversation.jsonl"), CLAUDE_ROWS))  # same account
+    assert desk.options().status_code == 409
 
 
 def test_full_transcript_moves_the_session_the_sheet_verified(desk, monkeypatch, tmp_path):
