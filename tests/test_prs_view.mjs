@@ -379,7 +379,10 @@ test("with anything outstanding, Merge anyway lists it above and sends it with t
     assert.match(sent[0], override); // the form the daemon types into the pane
     await page.evaluate(() => { location.hash = "#pane=%4"; }); // the pane that lists it offers it too
     const entry = page.locator("#pr-links .pr-entry", { hasText: "#409" });
+    assert.equal(await entry.locator(".pr-body").count(), 0);
     await entry.getByRole("button", { name: "Merge anyway" }).click(); // its first tap opens it on what is outstanding
+    await entry.locator(".pr-checks.out").waitFor();
+    assert.ok(!await page.isVisible("#send-go") && sent.length === 1); // and drafts nothing
     await entry.locator(".pr-body > .pr-checks.out + .pr-acts .pr-anyway").click(); // then the button is under it, not atop
     assert.equal(await entry.locator(".pr-from button").count(), 0);
     assert.match(await page.textContent("#send-what"), override);
