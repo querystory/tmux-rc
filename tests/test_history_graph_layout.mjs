@@ -64,3 +64,18 @@ test("numbered badges keep clear of each other", () => {
   const badges = [...svg.matchAll(/<circle cx="([-\d.]+)" cy="([-\d.]+)" r="7"/g)].map((m) => [+m[1], +m[2]]);
   for (const [i, a] of badges.entries()) for (const b of badges.slice(i + 1)) assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) >= 16, "badges overlap");
 });
+
+test("the app's filters scope History: accounts by config dir, agents by tool, parents and links renumbered", async () => {
+  const { scoped, regroup } = await import("../web/m/history-graph.js");
+  const S = [{ ...sessions[0], tool: "claude", account_dir: "/cfg/.claude-work", parent: -1 }, { ...sessions[1], tool: "codex", account_dir: "/cfg/.codex", parent: -1 },
+    { ...sessions[2], tool: "claude", account_dir: "/cfg/.claude-work", parent: 0 }];
+  const data = { areas, sessions: S, links: [[0, 1], [0, 2]] };
+  const work = scoped(data, { dirs: ["/cfg/.claude-work"] });
+  assert.deepEqual(work.sessions.map((s) => s.id), ["hist:0", "hist:2"]);
+  assert.equal(work.sessions[1].parent, 0);
+  assert.deepEqual(work.links, [[0, 1]]);
+  assert.equal(scoped(data, { dirs: ["/cfg/.claude-work"] }), work, "the same answer and filter give the same object: a poll redraws nothing");
+  assert.deepEqual(scoped(data, { tools: ["codex"] }).sessions.map((s) => s.tool), ["codex"]);
+  assert.deepEqual(regroup(data, "tool").areas.map((a) => a[0]).sort(), ["Claude", "Codex"]);
+  assert.equal(regroup(data, "tool"), regroup(data, "tool"));
+});

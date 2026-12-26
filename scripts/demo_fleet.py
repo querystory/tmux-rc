@@ -856,7 +856,9 @@ def history_sessions(days: float) -> list[dict]:
                         "size": int(2e4 * 2 ** (rng.random() * 10)), "steered": steered,
                         "title": topic if steered else "",
                         "tool": (tool := rng.choice(("claude", "codex"))),
-                        "account": tool + rng.choice(("", "-work")),
+                        "account": (account := tool + ("-personal" * (tool == "claude")
+                                                       * (rng.random() < 0.5))),
+                        "account_dir": f"~/.{account}",  # as the fleet's accounts name their dirs
                         "messages": rng.randint(1, 40) if steered else 0,
                         "last": NOW - rng.random() ** 2 * 30 * 86400,
                         "keys": {("branch", repo, topic.lower().replace(" ", "-"))}})

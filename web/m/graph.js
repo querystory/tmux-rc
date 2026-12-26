@@ -39,21 +39,59 @@ export const idleWithin = v => { if (v) { within = v; try { localStorage.setItem
 const kept = (key, ok, fallback) => { try { const v = localStorage.getItem(key); return ok.includes(v) ? v : fallback; } catch { return fallback; } };
 const keep = (key, v) => { try { localStorage.setItem(key, v); } catch {} return v; };
 let mode = kept('tmuxrc-graph-mode', ['Live', 'History'], 'Live'), days = kept('tmuxrc-graph-days', IDLE_PICKS, '7d');
-let top = kept('tmuxrc-graph-top', hist.TOPS.map(t => t[0]), 'who'); // what History's top row shows
+let top = kept('tmuxrc-graph-top', hist.TOPS.map(t => t[0]), 'who'); // what the sessions picture's top row shows
+let group = kept('tmuxrc-graph-group', hist.GROUPS.map(g => g[0]), 'repo'); // and how it groups its circles
+// Each mode drawn as the radial or as the sessions picture, Live as the radial and History as
+// the picture until picked otherwise.
+const STYLES = [['Radial', 'Radial'], ['Sessions', 'Sessions']];
+const styles = { Live: kept('tmuxrc-graph-style-live', ['Radial', 'Sessions'], 'Radial'), History: kept('tmuxrc-graph-style-history', ['Radial', 'Sessions'], 'Sessions') };
+const style = () => styles[mode];
 // The mode switch and the range menu, one pair for the card and one for the view. The menu means
-// "panes idle within" in Live and "sessions from the last" in History. A tap stays put.
+// "panes idle within" in Live and "sessions from the last" in History, and its second group
+// picks the style, so the card gains no row for it. A tap stays put.
 function modeControls(redraw) {
   const seg = segmented('Graph mode', ['Live', 'History'], mode, v => { mode = keep('tmuxrc-graph-mode', v); redraw(); });
-  const range = el('select', 'atlas-range');
-  IDLE_PICKS.forEach(v => range.append(new Option(v === 'All' ? 'All' : `${v.slice(0, -1)} day${v === '1d' ? '' : 's'}`, v)));
-  range.onchange = () => { if (mode === 'Live') idleWithin(range.value); else days = keep('tmuxrc-graph-days', range.value); redraw(); };
+  const range = el('select', 'atlas-range'), when = el('optgroup'), drawn = el('optgroup');
+  when.label = 'Range'; drawn.label = 'Draw as';
+  IDLE_PICKS.forEach(v => when.append(new Option(v === 'All' ? 'All' : `${v.slice(0, -1)} day${v === '1d' ? '' : 's'}`, v)));
+  STYLES.forEach(([v, t]) => drawn.append(new Option(t, `style:${v}`)));
+  range.append(when, drawn);
+  range.onchange = () => {
+    const v = range.value;
+    if (v.startsWith('style:')) styles[mode] = keep(`tmuxrc-graph-style-${mode.toLowerCase()}`, v.slice(6));
+    else if (mode === 'Live') idleWithin(v); else days = keep('tmuxrc-graph-days', v);
+    redraw();
+  };
   for (const c of [seg, range]) c.onclick = e => e.stopPropagation();
   return { nodes: [seg, range], sync() {
     seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.textContent === mode)));
-    range.value = mode === 'Live' ? within : days;
-    range.ariaLabel = mode === 'Live' ? 'Show panes idle within' : 'Sessions from the last';
+    range.value = mode === 'Live' ? within : days; // the menu shows its range; the style is what is drawn
+    drawn.querySelectorAll('option').forEach(o => { o.textContent = `${o.value.slice(6) === style() ? '• ' : ''}${STYLES.find(x => `style:${x[0]}` === o.value)[1]}`; }); // the one drawn, marked
+    range.ariaLabel = `${mode === 'Live' ? 'Show panes idle within' : 'Sessions from the last'}, and how to draw them`;
   } };
 }
+// The panes now as sessions, for the sessions picture: a pane is a session you started, sized by
+// the context it has used and coloured by its state; its working sub-agents are pale sessions
+// it started.
+const fill = i => idle(i) ? 'var(--muted)' : `var(--chart-s${i})`;
+const fromPanes = (panes, ctx) => hist.regroup({ areas: [], links: [], sessions: panes.flatMap((p, k, all) => {
+  const at = all.slice(0, k).reduce((n, q) => n + 1 + subsOf(q), 0), dir = ctx.owner(p.pane_id)?.dir || '';
+  const base = { area: p.worktree?.repo || home(p.cwd || '').split('/').pop() || 'no folder', tool: p.tool || 'shell', branch: p.worktree?.branch || '', last: shownAt(p) || 0,
+    runs: 1, messages: 0, account: dir.split('/').pop().replace(/^\./, '') || (agent(p) ? 'Own login' : 'No agent'), account_dir: dir };
+  return [{ ...base, id: p.pane_id, title: paneName(p), steered: true, parent: -1, size: 2e4 * 2 ** ((Number(p.context_pct) || 20) / 10), fill: fill(paneState(p)) },
+    ...Array.from({ length: subsOf(p) }, (_, j) => ({ ...base, id: `${p.pane_id}/${j}`, title: '', steered: false, parent: at, size: 4e4, fill: fill(subState(subsList(p)[j])) }))];
+}) }, 'repo');
+// What a picture draws: Live's panes, or History's sessions scoped by the app's filters as the
+// panes are, as panes for the radial or as sessions for the picture. History with nothing to
+// draw yet (loading, empty, failed) says so on the picture's stage whatever the style.
+function source(panes, ctx, redraw) {
+  if (mode === 'Live') { const shown = recent(panes); return { shown, radial: style() === 'Radial', data: style() === 'Sessions' && hist.regroup(fromPanes(shown, ctx), group) }; }
+  const raw = hist.load(days, redraw), data = raw && hist.scoped(raw, ctx.filters?.() || {}), radial = style() === 'Radial' && !!data?.sessions.length;
+  if (radial && !asPanes.has(data)) asPanes.set(data, hist.asPanes(data)); // one set of pane objects per answer: the radial keeps its places
+  return { raw, data: data && !radial ? hist.regroup(data, group) : data, shown: radial ? asPanes.get(data) : [], radial };
+}
+const asPanes = new WeakMap();
+const LIVE_KEY = 'Circle: a pane, coloured by its state, sized by the context it has used; pale: a sub-agent it runs. Grey line: same branch or parent.';
 const el = (tag, cls = '', html = '') => Object.assign(document.createElement(tag), { className: cls, innerHTML: html });
 const agent = p => p.tool && p.tool !== 'shell';
 // Every sub-agent not finished or idle, waiting ones too (the sidebar lists only the busy):
@@ -649,22 +687,27 @@ export function renderGraphView(root, panes, ctx) {
     const lenses = el('div', 'fg-lenses', '<span>Group by</span>'), box = el('div', 'fg-box'), tools = el('div', 'fg-tools'), hud = el('div', 'fg-hud');
     const stats = el('div', 'fg-stats'), legend = el('div', 'fg-legend'), call = el('details', 'fg-call', '<summary>Jump to</summary><div></div>');
     const modes = el('div', 'fg-modes'), stage = el('div', 'fg-stage'), ctl = root._ctl = modeControls(() => { root._drawn = null; renderGraphView(root, root._panes, ctx); });
-    const topSel = root._topSel = el('select', 'atlas-range fg-top-sel'); // History's top row, beside the range
+    const topSel = root._topSel = el('select', 'atlas-range fg-top-sel'); // the sessions picture's top row, beside the range
     hist.TOPS.forEach(([v, t]) => topSel.append(new Option(`Top: ${t.replace(' started', '')}`, v)));
     topSel.ariaLabel = 'What the top row shows';
     topSel.onchange = () => { top = keep('tmuxrc-graph-top', topSel.value); root._drawn = null; renderGraphView(root, root._panes, ctx); };
-    modes.append(...ctl.nodes, topSel);
+    modes.append(...ctl.nodes);
     call.open = true;
     call.addEventListener('toggle', () => { root._g?.hud(); if (mode === 'History') root._hv.status(hist.stale(days), hist.retryButton(days)); }); // the warning moves below Jump to
     for (const [name, label] of LENSES) { const b = el('button', '', label); b.dataset.lens = name; b.onclick = () => { root._lens = null; g.setLens(name); }; lenses.append(b); } // a pick ends any pending restore
+    // The sessions picture's own grouping, in the lenses' place while it is drawn.
+    const groups = el('div', 'fg-lenses fg-groups', '<span>Group by</span>');
+    for (const [name, label] of hist.GROUPS) { const b = el('button', '', label); b.dataset.group = name; b.onclick = () => { group = keep('tmuxrc-graph-group', name); renderGraphView(root, root._panes, ctx); }; groups.append(b); }
+    groups.append(topSel); // what the top row shows, with the grouping
     const at = e => e.getBoundingClientRect(), inset = () => { // what the HUD covers, for Fit
       const b = at(box), ph = phone();
-      return { top: Math.max(at(modes).bottom, at(lenses).bottom, at(call).bottom) - b.top + 6, bottom: b.bottom - at(ph ? stats : legend).top + 6, left: ph ? 0 : at(stats).right - b.left + 6, right: 52, tools: at(tools).bottom - b.top + 6 };
+      return { top: Math.max(at(modes).bottom, at(lenses).bottom, at(groups).bottom, at(call).bottom) - b.top + 6, bottom: b.bottom - at(ph ? stats : legend).top + 6, left: ph ? 0 : at(stats).right - b.left + 6, right: 52, tools: at(tools).bottom - b.top + 6 };
     };
-    const g = root._g = fleetGraph(box, false, { ...ctx, inset, onChange: () => { try { localStorage.setItem('tmuxrc-graph-lens', g.lens()); } catch {} paint(); } });
+    // A History session drawn as a pane opens nothing: it has no pane.
+    const g = root._g = fleetGraph(box, false, { ...ctx, inset, open: id => !String(id).startsWith('hist:') && ctx.open(id), onChange: () => { try { localStorage.setItem('tmuxrc-graph-lens', g.lens()); } catch {} root._hud(); } });
     // Full screen heads the column, in and out, so the way back is where the way in was. A phone
     // has none (style.css): the view sits under the page's bar, Back and the filter there, as every view's.
-    const hv = root._hv = hist.view(stage, inset), shown = () => mode === 'History' ? hv : g; // the picture the tools drive
+    const hv = root._hv = hist.view(stage, inset), shown = () => root.classList.contains('sess') ? hv : g; // the picture the tools drive
     for (const [name, label, fn] of [['fullscreen', 'Full screen', () => full(!root.classList.contains('full'))], ['plus', 'Zoom in', () => shown().zoom(1.35)], ['minus', 'Zoom out', () => shown().zoom(1 / 1.35)],
       ['locate', 'Fit to view', () => shown().fit()]]) {
       const b = el('button', '', ctx.icon(name, 18)); b.title = b.ariaLabel = label; b.onclick = fn; tools.append(b);
@@ -684,8 +727,8 @@ export function renderGraphView(root, panes, ctx) {
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented) full(false); }); // an open menu's Esc (the filter's) closes just it
     addEventListener('resize', () => { if (phone()) full(false); }); // a phone has no full screen, nor its toggle (style.css)
     new IntersectionObserver(([e]) => { if (!e.isIntersecting) full(false); }).observe(root);
-    call.lastChild.onclick = e => { const b = e.target.closest('button'); if (b) mode === 'History' ? hv.select(+b.dataset.id) : g.focus(b.dataset.id); };
-    hud.append(modes, lenses, call, stats, legend);
+    call.lastChild.onclick = e => { const b = e.target.closest('button'); if (b) shown() === hv ? hv.select(b.dataset.id) : g.focus(b.dataset.id); };
+    hud.append(modes, lenses, groups, call, stats, legend);
     box.append(stage, hud, tools);
     stage.addEventListener('click', e => { if (e.target.closest('.fg-retry')) { hist.retry(days); root._said = null; renderGraphView(root, root._panes, ctx); } }); // a picture still shown keeps its place
     // The counts and the jump-to callouts, as [class, value, label] and [class, title, id, name, value];
@@ -702,24 +745,30 @@ export function renderGraphView(root, panes, ctx) {
       });
       call.hidden = !items.length;
     };
-    // +, - and Fit stay greyed, saying why, while History has no picture.
+    // +, - and Fit stay greyed, saying why, while the sessions picture has nothing drawn.
     const zooms = () => tools.querySelectorAll('[aria-label^="Zoom"], [aria-label="Fit to view"]').forEach(b => {
-      const off = mode === 'History' && !hv.drawn(); b.setAttribute('aria-disabled', String(off)); b.dataset.why = off ? 'No sessions drawn in this range' : ''; });
-    root._zooms = zooms;
-    root._history = () => { // drawn when its sessions land or the range changes, not on every poll
-      const data = hist.load(days, root._redrawHist ||= () => renderGraphView(root, root._panes, ctx));
-      const key = `${hist.summary(data, days)}`; // what is said of the range, its staleness too
-      hv.status(hist.stale(days), hist.retryButton(days));
-      if (root._drawn === data && root._top === top && (data?.sessions.length || root._said === key)) return zooms(); // a warning alone redraws nothing drawn
-      root._drawn = data; root._said = key; root._top = top;
-      if (!data?.sessions.length) { hv.draw({ areas: [], sessions: [], links: [] }, `${esc(key)}.${hist.retryButton(days)}`); counts([]); callouts([]); legend.innerHTML = ''; return zooms(); } // Live's are gone, never left tappable
-      const h = hist.hud(hv.draw(data, '', top), data, days, top);
-      counts(h.stats); legend.innerHTML = h.legend; callouts(h.calls);
-      hv.fit(); // again, now the HUD it fits around is filled
-      hv.status(hist.stale(days), hist.retryButton(days)); zooms();
+      const off = shown() === hv && !hv.drawn(); b.setAttribute('aria-disabled', String(off)); b.dataset.why = off ? 'No sessions drawn in this range' : ''; });
+    // The HUD: Live's counts and callouts from its panes, History's from its sessions.
+    root._hud = () => {
+      if (mode === 'Live') return paint();
+      const data = root._src.data;
+      if (!data?.sessions.length) { counts([]); callouts([]); legend.innerHTML = ''; return; } // Live's are gone, never left tappable
+      const h = hist.hud(data, days, top);
+      counts(h.stats); legend.innerHTML = root._src.radial ? `<p>${LEGEND[g.lens()]} The sessions you typed into, each an idle pane faded by age; the sessions picture adds your agents'.</p>` : h.legend; callouts(h.calls);
+    };
+    // The sessions picture, drawn when what it shows changed, not on every poll, so a zoomed-in
+    // view keeps its place; a warning alone only moves its line.
+    root._sessions = () => {
+      const { data } = root._src, said = mode === 'History' ? hist.summary(data, days) : '', key = mode === 'Live' ? JSON.stringify(data.sessions) : data;
+      hv.status(mode === 'History' ? hist.stale(days) : '', mode === 'History' ? hist.retryButton(days) : '');
+      if (root._drawn === key && root._top === top && root._group === group && (data?.sessions.length || root._said === said)) return;
+      Object.assign(root, { _drawn: key, _said: said, _top: top, _group: group });
+      if (!data?.sessions.length) return void hv.draw({ areas: [], sessions: [], links: [] }, mode === 'Live' ? 'No panes in this range.' : `${esc(said)}.${hist.retryButton(days)}`);
+      hv.draw(data, '', top);
+      hv.status(mode === 'History' ? hist.stale(days) : '', mode === 'History' ? hist.retryButton(days) : '');
     };
     root.append(box);
-    const paint = root._paint = () => {
+    const paint = () => {
       const lens = g.lens(), list = root._panes, c = [0, 0, 0, 0, 0, 0], subs = list.reduce((t, p) => t + subCount(p), 0); // all of them, where the canvas draws MAX_SUBS
       list.forEach(p => c[paneState(p)]++);
       const toks = list.reduce((t, p) => t + tokens(p.working?.tokens) + subsList(p).reduce((u, a) => u + tokens(a.tokens), 0), 0);
@@ -734,28 +783,32 @@ export function renderGraphView(root, panes, ctx) {
         .map(([cls, t, p, v]) => [cls, t, p.pane_id, `${p.session} / ${cut(paneName(p), 22)}`, v]));
       for (const b of lenses.querySelectorAll('button')) { b.hidden = b.dataset.lens === 'account' && !ctx.several(); b.setAttribute('aria-pressed', String(b.dataset.lens === lens)); }
     };
+    root._groups = () => groups.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.group === group)));
+    root._zooms = zooms;
     let saved = 'session';
     try { saved = localStorage.getItem('tmuxrc-graph-lens') || saved; } catch {}
     root._lens = saved;
   }
-  root._panes = panes; root._shown = recent(panes);
-  root._ctl.sync(); root._topSel.value = top; root.classList.toggle('hist', mode === 'History');
-  if (mode === 'History') { root._history(); return root; }
-  root._drawn = null; root._zooms(); // Live repaints the counts and callouts History would reuse
+  root._panes = panes;
+  const src = root._src = source(panes, ctx, root._redraw ||= () => renderGraphView(root, root._panes, ctx));
+  root._shown = mode === 'Live' ? src.shown : [];
+  root._ctl.sync(); root._topSel.value = top; root._groups();
+  root.classList.toggle('sess', !src.radial); root.classList.toggle('hist', mode === 'History');
   const g = root._g, want = root._lens;
   // The remembered lens once it can show: Account waits for the accounts, and is gone with one.
   if (want && LENSES.some(l => l[0] === want) && (want !== 'account' || ctx.several())) { root._lens = null; if (g.lens() !== want) g.setLens(want); }
   if (g.lens() === 'account' && !ctx.several()) g.setLens('session');
-  root._paint();
-  g.update(root._shown);
+  if (src.radial) { root._drawn = null; g.update(src.shown); } else root._sessions();
+  root._hud(); root._zooms();
+  if (!src.radial && src.data?.sessions.length && root._fitted !== root._drawn) { root._fitted = root._drawn; root._hv.fit(); } // again, now the HUD it fits around is filled
   return root;
 }
 
-// The Dashboard's card: the session lens at card size, live, every tap opening the view.
-// In History, the sessions picture in its place (history-graph.js).
+// The Dashboard's card: Live's panes or History's sessions, as the radial at card size or as the
+// sessions picture, live, every tap but its controls opening the view.
 export function renderGraphCard(card, panes, ctx) {
-  const box = card._box ||= card.appendChild(el('div', 'fg-mini')), shown = recent(panes), sum = card.querySelector('.atlas-panel-heading > .muted');
-  const redraw = () => renderGraphCard(card, card._panes, ctx);
+  const box = card._box ||= card.appendChild(el('div', 'fg-mini')), sum = card.querySelector('.atlas-panel-heading > .muted');
+  const redraw = card._redraw ||= () => renderGraphCard(card, card._panes, ctx);
   card._panes = panes;
   if (!card._ctl) {
     card.querySelector('.fleet-gap').before(...(card._ctl = modeControls(redraw)).nodes);
@@ -765,25 +818,23 @@ export function renderGraphCard(card, panes, ctx) {
       if (e.target.closest('.fg-top')) e.stopPropagation();
       if (e.target.closest('.fg-retry')) { e.stopPropagation(); hist.retry(days); redraw(); }
     };
-    new ResizeObserver(() => { if (mode === 'History') redraw(); }).observe(card); // a narrower or wider card refits its top row
+    new ResizeObserver(() => { if (style() === 'Sessions') redraw(); }).observe(card); // a narrower or wider card refits its top row
     card._hist.onchange = e => { if (e.target.matches('.fg-top')) { top = keep('tmuxrc-graph-top', e.target.value); redraw(); } };
   }
   card._ctl.sync();
-  box.hidden = mode === 'History'; card._hist.hidden = mode === 'Live';
-  if (mode === 'History') {
-    const data = hist.load(days, card._redraw ||= redraw);
-    sum.textContent = hist.summary(data, days);
-    // The warning and its Try again apart from the picture, so neither redraws the other.
-    const warn = !data?.sessions.length ? esc(sum.textContent) + hist.retryButton(days) : hist.stale(days) && esc(hist.stale(days)) + hist.retryButton(days);
-    if (card._warn.said !== warn) { card._warn.className = hist.retryButton(days) ? 'fg-hist-stale' : 'muted'; card._warn.innerHTML = card._warn.said = warn; } // unchanged, Try again stays mounted
-    const width = card.clientWidth - 32; // drawn at the width it shows at, never while hidden
-    if ((card._drawn !== data || card._top !== top || card._width !== width) && width > 0) {
-      Object.assign(card, { _drawn: data, _top: top, _width: width });
-      if (data?.sessions.length) hist.card(card._pic, data, days, width, top); else card._pic.replaceChildren();
-    }
-    return;
+  const src = source(panes, ctx, redraw), { shown, data } = src;
+  box.hidden = !src.radial; card._hist.hidden = src.radial;
+  if (mode === 'Live') {
+    const running = panes.filter(p => busy(paneState(p))).length;
+    sum.textContent = `${new Set(shown.map(p => p.session)).size} sessions · ${shown.length < panes.length ? `${shown.length} of ` : ''}${panes.length} panes · ${running} running`;
+  } else sum.textContent = hist.summary(data, days);
+  // History's warning and its Try again apart from the picture, so neither redraws the other.
+  const warn = mode === 'Live' ? '' : !data?.sessions.length ? esc(hist.summary(data, days)) + hist.retryButton(days) : hist.stale(days) && esc(hist.stale(days)) + hist.retryButton(days);
+  if (card._warn.said !== warn) { card._warn.className = hist.retryButton(days) ? 'fg-hist-stale' : 'muted'; card._warn.innerHTML = card._warn.said = warn; } // unchanged, Try again stays mounted
+  if (src.radial) return (card._g ||= fleetGraph(box, true, ctx)).update(shown);
+  const width = card.clientWidth - 32, key = mode === 'Live' ? JSON.stringify(data?.sessions) : data; // drawn at the width it shows at, never while hidden
+  if ((card._drawn !== key || card._top !== top || card._width !== width || card._group !== group) && width > 0) {
+    Object.assign(card, { _drawn: key, _top: top, _width: width, _group: group });
+      if (data?.sessions.length) hist.card(card._pic, data, days, width, top, mode === 'Live' ? LIVE_KEY : undefined); else card._pic.replaceChildren();
   }
-  (card._g ||= fleetGraph(box, true, ctx)).update(shown);
-  const running = panes.filter(p => busy(paneState(p))).length;
-  sum.textContent = `${new Set(shown.map(p => p.session)).size} sessions · ${shown.length < panes.length ? `${shown.length} of ` : ''}${panes.length} panes · ${running} running`;
 }

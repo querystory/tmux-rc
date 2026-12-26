@@ -293,7 +293,7 @@ def test_graph_hands_the_app_each_session_with_its_area_parent_and_links(tmp_pat
 def test_a_sessions_account_is_its_config_dir_and_never_more(tmp_path, monkeypatch):
     monkeypatch.setattr(history_graph.Path, "home", lambda: tmp_path)
     def account(harness, source):
-        return history_graph._account({"harness": harness, "source": source})
+        return history_graph._account({"harness": harness, "source": source})[0]
     assert account("claude", str(tmp_path / ".claude-work/projects/w/1.jsonl")) == "claude-work"
     assert account("codex", str(tmp_path / ".codex/sessions/2026/12/01/r.jsonl")) == "codex"
     assert account("claude", "/srv/accounts/first/projects/p/1.jsonl") == "accounts-first"
@@ -303,6 +303,9 @@ def test_a_sessions_account_is_its_config_dir_and_never_more(tmp_path, monkeypat
     assert account("claude", "/srv/example-org/elsewhere.jsonl") == "claude"
     assert account("opencode", ["shared"]) == "opencode"
     assert account("omp", str(tmp_path / ".omp-work/agent/sessions/s.jsonl")) == "omp-work"
+    work = history_graph._account(
+        {"harness": "claude", "source": str(tmp_path / ".claude-work/projects/w/1.jsonl")})
+    assert work[1] == str(tmp_path / ".claude-work")  # the dir the app's account filter matches
 
 
 def test_mixed_tools_on_a_branch_are_one_circle_on_paper_and_one_per_tool_in_the_app(

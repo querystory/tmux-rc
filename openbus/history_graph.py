@@ -170,13 +170,14 @@ def _size(e: dict) -> int:
     return total
 
 
-def _account(e: dict) -> str:
+def _account(e: dict) -> tuple[str, str]:
     """The account a session ran under, named by the config dir it was written in:
     ~/.claude-personal is claude-personal, and one outside home takes its parent's name too
     (/srv/first/codex is first-codex), so two folders of one name stay apart. agent_history
     finds Claude's, Codex's and agy's; any other harness's is the dotted dir under home its
     transcript sits in (~/.omp-work), else the harness itself, as opencode's shared database.
-    A dir name holds no email, so the label is safe to show."""
+    A dir name holds no email, so the label is safe to show. With it, the dir itself, which
+    the app's account filter matches on (its accounts are config dirs too), "" for none."""
     source = e.get("source") if isinstance(e.get("source"), str) else ""
     found, home, path = agent_history.account_of(e) if source else None, Path.home(), Path(source)
     if not found and path.is_relative_to(home) and len(path.parts) > len(home.parts):
@@ -184,10 +185,10 @@ def _account(e: dict) -> str:
         shared = top.name in {".local", ".config", ".cache"}
         found = top if top.name.startswith(".") and not shared else None
     if not found:
-        return e.get("harness") or ""
+        return e.get("harness") or "", ""
     found = Path(found)
     name = found.name.lstrip(".")
-    return name if found.parent == home else f"{found.parent.name}-{name}"
+    return name if found.parent == home else f"{found.parent.name}-{name}", str(found)
 
 
 def _nid(e: dict) -> str:
@@ -230,7 +231,8 @@ def sessions(days: int, split: bool = False) -> list[dict]:
         n = {"id": _nid(e), "repo": repo, "size": _size(e), "parent": up and _nid(up), "runs": 1,
              "title": e.get("title") or "", "messages": 0 if parent else _typed(e["entry"]),
              "last": when(e.get("last_active")), "tool": e.get("harness") or "",
-             "account": _account(root or e),  # a subagent's is its family's
+             # a subagent's account is its family's
+             **dict(zip(("account", "account_dir"), _account(root or e), strict=True)),
              "keys": {("pr", p) for p in prs} | {("branch", key, b) for b in branches}}
         n["steered"] = bool(n["messages"]) and not _headless(e)
         if not (root and _headless(root)):
@@ -306,7 +308,8 @@ def graph(days: float) -> dict:
     areas = _areas(nodes, None)
     colour = dict(zip(areas, COLOURS, strict=False)) | {"Other": OTHER}
     index = {n["id"]: i for i, n in enumerate(nodes)}
-    keep = ("title", "area", "size", "steered", "runs", "messages", "last", "tool", "account")
+    keep = ("title", "area", "size", "steered", "runs", "messages", "last", "tool", "account",
+            "account_dir")
     return {"areas": [[a, colour[a]] for a in areas],
             "sessions": [{k: n[k] for k in keep} | {
                 "parent": index.get(n["parent"], -1),

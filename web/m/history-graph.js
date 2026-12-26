@@ -141,7 +141,7 @@ export function layout(data, W, room, gap = 18, rowGap = 30, top = 'who') {
     <text x="${cx}" y="17" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">${esc(name)}</text>
     <text x="${cx}" y="32" text-anchor="middle" fill="#e6efe9" font-size="11">${runs(ms)}${bw > 96 ? ' sessions' : ''}</text>`;
   }).join('')
-    + nodes.map((n, i) => `<circle data-i="${i}" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.r.toFixed(1)}" fill="${colour[n.area]}" fill-opacity="${n.steered ? 1 : .42}" stroke="${n.r > 2 ? '#fff' : 'none'}" stroke-width=".6" vector-effect="non-scaling-stroke"/>`).join('');
+    + nodes.map((n, i) => `<circle data-i="${i}" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.r.toFixed(1)}" style="fill:${n.fill || colour[n.area]}" fill-opacity="${n.steered ? 1 : .42}" stroke="${n.r > 2 ? '#fff' : 'none'}" stroke-width=".6" vector-effect="non-scaling-stroke"/>`).join('');
   const X0 = Math.min(0, ...nodes.map(n => n.x - n.r)), X1 = Math.max(W, ...nodes.map(n => n.x + n.r)); // a blob of tiny circles can outgrow W
   return { nodes, labels, colour, svg, X0, W: X1 - X0, H: y - 14, you: you.length, boxes: boxes.map(([, , , , bx, bw]) => [bx, bw]) };
 }
@@ -156,7 +156,7 @@ const label = (x, y, text, fill, more = '') => `<text x="${x}" y="${y}" style="f
 // repositories ringed and numbered, their titles in a key below, so no title covers a circle.
 // The card's picture: the sessions at card width, the biggest typed session of the three
 // busiest repositories outlined and numbered, their titles in a key below.
-export function picture(data, width, top = 'who') {
+export function picture(data, width, top = 'who', note = KEY) {
   const W = Math.round(Math.min(Math.max(width, 300), 720)), L = layout(data, W, W * W * 0.14, 18, 30, top);
   const biggest = data.areas.slice(0, 3).map(([a]) => L.nodes.filter(n => n.steered && n.title && n.area === a).sort((x, y) => y.size - x.size)[0]).filter(Boolean);
   // Each number at the nearest spot that covers no circle and no repository's name, with a
@@ -173,14 +173,14 @@ export function picture(data, width, top = 'who') {
   }).join('');
   const last = L.boxes.at(-1), chevron = `<path d="M${last[0] + last[1] - 16},18 l4,4 l4,-4" stroke="#fff" stroke-width="1.8" fill="none"/>`;
   return { L, svg: `<svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${chevron}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`,
-    rest: (named.length ? `<p class="fg-hist-key">${named.map((n, i) => `<span><i style="background:${L.colour[n.area]}">${i + 1}</i>${esc(n.title)}</span>`).join('')}</p>` : '') + `<p class="muted">${KEY}</p>` };
+    rest: (named.length ? `<p class="fg-hist-key">${named.map((n, i) => `<span><i style="background:${L.colour[n.area]}">${i + 1}</i>${esc(n.title)}</span>`).join('')}</p>` : '') + `<p class="muted">${note}</p>` };
 }
 // The card: the top row is its own menu, a native select laid over it with a chevron in its
 // last box. The select stays mounted as the picture under it is redrawn, so focus stays put.
-export function card(box, data, days, width, top = 'who') {
+export function card(box, data, days, width, top = 'who', note = KEY) {
   if (!data.sessions.length) { box.innerHTML = `<p class="muted">${summary(data, days)}.</p>`; return; }
   if (!box.querySelector('.fg-top')) box.innerHTML = `<div class="fg-hist-pic"><select class="fg-top" aria-label="What the top row shows">${TOPS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><div></div></div><div></div>`;
-  const { L, svg, rest } = picture(data, width, top), sel = box.querySelector('.fg-top');
+  const { L, svg, rest } = picture(data, width, top, note), sel = box.querySelector('.fg-top');
   Object.assign(sel, { value: top }).style.height = `${100 * BOX / L.H}%`;
   sel.nextElementSibling.innerHTML = svg;
   box.lastElementChild.innerHTML = rest;
@@ -278,7 +278,7 @@ export function view(stage, inset) {
   });
   new ResizeObserver(() => { if (L && stage.offsetWidth) { fit(); if (note.said && L.nodes.length) note.style.top = `${free().y}px`; } }).observe(stage); // the warning follows the HUD
   return {
-    zoom, fit: () => L?.nodes.length && fit(), select: i => select(i, true),
+    zoom, fit: () => L?.nodes.length && fit(), select: id => select(L?.nodes.findIndex(n => n.id === id), true), // by session id
     drawn: () => !!L?.nodes.length,
     status(text, more = '') { // unchanged, Try again stays mounted; it follows the HUD's edge down
       const html = text && esc(text) + more;
@@ -298,17 +298,69 @@ export function view(stage, inset) {
 }
 
 // The view's counts, key and jump-to callouts, in the shapes graph.js's Live ones take.
-export function hud(L, data, days, top = 'who') {
-  const you = L.nodes.filter(n => n.steered && n.title), big = (f) => you.reduce((a, n) => !a || f(n) > f(a) ? n : a, null);
-  const ages = data.sessions.map(s => Date.now() / 1000 - s.last);
+// The view's counts, key and jump-to callouts, in the shapes graph.js's Live ones take; a
+// callout names its session by id, which both pictures know it by.
+export function hud(data, days, top = 'who') {
+  const S = data.sessions, kids = S.map(() => 0);
+  S.forEach(s => { if (s.parent >= 0) kids[s.parent]++; });
+  const you = S.filter(s => s.steered), titled = S.map((s, i) => [s, i]).filter(([s]) => s.steered && s.title);
+  const big = f => titled.reduce((a, x) => !a || f(x) > f(a) ? x : a, null), ages = S.map(s => Date.now() / 1000 - s.last);
   return {
-    stats: [['', runs(data.sessions), 'Sessions'], ['go', L.you, 'You typed into'], ['', runs(data.sessions) - L.you, 'Agents started'],
+    stats: [['', runs(S), 'Sessions'], ['go', you.length, 'You typed into'], ['', runs(S) - you.length, 'Agents started'],
       ['opt', data.areas.length, 'Repos'], ['opt', days === 'All' ? `${Math.ceil(Math.max(0, ...ages) / 86400)}d` : days, 'Days']],
     legend: `<p>${KEY}</p><div class="fg-key">${[['border:1.5px solid var(--muted)', 'Size: transcript'], ['background:#4e79a7', 'You typed'],
-      ['background:#4e79a7;opacity:.42', 'Agent started, or several runs'], ['border:1.5px dashed var(--muted)', 'All accounts'], // a line's colour is its box's: who started it, or its account or tool
+      ['background:#4e79a7;opacity:.42', 'Agent started, or several runs'], // a line's colour is its box's: who started it, or its account or tool
       ...[...top === 'who' ? [['#2e8b57', 'You started'], [SLATE, 'Agent started']] : [['var(--muted)', `To its ${top}'s box`]], ['#9a9a9a', 'Same branch / PR']]
         .map(([c, t]) => [`width:16px;height:0;border-radius:0;border-top:2px solid ${c}`, t])].map(([css, t]) => `<span><i style="${css}"></i>${t}</span>`).join('')}</div>`,
-    calls: [['', 'Biggest session', big(n => n.size), n => mb(n)], ['', 'Most agents started', big(n => n.kids), n => String(n.kids)]]
-      .filter(c => c[2]).map(([cls, title, n, v]) => [cls, title, L.nodes.indexOf(n), `${n.area} / ${n.title}`, v(n)]),
+    calls: [['Biggest session', big(([s]) => s.size), ([s]) => mb(s)], ['Most agents started', big(([, i]) => kids[i]), ([, i]) => String(kids[i])]]
+      .filter(c => c[1]).map(([title, x, v]) => ['', title, x[0].id, `${x[0].area} / ${x[0].title}`, v(x)]),
   };
 }
+
+// The app's filters, as Live's panes take them: the accounts picked (by config dir) and the
+// agents picked. A session's parent and links are renumbered to the ones kept, and each keeps
+// the id the pictures and callouts know it by.
+const scopes = new WeakMap(); // one scoping per answer and filter, so a poll redraws nothing
+export function scoped(data, { dirs = [], tools = [] } = {}) {
+  const k = JSON.stringify([dirs, tools]), memo = scopes.get(data);
+  if (memo?.k === k) return memo.v;
+  const v = scope(data, dirs, tools);
+  scopes.set(data, { k, v });
+  return v;
+}
+function scope(data, dirs, tools) {
+  const keep = data.sessions.map((s, i) => ({ ...s, id: s.id ?? `hist:${i}` }))
+    .map((s, i) => [s, i]).filter(([s]) => (!dirs.length || dirs.includes(s.account_dir)) && (!tools.length || tools.includes(s.tool)));
+  const at = new Map(keep.map(([, i], j) => [i, j])), sessions = keep.map(([s]) => ({ ...s, parent: at.get(s.parent) ?? -1 }));
+  return { areas: data.areas.filter(([a]) => sessions.some(s => s.area === a)), sessions,
+    links: data.links.filter(l => l.every(i => at.has(i))).map(l => l.map(i => at.get(i))) };
+}
+
+// Group the sessions by repository (as sent), worktree (repository and branch) or tool: the
+// nine with most work get a colour each, the rest share Other's grey, as history_graph.py does.
+export const GROUPS = [['repo', 'Repo'], ['worktree', 'Worktree'], ['tool', 'Tool']];
+const COLOURS = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#76b7b2', '#edc948', '#b07aa1', '#ff9da7', '#9c755f'];
+const groupings = new WeakMap(); // one per answer and grouping, so a poll redraws nothing
+export function regroup(data, by) {
+  if (by === 'repo' && data.areas.length) return data;
+  const memo = groupings.get(data)?.[by];
+  if (memo) return memo;
+  const v = group(data, by);
+  groupings.set(data, { ...groupings.get(data), [by]: v });
+  return v;
+}
+function group(data, by) {
+  const key = s => by === 'repo' ? s.area : by === 'tool' ? (Object.hasOwn(TOOL_NAMES, s.tool) ? TOOL_NAMES[s.tool] : s.tool || 'other') : s.branch ? `${s.area} @ ${s.branch}` : s.area;
+  const work = new Map();
+  data.sessions.forEach(s => work.set(key(s), (work.get(key(s)) || 0) + s.size + 1));
+  const ranked = [...work].sort((a, b) => b[1] - a[1]).map(([k]) => k), kept = new Set(ranked.slice(0, COLOURS.length));
+  return { ...data, areas: [...ranked.slice(0, COLOURS.length).map((k, i) => [k, COLOURS[i]]), ...ranked.length > COLOURS.length ? [['Other', '#bab0ac']] : []],
+    sessions: data.sessions.map(s => ({ ...s, area: kept.has(key(s)) ? key(s) : 'Other' })) };
+}
+
+// History's sessions as panes, for the radial: each session you typed into is an idle pane of
+// its tool, in its repository and branch, aged by when it last ran. Agents' sessions, nine in
+// ten of a week, stay in the sessions picture: a radial of a thousand reads as a smudge.
+export const asPanes = data => data.sessions.filter(s => s.steered).map(s => ({ pane_id: s.id, tool: s.tool, session: s.area, activity: 'idle', state_since: s.last,
+  title: s.title || (s.runs > 1 ? `${s.runs} headless runs` : s.steered ? 'Untitled session' : 'Agent session'), cwd: '', model: '',
+  worktree: { key: `${s.area}`, repo: s.area, path: '', branch: s.branch || undefined } }));
