@@ -321,11 +321,13 @@ def test_a_second_resize_cannot_hide_the_first_redraw(pane):
 
 
 def test_a_later_resize_gets_its_own_redraw_time(pane, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(fit, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
     fit.view(pane, 60)
-    fit._resized[pane] = tuple(t - fit.REDRAW_SECONDS for t in fit._resized[pane])
-    fit.view(pane, 70)  # its redraw starts now, not with the first one's
-    # the first redraw's time is up; the second's is not
-    assert fit.just_resized(pane, time.monotonic()) == "redraw"
+    clock[0] += 0.6 * fit.REDRAW_SECONDS  # inside the first redraw...
+    fit.view(pane, 70)  # ...the second's starts now, not with the first one's
+    clock[0] += 0.6 * fit.REDRAW_SECONDS  # the first redraw's time is up; the second's is not
+    assert fit.just_resized(pane, clock[0]) == "redraw"
 
 
 def test_the_hook_is_spent_on_the_next_look_even_if_nothing_moved(pane, monkeypatch):
