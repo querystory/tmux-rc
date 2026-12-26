@@ -406,7 +406,8 @@ def test_only_an_agy_launcher_on_adc_is_the_restart(command, adc):
 
 def test_usage_names_the_adc_launcher_on_agy_logins(monkeypatch):
     rows = [{"provider": "antigravity", "windows": []}, {"provider": "claude", "windows": []}]
-    S.app.state.usage = type("U", (), {"report": lambda self, past=0: rows})()
+    S.app.state.usage = type("U", (), {"report": lambda self, _now, past=0: rows,
+                                       "clock": staticmethod(lambda: 0)})()
     try:
         monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(ADC))
         assert [a.get("adc") for a in TestClient(S.app).get("/api/usage").json()["accounts"]] == [

@@ -272,6 +272,8 @@ def test_a_family_used_under_another_window_length_stays_shown(tmp_path):
     usage = PlanUsage(history, profiles=list)
     assert usage._used("antigravity", "pat@example.com", NOW, "5h Claude")
     assert not usage._used("antigravity", "pat@example.com", NOW, "5h GPT")
+    # A report read before that first use keeps the family hidden: a reading past its cutoff.
+    assert not usage._used("antigravity", "pat@example.com", NOW - 10 * H, "5h Claude")
 
 
 def test_a_keyring_gemini_login_is_one_account_across_homes(monkeypatch, tmp_path):

@@ -273,6 +273,9 @@ def test_a_window_the_plan_dropped_is_not_shown(tmp_path):
                           ("codex", "a", "7d", 604800, NOW, 20, NOW + 60),
                           ("codex", "a", "7d", 604800, NOW + 1, 21, NOW + 60)])
     assert [r[0] for r in history.latest_usage("codex", "a")] == ["7d"]
+    assert [r[0] for r in history.latest_usage("codex", "a", NOW)] == ["5h", "7d"]
+    assert history.used_since("codex", "a", "7d", 0)
+    assert not history.used_since("codex", "a", "7d", 0, NOW - 1)  # read after the cutoff
 
 
 def test_a_stale_config_dir_does_not_shadow_a_working_one_for_the_same_account(tmp_path):
@@ -333,6 +336,11 @@ def test_the_usage_view_reads_the_windows_ended_in_its_range(tmp_path):
     assert len(usage.report(now=NOW, past=7)[0]["windows"][0]["past"]) == 4
     assert len(usage.report(now=NOW, past=float("inf"))[0]["windows"][0]["past"]) == 4  # All
     assert "past" not in usage.report(now=NOW)[0]["windows"][0]  # the strip's minute poll
+    # A reset the poller records while a report runs: read as of NOW, the window above
+    # is still the latest (closed, so 0%) and the new one is not there yet.
+    usage.history.record_usage([("claude", "a", "5h", 18000, NOW + 1, 1, NOW + 18001)])
+    [window] = usage.report(now=NOW, past=1)[0]["windows"]
+    assert (window["pct"], len(window["past"])) == (0.0, 2)
     # A re-read that moves this window's reset past now leaves it current, not ended.
     assert ended("5h", 18000, [(NOW - 600, 5, NOW - 30), (NOW - 60, 6, NOW + 30)], NOW) == []
 
@@ -437,6 +445,30 @@ def test_an_omp_pane_is_a_pane_of_each_claude_account_its_profile_holds(tmp_path
     assert {k: a["panes"] for (_, k), a in found.items()} == {"u-home": [], "u-omp": ["%1", "%2"]}
     assert found[("claude", "u-omp")]["homes"] == [work, again]
     assert sorted(p for *_, p in runs) == ["", "spare"]
+
+
+def test_the_api_reports_the_instant_its_readings_are_charted_to(tmp_path, monkeypatch):
+    # The usage view draws up to this instant rather than the phone's clock: the readings'
+    # own time, and the same pixels on every redraw until the next fetch.
+    from fastapi.testclient import TestClient
+
+    from openbus import server
+    tmp_path.chmod(0o700)
+    usage = PlanUsage(History(tmp_path / "h.sqlite3"))
+    usage.clock = lambda: NOW
+    monkeypatch.setitem(server.app.state._state, "usage", usage)
+    assert TestClient(server.app).get("/api/usage").json() == {"accounts": [], "now": NOW * 1000}
+    # A window that resets while the route runs, its next one recorded meanwhile: one
+    # reading time picks the readings and stamps the answer, however the clock moves on.
+    usage.accounts = {("claude", "a"): {"homes": [], "panes": [], "error": None}}
+    usage.history.record_usage([("claude", "a", "5h", 18000, NOW - 60, 40, NOW + 5),
+                                ("claude", "a", "5h", 18000, NOW + 6, 1, NOW + 18006)])
+    ticks = iter([NOW, NOW + 10])
+    usage.clock = lambda: next(ticks)
+    got = TestClient(server.app).get("/api/usage").json()
+    assert got["now"] == NOW * 1000
+    assert [(w["pct"], w["resets_at"]) for w in got["accounts"][0]["windows"]] == [
+        (40, (NOW + 5) * 1000)]
 
 
 def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
