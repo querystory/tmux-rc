@@ -2562,6 +2562,11 @@ KILN_URL = "https://kiln.example.com/login?code=Ab-Cd42"
     (f"Sign in at {KILN_URL}\n", f"{KILN_URL}\n  0", False),  # its code wraps on below
     (f"Sign in at {KILN_URL}\n", f"https://x.example/?to=\n  {KILN_URL}", False),  # wrapped
     ("", f"Sign in at:\n  {KILN_URL}", True),  # a row of prose above it is no URL
+    ("", f"{KILN_URL}'0", False),  # a quote or bracket inside a longer code
+    ("", f"{KILN_URL})0", False),
+    ("", f"(see '{KILN_URL}').", True),  # closing marks, then the row's end
+    ("", f"[Sign in](https://x.example/?next=(\n  {KILN_URL}))", False),  # wrapped, nested
+    ("", f"https://x.example/?to=  \n  {KILN_URL}", False),  # the row above is padded
 ])
 def test_superseded_ask_keeps_its_link_only_on_screen(history, shown, kept):
     """The re-read of an ask the agent wrote past starts at its last message, below the
@@ -2617,6 +2622,20 @@ def test_superseded_ask_keeps_its_link_beside_the_rereads(junk):
     capture = _kiln_screen(f"{ask} {KILN_URL}", newest)
     result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
     assert result["links"] == [sign_in, help_link]
+
+
+def test_a_whole_viewport_reread_is_the_word_on_links():
+    """An ask that is not on the screen is re-read from the whole viewport: a link the
+    re-read leaves out there is one it saw and passed over, so the first read's is dropped."""
+    link = {"text": "Sign in", "href": KILN_URL}
+    replies = iter([
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": "Shall I glaze the pots?"}, "links": [link]},
+        {"tool": "claude", "activity": "idle", "headline": "The kiln is firing"},
+    ])
+    capture = _kiln_screen(f"The kiln log is at {KILN_URL}")
+    result = classify(_pane("claude"), capture, lambda *_: next(replies))
+    assert "links" not in result
 
 
 @pytest.mark.parametrize("links", [3, True, "Sign in"])

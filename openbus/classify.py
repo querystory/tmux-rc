@@ -746,18 +746,19 @@ def _ground_visible_fields(
         # The cursor rests below everything printed since the answer: nothing there asks.
         retry.pop("question", None)
     if bad_action:
-        # The first read also saw history, so its links stand only on the visible screen,
-        # exactly (a login code differs by case or a dash), as a hidden target or as text
-        # the terminal wrapped: a superseded re-read starts at the last message, below a
-        # link that message still points to. Only the conversation vouches: a URL in the
-        # unsent draft or the footer below the input box is no offer. The re-read's new
-        # links follow, in screen order.
+        # The first read also saw history, so the re-read's links replace its own, except
+        # those a superseded ask's re-read, cropped to the last message, could not see above
+        # it though that message still points to them. They stand only on the visible screen,
+        # exactly (a login code differs by case or a dash), as a hidden target or as text the
+        # terminal wrapped, and only in the conversation: a URL in the unsent draft or the
+        # footer below the input box is no offer. The re-read's follow, in screen order.
         def urls(read):
             links = read.get("links") if isinstance(read, dict) else None
             return [link for link in (links if isinstance(links, list) else [])
                     if isinstance(link, dict) and isinstance(link.get("href"), str)]
         said = _below_turn(visible, 0)
-        kept = [link for link in urls(result) if _quoted(link["href"], said, url=True)]
+        kept = [link for link in urls(result)
+                if superseded and _quoted(link["href"], said, url=True)]
         hrefs = {link["href"] for link in kept}
         result["links"] = kept + [link for link in urls(retry) if link["href"] not in hrefs]
         if not result["links"]:
@@ -978,12 +979,14 @@ def _quoted(text, visible: str, *, rows: bool = False, whole: bool = False,
     and a blank row (or the screen's end) follows, so no wrapped remainder was left out.
     `url`: the quote is a whole URL, never part of a longer one (another code, a redirect
     target): a space or an opening bracket or quote starts it, and a space, a closing one,
-    or a sentence's last mark ends it. A hyperlink's hidden target ("](url)") is compared
+    or a sentence's last mark ends it, with nothing but such marks before the next space
+    ("url'0" is a longer URL). A hyperlink's hidden target ("](url)") is compared
     whole: a sentence's marks belong to prose, and there they would be part of the URL,
     and a URL nested inside one (a redirect's "?next=(url)") is no sighting.
     A row break bounds it only where it cannot be a wrap inside a longer URL: before it,
-    the row above ends in no URL joint (`/=?&#%`); after it, a blank row or the screen's
-    end follows (a URL ending at a row's end may go on below, and the screen cannot tell).
+    the row above ends in no URL joint (`/=?&#%`) or opening mark; after it, a blank row or
+    the screen's end follows (a URL ending at a row's end may go on below, and the screen
+    cannot tell).
     `whole`: it is whole words there ("no" is not on a screen that only says "now")."""
     if not isinstance(text, str) or not text.strip():
         return 0
@@ -1000,16 +1003,19 @@ def _quoted(text, visible: str, *, rows: bool = False, whole: bool = False,
     elif whole:
         exact = rf"(?<!\w){exact}(?!\w)"
     exact = f"({exact})"
+    visible = _FRAME_BARS_RE.sub("", visible)
     if url:
+        # Row padding would hide the mark the row above ends in.
+        visible = "\n".join(map(str.rstrip, visible.split("\n")))
         # A hidden target matches only whole; any other target (its row breaks the terminal's
         # wraps, each onto a row with text, so no blank run can split two ways) is skipped
         # uncounted, so a URL nested in one ("?next=(url)") is no sighting. Brackets and
         # quotes open a URL only after a space or a row's start: "?to=(url)" nests it.
         exact = (rf"\]\({exact}(?=\))|\]\((?:[^()\s]|\([^()\s]*\)|[ \t]*\n[ \t]*(?=\S))*\)|"
-                 rf"(?:\A[ \t]*|(?<![/=?&#%])\n[ \t]*|(?<=\S)[ \t]+)[(\[<\"'`]*{exact}"
-                 rf"(?=[.,;:!?]?(?:[ \t)\]>\"'`]|[ \t]*\n[ \t]*$|\Z))")
+                 rf"(?:\A[ \t]*|(?<![/=?&#%(\[<\"'`])\n[ \t]*|(?<=\S)[ \t]+)[(\[<\"'`]*{exact}"
+                 rf"(?=[.,;:!?]?(?:[ \t]|\n[ \t]*$|\Z|[)\]>\"'`][)\]>\"'`.,;:!?]*(?:\s|\Z)))")
     return sum(bool(m.lastindex)
-               for m in re.finditer(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
+               for m in re.finditer(exact, visible, re.MULTILINE))
 
 
 def _words(text: str) -> list[str]:
