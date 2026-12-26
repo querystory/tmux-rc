@@ -890,6 +890,37 @@ def test_a_tick_reads_the_batched_screen_unless_it_is_stale(monkeypatch):
     assert seen == [pane.id] * 5
 
 
+def test_a_batch_overlapping_an_input_driven_read_is_read_again(monkeypatch):
+    w, _ = _harness(monkeypatch, ["unused"])
+    pane, seen, overlap = _Pane(), [], []
+
+    def capture_pane(pid, mark_dim=False, **_):
+        seen.append(pid)
+        overlap.append(time.monotonic())  # a batch begins while this read is under way
+        return "$ newer"
+    monkeypatch.setattr(W.tmux, "capture_pane", capture_pane)
+    w._forced_this_tick = set()
+    w._tick_pane(pane, since=2.0)
+    batch = ("$ older", time.time(), overlap[0], time.monotonic(),
+             w.pane_input_generation(pane.id))
+    w._waves = SimpleNamespace(take=lambda _pane_id: batch)
+    w._tick_pane(pane)
+    assert seen == [pane.id] * 2
+    assert [W._snap_text(s) for s in w.snapshots[pane.id]] == ["$ newer"]
+
+
+def test_a_capture_from_its_activitys_own_second_is_not_expected_to_be_reused(monkeypatch):
+    w, _ = _harness(monkeypatch, ["unused"])
+    pane = W.tmux.Pane("work", "0", "agent", "0", "%1", "bash", "Task",
+                       window_activity="100", width="80", height="24")
+    monkeypatch.setattr(W.time, "time", lambda: 103.0)
+    likely = []
+    for cap_at in (100.4, 101.5):  # may have missed the rest of a burst; clear of it
+        w._captured[pane.id] = (W._capture_key(pane), cap_at, True, True, "$ quiet")
+        likely.append(w._likely_reused(pane))
+    assert likely == [False, True]
+
+
 def test_a_batch_left_unused_leaves_the_prompt_check_to_the_fresh_read(monkeypatch):
     w, _ = _harness(monkeypatch, ["$ read alone"])
     checked = []
