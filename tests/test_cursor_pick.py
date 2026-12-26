@@ -414,22 +414,30 @@ CASES = [
         {"sent": ["4", "Enter"], "selected": 3, "notes": []},
     ),
     (
-        # Antigravity drops a digit: nothing changed and the highlight is elsewhere, so the
-        # arrows take over from the same screen.
+        # Antigravity drops a digit, and its neighbour's too: the arrows take over from the
+        # same screen.
         "a dropped digit hands the row to the arrow walk",
         {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
          "reads": True, "dead_digits": True},
         "three", 2,
-        {"sent": ["3", "Down", "Down", "Enter"], "selected": 2, "notes": []},
+        {"sent": ["3", "2", "Down", "Down", "Enter"], "selected": 2, "notes": []},
     ),
     (
         # No anchor (classify drops a reading the marker contradicts) and a digit that
-        # changed nothing: on the row already, or dropped. Enter could commit another row.
-        "an unchanged screen with no anchor commits nothing",
+        # changed nothing: a neighbour's digit moves the highlight, so digits work and the
+        # highlight was on the row already. Back to it, then Enter.
+        "an unchanged screen with no anchor is told apart by a neighbour's digit",
         {"options": SIX, "selected": 3, "misread": None, "numbered": True,
          "keymap": NO_SEARCH_KM, "reads": True},
         "four", 3,
-        {"sent": ["4"], "selected": 3, "notes": 1},
+        {"sent": ["4", "3", "4", "Enter"], "selected": 3, "notes": []},
+    ),
+    (
+        "the top row's neighbour is the second row",
+        {"options": SIX, "selected": 0, "misread": None, "numbered": True,
+         "keymap": NO_SEARCH_KM, "reads": True},
+        "one", 0,
+        {"sent": ["1", "2", "1", "Enter"], "selected": 0, "notes": []},
     ),
     (
         # Unnumbered: a misread first frame sends one wrong move, and the next parse's

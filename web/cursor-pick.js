@@ -295,27 +295,38 @@ export async function pickCursorRow(io, targetText, targetIndex) {
 // A picker that draws every row behind its number (classify's `numbered`): the row's digit
 // moves the highlight straight onto it in Codex, and Enter commits, so no move is counted
 // from `selected`, the model's reading of where the highlight is, which a row tagged
-// "(current)" has pulled off the real one. The Enter goes only to the screen the digit
-// made, as /send read it back. A digit that changed nothing was dropped (Antigravity
-// ignores them) unless the highlight was on its row already: the arrow walk takes over.
+// "(current)" has pulled off the real one. Each key goes only to the screen the last one
+// made, as /send read it back. A digit that changes nothing was dropped (Antigravity
+// ignores them) or found the highlight on its row already; unless `selected` says the
+// latter, a neighbour's digit tells them apart: dropped too, and the arrow walk takes over.
 const WALK = "walk";
 async function jump(io, text, row) {
-  for (let stale = 0; stale <= STALE_RETRIES; stale++) {
-    const q = picker(io), select = bindings(q).select;
-    if (!q || !select || q.options[row] !== text) return false;
-    const before = io.parsedAt();
-    const sent = await io.sendText(String(row + 1), q);
-    if (sent === STALE) {
-      if (await waitForFrame(io, before, () => true)) continue;
-      return false;
+  const q = picker(io), select = bindings(q).select;
+  if (!q || !select || q.options[row] !== text || q.options.length < 2) return false;
+  // One digit; a refusal (the card lagged the screen) is ridden out on the next frame.
+  const press = async (digit, screen) => {
+    for (let stale = 0; stale <= STALE_RETRIES; stale++) {
+      const before = io.parsedAt(), live = picker(io);
+      if (!live) return false;
+      const sent = await io.sendText(String(digit), { ...live, picker: screen ?? live.picker });
+      if (sent !== STALE) return sent;
+      screen = null;
+      if (!(await waitForFrame(io, before, () => true))) return false;
     }
-    if (sent?.picker === null) return true; // the digit itself took the row: the picker left
-    if (!sent?.picker) return false;
-    if (sent.picker === q.picker && q.selected !== row) return WALK;
-    await sleep(ARM_MS);
-    return picker(io) ? took(await io.sendKey(select, { ...q, picker: sent.picker }), sent.picker) : false;
+    return false;
+  };
+  const sent = await press(row + 1, q.picker);
+  if (sent?.picker === null) return true; // the digit itself took the row: the picker left
+  let screen = sent?.picker;
+  if (!screen) return false;
+  if (screen === q.picker && q.selected !== row) {
+    const probe = (await press(row || 2, screen))?.picker; // row-1's digit, or row 2's
+    if (!probe) return false;
+    if (probe === screen) return WALK;
+    if ((screen = (await press(row + 1, probe))?.picker) === probe || !screen) return false;
   }
-  return false;
+  await sleep(ARM_MS);
+  return picker(io) ? took(await io.sendKey(select, { ...q, picker: screen }), screen) : false;
 }
 
 async function pick(io, targetText, targetIndex) {
