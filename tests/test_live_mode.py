@@ -1846,6 +1846,29 @@ def test_a_slow_older_request_does_not_reopen_a_finished_one(monkeypatch):
     assert typed == ["date", "pwd"]
 
 
+def test_a_blank_text_refused_holds_no_keys(monkeypatch):
+    """A blank text can never be delivered, so a refusal must not hold it: keys to that
+    window would wait for it for the rest of the session."""
+    meter, ws, session, sent = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: sent.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(request, pane, name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": pane, **args}),
+                                 _Watcher(), meter, request))
+        return session.responses[-1][1]["status"]
+
+    assert send("first", "%1", text="boil") == "sent"
+    for blank in ("", "  "):
+        assert send("first", "%2", text=blank) == "rejected"
+    assert send("next", "%2", text="date", press_enter=False) == "sent"
+    assert send("next", "%2", "press_key", key="Enter") == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert sent[:2] == ["boil", "date"]
+    assert len(sent) == 3
+
+
 def test_an_enter_behind_a_misquoted_relay_waits(monkeypatch):
     """A relay refused for not carrying the user's words holds its request's separate keys
     back, a draft typed meanwhile notwithstanding; its correction types and submits."""

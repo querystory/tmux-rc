@@ -656,11 +656,12 @@ def _said(meter: _Meter, fc) -> tuple | None:
 
 def _what(fc) -> str | tuple | None:
     """A send's content, exactly: a text's words, or an image's (pinned) number and caption
-    as delivered."""
+    as delivered. A blank text has none: it can never be delivered (_typed), so a hold on it
+    would keep that pane's keys waiting for good."""
     if fc.name == "send_image_to_pane":
         return "image", repr(_arg(fc, "image_number")), repr(_arg(fc, "caption") or "")
     text = _arg(fc, "text")
-    return text if isinstance(text, str) else None
+    return text if isinstance(text, str) and text.strip() else None
 
 
 def _pending(meter: _Meter, request, call, *, refused: bool = False) -> None:
