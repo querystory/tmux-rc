@@ -448,7 +448,7 @@ function ask({ by }) {
   by.url = url;
   clearTimeout(by.wait);
   const mine = by.wait = setTimeout(async () => {
-    const slow = setTimeout(() => { by.sayEl.textContent = ' · adding up…'; }, 400);
+    const slow = setTimeout(() => { if (by.wait === mine) by.sayEl.textContent = ' · adding up…'; }, 400);
     const got = await view.request(url, {}, 6e4).catch(() => null);
     clearTimeout(slow);
     if (by.wait !== mine) return; // the span moved on
