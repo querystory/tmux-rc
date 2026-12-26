@@ -8,7 +8,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, chordTap, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink, askPrs } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, pinnedOf, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, snoozeIntent, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, pinnedOf, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, snoozeIntent, loadedAssetVersion, recommended } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -1700,7 +1700,7 @@ function render() {
   }, (button, option) => {
     button._option = option; text(button, option.option); block(button, answered?.note || sendBlock({ sending }));
     button.classList.toggle("picked", picked(pane, option));
-    button.classList.toggle("default", /\(recommended\)$/i.test(option.option.trim())); // the agent's own mark, never a picker's cursor
+    button.classList.toggle("default", recommended(option.option)); // the agent's own mark, never a picker's cursor
   });
   // A command offer: its exact text once, folded to a row (a tap unfolds it), then Send it and Copy.
   reconcile($("offers"), offers, (o) => `${active}:${o}`, () => {

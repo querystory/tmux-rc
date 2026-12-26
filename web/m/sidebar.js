@@ -12,7 +12,7 @@
 import { dismissable } from "/m/header-picker.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { Composer, enterSubmits, sendBlock, block, tooManyFiles } from "/m/composer.js";
-import { needsYou, isSnoozed, snoozeRemaining, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, pinnedOf, paneActivity, paneHeadline, markLine, paneMeta, questionItems, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
+import { needsYou, isSnoozed, snoozeRemaining, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, pinnedOf, paneActivity, paneHeadline, markLine, paneMeta, questionItems, leadAnswer, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
 import { paneLinks, askLink, askPrs } from "/pr-links.js";
 
 const KEY = "tmuxrc-sidebar-list";
@@ -285,7 +285,7 @@ export function setupSidebar(ctx) {
     const offers = ctx.offers(p).slice(0, 1).flatMap((offer) => ["text", "send", "copy"].map((part) => ({ offer, part, option: offer, index: -1 })));
     const snoozed = isSnoozed(p);
     const tail = answered ? [{ note: answered.note }] : snoozed ? [{ wake: true }, { snooze: true }] : needsYou(p) ? [{ reply: true }, { snooze: true }] : [];
-    const items = [...links.map((link) => ({ link })), ...options, ...offers, ...tail];
+    const items = [...links.map((link) => ({ link })), ...options, ...offers, ...tail], lead = leadAnswer(options);
     reconcile(node.querySelector(".sb-replies"), items, (o) => o.note != null ? "note" : o.reply ? "reply" : o.snooze ? "snooze" : o.wake ? "wake" : o.link ? `link:${o.link.href}` : o.part ? `${o.part}:${o.offer}` : `${o.index}:${o.option}`, (o) => {
       if (o.note != null) return Object.assign(document.createElement("span"), { className: "sb-note", role: "status" });
       if (o.part === "text") return Object.assign(document.createElement("code"), { className: "sb-offer" });
@@ -299,7 +299,8 @@ export function setupSidebar(ctx) {
       if (o.part === "text") return text(el, o.offer);
       if (o.link) { text(el.querySelector("a > span"), `${o.link.text || "Open link"} ↗`); el.firstChild.title = o.link.href; return; }
       const label = o.reply ? "Reply" : o.snooze ? "Snooze" : o.wake ? "Wake" : o.part === "send" ? "Send it" : o.part === "copy" ? "Copy" : o.option;
-      el.classList.toggle("sb-snooze", !!o.snooze || !!o.wake);
+      el.classList.toggle("sb-quiet", !!(o.reply || o.snooze || o.wake) || o.part === "copy");
+      el.classList.toggle("default", o === lead);
       if (o.snooze) ctx.html(el, `${licon("clock", 13)}<span>Snooze</span>`);
       else text(el, label);
       el.title = o.reply || o.snooze || o.wake ? "" : label;
