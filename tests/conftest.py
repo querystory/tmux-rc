@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from openbus import google_quota, push, tmux, transcript, watcher
+from openbus import google_quota, push, server, tmux, transcript, watcher
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -43,8 +43,7 @@ def _test_client_host(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_leftover_watcher():
     """Tests put a stand-in on the shared app; the next test, whichever it is, starts without."""
-    if server := sys.modules.get("openbus.server"):
-        server.app.state._state.pop("watcher", None)
+    server.app.state._state.pop("watcher", None)
 
 
 @pytest.fixture(autouse=True)
@@ -88,6 +87,8 @@ def _no_enter_settle(monkeypatch):
     zero by default here. test_send_enter_settle.py opts back in."""
     monkeypatch.setattr(tmux, "_ENTER_SETTLE_S", 0)
     monkeypatch.setattr(watcher, "CONFIRM_SECONDS", 0)  # likewise a new question's recapture
+    # and a send's wait for the screen to redraw, which a stand-in screen never does
+    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)
     monkeypatch.setattr(watcher, "SUMMARY_UNVIEWED_SECONDS",  # never the dev's setting
                         watcher.SUMMARY_REFRESH_SECONDS)
     # Unit tests never address a real pane. Identity-specific tests override this.
