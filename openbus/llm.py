@@ -35,11 +35,11 @@ logger = logging.getLogger(__name__)
 def genai_types():
     """The google.genai `types` module, imported on first use and cached.
 
-    Importing google.genai costs ~0.9s, which would otherwise land on daemon startup for
-    a dependency most requests never touch. One accessor rather than a deferred import in
-    every function that needs a Schema or a Blob: the cost is paid once, on the first call
-    that actually reaches Vertex, and the deferral is stated in one place instead of being
-    re-argued at eleven call sites."""
+    Importing google.genai costs ~0.9s, which `import openbus.server` and every tool that
+    imports this module would otherwise pay for a dependency most of them never touch. The
+    daemon calls this once at startup when parsing goes to Google, so the freeze there
+    covers the library (server.lifespan); everyone else pays on first use. One accessor
+    rather than a deferred import in every function that needs a Schema or a Blob."""
     from google.genai import types  # noqa: PLC0415 - the whole point of this function
 
     return types

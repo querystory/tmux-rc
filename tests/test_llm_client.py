@@ -3,13 +3,14 @@
 No network: google.genai.Client is replaced by a stub that is slow to construct, so
 concurrent first calls overlap the way a startup burst of parses does."""
 
+import asyncio
 import threading
 import time
 
 import pytest
 from google import genai
 
-from openbus import llm
+from openbus import llm, server
 
 
 def test_concurrent_first_calls_share_one_client(monkeypatch):
@@ -60,3 +61,43 @@ def test_project_picks_vertex_else_api_key(monkeypatch):
             llm._build_client()
     finally:
         llm._build_client.cache_clear()
+
+
+@pytest.mark.parametrize(("no_llm", "compatible", "broken", "want"), [
+    ("0", False, False, ["import", "freeze", "start"]),
+    ("0", False, True, ["import", "freeze", "start"]),  # the first parse says so, as before
+    ("1", False, False, ["freeze", "start"]),  # no model
+    ("0", True, False, ["freeze", "start"]),  # OpenAI/Anthropic-compatible: no Google library
+])
+def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, tmp_path, no_llm,
+                                                           compatible, broken, want):
+    """The library parsing imports is kept for good: imported at startup and frozen with the
+    rest before the watcher starts, so no full collection walks it again."""
+    seen = []
+
+    async def nothing(*_args):
+        pass
+
+    monkeypatch.setenv("TMUXRC_NO_LLM", no_llm)
+    monkeypatch.setenv("TMUXRC_HISTORY_DB", str(tmp_path / "history.sqlite3"))
+    for name in ("TMUXRC_MENTIONS_DIR", "TMUXRC_PEERS"):  # never the developer's notes or peers
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(server.llm_compatible, "classifier_configured", lambda: compatible)
+
+    def genai_types():
+        seen.append("import")
+        if broken:
+            raise ImportError("half-upgraded")
+
+    monkeypatch.setattr(server.llm, "genai_types", genai_types)
+    monkeypatch.setattr(server.gc, "freeze", lambda: seen.append("freeze"))
+    monkeypatch.setattr(server.Watcher, "start", lambda _self: seen.append("start"))
+    monkeypatch.setattr(server.Watcher, "stop", nothing)
+    monkeypatch.setattr(server, "_advertise_scratch", lambda: None)  # never the live tmux
+
+    async def check():
+        async with server.lifespan(server.app):
+            pass
+
+    asyncio.run(check())
+    assert seen == want
