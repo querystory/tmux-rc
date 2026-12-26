@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { layout, card } = await import("../web/m/history-graph.js");
+const { layout, picture } = await import("../web/m/history-graph.js");
 
 // An invented month: one busy repository of 300 sessions and two quiet ones.
 const areas = [["widgets", "#4e79a7"], ["gadgets", "#f28e2b"], ["garden-planner", "#59a14f"]];
@@ -29,11 +29,10 @@ test("an empty range lays out a finite picture, and a folded loop counts each of
 
 test("ten thousand sessions in one repository draw quickly, every circle inside the card's view box", () => {
   const many = Array.from({ length: 10000 }, (_, i) => ({ ...sessions[i % 300], area: "widgets", parent: -1, size: 2000 }));
-  const box = {}, t = performance.now();
-  card(box, { areas, sessions: many, links: [] }, "All", 358);
+  const t = performance.now(), { svg } = picture({ areas, sessions: many, links: [] }, 358);
   assert.ok(performance.now() - t < 3000, `${Math.round(performance.now() - t)}ms`);
-  const [x0, , w] = box.innerHTML.match(/viewBox="([^"]+)"/)[1].split(" ").map(Number);
-  const circles = [...box.innerHTML.matchAll(/<circle data-i="\d+" cx="([-\d.]+)" cy="[-\d.]+" r="([\d.]+)"/g)].map((m) => [+m[1], +m[2]]);
+  const [x0, , w] = svg.match(/viewBox="([^"]+)"/)[1].split(" ").map(Number);
+  const circles = [...svg.matchAll(/<circle data-i="\d+" cx="([-\d.]+)" cy="[-\d.]+" r="([\d.]+)"/g)].map((m) => [+m[1], +m[2]]);
   assert.equal(circles.length, 10000);
   assert.ok(circles.every(([x, r]) => x - r >= x0 - 0.1 && x + r <= x0 + w + 0.1), "a circle outside the view box");
 });
@@ -42,8 +41,13 @@ test("the top row shows who started, each account or each tool, folding the smal
   const mixed = sessions.map((s, i) => ({ ...s, tool: ["claude", "codex", "omp", "opencode", "freehand"][i % 5], account: ["claude", "claude-work", "codex", "codex-lab", "omp", "opencode"][i % 6] }));
   const names = (top) => [...layout({ areas, sessions: mixed, links: [] }, 358, 358 * 358 * 0.14, 18, 30, top).svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
   assert.deepEqual(names("who"), ["You", "Your agents"]);
-  assert.deepEqual(names("tool").slice(0, 3), ["Claude Code", "Codex", "omp"]);
+  assert.deepEqual(names("tool").slice(0, 3), ["Claude", "Codex", "omp"]);
   assert.equal(names("tool").at(-1), "Other");
-  assert.ok(names("account").includes("work"), "an account reads as its config dir past the tool");
+  assert.ok(names("account").includes("claude-work") || names("account").includes("work"), "an account reads as its config dir");
+  const twins = mixed.map((s, i) => ({ ...s, account: i % 2 ? "claude-work" : "codex-work" }));
+  const twinNames = [...layout({ areas, sessions: twins, links: [] }, 358, 1e4, 18, 30, "account").svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
+  assert.deepEqual(twinNames.sort(), ["claude-work", "codex-work"], "two accounts that would read alike keep their full names");
+  const loop = [{ ...mixed[1], tool: "codex", runs: 50 }, ...mixed.filter((s) => s.tool === "claude").slice(0, 3)];
+  assert.equal(names.call(null, "tool") && [...layout({ areas, sessions: loop, links: [] }, 358, 1e4, 18, 30, "tool").svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)][0][1], "Codex", "a box ranks by sessions, a loop's runs each counted");
   assert.ok(names("account").length <= 4, "no more boxes than hold a name at phone width");
 });

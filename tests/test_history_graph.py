@@ -109,7 +109,8 @@ def test_a_headless_family_is_one_circle_and_a_resumed_thread_keeps_its_person(
     entry(tmp_path, "codex", "grandchild", parent="child", cwd=cwd)
     entry(tmp_path, "codex", "resumed", entrypoint="exec", cwd=cwd, typed=2, ran=4)
     nodes = {n["id"]: n for n in history_graph.sessions(7)}
-    assert nodes["loop\0w\0branch\0w\0review"]["runs"] == 3
+    loop = next(v for k, v in nodes.items() if k.startswith("loop\0w\0branch\0w\0review\0codex"))
+    assert loop["runs"] == 3  # folded per tool and account too
     assert nodes["codex:/resumed"]["steered"]
     assert nodes["codex:/resumed"]["messages"] == 2  # the exec prompts are not theirs
     assert len(nodes) == 2
@@ -290,12 +291,12 @@ def test_graph_hands_the_app_each_session_with_its_area_parent_and_links(tmp_pat
     assert all(s["last"] > 0 and s["tool"] for s in sessions)
 
 
-def test_a_sessions_account_is_its_config_dir_and_never_more(tmp_path, monkeypatch):
-    monkeypatch.setattr(history_graph.Path, "home", lambda: tmp_path)
+def test_a_sessions_account_is_its_config_dir_and_never_more(tmp_path):
     def account(harness, source):
         return history_graph._account({"harness": harness, "source": source})
     assert account("claude", str(tmp_path / ".claude-work/projects/w/1.jsonl")) == "claude-work"
-    assert account("codex", str(tmp_path / ".codex/sessions/2026/r.jsonl")) == "codex"
+    assert account("codex", str(tmp_path / ".codex/sessions/2026/12/01/r.jsonl")) == "codex"
+    assert account("claude", "/srv/accounts/first/projects/p/1.jsonl") == "first"
     assert account("opencode", str(tmp_path / ".local/share/opencode/db")) == "opencode"
     assert account("claude", "/srv/example-org/elsewhere.jsonl") == "claude"
     assert account("opencode", ["shared"]) == "opencode"

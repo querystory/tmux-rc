@@ -1715,6 +1715,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .fg-hist-key i { font-style: normal; color: #fff; font-size: 11px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 0 1.5px #111; }
 .fg-hist-pic { position: relative; }
 .fg-top { position: absolute; inset: 0 0 auto; width: 100%; opacity: 0; cursor: pointer; } /* over the top row: the row is the menu */
+.fg-hist-pic:has(.fg-top:focus-visible) svg { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 .fg-view:not(.hist) .fg-top-sel { display: none; }
 .fg-modes { grid-area: mode; display: flex; align-items: center; gap: 8px; }
 .fg-note { position: absolute; inset: 45% 16px auto; margin: 0; text-align: center; font-size: 14px; }

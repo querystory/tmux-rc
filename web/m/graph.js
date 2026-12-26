@@ -713,7 +713,7 @@ export function renderGraphView(root, panes, ctx) {
       if (root._drawn === data && (data?.sessions.length || root._said === key)) return zooms(); // a warning alone redraws nothing drawn
       root._drawn = data; root._said = key;
       if (!data?.sessions.length) { hv.draw({ areas: [], sessions: [], links: [] }, `${esc(key)}.${hist.retryButton(days)}`); counts([]); callouts([]); legend.innerHTML = ''; return zooms(); } // Live's are gone, never left tappable
-      const h = hist.hud(hv.draw(data, '', top), data, days);
+      const h = hist.hud(hv.draw(data, '', top), data, days, top);
       counts(h.stats); legend.innerHTML = h.legend; callouts(h.calls);
       hv.fit(); // again, now the HUD it fits around is filled
       hv.status(hist.stale(days), hist.retryButton(days)); zooms();
@@ -775,9 +775,10 @@ export function renderGraphCard(card, panes, ctx) {
     // The warning and its Try again apart from the picture, so neither redraws the other.
     const warn = !data?.sessions.length ? esc(sum.textContent) + hist.retryButton(days) : hist.stale(days) && esc(hist.stale(days)) + hist.retryButton(days);
     if (card._warn.said !== warn) { card._warn.className = hist.retryButton(days) ? 'fg-hist-stale' : 'muted'; card._warn.innerHTML = card._warn.said = warn; } // unchanged, Try again stays mounted
-    if ((card._drawn !== data || card._top !== top) && card.clientWidth) { // drawn at the width it shows at, never while hidden
-      card._drawn = data; card._top = top; card._pic.replaceChildren();
-      if (data?.sessions.length) hist.card(card._pic, data, days, card.clientWidth - 32, top);
+    const width = card.clientWidth - 32; // drawn at the width it shows at, never while hidden
+    if ((card._drawn !== data || card._top !== top || card._width !== width) && width > 0) {
+      Object.assign(card, { _drawn: data, _top: top, _width: width });
+      if (data?.sessions.length) hist.card(card._pic, data, days, width, top); else card._pic.replaceChildren();
     }
     return;
   }

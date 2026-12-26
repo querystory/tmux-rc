@@ -28,7 +28,8 @@ const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, {
     const index = i => Number.isInteger(i) && i >= 0 && i < n; // what the renderer reads, checked before it replaces a good answer
     if (![data?.sessions, data?.areas, data?.links].every(Array.isArray) || !data.links.every(l => l.length === 2 && l.every(index))
       || !data.areas.every(a => Array.isArray(a) && a.length === 2 && a.every(x => typeof x === 'string'))
-      || !data.sessions.every(s => areas.has(s.area) && [s.size, s.runs, s.last].every(Number.isFinite) && s.runs >= 1 && typeof s.title === 'string' && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
+      || !data.sessions.every(s => areas.has(s.area) && [s.size, s.runs, s.last].every(Number.isFinite) && s.size >= 0 && s.runs >= 1 && typeof s.title === 'string'
+        && ['tool', 'account'].every(f => s[f] === undefined || typeof s[f] === 'string') && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
     return Object.assign(g, { data, text });
   })
   .catch(() => false) // offline, an error, or a page that is not History's (a login, say)
@@ -71,22 +72,26 @@ function pack(ms) {
 // tool. A box is as wide as its share, none narrower than a name needs; past as many as fit,
 // the smallest fold into Other. Each is [fill, line, name, sessions, x, width, line opacity].
 export const TOPS = [['who', 'Who started'], ['account', 'Account'], ['tool', 'Tool']];
-const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', freehand: 'Freehand', omp: 'omp', opencode: 'opencode' };
+const TOOL_NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', freehand: 'Freehand', omp: 'omp', opencode: 'opencode' };
 const FILLS = [GREEN, SLATE, '#6b4f2a', '#4a3d6b', '#2f5f66', '#5e3b3b'];
 const fit = (t, w) => t.length * 7.2 <= w ? t : `${t.slice(0, Math.max(3, Math.floor(w / 7.2) - 1))}…`; // 13px bold, about 7px a letter
-const short = a => a.split('-').slice(1).join('-') || a; // an account is its config dir: "claude-personal" reads "personal"
 function topRow(nodes, W, top) {
-  const key = n => top === 'tool' ? TOOL_NAMES[n.tool] || n.tool || 'Other' : top === 'account' ? short(n.account || 'Other') : n.steered ? 'You' : 'Your agents';
+  const key = n => top === 'tool' ? n.tool || 'Other' : top === 'account' ? n.account || 'Other' : n.steered ? 'You' : 'Your agents';
   const by = new Map();
-  nodes.forEach(n => by.set(key(n), [...by.get(key(n)) || [], n]));
-  let groups = [...by].sort((a, b) => top === 'who' ? (a[0] === 'You' ? -1 : 1) : b[1].length - a[1].length);
+  for (const n of nodes) { const k = key(n); if (!by.has(k)) by.set(k, []); by.get(k).push(n); }
+  // Ranked and sized by sessions, a folded loop's runs each counted, as the box's number says.
+  let groups = [...by].sort((a, b) => top === 'who' ? (a[0] === 'You' ? -1 : 1) : runs(b[1]) - runs(a[1]));
   const MIN = top === 'who' ? 110 : 80, most = Math.max(2, Math.floor(W / MIN)), room = n => W - 4 - 10 * (n - 1);
   if (groups.length > most) groups = [...groups.slice(0, most - 1).filter(g => g[0] !== 'Other'), ['Other', groups.filter((g, i) => i >= most - 1 || g[0] === 'Other').flatMap(g => g[1])]];
-  const want = groups.map(g => Math.max(MIN, room(groups.length) * g[1].length / Math.max(1, nodes.length))), k = room(groups.length) / want.reduce((a, b) => a + b, 0);
+  // An account shows as its config dir past the tool ("claude-personal" reads "personal"), in
+  // full where two would read alike; a tool by its name.
+  const shortOf = k => top === 'tool' ? TOOL_NAMES[k] || k : top === 'account' ? k.split('-').slice(1).join('-') || k : k;
+  const shorts = groups.map(([k]) => shortOf(k)), name = (k, i) => shorts.indexOf(shorts[i]) !== shorts.lastIndexOf(shorts[i]) ? k : shorts[i];
+  const total = runs(nodes) || 1, want = groups.map(g => Math.max(MIN, room(groups.length) * runs(g[1]) / total)), k = room(groups.length) / want.reduce((a, b) => a + b, 0);
   let x = 2;
-  return groups.map(([name, ms], i) => {
-    const w = want[i] * k, you = top === 'who' && name === 'You', fill = top === 'who' ? (you ? GREEN : SLATE) : FILLS[(i + 1) % FILLS.length];
-    const box = [fill, you ? '#2e8b57' : fill, name, ms, x, w, you ? 0.5 : 0.14];
+  return groups.map(([id, ms], i) => {
+    const w = want[i] * k, you = top === 'who' && id === 'You', fill = top === 'who' ? (you ? GREEN : SLATE) : FILLS[(i + 1) % FILLS.length];
+    const box = [fill, you ? '#2e8b57' : fill, name(id, i), ms, x, w, you ? 0.5 : 0.14];
     x += w + 10;
     return box;
   });
@@ -137,31 +142,43 @@ export function layout(data, W, room, gap = 18, rowGap = 30, top = 'who') {
   return { nodes, labels, colour, svg, X0, W: X1 - X0, H: y - 14, you: you.length, boxes: boxes.map(([, , , , bx, bw]) => [bx, bw]) };
 }
 
+// A repository name's width in the chart's 12px bold, measured where a canvas is, else a wide
+// letter's worth each (CJK and other wide scripts at 13px), plus its 3px outline.
+const ruler = globalThis.document?.createElement('canvas').getContext('2d');
+const textWidth = t => 6 + (ruler ? (ruler.font = '700 12px system-ui, sans-serif', ruler.measureText(t).width) : [...t].reduce((w, c) => w + (c.codePointAt(0) > 0x2e80 ? 13 : 10), 0));
 const label = (x, y, text, fill, more = '') => `<text x="${x}" y="${y}" style="fill:${fill};stroke:var(--surface)" font-size="12" font-weight="700" stroke-width="3" paint-order="stroke" ${more}>${esc(text)}</text>`;
 
 // The card: the picture at card width, the biggest typed session of the three busiest
 // repositories ringed and numbered, their titles in a key below, so no title covers a circle.
-export function card(box, data, days, width, top = 'who') {
+// The card's picture: the sessions at card width, the biggest typed session of the three
+// busiest repositories outlined and numbered, their titles in a key below.
+export function picture(data, width, top = 'who') {
   const W = Math.round(Math.min(Math.max(width, 300), 720)), L = layout(data, W, W * W * 0.14, 18, 30, top);
   const biggest = data.areas.slice(0, 3).map(([a]) => L.nodes.filter(n => n.steered && n.title && n.area === a).sort((x, y) => y.size - x.size)[0]).filter(Boolean);
-  // Each named circle outlined, its number at the nearest spot that covers no circle, with a
-  // leader back to it: nothing hides a neighbour.
-  const heads = L.labels.map(g => [g.x - g.text.length * 5 - 8, g.y - 20, g.x + g.text.length * 5 + 8, g.y + 11]); // repository names (10px a letter covers the widest), kept clear
+  // Each number at the nearest spot that covers no circle and no repository's name, with a
+  // leader back to its circle: nothing hides a neighbour. One with no such spot is not named.
+  const heads = L.labels.map(g => { const w = textWidth(g.text) / 2 + 10; return [g.x - w, g.y - 20, g.x + w, g.y + 11]; });
   const free = (x, y) => !heads.some(([a, b, c, d]) => x > a && x < c && y > b && y < d) && x - 8 >= L.X0 && x + 8 <= L.X0 + L.W && y - 8 >= 0 && y + 8 <= L.H && L.nodes.every(o => Math.hypot(o.x - x, o.y - y) > o.r + 7);
   const spot = n => { for (let d = n.r + 9; d < 120; d += 4) for (let a = 0; a < 12; a++) { const x = n.x + d * Math.cos(a * Math.PI / 6 - Math.PI / 2), y = n.y + d * Math.sin(a * Math.PI / 6 - Math.PI / 2); if (free(x, y)) return [x, y]; } return null; };
-  const named = biggest.map(n => [n, spot(n)]).filter(([, at]) => at).map(([n, at]) => Object.assign(n, { at })); // no clear spot: not named
+  const named = biggest.map(n => [n, spot(n)]).filter(([, at]) => at).map(([n, at]) => Object.assign(n, { at }));
   const rings = named.map((n, i) => {
-    const [x, y] = n.at;
-    return `<circle cx="${n.x}" cy="${n.y}" r="${n.r}" fill="none" stroke="#111" stroke-width="1.6"/><path d="M${n.x + (x - n.x) * n.r / Math.hypot(x - n.x, y - n.y)},${n.y + (y - n.y) * n.r / Math.hypot(x - n.x, y - n.y)} L${x},${y}" stroke="#111" stroke-width="1"/>`
+    const [x, y] = n.at, d = Math.hypot(x - n.x, y - n.y);
+    return `<circle cx="${n.x}" cy="${n.y}" r="${n.r}" fill="none" stroke="#111" stroke-width="1.6"/><path d="M${n.x + (x - n.x) * n.r / d},${n.y + (y - n.y) * n.r / d} L${x},${y}" stroke="#111" stroke-width="1"/>`
       + `<circle cx="${x}" cy="${y}" r="7" fill="#fff" stroke="#111" stroke-width="1.2"/><text x="${x}" y="${y + 3.5}" text-anchor="middle" font-size="10" font-weight="700" fill="#111">${i + 1}</text>`;
   }).join('');
-  if (!data.sessions.length) { box.innerHTML = `<p class="muted">${summary(data, days)}.</p>`; return; }
-  // The top row is its own menu: a chevron in its last box, a native select laid over the row.
   const last = L.boxes.at(-1), chevron = `<path d="M${last[0] + last[1] - 16},18 l4,4 l4,-4" stroke="#fff" stroke-width="1.8" fill="none"/>`;
-  box.innerHTML = `<div class="fg-hist-pic"><select class="fg-top" aria-label="What the top row shows" style="height:${100 * BOX / L.H}%">${
-    TOPS.map(([v, t]) => `<option value="${v}"${v === top ? ' selected' : ''}>${t}</option>`).join('')}</select><svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${chevron}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg></div>`
-    + (named.length ? `<p class="fg-hist-key">${named.map((n, i) => `<span><i style="background:${L.colour[n.area]}">${i + 1}</i>${esc(n.title)}</span>`).join('')}</p>` : '')
-    + `<p class="muted">${KEY}</p>`;
+  return { L, svg: `<svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your agent sessions by repository">${L.svg}${chevron}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`,
+    rest: (named.length ? `<p class="fg-hist-key">${named.map((n, i) => `<span><i style="background:${L.colour[n.area]}">${i + 1}</i>${esc(n.title)}</span>`).join('')}</p>` : '') + `<p class="muted">${KEY}</p>` };
+}
+// The card: the top row is its own menu, a native select laid over it with a chevron in its
+// last box. The select stays mounted as the picture under it is redrawn, so focus stays put.
+export function card(box, data, days, width, top = 'who') {
+  if (!data.sessions.length) { box.innerHTML = `<p class="muted">${summary(data, days)}.</p>`; return; }
+  if (!box.querySelector('.fg-top')) box.innerHTML = `<div class="fg-hist-pic"><select class="fg-top" aria-label="What the top row shows">${TOPS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><div></div></div><div></div>`;
+  const { L, svg, rest } = picture(data, width, top), sel = box.querySelector('.fg-top');
+  Object.assign(sel, { value: top }).style.height = `${100 * BOX / L.H}%`;
+  sel.nextElementSibling.innerHTML = svg;
+  box.lastElementChild.innerHTML = rest;
 }
 
 // The full view's picture: pan with one finger, pinch with two, wheel to zoom, tap a circle for
@@ -254,7 +271,7 @@ export function view(stage, inset) {
     const order = L.order ||= L.nodes.map((_, i) => i).sort((a, b) => L.nodes[b].size - L.nodes[a].size), at = order.indexOf(sel);
     select(order[(at + step + order.length) % order.length], true);
   });
-  new ResizeObserver(() => { if (L && stage.offsetWidth) fit(); }).observe(stage);
+  new ResizeObserver(() => { if (L && stage.offsetWidth) { fit(); if (note.said && L.nodes.length) note.style.top = `${free().y}px`; } }).observe(stage); // the warning follows the HUD
   return {
     zoom, fit: () => L?.nodes.length && fit(), select: i => select(i, true),
     drawn: () => !!L?.nodes.length,
@@ -276,14 +293,15 @@ export function view(stage, inset) {
 }
 
 // The view's counts, key and jump-to callouts, in the shapes graph.js's Live ones take.
-export function hud(L, data, days) {
+export function hud(L, data, days, top = 'who') {
   const you = L.nodes.filter(n => n.steered && n.title), big = (f) => you.reduce((a, n) => !a || f(n) > f(a) ? n : a, null);
   const ages = data.sessions.map(s => Date.now() / 1000 - s.last);
   return {
     stats: [['', runs(data.sessions), 'Sessions'], ['go', L.you, 'You typed into'], ['', runs(data.sessions) - L.you, 'Agents started'],
       ['opt', data.areas.length, 'Repos'], ['opt', days === 'All' ? `${Math.ceil(Math.max(0, ...ages) / 86400)}d` : days, 'Days']],
     legend: `<p>${KEY}</p><div class="fg-key">${[['border:1.5px solid var(--muted)', 'Size: transcript'], ['background:#4e79a7', 'You typed'],
-      ['background:#4e79a7;opacity:.42', 'Agent started, or several runs'], ['border:1.5px dashed var(--muted)', 'All accounts'], ...[['#2e8b57', 'You started'], [SLATE, 'Agent started'], ['#9a9a9a', 'Same branch / PR']]
+      ['background:#4e79a7;opacity:.42', 'Agent started, or several runs'], ['border:1.5px dashed var(--muted)', 'All accounts'], // a line's colour is its box's: who started it, or its account or tool
+      ...[...top === 'who' ? [['#2e8b57', 'You started'], [SLATE, 'Agent started']] : [['var(--muted)', `To its ${top}'s box`]], ['#9a9a9a', 'Same branch / PR']]
         .map(([c, t]) => [`width:16px;height:0;border-radius:0;border-top:2px solid ${c}`, t])].map(([css, t]) => `<span><i style="${css}"></i>${t}</span>`).join('')}</div>`,
     calls: [['', 'Biggest session', big(n => n.size), n => mb(n)], ['', 'Most agents started', big(n => n.kids), n => String(n.kids)]]
       .filter(c => c[2]).map(([cls, title, n, v]) => [cls, title, L.nodes.indexOf(n), `${n.area} / ${n.title}`, v(n)]),

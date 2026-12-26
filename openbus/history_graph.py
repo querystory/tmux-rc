@@ -171,15 +171,12 @@ def _size(e: dict) -> int:
 
 
 def _account(e: dict) -> str:
-    """The account a session ran under: the config dir under home its transcript sits in
-    (~/.claude-personal is claude-personal). One with none of its own, as opencode's shared
-    database or a folder outside home, goes by its harness. A folder name holds no email."""
-    source = e.get("source") if isinstance(e.get("source"), str) else ""
-    home = Path.home().parts
-    parts = Path(source).parts
-    below = parts[len(home)] if parts[:len(home)] == home and len(parts) > len(home) else ""
-    shared = below in {".local", ".config", ".cache"} or not below.startswith(".")
-    return e.get("harness") or "" if shared else below.lstrip(".")
+    """The account a session ran under: the name of the config dir it was written in
+    (~/.claude-personal is claude-personal, /srv/accounts/first is first). A harness with no
+    per-account dir, as opencode's shared database, goes by its own name. A dir name holds no
+    email, so the label is safe to show."""
+    found = agent_history.account_of(e) if isinstance(e.get("source"), str) else None
+    return Path(found).name.lstrip(".") if found else e.get("harness") or ""
 
 
 def _nid(e: dict) -> str:
@@ -230,7 +227,8 @@ def sessions(days: int) -> list[dict]:
             continue
         key, repo, branches, prs = _place(root, known)  # its root's branch, else PR
         job = ("branch", key, branches[0]) if branches else ("pr", prs[0]) if prs else ()
-        loop_id = "\0".join(("loop", key, *job))  # NUL: in no name or branch
+        # NUL: in no name or branch. One loop per tool and account, so each box gets its runs.
+        loop_id = "\0".join(("loop", key, *job, n["tool"], n["account"]))
         if loop_id not in loops:  # the job's own key links it, even with the root gone
             loops[loop_id] = {**n, "id": loop_id, "parent": None, "size": 0, "runs": 0,
                               "keys": {job} if job else set(), "title": "", "repo": repo}
