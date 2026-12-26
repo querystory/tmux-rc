@@ -12,10 +12,11 @@ silent for the same set (restarts re-notifying old asks was a standing complaint
 A hold is the user's "not yet" on one PR: "held" with a reason (the board then tries to send the
 reason, to fix and to turn into a rule, to its own session), kept through pushes until the user
 releases it, since what it waits on may be outside the code; or "later" until a time, kept while
-its head stays put. A held or released record names no head (None): a daemon from before
-releases, rolled back to, sees neither, and a held record from then still ends on a push. A
-held PR leaves the batch and the cap's count; a later one joins it when its time comes, however
-new its review, and so does a released one, which re-tells, since the batch grew. The store
+its head stays put. A held record names no head (None), so a daemon from before releases,
+rolled back to, ignores it, and one it saved still ends on a push; a release names its head
+but ends any hold, and reads to that daemon as a Later already over. A held PR leaves the batch
+and the cap's count; a later one joins it when its time comes, however new its review, which
+re-tells, since the batch grew; a released one is back under the usual twelve hours. The store
 keeps each PR's latest hold, which the view shows while it stands, and the last KEEP superseded
 ones as a short record of the user's past noes, newest last; older ones are dropped."""
 from __future__ import annotations
@@ -63,10 +64,10 @@ def _kept(holds: list[dict]) -> list[dict]:
 
 
 def _last(holds: list[dict], p: dict) -> dict | None:
-    """The PR's latest hold, over or not, if it applies: one on no head (held, released), or on
-    the PR's own."""
+    """The PR's latest hold, over or not, if it applies: a release or one on no head (held) on
+    any head, else one on the PR's own."""
     h = next((h for h in reversed(holds) if h["pr"] == _key(p)), None)
-    return h if h and h["head"] in (None, p["head"]) else None
+    return h if h and (h["kind"] == "released" or h["head"] in (None, p["head"])) else None
 
 
 def _stands(h: dict | None, now: float) -> bool:
@@ -89,17 +90,19 @@ class Nudge:
 
     def hold(self, repo: str, number: int, head: str, reason: str, until: float | None) -> dict:
         """Record the user's hold on a PR at `head`: "later" until `until`, "held" with a reason,
-        or, with neither, its release (an over Later to a daemon from before releases)."""
+        or, with neither, its release."""
         pr = f"{repo.lower()}#{number}"
         with self._lock:  # out of what was told, too: back, however soon, it is news again
             if until is not None and until <= self.clock():
                 raise ValueError("that time has passed")
             kind = "later" if until else "held" if reason.strip() else "released"
-            held = {"pr": pr, "head": head if until else None, "reason": reason.strip(),
-                    "at": self.clock(), "until": until, "kind": kind}  # stamped in the order saved
+            held = {"pr": pr, "head": None if kind == "held" else head, "reason": reason.strip(),
+                    "at": self.clock(), "until": self.clock() if kind == "released" else until,
+                    "kind": kind}  # stamped in the order saved
+            told = f"{pr}@{head}" if until else f"{pr}@"  # a Later is its head's; the rest, all
             self._change(lambda data: {**data, "holds": _kept([*data.get("holds", []), held]),
                                        "told": [t for t in data.get("told", [])
-                                                if not t.startswith(f"{pr}@")]})
+                                                if not t.startswith(told)]})
             if self._report:  # recounted now, as of the last look; the push is the next check's
                 self._show(*self._lists(*self._report))
         return held
@@ -114,14 +117,13 @@ class Nudge:
         return report
 
     def _lists(self, report: dict, now: float) -> tuple[list[dict], list[dict]]:
-        """The batch `report` names (not held, Ready 12 hours, or back from a hold: a Later over,
-        from any group, as More offers Later too, or a release) and the Ready list the cap
-        counts, as of `now`."""
+        """The batch `report` names (not held, and Ready 12 hours, or a Later over, from any
+        group, as More offers Later too) and the Ready list the cap counts, as of `now`."""
         holds = load(self.store, {}).get("holds", [])
         self.annotate(report, now)
         due = [p for p in report["prs"] if p["state"] == "ready" and not p["held"]
                and ((p["group"] == "ready" and now - p["since"] >= HOURS * 3600)
-                    or _last(holds, p))]
+                    or (_last(holds, p) or {}).get("kind") == "later")]
         return due, [p for p in report["prs"]
                      if p["state"] == "ready" and p["group"] == "ready" and not p["held"]]
 

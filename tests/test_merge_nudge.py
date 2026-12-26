@@ -245,14 +245,17 @@ def test_the_latest_hold_decides_whatever_head_it_was_made_on(tmp_path):
     nudge.hold("example-org/shop", 1, "a", "", None)  # released from a page still showing a
     assert held("b") is None and held("c") is None  # a push since does not revive the Not yet
     _look(nudge, _pr(1, head="b", since=19 * H))
-    assert sent[-1]["body"] == "#1 Change 1"  # back, however new its last commit
+    assert sent == [] and nudge.shown is None  # back under the usual twelve hours
+    _look(nudge, _pr(1, head="b"))
+    assert sent[-1]["body"] == "#1 Change 1"
     nudge.hold("example-org/shop", 1, "c", "Again", None)
     nudge.hold("example-org/shop", 1, "c", "", 30 * H)  # a Later over the Not yet, then a push
     assert held("c")["kind"] == "later" and held("d") is None
-    # Held and released name no head, so a daemon from before releases sees neither; a held
-    # one it saved still ends on a push.
-    assert {h["kind"]: h["head"] for h in merge_nudge.load(nudge.store, {})["holds"]} == {
-        "held": None, "released": None, "later": "c"}
+    # A held one names no head, so a daemon from before releases ignores it, and a held one it
+    # saved still ends on a push; to it a release, on its head, is a Later already over.
+    holds = merge_nudge.load(nudge.store, {})["holds"]
+    assert {h["kind"]: h["head"] for h in holds} == {"held": None, "released": "a", "later": "c"}
+    assert [h["until"] == h["at"] for h in holds if h["kind"] == "released"] == [True]
     merge_nudge.save(nudge.store, {"holds": [{"pr": "example-org/shop#1", "head": "a",
                                               "reason": "no", "at": 0, "until": None,
                                               "kind": "held"}]})

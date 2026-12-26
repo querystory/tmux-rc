@@ -202,7 +202,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   }
   function render() {
     const want = wanted && data?.prs.find((p) => p.url === wanted && p.state === "ready");
-    if (want || (data?.complete && reads > wantedAt)) wanted = null; // a PR gone from Ready since the tap opens nothing
+    if (want || (data?.complete && !data.failed && reads > wantedAt)) wanted = null; // a PR gone from Ready since the tap opens nothing
     if (want) { input.value = ""; entries.reveal(`page ${want.url}`); holding.has(want.url) || holding.set(want.url, { kind: "held", head: want.head }); }
     const old = new Map(nodes), query = input.value.trim(), found = data ? find(data.prs.toSorted(SORTS[sort.value][1]), query, (p) => { const live = pane(p.pane); return live ? paneName(live) : ""; }) : [];
     if (query && !folded) { folded = folds.map((d) => d.open); for (const d of folds) d.open = true; } // a match is never behind a fold
