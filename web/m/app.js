@@ -944,6 +944,7 @@ addEventListener("message", (e) => {
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
+  if (typeof e.data?.hash === "string" && e.source === shown?.contentWindow) shown.hash = e.data.hash; // and what it gives back
   if (typeof e.data?.selected === "string" && e.source === shown?.contentWindow) { shown.quote = quoteOf(e.data.selected); paintViewerForm(); } // its Quote chip: that document's
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
@@ -982,15 +983,17 @@ const viewer = $("scratch-viewer");
 // Not sooner: WebKit (Safari) applies the attribute to the navigation under way, the page's own.
 // A page that reloads itself (a placeholder, an updating page: scratch_ask.js says so as it does)
 // gets a fresh frame at the page opened, whose first load runs its script again. So does a reload
-// for an update (checkUpdate), scrolled as it was.
+// for an update (checkUpdate), scrolled as it was and, a page that says its hash (a mock's
+// options), told it again.
 function viewerFrame(href, title) {
-  const old = viewer.querySelector("iframe"), scrolled = old?.src === new URL(href, location.href).href && old.scrolled; // the same page only
+  const old = viewer.querySelector("iframe"), { scrolled, hash } = old?.src === new URL(href, location.href).href ? old : {}; // the same page only
   old?.remove();
   const frame = Object.assign(document.createElement("iframe"), { src: href, title, onload() {
     if (++this.loads > 1) { viewerTo = null; paintViewerForm(); return; }
     this.sandbox = "allow-popups allow-popups-to-escape-sandbox";
     if (typeof scrolled === "number") this.contentWindow.postMessage({ scroll: scrolled }, "*"); // scratch_markdown.OUT
-  }, loads: 0, scrolled });
+    if (hash) this.contentWindow.postMessage({ hash }, "*"); // scripts/mock/harness.js
+  }, loads: 0, scrolled, hash });
   frame.addEventListener("load", tellScratch); frame.addEventListener("load", loadRecent); // the visit is in by its load
   $("viewer-form").before(frame); paintViewerForm(); // its Quote chip is the old document's
   viewerVersion = null; paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update

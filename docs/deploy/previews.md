@@ -245,11 +245,13 @@ variant scripts on every reload: that is the loop for writing a variant, on this
 - On a desktop, a frame is the app at exactly the chosen width, at 100%, scrolling
   sideways if the window is narrower. Two options sit side by side only when both fit at
   that width; otherwise ← and → flip between them.
-- On a phone (narrower than 700px) the app fills the screen as the phone would show it,
-  and the controls start folded into the pill. Unfolded, they are one row of menus
-  (option, view, each state) with no width choices, and a swipe moves between options. A
-  mock with one variant shows no option menu, and each variant's description sits in the
-  Note panel.
+- On a phone (narrower than 700px) the app fills the screen under a row of the options, each a
+  button that is always in sight: a menu closes when the page reloads under it, and its choices
+  were a tap away from being seen. The other controls start folded into the pill; unfolded, they
+  are one row of menus (view, each state) with no width choices. A swipe moves between options
+  too. A mock with one variant shows no buttons, and each variant's description sits in the
+  Note panel. When the scratch viewer reloads a mock for an update, the option, view and states
+  you had picked stay: the harness tells the viewer its hash, and gets it back after the reload.
 - `h`, or the Hide button, folds the controls into a small pill, remembered per page, so
   what is left is the app alone. A mock opens in light whatever the browser prefers; the
   light/dark toggle swaps in the other theme's snapshot.

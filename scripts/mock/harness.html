@@ -38,7 +38,11 @@ body.hidden #bar, body.hidden figcaption { display:none; }
 #note .close { position:sticky; top:12px; float:right; }
 #note code, #note pre { font:12px ui-monospace, SFMono-Regular, Menlo, monospace; }
 #note-desc { color:var(--muted); margin-right:80px; } /* clear of the floating Close */
-/* A phone shows the app full screen, with one compact row at the foot: no widths, no A/B. */
+/* A phone shows the app under a row of its options, each a button always in sight, and one
+   compact row of the other choices at the foot: no widths, no A/B. */
+body:not(.phone) #options, #options:empty { display:none; }
+#options { flex:none; display:flex; gap:6px; padding:8px; overflow-x:auto; border-bottom:1px solid var(--line); background:var(--surface); }
+body.phone #options button { flex:1 0 auto; min-height:44px; }
 body.phone #bar { order:1; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; gap:6px; padding:6px 8px calc(6px + env(safe-area-inset-bottom)); border:0; border-top:1px solid var(--line); }
 body.phone #bar h1, body.phone .desktop, body.phone figcaption, body.phone .ctl > b { display:none; }
 body.phone :is(button, select) { flex:none; min-height:32px; font-size:13px; }
@@ -48,6 +52,7 @@ body.phone #pill { bottom:calc(76px + env(safe-area-inset-bottom)); } /* above t
 </style>
 </head>
 <body>
+<nav id="options" aria-label="Option"></nav>
 <header id="bar">
   <h1 id="title"></h1>
   <span class="ctl" id="variants"></span>

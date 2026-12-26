@@ -81,9 +81,9 @@ function boot(M) {
   const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* sandboxed: no storage */ } return v; };
   const key = (k) => `mock:${location.pathname}:${k}`;
   const phone = matchMedia("(max-width: 699px)");
-  const q = new URLSearchParams(location.hash.slice(1));
+  const read = (hash) => new URLSearchParams(hash.slice(1)), q = read(location.hash);
   const names = M.variants.map((v) => v.name);
-  const s = {
+  const parse = (q) => ({
     v: [q.get("v") || names[0], q.get("b") || names[1] || names[0]],
     view: q.get("view") || M.views[0].name,
     width: +q.get("w") || widest(M.widths, innerWidth),
@@ -92,7 +92,8 @@ function boot(M) {
     // A phone starts on the app alone, controls folded into the pill.
     hidden: (q.get("hide") ?? store(key("hidden")) ?? (phone.matches ? "1" : "0")) === "1",
     state: Object.fromEntries((M.states || []).map((st) => [st.name, q.get(`s.${st.name}`) ?? st.default ?? st.options[0][0]])),
-  };
+  });
+  const s = parse(q);
   let once = {}; // state a frame asked for its next render only (a toast, a sheet left open)
   const variant = (name) => M.variants.find((v) => v.name === name) || M.variants[0];
   const label = (v) => phone.matches && v.short || v.label; // a phone's chips and pill stay small
@@ -174,7 +175,8 @@ function boot(M) {
     document.body.classList.toggle("phone", phone.matches);
     document.body.classList.toggle("hidden", s.hidden);
     document.documentElement.classList.toggle("light", s.theme === "light");
-    choice($("#variants"), "Variant", M.variants.map((v) => [v.name, label(v), v.description]), s.v[0], (v) => set({ v: [v, s.v[1]] }));
+    choice($("#variants"), "Variant", phone.matches ? [] : M.variants.map((v) => [v.name, v.label, v.description]), s.v[0], (v) => set({ v: [v, s.v[1]] }));
+    for (const b of $("#options").children) b.ariaPressed = String(b.dataset.v === s.v[0]);
     choice($("#views"), "View", M.views.map((v) => [v.name, v.label]), s.view, (view) => set({ view }));
     $("#states").replaceChildren(...(M.states || []).map((st) => {
       const el = Object.assign(document.createElement("span"), { className: "ctl" });
@@ -209,13 +211,14 @@ function boot(M) {
     once = { ...next };
     set({ view: M.views.some((x) => x.name === view) ? view : s.view, theme: theme || s.theme, state: { ...s.state, ...state } });
   };
-  addEventListener("message", (e) => e.data?.mock ? go(e.data.mock) : onKey(e.data?.mockKey));
+  addEventListener("message", (e) => e.data?.hash && e.source === parent ? set(parse(read(e.data.hash))) : e.data?.mock ? go(e.data.mock) : onKey(e.data?.mockKey));
   addEventListener("keydown", (e) => { if (!e.target.closest("select")) onKey(e.key); });
   // The hash carries the whole state, so a link (or a reload, where storage is sandboxed off) reopens it.
   function writeHash() {
     const hash = new URLSearchParams({ v: s.v[0], b: s.v[1], view: s.view, w: s.width, ab: +s.ab, theme: s.theme, hide: +s.hidden, note: +$("#note").open,
       ...Object.fromEntries(Object.entries(s.state).map(([k, v]) => [`s.${k}`, v])) });
     try { history.replaceState(null, "", `#${hash}`); } catch { location.replace(`#${hash}`); } // an opaque origin may refuse the first
+    if (parent !== window) parent.postMessage({ hash: `#${hash}` }, "*"); // the scratch viewer gives it back after a reload (viewerFrame)
   }
   // A modal dialog: it takes focus, traps it, closes on Escape and hands focus back to Note.
   $("#note").onclose = () => { $("#note-btn").ariaExpanded = "false"; writeHash(); };
@@ -226,6 +229,12 @@ function boot(M) {
   $("#theme").onclick = () => set({ theme: s.theme === "light" ? "dark" : "light" });
   $("#hide").onclick = $("#pill").onclick = () => set({ hidden: !s.hidden });
   $("#title").textContent = document.title = M.title;
+  // A phone's options: buttons made once, so no render or reload shuts a menu under the finger.
+  if (names.length > 1) $("#options").append(...M.variants.map((v) => {
+    const b = Object.assign(document.createElement("button"), { textContent: v.short || v.label, onclick: () => set({ v: [v.name, s.v[1]] }) });
+    b.dataset.v = v.name;
+    return b;
+  }));
   if (q.get("note") === "1") $("#note-btn").click(); // never empty: it always holds the description
   phone.addEventListener("change", render);
   addEventListener("resize", () => {
