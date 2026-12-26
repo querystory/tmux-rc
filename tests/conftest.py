@@ -61,6 +61,7 @@ def _vertex_project(monkeypatch, tmp_path):
     # every real transcript, for seconds, as CI (which has neither) never does.
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "agent-history"))
     monkeypatch.setenv("TMUXRC_AGENT_HISTORY", "/nonexistent")
+    monkeypatch.setenv("TMUXRC_THUMB_BROWSER", "/nonexistent")  # nor a Chromium per thumbnail
 
 
 @pytest.fixture(autouse=True)
