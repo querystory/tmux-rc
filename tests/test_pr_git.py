@@ -81,17 +81,25 @@ def test_a_conflict_a_stack_and_whose_commit_was_last(clone):
     clone("merge", "-q", "--no-edit", "main", date="2026-01-04T00:00:00Z")
     clone("update-ref", "refs/remotes/origin/bed", "HEAD")
     _, got = _facts(clone)
-    assert got["wrote_at"] == 1767312000.0  # merging its base in writes nothing of its own
+    # Merging its base in writes nothing of its own.
+    assert got["own"] == [1767312000.0] == [got["wrote_at"]]
     (clone.copy / "b.py").write_text("changed in the merge\n")
     clone("commit", "-q", "-a", "--amend", "--no-edit", date="2026-01-05T00:00:00Z")
     clone("update-ref", "refs/remotes/origin/bed", "HEAD")
-    assert _facts(clone)[1]["wrote_at"] == 1767571200.0  # but a merge that changes it does
+    own = [1767571200.0, 1767312000.0]
+    assert _facts(clone)[1]["own"] == own  # but a merge that changes it does
+    clone("checkout", "-q", "main")
+    clone.commit("main", {"c.py": "c\n"})
+    clone("checkout", "-q", "bed")
+    clone("merge", "-q", "--no-edit", "main", date="2026-01-05T12:00:00Z")
+    clone("update-ref", "refs/remotes/origin/bed", "HEAD")
+    assert _facts(clone)[1]["own"] == own  # and a second clean one of its base still nothing
     clone("checkout", "-q", "-b", "topic", "main")
     clone.commit("topic", {"t.py": "t\n"}, date="2026-01-06T00:00:00Z")
     clone("checkout", "-q", "bed")
     clone("merge", "-q", "--no-edit", "topic", date="2026-01-07T00:00:00Z")
     clone("update-ref", "refs/remotes/origin/bed", "HEAD")
-    assert _facts(clone)[1]["wrote_at"] == 1767744000.0  # and so does a clean one of another
+    assert _facts(clone)[1]["own"] == [1767744000.0, *own]  # a clean one of another does
     clone.commit("top", {"a.py": "8\n2\n3\n"})
     assert _facts(clone, "top", "bed")[1]["stacked"]
     clone("checkout", "-q", "main")

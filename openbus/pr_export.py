@@ -105,6 +105,16 @@ def to_fix(text: str) -> bool:
     return not (summaries and all(_clean(*summary) for summary in summaries))
 
 
+def finding(text: str) -> dict | None:
+    """A review comment that is a qs-review finding: "**[P2] Its title**", then why. None for any
+    other comment."""
+    head, _, why = text.replace("\r\n", "\n").partition("\n")
+    level, _, title = head.removeprefix("**[").removesuffix("**").partition("] ")
+    if not (head.startswith("**[") and head.endswith("**") and level in (*LEVELS, "P3") and title):
+        return None
+    return {"level": level, "title": title[:200], "text": why.strip()[:2000]}
+
+
 def bot(login: str) -> bool:
     return login in BOTS or login.endswith("[bot]")
 
@@ -505,7 +515,8 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
                 "threads": None if int(total or 0) and not resolved
                 else int(total or 0) - int(resolved or 0),
                 "asked": json.loads(r["pr_requested_reviewers"] or "[]"),
-                "decision": r["pr_review_decision"] or None, "reviews": [], "moved": None}
+                "decision": r["pr_review_decision"] or None, "reviews": [], "findings": [],
+                "moved": None}
     # Activity names its repository without its owner; its link has both. Where it has no link,
     # a name two PRs of the export share is no one's: another's approval could make one Ready.
     by_name = {(repo.rpartition("/")[2], number): pr for (repo, number), pr in prs.items()
@@ -520,7 +531,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
             "repo_name", "parent_type", "parent_number", "event_type", "actor", "event_at",
             "detail", "text", "url"))
         for r in rows:
-            if r[event] not in ("reviewed", "commented") or r[kind] != "pr" \
+            if r[event] not in ("reviewed", "commented", "review_commented") or r[kind] != "pr" \
                     or not r[number].isdecimal():
                 continue
             n, full = int(r[number]), r[url].split("/")[3:5]
@@ -535,6 +546,10 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
                 pr["reviews"].append({"who": r[actor], "said": r[detail], "at": when(r[stamp]),
                                       "round": round_, "impact": round_ and impact(r[text]),
                                       "fix": round_ and to_fix(r[text])})
+            elif r[event] == "review_commented":
+                if found := finding(r[text]):
+                    pr["findings"].append({**found, "who": r[actor], "at": when(r[stamp]),
+                                           "path": r[detail], "url": r[url]})
             elif bot(r[actor]) and r[text].startswith(CI_SHOTS):  # edited in place on a push
                 pr["moved"] = moved(r[text])
     for pr in prs.values():

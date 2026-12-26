@@ -437,3 +437,12 @@ def test_a_number_the_export_passed_is_ruled_out(bucket):
     assert bucket.export.ruled_out(garden, 1)
     assert not bucket.export.ruled_out(garden, 2)
     assert not bucket.export.ruled_out("example-org/unknown", 1)
+
+
+@pytest.mark.parametrize(("text", "found"), [
+    ("**[P2] Water the new bed**\n\nIt dries out by noon.",
+     {"level": "P2", "title": "Water the new bed", "text": "It dries out by noon."}),
+    ("**[P3] Label the rows**", {"level": "P3", "title": "Label the rows", "text": ""}),
+    ("Looks good to me.", None), ("**[P9] Not a level**\n\nwhy", None), ("**[P1] **", None)])
+def test_a_finding_is_a_comment_headed_by_its_level(text, found):
+    assert pr_export.finding(text) == found
