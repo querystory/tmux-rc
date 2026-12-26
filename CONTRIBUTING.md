@@ -81,8 +81,8 @@ the diff, the checks pass, and you can answer review questions about it.
 
 ## Review
 
-Open the PR as a draft. Mark it ready once the checks pass, its review comes back clean and
-every thread is resolved. It then gets a maintainer's read. Reply to each thread with the fix or a reason to
+Open the PR as a draft and review the diff yourself, with whatever reviewer you use. Mark it
+ready once the checks pass, that review comes back clean and every thread is resolved. It then gets a maintainer's read. Reply to each thread with the fix or a reason to
 decline: nothing merges with unaddressed comments. Changes we want on top of yours (a
 rename, a toggle, polish) go in a follow-up PR after yours lands, not in a rewrite.
 
