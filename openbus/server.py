@@ -2718,8 +2718,9 @@ def _move(pane_id: str, body: MoveBody, request: Request):
             def busy(sid):
                 return accounts.running(replace(s, harness=to, root=target, session_id=sid),
                                         target)
+            logs = agent_move.transcripts(s)  # the ones the note names too
             moved = replace(s, harness=to, root=target, session_id=agent_move.move(
-                s, to, target, cwd, shutil.which(agent, path=path) or agent, path, busy))
+                s, to, target, cwd, shutil.which(agent, path=path) or agent, path, busy, logs))
         elif not body.resume_existing:
             copied = accounts.copy_session(s, target, replace=body.replace)
         elif not accounts.resumable(accounts.confined(accounts.files(s, target), target)):
@@ -2735,7 +2736,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _audit(request, "move_session", pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise HTTPException(500, "the session could not be copied: nothing was kept") from e
     argv = [*accounts.RESUME[to], moved.session_id,
-            *([agent_move.note(s, cwd, path)] if to != s.harness else [])]  # its first message
+            *([agent_move.note(s, cwd, path, logs)] if to != s.harness else [])]  # first message
     try:  # the copy stays: the session can still be resumed there by hand
         new = tmux.new_window(pane.session, f"{agent} on {profile['name']}"[:40],
                               accounts.command(to, profile["dir"], argv), cwd=cwd)

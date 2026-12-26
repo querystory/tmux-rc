@@ -373,8 +373,10 @@ def test_the_note_names_the_copy_that_was_moved(tmp_path):
                        _turn({"type": "tool_use", "id": "1", "name": call}, role="assistant"))
         os.utime(log, (n, n))
     s = expunge.Session("claude", TID, root, tmp_path, 0, "")
-    assert agent_move.transcripts(s) == [log]
-    note = _note(s, tmp_path)
+    moved = agent_move.transcripts(s)
+    assert moved == [log]
+    os.utime(root / "projects/old-dir" / log.name)  # written to after the import
+    note = agent_move.note(s, str(tmp_path), None, moved)
     assert "new-dir" in note and "Bash" in note and "old-dir" not in note and "Grep" not in note
 
 

@@ -42,11 +42,12 @@ FILES, CALLS, LINE, PATHS = 20, 5, 200, 4096  # changed files; open calls; chara
 
 
 def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | None,
-         busy: Callable[[str], bool]) -> str:
+         busy: Callable[[str], bool], logs: list[Path] | None = None) -> str:
     """Carry session `s` to agent `to` on the account at `target`; the new session's id.
     `agent` is the target's executable, run on `path` (the tmux session's PATH); `busy`
-    says whether a thread id is running on the target (an earlier move's, appended to)."""
-    if not (logs := transcripts(s)):
+    says whether a thread id is running on the target (an earlier move's, appended to).
+    `logs`: the transcripts() already chosen, for the note to name the same."""
+    if not (logs := transcripts(s) if logs is None else logs):
         raise LookupError("this session has no transcript to move yet")
     if to == "codex":
         return to_codex(logs[0], agent, target, cwd, path, busy)
@@ -70,13 +71,14 @@ def transcripts(s: Session) -> list[Path]:
     return logs
 
 
-def note(s: Session, cwd: str, path: str | None) -> str:
+def note(s: Session, cwd: str, path: str | None, logs: list[Path] | None = None) -> str:
     """The moved session's first message: what carried over from `s`, where its full transcript
     is, how `cwd` stands in git (run on `path`), and to check and then wait, as the old pane may
     still be at work there. It goes on a command line, which any local user can read: paths,
     git's file names and tool names, never the conversation. The source's id is only ever inside
-    a path, as a whole argument would read as that session running (accounts.running)."""
-    logs, agent = _logs(s), NAMES[s.harness]  # none, if the session was deleted since it was read
+    a path, as a whole argument would read as that session running (accounts.running). `logs`:
+    the ones moved; else none, if the session was deleted since it was read."""
+    logs, agent = _logs(s) if logs is None else logs, NAMES[s.harness]
     shown = logs[:]
     while len(shown) > 1 and len(os.fsencode("\n".join(map(str, shown)))) > PATHS:
         del shown[0]
