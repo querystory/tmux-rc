@@ -205,8 +205,10 @@ def test_the_decisions_are_the_bullets_under_their_heading():
                "##\tNext\n\n- No")
     assert pr_export.decided(wrapped) == ["Kept it #12 tracks it.", "Named it"]
     inner = ("### Decided without asking\n\n- Kept it\n\n    ## Details\n\n    Until June.\n\n"
-             "- #12 tracks it\n")
+             "- #12 tracks it\n\n[TOC]\n")
     assert pr_export.decided(inner) == ["Kept it Details Until June.", "#12 tracks it"]
+    numbered = "### Decided without asking\n\n1. #12 tracks it\n"
+    assert pr_export.decided(numbered) == ["#12 tracks it"]
     many = "### Decided without asking\n\n" + "".join(f"- Choice {n}\n" for n in range(12))
     assert pr_export.decided(many)[-1] == "2 more in its description"
     assert pr_export.decided("Beds water at dawn.") == []

@@ -259,7 +259,7 @@ class _Decided(HTMLParser):
     heading outside a list ends it, and a nested list stays with the item it is in."""
 
     HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
-    HIDES = ("blockquote", "div", "sup", "pre", "a")  # div, sup, a: callout, footnote, ¶ link
+    HIDES = ("blockquote", "div", "sup", "pre", "a")  # div: callout, footnotes or contents
 
     def __init__(self):
         super().__init__()
@@ -269,7 +269,7 @@ class _Decided(HTMLParser):
         if tag in self.HIDES:
             got = {k: v or "" for k, v in attrs}
             self.hidden.append(tag in ("blockquote", "pre") or got.get("id", "").startswith(
-                "fnref") or bool({"footnote", "admonition", "headerlink"}
+                "fnref") or bool({"footnote", "admonition", "headerlink", "toc"}
                                  & set(got.get("class", "").split())))
         elif any(self.hidden):
             return
@@ -358,12 +358,13 @@ class _Opening(HTMLParser):
 
 @lru_cache(maxsize=256)  # the export is read again on each change, mostly the same bodies
 def _html(body: str) -> str:
-    """A description as scratch renders Markdown, but a line that opens with # and no space
-    ("#123 tracks it") is prose, as on GitHub, not a heading."""
+    """A description as scratch renders Markdown, but a line (or list item) that opens with #
+    and no space ("#123 tracks it") is prose, as on GitHub, not a heading."""
+    marks = " \t-*+.)0123456789"  # indentation and list markers
     return scratch_markdown.convert("\n".join(
         line[:len(line) - len(bare)] + "\\" + bare
         if bare.startswith("#") and bare.lstrip("#")[:1] not in ("", " ", "\t") else line
-        for line, bare in ((line, line.lstrip(" \t-*+")) for line in body.splitlines())))[1]
+        for line, bare in ((line, line.lstrip(marks)) for line in body.splitlines())))[1]
 
 
 def summary(body: str) -> str:
