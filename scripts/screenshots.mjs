@@ -282,6 +282,16 @@ function closeUp(session) {
   };
 }
 
+// The same fleet on a hub with peers (TMUXRC_DEMO_PEERS=1, demo_fleet.PEER_ROWS): lab's panes
+// wear its chip, gpu is offline, and the filter menu and the graph's lens add Machine.
+const PEERS = [
+  ["machines-wide-list", WIDE, "light", "#pane=%2509"],
+  ["machines-wide-filter", WIDE, "dark", "", (page) => page.click("#side-filter-picker summary")],
+  ["machines-wide-filtered", WIDE, "light", "#mach=lab"],
+  ["machines-wide-graph", WIDE, "light", "#view=graph", async (page) => { const lens = page.locator('.fg-lenses [data-lens="machine"]'); if (await lens.count()) await lens.click(); }], // a base without the lens shoots the graph as is
+  ["machines-mobile-list", PHONE, "light", ""],
+  ["machines-mobile-list-dark", PHONE, "dark", ""],
+];
 // Three agents missing (TMUXRC_DEMO_MISSING): New session's Try another agent, folded, then open on
 // one agent's install command.
 const MISSING = [
@@ -583,6 +593,7 @@ try {
   demos.push([SHOTS, await startDemo(tree)]); // each pushed as it starts, so a later failure closes it
   demos.push([TWO_ACCOUNTS, await startDemo(tree, { TMUXRC_DEMO_ACCOUNTS: "2" })]);
   demos.push([GRAPH, await startDemo(tree, { TMUXRC_DEMO_GRAPH: "1" })]);
+  demos.push([PEERS, await startDemo(tree, { TMUXRC_DEMO_PEERS: "1" })]);
   demos.push([MISSING, await startDemo(tree, { TMUXRC_DEMO_MISSING: "omp,freehand,gemini" })]);
   for (const [shots, demo] of demos) for (const [name, viewport, colorScheme, hash, step, crop] of shots) {
     const speaking = name === "website-voice" || name === "website-voice-phone";

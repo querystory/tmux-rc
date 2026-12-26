@@ -73,6 +73,7 @@ if os.environ.get("TMUXRC_PREFER_IPV4", "1") != "0":
         _getaddrinfo(*a, **kw), key=lambda info: info[0] != socket.AF_INET
     )
 
+import httpx  # noqa: E402
 from fastapi import FastAPI, HTTPException, Query, Request, UploadFile  # noqa: E402
 from fastapi.responses import (  # noqa: E402
     HTMLResponse,
@@ -98,6 +99,7 @@ from . import (  # noqa: E402
     handoff,
     mentions,
     merge_nudge,
+    peer_auth,
     plan_usage,
     pr_export,
     pull_requests,
@@ -121,7 +123,7 @@ from .classify import _host_tool, picker_digest, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
-from .peers import Fleet, PeerProxy  # noqa: E402
+from .peers import Fleet, PeerProxy, merge_accounts, merge_usage, rename_accounts  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .pr_lines import PrLines  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
@@ -646,6 +648,11 @@ async def lifespan(app: FastAPI):
         accounts.store_path().with_name("pr-tracked.json"), _REPO_ROOT, pr_export.shared())
     app.state.pr_lines = PrLines()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
+    if app.state.fleet:  # a page that lands on a peer notifies here, where the phone subscribed
+        app.state.fleet.scratch_root = scratch.configured()  # its own folders stay its own
+        # Refused only by a full queue: with no device subscribed there is no one to retry for.
+        app.state.fleet.announce = lambda message, sender=app.state.push.sender: (
+            sender.send(message) or not sender.store.subscriptions())
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
              asyncio.create_task(side_by_side.run(app.state.watcher, names)),
@@ -989,16 +996,25 @@ def put_goal(body: GoalBody, request: Request):
 
 
 @app.get("/api/usage")
-def get_usage(past: float = 0):
+async def get_usage(past: float = 0):
     """Each Claude, Codex, Antigravity and Gemini CLI account's plan windows, trend and
     projection; with ?past=<days>, the windows that ended in those days too (the usage
-    view's sawtooth)."""
+    view's sawtooth). With peers, theirs too: one meter per login, however many machines it
+    runs on (peers.merge_usage)."""
     usage = getattr(app.state, "usage", None)
     # A spent agy login's way on: the launcher that signs agy in by gcloud ADC, if one is set up.
     first = {e["label"]: e for e in reversed(_launchers())}  # new_window's lookup: first wins
     adc = next((label for label, e in first.items() if _adc_launcher(e["command"])), None)
-    return {"accounts": [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
-                         for a in (usage.report(past=past) if usage else [])]}
+    local = [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
+             for a in (await asyncio.to_thread(usage.report, past=past) if usage else [])]
+    if not (fleet := getattr(app.state, "fleet", None)):
+        return {"accounts": local}
+    mine, theirs, used = await asyncio.gather(asyncio.to_thread(_local_accounts),
+                                              fleet.fetch("/api/accounts"),
+                                              fleet.fetch("/api/usage", past=past))
+    merged = merge_accounts(mine, theirs)
+    return {"accounts": merge_usage(merged, local, {
+        name: doc.get("accounts", []) for name, doc in used.items()})}
 
 
 def _adc_launcher(command: str) -> bool:
@@ -1159,8 +1175,11 @@ async def get_state(v: int | None = None, bg: int | None = None):
         "prefix": tmux.prefix_key(),  # compatibility fallback for older clients/peers
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
         "host": host,
-        "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
-        "scratch_rev": push.recent_rev if push else "",  # Recent scratch's: changed, read it again
+        # The pages that landed last (push.py), on any machine.
+        "scratch": sorted([*(push.news if push else []), *(fleet.news() if fleet else [])],
+                          key=lambda n: n["at"]),
+        # Recent scratch's, on any machine: changed, read it again
+        "scratch_rev": (push.recent_rev if push else "") + (fleet.scratch_rev() if fleet else ""),
         "nudge": app.state.nudge.shown,  # the Ready PRs that have waited (merge_nudge.py)
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
@@ -2109,11 +2128,21 @@ def _single_pane(refuse, what: str):
         refuse(409, f"single-pane mode (TMUXRC_TARGET) cannot show {what}")
 
 
-@app.get("/api/accounts")
-def get_accounts():
-    """The agent accounts (accounts.py), the panes on each, and sessions' defaults."""
+def _local_accounts() -> dict:
     watcher = app.state.watcher
     return accounts.report(list(watcher.states), watcher.pane_birth)
+
+
+@app.get("/api/accounts")
+async def get_accounts():
+    """The agent accounts (accounts.py), the panes on each, and sessions' defaults. With
+    peers, theirs merged in: one login on two machines is one account (peers.merge_accounts)."""
+    fleet = getattr(app.state, "fleet", None)
+    if not fleet:
+        return await asyncio.to_thread(_local_accounts)
+    mine, theirs = await asyncio.gather(asyncio.to_thread(_local_accounts),
+                                        fleet.fetch("/api/accounts"))
+    return merge_accounts(mine, theirs)
 
 
 @app.post("/api/accounts")
@@ -3441,6 +3470,7 @@ if DOCS_MOUNTED:
 # Only an explicitly configured dir is served — there is no default — because whatever
 # lands in it is published to everyone the tunnel admits. Mocks worth keeping belong in
 # docs-site/static/mocks/ instead, which ships with the docs at /docs/mocks/.
+RECENT = 5  # rows in the ☰ drawer's Recent, and its scratch
 _scratch_dir = scratch.configured()
 if _scratch_dir:
     def _who() -> tuple:
@@ -3450,6 +3480,9 @@ if _scratch_dir:
         states = list(watcher.states)
         return (states, accounts.report(states, watcher.pane_birth)["profiles"],
                 WEB_DIR / "m" / "style.css", lambda entry: live.running_pane(entry, watcher))
+
+    def _fleet() -> Fleet | None:
+        return getattr(app.state, "fleet", None)
 
     def _republish(item: dict) -> None:
         scratch_publish.ready(Path(_scratch_dir), item["name"], WEB_DIR, app.state.push.sender.send)
@@ -3462,16 +3495,40 @@ if _scratch_dir:
 
     @app.get("/api/panes/{pane_id}/scratch")
     def pane_scratch(pane_id: str) -> list[dict]:
-        """The scratch pages this pane's session made, for its overview's Links."""
+        """The scratch pages this pane's session made, for its overview's Links. A peer's
+        pane is asked of that peer (PeerProxy)."""
         if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
             raise HTTPException(503, "the daemon is starting; try again")
         states, profiles, _style, pane_of = _who()
         return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
 
+    @app.get("/api/scratch")
+    def scratch_cards(pages: bool = True) -> dict:
+        """The gallery as data, for a hub that shows this machine's pages beside its own
+        (peers.Fleet.scratch); `pages=0`, only the tag its open gallery's check compares."""
+        if not pages:
+            return {"tag": scratch.tag(_scratch_listing(),
+                                       list(app.state.watcher.states))}
+        return scratch.cards(Path(_scratch_dir), *_who(), _sidecars, listed=_scratch_listing())
+
     def _scratch_listing(*, archived: bool = False) -> list[dict]:
         if idx := _scratch_index():
             return idx.listing(archived=archived)
         return scratch.listing(Path(_scratch_dir), archived=archived)
+
+    @app.get("/api/scratch/recent")
+    def scratch_recent(visit: Annotated[list[str], Query()] = (),
+                       n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
+        """The pages here last changed, or opened on the hub that asks (`visit`, each
+        `<when>:<folder>`), for that hub's Recent (peers.Fleet.recent). Only read: no preview
+        or description is made for them, as the gallery's are."""
+        try:
+            visits = [(name, float(at)) for at, _, name in (v.partition(":") for v in visit)]
+        except ValueError:
+            visits = [("", math.nan)]
+        if not all(math.isfinite(at) for _, at in visits):
+            raise HTTPException(422, "a visit is <when>:<folder>")
+        return {"pages": _recent_scratch(n, visits)}
 
     @app.get("/scratch/", include_in_schema=False)
     async def scratch_listing(archived: str | None = None, seen: str | None = None) -> Response:
@@ -3481,50 +3538,86 @@ if _scratch_dir:
         sandbox of every /scratch/ page (no same origin, connect-src 'none'). Opening it
         to fetches would need CORS for the opaque origin "null", which every agent page
         shares, or the app's own origin, for a page that renders agent-written text."""
+        # Each peer's pages too (peers.Fleet.scratch), named lab:<folder>; not its archive.
         is_archived = archived is not None
+        fleet = None if is_archived else _fleet()
         if seen is not None:
+            tags = (await fleet.scratch(pages=False))[0] if fleet else []
             now = await asyncio.to_thread(lambda: scratch.tag(
                 _scratch_listing(archived=is_archived), list(app.state.watcher.states)))
-            return Response(None, 204) if seen == now else Response(
+            return Response(None, 204) if seen == scratch.merged(now, tags) else Response(
                 _PIXEL, media_type="image/gif")
+        tags, others = await fleet.scratch() if fleet else ([], [])
+        if others:  # their accounts as the hub names and colours them (peers.rename_accounts)
+            mine, theirs = await asyncio.gather(asyncio.to_thread(_local_accounts),
+                                                fleet.fetch("/api/accounts"))
+            others = rename_accounts(others, merge_accounts(mine, theirs), theirs)
         return HTMLResponse(await asyncio.to_thread(lambda: scratch.page(
             Path(_scratch_dir), *_who(), _sidecars,
             "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS,
             archived=is_archived, publishing=scratch_publish.configured(),
-            listed=_scratch_listing(archived=is_archived))))
+            listed=_scratch_listing(archived=is_archived),
+            others=others, tags=tags)))
 
     _PIXEL = bytes.fromhex("47494638396101000100000000002c00000000010001000002024401003b")
 
     class ScratchBody(BaseModel):
         action: Literal["archive", "unarchive", "delete", "publish", "unpublish"]
         names: list[str]
+        # Whose each name was as it was picked, "" the hub's: a folder made here since may
+        # have taken a peer's name. A name left out goes to whoever has it now.
+        machines: dict[str, str] = {}
+
+    def _act_here(action: str, names: list[str]) -> list[str]:
+        """Archive, unarchive, delete (from the archive), publish or unpublish this
+        machine's folders."""
+        root = Path(_scratch_dir)
+        if action.endswith("publish"):
+            if not scratch_publish.configured():
+                raise ValueError("publishing is not set up: TMUXRC_SCRATCH_PUBLISH")
+            return scratch_publish.act(root, action, names, WEB_DIR, app.state.push.sender.send)
+        # deleted, a published folder's copy goes too, unless a live one of its name has it
+        gone = {n for n in names if action == "delete" and scratch_publish.hosted(
+            n) and not (scratch.named(root, n, fresh=True) or {}).get("publish")}
+        done = scratch.act(root, action, names)
+        scratch_sidecars.forget(done)
+        for name in gone.intersection(done):
+            scratch_publish.later(lambda n=name: scratch_publish.unpublish(root, n), name,
+                                  app.state.push.sender.send)
+        return done
 
     @app.post("/api/scratch")
-    def scratch_act(body: ScratchBody, request: Request) -> dict:
-        """Archive, unarchive, delete (from the archive), publish or unpublish the gallery's
-        selected folders."""
-        publishing = body.action.endswith("publish")
-        if publishing and not scratch_publish.configured():
-            raise HTTPException(400, "publishing is not set up: TMUXRC_SCRATCH_PUBLISH")
+    async def scratch_act(body: ScratchBody, request: Request) -> dict:
+        """Act on the gallery's selected folders (_act_here); a peer's (lab:<folder>) on
+        that peer."""
+        fleet, mine, theirs = _fleet(), [], {}
+        for name in body.names:
+            machine = body.machines.get(name)
+            hit = fleet.folder(name) if fleet and machine is None else None
+            if machine and not (fleet and (hit := fleet.route(name)) and hit[0].name == machine):
+                raise HTTPException(400, f"{name[:120]!r} is not a page of {machine[:80]!r}")
+            if hit:
+                theirs.setdefault(hit[0].name, []).append(hit[1])
+            else:
+                mine.append(name)
         try:
-            root = Path(_scratch_dir)
-            if publishing:
-                done = scratch_publish.act(root, body.action, body.names, WEB_DIR,
-                                           app.state.push.sender.send)
-                _audit(request, f"scratch_{body.action}", "-", ",".join(done))
-                return {"done": done}
-            # deleted, a published folder's copy goes too, unless a live one of its name has it
-            gone = {n for n in body.names if body.action == "delete" and scratch_publish.hosted(
-                n) and not (scratch.named(root, n, fresh=True) or {}).get("publish")}
-            done = scratch.act(root, body.action, body.names)
-            scratch_sidecars.forget(done)
-            for name in gone.intersection(done):
-                scratch_publish.later(lambda n=name: scratch_publish.unpublish(root, n), name,
-                                      app.state.push.sender.send)
+            done = await asyncio.to_thread(  # none here: no archive made for a peer's pages
+                _act_here, body.action, mine) if mine or not theirs else []
         except (ValueError, PermissionError) as e:
             raise HTTPException(400, str(e)) from e
+        # A machine that fails leaves what the others did done: the reply says both, so the
+        # gallery reloads and Undo covers what was archived.
+        failed = {}
+        for machine, names in theirs.items():
+            try:
+                done += await fleet.scratch_act(fleet.peers[machine], body.action, names)
+            except (httpx.HTTPError, peer_auth.AuthError, ValueError) as e:
+                failed[machine] = str(e)
+        if failed and not done:
+            raise HTTPException(502, "Could not change a machine's scratch: " + "; ".join(
+                f"{m}: {why}" for m, why in failed.items()))
         _audit(request, f"scratch_{body.action}", "-", ",".join(done))
-        return {"done": done}
+        return {"done": done, **({"failed": failed} if failed else {})}
 
     @app.get("/api/scratch/{name}/pane")
     def scratch_maker(name: str, archived: bool = False) -> dict:
@@ -3608,37 +3701,45 @@ def _visited(kind: str, key: str) -> None:
         history.visit(kind, key)
 
 
-RECENT = 5  # rows in the ☰ drawer's Recent, and its scratch
-
-
 def _scratch_index() -> ScratchIndex | None:
     """The live ScratchIndex for `_scratch_dir` while the daemon's watcher is mounted."""
     idx = getattr(app.state, "scratch_index", None)
     return idx if idx is not None and _scratch_dir and idx.root == Path(_scratch_dir) else None
 
 
-def _recent_scratch(n: int = RECENT) -> list[dict]:
-    """The scratch pages last opened or changed, newest first (scratch.opened)."""
+def _recent_scratch(n: int = RECENT, seen: list[tuple[str, float]] | None = None) -> list[dict]:
+    """The scratch pages last opened (`seen`, else as History has it) or changed, newest first
+    (scratch.opened)."""
     if not _scratch_dir:
         return []
-    history = getattr(app.state, "history", None)
-    seen = history.visits("scratch") if history else []
+    if seen is None:
+        history = getattr(app.state, "history", None)
+        seen = history.visits("scratch") if history else []
     if idx := _scratch_index():
         return idx.opened(seen, n, app.state.watcher.states)
     return scratch.opened(Path(_scratch_dir), seen, n, app.state.watcher.states)
 
 
 @app.get("/api/recent")
-def recent(n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
+async def recent(n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
     """The ☰ drawer's Recent: the panes last opened and the scratch pages last opened or
-    changed, newest first, those still there. Read again as /api/state's scratch_rev moves."""
+    changed, newest first, those still there. Read again as /api/state's scratch_rev moves.
+    Each peer's pages too, from that peer's own (peers.Fleet.recent)."""
+    fleet = getattr(app.state, "fleet", None)
     history = getattr(app.state, "history", None)
     seen = history.visits if history else lambda _kind: []
-    watcher, server = app.state.watcher, tmux.server_uid()
-    alive = {pane_key(server, s["pane_id"], watcher.pane_birth(s["pane_id"])): s["pane_id"]
-             for s in watcher.states}
-    panes = [{"pane_id": alive[k], "at": at} for k, at in seen("pane") if k in alive]
-    return {"panes": panes[:n], "scratch": _recent_scratch(n)}
+
+    def mine() -> tuple[list, list]:
+        watcher, server = app.state.watcher, tmux.server_uid()
+        alive = {pane_key(server, s["pane_id"], watcher.pane_birth(s["pane_id"])): s["pane_id"]
+                 for s in watcher.states}
+        panes = [{"pane_id": alive[k], "at": at} for k, at in seen("pane") if k in alive]
+        return panes, _recent_scratch(n)
+    panes, pages = await asyncio.to_thread(mine)
+    if fleet:
+        visits = await asyncio.to_thread(seen, "scratch")
+        pages = sorted([*pages, *await fleet.recent(visits, n)], key=lambda p: -p["at"])[:n]
+    return {"panes": panes[:n], "scratch": pages}
 
 
 def _bind() -> tuple[str, int]:

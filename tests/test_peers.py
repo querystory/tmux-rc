@@ -82,6 +82,11 @@ def test_machine_query_and_body_addresses():
     assert str(seen[-1].url) == "http://lab.test:18030/api/launchers"
     client.post("/api/windows", json={"session": "lab:main", "launcher": "Claude"})
     assert json.loads(seen[-1].content) == {"session": "main", "launcher": "Claude"}
+    # A quota restart names its pane inside `replace`.
+    client.post("/api/windows", json={"session": "lab:main", "launcher": "Agy",
+                                      "replace": ["lab:%3", "41"]})
+    assert json.loads(seen.pop().content) == {"session": "main", "launcher": "Agy",
+                                              "replace": ["%3", "41"]}
     # The hub's own: no prefix, and the body it read to look still reaches the route.
     assert client.post("/api/windows", json={"session": "main"}).json() == {
         "local": {"session": "main"}}
@@ -106,7 +111,8 @@ def test_ids_in_bodies_and_killed_replies():
     # Two machines in one request: refused, not sent to either.
     for url, body in (("/api/panes/%253/rename", {"was": "lab:main"}),
                       ("/api/panes/lab%3A0.0/rename", {"session": "lab:work"}),
-                      ("/api/windows?machine=lab", {"session": "other:main"})):
+                      ("/api/windows?machine=lab", {"session": "other:main"}),
+                      ("/api/windows", {"session": "other:main", "replace": ["lab:%3", "41"]})):
         assert client.post(url, json=body).status_code == 400
     assert len(seen) == 2
 
@@ -262,3 +268,167 @@ def test_hold_wakes_on_either_machine_or_times_out():
     assert asyncio.run(local_change()) < 1  # a change here
     assert asyncio.run(held(asyncio.sleep(10), poke=peers.Fleet._bump)) < 1  # a peer's change
     assert 0.05 <= asyncio.run(held(asyncio.sleep(0.05))) < 1  # neither: the watcher's timeout
+
+
+# ── accounts and usage across machines ──────────────────────────────────────────
+
+def profile(dir_, name, identity, color=0, panes=(), **more):
+    return {"dir": dir_, "tilde": dir_.replace("/home/u", "~"), "provider": "claude", "name": name,
+            "color": color, "panes": list(panes), "signed_in": True, "default": False,
+            "identity": identity, "same_as": [], **more}
+
+
+HUB = {"profiles": [profile("/home/u/.claude", "Work", "aaa", 0, ["%1"], default=True),
+                    profile("/home/u/.claude-home", "Home", "bbb", 1, ["%2"])],
+       "sessions": {}, "shared": {"claude": {}}}
+LAB = {"profiles": [profile("/home/u/.claude-w", "Work", "aaa", 0, ["%3"]),  # the hub's login
+                    profile("/home/u/.claude", "Lab only", "ccc", 0, ["%4"], default=True)],
+       "sessions": {"": {"claude": "/home/u/.claude"}, "main": {"claude": "/home/u/.claude"},
+                    "exp": {"claude": "/home/u/.claude-w"}}}
+
+
+def test_same_login_on_two_machines_is_one_account():
+    merged = peers.merge_accounts(HUB, {"lab": LAB})
+    work, home, lab_only = merged["profiles"]
+    # Matched by identity, whatever its dir on lab: one account, both machines' panes.
+    assert (work["name"], work["panes"]) == ("Work", ["%1", "lab:%3"])
+    assert work["on"] == {"": "/home/u/.claude", "lab": "/home/u/.claude-w"}
+    assert work["also"] == ["lab:/home/u/.claude-w"]
+    assert home["on"] == {"": "/home/u/.claude-home"} and home["panes"] == ["%2"]
+    # A login only lab has is its own account, named and keyed for lab, in a free colour.
+    assert lab_only["dir"] == "lab:/home/u/.claude" and lab_only["tilde"] == "lab:~/.claude"
+    assert (lab_only["name"], lab_only["machine"]) == ("Lab only · lab", "lab")
+    assert lab_only["panes"] == ["lab:%4"]
+    assert lab_only["color"] == 2 and lab_only["default"] is False
+    assert lab_only["on"] == {"lab": "/home/u/.claude"}
+    # Each machine's standard dir, for a new window there that names no account.
+    assert (work["default_on"], home["default_on"], lab_only["default_on"]) == ([""], [], ["lab"])
+    # Sessions: lab's own defaults, prefixed; its global one (a new session there) as "lab:".
+    assert merged["sessions"] == {"lab:": {"claude": "lab:/home/u/.claude"},
+                                  "lab:main": {"claude": "lab:/home/u/.claude"},
+                                  "lab:exp": {"claude": "lab:/home/u/.claude-w"}}
+    assert merged["shared"] == HUB["shared"]
+
+
+def test_identity_not_name_or_dir_matches():
+    other = {"profiles": [profile("/home/u/.claude", "Work", "zzz", 0, ["%9"]),  # same name and dir
+                          profile("/home/u/.codex", "Codex", None, 0, ["%8"], provider="codex")]}
+    merged = peers.merge_accounts(HUB, {"gpu": other})
+    names = [p["name"] for p in merged["profiles"]]
+    assert names == ["Work", "Home", "Work · gpu", "Codex · gpu"]  # no identity: never merged
+    # Two peers on one login that the hub lacks share one account too.
+    merged = peers.merge_accounts(HUB, {"lab": LAB, "gpu": {"profiles": [
+        profile("/home/u/.claude-x", "Lab only", "ccc", 0, ["%5"])]}})
+    lab_only = merged["profiles"][2]
+    assert lab_only["panes"] == ["lab:%4", "gpu:%5"]
+    assert lab_only["also"] == ["gpu:/home/u/.claude-x"]
+    assert len(merged["profiles"]) == 3
+
+
+def test_two_dirs_on_one_login_on_a_peer_stay_apart():
+    # As the hub keeps its own two apart (accounts.same_as): each dir is named as it is.
+    lab = {"profiles": [profile("/home/u/.claude", "Work", "aaa", 0, ["%3"]),
+                        profile("/home/u/.claude-demo", "Demo", "aaa", 0, ["%4"])]}
+    work, _, demo = peers.merge_accounts(HUB, {"lab": lab})["profiles"]
+    assert work["on"] == {"": "/home/u/.claude", "lab": "/home/u/.claude"}
+    assert demo["dir"] == "lab:/home/u/.claude-demo"
+    assert demo["on"] == {"lab": "/home/u/.claude-demo"}
+    # A third machine on that login still joins the hub's account.
+    gpu = {"profiles": [profile("/home/u/.claude", "Work", "aaa", 0, ["%5"])]}
+    work = peers.merge_accounts(HUB, {"lab": lab, "gpu": gpu})["profiles"][0]
+    assert work["on"]["gpu"] == "/home/u/.claude"
+
+
+def test_an_offline_peer_leaves_the_hubs_accounts_as_they_are():
+    merged = peers.merge_accounts(HUB, {})
+    assert [p["panes"] for p in merged["profiles"]] == [["%1"], ["%2"]]
+    fleet = fleet_with(lambda r: pytest.fail("an offline peer is not asked"))
+    assert asyncio.run(fleet.fetch("/api/accounts")) == {}  # never answered: state is None
+
+
+def test_fetch_asks_each_online_peer_and_drops_a_failure():
+    def peer(request):
+        if request.url.host == "gpu.test":
+            return httpx.Response(500)
+        return httpx.Response(200, json={"profiles": [], "asked": request.url.path,
+                                         "past": request.url.params.get("past")})
+    fleet = peers.Fleet(peers.parse("lab=http://lab.test:1 gpu=http://gpu.test:1"))
+    fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(peer))
+    for p in fleet.peers.values():
+        p.state = STATE
+    assert asyncio.run(fleet.fetch("/api/usage", past=3)) == {
+        "lab": {"profiles": [], "asked": "/api/usage", "past": "3"}}
+
+
+def test_agys_launcher_and_credits_are_each_machines_own():
+    def agy(**kw):
+        return profile("/home/u/.gemini", "u@example.com", "ggg", 0, ["%7"],
+                       provider="antigravity") | kw
+    row = {"provider": "antigravity", "family": "Gemini", "dirs": ["/home/u/.gemini"],
+           "panes": ["%7"], "windows": [{"pct": 100}]}
+    merged = peers.merge_accounts({"profiles": [agy()]}, {"lab": {"profiles": [
+        agy(credits_off=True)]}})
+    assert merged["profiles"][0]["credits_off_on"] == ["lab"]
+    out, = peers.merge_usage(merged, [row], {"lab": [{**row, "adc": "Agy (gcloud)"}]})
+    assert (out["adc_on"], "adc" in out) == ({"lab": "Agy (gcloud)"}, False)
+    # The hub's launcher stays the hub's, and lab's reading in for the hub's keeps both.
+    out, = peers.merge_usage(merged, [{**row, "adc": "Mine", "windows": []}],
+                             {"lab": [{**row, "adc": "Theirs"}]})
+    assert out["adc_on"] == {"": "Mine", "lab": "Theirs"}
+
+
+def test_usage_is_one_meter_per_login():
+    merged = peers.merge_accounts(HUB, {"lab": LAB})
+    def row(d, panes):
+        return {"provider": "claude", "dirs": [d], "panes": panes, "windows": [{"pct": 10}]}
+    local = [row("/home/u/.claude", ["%1"]), row("/home/u/.claude-home", ["%2"])]
+    lab = [row("/home/u/.claude-w", ["%3"]), row("/home/u/.claude", ["%4"])]
+    out = peers.merge_usage(merged, local, {"lab": lab})
+    # lab's Work meter is the hub's (one plan): dropped, its pane joins the hub's row.
+    assert [(r["dirs"], r["panes"]) for r in out] == [
+        (["/home/u/.claude"], ["%1", "lab:%3"]), (["/home/u/.claude-home"], ["%2"]),
+        (["lab:/home/u/.claude"], ["lab:%4"])]
+    assert peers.merge_usage(merged, local, {}) == local
+    # One Google login meters each model family apart: both rows stay, offline peers or not.
+    google = [{"provider": "antigravity", "family": f, "dirs": ["/home/u/.gemini"], "panes": []}
+              for f in ("claude", "gemini")]
+    assert peers.merge_usage(merged, google, {}) == google
+    # No profile owns a Google dir: the same login on lab is the hub's meter, by its email.
+    mail = [{**g, "name": "u@example.com"} for g in google]
+    there = [{**g, "panes": ["%5"]} for g in mail]
+    assert [(r["dirs"], r["panes"]) for r in peers.merge_usage(merged, mail, {"lab": there})] \
+        == [(["/home/u/.gemini", "lab:/home/u/.gemini"], ["lab:%5"])] * 2
+    # The hub could not read the plan, lab could: lab's reading fills the hub's meter.
+    blind = [{**local[0], "windows": [], "error": "unavailable"}]
+    out = peers.merge_usage(merged, blind, {"lab": lab[:1]})
+    assert out == [{**lab[0], "dirs": ["/home/u/.claude"], "panes": ["%1", "lab:%3"]}]
+    # Two dirs on the hub's login there: one meter, the second its own account on the hub.
+    lab2 = {"profiles": [profile("/home/u/.claude-w", "Work", "aaa", 0, ["%3"]),
+                         profile("/home/u/.claude-x", "Work 2", "aaa", 1, ["%4"])]}
+    merged = peers.merge_accounts(HUB, {"lab": lab2})
+    both = [{**row("/home/u/.claude-w", ["%3"]), "dirs": ["/home/u/.claude-w",
+                                                           "/home/u/.claude-x"]}]
+    out = peers.merge_usage(merged, local[:1], {"lab": both})
+    assert [(r["dirs"], r["panes"]) for r in out] == [
+        (["/home/u/.claude", "lab:/home/u/.claude-x"], ["%1", "lab:%3"])]
+
+
+def test_a_peers_scratch_card_wears_the_hubs_account_and_its_machines_colour():
+    raw = {"name": "wip", "title": "WIP", "href": "wip/", "created": 1.0, "updated": 2.0,
+           "account": "Work", "color": 4, "tool": "claude"}
+    c = peers.card(raw, "lab", 2)
+    assert (c["machine"], c["machine_color"], c["color"]) == ("lab", 2, 4)
+    remote = {"lab": {"profiles": [{"name": "Work", "dir": "/home/u/.claude"}]}}
+    on = {"": "/x", "lab": "/home/u/.claude"}
+    merged = {"profiles": [{"name": "Team", "color": 1, "on": on}]}
+    assert {k: peers.rename_accounts([c], merged, remote)[0][k] for k in ("account", "color")} \
+        == {"account": "Team", "color": 1}
+    # An account the hub can't place keeps its name, and none of the peer's colour.
+    assert peers.rename_accounts([c], {"profiles": []}, remote)[0]["color"] is None
+    # Two of lab's logins named "Work": the card's pane says which, else it stays uncoloured.
+    on2 = {"": "/y", "lab": "/home/u/.claude-2"}
+    merged["profiles"].append({"name": "Other", "color": 3, "on": on2})
+    remote["lab"]["profiles"] = [{"name": "Work", "dir": "/home/u/.claude", "panes": []},
+                                 {"name": "Work", "dir": "/home/u/.claude-2", "panes": ["%9"]}]
+    assert peers.rename_accounts([c], merged, remote)[0]["color"] is None
+    assert peers.rename_accounts([{**c, "pane": "lab:%9"}], merged, remote)[0]["color"] == 3
