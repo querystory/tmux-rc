@@ -9,6 +9,7 @@
     "tool": "codex",
     "activity": "idle",
     "fresh": true,
+    "resumable": true,
     "recent_sessions": null,
     "headline": "New Codex session, ready for a task"
   }
