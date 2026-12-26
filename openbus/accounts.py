@@ -579,7 +579,9 @@ def _snapshot(src: Path, dst: Path) -> None:
             raise TimeoutError("the conversation's database stayed locked: try again")
     dst.touch(0o600)  # sqlite would create it by the umask: a conversation stays private
     try:
-        with contextlib.closing(sqlite3.connect(f"{src.as_uri()}?mode=ro", uri=True)) as db, \
+        # No busy timeout: backup retries a locked page itself, against `deadline`.
+        with contextlib.closing(sqlite3.connect(f"{src.as_uri()}?mode=ro", uri=True,
+                                                timeout=0)) as db, \
                 contextlib.closing(sqlite3.connect(dst)) as out:
             db.backup(out, progress=waited)
     except sqlite3.Error as e:

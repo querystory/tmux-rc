@@ -321,7 +321,7 @@ def test_shared_parent_is_rejected_without_changing_its_permissions(tmp_path):
 
 def test_heartbeats_coalesce_without_losing_outages_or_state_changes(tmp_path):
     h = History(tmp_path / "h.db")
-    for now in range(600, 87000, 60):
+    for now in range(83400, 87000, 60):  # an hour of heartbeats, straddling the 1h window
         h.record([pane()], "s", now)
     with h.connect() as db:
         assert db.execute("SELECT count(*) FROM inventory_payloads").fetchone()[0] == 1

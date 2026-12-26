@@ -1,4 +1,5 @@
 """The lines a pull request changes (openbus/pr_lines.py), over a real clone and its origin."""
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -15,11 +16,13 @@ REPO = "example-org/garden"
 LINK = f"https://github.com/{REPO}/pull/"
 
 
-@pytest.fixture
-def garden(tmp_path, monkeypatch):
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
     """An origin with PR 7 into main, PR 8 stacked on it, PR 9, whose test merge is of an older
-    commit, and PR 6, which moves a file and makes another a folder; and a clone of its main."""
-    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    commit, and PR 6, which moves a file and makes another a folder; and a clone of its main.
+    Built once: each test gets its own copy."""
+    top = tmp_path_factory.mktemp("garden")
+    origin, clone = top / "origin", top / "clone"
     origin.mkdir()
 
     def git(*args):
@@ -54,6 +57,16 @@ def garden(tmp_path, monkeypatch):
     git("checkout", "-q", "pr9")
     git("commit", "-q", "--allow-empty", "-m", "newer")
     git("update-ref", "refs/pull/9/head", "HEAD")
+    return top
+
+
+@pytest.fixture
+def garden(template, tmp_path, monkeypatch):
+    """A copy of the template for one test: its origin, and the clone that fetches from it."""
+    shutil.copytree(template, tmp_path, symlinks=True, dirs_exist_ok=True)
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "-C", str(clone), "remote", "set-url", "origin",
+                    str(tmp_path / "origin")], check=True)
     monkeypatch.setattr(pr_lines, "github_repository", lambda _path: REPO)
     return [{"key": str(clone / ".git"), "path": str(clone)}]
 
