@@ -114,10 +114,12 @@ from . import (  # noqa: E402
     telemetry,
     teleport,
     tmux,
+    transcript,
 )
 from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import _host_tool, picker_digest, prompt_gone  # noqa: E402
+from .claude_spend import Spend  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
@@ -999,6 +1001,33 @@ def get_usage(past: float = 0):
     adc = next((label for label, e in first.items() if _adc_launcher(e["command"])), None)
     return {"accounts": [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
                          for a in (usage.report(past=past) if usage else [])]}
+
+
+_spend = Spend()
+
+
+@app.get("/api/usage/sessions")
+def get_usage_sessions(provider: str, dir: str, since: int, until: int):  # noqa: A002 - the query's name
+    """Which sessions the plan usage of the account signed in at `dir` came from, between two
+    epoch-ms times (openbus/claude_spend.py)."""
+    if provider != "claude":
+        raise HTTPException(400, "only Claude accounts have usage by session so far")
+    if until <= since:
+        raise HTTPException(400, "until must be after since")
+    usage = getattr(app.state, "usage", None)
+    homes = {key: [str(h) for h in a["homes"]] for (tool, key), a in
+             (usage.accounts if usage else {}).items() if tool == "claude"}
+    account = next((key for key, dirs in homes.items() if canonical(dir) in dirs), None)
+    if account is None:
+        raise HTTPException(400, "not a configured Claude account's dir")
+    mine = homes.pop(account)
+    found, calls = _spend.report(mine, [d for dirs in homes.values() for d in dirs], since, until)
+    span = since / 1000, until / 1000
+    meter = usage.history.usage_between("claude", account, "5h", *span) if usage.history else []
+    shown = {s["pane_id"] for s in app.state.watcher.states if s.get("tool") == "claude"}
+    panes = transcript.claude_panes([p for p in tmux.list_panes() if p.id in shown])
+    return {**found, "unseen": plan_usage.unseen(meter, calls, *span),
+            "sessions": [{**s, "pane": panes.get(s["id"])} for s in found["sessions"]]}
 
 
 def _adc_launcher(command: str) -> bool:

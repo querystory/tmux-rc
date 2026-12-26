@@ -449,6 +449,12 @@ def claude_session(pane: Pane) -> dict | None:
     return {**live[0], "home": str(claude), "transcript": path}
 
 
+def claude_panes(panes: list[Pane]) -> dict[str, str]:
+    """The pane each running Claude session is in, by session id."""
+    with session_scan():
+        return {reg["sessionId"]: p.id for p in panes if (reg := claude_session(p))}
+
+
 def _claude_file(pane: Pane) -> Path | None:
     return (reg := claude_session(pane)) and reg["transcript"]
 

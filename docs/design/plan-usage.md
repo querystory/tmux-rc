@@ -440,6 +440,46 @@ not on every poll. The long history is also the base for correlating burn with r
 agents (#377). The UI fetches `/api/usage` once a minute; it is a separate endpoint,
 not part of the `/api/state` long-poll, because that one returns on every pane change.
 
+## Which sessions
+
+A meter says how much of the plan is gone, not what took it. Claude's endpoint gives no
+breakdown, but Claude Code's transcripts record every model call with its tokens and time, so
+the daemon adds those up per session (`openbus/claude_spend.py`, `GET /api/usage/sessions`).
+
+**The unit is list-price dollars, used as a weight.** The plan's own formula is not published,
+and raw tokens mislead: a cache read costs a fraction of an output token. List price ranks
+calls sensibly across models. The answer is for shares of a window, never a bill, and use from
+elsewhere on the same login (claude.ai, another machine, omp) is not in it.
+
+**Helpers count for their session.** Subagents, and a workflow's agents in folders of their
+own, write separate transcripts and can be nearly all of a session's spend. They are added to
+the session that started them and also given apart, since "it is the helpers" is often the answer.
+
+**A call is counted once, for whoever made it.** A session moved between accounts leaves its
+earlier calls in both config dirs, and a fork starts from its parent's. A copy goes on from
+where its original stopped, so a shared call belongs to the transcript that ended first; when
+a copy was never resumed, to the older file. The other accounts' copies are read only for that.
+A session moved away and back again over its old copy is the limit: nothing tells its stays
+apart, so its shared calls go to the account it left. The `session-owner` records Claude Code
+now writes could settle that, but they have no time, helpers and older sessions lack them, and
+they agreed with the config dir whenever both were there, so they are not read.
+
+**What the sessions do not explain is said, not spread.** Scaling the shares to add up to the
+meter would charge them for use from elsewhere. Instead `unseen` is how many points a 5h meter
+rose between samples while no session here made a call, nor in the sample before, as the meter
+lags. It is a floor: use from elsewhere while something runs here can't be told apart. It is
+null for any span not inside one 5h window, whose points do not add up with another's.
+
+**Read on request, then only what is new.** Transcripts run to gigabytes, so the first look at
+a week takes seconds and must not run on a poll nobody watches. After it, each file is read
+from where the last read stopped, and one that was replaced or cut short is read again. What
+stays in memory is a time and a weight per call. Sums per time bucket would be smaller still,
+but could not drop a copied call or cut a window at its exact edge, and the calls of a month
+are only tens of megabytes. A database was not worth a second copy of what the files say.
+
+The digest (`scripts/digest.py`) reads transcripts and prices calls through the same module,
+so the two cannot disagree on what a session's helpers are.
+
 ## Projection
 
 A least-squares line over the current window's samples, plus a 0% anchor at the window's
