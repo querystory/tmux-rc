@@ -17,8 +17,9 @@ export async function shared(env = {}) {
   return { ...api, // a page is noted before it loads, so one that fails to is closed too
     open: (viewport, scheme, hash, socket, prepare) => api.open(viewport, scheme, hash, socket,
       (page) => { pages.push(page); return prepare?.(page); }),
-    close: () => Promise.all(pages.splice(0).map(async ({ context }) => { // its routes first: one still
-      for (const page of context().pages()) await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {}); // answering would throw
-      await context().close();
+    close: () => Promise.all(pages.splice(0).map(async (opened) => { // its routes first: one still
+      const context = opened.context(); // answering would throw into the test
+      for (const page of context.pages()) await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+      await context.close();
     })) };
 }

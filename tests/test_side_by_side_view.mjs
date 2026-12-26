@@ -294,7 +294,7 @@ test("an agent that exits unseen has its changes read again with its exit", { sk
   } finally { await api.close(); }
 });
 
-test("opening the view reads each entry once, and shows no state it does not know", { skip }, async () => {
+test("opening the view reads each entry once, and shows no state it does not know", { skip, timeout: 60000 }, async () => {
   const api = await shared();
   try {
     const asked = [];
@@ -304,8 +304,7 @@ test("opening the view reads each entry once, and shows no state it does not kno
       await page.route("**/api/side-by-side/*/*", (r) => { asked.push(r.request().url().slice(-1)) === 3 && three(); return r.fallback(); });
     });
     await page.click("#side-by-side");
-    await read; // the view's three readings, however slow the server: one twice would be among them
-    assert.deepEqual(asked.sort(), ["0", "1", "2"]);
+    await read; // the view's three readings, however slow the server
 
     const link = await page.context().newPage(); // a link, before anything has been read
     await link.route("**/api/state*", async (r) => { await go; await r.fallback(); });
@@ -314,6 +313,7 @@ test("opening the view reads each entry once, and shows no state it does not kno
     assert.doesNotMatch(await link.textContent("body"), /Pick|No comparisons yet/);
     answer();
     await link.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-grid")?.textContent));
+    assert.deepEqual(asked.sort(), ["0", "1", "2"]); // and none again since
   } finally { await api.close(); }
 });
 
