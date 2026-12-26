@@ -539,7 +539,6 @@ export function fleetGraph(box, mini, ctx) {
   new ResizeObserver(size).observe(box);
   const close = () => { pop?.remove(); pop = null; sel = null; draw(); };
   const api = {
-    selected: () => pop && sel?.id, // the node whose card is open
     update(list) {
       panes = list; relayout(false);
       // A node gone takes its hover, selection and popover with it; an open popover follows the
@@ -667,6 +666,7 @@ export function fleetGraph(box, mini, ctx) {
     return Object.entries(t).map(([k, n]) => `${n} ${k}`).join(', '); };
   const openBtn = '<button class="fg-btn" data-open>Open pane</button>';
   function tap(at, n = hit(at.x, at.y), still) { // still: a refresh, the camera stays
+    if (!still) ctx.onTap?.(n?.id); // an explicit open, or a tap away
     tapped(at, n);
     if (!still && pop && sel === n) flyTo(n);
   }
@@ -713,7 +713,9 @@ export function renderGraphView(root, panes, ctx) {
       return { top: Math.max(at(modes).bottom, at(lenses).bottom, at(groups).bottom, at(call).bottom) - b.top + 6, bottom: b.bottom - at(ph ? stats : legend).top + 6, left: ph ? 0 : at(stats).right - b.left + 6, right: 52, tools: at(tools).bottom - b.top + 6 };
     };
     // A History session drawn as a pane opens nothing: it has no pane.
-    const g = root._g = fleetGraph(box, false, { ...ctx, inset, open: id => !String(id).startsWith('hist:') && ctx.open(id), onChange: () => { try { localStorage.setItem('tmuxrc-graph-lens', g.lens()); } catch {} root._hud(); } });
+    // Every explicit open (a tap, a node, a shortcut) names who opened the card: Close hands focus back to a shortcut.
+    const onTap = () => { root._opener = root._via || null; root._via = null; };
+    const g = root._g = fleetGraph(box, false, { ...ctx, inset, onTap, open: id => !String(id).startsWith('hist:') && ctx.open(id), onChange: () => { try { localStorage.setItem('tmuxrc-graph-lens', g.lens()); } catch {} root._hud(); } });
     // Full screen heads the column, in and out, so the way back is where the way in was. A phone
     // has none (style.css): the view sits under the page's bar, Back and the filter there, as every view's.
     const hv = root._hv = hist.view(stage, inset), shown = () => root.classList.contains('sess') ? hv : g; // the picture the tools drive
@@ -733,7 +735,12 @@ export function renderGraphView(root, panes, ctx) {
       zoomBtn.innerHTML = ctx.icon(on ? 'minimize' : 'fullscreen', 18);
       zoomBtn.title = zoomBtn.ariaLabel = on ? 'Exit full screen' : 'Full screen';
     };
-    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented) full(false); }); // an open menu's Esc (the filter's) closes just it
+    // Escape closes the radial's open card first, then full screen; an open menu's Esc (the filter's) closes just it.
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const x = !root.classList.contains('sess') && root.isConnected && box.querySelector(':scope > .fg-pop .fg-x');
+      if (x) { e.preventDefault(); x.click(); } else full(false);
+    });
     addEventListener('resize', () => { if (phone()) full(false); }); // a phone has no full screen, nor its toggle (style.css)
     new IntersectionObserver(([e]) => { if (!e.isIntersecting) full(false); }).observe(root);
     // A shortcut opens its card with the keyboard there, and Close hands it back to the shortcut.
@@ -741,23 +748,15 @@ export function renderGraphView(root, panes, ctx) {
       const b = e.target.closest('button');
       if (!b) return;
       if (shown() === hv) return hv.select(b.dataset.id);
+      root._via = b; // the open this causes is the shortcut's (onTap)
       g.focus(b.dataset.id);
       const card = box.querySelector(':scope > .fg-pop');
       (card?.querySelector('[data-open]') || card?.querySelector('.fg-x'))?.focus();
-      root._opener = { b, id: b.dataset.id }; // for that session's card, however it is redrawn or panned meanwhile
     };
-    // Forgotten as soon as the open card is not that session's (gone, or another session's, by
-    // tap or node); a redraw of the same card keeps it.
-    new MutationObserver(() => { if (root._opener && root._opener.id !== g.selected()) root._opener = null; }).observe(box, { childList: true });
-    box.addEventListener('keydown', e => { // Escape closes an open card first, as its Close does
-      const x = e.key === 'Escape' && !e.defaultPrevented && box.querySelector(':scope > .fg-pop .fg-x');
-      if (x) { e.preventDefault(); x.click(); }
-    });
-    box.addEventListener('click', e => { // before the card's own Close runs, while it is still the open one
-      if (e.target.closest('.fg-nodes')) root._opener = null;
-      if (!e.target.closest('.fg-pop .fg-x')) return;
-      const o = root._opener; root._opener = null;
-      if (o && o.id === g.selected()) setTimeout(() => o.b.focus());
+    box.addEventListener('click', e => { // before the card's own Close runs
+      if (!e.target.closest('.fg-pop .fg-x') || !root._opener) return;
+      const b = root._opener; root._opener = null;
+      setTimeout(() => b.focus());
     }, true);
     hud.append(modes, lenses, groups, call, stats, legend);
     box.append(stage, hud, tools);
