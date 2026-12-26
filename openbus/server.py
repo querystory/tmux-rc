@@ -24,6 +24,7 @@ import shlex
 import shutil
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -725,7 +726,8 @@ async def no_cache(request, call_next):
     good, and a deploy is a fresh set of URLs, so a cold PWA start over LTE stops
     re-downloading app code and chart libraries that did not change. The mount answers
     any token with today's files, so a page from before a deploy fetching under its old
-    token gets those bytes as before, uncached: an immutable URL never lies."""
+    token gets those bytes as before, uncached: an immutable URL never lies. So is a scratch
+    thumbnail asked for by the shot it is (_shot), though for the browser alone."""
     # Match paths as StaticFiles resolves them, so /docs//mocks/ can't dodge a policy.
     path = posixpath.normpath("/" + request.url.path.lstrip("/")) + "/"
     # A browser opening a page of a scratch folder in a tab of its own gets it in the app's
@@ -803,9 +805,10 @@ def _shot(path: str, version: list[str] | None) -> bool:
             and path.endswith("/thumb.webp/")):
         return False
     try:
-        return version[0] == scratch.shot(os.stat(_scratch_dir + path[8:-1]).st_mtime)
+        st = os.stat(_scratch_dir + path[8:-1])
     except OSError:
         return False
+    return stat.S_ISREG(st.st_mode) and version[0] == str(st.st_ctime_ns)
 
 
 # Later registrations run first: refuse malformed authorities before no_cache parses URLs.
@@ -3565,7 +3568,10 @@ if _scratch_dir:
         """Archive, unarchive, delete (from the archive), publish or unpublish the gallery's
         selected folders: drawn again before the answer, on which the gallery reloads."""
         done = _scratch_act(body, request)
-        _redraw()
+        try:  # done all the same: the keeper draws it next
+            _redraw()
+        except Exception:
+            logger.warning("drawing the scratch gallery failed", exc_info=True)
         return done
 
     def _scratch_act(body: ScratchBody, request: Request) -> dict:

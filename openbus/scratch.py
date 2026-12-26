@@ -234,6 +234,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
     sidecars = {str(folder / name) for name in SIDECARS}  # its own, not a page's images/thumb.webp
     files = [(at, f) for at, f in files if f not in sidecars]
     meta, thumb, names = _meta(folder), folder / "thumb.webp", {f for _, f in files}
+    shot = inside(thumb, folder) and thumb.is_file() and thumb.stat()
     read, meta = meta is not None, meta or {}
     if not (files or meta):
         return None
@@ -275,7 +276,8 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet
-            "thumb": inside(thumb, folder) and thumb.is_file() and thumb.stat().st_mtime}
+            "thumb": shot and shot.st_mtime,  # dated by the edit it shows (scratch_sidecars)
+            "thumb_id": shot and shot.st_ctime_ns}  # which shot it is: each is written anew
 
 
 def read(root: Path, folder: Path, files: list | None = None, *,
@@ -482,16 +484,16 @@ REDRAW = 300  # seconds: how stale the gallery may be on what drawn_from cannot 
 def drawn_from(listed: list[dict], states: list[dict], shown=()) -> int:
     """What the gallery's page shows, as one value, to draw it again only once that changed:
     every card's fields and what the open gallery compares (tag), how each page in progress
-    is coming along (working or quiet, which tag leaves out), the panes there are, the names
-    of those its cards linked when `shown`, and the REDRAW window it falls in, so what none
-    says (a writer found elsewhere or exited, an account) shows within that."""
+    is coming along (working or quiet, which tag leaves out), the panes its cards linked
+    (`shown`) as they are now, and the REDRAW window it falls in, so what none says (a writer
+    found in another pane, or exited, an account) shows within that."""
     moving = [dict(i) for i in listed if i["pending"] or i["updating"]]
     _progress(moving, states)
     return hash((tag(listed, states), json.dumps(listed, sort_keys=True, default=str),
                  int(time.time() // REDRAW), tuple((i["name"], i["state"]) for i in moving),
-                 tuple((s.get("pane_id"), s.get("birth"), s.get("tool"), *(map(s.get, (
-                     "session", "title", "label", "window_name")) if s.get("pane_id") in shown
-                     else ())) for s in states)))
+                 tuple(tuple(map(s.get, ("pane_id", "birth", "tool", "session", "title", "label",
+                                         "window_name"))) for s in states
+                       if s.get("pane_id") in shown)))
 
 
 def prepare(listed: list[dict]) -> list[dict]:
@@ -985,15 +987,9 @@ def thumbed(i: dict) -> dict:
 
 
 def _thumb(i: dict) -> str:
-    """Its thumbnail's URL, named by its version: kept for good (server.no_cache), so the
+    """Its thumbnail's URL, named by which shot it is: kept for good (server.no_cache), so the
     gallery, side by side and the app share one download, and a new shot is a new URL."""
-    return f'{i.get("under", "")}{quote(i["name"])}/thumb.webp?v={shot(i["thumb"])}'
-
-
-def shot(mtime: float) -> str:
-    """A thumbnail's version, by its mtime to the microsecond: a shot is dated by the edit it
-    shows (scratch_sidecars.shoot), and two edits can fall in one second."""
-    return str(round(mtime * 1e6))
+    return f'{i.get("under", "")}{quote(i["name"])}/thumb.webp?v={i["thumb_id"]}'
 
 
 def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
