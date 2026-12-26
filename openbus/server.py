@@ -3509,23 +3509,6 @@ if _scratch_dir:
     def _docs() -> str:
         return "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS
 
-    async def _keep_gallery() -> None:
-        """Keep the gallery drawn (_redraw) from boot on, off the event loop, while scratch is
-        watched: without its index each check would scan the folder (visits draw then). It
-        waits for the index's first reading of scratch, checks ten times a second until the
-        panes are read and every two seconds after, so the first page is drawn as soon as
-        both are: a visit before that draws it or waits for the draw under way (_drawn), and
-        every visit after is served the page as drawn."""
-        if idx := _scratch_index():
-            await idx.wait_ready()
-        while True:
-            if (booted := app.state.watcher.booted()) and (idx := _scratch_index()) and idx.active:
-                try:
-                    await asyncio.to_thread(_redraw)
-                except Exception:
-                    logger.warning("drawing the scratch gallery failed", exc_info=True)
-            await asyncio.sleep(2 if booted else 0.1)
-
     def _drawn() -> tuple[tuple[str, str], list[dict] | None]:
         """The gallery as last drawn, and its tag: drawn now if it never was, or while scratch
         is not watched (no keeper then: each look reads the folder, as before, and the
@@ -3695,6 +3678,24 @@ def _scratch_index() -> ScratchIndex | None:
     """The live ScratchIndex for `_scratch_dir` while the daemon's watcher is mounted."""
     idx = getattr(app.state, "scratch_index", None)
     return idx if idx is not None and _scratch_dir and idx.root == Path(_scratch_dir) else None
+
+
+async def _keep_gallery() -> None:
+    """Keep the gallery drawn (_redraw) from boot on, off the event loop, while scratch is
+    watched: without its index each check would scan the folder (visits draw then). It
+    waits for the index's first reading of scratch, checks ten times a second until the
+    panes are read and every two seconds after, so the first page is drawn as soon as
+    both are: a visit before that draws it or waits for the draw under way (_drawn), and
+    every visit after is served the page as drawn."""
+    if idx := _scratch_index():
+        await idx.wait_ready()
+    while True:
+        if (booted := app.state.watcher.booted()) and (idx := _scratch_index()) and idx.active:
+            try:
+                await asyncio.to_thread(_redraw)
+            except Exception:
+                logger.warning("drawing the scratch gallery failed", exc_info=True)
+        await asyncio.sleep(2 if booted else 0.1)
 
 
 def _recent_scratch(n: int = RECENT) -> list[dict]:
