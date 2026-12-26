@@ -153,7 +153,6 @@ function bindings(q) {
   const key = (name, dir) => (KEYS.has(name) && !(dir && name === km.select) ? name : null);
   return {
     next: key(km.next, 1), prev: key(km.prev, 1), select: key(km.select), search: km.search === true,
-    digits: km.digits === true,
   };
 }
 
@@ -293,11 +292,13 @@ export async function pickCursorRow(io, targetText, targetIndex) {
   }
 }
 
-// A numbered picker (Codex's): the row's own digit moves the highlight straight onto it
-// and Enter commits, so no move is counted from `selected`, the model's reading of where
-// the highlight is, which a row tagged "(current)" has pulled off the real one. The Enter
-// goes only to the screen the digit made, as /send read it back (the same screen when
-// the highlight was on the row already).
+// A picker that draws every row behind its number (classify's `numbered`): the row's digit
+// moves the highlight straight onto it in Codex, and Enter commits, so no move is counted
+// from `selected`, the model's reading of where the highlight is, which a row tagged
+// "(current)" has pulled off the real one. The Enter goes only to the screen the digit
+// made, as /send read it back. A digit that changed nothing was dropped (Antigravity
+// ignores them) unless the highlight was on its row already: the arrow walk takes over.
+const WALK = "walk";
 async function jump(io, text, row) {
   for (let stale = 0; stale <= STALE_RETRIES; stale++) {
     const q = picker(io), select = bindings(q).select;
@@ -308,7 +309,9 @@ async function jump(io, text, row) {
       if (await waitForFrame(io, before, () => true)) continue;
       return false;
     }
-    if (!sent?.picker) return false; // undelivered, or the picker left: no Enter after it
+    if (sent?.picker === null) return true; // the digit itself took the row: the picker left
+    if (!sent?.picker) return false;
+    if (sent.picker === q.picker && q.selected !== row) return WALK;
     await sleep(ARM_MS);
     return picker(io) ? took(await io.sendKey(select, { ...q, picker: sent.picker }), sent.picker) : false;
   }
@@ -318,8 +321,8 @@ async function jump(io, text, row) {
 async function pick(io, targetText, targetIndex) {
   const first = picker(io), sole = first ? soleIndex(first.options, targetText) : -1;
   const row = first?.options[targetIndex] === targetText ? targetIndex : sole;
-  if (first && bindings(first).digits && row >= 0 && row < 9) {
-    const jumped = await jump(io, targetText, row);
+  const jumped = first?.numbered === true && row >= 0 && row < 9 ? await jump(io, targetText, row) : WALK;
+  if (jumped !== WALK) {
     if (jumped === false) io.note(STUCK);
     return jumped;
   }

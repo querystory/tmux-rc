@@ -25,7 +25,6 @@ FULL_KM = {"next": "Down", "prev": "Up", "select": "Enter", "search": True}
 NO_SEARCH_KM = {"next": "Down", "prev": "Up", "select": "Enter"}
 ROWS = ["alpha", "beta", "gamma", "delta"]
 SIX = ["one", "two", "three", "four", "five", "six"]
-DIGITS_KM = {**NO_SEARCH_KM, "digits": True}
 
 # (description, picker, target text, tapped index, expected {sent, selected, notes})
 CASES = [
@@ -402,22 +401,35 @@ CASES = [
         # commits. The model read the "(current)" row as the highlight; the digit needs no
         # anchor, so the tapped row is the one committed.
         "a numbered picker commits the tapped row by its digit, whatever `selected` says",
-        {"options": SIX, "selected": 3, "misread": 2, "keymap": DIGITS_KM, "reads": True},
-        "four", 3,
-        {"sent": ["4", "Enter"], "selected": 3, "notes": []},
-    ),
-    (
-        "a numbered picker's digit moves the highlight off a misread row",
-        {"options": SIX, "selected": 3, "misread": 2, "keymap": DIGITS_KM, "reads": True},
+        {"options": SIX, "selected": 3, "misread": 2, "numbered": True, "keymap": NO_SEARCH_KM,
+         "reads": True},
         "two", 1,
         {"sent": ["2", "Enter"], "selected": 1, "notes": []},
     ),
     (
         # The digit leaves the screen as it was: the highlight is on the row already.
         "a digit on the row already highlighted commits it",
-        {"options": SIX, "selected": 3, "keymap": DIGITS_KM, "reads": True},
+        {"options": SIX, "selected": 3, "numbered": True, "keymap": NO_SEARCH_KM, "reads": True},
         "four", 3,
         {"sent": ["4", "Enter"], "selected": 3, "notes": []},
+    ),
+    (
+        # Antigravity drops a digit: nothing changed and the highlight is elsewhere, so the
+        # arrows take over from the same screen.
+        "a dropped digit hands the row to the arrow walk",
+        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
+         "reads": True, "dead_digits": True},
+        "three", 2,
+        {"sent": ["3", "Down", "Down", "Enter"], "selected": 2, "notes": []},
+    ),
+    (
+        # No anchor (classify drops a reading the marker contradicts) and a digit that
+        # changed nothing: on the row already, or dropped. Enter could commit another row.
+        "an unchanged screen with no anchor commits nothing",
+        {"options": SIX, "selected": 3, "misread": None, "numbered": True,
+         "keymap": NO_SEARCH_KM, "reads": True},
+        "four", 3,
+        {"sent": ["4"], "selected": 3, "notes": 1},
     ),
     (
         # Unnumbered: a misread first frame sends one wrong move, and the next parse's
@@ -480,9 +492,9 @@ function fake(spec) {{
       if (p.lag && --p.lag.left <= 0) {{ p.selected += p.lag.step; p.lag = null; }}
       return p.open
       ? {{
-        answer_style: p.style, keymap: p.keymap,
+        answer_style: p.style, keymap: p.keymap, numbered: spec.numbered,
         // The model's reading: `misread` until `misread_frames` sends have gone, if set.
-        selected: spec.misread !== undefined && !(p.sends >= spec.misread_frames)
+        selected: "misread" in spec && !(p.sends >= spec.misread_frames)
           ? spec.misread : p.selected,
         picker: spec.dead_select ? "same" : digest(),
         prompt: spec.reask_after !== undefined && p.sends >= spec.reask_after ? "B?" : "A?",
@@ -519,7 +531,7 @@ function fake(spec) {{
       if (spec.refuse_text && !p.refused) {{ p.refused = true; p.parsed_at += 1; return STALE; }}
       const ok = deliver(t);
       // A numbered picker: the row's digit moves the highlight onto it.
-      if (ok && p.keymap?.digits) p.selected = Number(t) - 1;
+      if (ok && spec.numbered && !spec.dead_digits) p.selected = Number(t) - 1;
       // "filters" models a widget that narrows to the typed row and lands the highlight
       // on it; without it the typed text merely re-reads the same list.
       if (ok && spec.filters) {{ p.options = [t]; p.selected = 0; }}

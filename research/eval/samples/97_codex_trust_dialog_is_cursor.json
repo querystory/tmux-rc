@@ -14,8 +14,7 @@
         "next": "Down",
         "prev": "Up",
         "select": "Enter",
-        "search": false,
-        "digits": true
+        "search": false
       }
     },
     "headline": "Asking whether to trust the harbor-notes folder"

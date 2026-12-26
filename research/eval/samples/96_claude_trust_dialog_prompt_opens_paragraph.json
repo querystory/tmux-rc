@@ -1,5 +1,5 @@
 {
-  "description": "Claude Code's first-run trust dialog at 212 columns: a ─── rule, an \"Accessing workspace:\" heading, then a paragraph whose first sentence is the question, with digitless No/Yes rows and the highlight (❯) on \"No, exit\". The model reads the highlight as \"Yes\" here (selected 1) and quotes only the question sentence, the start of a longer row, so classify() must accept a whole sentence that runs on into its paragraph to find the prompt row. The model's selected is left as it reads it, but no `picker` is published: its label is not the ❯ row's, and a tap would press Enter on No. The card stays keyboard-only (`picker` pinned absent). The wrapped layout is in tests/test_cursor_select.py. Fictional screen (tmux-rc, 2026-10-12).",
+  "description": "Claude Code's first-run trust dialog at 212 columns: a ─── rule, an \"Accessing workspace:\" heading, then a paragraph whose first sentence is the question, with digitless No/Yes rows and the highlight (❯) on \"No, exit\". The model reads the highlight off the ❯ row (selected 0) and quotes only the question sentence, the start of a longer row, so classify() must accept a whole sentence that runs on into its paragraph to find the prompt row; the ❯ row holds that label, so a `picker` is published. A reading of \"Yes\" would publish none, which tests/test_cursor_select.py proves. The wrapped layout is in tests/test_cursor_select.py. Fictional screen (tmux-rc, 2026-10-12).",
   "current_command": "claude",
   "capture": "\u001e[visible screen]\u001f\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n Accessing workspace:\n\n /home/dev/src/harbor-notes\n\n Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first.\n\n Claude Code'll be able to read, edit, and execute files here.\n\n Security guide\n\n ❯ No, exit\n   Yes, I trust this folder\n\n Enter to confirm · Esc to cancel\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
   "expected": {
@@ -15,7 +15,8 @@
         "select": "Enter",
         "search": false
       },
-      "picker": false
+      "picker": true,
+      "selected": 0
     },
     "headline": "Asking whether to trust the harbor-notes folder"
   }

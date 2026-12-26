@@ -14,8 +14,7 @@
         "next": "Down",
         "prev": "Up",
         "select": "Enter",
-        "search": false,
-        "digits": true
+        "search": false
       }
     },
     "headline": "Asking whether to allow work in the kite-ledger folder"

@@ -51,10 +51,10 @@ PANEL = f"""▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ◐ med
 PANE = Pane("work", "0", "claude", "0", "%0", "claude", "t", "/home/x/proj")
 
 
-def _cursor(screen, prompt, options, selected, pane=PANE, **keys):
+def _cursor(screen, prompt, options, selected, pane=PANE):
     model = {"tool": pane.current_command, "question": {
         "prompt": prompt, "answer_style": "cursor", "options": options, "selected": selected,
-        "keymap": {"next": "Down", "prev": "Up", "select": "Enter", **keys}}}
+        "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
     return classify(pane, f"{tmux.VISIBLE_SCREEN}\n{screen}", lambda s, t: model)["question"]
 
 
@@ -228,15 +228,17 @@ ROAST = """  Select Roast Level
   Press enter to confirm or esc to go back"""
 
 
-def test_a_codex_marker_binds_only_the_row_it_marks_unless_the_rows_are_numbered():
-    rows = ["Light (default)", "Dark (current)", "Extra dark"]
-    assert "picker" not in _cursor(ROAST, "Select Roast Level", rows, 1, CODEX_PANE)
-    assert _cursor(ROAST, "Select Roast Level", rows, 2, CODEX_PANE)["picker"]
-    # Its walk presses the row's digit and never reads `selected`: the rows bind it.
-    numbered = _cursor(ROAST, "Select Roast Level", rows, 1, CODEX_PANE, digits=True)
-    assert numbered["picker"] == _seen(ROAST, "Select Roast Level")
-    assert "picker" not in _cursor(ROAST, "Select Roast Level", [*rows, "Charcoal"], 1,
-                                   CODEX_PANE, digits=True)  # a row the screen lacks
+def test_a_codex_marker_binds_only_the_row_it_marks_unless_every_row_is_numbered():
+    rows, asked = ["Light (default)", "Dark (current)", "Extra dark"], "Select Roast Level"
+    plain = ROAST.replace("1. ", "").replace("2. ", "").replace("3. ", "")
+    assert "picker" not in _cursor(plain, asked, rows, 1, CODEX_PANE)
+    assert _cursor(plain, asked, rows, 2, CODEX_PANE)["picker"] == _seen(plain, asked)
+    # Numbered, the walk presses the row's digit, so a misread binds without its anchor.
+    misread = _cursor(ROAST, asked, rows, 1, CODEX_PANE)
+    assert misread["numbered"] and misread["picker"] == _seen(ROAST, asked)
+    assert misread["selected"] is None
+    assert _cursor(ROAST, asked, rows, 2, CODEX_PANE)["selected"] == 2
+    assert "numbered" not in _cursor(ROAST, asked, [*rows, "Charcoal"], 1, CODEX_PANE)
 
 
 def test_a_menu_answer_the_screen_ignores_is_reported(monkeypatch):
