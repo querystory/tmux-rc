@@ -48,6 +48,8 @@ def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity=
     w = W.Watcher(None, use_llm=True, history=history or History(db))
     monkeypatch.setattr(w, "_pane_event", lambda *args, **kwargs: None)
     monkeypatch.setattr(w, "_repository_for", lambda pane: None)
+    # The workspace recorder would list the real tmux server's panes and scan every process.
+    monkeypatch.setattr(w, "_recorder", None)
     w._tick()
     return w, calls
 

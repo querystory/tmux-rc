@@ -1,20 +1,35 @@
 """The guard refuses the AGENTS.md mistakes, and install/check agree with each other."""
+import importlib.util
+import io
 import json
 import os
 import subprocess
 import sys
 from functools import partial
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
 
+spec = importlib.util.spec_from_file_location("agent_guard", SCRIPTS / "agent_guard.py")
+agent_guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(agent_guard)
+
+
 def guard(event, root):
-    env = {**os.environ, "TMUXRC_LIVE_ROOT": str(root)}
-    return subprocess.run([sys.executable, SCRIPTS / "agent_guard.py"], input=json.dumps(event),
-                          capture_output=True, text=True, env=env).returncode
+    """The hook's exit code, run in this process: a Python start per case was most of the file."""
+    with mock.patch.dict(os.environ, TMUXRC_LIVE_ROOT=str(root)), \
+            mock.patch("sys.stdin", io.StringIO(json.dumps(event))):
+        return agent_guard.main()
+
+
+def test_the_installed_guard_blocks_with_its_exit_code():
+    event = {"tool_name": "Bash", "tool_input": {"command": "tmux kill-server"}, "cwd": "/"}
+    assert subprocess.run([sys.executable, SCRIPTS / "agent_guard.py"], input=json.dumps(event),
+                          text=True, capture_output=True).returncode == 2
 
 
 @pytest.mark.parametrize(("cmd", "code"), [
