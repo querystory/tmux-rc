@@ -294,19 +294,17 @@ test("an agent that exits unseen has its changes read again with its exit", { sk
   } finally { await api.close(); }
 });
 
-test("opening the view reads each entry once, and shows no state it does not know", { skip, timeout: 60000 }, async (t) => {
+test("opening the view reads each entry once, and shows no state it does not know", { skip }, async () => {
   const api = await shared();
   try {
     const asked = [];
-    let answer, three, done = 0;
+    let answer;
     const go = new Promise((r) => { answer = r; });
-    const read = new Promise((r, no) => { three = r; t.signal.addEventListener("abort", () => no(t.signal.reason)); });
     const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
       await page.route("**/api/side-by-side/*/*", (r) => { asked.push(r.request().url().slice(-1)); return r.fallback(); });
-      page.on("requestfinished", (r) => /side-by-side\/\w+\/\d$/.test(r.url()) && ++done === 3 && three());
     });
     await page.click("#side-by-side");
-    await read; // the view's three readings answered, however slow the server
+    await page.waitForFunction(() => /No files changed/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent)); // read, and shown
 
     const link = await page.context().newPage(); // a link, before anything has been read
     await link.route("**/api/state*", async (r) => { await go; await r.fallback(); });
