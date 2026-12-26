@@ -1,5 +1,6 @@
 """The merge nudge (openbus/merge_nudge.py): one ask for the Ready batch, told again only when
-it grows, never on a restart; a hold takes a PR out until its head moves or its time comes."""
+it grows, never on a restart; a Not yet takes a PR out until the user releases it, a Later until
+its head moves or its time comes."""
 import threading
 
 import pytest
@@ -40,6 +41,7 @@ def test_tells_once_per_batch_and_not_after_a_restart(tmp_path):
     _look(nudge, _pr(1), _pr(2, since=19 * H), _pr(3, group="more"), _pr(4, state="merging"))
     assert [m["title"] for m in sent] == ["1 PR is ready: merge or say why not"]
     assert sent[0]["url"] == "/m#view=prs" and nudge.shown["titles"] == ["#1 Change 1"]
+    assert nudge.shown["url"] == "u/1"  # the item's tap opens its Not yet
     _look(nudge, _pr(1), _pr(2, since=19 * H))
     again, sent2 = _nudge(tmp_path, now)  # a restart
     _look(again, _pr(1), _pr(2, since=19 * H))
@@ -51,26 +53,32 @@ def test_tells_once_per_batch_and_not_after_a_restart(tmp_path):
     assert len(sent2) == 1
 
 
-def test_a_hold_stands_while_its_head_does_and_a_later_until_its_time(tmp_path):
+def test_a_not_yet_stands_until_released_and_a_later_until_its_time_or_a_push(tmp_path):
     now = [20 * H]
     nudge, sent = _nudge(tmp_path, now)
-    nudge.hold("example-org/shop", 1, "a", "Split it first", None)
+    nudge.hold("example-org/shop", 1, "a", "Waits on another team", None)
     nudge.hold("example-org/shop", 2, "a", "", 25 * H)
     _look(nudge, _pr(1), _pr(2))
     assert sent == [] and nudge.shown is None
-    _look(nudge, _pr(1), _pr(2))
+    _look(nudge, _pr(1, head="b"), _pr(2))  # pushed since: the Not yet stands
     assert nudge.shown is None
-    report = nudge.annotate({"prs": [_pr(1)], "complete": True})
-    assert report["prs"][0]["held"]["reason"] == "Split it first"
-    _look(nudge, _pr(1, head="b"), _pr(2))  # pushed since: the hold is gone
+    report = nudge.annotate({"prs": [_pr(1, head="b")], "complete": True})
+    assert report["prs"][0]["held"]["reason"] == "Waits on another team"
+    nudge.hold("example-org/shop", 1, "b", "", None)  # released: back, and that is news
+    assert nudge.annotate({"prs": [_pr(1, head="b")]})["prs"][0]["held"] is None
+    _look(nudge, _pr(1, head="b"), _pr(2))
     assert sent[-1]["body"] == "#1 Change 1"
+    nudge.hold("example-org/shop", 2, "a", "", 25 * H)  # a Later, then a push: it is gone
+    _look(nudge, _pr(1, head="b"), _pr(2, head="c"))
+    assert nudge.shown["titles"] == ["#1 Change 1", "#2 Change 2"]
+    nudge.hold("example-org/shop", 2, "c", "", 25 * H)
     now[0] = 26 * H  # the Later's time came: it rejoins, and that is news
     _look(nudge, _pr(1, head="b"), _pr(2))
     assert sent[-1]["body"] == "#1 Change 1\n#2 Change 2"
     nudge.hold("example-org/shop", 2, "a", "", 26 * H + 60)  # a short Later, between two looks
     now[0] = 27 * H
     _look(nudge, _pr(1, head="b"), _pr(2))
-    assert len(sent) == 3  # back: news again
+    assert len(sent) == 4  # back: news again
     nudge.hold("example-org/shop", 1, "b", "no", None)  # Not yet, then Later: the Later stands
     nudge.hold("example-org/shop", 1, "b", "", 28 * H)
     now[0] = 29 * H
@@ -178,7 +186,7 @@ def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monke
     now = [20 * H]
     nudge, sent = _nudge(tmp_path, now)
     cap = tmp_path / "work-cap.json"
-    nudge.hold("example-org/shop", 9, "a", "", None)  # before any look: no file yet
+    nudge.hold("example-org/shop", 9, "a", "no", None)  # before any look: no file yet
     _look(nudge, _pr(1), _pr(2), complete=False)
     assert not cap.exists()  # half read: no count, so no cap
     _look(nudge, _pr(1))
@@ -194,7 +202,7 @@ def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monke
     _look(nudge, _pr(1), _pr(2), read_at=19 * H)  # same batch: no push; the file dates the list
     assert len(sent) == 2 and merge_nudge.load(cap, {})["at"] == 19 * H
     assert "waits" not in nudge.shown["title"]  # an hour old: no cap, for the phone either
-    nudge.hold("example-org/shop", 2, "a", "", None)  # held: out of the count at once, no fresher
+    nudge.hold("example-org/shop", 2, "a", "no", None)  # held: out of the count at once, no fresher
     assert merge_nudge.load(cap, {})["ready"] == 1 and merge_nudge.load(cap, {})["at"] == 19 * H
     _look(nudge, _pr(1), _pr(3))
     assert nudge.shown["title"].endswith("new work waits")
@@ -203,7 +211,7 @@ def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monke
     assert "waits" not in nudge.shown["title"]
     assert nudge.shown["titles"] == ["#1 Change 1", "#3 Change 3"]
     again, _ = _nudge(tmp_path, now)  # a restart, and a hold before its first look
-    again.hold("example-org/shop", 1, "a", "", None)
+    again.hold("example-org/shop", 1, "a", "no", None)
     assert merge_nudge.load(cap, {})["ready"] == 2  # the last run's file stands
     _look(again, _pr(3), read_at=0)  # a look at an epoch-dated export replaces it
     assert merge_nudge.load(cap, {})["at"] == 0
@@ -213,7 +221,7 @@ def test_the_cap_counts_only_what_the_user_can_merge_and_shows_with_none_overdue
         tmp_path, monkeypatch):
     monkeypatch.setattr(merge_nudge, "CAP", 1)
     nudge, sent = _nudge(tmp_path, [20 * H])
-    nudge.hold("example-org/shop", 3, "a", "", None)
+    nudge.hold("example-org/shop", 3, "a", "no", None)
     new = {"since": 19 * H}
     _look(nudge, _pr(1, **new), _pr(3, **new), _pr(4, group="more", **new),
           _pr(5, state="merging", **new))
@@ -221,8 +229,8 @@ def test_the_cap_counts_only_what_the_user_can_merge_and_shows_with_none_overdue
         "example-org/shop#1"]  # not the held, the folded or the merging one
     assert nudge.shown is None
     _look(nudge, _pr(1, **new), _pr(2, **new), _pr(3, **new))
-    assert nudge.shown == {"title": "2 PRs are ready: new work waits",
+    assert nudge.shown == {"title": "2 PRs are ready: new work waits", "url": "u/1",
                            "titles": ["#1 Change 1", "#2 Change 2"]}
     assert not sent  # none is overdue: no push
-    nudge.hold("example-org/shop", 2, "a", "", None)
+    nudge.hold("example-org/shop", 2, "a", "no", None)
     assert nudge.shown is None  # back under the cap

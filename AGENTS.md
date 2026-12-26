@@ -107,6 +107,9 @@ line of what to do, then its why; if a rule already covers the case, sharpen tha
 - **The parser always gets everything on screen that could hold the user's question or the PR
   the agent opened; a cost cut may drop only old history.** A question or PR cropped away is a
   silent miss the user never sees, which costs far more than the tokens saved.
+- **A PR that waits on something outside the code is held with its reason, and nothing asks to
+  merge it until the user releases it.** A push cannot clear an outside wait, so an ask that
+  comes back anyway trains the user to ignore every ask.
 
 ## Review before merge
 

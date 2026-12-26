@@ -352,3 +352,26 @@ test("the folded sidebar shows the merge nudge as an icon that fits, with its wo
     assert.ok(x >= 0 && x + width <= 60, `${x} + ${width}`);
   } finally { await demo.close(); }
 });
+
+test("a tap on the merge nudge lands on its first PR's Not yet, and a hold there takes it out of the count", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo(undefined, { TMUXRC_MERGE_NUDGE_HOURS: "12", TMUXRC_WORK_CAP: "10" });
+  try {
+    const page = await demo.open(browser.PHONE, "light", "#filter=attention"), nudge = page.locator("#nudge");
+    await nudge.locator("b").waitFor();
+    const before = await nudge.locator("b").textContent(), first = (await nudge.locator("span").textContent()).match(/^#(\d+)/)[1];
+    await nudge.click();
+    const line = page.locator("article", { hasText: `#${first}` }), box = line.locator(".pr-hold textarea");
+    await box.waitFor();
+    assert.ok(await box.isVisible() && await line.locator(".pr-hold").getByRole("button", { name: "Hold" }).isVisible());
+    await box.fill("Waits on another team's release");
+    await line.locator(".pr-hold").getByRole("button", { name: "Hold" }).click();
+    await line.locator(".pr-chips", { hasText: "Held: Waits on another team's release" }).waitFor();
+    await page.goto(page.url().replace(/#.*/, "#filter=attention"));
+    await page.waitForFunction((was) => { const b = document.querySelector("#nudge b"); return b && b.textContent !== was; }, before);
+    assert.equal(Number((await nudge.locator("b").textContent()).match(/^\d+/)?.[0] ?? 1), Number(before.match(/^\d+/)?.[0] ?? 1) - 1);
+    assert.ok(!(await nudge.locator("span").textContent()).includes(`#${first} `));
+    await page.goto(page.url().replace(/#.*/, "#view=prs")); // the line still open
+    await line.getByRole("button", { name: "Unhold" }).click();
+    await line.locator(".pr-chips", { hasText: "Held:" }).waitFor({ state: "detached" }); // the daemon's next look tells it again
+  } finally { await demo.close(); }
+});

@@ -9,10 +9,12 @@ name the whole batch. It tells again only
 when the batch gains a PR, or a PR's head moves: the set told is kept on disk, so a restart is
 silent for the same set (restarts re-notifying old asks was a standing complaint).
 
-A hold is the user's "not yet" on one PR, kept while its head stays put: "held" with a reason
-(the board then tries to send the reason, to fix and to turn into a rule, to its own session),
-or "later" until a time. A held PR leaves the batch; a later one joins it when its time comes,
-however new its review, which re-tells, since the batch grew. The store keeps each PR's latest
+A hold is the user's "not yet" on one PR: "held" with a reason (the board then tries to send the
+reason, to fix and to turn into a rule, to its own session), kept through pushes until the user
+releases it, since what it waits on may be outside the code; or "later" until a time, kept while
+its head stays put. A held PR leaves the batch and the cap's count; a later one joins it when its
+time comes, however new its review, and so does a released one, which re-tells, since the batch
+grew. The store keeps each PR's latest
 hold, which the view shows while it stands, and the last KEEP superseded ones as a short record
 of the user's past noes, newest last; older ones are dropped."""
 from __future__ import annotations
@@ -60,8 +62,9 @@ def _kept(holds: list[dict]) -> list[dict]:
 
 
 def _last(holds: list[dict], p: dict) -> dict | None:
-    """The latest hold made on the PR's head, over or not."""
-    return next((h for h in reversed(holds) if h["pr"] == _key(p) and h["head"] == p["head"]), None)
+    """The latest hold on the PR, over or not: a held one on any head, else one on its head."""
+    return next((h for h in reversed(holds) if h["pr"] == _key(p)
+                 and (h["kind"] == "held" or h["head"] == p["head"])), None)
 
 
 class Nudge:
@@ -78,28 +81,31 @@ class Nudge:
             save(self.store, change(load(self.store, {})))
 
     def hold(self, repo: str, number: int, head: str, reason: str, until: float | None) -> dict:
-        """Record the user's hold on a PR at `head`: "later" until `until`, else "held"."""
+        """Record the user's hold on a PR at `head`: "later" until `until`, "held" with a reason,
+        or, with neither, its release."""
         pr = f"{repo.lower()}#{number}"
         with self._lock:  # out of what was told, too: back, however soon, it is news again
             held = {"pr": pr, "head": head, "reason": reason.strip(),  # stamped in the order saved
-                    "at": self.clock(), "until": until, "kind": "later" if until else "held"}
+                    "at": self.clock(), "until": until,
+                    "kind": "later" if until else "held" if reason.strip() else "released"}
             if until is not None and until <= self.clock():
                 raise ValueError("that time has passed")
             self._change(lambda data: {**data, "holds": _kept([*data.get("holds", []), held]),
                                        "told": [t for t in data.get("told", [])
                                                 if t != f"{pr}@{head}"]})
-            # Out of the Needs-you item now; the push is the next check's alone.
-            self._show(*([p for p in ps if (_key(p), p["head"]) != (pr, head)]
+            # Out of the Needs-you item now; the push, and a release's return, are the next check's.
+            self._show(*([p for p in ps if held["kind"] == "released" or _key(p) != pr]
                          for ps in (self._due, self._ready)))
         return held
 
     def annotate(self, report: dict) -> dict:
-        """Each PR of GET /api/prs with the hold that stands on it, if one does: the latest made
-        on its head, until its time comes."""
+        """Each PR of GET /api/prs with the hold that stands on it, if one does (_last), until
+        its time comes or the user releases it."""
         now, holds = self.clock(), load(self.store, {}).get("holds", [])
         for p in report["prs"]:
             h = _last(holds, p)
-            p["held"] = h if h and (h["until"] or now + 1) > now else None
+            stands = h and h["kind"] != "released" and (h["until"] or now + 1) > now
+            p["held"] = h if stands else None
         return report
 
     def check(self, report: dict) -> None:
@@ -120,7 +126,7 @@ class Nudge:
         named = due or (ready if waits else [])
         are = f"{len(named)} PRs are" if len(named) > 1 else "1 PR is"
         says = "; ".join([*(["merge or say why not"] if due else []), *waits])
-        shown = {"title": f"{are} ready: {says}",
+        shown = {"title": f"{are} ready: {says}", "url": named[0]["url"],  # a tap: its Not yet
                  "titles": [f"#{p['number']} {p['title']}" for p in named]} if named else None
         self._due, self._ready = due, ready
         try:  # for the agents, who read it, as tmux-rc cannot reach into them: no file, no cap

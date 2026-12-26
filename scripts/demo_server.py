@@ -289,11 +289,12 @@ def install() -> None:
             return JSONResponse({"pane_id": SIGN_IN["pane_id"], "pid": "1", "dir": "~/.claude-demo",
                                  "codex": False, "device": False, "session": SIGN_IN["session"],
                                  "url": "", "code": "", "others": []})
-        # Scratch's Archive and Delete really run: its dir is the demo's own temp copy.
+        # Scratch's Archive and Delete, and a PR's hold, really run: on the demo's own temp copies.
         # Models, source and an entry's facts only read (all stubbed above), so a POST asks them.
         path = request.url.path
         if request.method in ("GET", "HEAD") or path in (
-                "/api/scratch", "/api/launchers/models", "/api/side-by-side/source") or (
+                "/api/scratch", "/api/prs/hold", "/api/launchers/models",
+                "/api/side-by-side/source") or (
                 path.startswith("/api/side-by-side/")
                 and (path[-1].isdigit() or path.endswith(("/read", "/review")))):
             return await call_next(request)

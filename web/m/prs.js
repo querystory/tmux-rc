@@ -86,7 +86,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   try { sort.value = localStorage.getItem(SORT_KEY); } catch {}
   if (!SORTS[sort.value]) sort.value = "latest";
   picker(sort)();
-  let data = null, timer, asking = false, again = false, failed = false, folded = null; // what was open before a search
+  let data = null, timer, asking = false, again = false, failed = false, folded = null, wanted = null; // what was open before a search; the url a tap on the Needs-you item opens at its Not yet
   let picking = false, held = false, hold; const picked = new Set(); // select mode: the urls picked to merge
   const holding = new Map(); // url -> the open hold form: its kind, "held" (Not yet) or "later", the head it holds and what is typed
   const sending = new Set(); // the urls whose hold is on its way
@@ -98,7 +98,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     for (const p of d?.prs || []) {
       const h = kept.get(p.url);
       if (h && fresh && (h.head !== p.head || p.held?.at >= h.at)) kept.delete(p.url);
-      else if (h?.head === p.head) p.held = (h.until ?? Infinity) * 1000 > Date.now() ? h : null;
+      else if (h?.head === p.head) p.held = h.kind !== "released" && (h.until ?? Infinity) * 1000 > Date.now() ? h : null;
     }
     return d;
   }
@@ -116,16 +116,17 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   function holds(p) {
     if (p.state !== "ready") return "";
     const h = p.held, kind = holding.get(p.url)?.kind, later = kind === "later";
-    return `${h ? `<p class="pr-held">${h.kind === "later" ? `Later: after ${esc(when(h.until))}` : "Held"}${h.reason ? `: ${esc(h.reason)}` : ""}</p>` : ""}<button type="button" data-act="held">Not yet</button><button type="button" data-act="later">Later</button>${kind
+    return `${h ? `<p class="pr-held">${h.kind === "later" ? `Later: after ${esc(when(h.until))}` : "Held"}${h.reason ? `: ${esc(h.reason)}` : ""}</p>` : ""}${h ? '<button type="button" data-act="release">Unhold</button>' : ""}<button type="button" data-act="held">Not yet</button><button type="button" data-act="later">Later</button>${kind
       ? `<form class="pr-hold"><fieldset${sending.has(p.url) ? " disabled" : ""}>${later ? '<input name="when" placeholder="When? Tonight, Saturday, after 10pm" aria-label="When">' : ""}<textarea name="reason" rows="2" aria-label="Why" placeholder="${later ? "Why (optional)" : "Why not? Its session gets this to fix"}"></textarea><div><button type="submit" class="primary">${later ? "Later" : "Hold"}</button><button type="button" data-act="unhold">Cancel</button></div></fieldset></form>` : ""}`;
   }
   // The reason goes only to the session on the PR itself, never to a pane that merely listed it.
   async function holdPr(p, form) {
-    const reason = form.reason.value.trim(), until = form.when ? later(form.when.value) : null, draft = holding.get(p.url), { head } = draft || {};
+    const { when } = form.elements; // by name: form.when is EventTarget's own when() in newer browsers
+    const reason = form.elements.reason.value.trim(), until = when ? later(when.value) : null, draft = holding.get(p.url), { head } = draft || {};
     const live = !p.listed && pane(p.pane);
     if (!until && !reason) return notice("Say why not, so its session can fix it.", 4000);
     if ([...reason].length > 2000) return notice("Keep the reason under 2,000 characters.", 6000); // the server's limit
-    if (form.when && !Number.isFinite(until)) return notice("That time is too far off. Try a day or a time.", 6000);
+    if (when && !Number.isFinite(until)) return notice("That time is too far off. Try a day or a time.", 6000);
     unfocus(form); // the typing is over, whether this saves or not
     if (sending.has(p.url)) return;
     if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
@@ -145,7 +146,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   // What was typed in a hold form, put back after a redraw replaced it.
   function typed(node, p) {
     const form = node.querySelector(".pr-hold"), draft = holding.get(p.url);
-    for (const field of form ? ["when", "reason"] : []) if (form[field] && !form[field].value) form[field].value = draft[field] || "";
+    for (const field of form ? ["when", "reason"] : []) if (form.elements[field] && !form.elements[field].value) form.elements[field].value = draft[field] || "";
   }
   // The session's disc: a link to it, or the closed one's mark.
   const disc = (live) => live ? `<span class="pane-icon"><img alt="${esc(live.tool)}"></span>` : licon("history", 12);
@@ -204,6 +205,9 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     else if (!query && folded) { folds.forEach((d, i) => { d.open = folded[i]; }); folded = null; }
     $(".search-clear").hidden = !input.value;
     nodes.clear();
+    const want = wanted && data?.prs.find((p) => p.url === wanted && p.state === "ready");
+    if (want || data?.complete) wanted = null; // a PR gone from Ready meanwhile opens nothing
+    if (want) { entries.reveal(`page ${want.url}`); holding.has(want.url) || holding.set(want.url, { kind: "held", head: want.head }); $(`[data-group="${want.group}"]`).open = true; }
     for (const url of picked) if (!data?.prs.some((p) => p.url === url && p.state === "ready")) picked.delete(url); // merged meanwhile
     for (const [group] of data ? GROUPS : []) {
       const list = found.filter((p) => p.group === group), box = $(`[data-group="${group}"]`), into = box.lastElementChild;
@@ -222,6 +226,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     text($(".pr-none"), query ? `Nothing matches "${query}" among the ${data?.prs.length} open pull requests from your panes.` : "No pull requests from your open panes.");
     tick();
     paintPicks();
+    nodes.get(want?.url)?.querySelector(".pr-hold textarea")?.scrollIntoView({ block: "center" });
     return card;
   }
   async function refresh() {
@@ -261,6 +266,10 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (act === "close") $("dialog").close();
     const button = e.target.closest("[data-act]"), p = button?.closest("article")._pr;
     if (button?.dataset.act === "send") ask(p, pane(p.pane));
+    if (button?.dataset.act === "release") {
+      try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head: p.head, reason: "", until: null })); keep(data, false); render(); refresh(); }
+      catch (error) { notice(`Couldn't unhold it: ${error.detail || error.message}`); }
+    }
     if (["held", "later", "unhold"].includes(button?.dataset.act)) {
       const line = button.closest("article"); // before render() replaces the button
       if (button.dataset.act === "unhold") { unfocus(line); holding.delete(p.url); } else if (holding.get(p.url)?.kind !== button.dataset.act) holding.set(p.url, { kind: button.dataset.act, head: p.head });
@@ -278,5 +287,6 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   // ends once the tap has done its work (unfocus): a box taken away ends nothing in every browser.
   card.addEventListener("mousedown", (e) => { if (e.target.closest(".pr-hold button, [data-act=held], [data-act=later]")) e.preventDefault(); });
   // `merge` is the button on a ready one wherever else it is shown, and `ask` what a tap on it does.
-  return { card, render, refresh, ask, merge: (p) => p.state === "ready" ? button(p) : "" };
+  // `want`: the Needs-you item's tap, which lands on that PR's Not yet, its reason box open.
+  return { card, render, refresh, ask, want: (url) => { wanted = url; }, merge: (p) => p.state === "ready" ? button(p) : "" };
 }

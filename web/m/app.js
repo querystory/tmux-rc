@@ -578,6 +578,7 @@ function renderList() {
     html($("nudge"), `${licon("pullRequest", 18)}<b>${esc(nudged.title)}</b><span>${esc(nudged.titles.join(" · "))}</span>`);
     $("nudge").title = `${nudged.title}: ${nudged.titles.join(" · ")}`; // all the folded sidebar's icon has to say it
     $("nudge").setAttribute("aria-label", $("nudge").title);
+    $("nudge").onclick = () => prs.want(nudged?.url); // lands on its Not yet, the reason box open
   }
   // Sessions is the list under whatever the filter menu says; Needs you, the list of just those.
   const tab = String(filter) === "attention" ? "attention" : "all";
