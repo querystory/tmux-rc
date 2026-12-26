@@ -15,13 +15,14 @@ import sys
 import time
 import urllib.request
 from collections import Counter
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
 from dotenv import load_dotenv
 
-from openbus.claude_spend import call, records, transcripts
+from openbus.claude_spend import call, records, touched, transcripts
 from openbus.config import dotenv_path
 from openbus.pr_titles import run_gh
 from openbus.repository import github_repository
@@ -114,11 +115,11 @@ def spend(dirs: list[str], paths: list[str], now: float) -> list[dict]:
     # /old/wt/reader.
     whole = [(p, re.compile(rf"(?<![\w.+-]){re.escape(p)}(?![\w.+-])")) for p in paths]
     for d, f, _, _ in transcripts(dirs):
-        if f.stat().st_mtime < now - 14 * DAY:
+        if touched(f) < (now - 14 * DAY) * 1000:
             continue
         row, votes, links, cwd = {"d": 0.0, "w": 0.0, "p": 0.0}, Counter(), set(), ""
         calls = {}
-        with f.open("rb") as lines:
+        with suppress(OSError), f.open("rb") as lines:  # gone since it was listed
             for r in records(lines, (b'"assistant"', b'"pr-link"')):
                 if r.get("type") == "pr-link":
                     links.add(f'{r.get("prRepository")}#{r.get("prNumber")}')

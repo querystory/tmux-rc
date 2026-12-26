@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
 import os
 import struct
 import threading
@@ -42,7 +43,7 @@ def transcripts(configs: list[str]) -> list[tuple[str, Path, str, bool]]:
         found += [(config, f, f.stem, False) for f in root.glob("*/*.jsonl")]
         found += [(config, f, f.parts[len(root.parts) + 1], True)
                   for f in root.glob("*/*/subagents/**/*.jsonl")]
-    return sorted(found, key=lambda t: (t[3], _made(t[1])))
+    return sorted(found, key=lambda t: (t[3], _made(t[1]), t[1]))  # the path: alike for every asker
 
 
 def _made(path: Path) -> float:
@@ -85,9 +86,10 @@ def call(record: dict) -> tuple[str, float, float] | None:
         return None
     try:
         m = record["message"]
-        return (m.get("id") or record["requestId"],
-                datetime.fromisoformat(record["timestamp"]).timestamp(),
-                cost(m.get("model") or "", m["usage"]))
+        found = (m.get("id") or record["requestId"],
+                 datetime.fromisoformat(record["timestamp"]).timestamp(),
+                 cost(m.get("model") or "", m["usage"]))
+        return found if isinstance(found[0], str) and math.isfinite(found[2]) else None
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
 
@@ -137,19 +139,16 @@ class Spend:
     def _report(self, dirs: list[str], others: list[str], since: int, until: int) -> dict:
         self._files = {p: f for p, f in self._files.items() if p.exists()}  # expunged: forgotten
         listed = transcripts([*dirs, *others])
-        fresh = {path for _, path, _, _ in listed if _touched(path) >= since}
-        # What this account's sessions wrote: another's file is read only where it is a copy.
-        ours = {path.relative_to(d): sid for d, path, sid, _ in listed
-                if d in dirs and path in fresh}
-        active = set(ours.values())
+        fresh = {path for _, path, _, _ in listed if touched(path) >= since}
+        active = {sid for d, path, sid, _ in listed if d in dirs and path in fresh}
         titles: dict[str, dict[str, str]] = {sid: {} for sid in active}
         step = bucket(until - since)
         start = since - since % step  # on round times, so the bars stand still as now moves on
         rows, seen = {}, set()
         for config, path, sid, helper in listed:
             mine = config in dirs
-            if not ((path in fresh and path.relative_to(config) in ours)
-                    or (mine and not helper and sid in active)):  # idle, but its title is wanted
+            # Another account's file only as a copy of a session here; an idle one for its title.
+            if sid not in active or not (path in fresh or (mine and not helper)):
                 continue
             try:
                 file = self._file(path)
@@ -175,7 +174,7 @@ class Spend:
                 "total": sum(r["total"] for r in sessions)}
 
 
-def _touched(path: Path) -> float:
+def touched(path: Path) -> float:
     """When the file was last written, epoch ms; 0 when there is none."""
     try:
         return path.stat().st_mtime * 1000

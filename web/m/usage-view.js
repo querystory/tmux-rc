@@ -223,7 +223,7 @@ const windowOf = ({ min, max }, now) => {
 
 // `all`: every account, named as app.js names them (acct, chip); the view shows `chosen`.
 export function renderUsageView(root, all, options) {
-  const { now = Date.now(), refetch, request, icon } = options;
+  const { now = Math.floor(Date.now() / 6e4) * 6e4, refetch, request, icon } = options; // to the minute: every pane update redraws, and an open breakdown asks again when it moves
   if (!view) view = setup(root, refetch, icon);
   view.request = request;
   view.again = () => renderUsageView(root, all, options);

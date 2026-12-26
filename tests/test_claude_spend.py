@@ -142,6 +142,15 @@ def test_a_moved_sessions_calls_stay_with_the_account_that_made_them(tmp_path, o
     assert sum(r["d"] for r in rows if r["acct"] == str(work)) == 4.0
 
 
+def test_copies_with_no_creation_time_or_in_another_folder_are_still_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(claude_spend, "_made", lambda path: 0)
+    home, work = tmp_path / "home", tmp_path / "work"
+    write(home / "projects/p/s.jsonl", call("a", 1))
+    write(work / "projects/q/s.jsonl", call("a", 1), call("b", 2, 2.0))
+    assert totals(report(home, others=[work])) == {"s": 1.0}
+    assert totals(report(work, others=[home])) == {"s": 2.0}
+
+
 def test_a_forks_shared_calls_are_its_parents(tmp_path):
     write(tmp_path / "projects/p/parent.jsonl", call("a", 1), call("y", 20))
     later()
@@ -151,7 +160,8 @@ def test_a_forks_shared_calls_are_its_parents(tmp_path):
 
 def test_a_malformed_record_is_passed_over(tmp_path):
     bad = [{**call("x", 1), "timestamp": "noon"}, {**call("y", 1), "timestamp": None},
-           {"type": "assistant", "message": {"id": "z", "usage": "lots"}}]
+           {"type": "assistant", "message": {"id": "z", "usage": "lots"}}, call(["list"], 1),
+           call("w", 1, float("inf"))]
     write(tmp_path / "projects/p/s.jsonl", *bad, call("a", 1, 1e-6))
     assert totals(report(tmp_path)) == {"s": pytest.approx(1e-6)}  # nor is a tiny call lost
 

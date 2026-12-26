@@ -518,10 +518,10 @@ function pickRange(label) {
 }
 
 // A Claude account's row picked, its usage by session open under the chart.
-async function usageSessions(page) {
-  await pickRange("1d")(page);
-  await page.locator(".uv-card").first().locator(".uv-pick", { hasText: /^\s*Claude\s*$/ }).click();
-  return page.locator(".uv-by li").first().waitFor().catch((e) => { if (IS_BASE) return SKIP; throw Object.assign(e, { loud: true }); });
+function usageSessions(page) {
+  const open = pickRange("1d")(page).then(() => page.locator(".uv-card").first().locator(".uv-pick", { hasText: /^\s*Claude\s*$/ }).click())
+    .then(() => page.locator(".uv-by li").first().waitFor()).then(() => page.locator(".uv-by canvas").waitFor());
+  return IS_BASE ? open.catch(() => SKIP) : loud(open, "the usage by session did not open");
 }
 
 async function voice(page) {
