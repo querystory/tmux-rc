@@ -133,6 +133,12 @@ marked merged afterwards. If their fork blocks maintainer edits, or the PR needs
 cannot push, ask them on the PR (with thanks) and tell the user rather than routing around
 them. Either way, thank them on their PR.
 
+## Shared UI pieces come from one rule set
+
+A piece many pages share (the filter bar `.find-row`/`.find-bar`, and the like) is styled once in
+`web/m/style.css` and used as is; a page never styles its own variant, because per-page copies drift
+(one filter pinned, one hidden under the header, one scrolling away) and only the user sees all of them.
+
 ## UI iconography: no emoji — inline Lucide icons
 
 Never use emoji glyphs (🎙 ⌨ 📎 ☀ …) as UI chrome (buttons, badges, menus, toggles).

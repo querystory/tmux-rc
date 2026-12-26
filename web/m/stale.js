@@ -37,10 +37,10 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
   let panes = [], stopped = [], memory = {}, drawn = "", busy = false, tab = "idle", query = "", reading = null, aim = null;
   const picked = new Set(), said = {}, asking = {}, card = document.createElement("div");
   // The search keeps its own node, so typing in it never redraws it under the keyboard.
-  const [top, search, list] = ["div", "label", "div"].map((t) => document.createElement(t));
+  const [top, search, list] = ["div", "div", "div"].map((t) => document.createElement(t));
   card.className = "restore-card";
-  search.className = "stale-search";
-  search.innerHTML = `${licon("search", 16)}<input type="search" placeholder="Search titles, folders, what they did" aria-label="Search old sessions">`;
+  search.className = "find-row";
+  search.innerHTML = `<label class="find-bar">${licon("search", 16)}<input type="search" placeholder="Search titles, folders, what they did" aria-label="Search old sessions"></label>`;
   card.append(top, search, list);
   mount.onclick = warning.onclick = open;
   // A pick is the pane, process and session the user saw: one replaced under it is unpicked.
