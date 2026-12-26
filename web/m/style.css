@@ -101,7 +101,8 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .pane-icon img { object-fit: contain; }
 /* The logo IS the avatar, like a contact photo: a glyph mark fills most of a tinted disc, and a
    logo that ships its own tile (Claude, OpenCode, omp) becomes the whole disc, so no square sits
-   inside the circle. The working ring and motion ride on the same box, so they scale with it. */
+   inside the circle. The working ring and motion ride on the same box, so they scale with it
+   (but Claude's, below). */
 .pane-icon > img:first-child { width: 100%; height: 100%; padding: 6px; box-sizing: border-box; border-radius: 50%; background: var(--raised); }
 .needs-you .pane-icon > img:first-child { background: var(--surface); }
 .pane-icon > img:first-child:is([src="/claude.png"], [src="/opencode.svg"], [src="/omp.svg"], [src="/freehand.svg"], [src$="-working.svg"]) { padding: 0; }

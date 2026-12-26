@@ -14,18 +14,17 @@ test("the spark moves and stops for reduced motion, and its SVG holds no motion 
     const spark = page.locator('#pane-list .working[data-tool="claude"]').first();
     await spark.waitFor();
     await page.evaluate(() => document.querySelectorAll("style").forEach((s) => s.textContent.includes("demo-still") && s.remove()));
-    // The spark's scale and turn 450 ms into each animation (a beat's squeeze), whether they run, and its disc's.
+    // The spark's scale and turn at a beat's start and at its squeeze, whether they run, and its disc.
     const look = () => spark.evaluate((img) => {
       const runs = img.getAnimations(), play = runs.map((a) => a.playState), disc = getComputedStyle(img.parentElement, "::before");
-      for (const a of runs) a.currentTime = 450;
-      const { scale, rotate } = getComputedStyle(img);
-      return { play, squeezed: scale === "0.62", turned: parseFloat(rotate) > 0, disc: [disc.content, disc.width, disc.scale, disc.rotate], discMoves: img.parentElement.getAnimations({ subtree: true }).length - runs.length };
+      const at = [0, 450].map((ms) => { for (const a of runs) a.currentTime = ms; const { scale, rotate } = getComputedStyle(img); return [parseFloat(scale) || 1, parseFloat(rotate) > 0]; });
+      return { play, at, disc: [disc.content, disc.width, disc.scale, disc.rotate], discMoves: img.parentElement.getAnimations({ subtree: true }).length - runs.length };
     });
     const width = await spark.evaluate((img) => getComputedStyle(img.parentElement).width), disc = ['""', width, "none", "none"];
-    const still = { play: [], squeezed: false, turned: false, disc, discMoves: 0 };
+    const still = { play: [], at: [[1, false], [1, false]], disc, discMoves: 0 };
     assert.deepEqual(await look(), still);
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    assert.deepEqual(await look(), { play: ["running", "running"], squeezed: true, turned: true, disc, discMoves: 0 });
+    assert.deepEqual(await look(), { play: ["running", "running"], at: [[1, false], [0.62, true]], disc, discMoves: 0 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     assert.deepEqual(await look(), still);
   } finally { await demo.close(); }
