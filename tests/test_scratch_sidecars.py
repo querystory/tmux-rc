@@ -285,7 +285,6 @@ def test_each_folder_version_is_worked_once(tmp_path, monkeypatch):
     monkeypatch.setattr(S, "describe", lambda meta, page, title, *_: done.append(("said", title)))
     monkeypatch.setattr(S, "_tried", set())
     monkeypatch.setattr(S, "_done", set())
-    monkeypatch.setattr(llm, "backing_off", lambda: False)  # whatever an earlier test armed
     monkeypatch.setattr(S, "browser", lambda: "/bundled/shell")
     _page(tmp_path)
     shots = []

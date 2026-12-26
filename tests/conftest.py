@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from openbus import google_quota, push, tmux, transcript, watcher
+from openbus import google_quota, llm, push, tmux, transcript, watcher
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -38,6 +38,12 @@ def _no_leftover_watcher():
     """Tests put a stand-in on the shared app; the next test, whichever it is, starts without."""
     if server := sys.modules.get("openbus.server"):
         server.app.state._state.pop("watcher", None)
+
+
+@pytest.fixture(autouse=True)
+def _no_leftover_backoff(monkeypatch):
+    """A failure one test provokes pauses every model call for 15s: not the next test's."""
+    monkeypatch.setattr(llm, "_backoff", {"delay": 0.0, "until": 0.0, "armed": 0.0, "reason": ""})
 
 
 @pytest.fixture(autouse=True)
