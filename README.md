@@ -254,6 +254,8 @@ Why it works this way: [docs/design/side-by-side.md](docs/design/side-by-side.md
 
 Running dozens of agents? [Running a big fleet](docs/big-fleet.md) covers plan usage across
 every agent, what to do when a plan runs out, and stopping old sessions to get memory back.
+`tmux-rc history-graph` draws your week of agent sessions as one picture, with `--censor`
+for posting it: [Draw your fleet](docs/history-graph.md).
 
 [Why tmux-rc](docs/comparisons/_index.md): the existing tmux workflow we wanted to
 keep, the requirements other tools left open for us, and the alternatives we researched.
