@@ -264,6 +264,12 @@ test("a scratch draft whose session has closed, or whose page moved or was archi
   assert.equal(await page.locator("#viewer-send").getAttribute("aria-disabled"), "true");
   secret = ""; await polled();
   await goesTo(to);
+  await page.locator("#viewer-reply").fill("typed to this pane");
+  secret = "%9"; await polled(); // typed to the pane now asking, so perhaps the password
+  await says(page, "#viewer-reply", "");
+  secret = ""; await polled();
+  await says(page, "#viewer-reply", "");
+  await page.locator("#viewer-reply").fill("use the second");
   await closeViewer(page);
 
   await answer("**/api/scratch/checkout-variants/pane?archived=1", () => ({ title: "Checkout flow, two variants", live: false }))(page);

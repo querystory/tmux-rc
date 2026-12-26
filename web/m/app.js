@@ -1173,9 +1173,9 @@ const viewerKey = (p) => `${p.pane_id}@${p.birth}`; // a pane recycled under its
 // whatever pane the page goes to now (or none), and it mixes with no other draft. One kept so
 // already is put by; the sheet lists it too.
 const TAKES_NONE = "This page takes no messages now. Copy your draft to send it elsewhere.";
-const viewerEdited = (value, typed) => { // `page`: where it was last typed in, not merely shown, or put back by a failed send
+const viewerEdited = (value, typed) => { // `page` and `pane`: where, and to whom, it was last typed, not merely shown, or put back by a failed send
   text($("viewer-status"), "");
-  if (typed && viewerTo) value.page = viewedPage();
+  if (typed && viewerTo) { value.page = viewedPage(); value.pane = viewerKey({ pane_id: viewerTo.pane, birth: viewerTo.birth }); }
   paintViewerForm();
 };
 // An archived page and a live one may share a name: each its own drafts. moveDrafts carries them over an Archive or Restore
@@ -2141,7 +2141,9 @@ function pruneDrafts() {
   // it: in any composer, active or not, it must not wait to be sent in the clear later.
   for (const p of panes) {
     if (!p.secret) continue;
-    for (const value of [drafts.get(p.pane_id), renderSidebar.drafts.get(p.pane_id), viewerDrafts.get(viewerKey(p))]) {
+    // A scratch page's own draft too, if last typed to this pane: one only shown there since was not typed for the prompt.
+    const key = viewerKey(p), viewed = [...viewerDrafts].filter(([k, v]) => k === key || v.pane === key).map(([, v]) => v);
+    for (const value of [drafts.get(p.pane_id), renderSidebar.drafts.get(p.pane_id), ...viewed]) {
       if (value?.segments().length) value.replace([]);
     }
   }
