@@ -119,6 +119,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // --- Compare these: one box under the results. ---
   const everyone = (run) => [...run.entries, ...(run.review ? [run.review] : [])]; // as the daemon's: the reviewer last
   const ready = (e) => e.pages?.some((x) => !x.pending) || e.reply;
+  const promptNamed = (run) => !run.entries.some((e) => e.name || e.pages?.some((x) => !x.pending && x.title)); // named by its prompt, as _name() falls back to
   // The shortest name that tells the entries apart: the agent, else its model, else both.
   function shortNames(run) {
     const all = [(e) => e.label, (e) => modelOf(run, e) || e.label, (e) => named(run, e)].map((f) => run.entries.map(f));
@@ -194,6 +195,9 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   };
   const repoOf = (r) => r.repo.split("/").pop();
   const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span class="sbs-what"><b>${esc(r.name)}</b><small>${[stands(r), runs.some((x) => repoOf(x) !== repoOf(r)) && esc(repoOf(r)), `${esc(since({ state_since: r.created }))} ago`].filter(Boolean).join(" · ")}</small></span>${licon("chevron", 16)}<span class="sbs-tiles">${r.entries.map(tile(r)).join("")}</span></button>`;
+  // New session's sheet, comparing: on the list and on a run, as one run opens straight in. One
+  // button, moved into each repaint's head, so the sheet's close still has it to focus.
+  const newButton = document.createRange().createContextualFragment(`<button type="button" id="sbs-new" class="icon-button fab" data-act="new" aria-label="New comparison" title="New comparison">${licon("plus")}</button>`).firstChild;
   function render() {
     const open = waiting(), todo = `${open.length} to compare`;
     row.hidden = !open.length;
@@ -206,23 +210,24 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || loading, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
     if (key === drawn) return;
     drawn = key;
+    // A repaint keeps the keyboard's place, or the heading when its control is gone.
+    const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
     if (!run) {
       const done = runs.filter((r) => r.pick != null);
       card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!runs.length ? `<p class="muted">${panes && !loading ? "No comparisons yet. Start one from New session." : "Reading the comparisons..."}</p>`
         : `${open.length ? `<h3>${todo}</h3>${open.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
-      return;
-    }
-    // A repaint keeps the keyboard's place, or the heading when its control is gone.
-    const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
-    const prompt = `${run.id}/prompt`;
-    card.innerHTML = `<div class="landing-head">${runs.length > 1 ? `<button type="button" class="icon-button" data-act="runs" aria-label="All comparisons">${licon("back", 18)}</button>` : ""}<h2 tabindex="-1">${esc(run.name)}</h2></div>
+    } else {
+      const prompt = `${run.id}/prompt`;
+      card.innerHTML = `<div class="landing-head">${runs.length > 1 ? `<button type="button" class="icon-button" data-act="runs" aria-label="All comparisons">${licon("back", 18)}</button>` : ""}<h2 tabindex="-1"${promptNamed(run) ? ' class="sbs-asked"' : ""}>${esc(run.name)}</h2></div>
       <details class="sbs-prompt" data-file="${esc(prompt)}"${opened.has(prompt) ? " open" : ""}><summary>Prompt</summary><p>${esc(run.prompt)}</p></details>
       <p class="muted" title="${esc(run.repo)}">${esc(repoOf(run))} · ${esc(run.from)} <code>${esc(run.base.slice(0, 7))}</code> · ${esc(since({ state_since: run.created }))} ago</p>
       <div class="sbs-grid">${run.entries.map((e, n) => [n !== run.pick, entry(run, e, n)]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).join("")}</div>${comparison(run)}
       <div class="restore-actions">${run.pick == null ? `<button type="button" data-pick="-1"${busy ? " disabled" : ""}>Pick none of them</button>` : run.pick < 0 ? `<button type="button" data-pick="null"${busy ? " disabled" : ""}>Undo: none picked</button>` : ""}<button type="button" data-act="refresh">Refresh</button></div>
       <p class="muted">Pages and messages are the agents' own words. No tests are run here.</p>`;
-    card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
-    card.querySelectorAll("[data-pages]").forEach((el) => pages(el, everyone(run)[el.dataset.pages].pages));
+      card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
+      card.querySelectorAll("[data-pages]").forEach((el) => pages(el, everyone(run)[el.dataset.pages].pages));
+    }
+    card.querySelector(".landing-head").append(newButton);
     const same = data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
     if (on) (same?.querySelector("summary") || same || card.querySelector("h2")).focus({ preventScroll: true });
   }
@@ -281,6 +286,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.continue) carryOn(+b.continue);
     if (b.commit) act("commit", { entry: +b.commit });
     if (b.request) { const e = current().entries[b.request]; if (askable(e)) go(paneOf(e).pane_id, e.ask); else render(); } // a draft: sending is the user's
+    if (b.act === "new") { launch(e.target.closest("button")); compare(true); }
     if (b.act === "refresh") load().then(read);
     if (b.act === "read" && !b.why) quickRead(at);
     if (b.act === "review" && !b.why) choose(current());
@@ -292,7 +298,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const top = document.createElement("div"), foot = document.createElement("div");
   let picks = [], reviewing = null, // the run whose reviewer is being chosen, in the same sheet
      src = null, asked = 0, opens = 0, // the sheet, as opened this time
-     starting = false, repos = [];
+     starting = false, repos = [], picksHtml = [];
   let catalogs = Object.create(null); // launcher label, any word, and account -> its models for this folder, once asked
   top.id = "compare-top"; foot.id = "compare-foot";
   top.innerHTML = `<p id="compare-lead">It reviews all the results and writes a page. It can open their pages and folders and check what they claim.</p><label for="compare-dir">Repository</label><input id="compare-dir" list="launch-dirs" autocomplete="off" autocapitalize="off" spellcheck="false"><p id="compare-src" class="muted" role="status"></p><div id="compare-repos" role="group" aria-label="Repositories"></div>
@@ -310,14 +316,23 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (!p.account && all.length < 2 && (!all.length || usual || !src?.accounts?.[p.provider])) return ""; // no choice to make
     const list = all.filter((a) => a !== usual || a.dir === p.account);
     if (p.account && !list.some((a) => a.dir === p.account)) list.push({ dir: p.account, name: "Signed out" });
-    return `<select data-account="${i}" aria-label="Account for ${esc(p.label)}"><option value="">Default account${usual ? ` (${esc(usual.name)})` : ""}</option>${list.map((a) => `<option value="${esc(a.dir)}"${a.dir === p.account ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select>`;
+    return `<select data-account="${i}" aria-label="Account for ${esc(p.label)}"><option value="">Default account${usual ? ` (${esc(usual.name)})` : ""}</option>${list.map((a) => `<option value="${esc(a.dir)}">${esc(a.name)}</option>`).join("")}</select>`;
   }
   const models = () => (picks.some((p) => p.model && catalogs[keyOf(p)] == null) ? "Reading the models..." : "");
   const found = () => (!src?.base ? src?.error || (q("#compare-dir").value.trim() ? "Checking the repository..." : "Choose a git repository.") : "");
   const why = () => reviewing ? (!picks.length ? "Choose an agent." : models() || found()) : (over() > 0 ? `The prompt is too long, by about ${over()} characters.` : picks.length < 2 ? "Add at least two agents." : !q("#compare-prompt").value.trim() ? "Write the prompt to send." : models() || found());
+  // A pick's row is drawn again only when it changes, and its choices (and a long model's
+  // full name) set after: a picker
+  // drawn anew under the finger closes, and iOS opens one again when it is given focus.
+  // A row drawn anew under the keyboard hands focus to its Remove, or to Send when choosing a reviewer (no Remove there).
+  const keep = (i) => (reviewing ? q("#compare-go") : q(`[data-drop="${i}"]`))?.focus();
   function paint() {
-    q("#compare-picks").innerHTML = picks.map((p, i) => { const read = catalogs[keyOf(p)], models = read?.length || !p.model ? read : [p.model]; // not read: the one chosen stays, for Start to check
-      return `<div class="sbs-pick">${logo(p.icon, 20)}<b>${esc(p.label)}</b>${models?.length ? `<select data-model="${i}" aria-label="Model for ${esc(p.label)}"><option value="">Default model</option>${models.map((m) => `<option${m === p.model ? " selected" : ""}>${esc(m)}</option>`).join("")}</select>${p.model?.length > 30 ? `<small class="sbs-full">${esc(p.model)}</small>` : ""}` : `<small>${read == null ? "Reading its models..." : "Default model"}</small>`}${onAccount(p, i)}<button type="button" class="icon-button" data-drop="${i}" aria-label="Remove ${esc(p.label)}">${licon("x", 16)}</button></div>`; }).join("");
+    const box = q("#compare-picks"), rows = picks.map((p, i) => { const read = catalogs[keyOf(p)], models = read?.length || !p.model ? read : [p.model]; // not read: the one chosen stays, for Start to check
+      return `<div class="sbs-pick">${logo(p.icon, 20)}<b>${esc(p.label)}</b>${models?.length ? `<select data-model="${i}" aria-label="Model for ${esc(p.label)}"><option value="">Default model</option>${models.map((m) => `<option>${esc(m)}</option>`).join("")}</select><small class="sbs-full"></small>` : `<small>${read == null ? "Reading its models..." : "Default model"}</small>`}${onAccount(p, i)}<button type="button" class="icon-button" data-drop="${i}" aria-label="Remove ${esc(p.label)}">${licon("x", 16)}</button></div>`; });
+    rows.forEach((html, i) => { if (html === picksHtml[i]) return; const t = document.createElement("template"), old = box.children[i], had = old?.contains(document.activeElement); t.innerHTML = html; if (old) old.replaceWith(t.content); else box.append(t.content); if (had) keep(i); });
+    while (box.children.length > rows.length) box.lastChild.remove();
+    picksHtml = rows;
+    box.querySelectorAll("select").forEach((s) => { const [what, i] = Object.entries(s.dataset)[0], v = picks[i][what] || ""; s.value = v; if (what === "model") Object.assign(s.nextElementSibling, { textContent: v, hidden: v.length <= 30 }); });
     q("#compare-warn").innerHTML = picks.length > 1 ? warning(picks.length, src).map((w) => `<p>${licon("alert", 16)}<span>${esc(w)}</span></p>`).join("") : "";
     q("#compare-src").textContent = src?.error ? `${src.error}${repos.length ? " Choose one of these, or type its path:" : ""}` : src?.base ? `Starts from ${src.from} at ${src.base.slice(0, 8)}.${src.inside ? ` The agents start at the top of the repository, ${home(src.repo)}, not in ${src.inside}.` : ""}` : "";
     q("#compare-repos").innerHTML = src?.error ? repos.map((r) => `<button type="button" data-repo="${esc(r)}">${esc(home(r))}</button>`).join("") : "";
@@ -408,7 +423,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const [what, i] = Object.entries(e.target.dataset)[0]; // model or account, and whose
     picks[i][what] = e.target.value || null;
     if (what === "account") { say(""); catalog(picks[i]); }
-    paint(); (q(`[data-${what}="${i}"]`) || q(`[data-drop="${i}"]`)).focus(); // its picker goes with the last choice
+    paint(); if (!e.target.isConnected) keep(i); // drawn anew: focus stays in its row, never on a picker
   });
   q("#compare-picks").addEventListener("click", (e) => { const i = e.target.closest("button")?.dataset.drop; if (i) { picks.splice(i, 1); say(""); paint(); } });
   q("#compare-go").onclick = async () => {

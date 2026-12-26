@@ -13,7 +13,7 @@ import { dismissable } from "/m/header-picker.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { Composer, enterSubmits, sendBlock, block } from "/m/composer.js";
 import { needsYou, isSnoozed, snoozeRemaining, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, paneActivity, paneHeadline, markLine, paneMeta, questionItems, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
-import { paneLinks, askLink } from "/pr-links.js";
+import { paneLinks, askLink, askPrs } from "/pr-links.js";
 
 const KEY = "tmuxrc-sidebar-list";
 const prefs = { by: "state", rail: false, fold: {}, cards: {}, subagents: true };
@@ -211,11 +211,11 @@ export function setupSidebar(ctx) {
   new ResizeObserver(fitAll).observe(root);
   // A Needs-you card's answer buttons and its Reply composer, for the pane in `node._p`.
   function addAnswers(node) {
-    node.insertAdjacentHTML("beforeend", `<div class="sb-replies"></div><form class="sb-compose" hidden><button type="button" class="sb-icon" aria-label="Cancel" title="Cancel">${licon("x", 15)}</button><button type="submit" class="sb-icon primary" aria-label="Send message" title="Send message">${licon("up", 15)}</button></form>`);
+    node.insertAdjacentHTML("beforeend", `<div class="sb-prs pr-in"></div><div class="sb-replies"></div><form class="sb-compose" hidden><button type="button" class="sb-icon" aria-label="Cancel" title="Cancel">${licon("x", 15)}</button><button type="submit" class="sb-icon primary" aria-label="Send message" title="Send message">${licon("up", 15)}</button></form>`);
     const form = node.querySelector("form");
     // Pasted images are object URLs: release them with the draft, as pruneDrafts does.
     const done = (id) => { drafts.get(id)?.files.forEach((_, chip) => URL.revokeObjectURL(chip.src)); drafts.delete(id); if (replyTo === id) replyTo = null; repaint(); };
-    form.querySelector("[type=button]").onclick = () => done(node._p.pane_id);
+    form.querySelector("[type=button]").onclick = () => { ctx.notice(); done(node._p.pane_id); }; // the draft, and any offer to send it anyway
     enterSubmits(form, (target) => !!draft()?.editor.contains(target));
     form.onsubmit = async (event) => {
       event.preventDefault();
@@ -262,7 +262,10 @@ export function setupSidebar(ctx) {
   // /compose like its footer. A question about a link leads with Open link.
   function replies(node, p) {
     const answered = ctx.answered(p);
-    const options = ctx.answers(needsYou(p) ? p.question : null, p), link = needsYou(p) && askLink(p);
+    const options = ctx.answers(needsYou(p) ? p.question : null, p), asks = needsYou(p);
+    const about = (asks ? askPrs(p) : []).flatMap((pr) => ctx.prEntries.at(pr.href) || []);
+    reconcile(node.querySelector(".sb-prs"), about, (pr) => pr.url, () => document.createElement("article"), (el, pr) => ctx.prEntries.paint(el, pr, `list ${p.pane_id}`));
+    const named = asks && askLink(p), link = named && !about.some((pr) => pr.url.toLowerCase() === named.href.toLowerCase()) && named;
     // A finished turn's first command offer rides every card, Needs you or not (app.js render shows all).
     const offers = ctx.offers(p).slice(0, 1).flatMap((offer) => ["text", "send", "copy"].map((part) => ({ offer, part, option: offer, index: -1 })));
     const snoozed = isSnoozed(p);

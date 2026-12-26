@@ -73,7 +73,7 @@ func main() {
 }
 
 func resolveCmd(args []string) error {
-	// Codex and omp have no hook here (opencode and Freehand only once set up), so
+	// Codex, omp and Antigravity have no hook here (opencode and Freehand only once set up), so
 	// searching is also what keeps their sessions current. In the background: a search
 	// is on someone's clock, and a first reconcile is not.
 	if reconcileDue() {
@@ -82,7 +82,7 @@ func resolveCmd(args []string) error {
 	flags := flag.NewFlagSet("resolve", flag.ExitOnError)
 	opt := ResolveOptions{Now: time.Now()}
 	opt.Running, opt.RunningErr = LiveSessions()
-	flags.StringVar(&opt.Harness, "harness", "", "only this harness (claude, codex, omp, opencode, freehand)")
+	flags.StringVar(&opt.Harness, "harness", "", "only this harness (claude, codex, omp, opencode, freehand, antigravity)")
 	flags.BoolVar(&opt.All, "all", false, "include headless runs and subagents")
 	flags.IntVar(&opt.MaxProjects, "projects", 3, "max repos")
 	flags.IntVar(&opt.MaxSessions, "sessions", 5, "max sessions per repo")
@@ -271,7 +271,7 @@ func reconcileAll(force bool, only ...string) (ok bool) {
 		copies, err := latestCopies(h, sessions)
 		check(err)
 		for _, files := range copies {
-			check(indexFile(h, files, force))
+			check(indexFile(h, files, force || h.name == "antigravity" && antigravityStale(files)))
 		}
 	}
 	entries, err := indexEntries()

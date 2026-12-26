@@ -306,6 +306,21 @@ def test_a_card_checkpointed_without_a_frame_is_parsed_again(monkeypatch, tmp_pa
     assert w.states[0]["frame"]
 
 
+def test_a_card_checkpointed_without_its_screen_gets_it_back_unparsed(monkeypatch, tmp_path):
+    """Push judges a misread by the screen hash (push._held): a card restored from before
+    it was kept carries today's."""
+    db = tmp_path / "h.db"
+    daemon(monkeypatch, db)
+    with sqlite3.connect(db) as conn:
+        (raw,) = conn.execute("SELECT card FROM pane_checkpoints").fetchone()
+        old = json.loads(raw)
+        old["state"].pop("screen")
+        conn.execute("UPDATE pane_checkpoints SET card = ?", (json.dumps(old),))
+    w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000")
+    assert calls == []
+    assert w.states[0]["screen"] == w.frame_fp(SCREEN)
+
+
 def test_an_expunged_pane_is_never_checkpointed_again(monkeypatch, tmp_path):
     w, _ = daemon(monkeypatch, tmp_path / "h.db")
     assert w.history.load_checkpoints()
@@ -319,3 +334,43 @@ def test_an_expunged_pane_is_never_checkpointed_again(monkeypatch, tmp_path):
     w._checkpointed.clear()  # stands for a tick that captured the pane before it closed
     w._tick()
     assert w.history.load_checkpoints() == {}
+
+
+def test_a_restart_keeps_the_fast_retries_spent_after_a_program_switch(monkeypatch, tmp_path):
+    db = tmp_path / "h.db"
+    first, _ = daemon(monkeypatch, db)
+    first._boot["%1"].update(summary=None, seq=-1, tries=1)
+    first._tick()  # the switch checkpointed, one fast read spent
+    first._boot["%1"]["tries"] = 2  # another failed: nothing else on the card moves
+    first._tick()
+    w, _ = daemon(monkeypatch, db, now=10_100.0)
+    assert w._boot["%1"]["tries"] == 2
+
+
+def test_a_program_switch_is_summarized_once_on_the_tick_it_is_seen(monkeypatch, tmp_path):
+    """The switch clears the summary before the tick's deep read, so that read, which
+    already sees the new program, is kept rather than thrown away for another."""
+    w, calls = daemon(monkeypatch, tmp_path / "h.db")
+    monkeypatch.setattr(W, "classify", lambda pane, text, **_kwargs: {
+        "pane_id": pane.id, "activity": "waiting", "tool": "qwen",
+        "events": [{"text": "opened the provider menu"}]})
+    w._boot["%1"]["ts"] = 0  # a refresh is due anyway: new events, cadence passed
+    w.request_reparse("%1")
+    w._tick()
+    w._tick()
+    assert calls.count("bootstrap") == 2
+    assert card(w)["session_summary"] == "Hunting a flaky test"
+
+
+def test_a_read_under_way_at_a_switch_lands_in_the_old_record(monkeypatch, tmp_path):
+    w, _ = daemon(monkeypatch, tmp_path / "h.db")
+    w._boot["%1"]["ts"] = 0  # a refresh is due
+    w._events_seq["%1"] += 1
+
+    def late_read(*_args, **_kwargs):  # an input-driven read sees the switch meanwhile
+        w._boot_for({"pane_id": "%1", "tool": "qwen"})
+        return {"summary": "the old program's story", "name": None, "events": []}
+
+    monkeypatch.setattr(W, "bootstrap", late_read)
+    w._maybe_bootstrap(W.tmux.list_panes())
+    assert (w._boot["%1"]["summary"], w._boot["%1"]["seq"]) == (None, -1)

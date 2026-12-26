@@ -65,6 +65,9 @@ const SHOTS = [
   // The Fleet graph (docs/design/fleet-graph.md): the Worktree lens wide, the default on a phone, under its bar.
   ["wide-graph", WIDE, "light", "#view=graph", (page) => page.click('.fg-lenses [data-lens="worktree"]')],
   ["mobile-graph", PHONE, "dark", "#view=graph"],
+  ["wide-prs", WIDE, "light", "#view=prs", prsView],
+  ["mobile-prs", PHONE, "light", "#view=prs", prsView],
+  ["wide-prs-select", WIDE, "light", "#view=prs", prsSelect], // select mode: two Ready lines ticked, and Merge 2
   ["mobile-sessions", PHONE, "dark", "#view=dashboard", reach(".atlas-multiples")],
   ["wide-activity", WIDE, "light", "#view=dashboard", reach(".atlas-pulse", true)],
   ["mobile-activity", PHONE, "dark", "#view=dashboard", reach(".atlas-pulse", true)],
@@ -166,16 +169,23 @@ async function stillFrame(page, selector = ".scratch-frame") {
   return frame;
 }
 // A run being set up: one harness twice with two models.
+// The agents arrive late and push its toggle down the sheet: clicked after them, the toggle
+// is always scrolled to, and the form that replaces them opens at its top.
 async function composeRun(page) {
-  await page.click("#new-window");
-  await page.click("#launch-several");
-  await page.fill("#compare-dir", "/work/shop-api");
-  await page.fill("#compare-prompt", "Importing an empty CSV throws. Make it import zero rows, and add a test.");
-  for (const n of [0, 1]) {
-    await page.click('#launch-choices button:has-text("OpenCode")');
-    await page.selectOption(`#compare-picks [data-model="${n}"]`, { index: n + 1 });
-  }
-  await page.locator("#compare-prompt").blur();
+  if (IS_BASE && !await page.locator("#launch-several").count()) return SKIP; // a base from before compare
+  await loud((async () => { // a step that fails leaves a half-set-up run: fail, don't shoot it
+    await page.click("#new-window");
+    await page.locator("#launch-choices button").first().waitFor();
+    await page.click("#launch-several");
+    await page.locator("#launch-dialog .panel-body").evaluate((body) => { body.scrollTop = 0; });
+    await page.fill("#compare-dir", "/work/shop-api");
+    await page.fill("#compare-prompt", "Importing an empty CSV throws. Make it import zero rows, and add a test.");
+    for (const n of [0, 1]) {
+      await page.click('#launch-choices button:has-text("OpenCode")');
+      await page.selectOption(`#compare-picks [data-model="${n}"]`, { index: n + 1 });
+    }
+    await page.locator("#compare-prompt").blur();
+  })(), "the comparison was not set up");
 }
 async function compareRun(page) {
   await page.waitForSelector(".sbs-pages img:not([hidden])"); // the one run waiting opens at once
@@ -200,8 +210,33 @@ function openScratch(name, shows, select) {
 }
 
 // The website's Fleet graph, close up on the tmux-rc session that only its demo has
-// (TMUXRC_DEMO_GRAPH=1, demo_fleet.py): every label a node carries, readable.
-const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc")]];
+// (TMUXRC_DEMO_GRAPH=1, demo_fleet.py): every label a node carries, readable. And its
+// comparison, three agents' prototypes of one prompt (demo_fleet.showcase_run).
+const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc")],
+  ["website-compare", WIDE, "light", "#view=compare", showcase],
+  ["website-compare-read", WIDE, "light", "#view=compare", (page) => showcase(page, true)],
+  ["website-compare-phone", PHONE, "light", "#view=compare", (page) => showcase(page, true)]];
+// The showcase run itself with a page on each of its three cards, and `read`, its quick read. The
+// published shots (`make screenshots`, no diff side) need each card's thumbnail loaded; a diff
+// needs only those shown, as CI's demo shoots none. A base tree from before it has no such shot.
+async function showcase(page, read = false) {
+  const run = () => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype";
+  if (IS_BASE && !await page.waitForFunction(run, null, { timeout: 5000 }).catch(() => false)) return SKIP;
+  await loud(page.waitForFunction((side) => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype"
+    && [...document.querySelectorAll(".sbs-entry")].filter((e) => e.querySelector(".sbs-pages a")).length === 3
+    && [...document.querySelectorAll(".sbs-pages img:not([hidden])")].every((i) => i.complete && i.naturalWidth)
+    && (side || [...document.querySelectorAll(".sbs-entry")].every((e) => e.querySelector(".sbs-pages img:not([hidden])"))),
+  process.env.TMUXRC_SHOT_SIDE || ""),
+  "the showcase run, a page on each card, with its thumbnail when published");
+  if (read && await readRun(page) === SKIP) return SKIP;
+  // Its three groups, as the phone or the wide table names them, and both splits, in the
+  // layout on screen (the other is hidden).
+  if (read) await loud(page.waitForFunction(() => {
+    const groups = [...document.querySelectorAll(".cmp h4")].filter((h) => h.checkVisibility()).map((h) => h.textContent).join("|");
+    return ["They agree|They differ|Only some noticed", "They split on|They agree on|Only some noticed"].includes(groups)
+      && ["How does the map show a service's health?", "Does it show the last deploy?"].every((q) => document.querySelector(".cmp").innerText.includes(q));
+  }), "the quick read's three groups and two splits");
+}
 // Full screen, its neighbours folded, then Jump to the longest-waiting pane (the session's question), which flies
 // to it; Zoom in twice (x1.35 about the centre) passes 2, where each pane adds its
 // numbers. Then drag the session's hub, panes and sub-agents to the middle of the room the HUD
@@ -257,6 +292,24 @@ const PEERS = [
   ["machines-mobile-list", PHONE, "light", ""],
   ["machines-mobile-list-dark", PHONE, "dark", ""],
 ];
+// Three agents missing (TMUXRC_DEMO_MISSING): New session's Try another agent, folded, then open on
+// one agent's install command.
+const MISSING = [
+  ["mobile-more-agents", PHONE, "light", "", moreAgents()],
+  ["mobile-more-agents-open", PHONE, "light", "", moreAgents("Gemini")],
+];
+function moreAgents(agent) {
+  return async (page) => {
+    await page.click("#new-window");
+    if (!await page.locator("#launch-more").count()) return; // a base without it
+    await loud(page.waitForSelector("#launch-more:not([hidden])"), "Try another agent did not appear");
+    if (agent) {
+      await page.click("#launch-more > summary");
+      await page.locator("#launch-more details summary", { hasText: agent }).click();
+    }
+    await page.locator(agent ? "#launch-more > details[open] > button" : "#launch-more").scrollIntoViewIfNeeded();
+  };
+}
 
 // The same fleet with a second Claude account (TMUXRC_DEMO_ACCOUNTS=2, demo_fleet.PERSONAL):
 // badges, the strip by urgency, grouped Plan usage, the picker, the filter and Accounts….
@@ -352,7 +405,7 @@ function moveMenu(item, done) {
 
 // Compare agents with one agent on two accounts. A base from before the choice is shot as it is.
 async function accountRun(page) {
-  await composeRun(page);
+  if (await composeRun(page) === SKIP) return SKIP;
   for (const n of [0, 1]) await page.click(`#compare-picks [data-drop="0"]`);
   for (const n of [0, 1]) await page.click('#launch-choices button:has-text("Claude")');
   const accounts = page.locator("#compare-picks [data-account]");
@@ -368,7 +421,7 @@ function two(step) {
     if (!await page.locator('link[href$="/m/accounts.js"]').count()) return;
     // Attached, not visible: a phone's dashboard has its badged rows hidden.
     await loud(page.locator(".acct-badge").first().waitFor({ state: "attached" }), "no account badge");
-    await step?.(page);
+    return step?.(page);
   };
 }
 
@@ -465,9 +518,12 @@ async function confirmExpunge(page) {
   await page.waitForSelector("#expunge-dialog[open]");
 }
 
-// The usage view at another range.
+// The usage view at another range, picked once it holds still: a click while it is still
+// laying out can find the chip lower down and scroll the view to reach it.
 function pickRange(label) {
-  return (page) => page.locator(".usage-view .fleet-seg button", { hasText: label }).first().click();
+  const chip = (page, on = "") => page.locator(`.usage-view .fleet-seg button${on}`, { hasText: label }).first();
+  return (page) => loud(settle(page, "pickRange") // else the default range is saved under this name
+    .then(() => chip(page).click()).then(() => chip(page, '[aria-pressed="true"]').waitFor()), `the usage view did not settle on ${label}`);
 }
 
 async function voice(page) {
@@ -498,12 +554,31 @@ function stubVoice(socket) {
 }
 
 mkdirSync(out, { recursive: true });
+// Whether this tree serves the view `file` draws (`text` in it): the base may predate it.
+const hasView = (page, file, text = "") => !IS_BASE || loud(page.request.get(new URL(file, page.url()).href).then(async (r) => {
+  if (!r.ok() && r.status() !== 404) throw new Error(`HTTP ${r.status()}`);
+  return r.ok() && (await r.text()).includes(text);
+}), "the base's view could not be read");
+async function prsView(page) {
+  if (!await hasView(page, "/m/prs.js")) return SKIP; // a new shot, not a changed one
+  await loud(page.waitForSelector(".prs-view .pr-entry"), "no pull requests");
+}
+// A long press on one Ready line, which every select mode has, then a tap on the next.
+async function prsSelect(page) {
+  if (await prsView(page) === SKIP) return SKIP;
+  const ready = page.locator('.prs-view [data-group="ready"] article');
+  await loud((async () => {
+    for (const n of [0, 1]) {
+      const box = await ready.nth(n).boundingBox();
+      await page.mouse.move(box.x + box.width - 30, box.y + box.height / 2); // its age, off every link
+      await page.mouse.down(); if (!n) await page.waitForTimeout(600); await page.mouse.up();
+    }
+    await page.locator(".prs-view .pr-picked").nth(1).waitFor();
+    await page.getByRole("button", { name: "Merge 2", exact: true }).waitFor();
+  })(), "two Ready lines did not pick");
+}
 async function readRun(page) {
-  const had = !IS_BASE || await loud(page.request.get(new URL("/m/side-by-side.js", page.url()).href).then(async (r) => {
-    if (!r.ok() && r.status() !== 404) throw new Error(`HTTP ${r.status()}`);
-    return r.ok() && (await r.text()).includes("Compare these");
-  }), "the base's view could not be read");
-  if (!had) return SKIP; // the base tree predates it: a new shot, not a changed one
+  if (!await hasView(page, "/m/side-by-side.js", "Compare these")) return SKIP; // a new shot, not a changed one
   await loud(page.waitForSelector(".cmp"), "no comparison"); // not its thumbnails: CI's demo has none
   await loud(readThese(page), "no quick read");
 }
@@ -519,6 +594,7 @@ try {
   demos.push([TWO_ACCOUNTS, await startDemo(tree, { TMUXRC_DEMO_ACCOUNTS: "2" })]);
   demos.push([GRAPH, await startDemo(tree, { TMUXRC_DEMO_GRAPH: "1" })]);
   demos.push([PEERS, await startDemo(tree, { TMUXRC_DEMO_PEERS: "1" })]);
+  demos.push([MISSING, await startDemo(tree, { TMUXRC_DEMO_MISSING: "omp,freehand,gemini" })]);
   for (const [shots, demo] of demos) for (const [name, viewport, colorScheme, hash, step, crop] of shots) {
     const speaking = name === "website-voice" || name === "website-voice-phone";
     const page = await demo.open(viewport, colorScheme, hash, speaking ? stubVoice : undefined, async (page) => {

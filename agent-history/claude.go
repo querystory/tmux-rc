@@ -27,6 +27,7 @@ type Session struct {
 	Started    string
 	LastActive string
 	PRs        []string
+	Subagents  []string // Antigravity only: those whose PRs are counted here, as they have no entry
 	ResumeArgv []string // run in Cwd; the structured form tmux-rc builds a pane from
 	Messages   []Message
 }
@@ -226,7 +227,10 @@ func ResumeLine(cwd string, argv []string) string {
 	if len(argv) == 0 {
 		return ""
 	}
-	words := []string{"cd", shellQuote(cwd), "&&"}
+	var words []string
+	if cwd != "" {
+		words = []string{"cd", shellQuote(cwd), "&&"}
+	}
 	for _, a := range argv {
 		words = append(words, shellQuote(a))
 	}

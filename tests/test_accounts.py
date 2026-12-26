@@ -1,13 +1,17 @@
 """Agent accounts: discovery and naming from non-secret files, the profile store, the
 add flow's dir and links, and launching a pane on an account. Every config dir here is a
 fictional one under tmp_path; no credentials file is ever written or read."""
+import contextlib
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +19,8 @@ from fastapi.testclient import TestClient
 
 import openbus.server as S
 import openbus.tmux as T
-from openbus import accounts, expunge, plan_usage
+from openbus import accounts, antigravity, expunge, google_quota, plan_usage
+from openbus.watcher import Watcher
 
 STARTED = S._started  # before the moving fixture stubs it
 CODEX_STATUS = accounts._codex_status  # before the home fixture stubs it
@@ -69,7 +74,7 @@ def test_discovery_names_each_account_from_its_non_secret_info(home):
 def test_a_label_names_the_account_and_forgetting_only_hides_it(home, monkeypatch):
     shown = {None: {"CLAUDE_CONFIG_DIR": str(home / ".claude-personal")}}
     monkeypatch.setattr(T, "list_panes", lambda: [T.Pane("work", "1", "w", "0", "%9", "bash", "t")])
-    monkeypatch.setattr(T, "show_env", lambda session=None: shown.get(session, {}))
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: shown.get(session, {}))
     calls = []
     monkeypatch.setattr(T, "_run", lambda argv, **_: calls.append(argv) or "")
     personal = str(home / ".claude-personal")
@@ -83,6 +88,47 @@ def test_a_label_names_the_account_and_forgetting_only_hides_it(home, monkeypatc
                      ["set-environment", "-t", "=work", "-r", "CLAUDE_CONFIG_DIR"]]
     with pytest.raises(ValueError, match="default"):
         accounts.edit(str(home / ".claude"), forget=True)
+
+
+def test_forgetting_preserves_a_newly_selected_account_past_cache(home, tmp_path, monkeypatch):
+    """Forgetting an account must read live tmux defaults (fresh=True), not a warm cache:
+    if a session switched to another account outside tmux-rc, forgetting the old one must
+    not clear the new selection."""
+    sock = tmp_path / "tmux.sock"
+    sock.touch()
+    monkeypatch.delenv("TMUXRC_TMUX_SOCKET", raising=False)
+    monkeypatch.setenv("TMUX", f"{sock},4242,0")
+    personal = str(home / ".claude-personal")
+    team = str(home / ".claude-team")
+    env_by_scope = {None: "", "work": f"CLAUDE_CONFIG_DIR={personal}\n"}
+    set_calls = []
+
+    def fake_run(argv):
+        if argv[0] == "display-message":
+            return f"4242\t{sock}\n"
+        if argv[0] == "show-environment":
+            scope = argv[2].lstrip("=") if argv[1] == "-t" else None
+            return env_by_scope[scope]
+        if argv[0] == "set-environment":
+            set_calls.append(argv)
+            return ""
+        raise AssertionError(f"unexpected tmux call: {argv}")
+
+    stat_line = f"4242 (tmux: server) S {' '.join(['0'] * 18)} 9001 0\n"
+    monkeypatch.setattr(T, "proc_read", lambda pid, name: stat_line
+                        if (pid, name) == ("4242", "stat") else "")
+    monkeypatch.setattr(T, "_run", fake_run)
+    monkeypatch.setattr(T, "list_panes", lambda: [T.Pane("work", "1", "w", "0", "%9", "bash", "t")])
+
+    # Establish verified server and warm show_env cache with `personal` on "work".
+    T.server_uid(strict=True)
+    assert accounts.session_defaults(["work"])["work"]["claude"] == personal
+    # Switch "work" externally (bypassing T.set_env so the cache stays warm with `personal`).
+    env_by_scope["work"] = f"CLAUDE_CONFIG_DIR={team}\n"
+    assert T.show_env("work") == {"CLAUDE_CONFIG_DIR": personal}  # cache is indeed stale
+
+    accounts.edit(personal, forget=True)
+    assert set_calls == []  # `team` stayed selected; `personal` was not cleared on "work"
 
 
 def test_adding_creates_a_private_dir_and_links_only_shared_files(home):
@@ -255,7 +301,7 @@ def test_report_maps_panes_and_asks_session_defaults_only_with_several(home, mon
     (alice / ".claude.json").write_text((alice.parent / ".claude.json").read_text())  # both
     monkeypatch.setattr(plan_usage, "pane_env", lambda pid, tool: envs[pid])
     shown = {None: {"CLAUDE_CONFIG_DIR": str(home / ".claude-personal")}, "work": {}}
-    monkeypatch.setattr(T, "show_env", lambda session=None: shown.get(session, {}))
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: shown.get(session, {}))
     states = [{"pane_id": "%1", "tool": "claude", "session": "work"},
               {"pane_id": "%2", "tool": "claude", "session": "work"},
               {"pane_id": "%3", "tool": "claude", "session": "work"}]
@@ -276,13 +322,16 @@ def test_report_maps_panes_and_asks_session_defaults_only_with_several(home, mon
     for extra in (".claude-personal", ".codex2"):
         accounts.edit(str(home / extra), forget=True)
     assert accounts.report(states, lambda pane_id: pane_id[1:])["sessions"] == {}
+    _agy(home, ".gemini-a", "a@example.org")  # two agy accounts alone ask too
+    _agy(home, ".gemini-b", "b@example.org")
+    assert "work" in accounts.report(states, lambda pane_id: pane_id[1:])["sessions"]
 
 
 def test_an_omp_pane_wears_the_chip_of_the_claude_account_it_signs_in_to(home, monkeypatch):
     monkeypatch.setattr(plan_usage, "omp_launch", lambda pid: (["/bin/omp"], ()))
     monkeypatch.setattr(plan_usage, "_omp", {(): (0.0, {"u-me"})})  # as PlanUsage last read
     monkeypatch.setattr(plan_usage, "read_omp", pytest.fail)  # a request never waits on omp
-    monkeypatch.setattr(T, "show_env", lambda session=None: {})
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: {})
     report = accounts.report([{"pane_id": "%1", "tool": "omp"}], lambda pane_id: pane_id[1:])
     assert {p["tilde"]: p["panes"] for p in report["profiles"]}["~/.claude-personal"] == ["%1"]
     assert sum(p["panes"] == ["%1"] for p in report["profiles"]) == 1
@@ -748,7 +797,7 @@ def test_a_move_whose_agent_cannot_start_copies_nothing(home, moving, monkeypatc
     assert moving(".claude-personal").status_code == 400
     assert not (home / ".claude-personal/projects").exists()
     # A session's own PATH, which the window inherits, wins over the server's.
-    monkeypatch.setattr(T, "show_env", lambda session=None: {"PATH": "/s"} if session else {})
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: {"PATH": "/s"} if session else {})
     assert moving(".claude-personal").status_code == 200
 
 
@@ -821,10 +870,205 @@ def test_a_session_moves_to_the_other_agent_in_a_new_window(client, home, moving
     assert [(a[1], a[2], a[3]) for a in carried] == [("codex", home / ".codex2", os.getcwd())]
     argv = next(a for a in client.calls if a[0] == "new-window")
     assert argv[argv.index("--") + 1:] == [
-        "env", f"CODEX_HOME={home}/.codex2", "codex", "resume", "thread-1"]
+        "env", f"CODEX_HOME={home}/.codex2", "codex", "resume", "thread-1",
+        S.agent_move.note(carried[0][0], os.getcwd(), T.server_path())]
     assert "kill" not in str(client.calls)  # the source pane is never touched
     assert moving(".claude-personal", agent="codex").status_code == 404  # not a Codex account
     monkeypatch.setattr(S.agent_move, "move", lambda *_: (_ for _ in ()).throw(
         LookupError("this session has no transcript to move yet")))
     r = moving(".codex2", agent="codex")
     assert r.status_code == 409 and "no transcript" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(("source", "account", "agent", "moved"), [
+    ("claude", ".claude-personal", None, SID), ("claude", ".codex2", "codex", "thread-1"),
+    ("codex", ".claude-personal", "claude", "thread-1")])
+def test_a_move_brings_the_sessions_prs_under_its_new_id(
+        home, moving, monkeypatch, source, account, agent, moved):
+    pane, session, files = S._pane_session("%9", "1", SID)
+    monkeypatch.setattr(S, "_pane_session", lambda *_: (
+        pane, replace(session, harness=source, root=home / f".{source}"), files))
+    monkeypatch.setattr(S.agent_move, "move", lambda *_: "thread-1")
+    w = Watcher(None, use_llm=False)
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+    monkeypatch.setitem(S.app.state._state, "watcher", w)
+    w._prs["%9"] = [{"repo": "example-org/garden", "number": 4, "session": SID}]
+    assert moving(account, **({"agent": agent} if agent else {})).status_code == 200
+    card = w._finish({"pane_id": "%42"}, T.Pane("work", "2", "w", "0", "%42", source, "t"))
+    assert [p["number"] for p in card["prs"]] == [4]
+    assert w.session_prs("%42", moved)[0]["session"] == moved
+
+
+def _agy(home, name, email, token=antigravity.TOKEN):
+    """An agy account dir whose invented token file names its login (antigravity.py)."""
+    token = home / name / token
+    token.parent.mkdir(parents=True, exist_ok=True)
+    token.write_text(json.dumps({"id_token_email": email, "token": {
+        "access_token": "fake", "expiry": "2099-01-01T00:00:00Z"}}))
+    return home / name
+
+
+def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
+    work = str(_agy(home, ".gemini-work", "kay@example.org",
+                    "antigravity-cli/antigravity-oauth-token-unified"))
+    _agy(home, ".gemini-work", "old@example.org")  # an older build's, left behind: agy 1.6.3's wins
+    (home / ".gemini-notes").mkdir()  # no antigravity-cli: Gemini CLI's, say
+    found = _by_dir(home)
+    assert (found["~/.gemini-work"]["provider"], found["~/.gemini-work"]["name"]) == (
+        "antigravity", "kay@example.org")
+    assert "~/.gemini" not in found and "~/.gemini-notes" not in found
+    bin_dir = home / "bin"  # an agy that says what it was given
+    bin_dir.mkdir()
+    (bin_dir / "agy").write_text('#!/bin/sh\necho "$SSH_TTY $*"\n')
+    (bin_dir / "agy").chmod(0o755)
+    path = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
+    out = subprocess.run(accounts.command("antigravity", work, "agy --model m"), check=True,
+                         text=True, capture_output=True, env=path).stdout
+    assert out == f"1 --model m --gemini_dir={work}\n"
+    assert accounts.command("antigravity", str(home / ".gemini"), ["agy", "-r", SID]) == [
+        "env", "-u", "SSH_TTY", "agy", "-r", SID]  # the default, on the keyring's login
+    source = f"{work}/antigravity-cli/brain/{SID}/.system_generated/logs/transcript.jsonl"
+    assert accounts.resume_command({"harness": "antigravity", "source": source,
+                                    "resume_argv": ["agy", "--conversation", SID]}) == [
+        "env", "SSH_TTY=1", "agy", f"--gemini_dir={work}", "--conversation", SID]
+    assert [antigravity.flag(a) for a in (["agy", f"--gemini_dir={work}"], ["agy"])] == [work, None]
+    for fixed in ("AGY_ADC_AUTH=true agy", "sh -c agy", "'agy"):  # it keeps its own account
+        assert S._launcher({"label": "x", "command": fixed, "icon": "antigravity",
+                            "provider": "antigravity"})["provider"] == ""
+    assert antigravity.pinnable("~/bin/agy --model m")
+    r = client.post("/api/windows", json={"session": "work", "launcher": "Antigravity",
+                                          "account": work})
+    assert r.status_code == 200, r.text
+    argv = next(a for a in client.calls if a[0] == "new-window")
+    assert argv[argv.index("--") + 1:] == [
+        "env", "SSH_TTY=1", "sh", "-c", 'agy "$@"', "sh", f"--gemini_dir={work}"]
+    client.calls.clear()
+    # Its one signed-in account, not ~/.gemini: no session default to fall back on, so it goes.
+    r = client.post("/api/windows", json={"session": "work", "launcher": "Antigravity"})
+    assert r.status_code == 200, r.text
+    assert next(a for a in client.calls if a[0] == "new-window")[-1] == f"--gemini_dir={work}"
+
+
+def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(home, monkeypatch):
+    src, dst = _agy(home, ".gemini", "me@example.org"), _agy(home, ".gemini-w", "kay@example.org")
+    data = src / antigravity.DATA
+    (data / f"brain/{SID}/.system_generated/logs").mkdir(parents=True)
+    (data / f"brain/{SID}/.system_generated/logs/transcript.jsonl").write_text("{}\n")
+    for made in ("notes.jsonl", ".system_generated/logs/steps.jsonl"):  # the agent's: no newline
+        (data / f"brain/{SID}/{made}").write_text('{"made by": "the agent"}')
+    (data / "conversations").mkdir()
+    live = sqlite3.connect(data / f"conversations/{SID}.db")  # agy's, still writing
+    live.execute("PRAGMA journal_mode=WAL")
+    live.execute("PRAGMA wal_autocheckpoint=0")
+    live.execute("CREATE TABLE steps (said TEXT)")
+    live.execute("INSERT INTO steps VALUES ('plan a bird feeder')")
+    live.commit()  # in the write-ahead log alone, while it stays open
+    try:
+        session = expunge.Session("antigravity", SID, src, home / "agent-history", 0, "")
+        accounts.copy_session(session, dst)
+    finally:
+        live.close()
+    copied = dst / antigravity.DATA
+    assert [p.name for p in (copied / "conversations").iterdir()] == [f"{SID}.db"]  # no log
+    assert (copied / f"conversations/{SID}.db").stat().st_mode & 0o077 == 0  # private
+    with contextlib.closing(sqlite3.connect(copied / f"conversations/{SID}.db")) as db:
+        assert db.execute("SELECT said FROM steps").fetchall() == [("plan a bird feeder",)]
+    assert (copied / f"brain/{SID}/.system_generated/logs/transcript.jsonl").exists()
+    for made in ("notes.jsonl", ".system_generated/logs/steps.jsonl"):
+        assert (copied / f"brain/{SID}/{made}").read_text() == '{"made by": "the agent"}'
+    assert accounts.holds("antigravity", SID, str(dst))
+    assert sorted(p["dir"] for p in accounts.holders("antigravity", SID)) == [str(src), str(dst)]
+    # A copy that can't be made whole replaces nothing: a file that can't be read, or a
+    # database, corrupt or locked past SNAPSHOT_S (a slow one that finishes is kept).
+    (copied / f"brain/{SID}/only-here.txt").write_text("kept")
+    unreadable = data / f"brain/{SID}/notes.jsonl"
+    unreadable.chmod(0)
+    with pytest.raises(OSError):  # shutil.Error, from copytree
+        accounts.copy_session(session, dst, replace=True)
+    unreadable.chmod(0o600)
+    assert (copied / f"brain/{SID}/only-here.txt").read_text() == "kept"
+    real = Path.replace
+    def full(path, to):  # the disk fills as the new copy goes in, the older one moved aside
+        if "new" in path.parts and path.name == SID:
+            raise OSError(28, "No space left on device")
+        return real(path, to)
+    monkeypatch.setattr(Path, "replace", full)
+    with pytest.raises(OSError, match="No space"):
+        accounts.copy_session(session, dst, replace=True)
+    monkeypatch.setattr(Path, "replace", real)
+    assert (copied / f"brain/{SID}/only-here.txt").read_text() == "kept"  # put back
+    with contextlib.closing(sqlite3.connect(copied / f"conversations/{SID}.db")) as db:
+        assert db.execute("SELECT said FROM steps").fetchall() == [("plan a bird feeder",)]
+    assert [p.name for p in dst.iterdir()] == [antigravity.DATA]  # no staging left behind
+    monkeypatch.setattr(accounts, "SNAPSHOT_S", -1)
+    assert accounts.copy_session(session, dst, replace=True)
+    assert not (copied / f"brain/{SID}/only-here.txt").exists()  # the older copy, replaced
+    (data / f"conversations/{SID}.db").unlink()
+    with contextlib.closing(sqlite3.connect(data / f"conversations/{SID}.db")) as held:
+        held.execute("CREATE TABLE steps (said TEXT)")
+        held.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(TimeoutError):
+            accounts.copy_session(session, dst, replace=True)
+        held.rollback()
+    (data / f"conversations/{SID}.db").write_bytes(b"not a database, but not empty either")
+    with pytest.raises(OSError, match="database"):
+        accounts.copy_session(session, dst, replace=True)
+    with contextlib.closing(sqlite3.connect(copied / f"conversations/{SID}.db")) as db:
+        assert db.execute("SELECT said FROM steps").fetchall() == [("plan a bird feeder",)]
+    assert (copied / f"brain/{SID}/notes.jsonl").exists()
+    assert [p.name for p in dst.iterdir()] == [antigravity.DATA]  # no staging left behind
+
+
+def test_each_antigravity_account_meters_and_badges_its_own_login(home, monkeypatch):
+    work = _agy(home, ".gemini-work", "kay@example.org")
+    (work / antigravity.DATA / "settings.json").write_text("{}")  # its credits off
+    quota = google_quota.GoogleQuota(read=lambda item: json.dumps({
+        "token": {"access_token": "k", "expiry": "2099-01-01T00:00:00Z"},
+        "id_token_email": "me@example.org"}).encode())
+    (home / ".gemini" / antigravity.DATA).mkdir(parents=True)
+    envs = [("antigravity", {antigravity.FLAG: str(work)}, "%1"),
+            ("antigravity", {antigravity.FLAG: str(home / ".gemini")}, "%2")]
+    found = quota.accounts(envs, [work])
+    assert {k: (a["homes"], a["panes"]) for (t, k), a in found.items() if t == "antigravity"} == {
+        "me@example.org": ([home / ".gemini"], ["%2"]),  # the keyring's, for the default
+        "kay@example.org": ([work], ["%1"])}
+    quota.hidden = lambda: [str(work)]  # a removed dir is not metered, even with a pane on it
+    assert list(quota.accounts(envs)) == [("antigravity", "me@example.org")]
+    monkeypatch.setattr(plan_usage, "google_envs", lambda *_: envs)
+    agy = [p for p in accounts.report([], str)["profiles"] if p["provider"] == "antigravity"]
+    assert {p["tilde"]: (p["panes"], "credits_off" in p) for p in agy} == {
+        "~/.gemini-work": (["%1"], True)}
+
+
+def test_an_antigravity_conversation_holding_only_its_lock_is_open(home, monkeypatch):
+    work = _agy(home, ".gemini-work", "kay@example.org")
+    lock = work / antigravity.PRESENCE / f"{SID}.lock"
+    lock.parent.mkdir()
+    lock.touch()
+    session = expunge.Session("antigravity", SID, home / ".gemini", home / "agent-history", 0, "")
+    assert not accounts.running(session, work)
+    with subprocess.Popen(["sh", "-c", 'exec 3<"$0"; echo; read -r _', lock],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+        p.stdout.readline()  # opened by /resume: no id on its command line
+        try:
+            readlink = os.readlink
+            def first_closed(path):  # a descriptor closed between the listing and its read
+                if str(path).endswith("/fd/0"):
+                    raise FileNotFoundError(path)
+                return readlink(path)
+            monkeypatch.setattr(accounts.os, "readlink", first_closed)
+            assert accounts.running(session, work, [str(p.pid)])
+        finally:
+            p.stdin.close()
+
+
+def test_an_expired_login_keeps_its_pane_and_meter(home):
+    """A headless host: no keyring, the default's token file expired, its one pane open."""
+    token = _agy(home, ".gemini", "me@example.org") / antigravity.TOKEN
+    token.write_text(token.read_text().replace("2099", "2001"))
+    quota = google_quota.GoogleQuota(read=lambda item: None)
+    found = quota.accounts([("antigravity", {antigravity.FLAG: str(home / ".gemini")}, "%1")])
+    account = found["antigravity", "me@example.org"]
+    assert account["panes"] == ["%1"]
+    with pytest.raises(PermissionError):  # PlanUsage reads it as "unavailable"
+        quota.fetch("antigravity", account, time.time(), {})

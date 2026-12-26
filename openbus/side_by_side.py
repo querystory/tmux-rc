@@ -213,7 +213,7 @@ def _git(cwd: str | Path, *args: str, env: dict | None = None, wait: float = 120
     what a tmux session may see: a repository's hooks and filters run under it, so they get
     none of the daemon's keys, and no GIT_DIR of its own points it at another repository; on
     the PATH its shells have, as those hooks and filters may need the user's tools."""
-    path = {"PATH": p} if (p := tmux.server_path()) else {}
+    path = {"PATH": p} if "PATH" not in (env or {}) and (p := tmux.server_path()) else {}
     try:
         return subprocess.run(
             ["git", "-C", str(cwd), *args], capture_output=True, text=True, errors="replace",
@@ -281,6 +281,8 @@ def account(label: str, config: str | None, provider: str | None = None) -> str 
     is not `provider`'s, when given."""
     if config is None:
         return None
+    if provider not in (None, "", *accounts.ENV):  # agy's account is a flag, after its program
+        raise ValueError(f"{label}: a side-by-side run starts it on its default account only.")
     profile = accounts.find(config, provider)
     if not (profile and profile["signed_in"]):
         raise ValueError(f"{label}: that account is no longer signed in here.")
@@ -292,7 +294,7 @@ def session_env(repo: str) -> dict[str, str]:
     if not tmux.server_running():
         return tmux.server_env()
     there = live.session_for(tmux.list_panes(), repo, home(repo))
-    return {**tmux.show_env(), **tmux.show_env(there)}
+    return {**tmux.show_env(fresh=True), **tmux.show_env(there, fresh=True)}
 
 
 def starts_on(repo: str, env: dict[str, str] | None = None) -> dict[str, str]:
@@ -549,7 +551,7 @@ def _window(launcher: dict, model: str | None, entry: dict, tag: str, repo: str,
             pane, at = live.open_window(name, command, entry["worktree"], repo, home(repo))
         # The account a Codex runs on, its own or its tmux session's: its transcript is in there.
         if env is None:
-            env = {**tmux.show_env(), **tmux.show_env(at)}
+            env = {**tmux.show_env(fresh=True), **tmux.show_env(at, fresh=True)}
         where = {"home": config or str(plan_usage.home("codex", env))
                  } if launcher["icon"] == "codex" else {}
         return {"pane": pane, "birth": tmux.pane_pid(pane), "server": tmux.server_uid(),
@@ -687,11 +689,12 @@ def facts(run: dict, n: int) -> dict:
             "on": _git(at, "rev-parse", "--abbrev-ref", "HEAD").strip() if here else None}
 
 
-def _inert(wt: str) -> dict[str, str]:
+def _inert(wt: str, wait: float = 120, env: dict | None = None) -> dict[str, str]:
     """What keeps git from running a program the repository configures, for a look made
     without the user asking: its fsmonitor, hooks and content filters (git has no switch for all of
     those). The user's own, such as Git LFS's, are theirs and still run."""
-    listed = _git(wt, "config", "--includes", "--show-scope", "--name-only", "--list", "-z")
+    listed = _git(wt, "config", "--includes", "--show-scope", "--name-only", "--list", "-z",
+                  wait=wait, env=env)
     fields = listed.split("\0")[:-1]
     off = {"core.fsmonitor": "false", "core.hooksPath": os.devnull}
     for scope, key in zip(fields[::2], fields[1::2], strict=True):
@@ -792,7 +795,7 @@ _looked: dict[str, float] = {}  # worktree -> when its session was last looked f
 def _sessions(entries: list[dict]) -> dict[str, dict]:
     """The session and transcript now found, by worktree, for entries without one. Asked of
     agent-history's index: only that agent ever worked in its worktree, so the first session
-    there is its own. Antigravity is not in the index but keeps each folder's conversation."""
+    there is its own. Antigravity keeps each folder's latest conversation itself."""
     now = time.time()
     due = {e["worktree"]: e["icon"] for e in entries
            if e["icon"] in {*agent_history.RESUMABLE, "antigravity"} and e.get("birth")

@@ -156,7 +156,8 @@ def card(c, name: str, slot: int = 0) -> dict | None:
             "title": out["title"] or out["name"], "description": out["description"] or "",
             "who": out["who"] or "unknown", "where": tag(out["where"], name) or "",
             "name": tag(out["name"], name), "pane": tag(out["pane"], name),
-            "href": under(name, out["href"]), "updating": out["updating"] or ""}
+            "href": under(name, out["href"]), "updating": out["updating"] or "",
+            "revising": out["updating"] or ""}
 
 
 def news(n, name: str) -> dict | None:

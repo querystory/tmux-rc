@@ -1,0 +1,609 @@
+"""GET /api/prs: the pull requests that come from the panes, what each waits for, and the session
+to go back to. Looked up in an export and in local git, never asked of GitHub. All invented."""
+import csv
+import json
+import subprocess
+import time
+from threading import Event
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from openbus import agent_history, pr_export, pr_git, pr_lines, pull_requests, server, tmux
+from openbus.pull_requests import Board, facts, place, status
+
+REPO = "example-org/garden"
+DAY = 86400
+ROUND = {"who": "qs-review", "said": "COMMENTED", "at": 200.0, "round": True, "impact": None,
+         "fix": False}
+
+
+def review(said, who="ana", at=200.0):
+    return {"who": who, "said": said, "at": at, "round": False}
+
+
+def row(reviews=(ROUND,), **over):
+    return {"title": "Bed 1", "state": "OPEN", "url": f"https://github.com/{REPO}/pull/1",
+            "author": "sam", "draft": False, "base": "main", "opened_at": 50.0, "lines": [9, 2],
+            "threads": 0, "asked": [], "decision": None, "reviews": list(reviews), "moved": None,
+            **over}
+
+
+def clone(wrote_at=100.0, **over):
+    return {"head": "c1", "wrote_at": wrote_at, "size": {"code": [9, 2]}, "files": [],
+            "areas": ["beds"], "flags": [], "conflicts": False, "stacked": False, **over}
+
+
+REQUIRED = {"decision": "REVIEW_REQUIRED"}
+
+
+@pytest.mark.parametrize(("pr", "git", "state", "why"), [
+    (row(draft=True), clone(), "wait", "draft"),
+    (row(), clone(conflicts=True), "fix", "conflicts with main"),
+    (row(threads=3), clone(), "fix", "3 unresolved threads"),
+    (row(reviews=[review("CHANGES_REQUESTED")]), clone(), "fix", "changes requested by ana"),
+    (row(reviews=[review("CHANGES_REQUESTED")], asked=["ana"]), clone(), "wait", "review by ana"),
+    (row(), clone(stacked=True), "wait", "goes into main, which merges first"),
+    (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(), "ready", "approved by ana"),
+    (row(), clone(), "ready", "no approval needed"),
+    # A round that found something, with no thread open on it: its count says so.
+    (row(reviews=[{**ROUND, "fix": True}]), clone(), "fix", "latest review found something"),
+    (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0}]), clone(),
+     "ready", "no approval needed"),
+    (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0, "fix": pr_export.to_fix(
+        f"<sub>Codex review, round 2: P0 0</sub>\n{pr_export.QS_REVIEW}")}]), clone(),
+     "fix", "latest review found something"),  # nor does one whose count can't be read
+    # A review stands only for commits written before it, whatever GitHub still counts.
+    (row(), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
+    (row(reviews=[review("APPROVED")]), clone(wrote_at=300.0), "call", "ana reviewed an earlier"),
+    (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(wrote_at=300.0),
+     "call", "ana reviewed an earlier"),  # GitHub kept it past a push: Merge would pin the new head
+    (row(reviews=[review("APPROVED")], decision="APPROVED"), None, "call", "ana reviewed"),
+    # However many rounds it had: the newest commits are what would merge.
+    (row(reviews=[ROUND] * 3), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
+    (row(), None, "wait", "in no clone here"),
+    # Too many threads to have been counted: no fault, and not clean either.
+    (row(threads=None), clone(), "call", "can't tell if all are resolved"),
+    (row(threads=None, draft=True), clone(), "wait", "draft"),
+    (row(threads=None), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
+    (row(reviews=[review("COMMENTED")], **REQUIRED), clone(), "call", "ana reviewed an earlier"),
+    (row(**REQUIRED), clone(), "wait", "not sent for human review"),
+    (row(reviews=[]), clone(), "wait", "no review yet"),
+    # Anyone can write the marker: a stranger's round is none.
+    (row(reviews=[{**ROUND, "who": "ana"}]), clone(), "call", "ana reviewed an earlier"),
+])
+def test_what_a_pr_waits_for(pr, git, state, why):
+    got = status(facts(pr, git))
+    assert got[0] == state and why in got[1]
+
+
+def test_the_page_lists_what_a_pane_works_on_and_the_user_can_decide():
+    assert [place(s, on_pane=True) for s in pull_requests.STATES] == [
+        "call", "ready", "more", "more", "more", "more"]
+    assert {place(s, on_pane=False) for s in pull_requests.STATES} == {"more"}
+
+
+# ---- the whole path, over real CSV files and real git
+
+
+COLUMNS = {
+    "github_prs.csv": [*(f"pr_{c}" for c in (
+        "number", "url", "title", "state", "author", "created_at", "is_draft",
+        "base_branch", "head_branch", "additions", "deletions", "review_thread_count",
+        "resolved_thread_count", "requested_reviewers", "review_decision")), "repo_name"],
+    "activity.csv": ["event_id", "repo_name", "parent_type", "parent_number", "event_type",
+                     "actor", "event_at", "detail", "url", "text"]}
+
+
+def exported(number, repo=REPO, **over):
+    return {"repo_name": repo.split("/")[1], "pr_number": number,
+            "pr_url": f"https://github.com/{repo}/pull/{number}", "pr_title": f"Bed {number}",
+            "pr_state": "OPEN", "pr_author": "sam", "pr_created_at": "2020-01-01T00:00:00Z",
+            "pr_is_draft": "False", "pr_base_branch": "main", "pr_head_branch": f"bed-{number}",
+            "pr_additions": 5, "pr_deletions": 1, "pr_requested_reviewers": "[]", **over}
+
+
+ROUND_TEXT = ("### Round 1: clean\n\n<sub>Codex review, round 1: P0 0, P1 0, P2 0</sub>\n"
+              f"{pr_export.QS_REVIEW}")
+
+
+def event(number, actor="qs-review", text=ROUND_TEXT, at="2036-01-01T00:00:00Z", **over):
+    return {"repo_name": "garden", "parent_type": "pr", "parent_number": number,
+            "event_type": "reviewed", "actor": actor, "event_at": at, "detail": "COMMENTED",
+            "text": text, **over}
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    """The real routes over an export, a clone and an index. Starting gh fails the test."""
+    started = []
+    real = subprocess.Popen.__init__
+
+    def popen(self, args, *a, **k):
+        started.append((args if isinstance(args, str) else args[0]).rpartition("/")[2])
+        assert not started[-1].startswith("gh"), "the pull requests page asked GitHub"
+        real(self, args, *a, **k)
+    monkeypatch.setattr(subprocess.Popen, "__init__", popen)
+    copy = tmp_path / "src" / "garden"
+    copy.mkdir(parents=True)
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(copy), "-c", "user.name=a", "-c", "user.email=a@b",
+                               *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    class World:
+        states, prs, events = [], [exported(n) for n in (1, 2, 3)], [event(n) for n in (1, 2, 3)]
+        live, client = {}, TestClient(server.app, base_url="http://127.0.0.1")
+        folder = tmp_path / "export"
+
+        def branch(self, name, files, base="main"):
+            """Push a branch: origin's copy of it is what the page reads."""
+            git("checkout", "-q", "-B", name, base)
+            for path, text in files.items():
+                (copy / path).parent.mkdir(parents=True, exist_ok=True)
+                (copy / path).write_text(text)
+            git("add", "-A")
+            git("commit", "-q", "--allow-empty", "-m", name)
+            git("update-ref", f"refs/remotes/origin/{name}", "HEAD")
+            if name.startswith("bed-"):  # bed-N is PR N's branch: GitHub's ref of it follows
+                git("update-ref", f"{pr_lines.REFS}{name[4:]}/head", "HEAD")
+            return git("rev-parse", "HEAD")
+
+        def write(self):
+            self.folder.mkdir(exist_ok=True)
+            for name, rows in (("github_prs.csv", self.prs), ("activity.csv", self.events)):
+                with (self.folder / name).open("w", newline="") as out:
+                    w = csv.DictWriter(out, COLUMNS[name])
+                    w.writeheader()
+                    w.writerows(rows)
+
+        def start(self):
+            """The daemon starting, on this clone."""
+            self.board = Board(tmp_path / "state" / "pr-tracked.json", copy,
+                               pr_export.Export(tmp_path / "state" / "pr-export"))
+            server.app.state.pr_board = self.board
+
+        def look(self):
+            self.board._looked = self.board._indexed = 0.0
+            self.client.get("/api/prs")
+            self.board._looking.result()
+            return {p["number"]: p for p in self.client.get("/api/prs").json()["prs"]}
+
+        def pane(self, *numbers, pane="%1", **over):
+            self.states.append({"pane_id": pane, "prs": [
+                {"repo": REPO, "number": n} for n in numbers], **over})
+
+    w = World()
+    w.states, w.live, w.git, w.copy, w.started = [], {}, git, copy, started
+    git("init", "-q", "-b", "main")
+    git("config", "http.proxy", "http://127.0.0.1:9")  # no test reaches GitHub
+    git("remote", "add", "origin", f"https://github.com/{REPO}.git")
+    git("commit", "-q", "--allow-empty", "-m", "first")
+    w.branch("main", {"beds/plan.py": "a\nb\nc\n"}, base="HEAD")
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    for n in (1, 2, 3):
+        w.branch(f"bed-{n}", {"beds/plan.py": "a\nb\nc\n" + "d\n" * n, "tests/test_plan.py": "t\n"})
+    git("checkout", "-q", "main")
+    w.write()
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(w.folder))
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "history"))
+    monkeypatch.setattr(agent_history, "reconcile", lambda: None)
+    monkeypatch.setattr(agent_history, "live", lambda: {"sessions": w.live})
+    monkeypatch.setattr(tmux, "rows", lambda *_: [])
+    monkeypatch.setattr(tmux, "running_pane", lambda run, _birth: run["tmux_pane"])
+    monkeypatch.setattr(server.app.state, "pr_board", None, raising=False)
+    monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
+    monkeypatch.setattr(server.app.state, "worktrees", SimpleNamespace(scanned=True, rows=[
+        {"key": str(copy / ".git"), "repo": "garden", "path": str(copy), "branch": "main"}]),
+        raising=False)
+    w.start()
+    yield w
+    w.board.close()
+    assert not [cmd for cmd in started if cmd.startswith("gh")]  # raised on a worker, unseen
+
+
+def index(tmp_path, sid, **meta):
+    path = tmp_path / "history" / "index" / "claude" / f"{sid}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = {"session_id": sid, "harness": "claude", "source": f"/x/{sid}.jsonl",
+             **meta}
+    path.write_text("---\n" + "".join(f"{k}: {json.dumps(v)}\n" for k, v in lines.items())
+                    + "---\n")
+
+
+def link(number):
+    return f"https://github.com/{REPO}/pull/{number}"
+
+
+def test_the_panes_prs_are_there_at_once_then_filled_in(world):
+    world.pane(1)
+    world.board._pool.submit(time.sleep, 0.2)  # the look has yet to start
+    (card,) = world.client.get("/api/prs").json()["prs"]
+    assert (card["title"], card["state"]) == (f"{REPO}#1", "wait")
+    card = world.look()[1]
+    assert (card["title"], card["state"], card["group"]) == ("Bed 1", "ready", "ready")
+    assert card["size"] == {"code": [1, 0], "tests": [1, 0]} and card["pane"] == "%1"
+
+
+def test_a_round_cut_short_takes_it_out_of_ready(world):
+    world.pane(1)
+    world.events = [event(1, at="2036-01-01T00:00:00Z")]
+    world.write()
+    assert world.look()[1]["state"] == "ready"
+    world.events.append(event(1, at="2036-01-03T00:00:00Z", text=(
+        "### Codex review, round 2\n\n<sub>Codex review, round 2: P0 0, P1 0, P2 0\n"
+        + pr_export.QS_REVIEW)))
+    world.write()
+    assert world.look()[1]["state"] == "fix"
+
+
+def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world):
+    """No GitHub call: the export still says open, git says it landed."""
+    world.pane(1, 2)
+    assert world.look()[1]["state"] == "ready"
+    world.board.merging(f"merge {link(1)} with --match-head-commit 1f, once checked\n")
+    world.board.merging(f"merge it, {link(2)}")  # no merge line: nothing is noted
+    world.board.merging(f"merge {link(2)}{'9' * 5000}")  # a pasted mess sent: no error after
+    got = world.look()
+    assert (got[1]["state"], got[1]["group"], got[2]["state"]) == ("merging", "ready", "ready")
+    world.git("merge", "-q", "--squash", "bed-1")
+    world.git("commit", "-q", "-m", "Bed 1 (#1)")
+    world.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    assert sorted(world.look()) == [2]
+    assert world.board.read(world.states, None)["merging"] == {}
+
+
+def test_only_what_comes_from_the_panes_is_shown(world, tmp_path):
+    """The export lists three open PRs; the third was opened by a session in no pane."""
+    world.pane(1)
+    world.live = {"opener": {"tmux_pane": "%2"}}
+    world.states.append({"pane_id": "%2"})
+    index(tmp_path, "gone", started="2019-01-01T00:00:00Z", prs=[link(3)])
+    index(tmp_path, "opener", started="2019-01-02T00:00:00Z", prs=[link(2), link(3)])
+    got = world.look()
+    assert {n: p["group"] for n, p in got.items()} == {1: "ready", 2: "more"}
+    assert got[2]["state"] == "ready"  # folded, and still said to be ready
+    assert got[2]["pane"] == "%2"
+
+
+def test_a_line_leads_to_who_opened_it_not_to_a_pane_that_lists_it(world, tmp_path):
+    """Whoever surveys pull requests has them all on screen."""
+    def who(): return tuple(world.look()[1][k] for k in ("pane", "session_id", "listed"))
+    world.pane(1, pane="%9", cwd=str(world.copy))
+    world.states[0]["prs"][0]["session"] = "survey"
+    index(tmp_path, "survey", started="2021-01-01T00:00:00Z", prs=[link(1)])
+    assert who() == ("%9", "survey", True)  # it began after the PR was opened
+    index(tmp_path, "top", started="2018-01-01T00:00:00Z")
+    index(tmp_path, "sub", started="2019-01-01T00:00:00Z", prs=[link(1)], parent_session="top")
+    assert who() == (None, "top", False)  # ended: to be resumed, not swapped for the lister
+    tree = tmp_path / "tree"
+    world.git("worktree", "add", "-q", str(tree), "bed-1")
+    server.app.state.worktrees.rows.append(
+        {"key": str(world.copy / ".git"), "repo": "garden", "path": str(tree), "branch": "bed-1"})
+    world.states += [{"pane_id": "%3", "cwd": str(tree), "tool": "shell"}]
+    assert who()[0] is None  # a shell takes no message
+    world.states += [{"pane_id": "%4", "cwd": str(tree / "beds"), "tool": "codex"}]
+    assert who() == ("%4", "top", False)
+    world.live = {"top": {"tmux_pane": "%2"}}
+    world.states += [{"pane_id": "%2"}]
+    assert who() == ("%4", "top", False)  # on its branch: at work on it since
+    world.states[-2]["cwd"] = str(world.copy)
+    assert who() == ("%2", "top", False)
+
+
+def test_no_session_is_named_before_it_is_known_what_runs(world, monkeypatch):
+    def fails(*_): raise subprocess.CalledProcessError(1, "tmux")
+    world.pane(1)
+    monkeypatch.setattr(tmux, "rows", fails)
+    card = world.look()[1]
+    assert (card["pane"], card["session_id"], card["listed"]) == (None, None, False)
+    monkeypatch.setattr(tmux, "rows", lambda *_: [])
+    assert world.look()[1]["pane"] == "%1"
+
+
+def test_a_line_whose_opener_is_unknown_leads_to_the_pane_at_work_on_it(world):
+    world.pane(1, pane="%1", last_activity_at=10)
+    world.pane(1, pane="%2", last_activity_at=30)
+    assert world.look()[1]["pane"] == "%2"  # the last to be active
+    world.states[0]["working_prs"] = [{"repo": REPO, "number": 1}]
+    assert world.look()[1]["pane"] == "%1"  # unless another is on it now
+
+
+def test_a_tracked_pr_outlives_its_pane_and_the_daemon_until_it_ends(world):
+    world.pane(1)
+    world.states[0]["prs"][0]["session"] = "worker"
+    world.look()
+    world.states = []
+    world.start()
+    card = world.look()[1]
+    assert (card["group"], card["pane"], card["session_id"]) == ("more", None, "worker")
+    assert len(card["changed"]) == card["files"]  # opened, its files are still there to open
+    world.prs[0]["pr_state"] = "MERGED"
+    world.write()
+    assert world.look() == {}
+    world.prs[0]["pr_state"] = "OPEN"
+    world.write()
+    assert world.look() == {}  # forgotten: nothing here works on it
+
+
+def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypatch, tmp_path):
+    """Kept after its pane closes, unseen and unfetched, until the export lists it: also the
+    first PR of a repository the export has nothing of yet, in a clone beside the other."""
+    shed, fetched = "example-org/shed", []
+    clone = tmp_path / "src" / "shed"
+    clone.mkdir()
+    subprocess.run(["git", "-C", str(clone), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(clone), "remote", "add", "origin",
+                    f"https://github.com/{shed}.git"], check=True)
+    monkeypatch.setattr(pr_git, "fetch", lambda at, *refs: (fetched.append(at), True)[1])
+    world.pane(8)
+    world.states[0]["prs"].append({"repo": shed, "number": 1})
+    card = world.look()[8]
+    assert (card["title"], card["why"]) == (f"{REPO}#8", "not in the export yet")
+    assert str(clone / ".git") in fetched  # found beside the other, and fetched while shown
+    world.states, fetched[:] = [], []
+    world.board.clones._fetched.clear()  # past the five minutes
+    assert world.look() == {}
+    assert fetched == []  # kept, but neither shown nor fetched
+    world.prs += [exported(8), exported(1, repo=shed)]  # the export catches up
+    world.write()
+    assert sorted(p["repo"] for p in world.look().values()) == [REPO, shed]
+    assert str(clone / ".git") in fetched
+
+
+def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(world):
+    """#4 is below the newest the export has, so an issue. #2000 may follow many issues, and a
+    link to it may be too new for the export, even where another repository is near it."""
+    world.prs += [exported(3), exported(5), exported(2001, repo="example-org/orchard")]
+    world.write()
+    world.pane(4, 5, 8, 2000)
+    world.states[0]["prs"][0]["session"] = "worker"
+    assert sorted(world.look()) == [5, 8, 2000]
+    world.board._complete, world.board._found = False, {}  # nor in a first look, once it is read
+    world.states[0]["prs"].append({"repo": REPO, "number": 3})  # one named since: not yet asked
+    named = world.client.get("/api/prs").json()["prs"]
+    assert sorted(p["number"] for p in named) == [3, 5, 8, 2000]
+    # Hidden, not forgotten while a pane lists it: an export read half written loses nothing.
+    assert json.loads(world.board.store.read_text())[f"{REPO}#4"] == "worker"
+    world.states = []
+    assert list(world.look()) == [5]  # the export's own open one stays
+
+
+def test_an_export_that_is_gone_keeps_the_last_and_one_never_set_says_so(world, monkeypatch):
+    world.pane(1)
+    world.look()
+    (world.folder / "activity.csv").unlink()
+    (world.folder / "github_prs.csv").unlink()
+    assert world.look()[1]["title"] == "Bed 1"
+    assert world.client.get("/api/prs").json()["failed"] == "the export can't be read"
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", "")
+    world.start()
+    assert world.look()[1]["title"] == f"{REPO}#1"
+    assert world.client.get("/api/prs").json()["configured"] is False
+
+
+def test_the_export_is_read_again_only_when_it_changed(world, monkeypatch):
+    reads, read = [], pr_export._read
+    monkeypatch.setattr(pr_export, "_read", lambda *a: reads.append(1) or read(*a))
+    world.pane(1)
+    world.look()
+    world.look()
+    assert len(reads) == 1
+    world.prs[0]["pr_title"] = "A longer bed"
+    world.write()
+    assert world.look()[1]["title"] == "A longer bed" and len(reads) == 2
+
+
+def test_a_card_says_its_descriptions_opening_line(world, monkeypatch):
+    world.pane(1, 2)
+    assert world.look()[1]["summary"] == ""  # an export without the descriptions
+    monkeypatch.setitem(COLUMNS, "github_prs.csv", [*COLUMNS["github_prs.csv"], "pr_body"])
+    world.prs[0]["pr_body"] = "## Why\n\nBeds water themselves now.\n\nMore."
+    world.write()
+    cards = world.look()
+    assert (cards[1]["summary"], cards[2]["summary"]) == ("Beds water themselves now.", "")
+
+
+def test_ready_waits_to_be_live_only_where_open_work_is_merged_together(world):
+    world.pane(1, 2)
+    assert world.look()[1]["state"] == "ready"  # a checkout of plain main says nothing
+    world.git("checkout", "-q", "-B", "integration", "main")
+    world.git("merge", "-q", "--no-ff", "-m", "both", "bed-1")
+    world.start()
+    got = world.look()
+    assert (got[1]["state"], got[2]["state"], got[2]["group"]) == ("ready", "notlive", "more")
+    world.git("checkout", "-q", "main")  # what it moves to is not what runs
+    assert world.look()[2]["state"] == "notlive"
+
+
+def test_the_longest_wait_comes_first(world):
+    world.pane(1, 2, 3)
+    world.events = [event(1, at="2036-01-03T00:00:00Z"), event(2, at="2036-01-01T00:00:00Z"),
+                    event(3, at="2036-01-02T00:00:00Z")]
+    world.write()
+    assert list(world.look()) == [2, 3, 1]
+
+
+def test_nothing_on_this_path_starts_gh(world):
+    """The world refuses gh in every test above; git, the index and tmux are all it starts."""
+    world.pane(1)
+    world.look()
+    assert set(world.started) == {"git"}
+    for module in (pull_requests, pr_export, pr_git):
+        with open(module.__file__, encoding="utf-8") as source:
+            text = source.read()
+        assert '"gh"' not in text and "api.github.com" not in text and "pr_titles" not in text
+
+
+def test_no_state_is_shown_before_the_clones_are_known(world):
+    world.pane(1)
+    server.app.state.worktrees.scanned = False  # the daemon just started
+    first = world.client.get("/api/prs").json()
+    assert not first["complete"] and world.board._looking is None
+    server.app.state.worktrees.scanned = True
+    assert world.look()[1]["state"] == "ready"
+
+
+def test_a_pr_whose_clone_cannot_be_fetched_says_so(world):
+    world.pane(1)
+    assert world.look()[1]["stale"] == 0  # its remote is out of reach here, and always was
+    source, world.board.export.source = world.board.export.source, ""  # then git isn't asked
+    assert world.client.get("/api/prs").json()["prs"][0]["stale"] is None
+    world.board.export.source = source
+    world.board.clones._went.clear()
+    assert world.client.get("/api/prs").json()["prs"][0]["stale"] is None
+
+
+def test_the_rows_are_new_before_the_warning_goes(world, monkeypatch):
+    world.pane(1)
+    before, clones, seen = world.look()[1], world.board.clones, []
+    note = clones._note
+
+    def fetch(*_):
+        world.branch("bed-1", {"beds/plan.py": "a\nb\nc\n" + "d\n" * 9})
+        return True
+
+    def noted(*args, **how):
+        seen.append(world.client.get("/api/prs").json()["prs"][0])
+        note(*args, **how)
+    monkeypatch.setattr(pr_git, "fetch", fetch)
+    monkeypatch.setattr(clones, "_note", noted)
+    clones._fetched.clear()
+    clones._retry.clear()
+    after = world.look()[1]
+    assert before["size"]["code"] == [1, 0] and after["size"]["code"] == [9, 0]
+    assert [(p["size"]["code"], p["stale"]) for p in seen] == [([9, 0], 0)]
+    assert after["stale"] is None
+
+
+def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch, tmp_path):
+    ran = []
+    monkeypatch.setattr(pr_git, "git", lambda _at, *args: "c\trefs/screenshots/pr-4\nc\trefs/x/pr-4"
+                        if args[0] == "ls-remote" else None)
+    monkeypatch.setattr(pr_git, "fetch", lambda _at, *refs: ran.append(refs) or True)
+    clones = pr_git.Clones(tmp_path / "fetched.json")
+    clones._at[REPO] = "/x/.git"
+    list(clones.refresh({REPO: {4}}, Event()))
+    list(clones.refresh({REPO: {4}}, Event()))
+    (args,) = ran
+    assert not any("refs/pull" in a for a in args)
+    assert [a for a in args if a.startswith("+refs/screenshots")] == [  # that PR's, not everyone's
+        "+refs/screenshots/pr-4:refs/screenshots/pr-4"]
+
+
+def test_a_failed_screenshot_listing_is_tried_again_in_a_minute(monkeypatch, tmp_path):
+    ran, now, listing = [], [1000.0], [None]  # the listing times out
+    monkeypatch.setattr(pr_git, "git", lambda *_a: listing[0])
+    monkeypatch.setattr(pr_git, "fetch", lambda _at, *refs: ran.append(refs) or True)
+    monkeypatch.setattr(pr_git.time, "time", lambda: now[0])
+    clones = pr_git.Clones(tmp_path / "fetched.json")
+    clones._at[REPO] = "/x/.git"
+    # Whether a merge is awaited when it fails or after (polling then each SOON) changes nothing.
+    for before, after in ((frozenset(), frozenset({REPO})), (frozenset({REPO}), frozenset())):
+        ran.clear()
+        list(clones.refresh({REPO: {4}}, Event(), soon=before))
+        assert clones.stale() == {REPO: 0}  # the page says so
+        now[0] += pr_git.SOON - 1
+        list(clones.refresh({REPO: {4}}, Event(), {REPO: {5}}, soon=after))  # a new PR waits too
+        assert len(ran) == 1
+        now[0] += 1
+        list(clones.refresh({REPO: {4}}, Event(), {REPO: {5}}, soon=after))
+        assert len(ran) == 2 and any("refs/pull/5/" in ref for ref in ran[-1])
+        now[0] += pr_git.SOON
+    listing[0] = ""  # it answers: the warning goes
+    list(clones.refresh({REPO: {4}}, Event()))
+    assert len(ran) == 3 and clones.stale() == {}
+
+
+def test_resume_opens_the_session_or_says_why_not(monkeypatch):
+    async def resume(sid, _watcher, _rec):
+        return {"status": "opened", "pane_id": "%9"} if sid == "gone" else {
+            "status": "rejected", "reason": "session directory is gone"}
+    monkeypatch.setattr(server.live, "resume", resume)
+    monkeypatch.setattr(server.app.state, "watcher", None, raising=False)
+    client = TestClient(server.app, base_url="http://127.0.0.1")
+    assert client.post("/api/prs/resume", json={"session_id": "gone"}).json()["pane_id"] == "%9"
+    refused = client.post("/api/prs/resume", json={"session_id": "lost"})
+    assert refused.status_code == 409 and refused.json()["detail"] == "session directory is gone"
+
+
+def test_what_a_review_and_ci_say_of_a_pr_is_on_its_line(world):
+    impact = ("### Impact\n\n| | | Why | Where |\n|---|---|---|---|\n"
+              "| Complexity | lower | One list. | plan.py:4 |\n| Irreversible | none | - | - |\n"
+              "| LLM | none | - | - |\n| Performance | none | - | - |\n")
+    world.events = [event(1, text=f"{impact}\n{ROUND_TEXT}")] + [
+        event(n, "github-actions", event_type="commented",
+              text=f"{pr_export.CI_SHOTS}\n| shot | changed |\n|---|---|\n{moved}")
+        for n, moved in ((1, "| wide-beds | 4.00% |\n| gone | 2.00% |"), (2, ""))]
+    for side in ("base", "head"):
+        (world.copy / side).mkdir()
+        Image.new("RGB", (300, 600), "white").save(world.copy / side / "wide-beds.png")
+    world.git("add", "-A")
+    world.git("commit", "-q", "-m", "shots")
+    world.git("update-ref", "refs/screenshots/pr-1", "HEAD")
+    world.git("reset", "-q", "--hard", "HEAD~1")
+    world.write()
+    world.pane(1, 2, 3)
+    got = world.look()
+    assert got[1]["impact"]["lines"][0] == {"name": "Complexity", "word": "lower",
+                                            "why": "One list."}
+    assert got[1]["impact"]["older"] is False and got[2]["impact"] is None
+    assert got[1]["shots"] == [["wide-beds", ["base", "head"]]]
+    # Two moved; CI ran and none did; CI said nothing.
+    assert [got[n]["moved"] for n in (1, 2, 3)] == [2, 0, None]
+    assert [path for path, *_ in got[1]["changed"]] == ["beds/plan.py", "tests/test_plan.py"]
+    asked = {"repo": REPO, "number": 1, "side": "head", "name": "wide-beds"}
+    assert world.client.get("/api/prs/shot", params=asked).headers["content-type"] == "image/webp"
+    for other in ({"number": 2}, {"repo": "else/where"}, {"side": "../x"}):
+        assert world.client.get("/api/prs/shot", params=asked | other).status_code == 404
+
+
+def test_a_resolved_count_left_blank_is_not_none_resolved(world):
+    world.prs = [exported(1, pr_review_thread_count=153, pr_resolved_thread_count=""),
+                 exported(2, pr_review_thread_count=5, pr_resolved_thread_count=3),
+                 exported(3, pr_review_thread_count=0, pr_resolved_thread_count="")]
+    world.write()
+    world.pane(1, 2, 3)
+    got = world.look()
+    assert [(got[n]["state"], got[n]["threads"]) for n in (1, 2, 3)] == [
+        ("call", None), ("fix", 2), ("ready", 0)]
+
+
+def test_a_changed_file_opens_and_nothing_else_does(world):
+    world.pane(1)
+    asked = {"repo": REPO, "number": 1, "at": world.look()[1]["at"], "path": "beds/plan.py"}
+    def get(**over): return world.client.get("/api/prs/diff", params=asked | over)
+    assert get().json()["lines"][-1] == "+d"
+    for other in ({"number": 2}, {"repo": "else/where"}, {"path": "../../etc/hosts"},
+                  {"path": "beds"}, {"path": "--output=x"}, {"at": "main...bed-1"}):
+        # No PR here, no file of it, or commits no longer its own.
+        assert get(**other).status_code == 404
+
+
+def test_a_pane_asks_for_its_own_prs_without_a_look_each_time(world):
+    world.pane(1, 2)
+    world.look()
+    looked, (card,) = world.board._looking, world.client.get(
+        "/api/prs", params={"of": [link(1), link(99), "x"]}).json()["prs"]
+    assert card["number"] == 1 and card["changed"]
+    world.board._looked = time.time() - pull_requests.EVERY - 1
+    world.client.get("/api/prs", params={"of": link(1)})
+    assert world.board._looking is looked
+    world.client.get("/api/prs")  # the page itself is due one
+    assert world.board._looking is not looked
+
+
+def test_activity_goes_to_the_repository_its_link_names(world):
+    """Two owners' garden#1: the link says whose a review is, and one without a link is no one's."""
+    other = "other-org/garden"
+    world.prs = [exported(1), exported(1, repo=other)]
+    world.events = [event(1, actor="ana", text="", detail="APPROVED",
+                          url=f"https://github.com/{other}/pull/1#pullrequestreview-1"),
+                    event(1, actor="bo", text="", detail="APPROVED")]
+    world.write()
+    got, _ = pr_export._read(world.folder, {(REPO, 1), (other, 1)})
+    assert [r["who"] for r in got[other, 1]["reviews"]] == ["ana"]
+    assert got[REPO, 1]["reviews"] == []
+    assert pr_export._read(world.folder, {(REPO, 1)})[0][REPO, 1]["reviews"] == []  # untracked

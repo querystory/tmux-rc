@@ -198,7 +198,7 @@ sys.path.insert(0, sys.argv[2])
 from test_peer_scratch import fleet_with, peer
 from openbus import server
 server.app.state.watcher = SimpleNamespace(states=[], pane_birth=lambda _: None,
-                                           state_version=lambda: 1)
+                                           state_version=lambda: 1, booted=lambda: True)
 server.accounts.report = lambda *_: {"profiles": []}
 server.scratch_sidecars.browser = lambda: None
 server.agent_history.reconcile = lambda: None
@@ -252,7 +252,7 @@ def test_the_hub_serves_its_peers_scratch(tmp_path):
     assert out["climb"] == 404
     # lab's %9 is lab:%9 here, and the hub's own %9 never gets lab's page.
     assert out["links"] == [{"title": "A chart", "href": "lab%3Awip/", "at": 2000.0,
-                             "pending": True, "thumb": None}]
+                             "pending": True, "updating": "", "thumb": None}]
     assert "A chart" not in out["mine"]
     # what the hub lists for a hub: its own, never a peer's
     assert sorted(out["listing"]) == ["lab:own", "mine"]
