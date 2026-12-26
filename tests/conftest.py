@@ -94,6 +94,9 @@ def _no_enter_settle(monkeypatch):
     # Unit tests never address a real pane. Identity-specific tests override this.
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "1234")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda pane_id: False)
+    # Nor list the dev's real server and scan all of /proc for a reboot-restore snapshot
+    # (test_restore.py drives restore.Recorder itself, on its own server).
+    monkeypatch.setattr(watcher, "Recorder", lambda history: None)
     monkeypatch.setattr(tmux, "_last_paste", {})
     tmux.clear_metadata_cache()
     # No picker is open: a typed message goes (test_push tests the hold itself).
