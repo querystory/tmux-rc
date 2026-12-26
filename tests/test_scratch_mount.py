@@ -173,8 +173,20 @@ server.app.state.watcher.states = [{"pane_id": "%1"}]
 (rev.parent / "mine").mkdir()
 (rev.parent / "mine" / "index.html").write_text("mine")
 (rev.parent / "mine" / "meta.json").write_text('{"title": "Mine", "pane": "%1"}')
-links = [p["href"] for p in c.get("/api/panes/%251/scratch").json()]
-print(starting, ask(), int(links == ["mine/"]), c.get("/api/panes/%259/scratch").status_code)
+cold = ask()  # matched in the background: an app from before asks again soon
+with server.scratch._MATCHING:
+    pass
+made = c.get("/api/panes/%251/scratch?pending=1").json()
+links = [p["href"] for p in c.get("/api/panes/%251/scratch").json()]  # an app from before
+server.scratch._queued[("searching",)] = {}  # an author still searched for: none of %9's yet
+none = (c.get("/api/panes/%259/scratch").status_code,
+        c.get("/api/panes/%259/scratch?pending=1").json())
+server.scratch._queued.clear()
+print(starting, ask(), int(cold == 503 and links == ["mine/"]
+                           and [p["href"] for p in made["pages"]] == links
+                           and not made["pending"]
+                           and none == (503, {"pages": [], "pending": True, "stale": False})),
+      c.get("/api/panes/%259/scratch").status_code)
 """
 
 

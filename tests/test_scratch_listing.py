@@ -26,8 +26,9 @@ def _fresh_cache(monkeypatch):
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
+    monkeypatch.setattr(scratch, "_made", {})
     yield
-    _searched()  # none outlives its test's stubs
+    _matched()  # none outlives its test's stubs
 
 
 def _searched():
@@ -36,6 +37,23 @@ def _searched():
         if t.name == scratch.SEARCHER:
             t.join(10)
             assert not t.is_alive()
+
+
+def _matched():
+    """Wait for made_by's match and the author searches under way."""
+    with scratch._MATCHING:
+        pass
+    _searched()
+
+
+def _made_by(root, pane, states, pane_of=lambda _entry: None) -> list[dict]:
+    """made_by's pages once nothing it waits on is under way."""
+    for _ in range(5):
+        made = scratch.made_by(root, pane, states, [], pane_of)
+        if not made["pending"]:
+            return made["pages"]
+        _matched()
+    return pytest.fail("still pending")
 
 
 def _folder(root, name, at, meta=None, page="<title>Its own title</title>"):
@@ -804,23 +822,88 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
     _folder(tmp_path, "older", now - 120, {"pane": "%3", "agent_session": "s1"})  # restored
     _folder(tmp_path, "theirs", now, {"pane": "%4"})
     states = [{"pane_id": p, "session": "s", "window_name": "w"} for p in ("%9", "%4")]
-    made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+
+    def pages() -> list[dict]:  # matched anew, as once MADE_FRESH has passed
+        scratch._made.clear()
+        return _made_by(tmp_path, "%9", states, lambda e: e["running"]["tmux_pane"])
+    made = pages()
     assert [(m["href"], m["pending"]) for m in made] == [("status/", False), ("older/", False)]
     assert made[0]["at"] > made[1]["at"]  # newest first, each with when, for its Links row
     # A page still being made before the restore is In progress while its session works on.
     (tmp_path / "older" / "index.html").unlink()
     states[0]["activity"] = "running"
-    made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+    made = pages()
     assert [(m["href"], m["pending"]) for m in made] == [("status/", False), ("older/", True)]
     # Its row leads with the page's thumbnail; one still being made has none of its own yet.
     for name in ("status", "older"):
         (tmp_path / name / "thumb.webp").write_bytes(b"RIFF")
         os.utime(tmp_path / name / "thumb.webp", (now, now))
-    made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+    made = pages()
     assert [m["thumb"] for m in made] == [f"status/thumb.webp?v={int(now)}", None]
     os.utime(tmp_path / "status" / "thumb.webp", (now + 5, now + 5))  # shot again: a new URL
-    made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+    made = pages()
     assert made[0]["thumb"] == f"status/thumb.webp?v={int(now) + 5}"
+
+
+def test_a_panes_pages_answer_at_once(tmp_path, monkeypatch):
+    """Never held for the author search, which takes a minute on a busy daemon, nor for a
+    match of every folder, which takes seconds: the app gives up first, and Links stayed
+    empty. Until a match that is still good answers, the answer says pending, for the app
+    to ask again soon."""
+    found = threading.Event()
+    monkeypatch.setattr(agent_history, "writers", lambda *_: (found.wait(5), {})[1])
+    _folder(tmp_path, "mine", time.time() - 60, {"pane": "%9"})
+    states = [{"pane_id": "%9", "session": "s", "window_name": "w", "birth": "7"}]
+
+    def ask() -> tuple[list[str], bool]:
+        made = scratch.made_by(tmp_path, "%9", states, [], lambda _e: None)
+        return [m["href"] for m in made["pages"]], made["pending"]
+    start = time.monotonic()
+    assert ask() == ([], True)  # the first since a restart: matched in the background
+    with scratch._MATCHING:
+        pass
+    assert ask() == (["mine/"], True)  # its author still searched for
+    assert time.monotonic() - start < 2
+    found.set()
+    assert _made_by(tmp_path, "%9", states) == _made_by(tmp_path, "%9", states)
+    # An expired match, or a changed scratch, answers at once while it is matched again.
+    held, real = threading.Event(), scratch.resolve
+    monkeypatch.setattr(scratch, "resolve", lambda *a, **k: (held.wait(5), real(*a, **k))[1])
+
+    def redone(change, pages: list[str]) -> None:
+        change()
+        start = time.monotonic()
+        assert ask() == (["mine/"], True)
+        assert time.monotonic() - start < 1  # not held for the match
+        monkeypatch.setattr(scratch, "MADE_FRESH", 10)
+        was = scratch._made[tmp_path]
+        held.set()
+        _matched()
+        assert [m["href"] for m in _made_by(tmp_path, "%9", states)] == pages
+        assert scratch._made[tmp_path]["at"] > was["at"]  # matched again
+        held.clear()
+    redone(lambda: monkeypatch.setattr(scratch, "MADE_FRESH", -1), ["mine/"])
+    redone(lambda: _folder(tmp_path, "next", time.time(), {"pane": "%9"}), ["next/", "mine/"])
+    # A page moved to another pane comes back once that pane closes, its files unchanged.
+    monkeypatch.setattr(scratch, "BINDINGS", tmp_path.with_name(f"{tmp_path.name}-moves.json"))
+    scratch.save(scratch.BINDINGS, {"mine": {"pane": "%8", "birth": "3"}})
+    states.append({"pane_id": "%8", "session": "s", "window_name": "v", "birth": "3"})
+    assert [m["href"] for m in _made_by(tmp_path, "%9", states)] == ["next/"]
+    states.pop()
+    assert ask() == (["next/"], True)
+    assert [m["href"] for m in _made_by(tmp_path, "%9", states)] == ["next/", "mine/"]
+    # A search queued just after the match is read keeps the answer pending.
+    class Queuing(dict):
+        def get(self, *a):
+            scratch._queued[("late",)] = {}
+            return super().get(*a)
+    monkeypatch.setattr(scratch, "_queued", {})
+    monkeypatch.setattr(scratch, "_made", Queuing(scratch._made))
+    assert ask() == (["next/", "mine/"], True)
+    scratch._queued.clear()
+    # A new pane given the old one's id is not shown its pages.
+    states[0]["birth"] = "8"
+    assert ask() == ([], True)
 
 
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):

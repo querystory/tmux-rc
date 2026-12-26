@@ -47,6 +47,11 @@ _LOCK = threading.Lock()
 SEARCHER = "scratch-writers"  # the author search's thread
 _QUEUE = threading.Lock()
 _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
+MADE_FRESH = 10  # seconds made_by answers from one match of every folder
+_MATCHING = threading.Lock()  # one such match at a time, in its thread:
+MATCHER = "scratch-made-by"
+_made: dict[Path, dict] = {}  # the last, by scratch dir (made_by)
+_searches = [0]  # the author searches that have answered, for made_by to see a new one
 _ACT = threading.Lock()  # one Archive, Restore or Delete batch at a time
 _BIND = threading.Lock()  # one bind() read-merge-replace at a time
 _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors, descriptions)
@@ -614,7 +619,12 @@ def _writers(todo: list[dict], *, wait: bool) -> set[str]:
         for i in due:  # copies: the caller goes on reading its own
             _queued.setdefault(_key(i), dict(i))
     if idle:
-        threading.Thread(target=_work, daemon=True, name=SEARCHER).start()
+        try:
+            threading.Thread(target=_work, daemon=True, name=SEARCHER).start()
+        except RuntimeError:  # no thread to be had: nothing queued, for the next ask to try
+            with _QUEUE:
+                _queued.clear()
+            raise
     return first
 
 
@@ -655,6 +665,7 @@ def _search(todo: list[dict]) -> None:
                              i["session_id"], i["inode"])
             else:
                 _missed[_key(i)] = now
+        _searches[0] += 1
 
 
 def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
@@ -949,13 +960,53 @@ def makers(root: Path) -> list[dict]:
     return found
 
 
-def made_by(root: Path, pane: str, *who) -> list[dict]:
+def made_by(root: Path, pane: str, *who) -> dict:
     """The pages this pane's session made, newest first, linked from its overview for as
     long as they exist: matched as the gallery's cards are (resolve, `who` as for it), so
-    one made before a restore still finds the session in its new pane."""
-    listed = items(root)
-    resolve(listed, *who, wait=True)  # the app keeps this list a minute: whole, or not yet
-    return [thumbed(i) for i in listed if i["pane"] == pane]
+    one made before a restore still finds the session in its new pane. Matching every
+    folder takes seconds on a busy daemon, longer than the app waits, so it runs in the
+    background and the last match answers. It is redone once older than MADE_FRESH, or made
+    before the panes or what it read (_inputs) last changed; till then, and while an author
+    search runs, the answer is `pending`, for the app to ask again soon; `stale`, the pages
+    may be wrong."""
+    last = _made.get(root)  # then the queue, then _inputs: a search between is seen in one
+    searching = bool(_queued)
+    births = {s["pane_id"]: s.get("birth") for s in who[0]}
+    ours = bool(last) and last["births"].get(pane) == births.get(pane)  # not a new pane's
+    stale = not ours or (time.monotonic() - last["at"] > MADE_FRESH or last["births"] != births
+                         or last["inputs"] != _inputs(root))
+    if stale and _MATCHING.acquire(blocking=False):
+        try:
+            threading.Thread(target=_match, args=(root, who), daemon=True, name=MATCHER).start()
+        except RuntimeError:  # no thread to be had: pending, for the next ask to try again
+            _MATCHING.release()
+    pages = [thumbed(i) for i in last["listed"] if i["pane"] == pane] if ours else []
+    return {"pages": pages, "pending": stale or searching, "stale": stale}
+
+
+def _match(root: Path, who: tuple) -> None:
+    """made_by's match of every folder, made holding _MATCHING, which it lets go. Its
+    author search runs in the background (resolve), as the gallery's."""
+    try:
+        seen = _inputs(root)  # before reading: a change meanwhile is matched again
+        listed = items(root)
+        resolve(listed, *who)
+        _made[root] = {"at": time.monotonic(), "listed": listed, "inputs": seen,
+                       "births": {s["pane_id"]: s.get("birth") for s in who[0]}}
+    finally:
+        _MATCHING.release()
+
+
+def _inputs(root: Path) -> tuple:
+    """What a match reads that can change under it, cheaply, as every ask reads it: which
+    folders there are, the moves (bind) and the authors found. A folder's own edits wait
+    for MADE_FRESH: reading every folder (changes) took seconds on a busy daemon, one
+    syscall after another each waiting its turn behind the threads that hold the GIL."""
+    stamps = []
+    for path in filter(None, (root, BINDINGS)):
+        with suppress(OSError):  # no move made yet
+            stamps.append(path.stat().st_mtime_ns)
+    return *stamps, _searches[0]
 
 
 def thumbed(i: dict) -> dict:
