@@ -36,8 +36,8 @@ jobs:
       # the same version everyone runs locally.
       - run: uv run --locked ruff check .
 
-  # The suite is split round robin across parallel jobs (TEST_SHARD, tests/conftest.py):
-  # one job took most of CI's wall time, and four take a quarter of it each.
+  # The suite is split round robin across parallel jobs (TEST_SHARD, tests/conftest.py), each
+  # running about a quarter of the tests: one job running them all set CI's wall time.
   pytest:
     runs-on: ubuntu-latest
     strategy:
