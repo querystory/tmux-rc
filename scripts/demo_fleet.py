@@ -1236,10 +1236,9 @@ def seed_scratch(root) -> None:
                 "pane": pane, "created": datetime.fromtimestamp(created, UTC).isoformat(),
                 **dict(zip(["updating"], updating, strict=False)),
                 **SCRATCH_PUBLISHED.get(name, {})}))
-            shot = scratch_sidecars.shoot(f"{url}/{name}/", folder / "thumb.webp", root)
-            if not shot and os.environ.get("TMUXRC_THUMB_BROWSER"):
-                # The suite's demos name no browser (Makefile, conftest): a blank card, so its
-                # tests still find every card's image. A published shot never gets one.
+            if os.environ.get("TMUXRC_DEMO_THUMBS") == "blank":  # the suite's (Makefile)
                 Image.new("RGB", scratch_sidecars.THUMB, "white").save(folder / "thumb.webp")
+            else:
+                scratch_sidecars.shoot(f"{url}/{name}/", folder / "thumb.webp", root)
             for path in folder.iterdir():
                 os.utime(path, (created, changed if path.suffix != ".json" else created))

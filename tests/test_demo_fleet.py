@@ -67,6 +67,15 @@ def test_history_fills_the_chart(tmp_path):
     assert history.query("1h", now=slept)["samples"][-1]["source"] == "gap"
 
 
+def test_only_the_suites_demos_get_blank_thumbnails(tmp_path, monkeypatch):
+    """A render that fails leaves no thumbnail, so a published shot's check still sees it."""
+    for thumbs in ("shot", "blank"):
+        monkeypatch.setenv("TMUXRC_DEMO_THUMBS", thumbs)
+        (root := tmp_path / thumbs).mkdir()
+        demo.seed_scratch(root)
+        assert {(f / "thumb.webp").exists() for f in root.iterdir()} == {thumbs == "blank"}
+
+
 def test_plan_usage_reads_like_a_typical_day(tmp_path):
     tmp_path.chmod(0o700)
     report = demo.seed_usage(PlanUsage(History(tmp_path / "h.sqlite3"))).report(demo.NOW)

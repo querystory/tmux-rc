@@ -175,6 +175,8 @@ export async function startDemo(tree = process.cwd(), env = {}, browse = launch)
   };
   process.on("exit", stop);
   const close = async () => {
+    // A route still answering a poll would throw into the test once its page is gone.
+    for (const page of browser?.contexts().flatMap((c) => c.pages()) ?? []) await page.unrouteAll({ behavior: "ignoreErrors" });
     await browser?.close();
     stop();
   };
