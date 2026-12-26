@@ -191,10 +191,11 @@ def test_the_decisions_are_the_bullets_under_their_heading():
             "```\r\n\r\n### Decided without asking\r\n\r\n- Kept the old file: `jobs` read it\r\n"
             "  - only on main\r\nA note.\r\n- \r\n- " + "long " * 80 + "\r\n#12 is prose\r\n"
             "- Named it\r\n\r\n## Testing\r\n\r\n- Ran it")
-    assert pr_export.decided(body)[:4] == [
+    assert pr_export.decided(body) == [
         "Kept the old file: `jobs` read it", "only on main", "long " * 59 + "long…", "Named it"]
     many = "### Decided without asking\n\n" + "".join(f"- Choice {n}\n" for n in range(12))
-    assert pr_export.decided(many)[-1] == "2 more in its description"
+    assert pr_export.decided(many) == [f"Choice {n}" for n in range(10)] + [
+        "2 more in its description"]
     assert pr_export.decided("Beds water at dawn.\n\n- Not a decision") == []
 
 
