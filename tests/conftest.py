@@ -19,7 +19,10 @@ def shard(items, spec):
     """The ith of n round-robin slices (spec "i/n") of the tests sorted by id, in their
     collected order. By id, not by position: some parameters come from a directory listing,
     whose order can differ between runners, and every test must land in exactly one shard."""
-    i, n = map(int, spec.split("/"))
+    try:
+        i, n = map(int, spec.split("/"))
+    except ValueError:  # not two numbers: refused below
+        i = n = 0
     if not 1 <= i <= n:
         raise pytest.UsageError(f"TEST_SHARD={spec}: want i/n with 1 <= i <= n")
     keep = {t.nodeid for t in sorted(items, key=lambda t: t.nodeid)[i - 1::n]}

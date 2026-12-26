@@ -18,7 +18,7 @@ def test_shards_cover_every_test_once_whatever_the_collection_order():
         assert runs == (want := want or runs)
 
 
-@pytest.mark.parametrize("spec", ["0/4", "5/4"])
+@pytest.mark.parametrize("spec", ["0/4", "5/4", "2", "a/b"])
 def test_a_shard_outside_its_count_is_refused(spec):
     with pytest.raises(pytest.UsageError):
         shard([], spec)
