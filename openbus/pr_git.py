@@ -8,6 +8,7 @@ import queue
 import time
 from collections.abc import Iterator
 from contextlib import suppress
+from functools import lru_cache
 from pathlib import Path
 from threading import Event, Thread
 
@@ -41,17 +42,20 @@ def kind(path: str) -> str:
     return "docs" if "docs" in dirs or name.endswith((".md", ".mdx", ".rst")) else "code"
 
 
-_CLEAN: dict[tuple, bool] = {}  # a commit's parents and tree never change
-
-
+@lru_cache(maxsize=4096)  # a commit's parents and tree never change; a failure raises, uncached
 def _clean_merge(at: str, tree: str, *parents: str) -> bool:
-    """Whether a merge commit's tree is just its parents merged. One git can't answer (or that
-    conflicts) is not, and is asked again next time."""
-    if (key := (at, tree, *parents)) not in _CLEAN:
-        if (merged := git(at, "merge-tree", "--write-tree", "--no-messages", *parents)) is None:
-            return False
-        _CLEAN[key] = merged.strip() == tree
-    return _CLEAN[key]
+    """Whether a merge commit's tree is just its parents merged. LookupError where git can't say
+    (it also fails on a merge with conflicts, which is no clean one either)."""
+    if (merged := git(at, "merge-tree", "--write-tree", "--no-messages", *parents)) is None:
+        raise LookupError(tree)
+    return merged.strip() == tree
+
+
+def _own_merge(at: str, tree: str, *parents: str) -> bool:
+    try:
+        return not _clean_merge(at, tree, *parents)
+    except LookupError:
+        return True
 
 
 def running(root: Path) -> tuple[str, frozenset[str]] | None:
@@ -238,12 +242,13 @@ class Clones:
         # The branch's own commits, newest first: a clean merge of the base changes nothing of
         # it, where one of any other branch (a parent not on the base), or one that changes its
         # tree, does. One list of what the base lacks, and each merge's tree checked once ever.
-        mine = git(at, "rev-list", f"{base}..{head}")  # None: unknown, so every merge is its own
+        listed = git(at, "rev-list", f"{base}..{head}")  # None: unknown, so every merge is its own
+        mine = None if listed is None else set(listed.split())
         own = [float(stamp) for stamp, tree, *parents in (
             line.split() for line in (git(at, "log", "--first-parent", "--format=%ct %T %P",
                                           f"{base}..{head}") or "").splitlines())
-            if len(parents) < 2 or mine is None or set(mine.split()).intersection(parents[1:])
-            or not _clean_merge(at, tree, *parents)]
+            if len(parents) < 2 or mine is None or mine.intersection(parents[1:])
+            or _own_merge(at, tree, *parents)]
         return {**changed, "head": head, "size": size, "own": own,
                 "wrote_at": max(own, default=0.0),
                 "flags": [flag for flag, has in FLAGS.items() if any(
