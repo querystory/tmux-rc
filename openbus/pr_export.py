@@ -372,9 +372,16 @@ class _Headings(BlockProcessor):
         super().__init__(parser)
         self.items = []  # the text indents of the list items open in the document so far
 
-    def _at(self, parent, block: str) -> tuple[tuple[int, int, str] | None, list[int]]:
-        """The block's first heading (its line, level and text), and the items open after it."""
-        items = list(self.items) if parent is self.parser.root else []  # a nested block's own
+    def _open(self, parent) -> list[int]:
+        """The items open before this block: a nested block has its own, and anything but a
+        list last in the document ends them."""
+        top = parent is self.parser.root and len(parent) and parent[-1].tag in ("ul", "ol")
+        return self.items if top else []
+
+    def _at(self, parent, block: str) -> tuple[tuple[int, int, str] | None, list[int], int]:
+        """The block's first heading (its line, level and text), the items open after it, and
+        the first line that ends an item open after the block's first line."""
+        items, end, start = list(self._open(parent)), 0, 0
         for n, line in enumerate(block.split("\n")):
             bare = line.lstrip(" ")
             indent, level = len(line) - len(bare), len(bare) - len(bare.lstrip("#"))
@@ -387,33 +394,35 @@ class _Headings(BlockProcessor):
             item = bare[mark:] if mark and bare[mark:mark + 1] == " " and not rule else None
             if not n or heading or rule or item is not None or bare[:1] == ">":  # not prose
                 items = [i for i in items if i <= indent]  # ends the items it is left of
+            start = start if n else len(items)
+            end = end or (n if len(items) < start else 0)
             if heading and not items and indent <= 3:
                 text = bare[level:].strip()
                 bare = text.rstrip("#")  # closing #s, only apart from the text
-                return (n, level, bare.rstrip() if bare[-1:] in ("", " ", "\t") else text), []
+                text = bare.rstrip() if bare[-1:] in ("", " ", "\t") else text
+                return (n, level, text), [], end
             if item is not None:
                 gap = len(item) - len(item.lstrip(" "))  # past 4, the rest is code
                 items.append(indent + mark + (gap if gap <= 4 else 1))
-        return None, items
+        return None, items, end
 
     def test(self, parent, block):
         """A heading, or a block inside the last list item, indented less than the 4 spaces
         Python-Markdown wants there (self.shift is how many it needs)."""
-        found, items = self._at(parent, block)
-        top = parent is self.parser.root
-        indent = len(block) - len(block.lstrip(" "))
-        listed = top and len(parent) and parent[-1].tag in ("ul", "ol")
-        inside = [i for i in self.items if i <= indent] if listed else []
+        found, items, self.end = self._at(parent, block)
+        inside = [i for i in self._open(parent) if i <= len(block) - len(block.lstrip(" "))]
         self.shift = 4 * len(inside) - inside[-1] if inside else 0
-        if found is None and top:
-            self.items = items
+        if parent is self.parser.root:
+            self.items = inside if self.shift > 0 else [] if found else items
         return found is not None or self.shift > 0
 
     def run(self, parent, blocks):
-        if self.shift > 0:  # the list's own processor takes it from here
-            blocks[0] = "\n".join(" " * self.shift + line for line in blocks[0].split("\n"))
-            return
         lines = blocks.pop(0).split("\n")
+        if self.shift > 0:  # up to where the item ends; the list's own processor takes it
+            end = self.end or len(lines)
+            blocks[:0] = ["\n".join(" " * self.shift + line for line in lines[:end])] + (
+                ["\n".join(lines[end:])] if self.end else [])
+            return
         n, level, text = self._at(parent, "\n".join(lines))[0]
         if n:
             self.parser.parseBlocks(parent, ["\n".join(lines[:n])])

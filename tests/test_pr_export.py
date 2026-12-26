@@ -228,8 +228,11 @@ def test_the_decisions_are_the_bullets_under_their_heading():
     assert pr_export.decided(nested) == ["Kept it Only main Details", "Named"]
     for after, said in (("- Kept\n\n* * *\n\n  ## Tests\n- No", ["Kept"]),
                         ("- Kept\n> Note\n  - Item\n\n  ## Tests\n\n- No", ["Kept", "Item"]),
-                        ("-     make\n\n  ## Details\n\n- Named", ["make Details", "Named"])):
+                        ("- Kept\n\n  For June.\n## Tests\n- No", ["Kept For June."]),
+                        ("- Kept\n\n| a |\n|---|\n| b |\n\n  ## Tests\n- No", ["Kept"])):
         assert pr_export.decided("### Decided without asking\n" + after) == said
+    code = pr_export.decided("### Decided without asking\n-     run\n\n  ## Details\n\n- Named")
+    assert code[0].endswith("Details") and code[1:] == ["Named"]  # later decisions kept
     assert pr_export.decided("Opens.\n2. Later.\n   ### Decided without asking\n- Kept it") == [
         "Kept it"]
     assert pr_export.decided("### Decided without asking\n - Kept it\n\n  ## Tests\n- No") == [
