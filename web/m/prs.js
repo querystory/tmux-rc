@@ -38,6 +38,39 @@ export function bySession(prs, to) {
   for (const p of prs) { const t = to(p) || null; groups.set(t, [...groups.get(t) || [], p]); }
   return [...groups].sort(([a], [b]) => !a - !b);
 }
+// When a Later ends, from what the user typed (merge_nudge.py keeps the hold), in seconds: "in 3h",
+// "tomorrow", a weekday, a time ("10pm", "after 22:30"), or, for anything else, the next 10pm.
+const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"], JOINS = new Set(["after", "at", "by", "on", "until", "this", "next"]), FILLER = new Set([...JOINS, "tonight", "tomorrow"]);
+export function later(said, now = new Date()) {
+  const s = said.toLowerCase().replace(/[,;!?]|\.(?=\s|$)/g, " ").trim().replace(/\s+(am|pm)\b/g, "$1"), wait = s.match(/^in (\d+) ?(m|mins?|minutes?|h|hrs?|hours?|d|days?)$/);
+  if (wait) return now / 1000 + wait[1] * { m: 60, h: 3600, d: 86400 }[wait[2][0]];
+  // Every word must be one it knows, or none counts: a fragment read as a time misleads. A clock
+  // time has am/pm or minutes, and is a real one.
+  let day = -1, t = null, known = true, joins = false, named = 0; // a joining word ("at", "on") wants a word after it
+  for (const w of s.split(/\s+/).filter(Boolean)) {
+    joins = JOINS.has(w);
+    const c = w.match(/^(\d{1,2})(?::(\d\d))?(am|pm)?$/), d = DAYS.findIndex((x) => w === x || w === x.slice(0, 3));
+    if (c && (c[2] || c[3]) && !t && (c[3] ? +c[1] >= 1 && +c[1] <= 12 : +c[1] < 24) && +(c[2] || 0) < 60) t = c;
+    else if (d >= 0) day = d; else known &&= FILLER.has(w);
+    named += d >= 0 || w === "tonight" || w === "tomorrow"; // a second day contradicts the first
+  }
+  const vague = !known || joins || named > 1, tomorrow = !vague && s.includes("tomorrow"); // one day, said once
+  if (vague) [day, t] = [-1, null];
+  let h = t ? +t[1] : day >= 0 || tomorrow ? 9 : 22;
+  if (t?.[3] === "pm" && h < 12) h += 12; else if (t?.[3] === "am" && h === 12) h = 0;
+  // The day and its time as one: a time set on today, then moved, keeps today's clock change.
+  const on = (days) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, h, +(t?.[2] || 0));
+  let days = tomorrow ? 1 : day >= 0 ? (day - now.getDay() + 7) % 7 : 0;
+  if (!days && (on(0) <= now || (day >= 0 && /\bnext\b/.test(s)))) days = day >= 0 ? 7 : 1; // today counts while its time is ahead
+  return on(days) / 1000;
+}
+const when = (until) => new Date(until * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+// What a hold sends the PR's session: every no fixes the PR and becomes a rule, so it doesn't recur.
+const RULE = "turn the reason into one general rule, worded as what to do (not what to avoid), with a one-line why, in the \"What the user says no to\" section of this repository's AGENTS.md, in its own small PR; if a rule there already covers it, sharpen that one instead. A lesson for every repository goes in that section of ~/.config/agents/AGENTS.md, edited in place.";
+const oneLine = (s) => s.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim(); // all a send takes (sendIntent)
+export const task = (p, reason, until) => until
+  ? `The user wants ${p.url} left unmerged until ${new Date(until * 1000).toString()}: ${oneLine(reason)}. If that reason is a general one (say, risky changes wait for a quiet hour), ${RULE}`
+  : `The user held ${p.url} (#${p.number}): ${oneLine(reason)}. Fix it, push, rerun qs-review. Then ${RULE}`;
 // `pane` gives a live agent pane by id; `send` opens the send sheet on one, `deliver` sends to one
 // as that sheet's Send does, `mergeTo` is who a repository's merges go to, `logo` draws a pane's icon.
 export function setupPrs({ licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, deliver, mergeTo, logo, opened }) {
@@ -55,6 +88,20 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   picker(sort)();
   let data = null, timer, asking = false, again = false, failed = false, folded = null; // what was open before a search
   let picking = false, held = false, hold; const picked = new Set(); // select mode: the urls picked to merge
+  const holding = new Map(); // url -> the open hold form: its kind, "held" (Not yet) or "later", the head it holds and what is typed
+  const sending = new Set(); // the urls whose hold is on its way
+  const unfocus = (el) => el.contains(document.activeElement) && document.activeElement.blur();
+  const kept = new Map(); // url -> the hold just saved, drawn until a reading of the board has it (one begun before the save does not)
+  // Each reading of the board (`fresh`), and the one on screen as a hold saves, with those holds on it
+  // until a reading has them, while its head stands: a Later over by then, like the board, shows none.
+  function keep(d, fresh = true) {
+    for (const p of d?.prs || []) {
+      const h = kept.get(p.url);
+      if (h && fresh && (h.head !== p.head || p.held?.at >= h.at)) kept.delete(p.url);
+      else if (h?.head === p.head) p.held = (h.until ?? Infinity) * 1000 > Date.now() ? h : null;
+    }
+    return d;
+  }
 
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
   // Merge pins the commit the page judged, so a push since fails the merge instead of landing unread.
@@ -65,21 +112,57 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   // `here`: that one, with no other to choose. Only a merge names its repository: the session that
   // merges it may be a coordinator, where asking for a review goes to the PR's own.
   const ask = (p, to, here) => send(to, move(p)[1], p.state === "ready" ? p.repo : "", here);
+  // A Ready line's Not yet and Later, with the hold that stands on it and the form that makes one.
+  function holds(p) {
+    if (p.state !== "ready") return "";
+    const h = p.held, kind = holding.get(p.url)?.kind, later = kind === "later";
+    return `${h ? `<p class="pr-held">${h.kind === "later" ? `Later: after ${esc(when(h.until))}` : "Held"}${h.reason ? `: ${esc(h.reason)}` : ""}</p>` : ""}<button type="button" data-act="held">Not yet</button><button type="button" data-act="later">Later</button>${kind
+      ? `<form class="pr-hold"><fieldset${sending.has(p.url) ? " disabled" : ""}>${later ? '<input name="when" placeholder="When? Tonight, Saturday, after 10pm" aria-label="When">' : ""}<textarea name="reason" rows="2" aria-label="Why" placeholder="${later ? "Why (optional)" : "Why not? Its session gets this to fix"}"></textarea><div><button type="submit" class="primary">${later ? "Later" : "Hold"}</button><button type="button" data-act="unhold">Cancel</button></div></fieldset></form>` : ""}`;
+  }
+  // The reason goes only to the session on the PR itself, never to a pane that merely listed it.
+  async function holdPr(p, form) {
+    const reason = form.reason.value.trim(), until = form.when ? later(form.when.value) : null, draft = holding.get(p.url), { head } = draft || {};
+    const live = !p.listed && pane(p.pane);
+    if (!until && !reason) return notice("Say why not, so its session can fix it.", 4000);
+    if ([...reason].length > 2000) return notice("Keep the reason under 2,000 characters.", 6000); // the server's limit
+    if (form.when && !Number.isFinite(until)) return notice("That time is too far off. Try a day or a time.", 6000);
+    unfocus(form); // the typing is over, whether this saves or not
+    if (sending.has(p.url)) return;
+    if (head !== p.head) { holding.delete(p.url); render(); return notice("It changed since you opened that. Look again.", 6000); }
+    sending.add(p.url); render(); // its fields locked, in every redraw: what is sent is what was typed
+    let saved = false;
+    try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head, reason, until })); keep(data, false); saved = true; }
+    catch (error) { notice(`Couldn't hold it: ${error.detail || error.message}`); }
+    finally {
+      sending.delete(p.url);
+      if (saved && holding.get(p.url) === draft) holding.delete(p.url); // not one opened anew meanwhile
+      render();
+    }
+    if (!saved) return;
+    refresh(); // held, shown now, whether or when its session takes the task
+    if (live && reason) await deliver(live, task(p, reason, until)); else notice(until ? `Held until ${when(until)}.` : "Held. No session of its own is open to fix it.", 6000);
+  }
+  // What was typed in a hold form, put back after a redraw replaced it.
+  function typed(node, p) {
+    const form = node.querySelector(".pr-hold"), draft = holding.get(p.url);
+    for (const field of form ? ["when", "reason"] : []) if (form[field] && !form[field].value) form[field].value = draft[field] || "";
+  }
   // The session's disc: a link to it, or the closed one's mark.
   const disc = (live) => live ? `<span class="pane-icon"><img alt="${esc(live.tool)}"></span>` : licon("history", 12);
+  const press = (node) => node.querySelector(".pr-tick")?.setAttribute("aria-pressed", node.classList.contains("pr-picked")); // a redraw keeps the line's class
   // A Ready line's session disc stands where its pill would, a tick in select mode; the line opens on its moves.
   function own(p) {
     const live = pane(p.pane), tag = live ? "a" : "span", at = live ? ` data-pane="${esc(p.pane)}" aria-label="Open ${esc(paneName(live))}"` : "";
-    return { pill: p.state === "ready" ? `<${tag} class="pr-disc"${at}>${disc(live)}${licon("check", 13)}</${tag}>` : "",
-      acts: `<div class="pr-acts">${button(p)}${live ? `<a class="pr-go"${at}>${disc(live)}${p.listed ? "Listed in " : ""}${esc(paneName(live))}</a>` : p.session_id ? `<button type="button" data-act="resume">Resume ${p.listed ? "the session that listed it" : "its session"}</button>` : ""}</div>`,
-      after: (node) => { for (const a of node.querySelectorAll("a[data-pane]")) { paneLink(a, p.pane); logo(a.querySelector("img"), live); } } };
+    return { pill: p.state === "ready" ? `<${tag} class="pr-disc"${at}>${disc(live)}${licon("check", 13)}</${tag}><button type="button" class="pr-disc pr-tick" title="Select" aria-label="Select #${p.number}">${licon("check", 13)}</button>` : "",
+      acts: `<div class="pr-acts">${button(p)}${holds(p)}${live ? `<a class="pr-go"${at}>${disc(live)}${p.listed ? "Listed in " : ""}${esc(paneName(live))}</a>` : p.session_id ? `<button type="button" data-act="resume">Resume ${p.listed ? "the session that listed it" : "its session"}</button>` : ""}</div>`,
+      after: (node) => { press(node); typed(node, p); for (const a of node.querySelectorAll("a[data-pane]")) { paneLink(a, p.pane); logo(a.querySelector("img"), live); } } };
   }
   const to = (p) => mergeTo(p.repo) || pane(p.pane);
   const picks = () => data?.prs.filter((p) => p.state === "ready" && picked.has(p.url)) || [];
   function paintPicks() {
     const n = picks().length, go = $("[data-pick=merge]");
     card.classList.toggle("picking", picking);
-    for (const [url, node] of nodes) node.classList.toggle("pr-picked", picking && picked.has(url));
+    for (const [url, node] of nodes) { node.classList.toggle("pr-picked", picking && picked.has(url)); press(node); }
     $(".pr-pick").hidden = !picking;
     text($(".pr-pick span"), n ? `${n} selected` : "Pick Ready ones");
     text(go, `Merge${n ? ` ${n}` : ""}`);
@@ -95,7 +178,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   function confirm() {
     const groups = bySession(picks(), to), going = groups.flatMap(([live, list]) => live ? list.map((p) => [live, p]) : []);
     text($("h2"), `Merge ${going.length} pull request${going.length === 1 ? "" : "s"}`);
-    $(".pr-sessions").innerHTML = groups.map(([live, list]) => `<section><h3>${live ? `<span class="pr-disc">${disc(live)}</span>${esc(paneName(live))}` : "No session open: resume it first"}</h3>${list.map((p) => `<p><span class="muted">#${p.number}</span> ${esc(p.title)}</p>`).join("")}</section>`).join("");
+    $(".pr-sessions").innerHTML = groups.map(([live, list]) => `<section><h3>${live ? `<span class="pr-disc">${disc(live)}</span>${esc(paneName(live))}` : "No session open: resume it first"}</h3>${list.map((p) => `<p><span class="muted">#${p.number}</span> ${esc(p.title)}${p.held ? ` <b class="pr-held">· you held it${p.held.reason ? `: ${esc(p.held.reason)}` : ""}</b>` : ""}</p>`).join("")}</section>`).join("");
     $(".pr-sessions").querySelectorAll("img").forEach((img, i) => logo(img, groups[i][0]));
     const go = $("[data-pick=go]");
     text(go, `Merge ${going.length}`);
@@ -146,7 +229,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (!card.isConnected || document.hidden) return;
     if (asking) { again = true; return; } // asked while an answer is on its way, which may predate a send: once more after it
     asking = true;
-    try { data = await request("/api/prs"); entries.states(data.states); failed = false; } catch { failed = true; } finally { asking = false; }
+    try { data = keep(await request("/api/prs")); entries.states(data.states); failed = false; } catch { failed = true; } finally { asking = false; }
     render();
     if (again) { again = false; return refresh(); }
     timer = setTimeout(refresh, data?.complete || failed ? POLL_MS : FIRST_MS);
@@ -156,7 +239,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   sort.onchange = () => { try { localStorage.setItem(SORT_KEY, sort.value); } catch {} render(); };
   $(".search-clear").onclick = () => { input.value = ""; render(); input.focus(); };
   card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && render(), true); // it doesn't bubble
-  // A long press on a line starts select mode with it picked; then a tap on a line picks it, not opens it.
+  // A long press on a line, or a click on its tick or with shift, starts select mode with it picked; then a tap on a line picks it, not opens it.
   const line = (e) => !e.target.closest(".pr-body") && e.target.closest(".pr-group article");
   card.addEventListener("pointerdown", (e) => {
     held = false; clearTimeout(hold);
@@ -167,9 +250,9 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   card.addEventListener("contextmenu", (e) => line(e) && e.preventDefault());
   card.addEventListener("click", (e) => {
     const node = line(e);
-    if (!node || !(picking || held)) return;
+    if (!node || !(picking || held || e.target.closest(".pr-tick") || (e.shiftKey && node._pr.state === "ready" && !e.target.closest("a")))) return;
     e.preventDefault(); e.stopPropagation();
-    if (held) held = false; else pick(node._pr);
+    if (held) held = false; else { picking ||= node._pr.state === "ready"; pick(node._pr); }
   }, true);
   card.addEventListener("click", async (e) => {
     const act = e.target.closest("[data-pick]")?.dataset.pick;
@@ -178,11 +261,22 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (act === "close") $("dialog").close();
     const button = e.target.closest("[data-act]"), p = button?.closest("article")._pr;
     if (button?.dataset.act === "send") ask(p, pane(p.pane));
+    if (["held", "later", "unhold"].includes(button?.dataset.act)) {
+      const line = button.closest("article"); // before render() replaces the button
+      if (button.dataset.act === "unhold") { unfocus(line); holding.delete(p.url); } else if (holding.get(p.url)?.kind !== button.dataset.act) holding.set(p.url, { kind: button.dataset.act, head: p.head });
+      render(); line.querySelector(".pr-hold :is(input, textarea)")?.focus();
+    }
     if (button?.dataset.act !== "resume" || button.disabled) return;
     button.disabled = true;
     try { opened((await post("/api/prs/resume", { session_id: p.session_id }, 30000)).pane_id); }
     catch (error) { button.disabled = false; notice(`Couldn't resume that session: ${error.detail || error.message}`); }
   });
+  card.addEventListener("input", (e) => { const form = e.target.closest(".pr-hold"); if (form) Object.assign(holding.get(form.closest("article")._pr.url) || {}, { [e.target.name]: e.target.value }); });
+  card.addEventListener("submit", (e) => { e.preventDefault(); holdPr(e.target.closest("article")._pr, e.target); });
+  // A tap on a hold's buttons leaves the focus in its box: the typing ending mid-tap brings the tab
+  // bar back over the screen's foot, under the finger, and the release would land on it. The typing
+  // ends once the tap has done its work (unfocus): a box taken away ends nothing in every browser.
+  card.addEventListener("mousedown", (e) => { if (e.target.closest(".pr-hold button, [data-act=held], [data-act=later]")) e.preventDefault(); });
   // `merge` is the button on a ready one wherever else it is shown, and `ask` what a tap on it does.
   return { card, render, refresh, ask, merge: (p) => p.state === "ready" ? button(p) : "" };
 }
