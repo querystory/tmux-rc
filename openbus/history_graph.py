@@ -25,7 +25,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import accounts, agent_history
+from . import accounts, agent_history, transcript
 from .worktrees import _git
 
 W, PAD, TOP, BOX_H, GAP = 1500, 60, 150, 60, 4
@@ -302,20 +302,24 @@ def dollars(text: object) -> float | None:
         number = "".join(itertools.takewhile(lambda c: c.isdigit() or c in ".,", part))
         with contextlib.suppress(ValueError):
             found.append(float(number.replace(",", "")))
-    return sum(found) if found else None
+    total = sum(found)
+    return total if found and math.isfinite(total) else None  # 300 digits overflow to inf
 
 
 def pane_costs(states) -> dict[str, float]:
     """{agent session id: dollars} from the panes open now: a session still in a pane says on
     its status line what it has cost so far. Nothing else on this machine records a
     session's cost, so a session no longer in a pane has none to show. A pane's transcript
-    names its session (the state's `turn` is "<transcript>:<hash>", the id its last 36)."""
+    names its session (the state's `turn` is "<transcript>:<hash>": Claude's file is the
+    session id, Codex's a rollout the thread id is read from). omp and others are known by
+    a screen fingerprint only, with no session to join, so theirs read as no cost data."""
     out = {}
     for s in states:
-        name = str(s.get("turn") or "").split(":")[0].removesuffix(".jsonl")
+        name = str(s.get("turn") or "").split(":")[0]
+        sid = transcript._rollout_thread(name) or name.removesuffix(".jsonl")  # noqa: SLF001
         usd = dollars(s.get("cost"))
-        if len(name) >= 36 and usd is not None:  # a UUID is 36 characters
-            out[name[-36:]] = usd
+        if len(sid) == 36 and usd is not None:  # a session id is a UUID
+            out[sid] = usd
     return out
 
 

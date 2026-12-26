@@ -329,8 +329,12 @@ def test_a_session_open_in_a_pane_carries_its_cost_and_no_other_does(tmp_path, m
     entry(tmp_path, "claude", "closedx", cwd="/srv/example-org/w", typed=2)
     assert history_graph.dollars("$0.09 (+$0.18) (sub)") == pytest.approx(0.27)
     assert history_graph.dollars("") is None
-    costs = history_graph.pane_costs([{"turn": f"{sid}.jsonl:abc", "cost": "$1,204.50"},
-                                      {"turn": "transcript.jsonl:abc", "cost": "$3"}])
-    assert costs == {sid: 1204.5}  # a transcript name with no session id names nothing
+    thread = "01a2ae7d-13bd-7270-bbfa-33cfb92cb73f"
+    costs = history_graph.pane_costs([
+        {"turn": f"{sid}.jsonl:abc", "cost": "$1,204.50"},
+        {"turn": f"rollout-2026-12-25T10-36-02-{thread}_0001.jsonl:abc", "cost": "$2"},  # resumed
+        {"turn": "transcript.jsonl:abc", "cost": "$3"}, {"turn": "f00d", "cost": "$4"},
+        {"turn": f"{sid}.jsonl:abc", "cost": "$" + "9" * 310}])
+    assert costs == {sid: 1204.5, thread: 2.0}  # no session id, or no finite cost, names nothing
     sessions = history_graph.graph(7, costs)["sessions"]
     assert sorted(s.get("cost", -1) for s in sessions) == [-1, 1204.5]  # none, never $0

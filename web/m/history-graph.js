@@ -374,7 +374,7 @@ function group(data, by) {
 // History's sessions as panes, for the radial: each session you typed into is an idle pane of
 // its tool, in its repository and branch, aged by when it last ran. Agents' sessions, nine in
 // ten of a week, stay in the sessions picture: a radial of a thousand reads as a smudge.
-export const asPanes = data => data.sessions.filter(s => s.steered).map(s => ({ pane_id: s.id, tool: s.tool, session: s.repo || s.area, activity: 'idle', state_since: s.last, account: s.account, account_dir: s.account_dir,
+export const asPanes = data => data.sessions.filter(s => s.steered).map(s => ({ pane_id: s.id, tool: s.tool, session: s.repo || s.area, activity: 'idle', state_since: s.last, account: s.account, account_dir: s.account_dir, cost: usd(s), // its card's Cost row
   title: s.title || (s.runs > 1 ? `${s.runs} headless runs` : s.steered ? 'Untitled session' : 'Agent session'), cwd: '', model: '',
   // Its own repository (not the server's Other), and a ring per branch: the radial keys worktrees by path.
   worktree: { key: s.repo || s.area, repo: s.repo || s.area, path: `${s.repo || s.area}@${s.branch}`, branch: s.branch || undefined } }));
