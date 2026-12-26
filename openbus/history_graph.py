@@ -313,7 +313,7 @@ def graph(days: float) -> dict:
             "account", "account_dir")
     return {"areas": [[a, colour[a]] for a in areas],
             "sessions": [{k: n[k] for k in keep} | {
-                "id": hashlib.sha1(n["id"].encode(), usedforsecurity=False).hexdigest()[:12],
+                "id": hashlib.sha256(n["id"].encode()).hexdigest()[:12],  # stable, and no path
                 "parent": index.get(n["parent"], -1),
                 "branch": next((k[2] for k in sorted(n["keys"]) if k[0] == "branch"), "")}
                 for n in nodes],
