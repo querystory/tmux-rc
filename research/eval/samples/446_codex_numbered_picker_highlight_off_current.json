@@ -1,0 +1,23 @@
+{
+  "description": "Invented Codex picker shaped like its /model reasoning menu: numbered rows, one tagged \"(current)\" and one \"(default)\", while the › highlight sits on a different row. `selected` is the marked row, not the one tagged current; the marker check in classify() publishes a picker only for the marked row's label.",
+  "current_command": "codex",
+  "capture": "\u001e[visible screen]\u001f\n\n\n\n\n\n\n\n\n  Select Roast Level for harbor-blend\n\n  1. Light (default)    Bright and quick, keeps the fruit\n  2. Medium             Balanced body for every day\n  3. Dark (current)     Deep and slow, a bitter finish\n› 4. Extra dark         Nearly charcoal, for espresso\n  5. Double roast       Twice through the drum\n\n  enter select · esc back\n",
+  "expected": {
+    "tool": "codex",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "present": true,
+      "answer_style": "cursor",
+      "selected": 3,
+      "picker": true,
+      "keymap": {
+        "next": "Down",
+        "prev": "Up",
+        "select": "Enter",
+        "search": false
+      }
+    },
+    "headline": "Asking which roast level to use for harbor-blend"
+  }
+}
