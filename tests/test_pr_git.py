@@ -148,12 +148,46 @@ def test_a_clone_is_found_beside_one_a_pane_is_in(clone, tmp_path):
     assert clones._at["someone-else/shed"] is None  # the same name, another repository
 
 
-def test_what_runs_is_known_only_on_an_integration_branch(clone):
+def test_what_runs_and_since_when_is_known_only_on_an_integration_branch(clone):
     assert pr_git.running(clone.copy) is None
-    clone("checkout", "-q", "-b", "integration")
-    clone("commit", "-q", "--allow-empty", "-m", "x")
-    repo, commits = pr_git.running(clone.copy)
-    assert repo == REPO and commits == {clone("rev-parse", "HEAD")}
+    main = clone("rev-parse", "HEAD")
+    clone("checkout", "-q", "-b", "bed")
+    clone.commit("bed", {"b.py": "b\n"})
+    bed = clone("rev-parse", "HEAD")
+    clone("checkout", "-q", "main")
+
+    def runs(at, *parents):  # integration built anew elsewhere, and checked out here
+        tip = clone("commit-tree", f"{parents[-1]}^{{tree}}", *(
+            x for p in parents for x in ("-p", p)), "-m", "integration", date=at)
+        clone("checkout", "-q", "--detach", tip, date=at)
+        return tip
+    runs("2026-02-01T00:00:00Z", main, bed)
+    tip = runs("2026-02-02T00:00:00Z", main, bed)
+    repo, since = pr_git.running(clone.copy)  # in since the first of an unbroken run
+    assert repo == REPO and since == {bed: 1769904000.0, tip: 1769990400.0}
+    runs("2026-02-03T00:00:00Z", main)
+    tip = runs("2026-02-04T00:00:00Z", main, bed)
+    assert pr_git.running(clone.copy)[1] == {bed: 1770163200.0, tip: 1770163200.0}
+
+
+def test_live_is_when_its_head_or_an_earlier_one_came_in():
+    here = (REPO, {"h2": 9.0, "h1": 5.0})
+    assert pr_git.live(None, REPO, {"head": "h2"}) == {"live": None}
+    assert pr_git.live(here, "example-org/shed", {"head": "h2"}) == {"live": None}
+    assert pr_git.live(here, REPO, {"head": "h2", "commits": ["h2", "h1"]}) == {
+        "live": 9.0, "older": 9.0}
+    assert pr_git.live(here, REPO, {"head": "h3", "commits": ["h3", "h1"]}) == {
+        "live": 0, "older": 5.0}
+    assert pr_git.live(here, REPO, {"head": "h4"}) == {"live": 0, "older": 0}
+
+
+def test_the_fields_are_the_headings_of_the_repositorys_template(clone):
+    clones, _ = _facts(clone)
+    assert clones.fields(REPO) == ()
+    clone.commit("main", {".github/PULL_REQUEST_TEMPLATE.md":
+                          "Say what changes.\n\n## How to test\n\n### Steps\n## Risks\n"})
+    clones.look(REPO)
+    assert clones.fields(REPO) == ("How to test", "Risks")
 
 
 def test_the_fetch_brings_the_shots_of_the_prs_asked_for(clone, tmp_path):

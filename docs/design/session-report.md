@@ -29,9 +29,12 @@ name is cleared, and the card says so.
 
 Claude Code and Codex both take the command, idle or mid-turn, and apply it at once, so a working
 session can be renamed. What is unsafe is everything else that may hold the keyboard: after a
-draft the command would be sent as part of it, and in a menu its Enter would pick a row. So the
-button is greyed while the pane needs an answer. A text question is included, though its
-composer is free, since a command under it would read as your reply. The daemon then checks for
+draft the command would be sent as part of it, and in a menu its Enter would pick a row. So while
+the pane needs an answer the command waits until the question is gone, sent then by the open
+page. A text question is included, though its composer is free, since a command under it would
+read as your reply. The tap is not refused meanwhile: a greyed button read as "you can't rename
+this now", when all you wanted was the new name. It names the tmux pane at once, so the list and
+header show the title, and that name then holds as one set by hand would. The daemon then checks for
 itself as it types: the pane must still run the session the report read, in the foreground, its
 input box must be proven empty, and the command must be all the box holds when the Enter goes, since a
 working agent can open a menu in between. Where a check fails the page says so. A title another
@@ -106,8 +109,10 @@ indexed first.
 gives up on a page after one. So the model reads the session while GitHub is asked, and GitHub
 gets five seconds for the whole report. What it has not said by then reads "Can't tell" under
 its own heading, and the title and the rest stand. Where the daemon has an export of GitHub, the
-states come from there and cost no API call; only what took over a closed pull request is asked
-of GitHub itself. Reports of different sessions do not wait for each other.
+states come from there and cost no API call; GitHub itself is asked only about repositories the
+export does not cover and what took over a closed pull request. While the export cannot be
+refreshed, its old copy vouches only for merged pull requests; the rest read "Can't tell".
+Reports of different sessions do not wait for each other.
 
 The readings sit beside the stale verdicts, in a file only its owner can read, and Expunge
 removes a session's from it even when another step of it fails. The daemon's log of its model

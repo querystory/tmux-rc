@@ -550,15 +550,24 @@ PULL_SUMMARY = {
 PULL_HELD = ("example-org/shop-web", 412, f"{412:040x}", "Split the address step into its own PR")
 
 
-# What reviews say some of them do, (word, reason) in pr_export.IMPACT's order, and their shots.
+# What reviews say some of them do, (row, word, reason) as a qs-review's Impact table has them.
+QUIET4 = [("Irreversible", "none", "-"), ("LLM", "none", "-"), ("Performance", "none", "-")]
 PULL_IMPACT = {
-    398: [("same", "-"), ("none", "-"), ("none", "-"), ("none", "-")],
-    388: [("same", "-"), ("yes", "Snapshots older than a week are deleted for good."),
-          ("none", "-"), ("none", "-")],
-    412: [("lower", "One page replaces four, and their shared state is gone."), ("none", "-"),
-          ("none", "-"), ("better", "The cart loads once for the whole checkout.")],
-    413: [("higher", "A dropped refund is queued and tried again."), ("none", "-"),
-          ("none", "-"), ("none", "-")]}
+    398: [("Complexity", "same", "-"), *QUIET4],
+    388: [("Complexity", "same", "-"),
+          ("Irreversible", "yes", "Snapshots older than a week are deleted for good."),
+          ("LLM", "none", "-"), ("Performance", "none", "-")],
+    412: [("Complexity", "lower", "One page replaces four, and their shared state is gone."),
+          ("Irreversible", "none", "-"), ("LLM", "none", "-"),
+          ("Performance", "better", "The cart loads once for the whole checkout.")],
+    413: [("Complexity", "higher", "A dropped refund is queued and tried again."), *QUIET4,
+          ("Accessibility", "worse", "The new refund dialog traps keyboard focus.")]}
+# shop-api runs an integration branch: how many hours ago each PR's head came into it (the rest
+# of its PRs are not in it), and an earlier head of one. The other repositories run none.
+PULL_LIVE, PULL_OLDER = {413: 5, 414: 0.6}, {409: 30}
+# The sections of the repository's pull request template each description fills in.
+PULL_FIELDS = {413: [["How to test", ("Refund half of a paid demo order, then stop the fake "
+                                      "provider: the refund retries and lands once it is back.")]]}
 # The files some of them change, with lines added and removed.
 PULL_FILES = {
     412: [["src/checkout/CheckoutPage.tsx", 142, 38], ["src/checkout/total.ts", 46, 0],
@@ -615,7 +624,7 @@ PULL_CLEAN = {"threads": 0, "review": {"qs": {"behind": 0, "fix": False, "findin
 PULL_SHOTS = {412: ["wide-checkout", "mobile-checkout"], 377: ["mobile-search"]}
 
 
-def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
+def pull_requests(states: dict, of: set | None = None) -> dict:
     """What GET /api/prs answers, with the words its `states` have."""
     return {"prs": [{
         "repo": f"example-org/{repo}", "number": n, "title": title, "state": state, "why": why,
@@ -629,10 +638,15 @@ def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
              *lines] for kind, lines in size.items()], "at": "demo", "head": f"{n:040x}",
         **PULL_REVIEW.get(n, PULL_CLEAN), "draft": n == 77,
         "flags": ["Workflow changed"] if n == 388 else [],
+        "decided": ["Deleted the old step pages outright: nothing else links to them",
+                    "Put the total in a sticky footer, as the cart has it"] if n == 412 else [],
         "impact": {"older": False, "lines": [
             {"name": name, "word": word, "why": why.strip("-")}
-            for name, (word, why) in zip(impact, PULL_IMPACT[n], strict=True)]}
+            for name, word, why in PULL_IMPACT[n]]}
         if n in PULL_IMPACT else None,
+        "live": None if repo != "shop-api" else NOW - PULL_LIVE[n] * 3600 if n in PULL_LIVE else 0,
+        "older": NOW - PULL_OLDER[n] * 3600 if n in PULL_OLDER else 0,
+        "fields": PULL_FIELDS.get(n, []),
         "shots": [[name, ["base", "head", "diff"]] for name in PULL_SHOTS.get(n, ())],
         "moved": len(PULL_SHOTS.get(n, ())) if repo == "shop-web" else None,
     } for n, repo, title, state, why, hours, pane, size in PULLS

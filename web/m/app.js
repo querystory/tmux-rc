@@ -390,8 +390,9 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: () => { if (page === "restore") closePage(); } });
 const report = setupReport({ mount: $("report-section"), request, slow: NO_TIMEOUT, licon,
-  blocked: (p) => sendBlock({ sending, available: paneDeliverable(panes, p.pane_id, launched, Date.now(), staleFor(p.pane_id)), online: online() }) || (rawNeedsYou(p) ? "Answer its question first." : ""),
-  rename: (p, title, session) => sendKeys({ keys: `/rename ${title}`, birth: p.birth ?? "", session }, p.pane_id) });
+  blocked: (p) => sendBlock({ sending, available: paneDeliverable(panes, p.pane_id, launched, Date.now(), staleFor(p.pane_id)), online: online() }),
+  rename: (p, title, session) => sendKeys({ keys: `/rename ${title}`, birth: p.birth ?? "", session }, p.pane_id),
+  name: (p, title) => post(paneUrl(p.pane_id, "rename"), { name: title, birth: p.birth ?? "" }).then(() => true, (e) => { notice(`Could not rename: ${e.detail || e.message}`); return false; }) });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
   copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
@@ -1617,7 +1618,7 @@ function render() {
   show("move-pane", !!pane && accounts.moveTargets(pane).length > 0);
   html($("move-pane"), `${licon("users", 18)}<span>Move to another account…${account ? `<small class="acct-on">Now on ${account}</small>` : ""}</span>`);
   show("move-agent", !!pane && !onPeer(pane) && AGENT_TOOLS.has(pane.tool));
-  html($("move-agent"), `${licon("bot", 18)}<span>Move to another agent…</span>`);
+  html($("move-agent"), `${licon("bot", 18)}<span>Send to another agent…</span>`);
   markEnding($("detail"), pane);
   text($("pane-location"), pane ? [sessionOf(pane), pane.window_name || pane.pane_id].filter(Boolean).join(" / ") : "Waiting for session state");
   if (account) $("pane-location").insertAdjacentHTML(wide ? "beforeend" : "afterbegin", wide ? ` · ${account}` : `${account} `);
@@ -3810,7 +3811,7 @@ $("expunge-pane").onclick = async () => {
   });
 };
 // Move to another account: copy the pane's agent session into another account's dir and
-// resume it there in a new window; this pane and the original are left alone. Move to another
+// resume it there in a new window; this pane and the original are left alone. Send to another
 // agent is handoff.js's, in the same dialog (docs/design/agent-accounts.md).
 // Not while a choice runs: the sheet is where its outcome shows.
 $("close-move").onclick = () => $("move-choices").inert || $("move-dialog").close();

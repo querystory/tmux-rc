@@ -49,14 +49,41 @@ line only where there is something to weigh, as a page where every line says "no
 that matters:
 
 - **Impact**, from the newest qs-review round: complexity, what can't be undone, AI cost and
-  speed, a word each. A model wrote it, so it is shown as a word from a fixed list with its reason
-  escaped and cut short, and a table that isn't whole counts as not reported. It says when it
-  judged an older commit. "Irreversible: none" reads "none found", its weakest answer.
+  speed today, a word each. The review decides what it weighs, so every row of its table shows,
+  and a row it adds later appears as "Name: word" with no change here; the four it has always had
+  keep their short labels ("More complex"). "none", "same" and "unclear" stay off the line. A model
+  wrote it, so a word is one short word, its reason is escaped and cut short, and a table with a
+  malformed row counts as not reported. It says when it judged an older commit. "Irreversible:
+  none" reads "none found", its weakest answer.
 - **Flags** for what a changed file proves by its path: a prompt, a lock file, a workflow.
 - **The screen before and after**, from CI's screenshot comment. The comment names what moved and
   git holds the images (`refs/screenshots/pr-<N>`), fetched with the branches for the pull
   requests on a pane's list that moved something, and no others. Where CI compared and nothing
   moved the page says so; without a comment it says nothing, as it can't know.
+
+## Live, and since when
+
+Where the daemon runs from an integration branch, each line says whether the pull request's
+current head is in it and for how long ("Live 3 h"), "Live, older head" when only an earlier push
+is, or "Not live". It is what a reviewer asks first: has anyone actually run this? A repository
+whose checkout is plain main shows nothing, as nothing is live there before it lands; that is the
+whole configuration, found from git rather than set.
+
+The time comes from git too, with no file of the app's own. Integration is rebuilt from main for
+every change, so its merge commits are new each time and their dates only say when it was last
+rebuilt. The pull request's own commits stay the same across rebuilds, so the checkout's reflog
+says when each was first checked out, counting back through the unbroken run of checkouts that
+held it. A head that left integration and came back counts from its return.
+
+## Fields from the repository's template
+
+What a description must say differs by repository, so the app does not decide it: the "## "
+headings of the repository's pull request template, read from its default branch in the local
+clone, are the fields, and the section of each description under the same heading shows in the
+opened entry under that name. This repository's template asks for "How to test". A repository
+without a template shows no fields, and a section left empty, or only its template's comment,
+shows nothing. Headings were chosen over a setting in the app because the template is already
+where a team says what a description holds, and it travels with the repository.
 
 ## Where it opens
 
@@ -68,8 +95,10 @@ as one the line read as an action. The question keeps its own answers: a second 
 one thing. In a pane's overview a ready one has Merge, which asks the pane you are in, as any
 message typed there would go. A question is about the pull request it links and every one it names, the session's own or not, up to eight (the linked one leads, the rest follow in the question's order; its Needs you card lists those with an entry first, then the plain links): which PRs a question concerns is the model's judgement, since matching numbers in its words also caught counts and colours and missed PRs the session never touched. One with no entry is a plain link with its title where a lookup found one. One a bucket export proves is no pull request is left out, once the board has read it: the export has passed its number. A link the screen itself offers stays, as the screen's own.
 
-Opened, an entry reads in the order a change is judged: lines, impact, the screen before and
-after, then its files, each opening on its changed lines. Those come out of local git one file at
+Opened, an entry reads in the order a change is judged: lines, impact, what its agent decided
+without asking (the bullets under that heading in its description, where the shared agent rules
+put them, so those choices are read where the merge is decided; none, nothing shown), its
+template's fields, the screen before and after, then its files, each opening on its changed lines. Those come out of local git one file at
 a time, on the tap, and only for a file the pull request changes; a long one is cut, and says by
 how much. One that is merged stays the link it was. In a pane's overview an open one the export
 hasn't got, or any with no export set, is the same entry with what its clone alone can say: its
@@ -130,6 +159,17 @@ on CI, which it says too rather than guess. The first answer is the panes' list 
 knows it, at once, less what the export was asked for, lacks and rules out (a number at or
 below the newest it lists for that repository: an issue, or a bare "#N" of another repository
 filed under the pane's); the lookups fill it in, and the session index, the slowest, comes last.
+
+## New work waits
+
+Agents opened PRs faster than the user merged them. So the merge nudge also writes the whole Ready
+list, less what the user held and however new, to work-cap.json beside its store: the count, the
+cap (TMUXRC_WORK_CAP, 10), each PR's pane, and when the export it read was written, so a stalled
+export ages out. Over the cap, on a list under an hour old, its title adds "new work waits", and
+with none waiting long enough to be told, the item says just that, with no push. Agents
+run in a vacuum, so tmux-rc cannot stop one opening a PR, and holding sends would block what the
+user asked for; a rule in the machine's own AGENTS.md has agents read the file and land or fix
+instead. A missing file, or one over an hour old, means no cap.
 
 ## After a merge
 

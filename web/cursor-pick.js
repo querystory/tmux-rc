@@ -1,6 +1,7 @@
 // Picking a row in a "cursor" picker — a highlighted list you ARROW through, where
 // neither a digit nor the row's own text selects anything (both land in the widget's
-// search box, which is what made tapping a /resume session do nothing, issue #206).
+// search box, which is what made tapping a /resume session do nothing, issue #206). Codex
+// numbers its picker's rows, and there a digit only moves the highlight: see jump().
 //
 // Everything surface-specific arrives as `io`, so the walk itself is one implementation
 // with one set of tests (the classifier says "cursor" for a picker, and typing the row's
@@ -306,8 +307,51 @@ export async function pickCursorRow(io, targetText, targetIndex) {
   }
 }
 
+// A picker that draws every row behind its number (classify's `numbered`): the row's digit
+// moves the highlight straight onto it in Codex, and Enter commits, so no move is counted
+// from `selected`, the model's reading of where the highlight is, which a row tagged
+// "(current)" has pulled off the real one. Each key goes only to the screen the last one
+// made, as /send read it back. A digit that changes nothing was dropped (Antigravity
+// ignores them) or found the highlight on its row already; unless `selected` says the
+// latter, a neighbour's digit tells them apart: dropped too, and the arrow walk takes over.
+const WALK = "walk";
+async function jump(io, text, row) {
+  const q = picker(io), select = bindings(q).select;
+  if (!q || !select || q.options[row] !== text || q.options.length < 2) return false;
+  // One digit; a refusal (the card lagged the screen) is ridden out on the next frame.
+  const press = async (digit, screen) => {
+    for (let stale = 0; stale <= STALE_RETRIES; stale++) {
+      const before = io.parsedAt(), live = picker(io);
+      if (!live) return false;
+      const sent = await io.sendText(String(digit), { ...live, picker: screen ?? live.picker });
+      if (sent !== STALE) return sent;
+      screen = null;
+      if (!(await waitForFrame(io, before, () => true))) return false;
+    }
+    return false;
+  };
+  const sent = await press(row + 1, q.picker);
+  if (sent?.picker === null) return true; // the digit itself took the row: the picker left
+  let screen = sent?.picker;
+  if (!screen) return false;
+  if (screen === q.picker && q.selected !== row) {
+    const probe = (await press(row || 2, screen))?.picker; // row-1's digit, or row 2's
+    if (!probe) return false;
+    if (probe === screen) return WALK;
+    if ((screen = (await press(row + 1, probe))?.picker) === probe || !screen) return false;
+  }
+  await sleep(ARM_MS);
+  return picker(io) ? took(await io.sendKey(select, { ...q, picker: screen }), screen) : false;
+}
+
 async function pick(io, targetText, targetIndex) {
   const first = picker(io), sole = first ? soleIndex(first.options, targetText) : -1;
+  const row = first?.options[targetIndex] === targetText ? targetIndex : sole;
+  const jumped = first?.numbered === true && row >= 0 && row < 9 ? await jump(io, targetText, row) : WALK;
+  if (jumped !== WALK) {
+    if (jumped === false) io.note(STUCK);
+    return jumped;
+  }
   const far = sole >= 0 && bindings(first).search && typable(targetText)
     && !(Math.abs(sole - first.selected) <= NEAR);
   // Each walk's answer stands unless it is false: null, an ignored select, is final too.

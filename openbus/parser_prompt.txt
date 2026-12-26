@@ -417,7 +417,9 @@ For "cursor" ONLY, its rows are its "options" (never "items"), each a row's labe
 a tag beside it ("New") included and a description line under it left out, and two extra
 fields make the list drivable:
 - "selected": the 0-based index into YOUR "options" array of the row the highlight is
-  currently on. Count within the options you listed, not screen lines. Use null if you
+  currently on: the row the ❯/› marker or highlight is on, which can differ from the row
+  tagged "(current)" or "(default)" (that tag marks the active setting). Count within the
+  options you listed, not screen lines. Use null if you
   genuinely cannot tell which row is highlighted — null is safe (the phone then jumps by
   searching instead of moving the cursor), a WRONG index silently picks the wrong row.
 - "keymap": how the widget is DRIVEN, read off its footer/status line where it has one

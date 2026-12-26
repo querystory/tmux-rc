@@ -218,6 +218,29 @@ def test_a_codex_trust_dialog_read_as_a_cursor_list_is_walked():
     assert question["picker"] == _seen(CODEX_TRUST, asked)
 
 
+# A Codex picker (invented wording) whose "(current)" row is not the highlighted one.
+ROAST = """  Select Roast Level
+
+  1. Light (default)
+  2. Dark (current)
+› 3. Extra dark
+
+  Press enter to confirm or esc to go back"""
+
+
+def test_a_codex_marker_binds_only_the_row_it_marks_unless_every_row_is_numbered():
+    rows, asked = ["Light (default)", "Dark (current)", "Extra dark"], "Select Roast Level"
+    plain = ROAST.replace("1. ", "").replace("2. ", "").replace("3. ", "")
+    assert "picker" not in _cursor(plain, asked, rows, 1, CODEX_PANE)
+    assert _cursor(plain, asked, rows, 2, CODEX_PANE)["picker"] == _seen(plain, asked)
+    # Numbered, the walk presses the row's digit, so a misread binds without its anchor.
+    misread = _cursor(ROAST, asked, rows, 1, CODEX_PANE)
+    assert misread["numbered"] and misread["picker"] == _seen(ROAST, asked)
+    assert misread["selected"] is None
+    assert _cursor(ROAST, asked, rows, 2, CODEX_PANE)["selected"] == 2
+    assert "numbered" not in _cursor(ROAST, asked, [*rows, "Charcoal"], 1, CODEX_PANE)
+
+
 def test_a_menu_answer_the_screen_ignores_is_reported(monkeypatch):
     # A digit-taking box that ignored this one anyway (a stuck or busy TUI).
     screens = [CODEX_TRUST.replace("enter continue · esc back", "Press enter to confirm")]

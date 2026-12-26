@@ -2,7 +2,7 @@
 // was asked, where its last turns left the work, what became of that work on GitHub since, and
 // how often you stepped in. Folded until opened, since the daemon writes it then
 // (openbus/report.py), and written again once the pane goes quiet while it is open.
-import { esc, isRunning, paneName } from "/m/pane-model.js";
+import { esc, isRunning, paneName, rawNeedsYou } from "/m/pane-model.js";
 import { chip, plural, prRow, prWord, unknown, unread } from "/m/stale.js";
 
 const SHOWN = 4; // the PRs listed before "Show all": what still needs someone comes first
@@ -42,9 +42,11 @@ export function reportHtml(r, { licon, working = false, all = false, ...naming }
 }
 
 // `blocked(pane)` is why nothing can be sent to it now, or ""; `rename(pane, title, session)`
-// resolves to whether the command went out to that session.
-export function setupReport({ mount, request, slow, licon, blocked, rename }) {
-  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = "", loads = 0, loading = false, head = "";
+// resolves to whether the command went out to that session, `name(pane, title)` to whether
+// tmux names the pane so. A /rename typed under a question would land in its menu: the pane
+// is named at once instead, and the /rename is `held` until the question is gone.
+export function setupReport({ mount, request, slow, licon, blocked, rename, name }) {
+  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = "", loads = 0, loading = false, head = "", held = null;
   const [button, body] = ["button", "div"].map((t) => document.createElement(t));
   Object.assign(button, { type: "button", className: "report-open" });
   body.id = "report-body";
@@ -77,8 +79,8 @@ export function setupReport({ mount, request, slow, licon, blocked, rename }) {
     if (e.target.closest("[data-all]")) { all = !all; render(); }
     if (e.target.closest("[data-retry]")) { load(); render(); }
     if (!e.target.closest("[data-retitle]") || blocked(pane)) return;
-    const { title } = got.left, at = key;
-    if (await rename(pane, title, got.session_id) && key === at) { sent = title; render(); }
+    const { title } = got.left, at = key, asking = rawNeedsYou(pane);
+    if (await (asking ? name : rename)(pane, title, got.session_id) && key === at) { sent = title; held = asking ? [title, got.session_id] : held; render(); }
   });
 
   // Each render of the pane on screen; `fresh`, one with no conversation to report on yet.
@@ -86,7 +88,8 @@ export function setupReport({ mount, request, slow, licon, blocked, rename }) {
     const was = key;
     pane = next; key = pane ? `${pane.pane_id} ${pane.birth}` : "";
     mount.hidden = !pane || fresh || !AGENTS[pane.tool];
-    if (key !== was || mount.hidden) { open = all = false; got = null; error = asked = sent = ""; }
+    if (key !== was || mount.hidden) { open = all = false; got = null; error = asked = sent = ""; held = null; }
+    if (held && !rawNeedsYou(pane) && !blocked(pane)) { rename(pane, ...held); held = null; }
     if (mount.hidden) return; // a new conversation in the same pane starts from here, folded
     if (open && !isRunning(pane) && asked !== `${key} ${pane.state_since} false`) load();
     render();

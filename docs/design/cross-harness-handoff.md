@@ -12,7 +12,7 @@ short brief, written by a model and checked by the person, covers all three.
 
 ## Design
 
-**AI Handoff** is the default for "Move to another agent…", from any agent tmux-rc knows to any
+**AI Handoff** is the default for "Send to another agent…", from any agent tmux-rc knows to any
 that takes an opening prompt (`prompt` in `web/m/agents.js`). The sheet and the server read the
 same registry, so the menu never offers a move the server refuses. Between Claude Code and
 Codex the port stays one tap away as **Full transcript**, and the sheet offers AI Handoff when
@@ -59,7 +59,17 @@ and for when the full move is unavailable or fails.
   conversation and account (its real path); if any differs by then, nothing is sent or opened.
 - **Transcripts are untrusted.** The prompt marks them as data, and the evidence can't close its
   own data block early. The reviewed brief is the only thing the target receives.
-- **The source pane is left alone** and closed by hand: typing `/exit` could submit a draft.
+- **The source pane is left alone** unless the person ticks "Close this window after it
+  starts" on the last step. Then the server closes its window by exact id and birth, the
+  same guarded and audited path as the Close menu item, and only once the new agent is
+  confirmed running; a failed or still-pending start closes nothing. Typing `/exit` is never
+  used: it could submit a draft left in the pane.
+- **Full transcript takes an optional next step.** "What should it do next?" goes after the
+  move's own note in the resumed agent's opening prompt, in place of "wait for a reply", so the
+  person can steer the new agent (rewrite this copy, say) with the whole history behind it. It
+  rides the command line the note already uses, like a brief, so it arrives exactly when the
+  agent is ready, with no keystrokes timed against its startup. Brief and Paste need no box:
+  they are already the person's text.
 
 ## Alternatives rejected
 

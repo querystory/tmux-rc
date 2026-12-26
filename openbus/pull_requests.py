@@ -16,8 +16,8 @@ from threading import Event
 
 from . import agent_history, tmux
 from .agents import AGENTS
-from .pr_export import COPILOT, Export, bot, summary
-from .pr_git import Clones, running
+from .pr_export import COPILOT, Export, bot, decided, sections, summary
+from .pr_git import Clones, live, running
 from .pr_lines import patch
 from .scratch import load, save
 from .worktrees import holding
@@ -63,8 +63,9 @@ def facts(row: dict, git: dict | None) -> dict:
     copilot = [r for r in reviews if r["who"] == COPILOT]
     fix = bool(rounds) and covers(last) and last["fix"]  # the latest round, on these commits
     return {
-        # Off the export's lock, open ones only: each body is rendered once per edit (cached)
-        "summary": summary(row.get("body", "")) if row["state"] == "OPEN" else "", **row,
+        # Off the export's lock, open ones only: each body is rendered once per edit (_html)
+        "summary": summary(body := row.get("body", "") if row["state"] == "OPEN" else ""),
+        "decided": decided(body), **row,
         "impact": last["impact"] and {"lines": last["impact"], "older": not covers(last)},
         "people": people, "stands": stands, "reviewed": bool(rounds or copilot),
         # Where qs-review runs, only its latest round on these commits makes it clean: a Copilot
@@ -92,7 +93,8 @@ def unlisted(repo: str, number: int, title: str | None = None) -> dict:
     return {"repo": repo, "number": number, "title": title or f"{repo}#{number}", "state": "OPEN",
             "url": f"https://github.com/{repo}/pull/{number}", "size": {}, "files": [], "areas": [],
             "flags": [], "impact": None, "moved": None,
-            "at": "", "head": "", "since": 0, "people": {}, "unlisted": True}
+            "at": "", "head": "", "since": 0, "people": {}, "unlisted": True, "live": None,
+            "fields": []}
 
 
 def changes(f: dict, *, asked: bool = False) -> list[str]:
@@ -175,6 +177,7 @@ class Board:
         self._running = self._pool.submit(running, root)
         self._looking, self._looked, self._indexed = None, 0.0, 0.0
         self._found: dict[tuple[str, int], dict] = {}
+        self._read_at: float | None = None  # when the export _found came from was written
         self._panes: dict[str, str] = {}  # session -> the pane it is open in
         self._openers: dict[tuple[str, int], tuple[str, float]] = {}  # agent_history.opened's
         self._failed, self._complete, self._finished = "", False, set()
@@ -216,11 +219,12 @@ class Board:
             if key not in self._finished and (key not in self.export.asked or key in self.export.prs
                                               or not self.export.ruled_out(*key))}
         # `stale` first: a look that ends between the two leaves one too many, not too few.
-        return {"merging": self._pending(),
+        # `read_at` before `prs`, too: a list may look older than it is, never newer. And
+        # `complete` before both, so a whole list always has its date.
+        return {"complete": self._complete, "merging": self._pending(), "read_at": self._read_at,
                 "stale": self.clones.stale() if self.export.source else {},
                 "prs": {**named, **self._found}, "panes": self._panes,
-                "openers": self._openers, "read_at": self.export.at,
-                "complete": self._complete, "failed": self._failed,
+                "openers": self._openers, "failed": self._failed,
                 "configured": bool(self.export.source)}
 
     def _look(self, states: list[dict], rows: list[dict]) -> None:
@@ -303,6 +307,7 @@ class Board:
                 return
             shot = self._shown(repo, states)
             clone = self.clones.look(repo) if self.export.source else None
+            names = self.clones.fields(repo) if clone else ()
             for key in (k for k in tracked if k[0] == repo):
                 if row := self.export.prs.get(key):
                     if row["state"] == "OPEN" and self.clones.landed(
@@ -319,12 +324,14 @@ class Board:
                     found[key] |= {
                         "kept": tracked[key],
                         "on_branch": on_branch.get((clone, found[key].get("branch"))),
-                        "live": not here or here[0] != repo or found[key]["head"] in here[1]}
+                        "fields": sections(found[key].get("body", ""), names),
+                        **live(here, repo, found[key])}
             if not self._complete:  # a first look shows as it goes
                 self._finished |= {k for k, f in found.items() if f["state"] != "OPEN"}
                 self._found |= {k: f for k, f in found.items() if f["state"] == "OPEN"}
         self._finished = {k for k, f in found.items() if f["state"] != "OPEN"}
         self._found = {k: f for k, f in found.items() if f["state"] == "OPEN"}
+        self._read_at = self.export.at
         # One on no pane that the export doesn't list is forgotten once the export has passed its
         # number (or there is no export to wait for): before, it may be too new for the export.
         # Kept, it is neither shown nor fetched for.
@@ -362,14 +369,15 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
         if of is not None and key not in of:
             continue
         state, why = status(f)
-        if state == "ready" and not f["live"]:
+        if state == "ready" and f["live"] == 0:
             state, why = "notlive", "ready, but its latest commit is not in the running copy"
         group = place(state, key in on_panes)  # where it was: Merging leaves it there
         if key in read["merging"]:
             state, why = "merging", "merge sent to its session, not on its base yet"
         out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "size", "areas", "since",
-                                         "flags", "impact", "at", "head")},
-                    "summary": f.get("summary", ""),
+                                         "flags", "impact", "at", "head", "live")},
+                    "older": f.get("older", 0), "fields": f["fields"],
+                    "summary": f.get("summary", ""), "decided": f.get("decided", []),
                     "files": len(f["files"]), "shots": f.get("shots", []),
                     "moved": None if f["moved"] is None else len(f["moved"]),
                     "changed": f["files"][:60],

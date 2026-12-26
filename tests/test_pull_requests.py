@@ -2,6 +2,7 @@
 to go back to. Looked up in an export and in local git, never asked of GitHub. All invented."""
 import csv
 import json
+import os
 import subprocess
 import time
 from threading import Event
@@ -414,6 +415,35 @@ def test_an_export_that_is_gone_keeps_the_last_and_one_never_set_says_so(world, 
     assert world.client.get("/api/prs").json()["configured"] is False
 
 
+def test_a_list_is_never_dated_by_a_newer_export_than_it_came_from(world, monkeypatch):
+    def written(at):
+        world.write()
+        for file in world.folder.iterdir():
+            os.utime(file, (at, at))
+
+    world.pane(1)
+    written(1000)
+    world.look()
+    during, find = [], world.board.clones.find  # by then the export is read, the list yet to be
+    monkeypatch.setattr(world.board.clones, "find", lambda *a: during.append(
+        world.client.get("/api/prs").json()["read_at"]) or find(*a))
+    written(2000)
+    world.look()
+    assert during[0] == 1000 and world.client.get("/api/prs").json()["read_at"] == 2000
+
+
+def test_a_first_look_that_ends_during_a_read_leaves_it_incomplete_not_undated(world, monkeypatch):
+    board = world.board
+
+    def stale():  # read() asks between the date and the list: the look ends right then
+        board._read_at, board._complete = 1000, True
+        return {}
+    monkeypatch.setattr(board.clones, "stale", stale)
+    first, then = board.read([], None), board.read([], None)
+    assert (first["read_at"], first["complete"]) == (None, False)
+    assert (then["read_at"], then["complete"]) == (1000, True)
+
+
 def test_the_export_is_read_again_only_when_it_changed(world, monkeypatch):
     reads, read = [], pr_export._read
     monkeypatch.setattr(pr_export, "_read", lambda *a: reads.append(1) or read(*a))
@@ -430,10 +460,12 @@ def test_a_card_says_its_descriptions_opening_line(world, monkeypatch):
     world.pane(1, 2)
     assert world.look()[1]["summary"] == ""  # an export without the descriptions
     monkeypatch.setitem(COLUMNS, "github_prs.csv", [*COLUMNS["github_prs.csv"], "pr_body"])
-    world.prs[0]["pr_body"] = "## Why\n\nBeds water themselves now.\n\nMore."
+    world.prs[0]["pr_body"] = ("## Why\n\nBeds water themselves now.\n\nMore.\n\n"
+                               "### Decided without asking\n\n- Watered at dawn: it is cooler")
     world.write()
     cards = world.look()
     assert (cards[1]["summary"], cards[2]["summary"]) == ("Beds water themselves now.", "")
+    assert (cards[1]["decided"], cards[2]["decided"]) == (["Watered at dawn: it is cooler"], [])
 
 
 def test_ready_waits_to_be_live_only_where_open_work_is_merged_together(world):
@@ -444,8 +476,22 @@ def test_ready_waits_to_be_live_only_where_open_work_is_merged_together(world):
     world.start()
     got = world.look()
     assert (got[1]["state"], got[2]["state"], got[2]["group"]) == ("ready", "notlive", "more")
+    assert got[1]["live"] > time.time() - 60 and (got[2]["live"], got[2]["older"]) == (0, 0)
     world.git("checkout", "-q", "main")  # what it moves to is not what runs
     assert world.look()[2]["state"] == "notlive"
+    world.branch("bed-1", {"beds/new.py": "n\n"}, base="bed-1")  # a new head, the old one runs
+    got = world.look()[1]
+    assert (got["state"], got["live"], got["older"] > 0) == ("notlive", 0, True)
+
+
+def test_a_description_shows_the_sections_its_repositorys_template_asks_for(world, monkeypatch):
+    monkeypatch.setitem(COLUMNS, "github_prs.csv", [*COLUMNS["github_prs.csv"], "pr_body"])
+    world.prs[0]["pr_body"] = "Beds water themselves.\n\n## How to test\n\nWater one bed."
+    world.write()
+    world.pane(1)
+    assert world.look()[1]["fields"] == []  # no template: no fields
+    world.branch("main", {".github/pull_request_template.md": "Say it.\n\n## How to test\n"})
+    assert world.look()[1]["fields"] == [["How to test", "Water one bed."]]
 
 
 def test_the_longest_wait_comes_first(world):
