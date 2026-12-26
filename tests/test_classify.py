@@ -1850,10 +1850,6 @@ def test_a_typed_asks_kind_is_from_the_list_and_its_pick_on_screen():
         program = classify(_pane("python3"), screen, _llm(
             {"tool": tool, "question": dict(question)}))["question"]  # classify edits it
         assert "kind" not in program and "pick" not in program
-    slash = _auto_screen("Session saved.\n\n  Resume it now? I'd run /resume.")
-    asked = {"prompt": "Resume it now? I'd run /resume.", "answer_style": "text", "pick": "/resume"}
-    assert "pick" not in classify(_pane("claude"), slash, _llm(
-        {"tool": "claude", "question": asked}))["question"]  # a command is no reply
 
 
 def test_a_block_quoted_draft_is_copyable_without_its_bars():

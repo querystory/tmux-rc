@@ -104,7 +104,7 @@ strictness is correct:
   (`merge`, `hands`, `outside`, `undo`, `fact`, `taste` or `other`).
 - `question.pick` — opt-in, judged: the answer the agent recommends must be the same choice
   as the expected one, in any words. Pinned `null`, it asserts the card gets none: the message
-  names none, or what it names may not be a button (a command).
+  names none, or what it names may not be a button (a `! command`).
 - `question.reply_buttons` — opt-in: the model-written reply buttons must be an accept
   ("Yes…") then a decline ("No…"); their wording is not pinned. Pinned `false`, there
   must be none (a handed-over `! command` is not a question to reply to).

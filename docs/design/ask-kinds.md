@@ -46,7 +46,7 @@ reminder after a snooze counts again, so both weeks are counted the same way.
   the card already shows.
 - **An agent's typed questions only.** A numbered menu answers with a digit, a tool's permission
   prompt is the tool's, not the agent's choice to ask, and a shell's program reads its own input,
-  so none gets a kind or a pick. Nor is a command a pick: it is sent through its own offer.
+  so none gets a kind or a pick. Nor is a `! command` a pick: it is sent through its own offer.
 
 ## What it does not settle
 

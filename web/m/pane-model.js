@@ -271,6 +271,8 @@ export const sessionOf = (pane) => pane?.session === solo ? "" : pane?.session |
 const bare = (row) => String(row).trim().replace(/^\(?\w{1,2}[.)]\s+/, "");
 // An ask's kind as its card names it, and the reply Your call sends (docs/design/ask-kinds.md).
 export const ASK_KINDS = { merge: "Merge", hands: "Your hands", outside: "Outside", undo: "Can't undo", fact: "Fact", taste: "Taste", other: "Could decide" };
+// The agent's pick among a card's answers: black, and said so to a screen reader.
+export const markPick = (el, on) => { el.classList.toggle("default", on); if (on) el.setAttribute("aria-description", "Recommended"); else el.removeAttribute("aria-description"); };
 export const YOUR_CALL = "Your call: do what you'd recommend, and list it under Decided without asking (in the PR description, if there is one).";
 export const questionItems = (question, said = []) => Array.isArray(question?.items)
   ? [question.subject, ...question.items.filter((row) => !said.some((label) => bare(label) === bare(row)))].filter(Boolean).join("\n") : "";
@@ -288,6 +290,7 @@ export const panePending = (pane) => !!pane && !pane.parsed_at;
 export const markLine = (node, line, pane, empty = "No recent activity") => {
   const pending = !line && panePending(pane), value = line || (pending ? "Summarizing…" : empty);
   node.classList.toggle("pending", pending);
+  node.dataset.kind = pane && needsYou(pane) && ASK_KINDS[pane.question?.kind] || ""; // drawn before an ask's line (style.css)
   if (node.textContent !== value) node.textContent = value;
 };
 // A list field (tasks, subagents) as its object entries: what the model emits can be junk.
