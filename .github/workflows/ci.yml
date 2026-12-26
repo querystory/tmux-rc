@@ -26,7 +26,8 @@ jobs:
   test:
     # The repository variable TEST_RUNNER picks a faster runner for the suite, which is
     # CPU-bound under xdist, e.g. blacksmith-4vcpu-ubuntu-2404 once the Blacksmith app is on
-    # the org. Unset (and in forks) it is GitHub's free runner. The other jobs are short.
+    # the org. Wherever it is unset, as in a fork by default, the job runs on GitHub's free
+    # runner. The other jobs are short.
     runs-on: ${{ vars.TEST_RUNNER || 'ubuntu-latest' }}
     steps:
       # Actions are pinned to full commit SHAs: a retargeted or compromised
