@@ -131,6 +131,14 @@ knows it, at once, less what the export was asked for, lacks and rules out (a nu
 below the newest it lists for that repository: an issue, or a bare "#N" of another repository
 filed under the pane's); the lookups fill it in, and the session index, the slowest, comes last.
 
+## New work waits
+
+Agents opened PRs faster than the user merged them. So on each look the merge nudge also writes
+its batch, with the cap (TMUXRC_WORK_CAP, 10), the time and each PR's pane, to work-cap.json beside its
+store, and over the cap its title adds "new work waits". Agents run in a vacuum, so tmux-rc cannot
+stop one opening a PR; a rule in the AGENTS.md they already read has them read the file and land
+or fix instead. Holding sends would block what the user asked for. A missing or old file means no cap.
+
 ## After a merge
 
 A merge used to linger as Ready, with its button, long after it landed: the page learnt of it only

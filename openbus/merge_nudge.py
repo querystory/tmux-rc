@@ -30,18 +30,20 @@ from .scratch import load, save
 logger = logging.getLogger(__name__)
 
 
-def _hours(said: str) -> float:
+def _number(name: str, default: float) -> float:
+    said = os.environ.get(name) or str(default)
     try:
-        hours = float(said)
+        number = float(said)
     except ValueError:
-        hours = math.nan
-    if not math.isfinite(hours) or hours < 0:
-        logger.warning("TMUXRC_MERGE_NUDGE_HOURS=%r is no number of hours: 12 it is", said)
-        return 12
-    return hours
+        number = math.nan
+    if not math.isfinite(number) or number < 0:
+        logger.warning("%s=%r is no number: %s it is", name, said, default)
+        return default
+    return number
 
 
-HOURS = _hours(os.environ.get("TMUXRC_MERGE_NUDGE_HOURS") or "12")
+HOURS = _number("TMUXRC_MERGE_NUDGE_HOURS", 12)
+CAP = _number("TMUXRC_WORK_CAP", 10)  # over this many in the batch, new work waits (work-cap.json)
 EVERY = 300  # seconds between two looks
 KEEP = 500  # superseded holds kept in the record, besides each PR's latest, which may still stand
 
@@ -107,7 +109,8 @@ class Nudge:
     def _show(self, due: list[dict]) -> None:
         """Name `due` in the Needs-you item (/api/state)."""
         are = f"{len(due)} PRs are" if len(due) > 1 else "1 PR is"
-        shown = {"title": f"{are} ready: merge or say why not",
+        waits = "; new work waits" if len(due) > CAP else ""
+        shown = {"title": f"{are} ready: merge or say why not{waits}",
                  "titles": [f"#{p['number']} {p['title']}" for p in due]} if due else None
         self._due = due
         if shown != self.shown:
@@ -123,6 +126,9 @@ class Nudge:
                     or _last(data.get("holds", []), p))]
         batch = sorted(f"{_key(p)}@{p['head']}" for p in due)
         self._show(due)
+        # For the agents, who read it, as tmux-rc cannot reach into them: no file, no cap.
+        save(self.store.with_name("work-cap.json"), {"ready": len(due), "cap": CAP, "at": now,
+             "prs": [{"pr": _key(p), "url": p["url"], "pane": p["pane"]} for p in due]})
         if batch == data.get("told"):
             return
         if set(batch) - set(data.get("told", [])) and not self.send({

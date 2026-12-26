@@ -17,7 +17,7 @@ def _twelve_hours(monkeypatch):
 
 def _pr(n, since=0, group="ready", head="a", state="ready"):
     return {"repo": "Example-Org/shop", "number": n, "title": f"Change {n}", "group": group,
-            "since": since, "head": head, "state": state}
+            "since": since, "head": head, "state": state, "url": f"u/{n}", "pane": f"%{n}"}
 
 
 def _nudge(tmp_path, now):
@@ -170,3 +170,18 @@ def test_a_later_in_more_is_told_when_over_and_only_then(tmp_path):
     now[0] = 23 * H
     _look(nudge, _pr(1, group="more"), _pr(2, group="more"))
     assert [m["body"] for m in sent] == ["#1 Change 1"]
+
+
+def test_over_the_cap_new_work_waits_and_the_agents_file_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(merge_nudge, "CAP", 1)
+    nudge, sent = _nudge(tmp_path, [20 * H])
+    cap = tmp_path / "work-cap.json"
+    _look(nudge, _pr(1), _pr(2), complete=False)
+    assert not cap.exists()  # half read: no count, so no cap
+    _look(nudge, _pr(1))
+    assert sent[-1]["title"] == "1 PR is ready: merge or say why not"
+    _look(nudge, _pr(1), _pr(2))
+    assert sent[-1]["title"] == "2 PRs are ready: merge or say why not; new work waits"
+    assert merge_nudge.load(cap, {}) == {"ready": 2, "cap": 1, "at": 20 * H, "prs": [
+        {"pr": "example-org/shop#1", "url": "u/1", "pane": "%1"},
+        {"pr": "example-org/shop#2", "url": "u/2", "pane": "%2"}]}
