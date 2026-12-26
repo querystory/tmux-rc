@@ -2536,3 +2536,128 @@ def test_a_startup_banner_with_no_turn_under_it_is_fresh():
                 r = classify(_pane(tool), f"{VISIBLE_SCREEN}\n{shown}",
                              _llm({"tool": tool, "activity": "idle", **said}))
                 assert (r.get("fresh"), r.get("resumable")) == want, (tool, said, shown)
+
+
+KILN_URL = "https://kiln.example.com/login?code=Ab-Cd42"
+
+
+@pytest.mark.parametrize("history, shown, kept", [
+    ("", KILN_URL, True),  # wrapped across rows on the screen: still the link the agent means
+    ("", "", False),
+    (f"Sign in at {KILN_URL}\n", "", False),  # history only
+    (f"Sign in at {KILN_URL}\n", KILN_URL.replace("Ab-Cd", "ab-cd"), False),  # other code
+    (f"Sign in at {KILN_URL}\n", f"{KILN_URL}0", False),  # a longer code, same start
+    ("", f"[Sign in]({KILN_URL}0)", False),  # nor as a hidden target
+    ("", f"[Sign in]({KILN_URL}.)", False),  # a hidden target is compared whole
+    ("", f"[Sign in]({KILN_URL}'0)", False),
+    ("", f"[Sign in]({KILN_URL})", True),
+    ("", f"[Sign in](https://redirect.example/?next=({KILN_URL}))", False),  # nested target
+    ("", f"[Sign in](https://redirect.example/?next='{KILN_URL}')", False),
+    ("", f"[Sign in](https://redirect.example/?next=(({KILN_URL})))", False),  # nested twice
+    ("", f"https://redirect.example/?next=({KILN_URL})", False),  # bracketed in a bare URL
+    ("", f"(see {KILN_URL})", True),
+    ("", f"{KILN_URL}.", True),  # a sentence's full stop ends the URL
+    (f"Sign in at {KILN_URL}\n", f"{KILN_URL};v=2", False),  # any URL character goes on
+    (f"Sign in at {KILN_URL}\n", f"https://x.example/?to={KILN_URL}", False),  # a redirect
+    (f"Sign in at {KILN_URL}\n", f"{KILN_URL}\n  0", False),  # its code wraps on below
+    (f"Sign in at {KILN_URL}\n", f"https://x.example/?to=\n  {KILN_URL}", False),  # wrapped
+    ("", f"Sign in at:\n  {KILN_URL}", True),  # a row of prose above it is no URL
+    ("", f"{KILN_URL}'0", False),  # a quote or bracket inside a longer code
+    ("", f"{KILN_URL})0", False),
+    ("", f"(see '{KILN_URL}').", True),  # closing marks, then the row's end
+    ("", f"[Sign in](https://x.example/?next=(\n  {KILN_URL}))", False),  # wrapped, nested
+    ("", f"https://x.example/?to=  \n  {KILN_URL}", False),  # the row above is padded
+])
+def test_superseded_ask_keeps_its_link_only_on_screen(history, shown, kept):
+    """The re-read of an ask the agent wrote past starts at its last message, below the
+    link that message still points to: the first read's link stands when it is on screen."""
+    ask = "Open the sign-in link and paste the code here?"
+    newest = "Still waiting on the code from the link above."
+    replies = iter([
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": ask}, "links": [{"text": "Sign in", "href": KILN_URL}]},
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": newest}},
+    ])
+    capture = history + _kiln_screen(f"{ask} {shown[:20]}\n  {shown[20:]}", newest)
+    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
+    assert result["question"]["prompt"] == newest
+    assert result.get("links") == ([{"text": "Sign in", "href": KILN_URL}] if kept else None)
+
+
+@pytest.mark.parametrize("shown", [KILN_URL, f"[settings]({KILN_URL})"])
+@pytest.mark.parametrize("place", ["draft", "footer"])
+def test_superseded_ask_drops_a_link_from_below_the_conversation(shown, place):
+    """A URL in the unsent draft or the status footer is not one the agent offers, so the
+    first read's mistaken link to it does not outlive the re-read, which never sees it."""
+    ask = "Open the sign-in link and paste the code here?"
+    newest = "Still waiting on the code from the link above."
+    replies = iter([
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": ask}, "links": [{"text": "settings", "href": KILN_URL}]},
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": newest}},
+    ])
+    capture = (_kiln_screen(ask, newest, draft=shown) if place == "draft"
+               else _kiln_screen(ask, newest) + f"  {shown}\n")
+    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
+    assert result["question"]["prompt"] == newest
+    assert "links" not in result
+
+
+@pytest.mark.parametrize("junk", [{"href": ["x"]}, {"href": {"x": 1}}])
+def test_superseded_ask_keeps_its_link_beside_the_rereads(junk):
+    """The re-read's links join the on-screen one above them, in screen order, and a
+    malformed link on either read is dropped and costs nothing else."""
+    ask = "Open the sign-in link and paste the code here?"
+    newest = "Still waiting on the code from the link above; help: https://help.example.com"
+    sign_in = {"text": "Sign in", "href": KILN_URL}
+    help_link = {"text": "help", "href": "https://help.example.com"}
+    replies = iter([
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": ask}, "links": [junk, sign_in]},
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": newest}, "links": [help_link, junk]},
+    ])
+    capture = _kiln_screen(f"{ask} {KILN_URL}", newest)
+    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
+    assert result["links"] == [sign_in, help_link]
+
+
+def test_a_whole_viewport_reread_is_the_word_on_links():
+    """An ask that is not on the screen is re-read from the whole viewport: a link the
+    re-read leaves out there is one it saw and passed over, so the first read's is dropped."""
+    link = {"text": "Sign in", "href": KILN_URL}
+    replies = iter([
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": "Shall I glaze the pots?"}, "links": [link]},
+        {"tool": "claude", "activity": "idle", "headline": "The kiln is firing"},
+    ])
+    capture = _kiln_screen(f"The kiln log is at {KILN_URL}")
+    result = classify(_pane("claude"), capture, lambda *_: next(replies))
+    assert "links" not in result
+
+
+@pytest.mark.parametrize("links", [3, True, "Sign in"])
+def test_superseded_ask_survives_malformed_first_read_links(links):
+    """Only the outer reply is validated: a first read's links that are no list are dropped,
+    and the re-read still applies."""
+    ask = "Open the sign-in link and paste the code here?"
+    newest = "Still waiting on the code from the link above."
+    replies = iter([
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": ask}, "links": links},
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": newest}},
+    ])
+    capture = _kiln_screen(ask, newest)
+    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
+    assert result["question"]["prompt"] == newest
+    assert "links" not in result
+
+
+def test_link_gate_skips_an_unfinished_target_over_blank_rows_quickly():
+    """An unclosed "[label](..." over padded blank rows is no sighting, and costs no
+    backtracking: a wrap inside a hidden target is onto a row with text."""
+    padded = "[Sign in](https://kiln.example.com/x" + "  \n  " * 40 + "\n"
+    assert classify_mod._quoted(KILN_URL, padded, url=True) == 0
