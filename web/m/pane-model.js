@@ -271,7 +271,7 @@ export const sessionOf = (pane) => pane?.session === solo ? "" : pane?.session |
 const bare = (row) => String(row).trim().replace(/^\(?\w{1,2}[.)]\s+/, "");
 // An ask's kind as its card names it, and the reply Your call sends (docs/design/ask-kinds.md).
 export const ASK_KINDS = { merge: "Merge", hands: "Your hands", outside: "Outside", undo: "Can't undo", fact: "Fact", taste: "Taste", other: "Could decide" };
-export const YOUR_CALL = "Your call: do what you'd recommend and list it under Decided without asking.";
+export const YOUR_CALL = "Your call: do what you'd recommend, and list it in the PR description under Decided without asking.";
 export const questionItems = (question, said = []) => Array.isArray(question?.items)
   ? [question.subject, ...question.items.filter((row) => !said.some((label) => bare(label) === bare(row)))].filter(Boolean).join("\n") : "";
 // The line a list shows under the name: the question it is stuck on, else what it is doing,

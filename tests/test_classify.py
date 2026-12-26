@@ -1845,6 +1845,7 @@ def test_a_typed_asks_kind_is_from_the_list_and_its_pick_on_screen():
             {"tool": "claude", "question": question | fields}))["question"]
     assert (read()["kind"], read()["pick"]) == ("taste", "B")
     assert "kind" not in read(kind="urgent") and "pick" not in read(pick="C")
+    assert "kind" not in read(kind=["taste"])  # junk from the model drops the label, not the read
 
 
 def test_a_block_quoted_draft_is_copyable_without_its_bars():

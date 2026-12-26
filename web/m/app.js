@@ -2170,9 +2170,9 @@ async function sendKeys(body, id = active) {
 function answerOptions(question, pane) {
   const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase(), pick = question?.pick || "";
   const listed = (Array.isArray(question?.options) ? question.options : []).map((option, index) => ({ option, index })).filter(({ option, index }) => typeof option === "string" && option.trim() && index !== question.free_text).map((o) => ({ ...o, pick: !!pick && same(o.option, pick) }));
-  // The agent's pick leads, as a button of its own where no answer says it; an ask it could
-  // decide itself also offers Your call (docs/design/ask-kinds.md).
-  const options = [...pick && !listed.some((o) => o.pick) ? [{ option: pick, index: -1, pick: true }] : [], ...listed.sort((a, b) => b.pick - a.pick)];
+  // The agent's pick leads, as a button of its own where no answer says it (index -2, apart
+  // from an offer's -1); an ask it could decide itself also offers Your call (docs/design/ask-kinds.md).
+  const options = [...pick && !listed.some((o) => o.pick) ? [{ option: pick, index: -2, pick: true }] : [], ...listed.sort((a, b) => b.pick - a.pick)];
   if (question?.kind === "other") options.push({ option: YOUR_CALL, label: "Your call", index: -1 });
   return [...options, ...offersOf(pane).filter((o) => !isCommand(o) && !options.some((x) => same(x.option, o))).map((option) => ({ option, index: -1, offer: true }))];
 }

@@ -286,6 +286,7 @@ export function setupSidebar(ctx) {
       if (o.link) { text(el.firstChild, `${o.link.text || "Open link"} ↗`); el.firstChild.title = o.link.href; return; }
       const label = o.reply ? "Reply" : o.snooze ? "Snooze" : o.wake ? "Wake" : o.part === "send" ? "Send it" : o.part === "copy" ? "Copy" : o.label || o.option;
       el.classList.toggle("sb-snooze", !!o.snooze || !!o.wake);
+      el.classList.toggle("default", !!o.pick);
       if (o.snooze) ctx.html(el, `${licon("clock", 13)}<span>Snooze</span>`);
       else text(el, label);
       el.title = o.reply || o.snooze || o.wake ? "" : label;

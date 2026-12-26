@@ -1604,12 +1604,16 @@ def classify(  # noqa: PLR0913
             question.pop("keys", None)
         if style == "text" and worded:
             question["ask"] = worded
-        # A typed question's kind, one of the list the card names, and the answer the agent
-        # recommends, which must be its own words on screen.
-        pick = _card_line(question.pop("pick", None), ASK_MAX)
-        if style != "text" or question.get("kind") not in ASK_KINDS:
+        # An agent's typed question's kind, one of the list the card names, and the answer it
+        # recommends: one of its replies, or its own words on screen, and no command (a command
+        # is an offer's to send).
+        # A shell's program reads its own input: neither is offered to it.
+        pick, agent = _card_line(question.pop("pick", None), ASK_MAX), result.get("tool") != "shell"
+        replies = got if isinstance(got := question.get("options"), list) else []
+        if style != "text" or not agent or str(question.get("kind")) not in ASK_KINDS:
             question.pop("kind", None)
-        if style == "text" and _quoted(pick, view, whole=True):
+        if (style == "text" and agent and not pick.startswith("!")
+                and (pick in replies or _quoted(pick, view, whole=True))):
             question["pick"] = pick
         # Numbered menus only: a cursor picker is a plain choice, never an approval.
         if context := style == "menu" and asked and _widget_text(asked, visible):

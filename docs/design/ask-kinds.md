@@ -22,8 +22,8 @@ The pane read reports two more things about a typed question:
   the card's black button, its own button where no reply already says it.
 
 An ask of kind "other" also gets **Your call**, which tells the agent to take its pick and list
-it in the PR under "Decided without asking". It handles agents that ask out of habit, whatever
-rules they run with.
+it in the PR description under "Decided without asking". It handles agents that ask out of
+habit, whatever rules they run with.
 
 Each Needs-you push logs its kind, so asks per kind can be counted before and after agents get
 a rule that lists the six.
@@ -40,8 +40,9 @@ a rule that lists the six.
 - **In the existing pane read.** Two small fields in the read that already finds the question,
   rather than a second model call per ask. Code only checks them: the kind must be one of the
   seven, and the pick must be words on screen, like every other quote the model makes.
-- **Typed questions only.** A numbered menu answers with a digit and a tool's permission prompt
-  is the tool's, not the agent's choice to ask, so neither gets a kind or a pick.
+- **An agent's typed questions only.** A numbered menu answers with a digit, a tool's permission
+  prompt is the tool's, not the agent's choice to ask, and a shell's program reads its own input,
+  so none gets a kind or a pick. Nor is a command a pick: it is sent through its own offer.
 
 ## What it does not settle
 

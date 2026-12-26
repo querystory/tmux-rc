@@ -210,7 +210,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 /* Answers are pills, as the list row draws them (.sb-replies): a reply reads as a button, not a field. */
 #options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 #options button { min-height: 40px; max-width: 100%; padding: 8px 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); font-weight: 600; overflow-wrap: anywhere; }
-#options button.default { border-color: var(--fg); background: var(--fg); color: var(--surface); } /* the agent's pick */
+:is(#options, .sb-replies) button.default { border-color: var(--fg); background: var(--fg); color: var(--surface); } /* the agent's pick */
 #prompt[data-kind]:not([data-kind=""])::before { content: attr(data-kind); display: block; margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; } /* the ask's kind, grey: the card is already Needs you */
 .sb-open p[data-kind]:not([data-kind=""])::before { content: attr(data-kind) " · "; color: var(--muted); font-weight: 600; }
 #prompt:empty { display: none; } /* a finished turn's offers alone: pills, no empty heading */
