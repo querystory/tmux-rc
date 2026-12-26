@@ -168,6 +168,7 @@ def test_check_warns_while_agy_credits_are_off(tmp_path, settings, warned):
 def test_check_warns_while_an_account_animates(tmp_path, monkeypatch, capsys, still):
     for var, value in {"HOME": tmp_path, "XDG_STATE_HOME": tmp_path / "state", "PATH": ""}.items():
         monkeypatch.setenv(var, str(value))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     name, _, *rest = animations.SETTINGS["claude"]  # never this machine's own managed settings
     monkeypatch.setitem(animations.SETTINGS, "claude", (name, tmp_path / "none", *rest))
     config = tmp_path / ".claude-side"
