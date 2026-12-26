@@ -1014,19 +1014,15 @@ def get_usage_sessions(provider: str, dir: str, since: int, until: int):  # noqa
         raise HTTPException(400, "only Claude accounts have usage by session so far")
     if until <= since:
         raise HTTPException(400, "until must be after since")
-    usage = getattr(app.state, "usage", None)
-    homes = {key: [str(h) for h in a["homes"]] for (tool, key), a in
-             (usage.accounts if usage else {}).items() if tool == "claude"}
-    account = next((key for key, dirs in homes.items() if canonical(dir) in dirs), None)
-    if account is None:
+    homes = next((homes for (tool, _), a in app.state.usage.accounts.items() if tool == "claude"
+                  and canonical(dir) in (homes := [str(h) for h in a["homes"]])), None)
+    if homes is None:
         raise HTTPException(400, "not a configured Claude account's dir")
-    mine = homes.pop(account)
-    found = _spend.report(mine, [d for dirs in homes.values() for d in dirs], since, until)
-    shown = {s["pane_id"] for s in app.state.watcher.states if s.get("tool") == "claude"}
-    panes = transcript.claude_panes([p for p in _panes() if p.id in shown])
-    return {**found, "sessions": [  # by its dir too: a moved session's id is open on both sides
-        {**s, "pane": next((panes[k] for d in mine if (k := (d, s["id"])) in panes), None)}
-        for s in found["sessions"]]}
+    found = _spend.report(homes, since, until)
+    with transcript.session_scan():  # the pane each is open in; a moved one is open in two homes
+        panes = {reg["sessionId"]: p.id for p in _panes()
+                 if (reg := transcript.claude_session(p)) and reg["home"] in homes}
+    return {**found, "sessions": [{**s, "pane": panes.get(s["id"])} for s in found["sessions"]]}
 
 
 def _adc_launcher(command: str) -> bool:

@@ -65,16 +65,6 @@ def test_history_fills_the_chart(tmp_path):
     assert day[-1]["n"][1] == sum(p["activity"] == "running" for p in demo.fleet())
 
 
-def test_usage_sessions_have_one_runaway_and_a_tail():
-    now, hour = int(demo.NOW * 1000), 3600_000
-    panes = {p["pane_id"]: p["label"] for p in demo.fleet()}
-    for span in (5 * hour, 7 * 24 * hour):
-        got = demo.usage_sessions("~/.claude", now - span, now)
-        assert got["sessions"][0]["total"] / got["total"] > 0.5
-        assert len(got["sessions"]) > 6  # an Other to draw
-        assert all(panes[s["pane"]] == s["title"] for s in got["sessions"] if s["pane"])
-
-
 def test_plan_usage_reads_like_a_typical_day(tmp_path):
     tmp_path.chmod(0o700)
     report = demo.seed_usage(PlanUsage(History(tmp_path / "h.sqlite3"))).report(demo.NOW)

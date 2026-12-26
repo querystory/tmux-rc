@@ -921,41 +921,27 @@ def seed_usage(usage, two: bool = False):
     return usage
 
 
-# What each session spent of its account's plan: one runaway, a tail, some whose pane has closed.
-# config dir | title | pane | hours before NOW it started, and stopped | weight per busy hour.
+# What each session spent of its account's plan: title | pane, if still open | hours before NOW
+# it started, and stopped | weight per hour.
 SPENDERS = [
-    ("~/.claude", "api contract diff", "%4", 76, 0, 100),
-    ("~/.claude", "release notes agent", "%1", 150, 0.05, 16),
-    ("~/.claude", "e2e triage", "%9", 52, 0, 13),
-    ("~/.claude", "terraform plan review", "%30", 28, 0, 11),
-    ("~/.claude", "webhook timeouts", "%47", 6, 0, 9),
-    ("~/.claude", "sidebar toggle", "%41", 30, 0, 4),
-    ("~/.claude", "prod deploy", "%49", 2, 0.05, 3),
-    ("~/.claude", "search index rebuild", None, 160, 92, 30),
-    ("~/.claude", "coupon rounding", None, 100, 74, 12),
-    ("~/.claude", "queue soak test", None, 700, 480, 40),
-    ("~/.claude-personal", "eval harness", "%13", 60, 0, 5),
-    ("~/.claude-personal", "paper notes", "%17", 200, 24, 2),
-    ("~/.claude-personal", "screenshot refresher", "%20", 20, 0.15, 3),
-]
+    ("api contract diff", "%4", 76, 0, 100), ("release notes agent", "%1", 150, 0, 16),
+    ("search index rebuild", None, 160, 92, 30), ("e2e triage", "%9", 52, 0, 13),
+    ("terraform plan review", "%30", 28, 0, 11), ("webhook timeouts", "%47", 6, 0, 9),
+    ("sidebar toggle", "%41", 30, 0, 4)]
 
 
-def usage_sessions(config: str, since: int, until: int) -> dict:
-    """GET /api/usage/sessions for one Claude account: who spent what between two times (ms),
-    the most first."""
+def usage_sessions(since: int, until: int) -> dict:
+    """GET /api/usage/sessions between two times (ms), the same for every account."""
     from openbus.claude_spend import bucket  # here: the base a PR's shots compare to may lack it
-    step, tick, sessions = bucket(until - since), 5 * 60, []
-    start = since - since % step
-    for i, (home, title, pane, began, ended, rate) in enumerate(SPENDERS):
-        row = [0.0] * -(-(until - start) // step)
-        for t in range(-(-since // (tick * 1000)) * tick, min(until // 1000, int(NOW)), tick):
-            busy = ended <= (NOW - t) / 3600 <= began and 7 <= t / 3600 % 24 < 23
-            wave = math.sin(t / 5400 + i * 2.1) + math.sin(t / 2100 + i) / 2
-            row[(t * 1000 - start) // step] += busy * max(0, rate * (1 + 0.6 * wave))
-        if home == config and any(row):
-            sessions.append({"id": f"demo-{i}", "title": title, "pane": pane, "total": sum(row),
-                             "buckets": row})
-    sessions.sort(key=lambda s: -s["total"])
+    step = bucket(until - since)
+    start, sessions = since - since % step, []
+    for i, (title, pane, began, ended, rate) in enumerate(SPENDERS):
+        hours = [(NOW - t / 1000) / 3600 for t in range(start, until, step)]
+        row = [rate * (1.2 + math.sin(h / 2 + i)) * (ended <= h <= began and h % 24 < 16)
+               for h in hours]
+        sessions.append({"id": title, "title": title, "pane": pane, "total": sum(row),
+                         "buckets": row})
+    sessions = sorted((s for s in sessions if s["total"]), key=lambda s: -s["total"])
     return {"bucket_ms": step, "start": start, "sessions": sessions,
             "total": sum(s["total"] for s in sessions)}
 

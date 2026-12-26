@@ -193,7 +193,7 @@ def _since_sign_in() -> float | None:
 
 async def _usage_sessions(request):
     q = request.query_params
-    return JSONResponse(demo.usage_sessions(q["dir"], int(q["since"]), int(q["until"])))
+    return JSONResponse(demo.usage_sessions(int(q["since"]), int(q["until"])))
 
 
 def install() -> None:

@@ -443,50 +443,24 @@ not part of the `/api/state` long-poll, because that one returns on every pane c
 ## Which sessions
 
 A meter says how much of the plan is gone, not what took it. Claude's endpoint gives no
-breakdown, but Claude Code's transcripts record every model call with its tokens and time, so
-the daemon adds those up per session (`openbus/claude_spend.py`, `GET /api/usage/sessions`).
+breakdown, but Claude Code's transcripts record every model call, so the daemon adds those up
+per session (`openbus/claude_spend.py`). Picking a Claude account's row shows the sums stacked
+on the chart's own axis, and each session's share of the span on screen. A model's own quota
+(Fable) shows none, as the sums are of every model. There is no sentence naming the session
+"driving" the usage: it read as an opinion a model had written, and said less than the chart.
 
-Picking a Claude account's row opens the sums under that window's chart: bars stacked by session,
-on the chart's own axis and zoom, then the biggest five sessions' shares and Other's. The shares
-are of the span on screen, so the range and zoom already there are the only controls. A session
-whose pane is open links to it. Session colours are none of the accounts', nor the orange and red
-that mean something elsewhere, and a session keeps its colour while it stays among the biggest.
-A model's own quota (Fable) opens nothing: the sums are of every model.
+- **The unit is list-price dollars, as a weight.** The plan's formula is not published, and raw
+  tokens overrate cache reads. It is for shares, never a bill.
+- **Only this machine's sessions count**, as the label says. Scaling them up to the meter would
+  charge them for use from elsewhere.
+- **Subagents count for the session that started them**, the one a person can open.
+- **A call is counted once per account, for the first file that holds it.** So a session moved to
+  another account also counts there for the calls it copied, and a fork may be credited with its
+  parent's. Telling the original apart needs file creation times, which was not worth the code.
+- **Transcripts are read on request, then only what was appended.** They run to gigabytes: the
+  first look at a week takes seconds, the next ones a fraction of one.
 
-**There is no sentence.** An earlier design led with one naming the session "driving" the usage.
-It read as an opinion, as if a model had written it, and said less than the chart: the shares are
-plain sums, and the biggest is first. No LLM is involved.
-
-**The unit is list-price dollars, used as a weight.** The plan's own formula is not published,
-and raw tokens mislead: a cache read costs a fraction of an output token. List price ranks
-calls sensibly across models. The answer is for shares of a window, never a bill, and use from
-elsewhere on the same login (claude.ai, another machine, omp) is not in it.
-
-**Helpers count for their session.** Subagents, and a workflow's agents in folders of their
-own, write separate transcripts and can be nearly all of a session's spend. They are added to
-the session that started them, the one a person can recognise and open.
-
-**A call is counted once, for whoever made it.** A session moved between accounts leaves its
-earlier calls in both config dirs, and a fork starts from its parent's. The older file is the
-original, so a shared call is its. Which file ended first is no guide: the original may run on
-after the move. The other accounts' copies are read only for that. The limit is a session moved
-away and back over its old copy: its original is gone, so its shared calls go to the account it
-left. The `session-owner` records Claude Code now writes could settle that, but they have no
-time, helpers and older sessions lack them, and they agreed with the config dir whenever both
-were there, so they are not read.
-
-**The shares are of this machine's sessions.** The label says so. Scaling them to add up to the
-meter would charge them for use from elsewhere, which the transcripts cannot see.
-
-**Read on request, then only what is new.** Transcripts run to gigabytes, so the first look at
-a week takes seconds and must not run on a poll nobody watches. After it, each file is read
-from where the last read stopped, and one that was replaced or cut short is read again. What
-stays in memory is a time and a weight per call. Sums per time bucket would be smaller still,
-but could not drop a copied call or cut a window at its exact edge, and the calls of a month
-are only tens of megabytes. A database was not worth a second copy of what the files say.
-
-The digest (`scripts/digest.py`) reads transcripts and prices calls through the same module,
-so the two cannot disagree on a session's helpers, or on whose a copied call is.
+The digest (`scripts/digest.py`) reads transcripts and prices calls through the same module.
 
 ## Projection
 

@@ -77,7 +77,6 @@ const SHOTS = [
   ["mobile-usage", PHONE, "light", "", (page) => page.click("#usage")],
   ["mobile-usage-detail", PHONE, "dark", "#view=usage"],
   ["mobile-usage-30d", PHONE, "light", "#view=usage", pickRange("30d")],
-  ["mobile-usage-sessions", PHONE, "light", "#view=usage", usageSessions],
   ["mobile-heatmap", PHONE, "light", "#view=dashboard", heatCard],
   // A card's own view: its head is the phone's bar (Back, icon, title, filter).
   ["mobile-heatmap-view", PHONE, "dark", "#view=heat", heatCell],
@@ -515,14 +514,6 @@ function pickRange(label) {
   const chip = (page, on = "") => page.locator(`.usage-view .fleet-seg button${on}`, { hasText: label }).first();
   return (page) => loud(settle(page, "pickRange") // else the default range is saved under this name
     .then(() => chip(page).click()).then(() => chip(page, '[aria-pressed="true"]').waitFor()), `the usage view did not settle on ${label}`);
-}
-
-// A Claude account's row picked, its usage by session open under the chart.
-function usageSessions(page) {
-  const open = pickRange("1d")(page).then(() => page.locator(".uv-card").first().locator(".uv-pick", { hasText: /^\s*Claude\s*$/ }).click())
-    .then(() => page.locator(".uv-by canvas").waitFor())
-    .then(() => page.waitForFunction(() => window.echarts.getInstanceByDom(document.querySelector(".uv-by .uv-chart")).getOption().series.some((s) => s.data.some((d) => d[4] > d[3])))); // bars, not an empty chart
-  return IS_BASE ? open.catch(() => SKIP) : loud(open, "the usage by session did not open");
 }
 
 async function voice(page) {
