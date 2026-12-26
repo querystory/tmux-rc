@@ -178,7 +178,9 @@ commits qs-review and Copilot have not seen. With anything outstanding, Merge be
 **Merge anyway**: on a shut line it first opens the line, and its message to the session names
 what the user saw, so the agent merges rather than stopping on it. It stays tappable rather than
 disabled: the user decides, and sometimes an open finding is one they accept. Lines that are
-not Ready get it too, as that is where an override is needed; drafts don't, as GitHub refuses them.
+not Ready get it too, as that is where an override is needed. There is none for a draft or a
+pull request with conflicts, which GitHub can't merge as they are, nor before its head is known
+here, as the override pins the head the user saw.
 
 What the export can't say, the list says it doesn't know. It counts open threads but not which
 ones, so the findings listed are the latest round's, matched to its review by time; it has no CI

@@ -50,12 +50,12 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(), "ready", "approved by ana"),
     (row(), clone(), "ready", "no approval needed"),
     # A round that found something, with no thread open on it: its count says so.
-    (row(reviews=[{**ROUND, "fix": True}]), clone(), "fix", "latest review found something"),
+    (row(reviews=[{**ROUND, "fix": True}]), clone(), "fix", "latest review isn't clean"),
     (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0}]), clone(),
      "ready", "no approval needed"),
     (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0, "fix": pr_export.to_fix(
         f"<sub>Codex review, round 2: P0 0</sub>\n{pr_export.QS_REVIEW}")}]), clone(),
-     "fix", "latest review found something"),  # nor does one whose count can't be read
+     "fix", "latest review isn't clean"),  # nor does one whose count can't be read
     # A review stands only for commits written before it, whatever GitHub still counts.
     (row(), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
     (row(reviews=[review("APPROVED")]), clone(wrote_at=300.0), "call", "ana reviewed an earlier"),

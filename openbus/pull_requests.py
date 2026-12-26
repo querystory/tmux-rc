@@ -127,7 +127,7 @@ def _status(f: dict) -> tuple[str, str]:
     if blocked:
         return "fix", f"changes requested by {', '.join(blocked)}"
     if f["fix"]:
-        return "fix", "its latest review found something to fix"
+        return "fix", "its latest review isn't clean"  # or can't be read as clean
     if f["stacked"]:  # GitHub asks no approval to merge there, so it looks ready
         return "wait", f"goes into {f['base']}, which merges first"
     # An approval stands only for the commits written before it, the head Merge pins: GitHub may

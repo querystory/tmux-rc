@@ -358,7 +358,8 @@ test("the folded sidebar shows the merge nudge as an icon that fits, with its wo
 test("with anything outstanding, Merge anyway lists it above and sends it with the head the user saw", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await browser.startDemo();
   try {
-    const page = await demo.open(browser.PHONE, "light", "#view=prs");
+    const sent = []; // the demo answers sends without a daemon: what reached it
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => { if (r.url().endsWith("/compose")) sent.push(r.postData()); }));
     await page.click('.prs-view [data-group="more"] summary');
     const line = page.locator(".prs-view article", { hasText: "#409" });
     await line.locator("[data-pr-open]").click();
@@ -367,7 +368,14 @@ test("with anything outstanding, Merge anyway lists it above and sends it with t
     assert.match(await line.locator(".pr-finding[open]").textContent(), /units it reserved stay held.*the thread on GitHub/);
     assert.equal(await line.getByRole("button", { name: "Merge", exact: true }).count(), 0);
     await line.getByRole("button", { name: "Merge anyway" }).click();
-    assert.match(await page.textContent("#send-what"), /^Send "merge https:.*\/409 with --match-head-commit 0{37}199 anyway: I have seen what is outstanding \(4 unresolved threads; qs-review found 4 to fix \(4 P2\), but hasn't seen the last 2 commits\) and want it merged as it is"/);
-    await page.click("#send-cancel");
+    const override = /merge https:\S*\/409 with --match-head-commit 0{37}199 anyway: I have seen what is outstanding \(4 unresolved threads; qs-review found 4 to fix \(4 P2\), but hasn't seen the last 2 commits\) and want it merged as it is/;
+    assert.match(await page.textContent("#send-what"), override);
+    await page.waitForTimeout(700); // past the half second Send always waits
+    assert.deepEqual(sent, []); // nothing goes before the sheet's Send
+    await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
+    await page.click("#send-go");
+    for (let i = 0; i < 50 && !sent.length; i++) await page.waitForTimeout(100);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], override); // the form the daemon types into the pane
   } finally { await demo.close(); }
 });
