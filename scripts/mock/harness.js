@@ -87,7 +87,7 @@ function boot(M) {
   const names = M.variants.map((v) => v.name);
   const known = (text, all, or) => all.find((value) => String(value) === text) ?? or; // the hash holds text
   const s = {
-    v: [known(q.get("v"), names, names[0]), known(q.get("b"), names, names[1] || names[0])],
+    v: [known(q.get("v"), names, names[0]), known(q.get("b"), names, names[1] ?? names[0])],
     view: known(q.get("view"), M.views.map((v) => v.name), M.views[0].name),
     width: known(q.get("w"), M.widths, widest(M.widths, innerWidth)),
     ab: q.get("ab") === "1",
@@ -238,7 +238,7 @@ function boot(M) {
   $("#title").textContent = document.title = M.title;
   // A phone's options: buttons made once, so no render or reload shuts a menu under the finger.
   if (names.length > 1) $("#options").append(...M.variants.map((v) => {
-    const b = Object.assign(document.createElement("button"), { textContent: v.short || v.label, onclick: () => set({ v: [v.name, s.v[1]] }) });
+    const b = Object.assign(document.createElement("button"), { textContent: v.short || v.label, onclick: () => v.name !== s.v[0] && set({ v: [v.name, s.v[1]] }) }); // a second tap keeps the frame as it is
     b.dataset.v = v.name;
     return b;
   }));

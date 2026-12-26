@@ -209,6 +209,10 @@ async function check(out) {
       if (frames.length !== count || frames.some(([got, asked]) => got !== (viewport === PHONE ? PHONE.width : asked))) {
         failures.push(`${name}: frames ${JSON.stringify(frames)} ([rendered, asked] px), expected ${count}`);
       }
+      if (count === 2) {
+        const shown = await page.$$eval("#stage iframe", (fs) => fs.map((f) => f.dataset.v)), asked = data.variants.slice(0, 2).map((v) => String(v.name));
+        if (String(shown) !== String(asked)) failures.push(`${name}: shows ${shown}, expected ${asked}`);
+      }
       // On a phone each option is a tap, the first one last: it starts picked.
       if (name === "phone-hidden" && several) {
         const buttons = page.locator("#options button");

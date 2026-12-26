@@ -254,7 +254,7 @@ variant scripts on every reload: that is the loop for writing a variant, on this
   When the scratch viewer reloads a mock for an update, the option, view and states you had
   picked stay: the harness tells the viewer its hash, which names the new frame.
 - `h`, or the Hide button, folds the controls into a small pill, remembered per page, so
-  what is left is the app alone. A mock opens in light whatever the browser prefers; the
+  what is left is the app alone (on a phone, under its option buttons). A mock opens in light whatever the browser prefers; the
   light/dark toggle swaps in the other theme's snapshot.
 - A prototype can be played rather than only looked at: a frame posts
   `{ mock: { view, theme, state, once } }` to its parent to move to another view, flip the
