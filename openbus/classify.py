@@ -999,20 +999,25 @@ _REPLIES_SYSTEM = (
     'Also return "offers": those that still add something beside your options, copied '
     'exactly. Leave out an offer one of your options already says ("no" beside "No, wait"); '
     'keep one they do not ("push" beside "Yes, merge it"). An offer the question asks the '
-    "user to say always stays."
+    "user to say always stays. "
+    'When the card names the answer the agent "Recommends", also return "pick": the one of '
+    "your options or offers that gives it, copied exactly."
 )
 _replies: dict[tuple, tuple] = {}  # by question and offers: one call each, not per tick
 
 
-def _reply_options(prompt: str, replies_fn, offers: list[str]) -> tuple[list[str], list[str]]:
-    """The model's reply buttons for `prompt`, and which of the card's `offers` still add
-    something beside them (all of them when there are no buttons). No buttons without a
+def _reply_options(prompt: str, replies_fn, offers: list[str],
+                   pick: str = "") -> tuple[list[str], list[str], str]:
+    """The model's reply buttons for `prompt`, which of the card's `offers` still add
+    something beside them (all of them when there are no buttons), and the button that gives
+    the agent's `pick`, which classify() checks is one of them. No buttons without a
     model or on an unusable answer (not cached: retried when the screen next changes or the
     daemon restarts, since an unchanged screen is never re-parsed). Two are asked for, an
     accept and a decline: any other count is unusable, as is an all-junk answer."""
-    key = (prompt, *offers)
+    key = (prompt, pick, *offers)
     if key not in _replies and replies_fn:
         listed = f"\n\nOffers: {json.dumps(offers)}" if offers else ""
+        listed += f"\n\nRecommends: {json.dumps(pick)}" if pick else ""
         reply = replies_fn(_REPLIES_SYSTEM, prompt + listed)
         if isinstance(reply, dict) and isinstance(reply.get("options"), list):
             got = _clean_options(reply["options"], prompt)
@@ -1025,8 +1030,9 @@ def _reply_options(prompt: str, replies_fn, offers: list[str]) -> tuple[list[str
                 if len(_replies) > 256:
                     _replies.clear()
                 _replies[key] = got, [o for o in offers if not (
-                    isinstance(kept, list) and said <= sent) or o.casefold() in said]
-    return _replies.get(key, ([], offers))
+                    isinstance(kept, list) and said <= sent) or o.casefold() in said], (
+                    reply.get("pick") if got and isinstance(reply.get("pick"), str) else pick)
+    return _replies.get(key, ([], offers, pick))
 
 
 def _obvious_idle(text: str) -> bool:
@@ -1524,8 +1530,9 @@ def classify(  # noqa: PLR0913
             and (asked := _question_prompt(question))):
         # Buttons for the question as the phone prints it, so they read alone as it does. It
         # sees the offers as the screen shows them, never a transcript's longer text.
-        options, kept = _reply_options(_card_line(question.get("ask"), ASK_MAX)
-                                       or asked.strip(), replies_fn, offers)
+        options, kept, question["pick"] = _reply_options(
+            _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn, offers,
+            _card_line(question.get("pick"), ASK_MAX) or "")
         if options:
             question["options"] = generated = options
             question.pop("free_text", None)  # neither button opens the agent's own text field
@@ -1611,6 +1618,7 @@ def classify(  # noqa: PLR0913
         pick = _card_line(question.pop("pick", None), ASK_MAX)
         agent = result.get("tool") in AGENTS
         replies = got if isinstance(got := question.get("options"), list) else []
+        replies = [r for i, r in enumerate(replies) if i != question.get("free_text")]
         if style != "text" or not agent or str(question.get("kind")) not in ASK_KINDS:
             question.pop("kind", None)
         if (style == "text" and agent and pick and not pick.startswith("!")
@@ -1814,6 +1822,8 @@ def classify(  # noqa: PLR0913
         offers = [o for o in result.pop("offers", ()) if o not in repeated]
         if offers:
             result["offers"] = offers
+        if shown.get("pick") in repeated:  # the pick is the card's answers', never a new one
+            shown.pop("pick")
     _ground_fresh(result, text, visible)
     result["pane_id"] = pane.id
     # Prefer the agent's own session name (read from the pane by the LLM, e.g.

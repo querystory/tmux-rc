@@ -7,7 +7,6 @@
     "activity": "waiting",
     "waiting_on": "user",
     "question": {
-      "optional": true,
       "answer_style": "text",
       "kind": "merge"
     },

@@ -1957,6 +1957,21 @@ def test_closing_question_gets_model_replies_accept_then_decline_once(replies):
     assert calls == [ASK]  # one call per distinct question, and it sees only the question
 
 
+def test_the_agents_pick_is_the_reply_button_that_gives_it(replies):
+    """The parse quotes the agent's recommendation; the reply call names the button that
+    gives it, so a pick never becomes a button of its own."""
+    make, calls = replies
+    asked = "Run the slow suite? I'd run it now."
+    q = _ask(make({"options": ["Yes, run it", "No"], "pick": "Yes, run it"}),
+             {"prompt": asked, "answer_style": "text", "kind": "other", "pick": "run it now"},
+             message=asked)
+    assert q["pick"] == "Yes, run it" and calls == [f'{asked}\n\nRecommends: "run it now"']
+    classify_mod._replies.clear()
+    q = _ask(make({"options": ["Yes, run it", "No"]}),  # no button named: no pick
+             {"prompt": asked, "answer_style": "text", "pick": "run it now"}, message=asked)
+    assert "pick" not in q
+
+
 def test_a_text_questions_ask_is_what_the_phone_prints_and_what_buttons_answer(replies):
     """The prompt is the on-screen quote; the ask words it for a phone with no screen in
     view, and the reply buttons are written for the ask."""
