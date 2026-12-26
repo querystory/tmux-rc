@@ -1216,8 +1216,9 @@ DIGEST = {
 
 def seed_scratch(root) -> None:
     """Write SCRATCH's folders: each its page (PAGES), its meta.json, and a thumbnail shot
-    through the gallery's own renderer (openbus.scratch_sidecars, served as it serves them).
-    The digest's folder holds its summary too."""
+    through the gallery's own renderer (openbus.scratch_sidecars, served as it serves them),
+    or a blank one when the suite asks (TMUXRC_DEMO_THUMBS=blank, in make test). The
+    digest's folder holds its summary too."""
     from openbus import scratch_sidecars
     from openbus.server import WEB_DIR
 
