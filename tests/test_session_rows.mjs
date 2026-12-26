@@ -21,7 +21,7 @@ test("a row says its state once, and a window number only between twins; the pag
         Object.assign(data.panes.find((pane) => pane.pane_id === "%11"), { activity: "waiting", waiting_on: "user", links: [{ href, text: "Page 3" }], question: { prompt: "Does the page look right?", link: href } });
         await route.fulfill({ response, json: data });
       });
-      await p.route("**/api/panes/*/scratch", (route) => route.fulfill({ json: Array.from({ length: pages }, (_, i) => ({ href: `page-${i}/`, title: `Page ${i}`, at: 1 })) }));
+      await p.route("**/api/panes/*/scratch*", (route) => route.fulfill({ json: Array.from({ length: pages }, (_, i) => ({ href: `page-${i}/`, title: `Page ${i}`, at: 1 })) }));
     });
     const row = (title) => page.locator(".pane-row", { has: page.getByText(title, { exact: true }) });
     const says = (title, part) => row(title).locator(part).allTextContents();

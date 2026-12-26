@@ -65,8 +65,20 @@ test("a row says its state, session and account once, each where there are sever
       const [reply, snooze] = await Promise.all(["Reply", "Snooze"].map((label) => ask.getByRole("button", { name: label }).boundingBox()));
       assert.equal(reply.y, snooze.y);
 
+      // Two Claude accounts of one colour, the palette being six: the row names its own, cut to leave the title room.
+      const long = `${name} engineering, production support`;
+      await page.route("**/api/accounts", async (route) => {
+        const response = await route.fetch(), data = await response.json();
+        for (const p of data.profiles) { p.color = 0; if (p.name === name) p.name = long; }
+        await route.fulfill({ response, json: data });
+      });
+      await page.reload();
+      const chip = claude.locator(".acct-badge", { hasText: long });
+      await chip.waitFor();
+
       await page.setViewportSize({ width: 320, height: 700 }); // a long reset time leaves the name room, and is all there
       await row("blocked").locator(".badge").waitFor(); // visible
+      assert.ok((await chip.boundingBox()).width <= 90);
       const [title, resets] = await Promise.all(["strong", ".badge"].map((part) => row("blocked").locator(part).evaluate((el) => [el.clientWidth, el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, el.textContent])));
       assert.ok(title[0] > 60);
       assert.deepEqual(resets.slice(1), [true, "Quota blocked · resets 4:00pm (America/Chicago)"]);
