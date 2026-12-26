@@ -40,7 +40,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
   const [top, search, list] = ["div", "div", "div"].map((t) => document.createElement(t));
   card.className = "restore-card";
   search.className = "find-row";
-  search.innerHTML = `<label class="find-bar">${licon("search", 16)}<input type="search" placeholder="Search titles, folders, what they did" aria-label="Search old sessions"></label>`;
+  search.innerHTML = `<div class="find-bar">${licon("search", 16)}<input type="search" placeholder="Search titles, folders, what they did" aria-label="Search old sessions"></div>`;
   card.append(top, search, list);
   mount.onclick = warning.onclick = open;
   // A pick is the pane, process and session the user saw: one replaced under it is unpicked.
