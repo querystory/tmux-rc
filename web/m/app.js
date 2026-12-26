@@ -56,6 +56,7 @@ const LUCIDE = {
   layers: '<path d="m12 3 10 6-10 6L2 9l10-6ZM2 15l10 6 10-6M2 12l10 6 10-6"/>',
   alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
+  arrowRight: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   pullRequest: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
   external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
@@ -1418,33 +1419,35 @@ function render() {
   show("question", asking || waitingUser || offers.length > 0 || options.length > 0);
   text($("prompt"), question?.ask || question?.prompt || "");
   text($("question-items"), questionItems(question, options.map((o) => o.option)));
-  // The widget's own rows, once and folded away: the restatement above is what to read.
-  // Folded again for each new pane or command: an expanded one must not carry over.
-  const command = $("question-command"), commandKey = `${active}\n${question?.context || ""}`;
-  if (command._key !== commandKey) { command._key = commandKey; command.open = false; }
-  command.hidden = !question?.context;
-  text(command.lastChild, question?.context || "");
+  // The widget's rows as the pane captured them (a command, its folder and arguments): what a Yes approves.
+  text($("question-command"), question?.context || "");
   const answered = pane && isAnswered(pane);
   $("question").classList.toggle("answered", !!answered);
   $("question").classList.toggle("snoozed", snoozedPane && !answered);
   show("snooze-bar", snoozedPane && !answered);
   if (snoozedPane && !answered) html($("snooze-text"), `${licon("clock", 15)}<span>${esc(snoozeUntilText(pane.snooze?.until))}</span>`);
   show("question-foot", waitingUser && !snoozedPane && !answered);
+  show("question-free", asking && !options.length && !offers.length && !answered); // the composer answers it
   show("answer-status", !!answered);
   text($("answer-status"), answered?.note || "");
-  reconcile($("options"), options, (o) => `${active}:${question?.prompt}:${o.index}:${o.option}`, () => {
+  // Short answers sit as chips across a row; one long answer turns the set into stacked tiles.
+  const box = $("options"), tiles = options.length > 4 || options.some((o) => o.option.length > 22);
+  box.classList.toggle("tiles", tiles);
+  reconcile(box, options, (o) => `${active}:${question?.prompt}:${o.index}:${o.option}`, () => {
     const button = document.createElement("button");
     button.onclick = () => answer(active, button._option.option, button._option.index, !!button._option.offer);
     return button;
-  }, (button, option) => {
-    button._option = option; text(button, option.option); block(button, answered?.note || sendBlock({ sending }));
+  }, (button, option) => { // numbered as the terminal's menu rows; an offer has none
+    button._option = option; block(button, answered?.note || sendBlock({ sending }));
+    html(button, `${option.index >= 0 ? `<span class="ny-n">${option.index + 1}</span>` : ""}<span class="ny-t">${esc(option.option)}</span>${licon("arrowRight", 18)}`);
     button.classList.toggle("picked", picked(pane, option));
   });
+  fitChips();
   // A command offer: its exact text once, folded to a row (a tap unfolds it), then Send it and Copy.
   reconcile($("offers"), offers, (o) => `${active}:${o}`, () => {
     const node = document.createElement("div"); node.className = "offer";
     node.innerHTML = `<button type="button" class="offer-text" aria-expanded="false"><code></code>${licon("chevronDown", 16)}</button>
-      <div class="offer-choices"><button type="button">${licon("up", 18)}Send it</button><button type="button">${licon("clipboard", 18)}Copy</button></div>`;
+      <div class="offer-choices"><button type="button">${licon("up", 18)}Send it</button><button type="button" class="quiet">${licon("clipboard", 18)}Copy</button></div>`;
     const [fold, send, copy] = node.querySelectorAll("button");
     fold.onclick = () => fold.setAttribute("aria-expanded", fold.getAttribute("aria-expanded") === "false");
     send.onclick = () => answer(active, node._offer, -1, true);
@@ -1463,6 +1466,15 @@ function render() {
   if (pane && linked) { offerDraft(active, linked); linked = null; }
   if (pane && overviewVisible()) loadEvents(pane);
 }
+
+// Chips that wrap to a second row drop their numbers, if that fits them back on one; again
+// whenever the card's width changes (a dragged divider, a turned phone).
+function fitChips() {
+  const box = $("options"), wraps = () => !box.classList.contains("tiles") && [...box.children].some((b) => b.offsetTop !== box.firstChild.offsetTop);
+  box.classList.remove("bare");
+  if (wraps()) { box.classList.add("bare"); box.classList.toggle("bare", !wraps()); }
+}
+new ResizeObserver(() => requestAnimationFrame(fitChips)).observe($("options")); // a frame later: refitting resizes the box it watches
 
 // A card's link chip: a real <a>, so a long press offers the system's own link menu, and a
 // Copy link button beside it, so a link (a sign-in, say) can be opened in another browser
@@ -1543,18 +1555,20 @@ function renderRichContent(pane) {
   // The link the question asks you to open leads its card instead of waiting in Links.
   const asks = pane?.question && rawNeedsYou(pane), ask = asks ? askLink(pane) : null, about = asks ? askPrs(pane) : [];
   const asked = (link) => about.some((pr) => pr.href === link.href);
-  const all = linkGroups(pane, pageLinks(pane)), [links, pages] = [all.screen, all.pages].map((list) => list.filter((link) => link.href !== ask?.href));
+  const isAsk = (link) => !!ask && link.href.replace(/\/$/, "") === ask.href.replace(/\/$/, ""); // as linkGroups keys them
+  const all = linkGroups(pane, pageLinks(pane)), [links, pages] = [all.screen, all.pages].map((list) => list.filter((link) => !isAsk(link)));
   const prs = all.prs.toSorted((a, b) => asked(b) - asked(a)); // what the question is about first, so it is in view
-  renderLinks($("ask-link"), [...ask && !asked(ask) ? [ask] : [], ...about], true);
+  renderLinks($("ask-link"), ask && !asked(ask) ? [all.pages.find(isAsk) || ask] : [], true);
   show("link-section", !!(links.length || prs.length || pages.length));
   for (const [id, list] of [["screen-group", links], ["pr-group", prs], ["page-group", pages]]) { show(id, !!list.length); text($(id).querySelector(".count"), list.length); }
-  // Three of each kind; the header unfolds the rest of the PRs, or opens all the pages.
+  // Three of each kind (every PR the question names); the header unfolds the rest of the PRs, or opens all the pages.
   renderLinks($("links"), links);
   // Only for a PR that is open and nothing more is known of: no export, or one newer than it.
   const changes = prs.some((pr) => ["Open", "Draft"].includes(pr.state) && prEntries.at(pr.href) === null) ? prChanges(pane) : {};
-  renderLinks($("pr-links"), prs.slice(0, 3), false, changes);
-  renderLinks($("pr-more"), prs.slice(3), false, changes);
-  show("more-prs", prs.length > 3); text($("more-prs").firstChild, `${prs.length - 3} more`);
+  const shown = Math.max(3, about.length);
+  renderLinks($("pr-links"), prs.slice(0, shown), false, changes);
+  renderLinks($("pr-more"), prs.slice(shown), false, changes);
+  show("more-prs", prs.length > shown); text($("more-prs").firstChild, `${prs.length - shown} more`);
   renderLinks($("page-links"), pages.slice(0, 3));
   text($("more-pages").firstChild, `See all ${all.pages.length}`); // the question's page too
   const tables = (Array.isArray(pane?.tables) ? pane.tables : []).filter((table) => table && Array.isArray(table.rows));
@@ -3217,6 +3231,7 @@ html($("kill-pane"), `${licon("power", 18)}<span>Kill window</span>`);
 html($("rename-pane"), `${licon("pencil", 18)}<span>Rename…</span>`);
 $("close-rename").onclick = () => $("rename-dialog").close();
 html($("question-snooze"), `${licon("clock", 15)}<span>Snooze</span>`);
+html($("question-free"), `${licon("message", 16)}<span>Type your answer in the message box below.</span>`);
 $("close-snooze").onclick = () => $("snooze-choices").inert || $("snooze-dialog").close();
 $("snooze-dialog").addEventListener("cancel", (e) => { if ($("snooze-choices").inert) e.preventDefault(); });
 function snoozePresets(nowMs = Date.now()) {
