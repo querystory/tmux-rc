@@ -9,16 +9,16 @@ const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 // In the page: every slide of an item as it starts, and a tap on what `find` gives, in the very frame it
 // first gives something (so within the hold, however slow the machine). Whether its press got through.
 const watch = () => {
-  window.tapWhen = (find, click = true) => new Promise((done, failed) => {
+  window.tapWhen = (find, click = true, spot) => new Promise((done, failed) => {
     setTimeout(() => failed(new Error(`never came: ${find}`)), 8000);
     const look = () => {
       const el = find();
       if (!el) return requestAnimationFrame(look);
       let pressed = false;
       document.addEventListener("pointerdown", () => { pressed = true; }, { once: true });
-      const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      const r = el.getBoundingClientRect(), hit = document.elementFromPoint(...spot || [r.x + r.width / 2, r.y + r.height / 2]);
       if (!el.contains(hit)) return failed(new Error(`a finger there would hit ${hit?.outerHTML.slice(0, 120)}`));
-      const at = { bubbles: true, cancelable: true, detail: 1, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
+      const [clientX, clientY] = spot || [r.x + r.width / 2, r.y + r.height / 2], at = { bubbles: true, cancelable: true, detail: 1, clientX, clientY };
       for (const type of click ? ["pointerdown", "click"] : ["pointerdown"]) window.uncanceled = hit.dispatchEvent(new PointerEvent(type, at));
       done(pressed);
     };
@@ -264,6 +264,34 @@ test("a held press is for its own session, and an answer's for its question, but
     events.push({ ts: 2000, text: "See https://example.com/two" }); // newest first: where the other link was
     assert.equal(await early, false, "a link that took another's place took its tap");
     assert.equal(await page.evaluate(() => window.uncanceled), false, "and its click opened it");
+  } finally { await api.close(); }
+});
+
+test("pins and recent pages that come or change places take no tap meant for what was there, a control or each other", { skip: !demo && "no Playwright" }, async () => {
+  const page = (name) => ({ title: name, name, href: `${name}/`, at: 1781623500, pending: false, updating: "", icon: "" });
+  let pins = [], recent = ["ant", "bee"].map(page);
+  const { api, page: tab } = await open({ ...demo.WIDE, height: 1600 }, "", "no-preference", (panes) => panes);
+  // A tap where `what` stands, once `change` has put a page's link there; whether it got through (the app cancels these clicks itself).
+  const taps = async (what, change) => {
+    const early = tab.evaluate((what) => {
+      const was = document.querySelector(what), r = was.getBoundingClientRect(), spot = [r.x + r.width / 2, r.y + r.height / 2], href = was.getAttribute("href");
+      return tapWhen(() => { const a = document.elementFromPoint(...spot)?.closest("a[href^='/scratch/']"); return a?.getAttribute("href") !== href && a; }, true, spot);
+    }, what);
+    await tab.evaluate(() => {}); // it is watching
+    change();
+    await tab.evaluate(() => dispatchEvent(new Event("focus"))); // both are asked for again
+    const taken = await early;
+    await pause(600);
+    return taken;
+  };
+  try {
+    await tab.route("**/api/pins", (route) => route.fulfill({ json: pins }));
+    await tab.route("**/api/recent", (route) => route.fulfill({ json: { panes: [], scratch: recent } }));
+    await tab.evaluate(() => dispatchEvent(new Event("focus")));
+    await tab.locator("#sb-recent a[href*=bee]").waitFor(); await pause(3500);
+    assert.equal(await taps("#sb-recent a", () => { recent = [...recent].reverse(); }), false, "two recent pages changed places");
+    assert.equal(await taps("#new-window", () => { recent = [...recent, ...["cat", "dog", "eel", "fox"].map(page)]; }), false, "a recent page took New session's place");
+    assert.equal(await taps("#new-window", () => { pins = [page("gnu"), page("hen")]; }), false, "pins pushed one there");
   } finally { await api.close(); }
 });
 

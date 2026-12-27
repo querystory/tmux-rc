@@ -51,7 +51,7 @@ export function liveLists(lists) {
       }
     }
     for (const item of items.values()) if (onScreen(item)) for (const el of [item.node, ...item.node.querySelectorAll(`${ACTION}, ${LINE}`)]) {
-      const box = el.matches(`${ACTION}, ${LINE}`) && el.getBoundingClientRect();
+      const box = el.matches(`${ACTION}, ${LINE}`) && el.checkVisibility?.() !== false && el.getBoundingClientRect(); // not a closed menu's
       if (box.height) actions.set(el, { ...identify(el, item.node), box, x: box.x - item.dx, y: box.y - item.dy });
     }
     return { of, items, away, actions, scrolls };

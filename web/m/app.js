@@ -387,7 +387,7 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 let listShown = false; // the first list to load is not news
 const kids = (box, which = "*") => [...$(box).children].filter((node) => node.matches(which));
 // (forget() takes a list by its place here.)
-const showMoves = liveLists(() => [[[...kids("sb-recent", "a"), ...kids("sb-scroll", "a, button, p, #need-head"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
+const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a")), $("chat"), $("live-mode"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
   [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
 const prEntries = setupPrEntries({ request, html, text, live: paintLive, repaint: showMoves(() => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); }) });
 const prs = setupPrs({ showMoves, licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
@@ -1092,7 +1092,7 @@ function paintPins(list) {
   html($("viewer-pin"), licon("pin") + `<span>${on ? "Pinned" : "Pin"}</span>`); // the label only where it fits (style.css)
   html($("viewer-get"), licon("download"));
 }
-const loadPins = () => request("/api/pins").then(paintPins, () => {});
+const loadPins = () => request("/api/pins").then((list) => paintLive(() => paintPins(list)), () => {});
 // Every scratch page's link in the app (a pin, a recent page, a pane's Links, a card's ask) opens
 // in the viewer, over Scratch as the gallery's own pages are: route() closes a viewer left
 // anywhere else. Not the viewer's own way out to a tab, nor a click handled already (the
