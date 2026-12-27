@@ -1306,8 +1306,8 @@ function render(moved = false) {
   const wide = WIDE.matches;
   if (document.hidden && pane && isRunning(pane)) awayPane = active;
   paintTab();
-  // All a hidden tab shows; visibilitychange draws the rest as it is seen. Drawn even so: a move
-  // (route() then focuses what it drew), and a pane not in the list, which may be one to leave.
+  // A hidden tab's page is drawn as it is seen (visibilitychange). Drawn even so: a move (route()
+  // then focuses what it drew), and a pane not in the list, which may be one to leave.
   if (document.hidden && !moved && (pane || !inPane)) return;
   show("sessions", (!inPane && !dashboard) || wide); show("list-nav", !inPane && !wide);
   const list = !inPane && !dashboard; // a phone's list screen: the only one with search and sort
@@ -2089,6 +2089,11 @@ async function pollState(signal) {
 // way Composer.edited does) but keep any with content, so text is not lost if the pane
 // reappears. The active pane's draft is the editor on screen, so it always stays.
 function pruneDrafts() {
+  // On every poll, drawn or not: a prompt that has ended must not leave a password, an open Reply
+  // or a tapped answer's hold to the one after it.
+  if (!panes.find((p) => p.pane_id === active)?.secret) $("secret").value = "";
+  renderSidebar.answers.prune(panes);
+  panes.forEach(isAnswered);
   // Text already in a pane's draft when its password prompt appeared was likely typed for
   // it: in any composer, active or not, it must not wait to be sent in the clear later.
   for (const p of panes) {
@@ -2110,9 +2115,8 @@ function updateComposer() {
   const value = draft();
   // A pane at a password prompt (its tty stopped echoing) swaps the draft for a password
   // field. Its value lives only in that input: never a draft, never stored, cleared
-  // when sent or when the prompt goes away.
+  // when sent or when the prompt goes away (pruneDrafts, as its draft is).
   const secret = !!panes.find((p) => p.pane_id === active)?.secret;
-  if (!secret) $("secret").value = ""; // and its draft is cleared by pruneDrafts
   $("reply").hidden = secret;
   $("secret").hidden = !secret;
   $("attach").hidden = secret;
