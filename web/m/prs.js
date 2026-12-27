@@ -114,7 +114,8 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   const anyway = (p) => p.head && !p.draft && !p.conflicts && ["ready", "notlive", "call", "fix", "wait"].includes(p.state) && issues(p).length > 0;
   const override = (p) => `merge ${p.url} with --match-head-commit ${p.head} anyway: I have seen what is outstanding (${oneLine(issues(p).join("; "))}) and want it merged as it is`;
   const move = (p) => p.state === "ready" ? (anyway(p) ? null : ["Merge", merge(p)]) : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`];
-  const anywayButton = (p) => anyway(p) ? '<button type="button" class="pr-anyway" data-act="anyway">Merge anyway</button>' : "";
+  // Not while the user holds it: nothing asks to merge a held PR until it is released (AGENTS.md).
+  const anywayButton = (p) => anyway(p) && !p.held ? '<button type="button" class="pr-anyway" data-act="anyway">Merge anyway</button>' : "";
   const button = (p) => `${move(p) ? `<button type="button" class="${p.state === "ready" ? "primary" : ""}" data-act="send">${move(p)[0]}</button>` : ""}${anywayButton(p)}`;
   // `here`: that one, with no other to choose. Only a merge names its repository: the session that
   // merges it may be a coordinator, where asking for a review goes to the PR's own. Merge anyway on
@@ -306,5 +307,5 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   // `want`: the Needs-you item's tap, which lands on that PR's Not yet, its reason box open.
   return { card, render, refresh, ask, want: (url) => { wanted = url; wantedAt = asks; refresh(); },
     merge: (p) => p.state === "ready" ? button(p) : anywayButton(p),
-    below: (p) => anyway(p) ? `<div class="pr-acts">${anywayButton(p)}</div>` : "" };
+    below: (p) => anywayButton(p) && `<div class="pr-acts">${anywayButton(p)}</div>` };
 }
