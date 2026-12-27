@@ -206,14 +206,14 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     row.title = row.ariaLabel = open.length ? `Side by side: ${todo}` : "Side by side";
     const run = panes && current(); // drawn once the sessions are in; a view just opened, once its list is
     if (run) at = run.id;
-    const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes, known, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
+    const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes, known, at === undefined, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
     if (key === drawn) return;
     drawn = key;
     // A repaint keeps the keyboard's place, or the heading when its control is gone.
     const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
     if (!run) {
       const done = runs.filter((r) => r.pick != null);
-      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!panes || !runs.length && known === null ? '<p class="muted">Reading the comparisons...</p>' : !runs.length && !known ? "" : !runs.length ? "<h3>Nothing here yet</h3><p>Side by side sends one prompt to two to four agents, each in its own copy of the repository, and sets what they made beside each other for you to pick one.</p>"
+      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${runs.length && panes ? "" : !panes || known === null || known && at === undefined ? '<p class="muted">Reading the comparisons...</p>' : !known ? "" : "<h3>Nothing here yet</h3><p>Side by side sends one prompt to two to four agents, each in its own copy of the repository, and sets what they made beside each other for you to pick one.</p>"}${!runs.length || !panes ? ""
         : `${open.length ? `<h3>${todo}</h3>${open.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
     } else {
       const prompt = `${run.id}/prompt`;
@@ -226,7 +226,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
       card.querySelectorAll("[data-pages]").forEach((el) => pages(el, everyone(run)[el.dataset.pages].pages));
     }
-    if (known === false) card.querySelector(".landing-head").insertAdjacentHTML("afterend", '<p class="muted">The comparisons could not be read. <button type="button" data-act="refresh">Try again</button></p>'); // what shows may be out of date
+    if (known === false) card.querySelector(".landing-head").insertAdjacentHTML("afterend", '<p class="muted">The comparisons could not be read. <button type="button" data-act="retry">Try again</button></p>'); // what shows may be out of date
     card.querySelector(".landing-head").append(newButton); newButton.hidden = !runs.length; // empty, the body's own button says it
     if (!runs.length && panes) card.append(start);
     const same = on?.isConnected ? on : data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
@@ -259,9 +259,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (!got) { stamp = null; render(); return; } // and the next state asks again
     ({ runs, most, longest = Infinity, server, quick = {} } = got);
     for (const r of runs) if (r.read && !r.read.old) delete failed[r.id]; // made after all
-    if (at === undefined) at = null; // opened, the fresh list picks the run
+    const opening = at === undefined; // opened: the fresh list, whichever answers, picks the run and reads it
+    if (opening) at = null;
     render();
-    return true;
+    if (opening) read();
   }
   // Opened by a link or a reload, the view has its first reading once the runs and panes are in.
   const first = () => { if (panes && !loading && card.isConnected && current() && readFor !== current().id) read(); };
@@ -289,11 +290,11 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.commit) act("commit", { entry: +b.commit });
     if (b.request) { const e = current().entries[b.request]; if (askable(e)) go(paneOf(e).pane_id, e.ask); else render(); } // a draft: sending is the user's
     if (b.act === "new") { launch(e.target.closest("button")); compare(true); }
-    if (b.act === "refresh") load().then(read);
+    if (b.act === "refresh" || b.act === "retry") { const opening = at === undefined; load().then(() => opening || read()); } // an opening list reads for itself
     if (b.act === "read" && !b.why) quickRead(at);
     if (b.act === "review" && !b.why) choose(current());
   });
-  const show = () => { at = undefined; const ready = load(); render(); open(); ready.then((won) => won && read()); }; // a newer list reads for itself
+  const show = () => { at = undefined; load(); render(); open(); };
 
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
   const top = document.createElement("div"), foot = document.createElement("div");

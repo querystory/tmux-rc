@@ -27,7 +27,7 @@ box, Compare these, offers a quick read of the results, or an agent to review th
 
 **The view is a place in the navigation,** beside Scratch in the sidebar and in the phone's ☰
 drawer, counting the runs still waiting on a pick. It was a banner under Sessions, which took the
-top of the list on every visit for something opened only when a run finishes. A place is always
+top of the list while a run waited on a pick, and was not there at all before the first run. A place is always
 there, so the feature can be found before the first run: its empty view says what it does and
 offers New comparison.
 

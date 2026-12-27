@@ -39,9 +39,10 @@ demoTest("☰ opens Side by side before the first state arrives, reading until t
   await listed; await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.equal(await page.locator(".sbs-card [data-pick]").count(), 0); // no pick before it is known which agents still work
   assert.equal(asked.length, 0); // and none of its files read
-  const first = page.waitForResponse((r) => r.url().includes("/api/state"));
-  release(); await opened; await first; await page.evaluate(() => new Promise(requestAnimationFrame));
+  const relisted = page.waitForResponse((r) => r.url().endsWith("/api/side-by-side")); // the list the first state asks for
+  release(); await opened; await relisted; await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.ok(await page.locator('.sbs-card:has-text("Reading the comparisons")').isVisible()); // sessions still being found are not yet who is at work
+  assert.equal(await page.locator(".sbs-card [data-pick]").count() + asked.length, 0);
   found.resolve();
   await page.locator(".sbs-entry").first().waitFor(); // then the one run waiting, and read
   await page.waitForFunction(() => document.querySelectorAll(".sbs-entry")[2]?.textContent.includes("No files changed"));
@@ -597,8 +598,12 @@ demoTest("with no comparisons the place is still there, and its view says what i
   });
   await openSideBySide(page);
   await page.locator('.sbs-card p:has-text("could not be read") ~ .start-session').waitFor(); // unread is not empty, and a start stays offered
-  fail = false; await page.click('.sbs-card [data-act="refresh"]');
+  fail = false; await page.click('.sbs-card [data-act="retry"]');
   await page.locator('.sbs-card h3:has-text("Nothing here yet")').waitFor();
+  const slow = Promise.withResolvers(); await page.route("**/api/side-by-side", async (r) => { await slow.promise; await r.fallback(); });
+  await openSideBySide(page); // opened again: empty before is not empty now, until its list says so
+  await page.locator('.sbs-card:has-text("Reading the comparisons")').waitFor();
+  slow.resolve(); await page.locator('.sbs-card h3:has-text("Nothing here yet")').waitFor();
   await page.click('.sbs-card .start-session[data-act="new"]');
   await page.locator('#launch-dialog[open] #launch-several:has-text("Start one agent instead")').waitFor(); // New session's sheet, comparing
 });
