@@ -270,8 +270,9 @@ export function setupSidebar(ctx) {
     const offers = ctx.offers(p).slice(0, 1).flatMap((offer) => ["text", "send", "copy"].map((part) => ({ offer, part, option: offer, index: -1 })));
     const snoozed = isSnoozed(p);
     const tail = answered ? [{ note: answered.note }] : snoozed ? [{ wake: true }, { snooze: true }] : needsYou(p) ? [{ reply: true }, { snooze: true }] : [];
-    const items = [...(link ? [{ link }] : []), ...options, ...offers, ...tail];
-    reconcile(node.querySelector(".sb-replies"), items, (o) => o.note != null ? "note" : o.reply ? "reply" : o.snooze ? "snooze" : o.wake ? "wake" : o.link ? `link:${o.link.href}` : o.part ? `${o.part}:${o.offer}` : `${o.index}:${o.option}`, (o) => {
+    const items = [...(link ? [{ link }] : []), ...options, ...offers, ...(tail[1] ? [{ tail }] : tail)];
+    const paint = (box, items) => reconcile(box, items, (o) => o.tail ? "tail" : o.note != null ? "note" : o.reply ? "reply" : o.snooze ? "snooze" : o.wake ? "wake" : o.link ? `link:${o.link.href}` : o.part ? `${o.part}:${o.offer}` : `${o.index}:${o.option}`, (o) => {
+      if (o.tail) return Object.assign(document.createElement("span"), { className: "sb-tail" });
       if (o.note != null) return Object.assign(document.createElement("span"), { className: "sb-note", role: "status" });
       if (o.part === "text") return Object.assign(document.createElement("code"), { className: "sb-offer" });
       if (o.link) return ctx.linkPair(o.link.href);
@@ -280,6 +281,7 @@ export function setupSidebar(ctx) {
       button.onclick = () => o.reply ? openReply(node._p.pane_id, node._p.secret) : o.snooze ? ctx.snooze(node._p.pane_id) : o.wake ? ctx.wake(node._p.pane_id) : o.part === "copy" ? ctx.copy(o.offer) : ctx.answer(node._p.pane_id, o.option, o.index, !!o.part || !!o.offer);
       return button;
     }, (el, o) => {
+      if (o.tail) return paint(el, o.tail);
       if (o.note != null) return text(el, o.note);
       if (o.part === "text") return text(el, o.offer);
       if (o.link) { text(el.firstChild, `${o.link.text || "Open link"} ↗`); el.firstChild.title = o.link.href; return; }
@@ -291,6 +293,7 @@ export function setupSidebar(ctx) {
       block(el, o.part === "copy" || o.snooze || o.wake ? "" : answered?.note || sendBlock({ sending: ctx.sending() }));
       el.classList.toggle("picked", !o.reply && !o.snooze && !o.wake && o.part !== "copy" && ctx.picked(p, o));
     });
+    paint(node.querySelector(".sb-replies"), items);
     const form = node.querySelector(".sb-compose"); // a secret pane's draft: see app.js pruneDrafts
     form.hidden = replyTo !== p.pane_id || !!p.secret;
     if (form.hidden) return form.querySelector("#side-reply")?.remove();
