@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import gzip
 import io
 import socket
 import threading
+import weakref
 
 import httpx
 import pytest
@@ -236,14 +238,31 @@ def test_overall_deadline_and_slot_bounds_for_slow_dns_and_decodes(monkeypatch):
         lambda _r: httpx.Response(200, content=payload, headers={"content-type": "image/png"}),
     )
 
-    # Only the 2 running decodes keep slots; the 6 queued ones cancel and free slots immediately.
+    # Only the 2 running decodes keep slots; the 6 queued ones cancel and release their bytes.
+    created: list[weakref.ref] = []
+
+    class Payload:
+        pass
+
+    orig_read = fetch_image._read_bounded
+
+    async def tracked_read(resp, cap):
+        await orig_read(resp, cap)
+        buf = Payload()
+        created.append(weakref.ref(buf))
+        return buf
+
+    monkeypatch.setattr(fetch_image, "_read_bounded", tracked_read)
+
     async def dec_scenario():
         outs = await asyncio.gather(*(fetch_image.fetch(
             "https://images.example.com/a.png", budget=0.1,
             resolve=_resolver({"images.example.com": [PUBLIC_IP]}), transport=transport,
         ) for _ in range(fetch_image.MAX_ACTIVE)), return_exceptions=True)
         assert [e.status for e in outs] == [504] * fetch_image.MAX_ACTIVE and len(started) == 2
-        # 6 queued futures were cancelled, leaving 6 free slots while 2 running workers hold 2.
+        gc.collect()
+        alive = sum(1 for ref in created if ref() is not None)
+        assert alive == 2
         free = 0
         while fetch_image._SLOTS.acquire(blocking=False):
             free += 1
@@ -330,10 +349,15 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
         {"src": "https://cdn.example.org/chart.png?size=large&copy=2026&v=2", "alt": "Chart"},
         {"text": "\n\n[fire]\n\nClosing note."},
     ]
-    # Deeply nested HTML stays linear and bounded.
-    deep = "<div>" * 4000 + '<img src="https://cdn.example.org/deep.png">' + "</div>" * 4000
-    assert fetch_image.parse_paste_html(deep) == [
-        {"src": "https://cdn.example.org/deep.png", "alt": ""},
+    # Deeply nested HTML skips over-depth hidden subtrees; unquoted trailing slashes stay intact.
+    deep_hidden = (
+        "<div>" * 300
+        + '<div hidden><img src="https://cdn.example.org/hidden.png"></div>'
+        + "</div>" * 300
+    )
+    assert fetch_image.parse_paste_html(deep_hidden) == []
+    assert fetch_image.parse_paste_html("<img src=https://cdn.example.org/p.png?v=a/>") == [
+        {"src": "https://cdn.example.org/p.png?v=a/", "alt": ""},
     ]
     assert fetch_image.parse_paste_html("<p>No images here</p>") == []
     cid = fetch_image.parse_paste_html(

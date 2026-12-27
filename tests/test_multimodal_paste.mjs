@@ -39,17 +39,41 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
   assert.equal(sameCreds, "same-origin");
   assert.deepEqual(tiny, { skip: true });
 
-  // Oversize data URL rejected before calling atob(); escaped %3D padding decodes cleanly.
+  // Oversize base64 (just over cap) and percent-encoded data URLs reject before calling atob().
   const origAtob = globalThis.atob;
   let atobCalled = false;
   globalThis.atob = (s) => { atobCalled = true; return origAtob(s); };
   try {
     await assert.rejects(
-      fetchPastedImage(`data:image/png;base64,${"A".repeat(400)}`, { maxBytes: 64 }),
+      fetchPastedImage(`data:image/png;base64,${"A".repeat(100)}`, { maxBytes: 64 }),
+      (err) => err.status === 413,
+    );
+    await assert.rejects(
+      fetchPastedImage(`data:image/png,${"x".repeat(70)}`, { maxBytes: 64 }),
       (err) => err.status === 413,
     );
     assert.equal(atobCalled, false);
   } finally { globalThis.atob = origAtob; }
+
+  // Canceled queued decode never calls createImageBitmap once the active decode finishes.
+  const origBitmap = globalThis.createImageBitmap;
+  let releaseBmp, bmps = 0;
+  const bmpGate = new Promise((r) => { releaseBmp = r; });
+  globalThis.createImageBitmap = async () => {
+    bmps++;
+    if (bmps === 1) await bmpGate;
+    return { width: 8, height: 8, close() {} };
+  };
+  try {
+    const first = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`);
+    const ctl = new AbortController();
+    const second = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`, { signal: ctl.signal });
+    ctl.abort();
+    await assert.rejects(second, /aborted/);
+    releaseBmp();
+    await first;
+    assert.equal(bmps, 1);
+  } finally { globalThis.createImageBitmap = origBitmap; }
 
   const escaped = await fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64.replace(/=/g, "%3D")}`, {
     measure: async () => ({ w: 8, h: 8 }),
@@ -99,20 +123,22 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
   );
 });
 
-test("parsePasteHtml strips large data URLs before posting; tooManyFiles and sendBlock work", async () => {
-  const bigData = `data:image/png;base64,${"A".repeat(2048)}`;
+test("parsePasteHtml stashes wrapped img data URLs without touching captions; tooManyFiles/sendBlock work", async () => {
+  const wrapped = `data:image/png;base64,${"A".repeat(1200)}\n${"B".repeat(1200)}`;
+  const caption = `data:image/png;base64,${"C".repeat(1200)}`;
   let postedHtml = "";
-  const parts = await parsePasteHtml(`<p>Hi</p><img src="${bigData}">`, {
+  const parts = await parsePasteHtml(`<p>${caption}</p><img src="${wrapped}">`, {
     fetchImpl: async (_url, init) => {
       postedHtml = JSON.parse(init.body).html;
       const m = postedHtml.match(/src="([^"]+)"/);
-      return new Response(JSON.stringify({ parts: [{ text: "Hi" }, { src: m[1], alt: "" }] }), {
+      return new Response(JSON.stringify({ parts: [{ text: caption }, { src: m[1], alt: "" }] }), {
         status: 200, headers: { "content-type": "application/json" },
       });
     },
   });
-  assert.ok(postedHtml.length < 200);
-  assert.deepEqual(parts, [{ text: "Hi" }, { src: bigData, alt: "" }]);
+  assert.ok(postedHtml.includes(caption));
+  assert.ok(!postedHtml.includes("BBBB"));
+  assert.deepEqual(parts, [{ text: caption }, { src: wrapped, alt: "" }]);
   assert.match(sendBlock({ sending: false, loading: true, empty: false }), /Loading pasted image/);
   assert.match(sendBlock({ sending: true, loading: true, empty: false }), /Still sending/);
   const over = tooManyFiles([{ file: {} }, { file: {} }, { file: {} }], 2);

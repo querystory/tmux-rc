@@ -26,9 +26,12 @@ TIMEOUT_S = 10.0
 # Dedicated pools + slot cap bound concurrent DNS lookups, downloads and Pillow decodes even
 # when a client cancels mid-flight (cancelled awaits cannot stop a running worker thread).
 MAX_ACTIVE = 8
+MAX_PARSE_ACTIVE = 4
 _RESOLVERS = ThreadPoolExecutor(MAX_ACTIVE, thread_name_prefix="image-dns")
 _DECODERS = ThreadPoolExecutor(2, thread_name_prefix="image-decode")
+_PARSERS = ThreadPoolExecutor(2, thread_name_prefix="paste-html")
 _SLOTS = threading.BoundedSemaphore(MAX_ACTIVE)
+_PARSE_SLOTS = threading.BoundedSemaphore(MAX_PARSE_ACTIVE)
 
 _MIMES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif"}
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
@@ -163,19 +166,22 @@ async def fetch(
     if not _SLOTS.acquire(blocking=False):
         raise FetchImageError(503, "too many images loading; try again")
     jobs: list[Future] = []
+    box: list[bytes] = []
     try:
         async with asyncio.timeout(budget):
-            data = await _download(url, cap, budget, jobs, resolve, transport)
-            return await _in_worker(_DECODERS, jobs, _validate_image, data, cap)
+            box.append(await _download(url, cap, budget, jobs, resolve, transport))
+            return await _in_worker(_DECODERS, jobs, lambda: _validate_image(box.pop(), cap))
     except TimeoutError:
         raise FetchImageError(504, "timed out fetching image") from None
     finally:
         if jobs:
             if jobs[-1].cancel():
+                box.clear()
                 _SLOTS.release()
             else:
                 jobs[-1].add_done_callback(lambda _: _SLOTS.release())
         else:
+            box.clear()
             _SLOTS.release()
 
 
@@ -314,7 +320,7 @@ def _raw_attrs(starttag: str, fallback: list[tuple[str, str | None]]) -> dict[st
     out: dict[str, str] = {}
     head = tagfind_tolerant.match(starttag, 1) if starttag.startswith("<") else None
     if head:
-        k, end = head.end(), len(starttag) - (2 if starttag.endswith("/>") else 1)
+        k, end = head.end(), len(starttag) - 1
         while k < end:
             m = attrfind_tolerant.match(starttag, k, end)
             if not m:
@@ -335,25 +341,41 @@ def _raw_attrs(starttag: str, fallback: list[tuple[str, str | None]]) -> dict[st
 class _PasteParser(HTMLParser):
     def __init__(self, origin: str):
         super().__init__(convert_charrefs=True)
-        self.origin, self.parts, self.text = origin, [], ""
-        self.started, self.line_start, self.pending = False, True, 0
+        self.origin, self.parts, self.chunks = origin, [], []
+        self.started, self.line_start, self.ends_space, self.pending, self.overflow = (
+            False, True, False, 0, 0,
+        )
         self.stack: list[list] = []  # frames: tag, hidden, pre, child_foreign, cell_count
 
     def _hidden(self) -> bool:
-        return bool(self.stack and self.stack[-1][1])
+        return self.overflow > 0 or bool(self.stack and self.stack[-1][1])
 
     def _in_pre(self) -> bool:
         return bool(self.stack and self.stack[-1][2])
 
+    def _rstrip_chunks(self) -> None:
+        while self.chunks:
+            trimmed = self.chunks[-1].rstrip(" \t")
+            if trimmed:
+                self.chunks[-1] = trimmed
+                break
+            self.chunks.pop()
+        self.ends_space = False
+
     def _flush_breaks(self) -> None:
         if self.started and self.pending:
-            self.text = self.text.rstrip(" \t") + "\n" * self.pending
-            self.pending, self.line_start = 0, True
+            self._rstrip_chunks()
+            self.chunks.append("\n" * self.pending)
+            self.pending, self.line_start, self.ends_space = 0, True, False
 
     def _flush_text(self) -> None:
-        if self.text and (self.text.strip() or "\n" in self.text):
-            self.parts.append({"text": self.text})
-        self.text = ""
+        if not self.chunks:
+            return
+        text = "".join(self.chunks)
+        self.chunks.clear()
+        self.ends_space = False
+        if text and (text.strip() or "\n" in text):
+            self.parts.append({"text": text})
 
     def _emit(self, chunk: str) -> None:
         if self._hidden():
@@ -364,26 +386,32 @@ class _PasteParser(HTMLParser):
             return
         if self._in_pre():
             self._flush_breaks()
-            self.text += clean
+            self.chunks.append(clean)
             self.started, self.line_start = True, clean.endswith("\n")
+            self.ends_space = clean.endswith(" ")
             return
         core = " ".join(clean.split())
         lead = " " if clean[0] in " \t\n" else ""
         trail = " " if clean[-1] in " \t\n" and core else ""
         collapsed = lead + core + trail
-        if collapsed == " " and (self.line_start or self.pending or self.text.endswith(" ")):
+        if collapsed == " " and (self.line_start or self.pending or self.ends_space):
             return
         self._flush_breaks()
-        if (self.line_start or self.text.endswith(" ")) and collapsed.startswith(" "):
+        if (self.line_start or self.ends_space) and collapsed.startswith(" "):
             collapsed = collapsed[1:]
         if collapsed:
-            self.text += collapsed
+            self.chunks.append(collapsed)
             self.started, self.line_start = True, False
+            self.ends_space = collapsed.endswith(" ")
 
     def handle_data(self, data: str) -> None:
         self._emit(data)
 
     def handle_starttag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
+        if self.overflow > 0:
+            if tag not in _VOID_TAGS:
+                self.overflow += 1
+            return
         if tag == "body":
             self.handle_endtag("head")
         attrs = _raw_attrs(self.get_starttag_text() or "", attrs_list)
@@ -421,21 +449,31 @@ class _PasteParser(HTMLParser):
                 for frame in reversed(self.stack):
                     if frame[0] == "tr":
                         if frame[4] and self.started and not self.pending:
-                            self.text += "\t"
+                            self.chunks.append("\t")
+                            self.ends_space = False
                         frame[4] += 1
                         break
-        if tag not in _VOID_TAGS and len(self.stack) < MAX_HTML_DEPTH:
+        if tag not in _VOID_TAGS:
+            if len(self.stack) >= MAX_HTML_DEPTH:
+                self.overflow += 1
+                return
             foreign = tag in ("svg", "math") or (bool(self.stack) and self.stack[-1][3])
             in_pre = self._in_pre() or tag == "pre"
             self.stack.append([tag, hide, in_pre, foreign and tag not in _SVG_HTML_POINTS, 0])
 
     def handle_startendtag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
+        if self.overflow > 0:
+            return
         foreign = tag in ("svg", "math") or (bool(self.stack) and self.stack[-1][3])
         self.handle_starttag(tag, attrs_list)
         if foreign and tag not in _VOID_TAGS:
             self.handle_endtag(tag)
 
     def handle_endtag(self, tag: str) -> None:
+        if self.overflow > 0:
+            if tag not in _VOID_TAGS:
+                self.overflow -= 1
+            return
         if not self._hidden() and self.started:
             if tag in _PARA_TAGS:
                 self.pending = max(self.pending, 2)
@@ -448,7 +486,7 @@ class _PasteParser(HTMLParser):
 
     def finish(self) -> list[dict[str, str]]:
         self.close()
-        self.text = self.text.rstrip(" \t")
+        self._rstrip_chunks()
         self._flush_text()
         return self.parts
 
@@ -463,3 +501,23 @@ def parse_paste_html(
     parser.feed(html)
     parts = parser.finish()
     return parts if (include_text_only or any("src" in p for p in parts)) else []
+
+
+async def parse_paste_async(
+    html: str, *, origin: str = "", include_text_only: bool = False,
+) -> list[dict[str, str]]:
+    """Run parse_paste_html in a dedicated bounded worker pool."""
+    if not _PARSE_SLOTS.acquire(blocking=False):
+        raise FetchImageError(503, "too many pastes in progress; try again")
+    box = [html]
+    fut = _PARSERS.submit(
+        lambda: parse_paste_html(box.pop(), origin=origin, include_text_only=include_text_only),
+    )
+    try:
+        return await asyncio.shield(asyncio.wrap_future(fut))
+    finally:
+        if fut.cancel():
+            box.clear()
+            _PARSE_SLOTS.release()
+        else:
+            fut.add_done_callback(lambda _: _PARSE_SLOTS.release())

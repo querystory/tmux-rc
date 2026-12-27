@@ -3077,10 +3077,12 @@ async def parse_paste(body: ParsePasteBody, request: Request, response: Response
     if len(body.html) > fetch_image.MAX_HTML_CHARS:
         raise HTTPException(413, "pasted HTML too large")
     origin = (request.headers.get("origin") or "").strip()
-    parts = await asyncio.to_thread(
-        fetch_image.parse_paste_html, body.html, origin=origin,
-        include_text_only=body.include_text_only,
-    )
+    try:
+        parts = await fetch_image.parse_paste_async(
+            body.html, origin=origin, include_text_only=body.include_text_only,
+        )
+    except fetch_image.FetchImageError as error:
+        raise HTTPException(error.status, error.detail) from None
     response.headers["Cache-Control"] = "no-store"
     return {"parts": parts}
 
