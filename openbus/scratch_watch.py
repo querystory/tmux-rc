@@ -10,11 +10,11 @@ to scratch's on-disk scans."""
 import asyncio
 import logging
 import os
-import stat
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from pathlib import Path
+from typing import TypeVar
 
 import watchfiles
 
@@ -22,6 +22,7 @@ from . import scratch, scratch_publish
 
 logger = logging.getLogger(__name__)
 DEBOUNCE_MS = 150
+T = TypeVar("T")
 
 
 def _stat_id(path: Path) -> tuple[int, int] | None:
@@ -32,61 +33,24 @@ def _stat_id(path: Path) -> tuple[int, int] | None:
     return st.st_dev, st.st_ino
 
 
-def _root_keys(root: Path) -> tuple[frozenset[str], tuple[str, ...]]:
-    raw = str(root).rstrip(os.sep)
-    real = os.path.realpath(root).rstrip(os.sep)
-    roots = dict.fromkeys((raw, real))
-    return frozenset(roots), tuple(r + os.sep for r in roots)
+def _root_paths(root: Path) -> frozenset[str]:
+    return frozenset(p.rstrip(os.sep) for p in (str(root), os.path.realpath(root)))
 
 
-async def _forward_stop(src: asyncio.Event, dst: asyncio.Event) -> None:
-    await src.wait()
-    dst.set()
-
-
-def _is_exportable(folder: Path, sub: list[str]) -> bool:
-    """Whether `folder / sub` is a real non-hidden file copied by `scratch.export()`."""
-    if not sub or sub == ["meta.json"] or any(p.startswith(".") for p in sub):
-        return False
-    cur = folder
+def _plain(folder: Path, sub: list[str]) -> Path | None:
+    """`folder / sub`, unless it is hidden or reached through a symlink."""
+    path = folder
     for part in sub:
-        cur = cur / part
-        if cur.is_symlink():
-            return False
-    return cur.is_file()
-
-
-def _is_visible_dir(folder: Path, sub: list[str]) -> bool:
-    """Whether `folder / sub` is a real non-hidden subdirectory (not through any symlink)."""
-    if not sub or any(p.startswith(".") for p in sub):
-        return False
-    cur = folder
-    for part in sub:
-        cur = cur / part
-        if cur.is_symlink():
-            return False
-    return cur.is_dir()
+        path /= part
+        if part.startswith(".") or path.is_symlink():
+            return None
+    return path
 
 
 def _exported_files(folder: Path) -> frozenset[tuple[str, int, int, int]]:
     """`(rel_posix, st_dev, st_ino, st_size)` for files `scratch.export()` copies."""
-    kept: set[tuple[str, int, int, int]] = set()
-    try:
-        for d, dirs, files in folder.walk():
-            dirs[:] = [n for n in dirs if not n.startswith(".") and not (d / n).is_symlink()]
-            for f in files:
-                if f.startswith(".") or (d == folder and f == "meta.json"):
-                    continue
-                p = d / f
-                try:
-                    st = os.lstat(p)
-                except OSError:
-                    continue
-                if stat.S_ISREG(st.st_mode):
-                    kept.add((p.relative_to(folder).as_posix(), st.st_dev, st.st_ino, st.st_size))
-    except OSError:
-        return frozenset()
-    return frozenset(kept)
+    return frozenset((path.relative_to(folder).as_posix(), st.st_dev, st.st_ino, st.st_size)
+                     for path, st in scratch.exported(folder).items())
 
 
 class ScratchIndex:
@@ -95,19 +59,17 @@ class ScratchIndex:
     def __init__(self, root: Path, *, debounce: int = DEBOUNCE_MS) -> None:
         self.root = Path(root)
         self._debounce = debounce
-        self._step = min(50, max(10, debounce))
-        self._root_paths, self._prefixes = _root_keys(self.root)
+        self._root_paths = _root_paths(self.root)
         self._lock = threading.Lock()
         self._update_lock = threading.Lock()
         self._items: dict[str, dict] = {}
-        self._pending: set[str] = set()
         self._revs: dict[str, int] = {}
         self._newest: dict[str, float] = {}
         self._exported: dict[str, frozenset[tuple[str, int, int, int]]] = {}
         self._rev = 0
         self._active = False
         self._root_id: tuple[int, int] | None = None
-        self._stop: asyncio.Event | None = None
+        self._stopped = False
         self._cycle_stop: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ready = asyncio.Event()
@@ -120,13 +82,14 @@ class ScratchIndex:
 
     def start(self) -> asyncio.Task:
         """Start watching in a background asyncio task on the current loop."""
+        self._stopped = False
+        self._ready.clear()
         self._task = asyncio.create_task(self.run())
         return self._task
 
     async def stop(self) -> None:
         """Stop the background watcher task started by `start()`."""
-        if self._stop is not None:
-            self._stop.set()
+        self._stopped = True
         if self._task is not None:
             if not self._task.done():
                 self._task.cancel()
@@ -140,22 +103,18 @@ class ScratchIndex:
         return self.active
 
     def invalidate(self) -> None:
-        """Drop cached state and wake run() to re-watch (e.g. if an eager refresh fails)."""
-        self._deactivate(restart=True)
-
-    def _deactivate(self, *, restart: bool = False) -> None:
-        """Unregister first so no disk fallback can re-enter this index while inactive."""
+        """Drop cached state and wake run() to re-watch (e.g. if an eager refresh fails).
+        Unregisters first so no disk fallback can re-enter this index while inactive."""
         scratch.unregister_index(self._root_paths, self)
         with self._lock:
             self._active = False
             self._items.clear()
-            self._pending.clear()
             self._revs.clear()
             self._newest.clear()
             self._exported.clear()
             loop = self._loop
             cycle_stop = self._cycle_stop
-        if restart and loop is not None and cycle_stop is not None:
+        if loop is not None and cycle_stop is not None:
             with suppress(RuntimeError):
                 loop.call_soon_threadsafe(cycle_stop.set)
 
@@ -166,7 +125,7 @@ class ScratchIndex:
                 return False
             expected = self._root_id
         if expected is not None and _stat_id(self.root) != expected:
-            self._deactivate(restart=True)
+            self.invalidate()
             return False
         return True
 
@@ -179,27 +138,19 @@ class ScratchIndex:
         to the replacement directory. Any watcher error (missing root, inotify watch
         limit) clears `active` so callers fall back to on-disk scans.
         """
-        user_stop = asyncio.Event()
-        self._stop = user_stop
         self._loop = asyncio.get_running_loop()
-        self._ready.clear()
         try:
-            while not user_stop.is_set():
-                if not await self._watch_once(user_stop):
-                    return
-        except asyncio.CancelledError:
-            user_stop.set()
-            raise
+            while not self._stopped and await self._watch_once():
+                pass
         finally:
-            user_stop.set()
-            self._deactivate()
             self._ready.set()
 
-    async def _watch_once(self, user_stop: asyncio.Event) -> bool:
+    async def _watch_once(self) -> bool:
+        """Watch the directory now at `self.root`; whether there is one to watch again."""
         root_id = _stat_id(self.root)
         if root_id is None:
             return False
-        self._root_paths, self._prefixes = _root_keys(self.root)
+        self._root_paths = _root_paths(self.root)
         cycle_stop = asyncio.Event()
         closed = threading.Event()
         with self._lock:
@@ -209,13 +160,12 @@ class ScratchIndex:
             self.root,
             watch_filter=None,
             debounce=self._debounce,
-            step=self._step,
+            step=min(50, max(10, self._debounce)),
             stop_event=cycle_stop,
             recursive=True,
             ignore_permission_denied=True,
         )
         first: asyncio.Task | None = None
-        stop_forwarder = asyncio.create_task(_forward_stop(user_stop, cycle_stop))
         restart = False
         try:
             first = asyncio.create_task(anext(gen))
@@ -223,50 +173,28 @@ class ScratchIndex:
             await asyncio.sleep(0)
             if first.done():
                 first.result()  # propagate immediate startup failure before seeding
-            if not await asyncio.to_thread(self._seed, closed, root_id):
-                restart = not user_stop.is_set() and self.root.is_dir()
-                return restart
-            self._ready.set()
-            changes = await first
-            first = None
-            if not await asyncio.to_thread(self._handle_changes, changes):
-                restart = not user_stop.is_set() and self.root.is_dir()
-                return restart
-            async for changes in gen:
-                if not await asyncio.to_thread(self._handle_changes, changes):
-                    restart = not user_stop.is_set() and self.root.is_dir()
-                    return restart
-            restart = cycle_stop.is_set() and not user_stop.is_set() and self.root.is_dir()
-            return restart
+            if await asyncio.to_thread(self._seed, closed, root_id):
+                self._ready.set()
+                changes = await first
+                while await asyncio.to_thread(self._handle_changes, changes):
+                    changes = await anext(gen)
+            restart = self.root.is_dir()  # replaced under the watch
         except StopAsyncIteration:
-            restart = cycle_stop.is_set() and not user_stop.is_set() and self.root.is_dir()
-            return restart
-        except asyncio.CancelledError:
-            cycle_stop.set()
-            raise
+            restart = cycle_stop.is_set() and self.root.is_dir()
         except Exception:
             logger.warning("scratch watcher stopped; falling back to on-disk scans",
                            exc_info=True)
-            return False
         finally:
             cycle_stop.set()
-            stop_forwarder.cancel()
-            with suppress(asyncio.CancelledError):
-                await stop_forwarder
-            scratch.unregister_index(self._root_paths, self)
-            with self._lock:
-                closed.set()
-                self._active = False
-                self._cycle_stop = None
-            if not restart:
-                self._ready.set()
+            closed.set()
+            self.invalidate()
             if first is not None:
-                if not first.done():
-                    first.cancel()
+                first.cancel()
                 with suppress(asyncio.CancelledError, StopAsyncIteration, Exception):
                     await first
             with suppress(Exception):
                 await gen.aclose()
+        return restart
 
     def _seed(self, closed: threading.Event, root_id: tuple[int, int]) -> bool:
         with self._update_lock:
@@ -287,7 +215,6 @@ class ScratchIndex:
                 self._items = {
                     i["name"]: {k: v for k, v in i.items() if k != "missed"} for i in listed
                 }
-                self._pending = {i["name"] for i in listed if i["pending"]}
                 self._newest = newest
                 self._exported = exported
                 self._rev += 1
@@ -312,20 +239,16 @@ class ScratchIndex:
         and non-modify events on visible subdirectories record a prefix so swapping an
         asset directory bumps whenever it holds exportable files.
         """
-        for prefix in self._prefixes:
-            if raw_path.startswith(prefix):
-                rel = raw_path[len(prefix):]
-                break
-        else:
-            return None
+        rel = next((raw_path[len(root) + 1:] for root in self._root_paths
+                    if raw_path.startswith(root + os.sep)), "")
         parts = [p for p in rel.split(os.sep) if p]
         if not parts or parts[0].startswith("."):
             return None
         name, sub = parts[0], parts[1:]
-        folder = self.root / name
-        if _is_exportable(folder, sub):
+        entry = _plain(self.root / name, sub) if sub else None
+        if entry and sub != ["meta.json"] and entry.is_file():
             return name, True, ""
-        if change != watchfiles.Change.modified and _is_visible_dir(folder, sub):
+        if entry and change != watchfiles.Change.modified and entry.is_dir():
             return name, False, "/".join(sub) + "/"
         return name, False, ""
 
@@ -359,9 +282,7 @@ class ScratchIndex:
             if not self._check_root():
                 return
             publishing = scratch_publish.configured()
-            updates: dict[
-                str, tuple[dict | None, bool, float, frozenset[tuple[str, int, int, int]] | None]
-            ] = {}
+            updates = {}
             for name in valid:
                 folder = self.root / name
                 item = scratch.read(self.root, folder, fresh=True)
@@ -381,125 +302,89 @@ class ScratchIndex:
                     old_exported = self._exported.get(name)
                     if item is None:
                         self._items.pop(name, None)
-                        self._pending.discard(name)
                     else:
                         self._items[name] = item
-                        if item["pending"]:
-                            self._pending.add(name)
-                        else:
-                            self._pending.discard(name)
-                    if present:
-                        self._newest[name] = newest
-                        exported_changed = False
-                        dir_swapped = False
-                        file_forced = False
-                        if not publishing:
-                            self._exported.pop(name, None)
-                        elif exported is not None:
-                            self._exported[name] = exported
-                            exported_changed = (
-                                old_exported is not None and exported != old_exported
-                            )
-                            prefixes = tuple((swapped_dirs or {}).get(name, ()))
-                            dir_swapped = bool(prefixes) and any(
-                                rel.startswith(prefixes)
-                                for rel, *_ in ((old_exported or frozenset()) | exported)
-                            )
-                            file_forced = name in forced
-                        elif item is not None and item["read"]:
-                            self._exported.pop(name, None)
-                        # If item is None or not item["read"] (meta.json temporarily unreadable),
-                        # retain old_exported so the next readable scan still detects file diffs.
-                        if (name not in self._revs or item != old_item
-                                or exported_changed or file_forced or dir_swapped):
-                            self._rev += 1
-                            self._revs[name] = self._rev
-                    else:
+                    if not present:
                         self._newest.pop(name, None)
                         self._exported.pop(name, None)
                         self._revs.pop(name, None)
+                        continue
+                    self._newest[name] = newest
+                    changed = name not in self._revs or item != old_item
+                    if exported is not None:
+                        self._exported[name] = exported
+                        swapped = tuple((swapped_dirs or {}).get(name, ()))
+                        changed = (changed or name in forced
+                                   or (old_exported is not None and exported != old_exported)
+                                   or any(rel.startswith(swapped)
+                                          for rel, *_ in (old_exported or frozenset()) | exported))
+                    elif not publishing or (item is not None and item["read"]):
+                        self._exported.pop(name, None)
+                    # If item is None or not item["read"] (meta.json temporarily unreadable),
+                    # retain old_exported so the next readable scan still detects file diffs.
+                    if changed:
+                        self._rev += 1
+                        self._revs[name] = self._rev
 
     def _refresh_stale_pending(self, only: str | None = None) -> None:
         """Re-read pending folders with assets whose 60s wall-clock window has elapsed."""
         now = scratch.time.time()
         with self._lock:
-            if not self._active or not self._pending:
+            if not self._active:
                 return
-            candidates = (only,) if only is not None else tuple(self._pending)
             stale = [
-                n for n in candidates
-                if n in self._pending
-                and (item := self._items.get(n)) is not None
+                n for n in ((only,) if only is not None else self._items)
+                if (item := self._items.get(n)) is not None
+                and item["pending"]
                 and item["page"] is not None
                 and now - item["updated"] >= 60
             ]
         if stale:
             self.refresh(stale)
 
-    def try_listing(self) -> list[dict] | None:
-        """Gallery items (fresh shallow copies) while active, else None for caller fallback."""
+    def _peek(self, take: Callable[[], T], *, only: str | None = None) -> T | None:
+        """`take()` from memory, under the lock, while active, else None (caller falls back
+        to disk)."""
         if not self._check_root():
             return None
-        self._refresh_stale_pending()
+        self._refresh_stale_pending(only)
         with self._lock:
-            if not self._active:
-                return None
-            listed = [dict(i) for i in self._items.values()]
-        return scratch.prepare(listed)
+            return take() if self._active else None
+
+    def try_listing(self) -> list[dict] | None:
+        """Gallery items (fresh shallow copies) while active, else None for caller fallback."""
+        listed = self._peek(lambda: [dict(i) for i in self._items.values()])
+        return None if listed is None else scratch.prepare(listed)
 
     def listing(self, *, archived: bool = False) -> list[dict]:
         """Gallery items (fresh shallow copies); archive and inactive fallback read disk."""
-        if archived:
-            return scratch.listing(self.root, archived=True)
-        if (listed := self.try_listing()) is not None:
+        if not archived and (listed := self.try_listing()) is not None:
             return listed
-        return scratch.items(self.root, fresh=True)
+        return scratch.listing(self.root, archived=archived)
 
     def changes(self) -> dict[str, float]:
         """{name: newest_mtime} for live folders, from memory while watching."""
-        if self._check_root():
-            with self._lock:
-                if self._active:
-                    return dict(self._newest)
-        return scratch.changes(self.root)
+        newest = self._peek(lambda: dict(self._newest))
+        return scratch.changes(self.root) if newest is None else newest
 
     def opened(self, visits: list[tuple[str, float]], n: int,
                states: list[dict] = ()) -> list[dict]:
         """Recent scratch pages (scratch.opened), from memory while watching."""
-        if self._check_root():
-            self._refresh_stale_pending()
-            with self._lock:
-                if self._active:
-                    snap = dict(self._items)
-                    newest = dict(self._newest)
-                else:
-                    snap = newest = None
-            if snap is not None:
-                return scratch.opened(self.root, visits, n, states, cached=snap, newest=newest)
-        return scratch.opened(self.root, visits, n, states)
+        return scratch.opened(self.root, visits, n, states, changed=self.changes(),
+                              card=self.get)
 
     def revisions(self) -> dict[str, int] | None:
         """{name: rev} while watching, else None (caller falls back to scandir)."""
-        if not self._check_root():
-            return None
-        self._refresh_stale_pending()
-        with self._lock:
-            return dict(self._revs) if self._active else None
+        return self._peek(lambda: dict(self._revs))
 
     def lookup(self, name: str) -> tuple[dict | None] | None:
         """`(copy_or_None,)` while watching, else None (caller falls back to disk)."""
-        if not self._check_root():
-            return None
-        self._refresh_stale_pending(only=name)
-        with self._lock:
-            if not self._active:
-                return None
+        def card() -> tuple[dict | None]:
             item = self._items.get(name)
-            return (dict(item) if item is not None else None,)
+            return (None if item is None else dict(item),)
+        return self._peek(card, only=name)
 
     def get(self, name: str) -> dict | None:
         """One folder's card (fresh shallow copy), from memory while watching."""
-        if (hit := self.lookup(name)) is not None:
-            return hit[0]
-        return scratch.read(self.root, self.root / name, fresh=True) if scratch.folder_name(
-            name) else None
+        hit = self.lookup(name)
+        return hit[0] if hit else scratch.named(self.root, name, fresh=True)
