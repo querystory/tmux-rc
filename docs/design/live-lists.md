@@ -21,12 +21,11 @@ to an answer lands on whatever took its place, which can be another agent's answ
 - A list just opened shifts a few times in its first second as rows arrive, and a hold after each
   would swallow the reader's first tap. For its first three seconds only a tap within 250 ms of a
   shift, sooner than anyone reacts to one, is dropped, and only where another action had been.
-- A tap that was taken ends the hold: the reader has seen the list, and what moves next is theirs.
 - A press counts only for the action it began on, so one that slides under a resting finger is not
   tapped when the finger lifts.
-- An answer is to its question: if the next question offers the same words in the same place, a tap
-  meant for the first is dropped too.
-- A search or a sort is the reader's own change, so it ends the hold.
+- An answer is to its question: a tap meant for one never answers the next, though that offers the
+  same words in the same place.
+- A tap that was taken ends the hold, and so does a search or a sort: what moves next is the reader's.
 - Keyboard and screen reader clicks are not held: they go to the focused control wherever it is.
 
 With reduced motion nothing travels. New items, and those that passed over another, get an outline that

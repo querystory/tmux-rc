@@ -6,8 +6,22 @@ import { test } from "node:test";
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
-// Every slide of an item, as it starts.
+// In the page: every slide of an item as it starts, and a tap on what `find` gives, in the very frame it
+// first gives something (so within the hold, however slow the machine). Whether its press got through.
 const watch = () => {
+  window.tapWhen = (find, click = true) => new Promise((done, failed) => {
+    setTimeout(() => failed(new Error(`never came: ${find}`)), 8000);
+    const look = () => {
+      const el = find();
+      if (!el) return requestAnimationFrame(look);
+      let pressed = false;
+      document.addEventListener("pointerdown", () => { pressed = true; }, { once: true });
+      const r = el.getBoundingClientRect(), at = { bubbles: true, cancelable: true, detail: 1, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
+      for (const type of click ? ["pointerdown", "click"] : ["pointerdown"]) el.dispatchEvent(new PointerEvent(type, at));
+      done(pressed);
+    };
+    look();
+  });
   const animate = Element.prototype.animate;
   window.ran = [];
   Element.prototype.animate = function (frames, options) {
@@ -16,77 +30,7 @@ const watch = () => {
   };
 };
 
-for (const [name, viewport, hash, list, reducedMotion] of [["wide", "WIDE", "", "#side-list", "no-preference"],
-  ["phone", "PHONE", "#filter=attention", "#pane-list", "no-preference"], ["reduced motion", "WIDE", "", "#side-list", "reduce"]])
-  test(`${name}: a pane that starts asking is seen to move, and what it displaced takes no tap`, { skip: !demo && "no Playwright" }, async () => {
-    const api = await demo.startDemo();
-    try {
-      const state = await (await fetch(`${api.base}/api/state`)).json();
-      const asking = state.panes.find((p) => p.question?.options?.length > 1 && p.activity === "waiting"), quiet = state.panes.find((p) => p.activity === "idle" && !p.question);
-      const ask = { ...asking, pane_id: quiet.pane_id, birth: quiet.birth, title: quiet.title, state_since: Date.now() / 1000 + 1e6 }; // newest: above the other
-      const show = (on) => { panes = state.panes.map((p) => on && p === quiet ? ask : p); };
-      let panes, version = 100;
-      const sent = [];
-      show(false);
-      const page = await api.open({ ...demo[viewport], height: 1600 }, "light", hash, undefined, async (page) => {
-        await page.emulateMedia({ reducedMotion });
-        await page.addInitScript(watch);
-        await page.route("**/api/state*", async (route) => { await pause(60); await route.fulfill({ json: { ...state, version: version++, panes } }).catch(() => {}); });
-        page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/api/panes/")) sent.push(r.url()); });
-      });
-      const answer = page.locator(`${list} > *`).filter({ has: page.locator(`a[href*="${encodeURIComponent(asking.pane_id)}"]`) }).locator(".sb-replies button").first();
-      const shifted = () => page.waitForFunction(() => window.ran.length, null, { polling: "raf" });
-      await answer.waitFor();
-      await pause(3500); // its pull requests are in, and it is no longer loading
-      await page.evaluate(() => window.ran.splice(0));
-      await pause(300);
-      const middle = async () => { const b = await answer.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
-      const [x, y] = await middle();
-      assert.deepEqual(await page.evaluate(() => window.ran.splice(0)), [], "polls that change nothing move nothing");
-
-      // A finger down on the answer as another card takes its place, lifted there.
-      const touch = await page.context().newCDPSession(page), finger = (type) => touch.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
-      await finger("touchStart");
-      show(true);
-      await shifted();
-      const ran = await page.evaluate(() => window.ran.splice(0));
-      if (reducedMotion === "reduce") assert.ok(ran.every((r) => r.outline), `nothing travels: ${JSON.stringify(ran)}`);
-      else assert.match(ran.find((r) => r.pane === asking.pane_id)?.from || "", /^translate\(0px, -\d/, "the card slides down from where it was");
-      assert.ok(ran.some((r) => r.pane === quiet.pane_id), "the new one shows it is new");
-      await pause(300);
-      await finger("touchEnd");
-      await pause(100);
-      assert.deepEqual([sent, new URL(page.url()).hash], [[], hash], "the lifted finger answered or opened the card that came under it");
-
-      // A tap on it as it moves back does nothing either; at rest, it answers.
-      await pause(400);
-      const from = (await answer.boundingBox()).y;
-      show(false);
-      // In the page, so that it lands within the hold however slow the machine.
-      const tapped = await page.evaluate(([sel, gone, id, from]) => new Promise((done, failed) => {
-        setTimeout(() => failed(new Error("the answer never moved back")), 8000);
-        const node = (id) => [...document.querySelectorAll(sel)].find((n) => n._p?.pane_id === id);
-        const look = () => {
-          if (node(gone)?.matches(".sb-card, .pane-card")) return requestAnimationFrame(look);
-          const b = node(id).querySelector(".sb-replies button").getBoundingClientRect();
-          if (Math.abs(b.y - from) < b.height) return requestAnimationFrame(look); // not yet seen to move
-          const x = b.x + b.width / 2, y = b.y + b.height / 2, el = document.elementFromPoint(x, y);
-          for (const type of ["pointerdown", "click"]) el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y }));
-          done(!!el.closest(".sb-replies button"));
-        };
-        look();
-      }), [`${list} > *`, quiet.pane_id, asking.pane_id, from]);
-      assert.ok(tapped, "the tap was on an answer");
-      await pause(100);
-      assert.deepEqual([sent, new URL(page.url()).hash], [[], hash], "a tap on a moving answer was taken");
-      await pause(600);
-      await page.mouse.click(...await middle());
-      await pause(150);
-      assert.equal(sent.length, 1, "at rest it answers");
-    } finally { await api.close(); }
-  });
-
-// What the guard lets through. `fleet` gives the panes of each state, `t` ms into the page.
+// `fleet` gives the panes of each state, `t` ms into the page.
 async function open(viewport, hash, reducedMotion, fleet) {
   const api = await demo.startDemo();
   try { return { api, ...await opened(api, viewport, hash, reducedMotion, fleet) }; } catch (e) { await api.close(); throw e; }
@@ -105,6 +49,56 @@ async function opened(api, viewport, hash, reducedMotion, fleet) {
   const middle = async (what) => { const b = await what.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
   return { page, state, sent, asking: asking[0], idle, answer: card(asking[0].pane_id).locator(".sb-replies button").first(), middle };
 }
+
+for (const [name, viewport, hash, list, reducedMotion] of [["wide", "WIDE", "", "#side-list", "no-preference"],
+  ["phone", "PHONE", "#filter=attention", "#pane-list", "no-preference"], ["reduced motion", "WIDE", "", "#side-list", "reduce"]])
+  test(`${name}: a pane that starts asking is seen to move, and what it displaced takes no tap`, { skip: !demo && "no Playwright" }, async () => {
+    let on = false; // whether another pane asks too, newest and so above the first
+    const { api, page, sent, asking, idle: [quiet], answer, middle } = await open({ ...demo[viewport], height: 1600 }, hash, reducedMotion, (panes, { asking, idle: [quiet] }) =>
+      panes.map((p) => on && p === quiet ? { ...asking, pane_id: p.pane_id, birth: p.birth, title: p.title, state_since: Date.now() / 1000 + 1e6 } : p));
+    const shifted = () => page.waitForFunction(() => window.ran.length, null, { polling: "raf" });
+    try {
+      await answer.waitFor();
+      await pause(3500); // its pull requests are in, and it is no longer loading
+      await page.evaluate(() => window.ran.splice(0));
+      await pause(300);
+      const middle = async () => { const b = await answer.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+      const [x, y] = await middle();
+      assert.deepEqual(await page.evaluate(() => window.ran.splice(0)), [], "polls that change nothing move nothing");
+
+      // A finger down on the answer as another card takes its place, lifted there.
+      const touch = await page.context().newCDPSession(page), finger = (type) => touch.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+      await finger("touchStart");
+      on = true;
+      await shifted();
+      const ran = await page.evaluate(() => window.ran.splice(0));
+      if (reducedMotion === "reduce") assert.ok(ran.every((r) => r.outline), `nothing travels: ${JSON.stringify(ran)}`);
+      else assert.match(ran.find((r) => r.pane === asking.pane_id)?.from || "", /^translate\(0px, -\d/, "the card slides down from where it was");
+      assert.ok(ran.some((r) => r.pane === quiet.pane_id), "the new one shows it is new");
+      await pause(300);
+      await finger("touchEnd");
+      await pause(100);
+      assert.deepEqual([sent, new URL(page.url()).hash], [[], hash], "the lifted finger answered or opened the card that came under it");
+
+      // A tap on it as it moves back does nothing either; at rest, it answers.
+      await pause(400);
+      const from = (await answer.boundingBox()).y;
+      on = false;
+      await page.evaluate(([sel, gone, id, from]) => {
+        const node = (id) => [...document.querySelectorAll(sel)].find((n) => n._p?.pane_id === id);
+        return tapWhen(() => {
+          const b = node(id).querySelector(".sb-replies button"), r = b.getBoundingClientRect();
+          return !node(gone)?.matches(".sb-card, .pane-card") && Math.abs(r.y - from) >= r.height && b; // seen to move
+        });
+      }, [`${list} > *`, quiet.pane_id, asking.pane_id, from]);
+      await pause(100);
+      assert.deepEqual([sent, new URL(page.url()).hash], [[], hash], "a tap on a moving answer was taken");
+      await pause(600);
+      await page.mouse.click(...await middle());
+      await pause(150);
+      assert.equal(sent.length, 1, "at rest it answers");
+    } finally { await api.close(); }
+  });
 
 for (const reducedMotion of ["no-preference", "reduce"]) {
   test(`${reducedMotion}: what stays put takes a tap at any moment while the list keeps changing under it`, { skip: !demo && "no Playwright" }, async () => {
@@ -167,21 +161,14 @@ test("the next question's answer in the same words and place is not the one tapp
   const { api, page, state, sent, answer, asking } = await open({ ...demo.PHONE, height: 1600 }, "#filter=attention", "no-preference",
     (panes, { asking }) => panes.map((p) => p === asking ? { ...p, links: [{ href: link, text: "Preview" }], question: { ...p.question, prompt, ask, link } } : p));
   // Its answer is tapped the moment `ready` says so; whether a press on it got through to the page.
-  const tap = (ready, click = true) => page.evaluate(([id, ready, click]) => new Promise((done, failed) => {
-    setTimeout(() => failed(new Error("never ready")), 8000);
+  const tap = (ready, click = true) => page.evaluate(([id, ready, click]) => {
     let from; // where it stood, for a tap that waits for it to move up
-    const look = () => {
-      const card = [...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === id), b = [...card?.querySelectorAll(".sb-replies button") || []].find((b) => b._asks);
-      from ??= b?.getBoundingClientRect().y;
-      if (!b || !(ready ? b._asks.includes(ready) : b.getBoundingClientRect().y < from - 20)) return requestAnimationFrame(look);
-      let pressed = false;
-      document.addEventListener("pointerdown", () => { pressed = true; }, { once: true });
-      const r = b.getBoundingClientRect(), at = { bubbles: true, cancelable: true, detail: 1, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
-      for (const type of click ? ["pointerdown", "click"] : ["pointerdown"]) b.dispatchEvent(new PointerEvent(type, at));
-      done(pressed);
-    };
-    look();
-  }), [asking.pane_id, ready, click]);
+    return tapWhen(() => {
+      const card = [...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === id), b = [...card?.querySelectorAll(".sb-replies button") || []].find((b) => b._asks), y = b?.getBoundingClientRect().y;
+      from ??= y;
+      return b && (ready ? b._asks.includes(ready) : y < from - 20) && b;
+    }, click);
+  }, [asking.pane_id, ready, click]);
   try {
     await answer.waitFor(); await pause(3500);
     prompt = "Ship the tan one?";
@@ -277,23 +264,17 @@ for (const [what, hash, url, start, below] of [
   try {
     let go;
     const ready = new Promise((r) => { go = r; });
-    const page = await api.open({ ...demo.PHONE, height: 1600 }, "light", hash, undefined, (page) => page.route(url, async (route) => { await ready; await route.fallback().catch(() => {}); }));
+    const page = await api.open({ ...demo.PHONE, height: 1600 }, "light", hash, undefined, async (page) => {
+      await page.addInitScript(watch);
+      await page.route(url, async (route) => { await ready; await route.fallback().catch(() => {}); });
+    });
     await page.locator(below).first().waitFor(); await pause(3500);
     await Promise.all([page.waitForRequest(url, { timeout: 8000 }), start(page)]); await pause(600); // asked for, not yet answered
     // Presses what is below, at once or as it is pushed down; whether it got through.
-    const press = (moved) => page.evaluate(([below, moved]) => new Promise((done, failed) => {
-      setTimeout(() => failed(new Error("what is below never moved")), 8000);
-      const from = document.querySelector(below).getBoundingClientRect().y;
-      const look = () => {
-        const el = document.querySelector(below), r = el.getBoundingClientRect();
-        if (moved && r.y < from + 5) return requestAnimationFrame(look);
-        let pressed = false;
-        document.addEventListener("pointerdown", () => { pressed = true; }, { once: true });
-        el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 }));
-        done(pressed);
-      };
-      look();
-    }), [below, moved]);
+    const press = (moved) => page.evaluate(([below, moved]) => {
+      const y = () => document.querySelector(below).getBoundingClientRect().y, from = y();
+      return tapWhen(() => (!moved || y() >= from + 5) && document.querySelector(below), false);
+    }, [below, moved]);
     const early = press(true);
     await page.evaluate(() => {}); go(); // it is watching
     assert.equal(await early, false);

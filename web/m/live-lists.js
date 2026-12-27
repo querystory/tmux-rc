@@ -101,10 +101,10 @@ export function liveLists(lists) {
   function misses({ el, node, list }, x, y) {
     const now = performance.now(), lately = shifts.filter((s) => now - s.at < (s.loading ? REACT_MS : HOLD_MS) && s.list === list);
     if (!lately.length) return false;
-    const it = identify(el, node);
-    const scroll = scrolled(node.parentElement);
+    const it = identify(el, node), scroll = scrolled(node.parentElement);
     return lately.some((s) => {
-      const at = y + scroll - (s.scrolls.get(node.parentElement) ?? scroll), had = [...s.actions.values()].filter((a) => el.matches(LINE) || !a.el.matches(LINE)); // a line lies under its own actions. // scrolled since: where it was then
+      const at = y + scroll - (s.scrolls.get(node.parentElement) ?? scroll); // scrolled since: where it was then
+      const had = [...s.actions.values()].filter((a) => el.matches(LINE) || !a.el.matches(LINE)); // a line lies under its own actions
       const there = had.filter(({ box: b }) => x >= b.left && x < b.right && at >= b.top && at < b.bottom);
       return !there.some((a) => same(a, it)) && (there.length > 0 || !s.loading && had.some((a) => same(a, it))); // one may lie over another
     });
