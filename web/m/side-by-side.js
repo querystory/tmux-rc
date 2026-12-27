@@ -203,14 +203,15 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   function render() {
     const open = waiting(), todo = `${open.length} to compare`;
     for (const el of [row, ...document.querySelectorAll(`[data-via="${row.id}"]`)]) el.querySelector(".count").textContent = open.length || ""; // the nav and ☰ rows have theirs from boot (app.js)
-    row.title = row.ariaLabel = open.length ? `Side by side: ${todo}` : "Side by side";
+    row.title = open.length ? `Side by side: ${todo}` : "Side by side";
     const run = current();
     if (run && !loading && listState) at = run.id; // the run a current list opens stays open as runs come and go
     const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || loading, listState, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
     if (key === drawn) return;
     drawn = key;
     // A repaint keeps the keyboard's place, or the heading when its control is gone.
-    const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
+    const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0], kept = card.dataset.run === String(run?.id); // a control's place, in the same run only
+    card.dataset.run = run?.id;
     if (!run) {
       const done = runs.filter((r) => r.pick != null);
       card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!runs.length ? { null: '<p class="muted">Reading the comparisons...</p>', false: '<p>The comparisons could not be read.</p><button type="button" data-act="refresh">Try again</button>', true: "<h3>Nothing here yet</h3><p>Side by side sends one prompt to two to four agents, each in its own copy of the repository, and sets what they made beside each other for you to pick one.</p>" }[listState]
@@ -228,7 +229,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     }
     card.querySelector(".landing-head").append(newButton); newButton.hidden = !runs.length; // empty, the body's own button says it
     if (!runs.length && listState !== null) card.append(start); // one button across repaints, so closing its sheet returns focus to it
-    const same = on?.isConnected ? on : data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
+    const same = on?.isConnected ? on : !kept ? null : data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
     if (on) (same?.querySelector("summary") || same || card.querySelector("h2")).focus({ preventScroll: true });
   }
   // Where each entry stands: any change since the last reading means new files to read. A
@@ -453,5 +454,5 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const working = run.entries.some((e) => isRunning(paneOf(e) || {}));
     if (working ? Date.now() - loaded > REFRESH_MS : turns(run) !== seen) load().then(read);
   }
-  return { card, update, show, compare, comparing, add };
+  return { card, update, show, render, compare, comparing, add };
 }

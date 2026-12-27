@@ -559,7 +559,7 @@ demoTest("a run started or picked on another client shows up here, in an open â˜
     await statePolls(page, (long) => long && gates[served].p, (d) => { served = step; d.version = step + 1; d.side_by_side = String(step); });
   });
   await page.click("#menu-open");
-  while (!empty) await page.waitForTimeout(20); // the first list, with no runs, is in
+  for (let t = 0; !empty; t++) { assert.ok(t < 250, "the first list was never asked for"); await page.waitForTimeout(20); } // the first list, with no runs, is in
   assert.equal(await page.textContent(drawer), "");
   step = 1; gates[0].go();
   await page.waitForFunction((sel) => document.querySelector(sel).textContent === "1", drawer);

@@ -668,7 +668,8 @@ const steady = (paint) => (...args) => {
 };
 const renderLanding = steady(() => {
   const own = { restore: restore.card, stale: stale.card, compare: sideBySide.card }[page]; // a view that keeps its own body
-  if (own) { if (!$("dash-page").contains(own)) $("dash-page").replaceChildren(own); return own; }
+  // Side by side, opened by its link, says it is reading until the sessions its runs' states come from are in.
+  if (own) { if (!$("dash-page").contains(own)) { $("dash-page").replaceChildren(own); if (own === sideBySide.card) sideBySide.render(); } return own; }
   if (page === "heat") return renderHeatView($("dash-page"), $("session-atlas")._scope || {}, licon, closePage);
   if (page === "usage") return paintUsage();
   if (page === "scratch") return scratchPage();
