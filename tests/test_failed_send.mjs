@@ -56,8 +56,13 @@ demoTest("Sent shows only on the visit that sent it", async (api) => {
     await page.fill("#viewer-reply", "Use the stepped one");
     await Promise.all([page.waitForRequest("**/compose"), page.click("#viewer-send")]);
     if (left) await reopen(page);
-    await Promise.all([page.waitForResponse("**/compose"), go()]);
-    if (left) await page.waitForTimeout(200); else await page.waitForSelector("#viewer-status:not(:empty)");
-    assert.equal(await page.textContent("#viewer-status"), left ? "" : "Sent");
+    await page.evaluate(() => {
+      const status = document.querySelector("#viewer-status"); window.said = [];
+      new MutationObserver(() => window.said.push(status.textContent)).observe(status, { childList: true, characterData: true, subtree: true });
+    });
+    go();
+    // A tap says this only once the send has ended, its outcome shown or not.
+    await page.waitForFunction(() => { document.querySelector("#viewer-form").requestSubmit(); return document.querySelector("#viewer-status").textContent === "Nothing to send yet."; });
+    assert.equal(await page.evaluate(() => window.said.includes("Sent")), !left);
   }
 });
