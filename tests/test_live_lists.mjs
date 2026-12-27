@@ -275,11 +275,11 @@ for (const [what, hash, url, start, below] of [
 ]) test(`${what}, come late: nothing pushed down takes a tap meant for what was there`, { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
-    let go, asked;
-    const ready = new Promise((r) => { go = r; }), waiting = new Promise((r) => { asked = r; });
-    const page = await api.open({ ...demo.PHONE, height: 1600 }, "light", hash, undefined, (page) => page.route(url, async (route) => { asked(); await ready; await route.fallback().catch(() => {}); }));
+    let go;
+    const ready = new Promise((r) => { go = r; });
+    const page = await api.open({ ...demo.PHONE, height: 1600 }, "light", hash, undefined, (page) => page.route(url, async (route) => { await ready; await route.fallback().catch(() => {}); }));
     await page.locator(below).first().waitFor(); await pause(3500);
-    await start(page); await waiting; await pause(600);
+    await Promise.all([page.waitForRequest(url, { timeout: 8000 }), start(page)]); await pause(600); // asked for, not yet answered
     // Presses what is below, at once or as it is pushed down; whether it got through.
     const press = (moved) => page.evaluate(([below, moved]) => new Promise((done, failed) => {
       setTimeout(() => failed(new Error("what is below never moved")), 8000);

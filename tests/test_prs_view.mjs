@@ -46,7 +46,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.deepEqual([await line(414).locator(".pr-s, .pr-do button, .pr-from a").count(), await line(398).locator(".pr-s").count()], [0, 1]); // a disc, not the pill, Merge or the session
-    await page.waitForTimeout(300); // its line has just been drawn anew, the disc over what opened it (live-lists.js)
+    await page.waitForTimeout(500); // its line has just been drawn anew, the disc over what opened it (live-lists.js)
     await line(414).locator("a.pr-disc").click(); // the disc opens its session
     await page.waitForFunction(() => location.hash.includes("pane=%2548"));
     await page.goBack();
@@ -205,7 +205,7 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     assert.match(await page.locator("#ask-link > a").textContent(), /Refund button/); // still its link, with nothing to open
     assert.match(await page.locator("#pr-links > *").first().textContent(), /Refund button|Partial refunds/);
     assert.equal(await page.locator("#ask-link .pr-do button").count(), 0); // the question has its own answers
-    await page.waitForTimeout(300); // its link was there until just now: a page still loading holds a tap 250 ms (live-lists.js)
+    await page.waitForTimeout(500); // its link was there until just now: it takes no tap at first (live-lists.js)
     await entry.locator(".pr-name b").click({ force: true });
     assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // open there, not in the list under it
     assert.equal(diffs.length, 0);
@@ -399,7 +399,7 @@ test("a tap on the merge nudge keeps its PR through a reading that failed, and o
     assert.match(await nudge.locator("span").textContent(), /^#388 /);
     fail = true;
     const failed = page.waitForResponse((r) => r.url().endsWith("/api/prs"));
-    await page.waitForTimeout(300); // a pane's card was there as the list loaded (live-lists.js)
+    await page.waitForTimeout(500); // a pane's card was there as the list loaded (live-lists.js)
     await nudge.click();
     await failed;
     await page.waitForTimeout(300);
