@@ -176,7 +176,7 @@ async function check(out) {
   const serve = (route) => route.fulfill({ headers: { "Content-Security-Policy": SANDBOX },
     path: path.join(out, new URL(route.request().url()).pathname.replace(/\/$/, "/index.html")) });
   const data = readData(out);
-  const second = data.variants[1]?.name;
+  const names = data.variants.map((v) => v.name), several = names.length > 1;
   // Every frame the harness can ask for, not only the ones shot: a missing one would quietly
   // render the "rebuild the mock" placeholder.
   const missing = data.views.flatMap((v) => ["light", "dark"].flatMap((t) => data.widths.map((w) => snapFile(`${v.name}/${t}/${w}`))))
@@ -184,16 +184,16 @@ async function check(out) {
   const failures = missing.map((file) => `missing ${file}`);
   const shots = [
     ["desktop", DESKTOP, ""], ["desktop-note", DESKTOP, "note=1"], ["desktop-hidden", DESKTOP, "hide=1"],
-    ["desktop-ab", DESKTOP, `w=${PHONE.width}&ab=1`],
+    ["desktop-ab", DESKTOP, `w=${PHONE.width}&ab=1`, names.slice(0, 2)],
     ["phone", PHONE, "hide=0"], ["phone-hidden", PHONE, ""],
     // Every other variant once, so each one's script runs; with one variant, nothing to flip to.
-    ...data.variants.slice(1).map((v) => [`phone-${v.name}`, PHONE, `v=${v.name}&hide=0`]),
-  ].filter(([name]) => second || name !== "desktop-ab");
+    ...names.slice(1).map((v) => [`phone-option-${v}`, PHONE, String(new URLSearchParams({ v, hide: 0 })), [v]]),
+  ].filter(([name]) => several || name !== "desktop-ab");
   const dir = path.join(out, "shots"), browser = await launch();
   rmSync(dir, { recursive: true, force: true }); // only this check's shots, none left over from an older mock
   mkdirSync(dir, { recursive: true });
   try {
-    for (const [name, viewport, hash] of shots) {
+    for (const [name, viewport, hash, options = names.slice(0, 1)] of shots) {
       // Blocking service workers reads navigator.serviceWorker, which throws in the sandbox.
       const page = await newPage(browser, viewport, "dark", 0, { serviceWorkers: "allow" });
       page.on("pageerror", (e) => failures.push(`${name}: ${e.message}`));
@@ -205,9 +205,30 @@ async function check(out) {
       // Each frame as wide as it was asked to be (the whole phone screen on a phone), and two
       // of them only where both fit.
       const frames = await page.$$eval("iframe", (fs) => fs.map((f) => [f.getBoundingClientRect().width, parseFloat(f.style.width)]));
-      const count = hash.includes("ab=1") ? 2 : 1;
+      const count = options.length;
       if (frames.length !== count || frames.some(([got, asked]) => got !== (viewport === PHONE ? PHONE.width : asked))) {
         failures.push(`${name}: frames ${JSON.stringify(frames)} ([rendered, asked] px), expected ${count}`);
+      }
+      // What each frame drew, by the variant its own script saw: a missing snapshot has none.
+      const draws = async (...asked) => {
+        let drawn;
+        for (const end = Date.now() + 5000; Date.now() < end; await page.waitForTimeout(100)) {
+          drawn = await Promise.all((await page.$$("#stage iframe")).map(async (f) => (await f.contentFrame()).evaluate(() => window.MOCK?.variant)))
+            .catch(() => []); // a frame replaced meanwhile
+          if (JSON.stringify(drawn) === JSON.stringify(asked)) return;
+        }
+        failures.push(`${name}: drew ${JSON.stringify(drawn)}, expected ${JSON.stringify(asked)}`);
+      };
+      await draws(...options);
+      // On a phone each option is a tap, the first one last: it starts picked.
+      if (name === "phone-hidden" && several) {
+        const buttons = page.locator("#options button");
+        if (await buttons.count() !== names.length) failures.push(`${name}: ${await buttons.count()} option buttons, expected ${names.length}`);
+        else for (const [i, v] of [...names.entries()].reverse()) {
+          await buttons.nth(i).tap();
+          await draws(v);
+          if (await buttons.nth(i).getAttribute("aria-pressed") !== "true") failures.push(`${name}: ${v} drawn, its button not pressed`);
+        }
       }
       console.log(`shot ${path.join(dir, name)}.png`);
       await page.context().close();
