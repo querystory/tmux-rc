@@ -77,6 +77,13 @@ test("an open page says it is being updated until it is done, its agent stops or
     await opens("notes", () => offer.click()); await text.getByText("Provisional").waitFor();
     await inner.waitFor({ state: "hidden" }); for (const own of ["Provisional", "Update Bar"]) assert.ok(await text.getByText(own).isVisible());
     await page.unroute("**/api/scratch/notes/version");
+    // Embedded in another page it has no viewer: it reloads itself, its image still on the way.
+    write("notes", "index.md", "# Notes\n\n![Plan](/scratch/notes/stalled.png)");
+    write("album", "index.html", '<iframe src="/scratch/notes/"></iframe>'); meta("album", { title: "Album" });
+    await go("album");
+    const nested = page.frameLocator("#scratch-viewer iframe").frameLocator("iframe").locator("article");
+    await nested.getByText("Notes").waitFor(); write("notes", "index.md", "# Nested edit"); await ask();
+    await nested.getByText("Nested edit").waitFor();
     write("plain", "index.md", "# Plain"); meta("plain", { title: "Plain" });
     await go("plain"); await line.waitFor({ state: "hidden" });
     meta("plain", { title: "Plain", updating: "Less plain" }); await ask(); await reads("Updating: Less plain");
