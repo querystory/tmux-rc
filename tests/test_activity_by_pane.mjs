@@ -4,6 +4,7 @@
 // Playwright (make screenshots installs it); skipped without it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { demoTest } from "./helpers/demo.mjs";
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 
@@ -60,4 +61,30 @@ test("leaving the view focuses By pane, though the card had folded to its strip"
     assert.equal(await page.evaluate(() => document.activeElement.dataset.key), "details:Activity");
     assert.equal(await page.locator("#activity-card.compact").count(), 0);
   } finally { await api.close(); }
+});
+
+demoTest("a resize past the phone breakpoint redraws the time axis for it", async (api) => {
+  const page = await api.open({ width: 1440, height: 900 }, "light", "#view=panes");
+  await page.waitForSelector("#dash-page .af-row");
+  const first = () => page.locator("#dash-page .af-axis span").first().textContent();
+  assert.equal(await first(), "00:00");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => document.querySelector("#dash-page .af-axis span").textContent === "00");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForFunction(() => document.querySelector("#dash-page .af-axis span").textContent === "00:00");
+});
+
+demoTest("a tap on a chart control's caption stays on the dashboard; one on the card's title opens By pane", async (api) => {
+  const page = await api.open({ width: 1440, height: 900 }, "light", "#view=dashboard");
+  await page.waitForSelector("#activity-card");
+  await page.locator("#activity-card").scrollIntoViewIfNeeded();
+  if (await page.locator("#activity-card.compact").count()) await page.locator("#activity-card").click({ position: { x: 5, y: 5 } });
+  await page.waitForSelector("#activity-card:not(.compact)");
+  const hash = () => page.evaluate(() => location.hash);
+  await page.locator("#activity-card .fleet-line-key", { hasText: "Avg" }).click();
+  await page.locator("#activity-card .fleet-goal").click();
+  await page.locator("#activity-card .fleet-goal.editing > span").click();
+  assert.doesNotMatch(await hash(), /view=panes/);
+  await page.locator("#activity-card h3").click();
+  await page.waitForFunction(() => location.hash.includes("view=panes"));
 });

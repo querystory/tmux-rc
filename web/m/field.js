@@ -29,7 +29,8 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   // after a reboot an ended pane can share a live one's id and pid on another server.
   const key = p => !String(p.pane_id).includes(':') && `${p.pane_id}:${p.birth ?? 'unknown'}`; // a peer's ids carry its name
   const names = new Map(live.map(p => [key(p), paneName(p)]));
-  if (busy || unchanged(root, [data, !data && loading, String(scope.tools), scope.session, ...[...names].flat()])) return;
+  const phone = matchMedia('(max-width: 699px)').matches;
+  if (busy || unchanged(root, [phone, data, !data && loading, String(scope.tools), scope.session, ...[...names].flat()])) return;
   // The head stays put across rebuilds, so Back or the filter in it keeps the keyboard.
   const head = root.querySelector(':scope > .landing-head') || pageHead('Activity by pane', icon, back);
   const body = (...nodes) => { if (head.parentNode !== root) root.prepend(head); [...root.children].forEach(n => n !== head && n.remove()); root.append(...nodes); };
@@ -45,6 +46,7 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   let drawn = 0;
   const tick = (r, s) => r.runs.findLast(([a, b]) => b - a < 2 * drawn && Math.abs((a + b) / 2 - s) <= drawn);
   const ticks = () => {
+    if (matchMedia('(max-width: 699px)').matches !== phone) changed(); // resized past it: the axis and labels are drawn for one side
     drawn = rows.length && E / rows[0].bar.getBoundingClientRect().width; // every bar is as wide
     for (const r of rows) {
       r.bar.querySelectorAll('line').forEach(n => n.remove());
@@ -71,7 +73,7 @@ export function renderPanesView(root, live, { request, icon, logos, back, scope,
   }
 
   const panel = el('section', 'atlas-panel af-panel'), field = el('div', 'af-field'), axis = el('div', 'af-axis'), tip = el('div', 'af-tip');
-  const phone = matchMedia('(max-width: 699px)').matches, every = (phone ? 180 : E > 57600 ? 120 : 60) * 60;
+  const every = (phone ? 180 : E > 57600 ? 120 : 60) * 60;
   for (let s = 0; s < E - every / 2; s += every) { const t = el('span', '', phone ? time(s).slice(0, 2) : time(s)); t.style.left = `${s / E * 100}%`; axis.append(t); }
   const nowTick = el('span', 'now', 'now'); nowTick.style.left = '100%'; axis.append(nowTick);
   let group = null;
