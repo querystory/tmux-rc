@@ -2203,8 +2203,9 @@ class Watcher:
         if read and not batched:  # its prompt check is as old as its screen: look afresh
             pane.__dict__.pop("secret", None)
             pane.__dict__.pop("secret_state", None)
-        reused = None if batched else self._reuse_capture(pane, since, now, captured, cap_key,
-                                                          listed_at)
+        # Nor is the last capture reused in a rejected batch's place: input may have landed since.
+        reused = None if read else self._reuse_capture(pane, since, now, captured, cap_key,
+                                                       listed_at)
         if reused is not None:
             text, cached_secret = reused
             capture_at = self._captured[pane.id][1]

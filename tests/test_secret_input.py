@@ -90,12 +90,12 @@ tty.setraw(0); sys.stdin.read(1)'""")
             assert len(argvs) <= 2
 
     # A batch carries each pane's prompt check too, in the same one tmux call.
-    fresh = [pane(p) for p in (prompt, canonical, echoing, raw, shell)]
-    private_tmux.argvs.clear()
+    fresh = [pane(p) for p in (prompt, canonical, echoing, raw, shell, box)]
+    argvs.clear()
     assert set(CAPTURE_PANES(fresh, mark_dim=True)) == {p.id for p in fresh}
-    assert [p.secret for p in fresh] == [True, True, False, False, False]
+    assert [p.secret for p in fresh] == [True, True, False, False, False, False]
     if has_proc:
-        assert len(private_tmux.argvs) == 1
+        assert len(argvs) == 1
 
     state = {}
     watcher._stamp_identity(state, pane(prompt))

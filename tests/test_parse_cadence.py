@@ -846,6 +846,26 @@ def test_a_batch_left_unused_leaves_the_prompt_check_to_the_fresh_read(monkeypat
     assert checked == [False]
 
 
+def test_a_batch_the_input_outran_is_read_again_not_replaced_by_the_last_capture(monkeypatch):
+    w, _ = _harness(monkeypatch, ["$ quiet"])
+    pane = W.tmux.Pane("work", "0", "agent", "0", "%1", "bash", "Task",
+                       window_activity="100", width="80", height="24")
+    w._forced_this_tick = set()
+    w._tick_pane(pane)  # a capture the silent-pane skip may reuse
+    alone = []
+    monkeypatch.setattr(W.tmux, "capture_pane",
+                        lambda pid, mark_dim=False, **_: alone.append(pid) or "$ after the send")
+    w._tick_pane(pane)
+    assert alone == []  # it does
+    batch = ("$ quiet", time.time(), time.monotonic(), time.monotonic(),
+             w.pane_input_generation(pane.id))
+    w.invalidate_input_actions(pane.id)  # the send lands after the batch began
+    w._waves = SimpleNamespace(take=lambda _pane_id: batch)
+    w._tick_pane(pane)
+    assert alone == [pane.id]
+    assert W._snap_text(w.snapshots[pane.id][-1]) == "$ after the send"
+
+
 def test_refreshes_batch_the_screens_the_skip_will_not_reuse_and_use_them(monkeypatch):
     w, _ = _harness(monkeypatch, ["unused"])
     panes = [W.tmux.Pane("work", str(i), f"agent-{i}", "0", f"%{i}", "bash", f"Task {i}",
