@@ -84,7 +84,13 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor();
     assert.deepEqual(await wide.evaluate(() => [...document.querySelectorAll("#side-list .sb-group .l")].slice(0, 2).map((n) => n.textContent)), ["Pinned", "Needs you"]);
     assert.ok(await wide.evaluate(() => document.getElementById("banners").previousElementSibling.matches(".sb-row, .sb-card") && document.getElementById("banners").nextElementSibling.textContent.includes("Needs you")));
+    await wide.setViewportSize(demo.PHONE); // one window narrowed and widened: the meters follow the layout
+    await wide.waitForFunction(() => document.getElementById("usage").parentElement.id === "pane-list");
+    await wide.setViewportSize(demo.WIDE);
+    await wide.waitForFunction(() => document.getElementById("usage").previousElementSibling.id === "usage-handle");
+    await wide.locator("#restore").waitFor(); // shown by its own request
     await wide.focus("#restore");
+    assert.equal(await wide.evaluate(() => document.activeElement.id), "restore");
     await page.goto(`${api.base}/m/#pane=%256`);
     await tap("Unpin");
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor({ state: "detached" });

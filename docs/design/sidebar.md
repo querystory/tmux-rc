@@ -113,7 +113,7 @@ every pane as it starts, finishes and goes idle. **Pin**, in the pane's ⋯ menu
 Pinned group at the top, in the order pinned, whatever its state or the sort. The list's rows
 have no menu of their own, so Pin is not offered there; a new gesture for it was rejected.
 
-- **First, and once.** Pinned is the sidebar's top group, right under the search box, above the
+- **First, and once.** Pinned is the sidebar's top group, right under the search box (and any filter chips), above the
   banners (Restore, Old sessions, Side by side, the PR nudge) and Needs you, on the phone too,
   where it is above the plan meters as well: the panes you chose stay where you left them. A
   pinned pane leaves its other section, so the counts still add up.
