@@ -113,7 +113,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     if (mine !== asked) return newest; // whether this one failed or not
     if (!data) return false;
     ({ profiles, sessions: defaults, shared } = data);
-    paintFilter(); repaint();
+    repaint(paintFilter);
     if (dlg.open && F.step === "list" && !F.renaming) render();
     return true;
   }

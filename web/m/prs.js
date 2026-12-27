@@ -73,7 +73,7 @@ export const task = (p, reason, until) => until
   : `The user held ${p.url} (#${p.number}): ${oneLine(reason)}. Fix it, push, rerun qs-review. Then ${RULE}`;
 // `pane` gives a live agent pane by id; `send` opens the send sheet on one, `deliver` sends to one
 // as that sheet's Send does, `mergeTo` is who a repository's merges go to, `logo` draws a pane's icon.
-export function setupPrs({ licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, deliver, mergeTo, logo, opened }) {
+export function setupPrs({ showMoves, licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, deliver, mergeTo, logo, opened }) {
   const card = document.createElement("section"), nodes = new Map();
   card.className = "prs-view";
   card.innerHTML = `<div class="search" role="search">${licon("search", 16)}<input type="search" placeholder="Find by number, title or session" aria-label="Find a pull request" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="search-clear" type="button" aria-label="Clear search" title="Clear search" hidden>${licon("x", 18)}</button></div><div class="pr-bar"><p class="pr-fresh" role="status"></p><select id="prs-sort" aria-label="Sort by">${Object.entries(SORTS).map(([key, [name]]) => `<option value="${key}">${name}</option>`).join("")}</select></div><p class="pr-late pr-behind" role="status"></p><div class="pr-head" aria-hidden="true"><span>State</span><span>Pull request</span><span>Code</span><span>Tests</span><span>Docs</span><span>Impact</span><span>Screen</span><span>Touched</span></div>${GROUPS.map(([g, title]) =>
@@ -150,7 +150,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     finally {
       sending.delete(p.url);
       if (saved && holding.get(p.url) === draft) holding.delete(p.url); // not one opened anew meanwhile
-      render();
+      showMoves(render)();
     }
     if (!saved) return;
     refresh(); // held, shown now, whether or when its session takes the task
@@ -250,15 +250,16 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     asking = true;
     const n = ++asks;
     try { data = keep(await request("/api/prs")); reads = n; entries.states(data.states); failed = false; } catch { failed = true; } finally { asking = false; }
-    render();
+    showMoves(render)();
     if (again) { again = false; return refresh(); }
     timer = setTimeout(refresh, data?.complete || failed ? POLL_MS : FIRST_MS);
   }
   document.addEventListener("visibilitychange", refresh);
-  input.addEventListener("input", render);
-  sort.onchange = () => { try { localStorage.setItem(SORT_KEY, sort.value); } catch {} render(); };
-  $(".search-clear").onclick = () => { input.value = ""; render(); input.focus(); };
-  card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && render(), true); // it doesn't bubble
+  const redraw = () => { showMoves.forget(2); render(); }; // the reader's own search, sort or fold
+  input.addEventListener("input", redraw);
+  sort.onchange = () => { try { localStorage.setItem(SORT_KEY, sort.value); } catch {} redraw(); };
+  $(".search-clear").onclick = () => { input.value = ""; redraw(); input.focus(); };
+  card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && redraw(), true); // it doesn't bubble
   // A long press on a line, or a click on its tick or with shift, starts select mode with it picked; then a tap on a line picks it, not opens it.
   const line = (e) => !e.target.closest(".pr-body") && e.target.closest(".pr-group article");
   card.addEventListener("pointerdown", (e) => {
@@ -282,7 +283,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     const button = e.target.closest("[data-act]"), p = button?.closest("article")._pr;
     if (["send", "anyway"].includes(button?.dataset.act)) ask(p, pane(p.pane), false, button);
     if (button?.dataset.act === "release") {
-      try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head: p.head, reason: "", until: null })); keep(data, false); render(); refresh(); }
+      try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head: p.head, reason: "", until: null })); keep(data, false); showMoves(render)(); refresh(); }
       catch (error) { notice(`Couldn't unhold it: ${error.detail || error.message}`); }
     }
     if (["held", "later", "unhold"].includes(button?.dataset.act)) {
