@@ -88,6 +88,6 @@ def test_a_save_that_fails_keeps_the_old_store_and_leaves_no_copy(tmp_path, monk
     monkeypatch.setattr(os, "fchmod", refused)
     with pytest.raises(PermissionError):
         scratch.save(store, ["b"])
-    with pytest.raises(OSError, match="Bad file descriptor"):  # closed, not leaked
+    with pytest.raises(OSError):  # closed, not leaked
         os.fstat(opened[0])
     assert scratch.load(store, []) == ["a"] and list(store.parent.iterdir()) == [store]

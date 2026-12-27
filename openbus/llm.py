@@ -640,11 +640,8 @@ def _evict_cache(entry: _CacheEntry, cache_name: str, *, permanent: bool = False
         if entry.live is not None and entry.live[0] == cache_name:
             was_used = entry.used
             entry.replace_live()
-        cooldown = (
-            _CACHE_RETRY_PERM_S if permanent
-            else (_CACHE_RETRY_TEMP_S if not was_used else 0.0)
-        )
-        if cooldown > 0:
+        if permanent or not was_used:
+            cooldown = _CACHE_RETRY_PERM_S if permanent else _CACHE_RETRY_TEMP_S
             entry.retry_after = max(entry.retry_after, _cache_now() + cooldown)
 
 

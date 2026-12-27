@@ -978,8 +978,6 @@ dialog.beside, #voice-dialog.beside { position: fixed; inset: 0 auto 0 var(--sid
 #expunge-cancel, #send-edit, #send-cancel { margin-top: 8px; border-color: var(--line); font-weight: 400; }
 .header-picker-menu input { accent-color: var(--accent); }
 
-
-
 /* Keep both single-pane views one tap away on narrow screens. */
 /* Overview and terminal as an icon pair: a solid thumb under the one showing slides across on a
    switch, and the view coming in fades up, so the change of mode can't go unnoticed. */
