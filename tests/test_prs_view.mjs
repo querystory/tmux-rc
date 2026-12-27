@@ -33,6 +33,7 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
       await page.click("#send-cancel");
     }
     assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 1);
+    await line(377).locator(".pr-name b").evaluate((el) => el.scrollIntoView({ block: "center" })); // clear of the tab bar: opened lines are tall
     await line(377).locator(".pr-name b").click({ force: true }); // a tap on the title: the row's cover button takes it, shutting the line
     assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 0);
   } finally { await demo.close(); }
@@ -46,6 +47,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.deepEqual([await line(414).locator(".pr-s, .pr-do button, .pr-from a").count(), await line(398).locator(".pr-s").count()], [0, 1]); // a disc, not the pill, Merge or the session
+    await page.waitForTimeout(500); // its line has just been drawn anew, the disc over what opened it (live-lists.js)
     await line(414).locator("a.pr-disc").click(); // the disc opens its session
     await page.waitForFunction(() => location.hash.includes("pane=%2548"));
     await page.goBack();
@@ -110,7 +112,8 @@ test("a merge sent shows its line as Merging at once, with no Merge and nothing 
     await page.click("#send-go");
     await line(414).locator(".pr-s", { hasText: "Merging" }).waitFor({ timeout: 5000 }); // not at the next poll, 30 s on
     assert.equal(await line(414).locator("a.pr-disc, button", { hasText: "Merge" }).count(), 0);
-    const press = async (n) => { const at = await line(n).locator(".pr-name").boundingBox(); await page.mouse.move(at.x + 40, at.y + 8); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up(); };
+    // A long press on a line's title, scrolled clear of the tab bar: opened lines are tall.
+    const press = async (n) => { await line(n).locator(".pr-name").evaluate((el) => el.scrollIntoView({ block: "center" })); const at = await line(n).locator(".pr-name").boundingBox(); await page.mouse.move(at.x + 40, at.y + 8); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up(); };
     await press(414); // Merging: no select mode
     assert.ok(await page.locator(".pr-pick").isHidden());
     await press(377); // a Ready one starts it
@@ -204,6 +207,7 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     assert.match(await page.locator("#ask-link > a").textContent(), /Refund button/); // still its link, with nothing to open
     assert.match(await page.locator("#pr-links > *").first().textContent(), /Refund button|Partial refunds/);
     assert.equal(await page.locator("#ask-link .pr-do button").count(), 0); // the question has its own answers
+    await page.waitForTimeout(500); // its link was there until just now: it takes no tap at first (live-lists.js)
     await entry.locator(".pr-name b").click({ force: true });
     assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // open there, not in the list under it
     assert.equal(diffs.length, 0);
@@ -237,7 +241,7 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     await page.evaluate(() => { window.drawn = document.querySelector("#ask-link .pr-entry"); });
     for (const view of ["terminal", "summary"]) await page.click(`#view-${view}`);
     assert.ok(await page.evaluate(() => drawn.isConnected)); // drawn again in place: a tap or an answer under way isn't lost
-    assert.equal(asked.filter((url) => url.includes("413")).length, 1); // a minute's answer, however often it is opened
+    assert.equal(asked.filter((url) => url.includes("pull%2F413")).length, 1); // a minute's answer, however often it is opened
   } finally { await demo.close(); }
 });
 
@@ -353,6 +357,51 @@ test("the folded sidebar shows the merge nudge as an icon that fits, with its wo
   } finally { await demo.close(); }
 });
 
+test("with anything outstanding, Merge anyway lists it above and sends it with the head the user saw", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await shared();
+  try {
+    const sent = []; // the demo answers sends without a daemon: what reached it
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
+      p.on("request", (r) => { if (r.url().endsWith("/compose")) sent.push(`${decodeURIComponent(r.url())} ${r.postData()}`); });
+      await p.route(/\/api\/prs(\?|$)/, async (route) => { // #409's own session is another pane than the one that lists it
+        const response = await route.fetch(), json = await response.json();
+        for (const pr of json.prs || []) if (pr.number === 409) pr.pane = "%9";
+        await route.fulfill({ response, json });
+      });
+    });
+    await page.click('.prs-view [data-group="more"] summary');
+    const line = page.locator(".prs-view article", { hasText: "#409" });
+    await line.locator("[data-pr-open]").click();
+    assert.match(await line.locator(".pr-checks.out").textContent(), /4 unresolved threads.*qs-review found 4 to fix \(4 P2\), but hasn't seen the last 2 commits/);
+    await line.locator(".pr-finding summary").first().click();
+    assert.match(await line.locator(".pr-finding[open]").textContent(), /units it reserved stay held.*the thread on GitHub/);
+    assert.equal(await line.getByRole("button", { name: "Merge", exact: true }).count(), 0);
+    await line.getByRole("button", { name: "Merge anyway" }).click();
+    const override = /merge https:\S*\/409 with --match-head-commit 0{37}199 anyway: I have seen what is outstanding \(4 unresolved threads; qs-review found 4 to fix \(4 P2\), but hasn't seen the last 2 commits\) and want it merged as it is/;
+    assert.match(await page.textContent("#send-what"), override);
+    await page.waitForTimeout(700); // past the half second Send always waits
+    assert.deepEqual(sent, []); // nothing goes before the sheet's Send
+    await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
+    await page.click("#send-go");
+    for (let i = 0; i < 50 && !sent.length; i++) await page.waitForTimeout(100);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], override); // the form the daemon types into the pane
+    await page.evaluate(() => { location.hash = "#pane=%4"; }); // the pane that lists it offers it too
+    const entry = page.locator("#pr-links .pr-entry", { hasText: "#409" });
+    assert.equal(await entry.locator(".pr-body").count(), 0);
+    await entry.getByRole("button", { name: "Merge anyway" }).click(); // its first tap opens it on what is outstanding
+    await entry.locator(".pr-checks.out").waitFor();
+    assert.ok(!await page.isVisible("#send-go") && sent.length === 1); // and drafts nothing
+    await entry.locator(".pr-body > .pr-checks.out + .pr-acts .pr-anyway").click(); // then the button is under it, not atop
+    assert.equal(await entry.locator(".pr-from button").count(), 0);
+    assert.match(await page.textContent("#send-what"), override);
+    await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
+    await page.click("#send-go");
+    for (let i = 0; i < 50 && sent.length < 2; i++) await page.waitForTimeout(100);
+    assert.ok(sent.length === 2 && override.test(sent[1]) && sent[1].includes("/%4/compose"), sent[1]); // to the pane on screen, not its own (%9)
+  } finally { await demo.close(); }
+});
+
 test("a tap on the merge nudge lands on its first PR's Not yet, and a hold there takes it out of the count", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await browser.startDemo(undefined, { TMUXRC_MERGE_NUDGE_HOURS: "12", TMUXRC_WORK_CAP: "10" });
   try {
@@ -397,6 +446,7 @@ test("a tap on the merge nudge keeps its PR through a reading that failed, and o
     assert.match(await nudge.locator("span").textContent(), /^#388 /);
     fail = true;
     const failed = page.waitForResponse((r) => r.url().endsWith("/api/prs"));
+    await page.waitForTimeout(500); // a pane's card was there as the list loaded (live-lists.js)
     await nudge.click();
     await failed;
     await page.waitForTimeout(300);
