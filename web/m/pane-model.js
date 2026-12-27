@@ -76,6 +76,7 @@ export const isRunning = (pane, nowMs = Date.now()) => ["running", "compacting"]
 // content:url() image does not reliably animate; for reduced motion style.css shows the still logo
 // over it. Claude's is its bare spark, which style.css moves.
 const WORKING_LOGOS = { omp: "/omp-working.svg", claude: "/claude-working.svg" };
+const has = (map, key) => Object.prototype.hasOwnProperty.call(map, key);
 // omp and OpenCode drive any vendor's model, so their own logo can't say whose is running.
 // The families match how the parsers emit pane.model ("GPT-6.1-Sol", "Claude Opus 5.5",
 // "Opus 4.8"); anything else gets no badge rather than a guess.
@@ -87,7 +88,7 @@ export function markWorking(img, pane, logos) {
   const working = isRunning(pane);
   img.classList.toggle("working", working);
   img.dataset.tool = pane.tool || "";
-  const src = working && Object.hasOwn(WORKING_LOGOS, pane.tool) ? WORKING_LOGOS[pane.tool] : Object.hasOwn(logos, pane.tool) ? logos[pane.tool] : "/tmux-logomark.svg";
+  const src = working && has(WORKING_LOGOS, pane.tool) ? WORKING_LOGOS[pane.tool] : has(logos, pane.tool) ? logos[pane.tool] : "/tmux-logomark.svg";
   if (img.getAttribute("src") !== src) img.src = src;
   const provider = modelProvider(pane);
   let badge = img.parentElement.querySelector(".model-badge");
@@ -146,7 +147,7 @@ export const FILTERS = { attention: needsYou, working, blocked, snoozed: isSnooz
 // `filters` is a list of FILTERS' names: a pane shows if it matches any; none (or only
 // unknown names) shows every pane.
 export function matchesFilter(pane, filters, nowMs = Date.now()) {
-  const known = filters.filter((f) => Object.hasOwn(FILTERS, f));
+  const known = filters.filter((f) => has(FILTERS, f));
   return !known.length || known.some((f) => FILTERS[f](pane, nowMs));
 }
 // Is the URL still on pane `id`? Nothing may pull the user out of a pane on the strength of

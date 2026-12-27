@@ -76,9 +76,18 @@ def test_a_save_is_the_owners_alone_whatever_the_umask(tmp_path):
     assert store.stat().st_mode & 0o777 == 0o600
 
 
-def test_a_save_that_fails_keeps_the_old_store_and_leaves_no_copy(tmp_path):
+def test_a_save_that_fails_keeps_the_old_store_and_leaves_no_copy(tmp_path, monkeypatch):
     store = tmp_path / "state" / "pins.json"
     scratch.save(store, ["a"])
     with pytest.raises(TypeError):
         scratch.save(store, ["b", object()])
+    opened = []
+    def refused(fd, _mode):
+        opened.append(fd)
+        raise PermissionError
+    monkeypatch.setattr(os, "fchmod", refused)
+    with pytest.raises(PermissionError):
+        scratch.save(store, ["b"])
+    with pytest.raises(OSError, match="Bad file descriptor"):  # closed, not leaked
+        os.fstat(opened[0])
     assert scratch.load(store, []) == ["a"] and list(store.parent.iterdir()) == [store]
