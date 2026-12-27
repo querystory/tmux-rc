@@ -9,6 +9,7 @@ const spacer = () => document.createTextNode("\u200B");
 export const MAX_FILES = 16; // matches server.py request.form(max_files=16)
 const MAX_FILE_BYTES = 50 * 2 ** 20;
 const PASTE_CONCURRENCY = 4;
+const PASTE_CANDIDATES = 64; // images one paste may try, some of them trackers to skip
 const FETCH_TIMEOUT_MS = 15000;
 const MIME_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
 const normMime = (raw) => { const m = (raw || "").split(";")[0].trim().toLowerCase(); return m === "image/jpg" ? "image/jpeg" : m; };
@@ -133,7 +134,7 @@ export async function parsePasteHtml(html, { includeTextOnly = false, signal, fe
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ html: compact, include_text_only: includeTextOnly }), signal: req.signal,
     });
-    if (!res.ok) { await res.body?.cancel?.().catch(() => {}); return null; }
+    if (!res.ok) { await res.body?.cancel?.().catch(() => {}); throw httpErr(`HTTP ${res.status}`, res.status); }
     const body = await res.json();
     if (!Array.isArray(body?.parts) || !body.parts.length) return null;
     for (const p of body.parts) {
@@ -429,9 +430,11 @@ export class Composer {
         if (parts?.length) onParts(owner, job.placeholder, parts);
         else fallback(owner, job.placeholder);
       },
-      () => {
+      (err) => {
         const owner = job.owner;
-        if (owner.pending.has(job.placeholder) && owner.editor.contains(job.placeholder)) fallback(owner, job.placeholder);
+        if (!owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) return;
+        fallback(owner, job.placeholder);
+        owner.error(`Some of that paste could not be read${err?.status === 413 ? " (too large)" : ""}. Paste again, or copy its images one at a time.`);
       },
     );
   }
@@ -460,15 +463,16 @@ export class Composer {
     }
     this.insert(document.createTextNode(plain));
   }
-  // Insert ordered text and loading chips, reserving slots up front so paste order holds.
+  // Insert ordered text and loading chips. The first images that fit reserve the free slots,
+  // so paste order holds; the rest wait for a slot that a tracker or a failed image gives up.
   pasteHtmlParts(parts, anchor) {
-    const queue = [], nodes = [];
-    let slots = Math.max(0, this.max - this.files.size - this.pendingSlots()), capped = false;
+    const waiting = [], nodes = [];
+    let capped = false;
     for (const part of parts) {
       if (part.text) { nodes.push(document.createTextNode(part.text)); continue; }
-      if (slots <= 0) { capped = true; continue; }
-      const job = this.loadingChip("Loading image…", { src: part.src, alt: part.alt, reservesSlot: true });
-      slots--; nodes.push(job.placeholder, spacer()); queue.push(job);
+      if (waiting.length >= PASTE_CANDIDATES) { capped = true; continue; }
+      const job = this.loadingChip("Loading image…", { src: part.src, alt: part.alt });
+      nodes.push(job.placeholder, spacer()); waiting.push(job);
     }
     const sel = window.getSelection?.(), after = anchor.nextSibling;
     const atAnchor = !!(sel?.isCollapsed && document.activeElement === this.editor
@@ -481,8 +485,8 @@ export class Composer {
       if (last.nodeType === Node.TEXT_NODE && last.nodeValue === "\u200B") range.setStart(last, 1); else range.setStartAfter(last);
       range.collapse(true); sel.removeAllRanges(); sel.addRange(range);
     }
-    if (capped) this.error(limitMessage(this.max, this.images));
-    if (!queue.length) return;
+    if (!waiting.length) return;
+    const lastJob = waiting.at(-1); // its owner is this composer, or the one the draft moved to
     let failed = 0, tooLarge = 0;
     const loadOne = (job) => downloadGate(async () => {
       const startOwner = job.owner;
@@ -509,8 +513,22 @@ export class Composer {
         if (err?.status === 413) tooLarge++; else failed++;
       }
     }, job.ctl.signal).catch(() => {});
-    Promise.all(queue.map(loadOne)).then(() => {
-      const owner = queue[queue.length - 1].owner;
+    const fill = () => {
+      const started = [];
+      while (waiting.length) {
+        const job = waiting[0], { owner } = job;
+        if (owner.pending.has(job.placeholder)) {
+          if (owner.files.size + owner.pendingSlots() >= owner.max) break;
+          job.reservesSlot = true; started.push(loadOne(job).then(fill));
+        }
+        waiting.shift();
+      }
+      return Promise.all(started);
+    };
+    fill().then(() => {
+      const { owner } = lastJob;
+      for (const job of waiting) if (job.owner.pending.has(job.placeholder)) { capped = true; job.owner.drop(job.placeholder); }
+      if (capped) owner.error(limitMessage(owner.max, owner.images));
       if (tooLarge) owner.error(tooLarge === 1 ? "A pasted image was too large; not attached." : `${tooLarge} pasted images were too large; not attached.`);
       if (failed) owner.error(failed === 1 ? "Could not load 1 pasted image (copy it directly if it needs sign-in)." : `Could not load ${failed} pasted images (copy them directly if they need sign-in).`);
     });

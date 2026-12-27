@@ -73,7 +73,7 @@ if os.environ.get("TMUXRC_PREFER_IPV4", "1") != "0":
         _getaddrinfo(*a, **kw), key=lambda info: info[0] != socket.AF_INET
     )
 
-from fastapi import FastAPI, HTTPException, Query, Request, UploadFile  # noqa: E402
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, UploadFile  # noqa: E402
 from fastapi.responses import (  # noqa: E402
     HTMLResponse,
     PlainTextResponse,
@@ -83,7 +83,7 @@ from fastapi.responses import (  # noqa: E402
 )
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from PIL import Image  # noqa: E402
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints  # noqa: E402
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError  # noqa: E402
 
 from . import (  # noqa: E402
     accounts,
@@ -3004,6 +3004,17 @@ def forget_stale(body: StaleBody, request: Request):
     return {"ok": True}
 
 
+async def _bounded_body(request: Request, cap: int, detail: str) -> bytearray:
+    """The request body, refused the moment it passes `cap`: request.body() would buffer all
+    of it first, and a client that sends no Content-Length could balloon memory that way."""
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > cap:
+            raise HTTPException(413, detail)
+    return raw
+
+
 @app.post("/api/client-error")
 async def client_error(request: Request):
     """Sink for browser-side failures invisible on mobile (no devtools) — mic denial, ws
@@ -3013,14 +3024,7 @@ async def client_error(request: Request):
     Caps the body so a huge report can't balloon daemon memory (fields are re-capped in
     telemetry). Best-effort: a malformed/oversized report is dropped with the right status,
     never raised past here — reporting an error must not itself become an error."""
-    # Accumulate the stream up to the cap and abort the moment it's exceeded — never
-    # buffer the whole body first (request.body() would, and a chunked / Content-Length-
-    # less client could balloon memory past the cap before any check ran).
-    raw = b""
-    async for chunk in request.stream():
-        raw += chunk
-        if len(raw) > CLIENT_ERROR_MAX_BYTES:
-            raise HTTPException(413, "client-error report too large")
+    raw = await _bounded_body(request, CLIENT_ERROR_MAX_BYTES, "client-error report too large")
     try:
         body = ClientErrorBody.model_validate_json(raw)
     except Exception:  # noqa: BLE001 - a malformed report is a 400, not a 500
@@ -3059,6 +3063,15 @@ class ParsePasteBody(BaseModel):
     include_text_only: bool = False
 
 
+async def _parse_paste_body(request: Request) -> ParsePasteBody:
+    # Four bytes a character: the longest in UTF-8, and room for JSON's escapes.
+    raw = await _bounded_body(request, 4 * fetch_image.MAX_HTML_CHARS, "pasted HTML too large")
+    try:
+        return ParsePasteBody.model_validate_json(raw)
+    except ValidationError:
+        raise HTTPException(422, "invalid paste") from None
+
+
 async def _wait_disconnect(request: Request) -> None:
     while (await request.receive()).get("type") != "http.disconnect":
         pass
@@ -3085,7 +3098,8 @@ async def _run_until_disconnect(request: Request, coro):
 
 
 @app.post("/api/parse-paste")
-async def parse_paste(body: ParsePasteBody, request: Request, response: Response):
+async def parse_paste(body: Annotated[ParsePasteBody, Depends(_parse_paste_body)],
+                      request: Request, response: Response):
     """Extract ordered text and raster-image URLs from clipboard HTML via stdlib html.parser."""
     if len(body.html) > fetch_image.MAX_HTML_CHARS:
         raise HTTPException(413, "pasted HTML too large")

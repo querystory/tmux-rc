@@ -306,6 +306,20 @@ def test_server_routes_headers_origin_disconnect_and_parse_paste(monkeypatch):
                        headers={"Origin": "https://evil.example.com"}).status_code == 403
     huge = "a" * (fetch_image.MAX_HTML_CHARS + 1)
     assert client.post("/api/parse-paste", json={"html": huge}).status_code == 413
+    assert client.post("/api/parse-paste", json={"html": 1}).status_code == 422
+
+    # An endless body is refused at the cap, not buffered whole first.
+    reads = 0
+
+    async def endless():
+        nonlocal reads
+        reads += 1
+        return {"type": "http.request", "body": b"a" * 2**20, "more_body": True}
+
+    with pytest.raises(server.HTTPException) as too_large:
+        asyncio.run(server._parse_paste_body(Request({"type": "http", "method": "POST"}, endless)))
+    assert too_large.value.status_code == 413
+    assert reads == 4 * fetch_image.MAX_HTML_CHARS // 2**20 + 1
 
     started, cancelled = asyncio.Event(), asyncio.Event()
 
@@ -416,6 +430,15 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
         {"src": "https://cdn.example.org/p.png?v=a/", "alt": ""},
     ]
     assert fetch_image.parse_paste_html("<p>No images here</p>") == []
+    # Inline white-space decides whether line breaks and indents are kept, and is inherited.
+    for style, kept in (("white-space: pre-wrap", True), ("white-space-collapse: preserve", True),
+                        ("white-space: normal", False)):
+        styled = f'<div style="{style}"><span>if a:\n  b</span></div>'
+        assert fetch_image.parse_paste_html(styled, include_text_only=True) == [
+            {"text": "if a:\n  b" if kept else "if a: b"},
+        ]
+    collapsed_pre = '<pre style="white-space: normal">a\n  b</pre>'
+    assert fetch_image.parse_paste_html(collapsed_pre, include_text_only=True) == [{"text": "a b"}]
     cid = fetch_image.parse_paste_html(
         '<p>Hello</p><img src="cid:part1" alt="pic">', include_text_only=True,
     )

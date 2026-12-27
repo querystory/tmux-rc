@@ -302,5 +302,30 @@ test("pasting text + images in Chromium decodes real images and survives sidebar
     }));
     assert.match(handed.text, /From sidebar/);
     assert.deepEqual(handed.chips, ["handoff.png"]);
+
+    // 3. Trackers found out only once loaded give their slots to later images, up to the limit
+    // of 16 files (one is already attached).
+    await page.unroute("**/api/fetch-image");
+    await page.route("**/api/fetch-image", (route) => {
+      const tiny = route.request().postDataJSON().url.includes("tracker");
+      return route.fulfill({
+        status: 200, contentType: "image/png", body: REAL_PNG_BYTES,
+        headers: { "x-image-width": tiny ? "1" : "8", "x-image-height": tiny ? "1" : "8" },
+      });
+    });
+    const imgs = (name, n) => Array.from({ length: n }, (_, i) => `<img src="https://cdn.example.org/${name}${i}.png">`).join("");
+    const chips = () => page.locator("#reply img.attach-chip").evaluateAll((all) => all.map((i) => i.alt));
+    const settled = () => page.waitForFunction(() => !document.querySelector("#reply .attach-chip.loading"));
+    await dispatchPaste("#reply", { html: `${imgs("tracker", 20)}${imgs("chart", 17)}` });
+    await settled();
+    assert.deepEqual(await chips(), [...Array.from({ length: 15 }, (_, i) => `chart${i}.png`), "handoff.png"]);
+    assert.match(await page.textContent("#notice"), /At most 16 files/);
+
+    // 4. A paste the server could not parse keeps its plain text and says so.
+    await page.route("**/api/parse-paste", (route) => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+    await dispatchPaste("#reply", { html: `<p>Kept</p>${imgs("lost", 1)}`, plain: "Kept words" });
+    await settled();
+    assert.match(await page.textContent("#reply"), /Kept words/);
+    assert.match(await page.textContent("#notice"), /Some of that paste could not be read/);
   } finally { await api.close(); }
 });

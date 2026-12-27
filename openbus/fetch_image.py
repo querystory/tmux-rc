@@ -269,6 +269,12 @@ _LINE_TAGS = frozenset({
     "div", "li", "tr", "table", "section", "article", "header",
     "footer", "figure", "figcaption", "dt", "dd", "ul", "ol",
 })
+# Inline white-space (or white-space-collapse, which Chrome copies) -> whether it is kept.
+_KEEPS_SPACE = {
+    **dict.fromkeys(("pre", "pre-wrap", "pre-line", "break-spaces",
+                     "preserve", "preserve-breaks"), True),
+    **dict.fromkeys(("normal", "nowrap", "collapse"), False),
+}
 _DATA_MIMES = frozenset({
     "data:image/png", "data:image/jpeg", "data:image/jpg", "data:image/webp", "data:image/gif",
 })
@@ -482,7 +488,8 @@ class _PasteParser(HTMLParser):
             if len(self.stack) >= MAX_HTML_DEPTH:
                 raise FetchImageError(413, "pasted HTML too deeply nested")
             foreign = tag in ("svg", "math") or (bool(self.stack) and self.stack[-1][3])
-            in_pre = self._in_pre() or tag == "pre"
+            space = styles.get("white-space-collapse") or styles.get("white-space")
+            in_pre = _KEEPS_SPACE.get(space, self._in_pre() or tag == "pre")
             self.stack.append([tag, hide, in_pre, foreign and tag not in _SVG_HTML_POINTS, 0])
 
     def handle_startendtag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
