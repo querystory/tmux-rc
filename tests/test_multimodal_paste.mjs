@@ -56,13 +56,13 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
   } finally { globalThis.atob = origAtob; }
 
   // Canceled queued decode (including abort right after handoff) never blocks the next waiter.
-  const origBitmap = globalThis.createImageBitmap;
-  let releaseBmp, bmps = 0, checks = 0;
-  const bmpGate = new Promise((r) => { releaseBmp = r; });
-  globalThis.createImageBitmap = async () => {
-    bmps++;
-    if (bmps === 1) await bmpGate;
-    return { width: 8, height: 8, close() {} };
+  const origImage = globalThis.Image;
+  let releaseImg, imgs = 0, checks = 0, size = 8;
+  const imgGate = new Promise((r) => { releaseImg = r; });
+  globalThis.Image = class {
+    get naturalWidth() { return size; }
+    get naturalHeight() { return size; }
+    set src(_url) { (++imgs === 1 ? imgGate : Promise.resolve()).then(() => this.onload()); }
   };
   try {
     const first = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`);
@@ -70,12 +70,15 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
     const postHandoffAbort = { get aborted() { return ++checks > 2; }, addEventListener() {}, removeEventListener() {} };
     const second = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`, { signal: postHandoffAbort });
     const third = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`);
-    releaseBmp();
+    releaseImg();
     await first;
     await assert.rejects(second, /aborted/);
     await third;
-    assert.equal(bmps, 2);
-  } finally { globalThis.createImageBitmap = origBitmap; }
+    assert.equal(imgs, 2);
+    // Few bytes can hold too many pixels to draw.
+    size = 7000;
+    await assert.rejects(fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`), (err) => err.status === 413);
+  } finally { globalThis.Image = origImage; }
 
   const escaped = await fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64.replace(/=/g, "%3D")}`, {
     measure: async () => ({ w: 8, h: 8 }),

@@ -8,13 +8,14 @@ const ZW = /\u200B/g;
 const spacer = () => document.createTextNode("\u200B");
 export const MAX_FILES = 16; // matches server.py request.form(max_files=16)
 const MAX_FILE_BYTES = 50 * 2 ** 20;
+const MAX_PIXELS = 40_000_000; // matches fetch_image.py
 const PASTE_CONCURRENCY = 4;
 const PASTE_CANDIDATES = 64; // images one paste may try, some of them trackers to skip
 const FETCH_TIMEOUT_MS = 15000;
 const MIME_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
 const normMime = (raw) => { const m = (raw || "").split(";")[0].trim().toLowerCase(); return m === "image/jpg" ? "image/jpeg" : m; };
 const httpErr = (msg, status) => Object.assign(new Error(msg), status ? { status } : null);
-// Shared concurrency gates across pastes: bounds daemon fetches and serializes browser decodes.
+// Shared concurrency gates across pastes: bounds daemon fetches and serializes image measuring.
 function semaphore(limit) {
   let active = 0; const wait = [];
   const release = () => {
@@ -144,12 +145,21 @@ export async function parsePasteHtml(html, { includeTextOnly = false, signal, fe
     return body.parts;
   } finally { req.done(); }
 }
+// An <img> knows its size from the header; its pixels are decoded only once it is drawn.
 async function measureImage(blob, signal) {
-  if (typeof createImageBitmap !== "function") return null;
+  if (typeof Image !== "function") return null;
   return decodeGate(async () => {
-    const bmp = await createImageBitmap(blob);
-    try { return { w: bmp.width, h: bmp.height }; } finally { bmp.close?.(); }
+    const img = new Image(), url = URL.createObjectURL(blob);
+    try {
+      await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = () => reject(httpErr("invalid image")); img.src = url; });
+      return { w: img.naturalWidth, h: img.naturalHeight };
+    } finally { URL.revokeObjectURL(url); }
   }, signal);
+}
+// Whether to skip an image as a tracking pixel; one too big to draw safely is refused.
+function isTracker(dims) {
+  if (dims && dims.w * dims.h > MAX_PIXELS) throw httpErr("image too large", 413);
+  return !!dims && (dims.w <= 2 || dims.h <= 2);
 }
 async function readBoundedBlob(res, maxBytes, type = "") {
   if (Number(res.headers?.get?.("content-length") || 0) > maxBytes) {
@@ -224,8 +234,7 @@ function decodeDataBlob(src, maxBytes) {
 export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin = globalThis.location?.origin || "", maxBytes = MAX_FILE_BYTES, timeout = FETCH_TIMEOUT_MS, measure = measureImage } = {}) {
   if (/^data:/i.test(src)) {
     const { blob, mime } = decodeDataBlob(src, maxBytes);
-    const dims = await measure(blob, signal);
-    if (dims && (dims.w <= 2 || dims.h <= 2)) return { skip: true };
+    if (isTracker(await measure(blob, signal))) return { skip: true };
     return { file: new File([blob], imageName(src, mime), { type: mime }) };
   }
   let direct = false;
@@ -252,10 +261,7 @@ export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin 
     const blob = await readBoundedBlob(res, maxBytes, headerMime);
     const mime = headerMime || normMime(blob.type);
     if (!MIME_EXT[mime]) throw httpErr("unsupported image type");
-    if (!w || !h) {
-      const dims = await measure(blob, req.signal);
-      if (dims && (dims.w <= 2 || dims.h <= 2)) return { skip: true };
-    }
+    if ((!w || !h) && isTracker(await measure(blob, req.signal))) return { skip: true };
     return { file: new File([blob], imageName(src, mime), { type: mime }) };
   } finally { req.done(); }
 }
