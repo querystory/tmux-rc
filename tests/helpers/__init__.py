@@ -3,6 +3,7 @@ The fixtures among them are in conftest.py."""
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -58,14 +59,17 @@ def executable(path, text):
 
 def close_panes(name):
     """Close every pane on a test's own socket (conftest's fresh_socket); the last one takes
-    the server with it. One that doesn't answer fails the test. (No kill-server, even here: see
-    AGENTS.md.)"""
-    tmux = ["tmux", "-L", name]
-    panes = subprocess.run([*tmux, "list-panes", "-a", "-F", "#{pane_id}"],
-                           capture_output=True, text=True, check=False, timeout=10).stdout.split()
-    for pane in panes:
-        subprocess.run([*tmux, "kill-pane", "-t", pane], check=False, capture_output=True,
-                       timeout=10)
+    the server with it. Fails the test unless each closed or was already gone. (No kill-server,
+    even here: see AGENTS.md.)"""
+    def tmux(*args):
+        done = subprocess.run(["tmux", "-L", name, *args], capture_output=True, text=True,
+                              check=False, timeout=10)
+        assert not done.returncode or re.search(
+            "no server running|No such file|can't find pane|server exited|lost server",
+            done.stderr), done.stderr
+        return done.stdout.split()
+    for pane in tmux("list-panes", "-a", "-F", "#{pane_id}"):
+        tmux("kill-pane", "-t", pane)
 
 
 def admit(middleware, headers, **scope):
