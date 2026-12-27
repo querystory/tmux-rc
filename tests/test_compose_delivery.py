@@ -230,7 +230,7 @@ def test_a_failed_draft_says_whether_any_of_it_was_typed(client, monkeypatch, ev
     assert events == ["before"]
     del error.typed
     if isinstance(error, tmux.PaneChangedError):
-        refused = client.post("/api/panes/%1/compose", files=[image])
+        refused = client.post("/api/panes/%1/compose", files=[("text", (None, "")), image])
         assert refused.json()["detail"] == {"message": tmux.AT_PASSWORD, "typed": False}
     else:  # the first segment's own failure can't tell
         with pytest.raises(RuntimeError):

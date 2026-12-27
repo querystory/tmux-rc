@@ -1119,7 +1119,7 @@ async function findMaker(href) {
   shotChip(true); useMaker(to);
 }
 function useMaker(to) {
-  if (!viewerDrafts.has(to.folder)) viewerDrafts.set(to.folder, new Composer(() => { text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
+  if (!viewerDrafts.has(to.id)) viewerDrafts.set(to.id, new Composer(() => { text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
 }
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
@@ -1154,7 +1154,7 @@ const viewerShot = () => $("viewer-shot").getAttribute("aria-pressed") === "true
 const viewerKey = (p) => `${p.pane_id}@${p.birth}`; // a pane recycled under its id is another agent
 const viewerPane = () => panes.find((p) => p.pane_id === viewerTo?.pane && p.birth === viewerTo.birth);
 // Why Send can't go now ("" when it can): the greyed look and what a tap on it says.
-const viewerWhy = (p) => moving ? "Checking where this page goes…" : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : !viewerDrafts.get(viewerTo.folder).segments().length ? "Nothing to send yet." : "";
+const viewerWhy = (p) => moving ? "Checking where this page goes…" : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : !viewerDrafts.get(viewerTo.id).segments().length ? "Nothing to send yet." : "";
 function paintViewerForm() {
   const p = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
@@ -1164,13 +1164,13 @@ function paintViewerForm() {
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
   const frame = $("scratch-viewer").querySelector("iframe"), quote = p && !p.secret && frame?.quote;
   $("viewer-quote").hidden = !quote; text($("viewer-quote"), `Quote ${quote}`);
-  const value = viewerDrafts.get(viewerTo.folder), { editor } = value;
+  const value = viewerDrafts.get(viewerTo.id), { editor } = value;
   if (!p && !value.segments().length) return form.querySelector("#viewer-reply")?.remove(); // no pane found: the chip picks one
   if (!form.contains(editor)) { form.querySelector("#viewer-reply")?.remove(); $("viewer-send").before(editor); }
+  editor.contentEditable = String(!p?.secret); // a password goes in the pane's own field, never here
   if (!p) return; // it closed: its unsent message waits for the next pick
   editor.dataset.placeholder = "Message…"; editor.setAttribute("aria-label", `Message ${paneWhere(p)}`); // the chip above names it
   $("viewer-to").href = "#" + formatHash({ pane: p.pane_id }); // the pane it goes to, a tap away
-  editor.contentEditable = String(!p.secret); // a password goes in the pane's own field, never here
   $("viewer-send").setAttribute("aria-disabled", String(!!viewerWhy(p)));
   // Last, so the size is the frame's beside the finished box (read now, it lays out).
   if (frame?.clientHeight && !document.documentElement.classList.contains("editing")) viewerSize = `${frame.clientWidth}x${frame.clientHeight}`;
@@ -1179,7 +1179,7 @@ function paintViewerForm() {
 // agent finds the sentence by its words, so nothing else about it is kept.
 $("viewer-quote").onclick = () => {
   const frame = viewer.querySelector("iframe"); // a reload since may have dropped it
-  if (frame?.quote) viewerDrafts.get(viewerTo.folder).insert(document.createTextNode(frame.quote));
+  if (frame?.quote) viewerDrafts.get(viewerTo.id).insert(document.createTextNode(frame.quote));
   if (frame) frame.quote = "";
   paintViewerForm();
 };
@@ -1195,9 +1195,9 @@ $("viewer-form").onsubmit = async (event) => {
   moving = null;
   if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
-  const value = viewerDrafts.get(viewerTo.folder), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
+  const value = viewerDrafts.get(viewerTo.id), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // Only on the visit it was sent from, and "Sent" not over a next draft typed meanwhile.
-  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent || value.segments().length ? "" : "Sent"); // a failure: the notice says it
+  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent ? $("viewer-notice").textContent : value.segments().length ? "" : "Sent"); // a failure's notice stays by its draft when another notice takes the bar
 };
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();

@@ -3306,7 +3306,7 @@ def _deliver_composer(pane_id: str, expected_pid: str, segments: list) -> str | 
                     tmux.send_keys(pane_id, segment, enter=False, expected_pid=identity, paste=True)
                 else:
                     mode = _deliver_image(pane_id, *segment, identity)
-                typed = True
+                typed = typed or segment != ""
             tmux.check_pane(pane_id, identity)
             tmux.send_keys(pane_id, "", enter=True, expected_pid=identity)
         except Exception as error:
@@ -3507,8 +3507,9 @@ if _scratch_dir:
     @app.get("/api/scratch/{name}/pane")
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
-        composer. And its title and icon, for the viewer's bar and the tab; an archived
-        folder's are all it has."""
+        composer, whose draft is kept by `id`, this very folder and no later one of its name.
+        And its title and icon, for the viewer's bar and the tab; an archived folder's are
+        all it has."""
         root = Path(_scratch_dir)
         if archived:  # a live folder may have its name since
             page = scratch.named(scratch.archive(root), name) or {}
@@ -3519,7 +3520,7 @@ if _scratch_dir:
         page = scratch.named(root, name) or scratch.named(scratch.archive(root), name) or {}
         return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
                 "about": scratch.about(root, name), "title": page.get("title"),
-                "icon": page.get("icon")}
+                "icon": page.get("icon"), "id": page.get("inode")}
 
     @app.get("/api/scratch/{name}/version")
     def scratch_version(name: str, archived: bool = False) -> dict:
