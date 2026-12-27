@@ -2655,6 +2655,7 @@ class Watcher:
         read = self._prev_fp.pop(pane_id, None)
         time.sleep(max(0.0, captured + CONFIRM_SECONDS - time.monotonic()))
         recapture = tmux.capture_pane(pane_id, mark_dim=True)
+        self._looked[pane_id] = time.monotonic()  # a batch from before it is older
         if self.frame_fp(recapture, state.get("question")) == state["frame"]:
             if read is not None:
                 self._prev_fp[pane_id] = read

@@ -180,3 +180,20 @@ def test_the_recapture_waits_from_the_end_of_a_slow_batch(monkeypatch, batched):
     _tick(w)
     assert slept == [pytest.approx(1.2)]
     assert alone == ["%1"] * (1 if batched else 2)  # the recapture; alone, the read too
+
+
+def test_a_batch_from_before_the_recapture_is_read_again(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(W.time, "monotonic", lambda: clock[0])
+    w = _harness(monkeypatch, ["working", "menu", "menu", "menu, read alone"], [WORK, ASK])
+    _tick(w)
+    monkeypatch.setattr(W.time, "sleep", lambda _s: clock.__setitem__(0, 100.6))
+    _tick(w)  # the menu, confirmed by a recapture at 100.6
+    batch = ("before the menu", 0.0, 100.3, 100.4, w.pane_input_generation("%1"))
+
+    class Waves:  # taken during the confirmation, held up by the pane's lock
+        def take(self, _pane_id):
+            return batch
+    w._waves = Waves()
+    _tick(w)
+    assert W._snap_text(w.snapshots["%1"][-1]) == "menu, read alone"
