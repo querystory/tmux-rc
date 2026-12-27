@@ -784,8 +784,8 @@ def test_an_agy_turn_is_live_as_its_own_conversation_list_says(tmp_path, monkeyp
             os.setsid()
             fcntl.ioctl(tty, termios.TIOCSCTTY, 0)
         # The shell outlives its front job only to end and reap the suspended one.
-        jobs = f"set -m; {job('back')} & {job('front')}; kill -9 $!; wait"
-        p = subprocess.Popen(["sh", "-c", jobs],
+        jobs = f"set -m; {job('back')} & b=$!; {job('front')}; kill -9 $b; wait -f $b"
+        p = subprocess.Popen(["bash", "-c", jobs],
                              env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]},
                              stdin=tty, stdout=tty, stderr=tty,
                              preexec_fn=lead)  # noqa: PLW1509 (no threads; only the child can take a terminal)
