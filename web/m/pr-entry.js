@@ -23,7 +23,7 @@ export const lastFetched = (p) => p.stale ? `last ${span(Date.now() / 1000 - p.s
 const WORDS = { Complexity: { lower: "Simpler", higher: "More complex" }, Irreversible: { yes: "Can't be undone" },
   LLM: { cheaper: "AI cost down", costlier: "AI cost up", mixed: "AI cost mixed" }, Performance: { better: "Faster", worse: "Slower", mixed: "Speed mixed" } };
 const GOOD = ["Simpler", "AI cost down", "Faster"];
-export const chips = (p) => [...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [p.held.kind === "later" ? "Later" : "Held"] : []];
+export const chips = (p) => [...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []];
 // How little it touches.
 export function footprint({ files, areas }) {
   const named = areas.length > 3 ? [...areas.slice(0, 3), `${areas.length - 3} more`] : areas;
@@ -75,6 +75,8 @@ function effects({ impact }) {
   const quiet = impact.lines.filter((l) => ["none", "same"].includes(l.word));
   return `${impact.lines.filter((l) => !quiet.includes(l)).map((l) => `<p><b>${esc(l.name)}: ${esc(l.word)}</b> ${esc(l.why)}</p>`).join("")}<p class="muted">${esc([...quiet.map((l) => `${l.name}: ${l.word}${l.name === "Irreversible" ? " found" : ""}`), ...impact.older ? ["judged on an older commit"] : []].join(" · "))}</p>`;
 }
+// What its author chose without asking, from the description (pr_export.decided).
+const decisions = ({ decided }) => decided?.length ? `<p><b>Decided without asking</b></p><ul class="pr-decided">${decided.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : "";
 const screens = (p) => p.moved === 0 ? '<p class="muted">No visual change</p>' : `${p.shots.map((shot) =>
   `<details class="pr-shot" data-k="${esc(shot[0])}"><summary><span>${pair(shot).map((side) => img(p, side, shot[0], 1)).join("")}</span>${esc(shot[0].replaceAll("-", " "))}</summary>${shot[1].includes("diff") ? img(p, "diff", shot[0], 1) : ""}</details>`).join("")}${p.moved > p.shots.length ? `<p class="muted">${p.moved - p.shots.length} more screenshots changed</p>` : ""}`;
 const FAILED = '<p class="muted">Its changes couldn\'t be read. Close it and open it again.</p>';
@@ -103,7 +105,7 @@ export function setupPrEntries({ request, html, text, repaint }) {
     if (!isOpen) return row;
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
-    return `${row}<div class="pr-body">${checks(p, words)}${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${screens(p)}${files(p)}
+    return `${row}<div class="pr-body">${checks(p, words)}${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${decisions(p)}${screens(p)}${files(p)}
       <p class="muted">${p.review ? "" : `<b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · `}${link}</p></div>`;
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws
@@ -163,5 +165,5 @@ export function setupPrEntries({ request, html, text, repaint }) {
   }
   // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
   const forget = () => { for (const had of known.values()) had.until = 0; repaint(); };
-  return { paint, at, forget, states: (s) => { words = s; } };
+  return { paint, at, forget, reveal: (fold) => open.add(fold), states: (s) => { words = s; } };
 }
