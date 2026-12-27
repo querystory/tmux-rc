@@ -86,8 +86,10 @@ pace. It is cut from the digest the page is drawn from, so the two cannot disagr
 card gives the verdict three lines: the model is told the length that fits, and the card
 cuts a longer one there, because the daily page a tap away has it whole.
 
-The Needs you panel closes with how long agents waited on the user yesterday, summed from
-the [ask log](ask-log.md). It is arithmetic over recorded times, so it is a rule, and the
+The Needs you panel closes with how long agents waited on the user in the last day, summed
+from the [ask log](ask-log.md): each ask open in that day counts the part of its wait inside
+it, so a long wait that ended this morning is not lost. Without the history database the
+line is left out and the rest of the digest still publishes. It is arithmetic over recorded times, so it is a rule, and the
 model never sees it.
 
 ## Scoring a model against a hand-written digest

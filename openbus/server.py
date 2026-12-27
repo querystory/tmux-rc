@@ -1564,16 +1564,19 @@ def _redrawn(pane_id: str, before: str) -> bool:
 
 def _is_reply(w, pane_id: str, body: SendBody) -> bool | str:
     """Whether these keys reply to the pane, which wakes a snoozed one even if the agent
-    ignores them: a menu answer, a submitted draft, an Enter, or a walk's select. Typing
-    and a walk's other steps do not."""
-    if body.question:  # the menu key it picks: the ask log keeps which
-        return body.keys
+    ignores them: a menu answer or one of its keys pressed in the terminal (then the key
+    itself, which the ask log keeps), a submitted draft, an Enter, or a walk's select.
+    Typing and a walk's other steps do not."""
+    q = next((s.get("question") for s in getattr(w, "states", ())
+              if s.get("pane_id") == pane_id), None)
+    q = q if isinstance(q, dict) else {}
+    if body.question:
+        return push.chosen(q, body.keys) or True
     if body.literal:  # only typed text gets the Enter (tmux.send_keys)
-        return body.enter
+        return body.enter or push.chosen(q, body.keys) or False
     if body.picker is None:
         return body.keys in ("Enter", "KPEnter", "C-m")
-    q = next((s.get("question") for s in w.states if s.get("pane_id") == pane_id), None)
-    keymap = q.get("keymap") if isinstance(q, dict) else None
+    keymap = q.get("keymap")
     return isinstance(keymap, dict) and body.keys == keymap.get("select")
 
 

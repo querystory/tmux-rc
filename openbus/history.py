@@ -310,11 +310,12 @@ def _hash_inventory_payloads(db) -> None:
 def _add_asks(db) -> None:
     # One row per Needs-you ask: when it came and ended, and whether the answer went from
     # tmux-rc. Its words stay in the agent's transcript; see docs/design/ask-log.md.
-    db.execute("CREATE TABLE asks (uid TEXT NOT NULL, ask_id TEXT NOT NULL, session TEXT, "
-               "cwd TEXT, prs TEXT, asked REAL NOT NULL, ended REAL, "
-               "here INTEGER NOT NULL DEFAULT 0, option TEXT)")
-    db.execute("CREATE INDEX asks_by_time ON asks(asked)")
-    db.execute("CREATE INDEX asks_open ON asks(uid) WHERE ended IS NULL")
+    # Idempotent: a deferred payload hash runs it out of turn (History._migrate).
+    db.execute("CREATE TABLE IF NOT EXISTS asks (uid TEXT NOT NULL, server TEXT NOT NULL, "
+               "ask_id TEXT NOT NULL, session TEXT, cwd TEXT, prs TEXT, asked REAL NOT NULL, "
+               "ended REAL, here INTEGER NOT NULL DEFAULT 0, option TEXT)")
+    db.execute("CREATE INDEX IF NOT EXISTS asks_by_time ON asks(asked)")
+    db.execute("CREATE INDEX IF NOT EXISTS asks_open ON asks(uid) WHERE ended IS NULL")
 
 
 MIGRATIONS = (_create_base, _add_valid_until, _widen_states, _compress_snapshots,
@@ -396,6 +397,7 @@ class History:
                     [(self.path.resolve().parent, self.path.stat().st_size)],
                     "history payload hash migration",
                 ):
+                    _add_asks(db)  # owes nothing to the rebuild, so it need not wait for it
                     break
                 step(db)
                 ran_hash = has_rows
@@ -572,19 +574,25 @@ class History:
             db.executemany("INSERT INTO pane_snoozes VALUES (?, ?, ?, ?)",
                            [(u, *row) for u, row in rows.items() if row])
 
-    def open_asks(self, server: str) -> dict[str, str]:
-        """{uid: ask_id} of this server's asks not yet ended, read once at startup."""
+    def open_asks(self, server: str, alive) -> dict[str, str]:
+        """{uid: ask_id} of this server's asks not yet ended, read once at startup. Those of
+        a server not `alive(server)` end when pane history last saw anything, as near to
+        when their panes went as is known."""
         with self.connect() as db:
+            open_on = db.execute("SELECT DISTINCT server FROM asks WHERE ended IS NULL")
+            gone = [(s,) for (s,) in open_on if s != server and not alive(s)]
+            db.executemany("UPDATE asks SET ended=max(asked, coalesce((SELECT max(last_seen) FROM "
+                           "snapshot_intervals), asked)) WHERE ended IS NULL AND server=?", gone)
             return dict(db.execute("SELECT uid, ask_id FROM asks WHERE ended IS NULL "
-                                   "AND substr(uid, 1, ?) = ?", (len(server) + 1, f"{server}:")))
+                                   "AND server=?", (server,)))
 
     def record_asks(self, ended: list[str], asked: list[dict], now: float) -> None:
         """End the open ask of each uid in `ended`, then open each of `asked`."""
         with self.connect() as db:
             db.executemany("UPDATE asks SET ended=? WHERE uid=? AND ended IS NULL",
                            [(now, u) for u in ended])
-            db.executemany("INSERT INTO asks(uid, ask_id, session, cwd, prs, asked) VALUES "
-                           "(:uid, :ask_id, :session, :cwd, :prs, :asked)", asked)
+            db.executemany("INSERT INTO asks(uid, server, ask_id, session, cwd, prs, asked) "
+                           "VALUES (:uid, :server, :ask_id, :session, :cwd, :prs, :asked)", asked)
 
     def answered_here(self, uid: str, option: str | None) -> None:
         """The pane's open ask got a reply from tmux-rc: a menu answer names its key."""
@@ -593,11 +601,11 @@ class History:
                        "WHERE uid=? AND ended IS NULL", (option, uid))
 
     def asks(self, since: float, until: float) -> list[dict]:
-        """Asks that came in this span, oldest first; an open one has no `ended`."""
+        """Asks open at any time in this span, oldest first; an open one has no `ended`."""
         with self.connect() as db:
             db.row_factory = sqlite3.Row
-            rows = db.execute("SELECT * FROM asks WHERE asked BETWEEN ? AND ? ORDER BY asked",
-                              (since, until)).fetchall()
+            rows = db.execute("SELECT * FROM asks WHERE asked <= ? AND coalesce(ended, ?) >= ? "
+                              "ORDER BY asked", (until, until, since)).fetchall()
         return [{**dict(r), "prs": json.loads(r["prs"] or "[]")} for r in rows]
 
     def record_usage(self, rows: list[tuple]) -> None:

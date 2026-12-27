@@ -564,6 +564,18 @@ def option_keys(question: dict, index: int) -> str:
     return option
 
 
+def chosen(question: dict, keys: str) -> str | None:
+    """`keys` if they are one of the question's one-key choices (a menu digit, a key), the
+    only input the ask log keeps: never a reply's words."""
+    if question.get("answer_style") not in ONE_KEY:
+        return None
+    for index in range(len(question.get("options") or ())):
+        with suppress(ValueError, LookupError, TypeError):
+            if option_keys(question, index) == keys:
+                return keys
+    return None
+
+
 PUSH_BODY_MAX = 400
 
 
@@ -670,11 +682,10 @@ class PushManager:
             raise ValueError("the pane received newer input")
         question, birth = held_question(self.watcher, issued["pane_id"], issued["fingerprint"])
         keys = option_keys(question, option_index)
-        one_key = question.get("answer_style") in ONE_KEY  # else a reply's words: not logged
         with pane_input(self.watcher, issued["pane_id"], invalidate=False,  # claim bumps
-                        reply=keys if one_key else True):
+                        reply=chosen(question, keys) or True):
             tmux.send_keys(
-                issued["pane_id"], keys, enter=not one_key,
+                issued["pane_id"], keys, enter=question.get("answer_style") not in ONE_KEY,
                 literal=True, expected_pid=birth, guard=lambda: claim_question(
                     self.watcher, issued["pane_id"], issued["fingerprint"],
                     issued["input_generation"], issued["frame"]),

@@ -12,6 +12,7 @@ import re
 import statistics
 import sys
 import time
+import urllib.error
 import urllib.request
 from collections import Counter
 from datetime import datetime
@@ -236,6 +237,10 @@ def gather(now: float) -> dict:
             return json.load(reply)
 
     panes, accounts = api("state")["panes"], api("usage")["accounts"]
+    try:  # without the history database there is no ask log, and the rest still stands
+        asks = api("history/asks?window=24h")["asks"]
+    except urllib.error.HTTPError:
+        asks = []
     names = {p["dir"]: p["name"] for p in api("accounts")["profiles"]}  # as the Usage tab says
     cwds = [p["cwd"] for p in panes if p.get("cwd")]
     trees = worktrees(cwds)
@@ -271,7 +276,7 @@ def gather(now: float) -> dict:
                   for a in accounts for w in a["windows"]
                   if w["window"] == "7d" and w.get("start")],
         "cleanup": prunable(trees, changes, cwds, now),
-        "asks": api("history/asks?window=24h")["asks"]}
+        "asks": asks}
 
 
 def sentences(text: object, repos: set[str], leaky: bool = False) -> list[str]:
@@ -294,8 +299,9 @@ def lay(reg: dict, facts: dict) -> dict:
                 "rounds": statistics.median([c["rounds"] for c in landed] or [0])}
 
     total = week(effort) or 1
-    # How long the day's answered asks waited on the user (docs/design/ask-log.md).
-    waits = [(a["ended"] - a["asked"], a["here"]) for a in facts.get("asks", ()) if a["ended"]]
+    # How long asks waited on the user in the last day, open ones too (docs/design/ask-log.md).
+    waits = [(min(a["ended"] or now, now) - max(a["asked"], now - DAY), a["here"])
+             for a in facts.get("asks", ())]
     waited = waits and {"n": len(waits), "total": sum(w for w, _ in waits),
                         "typical": statistics.median(w for w, _ in waits),
                         "here": sum(h for _, h in waits)}
@@ -469,8 +475,8 @@ def span(seconds: float) -> str:
 def waited(w: dict | list) -> str:
     if not w:
         return ""
-    return (f'<p class="pick">Agents waited on you {span(w["total"])} over {w["n"]} asks '
-            f'yesterday, {span(w["typical"])} typical; {w["here"]} answered from tmux-rc.</p>')
+    return (f'<p class="pick">Agents waited on you {span(w["total"])} over {w["n"]} asks in '
+            f'the last day, {span(w["typical"])} typical; {w["here"]} answered from tmux-rc.</p>')
 
 
 def daily(d: dict) -> str:

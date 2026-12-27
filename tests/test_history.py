@@ -563,8 +563,23 @@ def test_query_memoizes_repeated_payload_ids(tmp_path, monkeypatch):
     assert gaps
 
 
+def _statements(monkeypatch) -> list[str]:
+    """Every SQL statement history runs from here on."""
+    import sqlite3
+
+    seen, connect = [], sqlite3.connect
+
+    def traced(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        db.set_trace_callback(seen.append)
+        return db
+
+    monkeypatch.setattr(history_mod.sqlite3, "connect", traced)
+    return seen
+
+
 def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(
-        tmp_path, monkeypatch, caplog):
+        tmp_path, monkeypatch):
     import shutil
     from pathlib import Path
     from types import SimpleNamespace
@@ -577,6 +592,7 @@ def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(
     h = History(path)
     with h.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 13
+    assert h.asks(0, 700) == []  # the ask log does not wait for the deferred rebuild
     h.record([pane(activity="idle")], "s", 700)
     assert h.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
 
@@ -587,10 +603,11 @@ def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(
         shutil, "disk_usage",
         lambda _p: SimpleNamespace(free=int(path.stat().st_size * 1.5) + _SPACE_MARGIN),
     )
+    seen = _statements(monkeypatch)
     h2 = History(path)
     with h2.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
-    assert "Skipping history database VACUUM: less than" in caplog.text  # pages stay free
+    assert "VACUUM" not in seen
     assert h2.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
 
     # ":memory:" path must be a safe no-op without calling disk_usage.
@@ -625,7 +642,7 @@ def test_payload_hash_migration_succeeds_with_foreign_keys_enabled(tmp_path, mon
     assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
 
 
-def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch, caplog):
+def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch):
     import sqlite3
 
     monkeypatch.setattr(history_mod, "_has_space", lambda *_a, **_kw: True)
@@ -637,6 +654,7 @@ def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch, cap
     try:
         reader.execute("BEGIN")
         reader.execute("SELECT count(*) FROM inventory_payloads").fetchone()
+        seen = _statements(monkeypatch)
         h = History(path)
     finally:
         reader.execute("ROLLBACK")
@@ -644,7 +662,7 @@ def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch, cap
 
     with h.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
-    assert "Skipping history database VACUUM: WAL checkpoint is busy" in caplog.text
+    assert "VACUUM" not in seen
     assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
 
 

@@ -532,25 +532,57 @@ def test_live_mode_dispatch_wakes_only_on_submitted_input(
     assert not w.is_snoozed("%4")
 
 
-def test_ask_log_keeps_when_each_ask_came_and_ended_and_who_answered(tmp_path: Path):
-    """docs/design/ask-log.md: one row per ask, no words; a restart or an unread screen
-    neither repeats nor ends an ask, a reply from here marks it, and so does its key."""
+
+def test_ask_log_keeps_when_each_ask_came_and_ended_and_who_answered(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """docs/design/ask-log.md: one row per ask, no words; a restart, an unread screen or an
+    unwatched pane neither repeats nor ends an ask; a reply from here marks the ask its card
+    shows, keeping only a key that is one of its choices."""
     w, h = _watcher(tmp_path)
-    w._record_asks("srv-1", set(), 100.0)
-    with push.pane_input(w, "%4", reply="1"):  # a menu answer, sent from tmux-rc
-        pass
+    monkeypatch.setitem(server.app.state._state, "watcher", w)
+    monkeypatch.setattr(tmux, "find_pane", lambda _pid: SimpleNamespace(id="%4", pid="100"))
+    monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: None)
+    monkeypatch.setattr(tmux, "server_uid", lambda **_kw: "srv-1")
+    client = TestClient(server.app)
+
+    def send(keys: str, enter: bool) -> None:
+        assert client.post("/api/panes/%254/send",
+                           json={"keys": keys, "enter": enter, "literal": True}).status_code == 200
+
+    def rows():  # in the order they ended
+        return sorted(((r["asked"], r["ended"], r["here"], r["option"]) for r in h.asks(0, 2e9)),
+                      key=lambda r: r[1])
+
+    w._publish_states([_waiting_state()])  # a real tick logs it
+    asked = rows()[0][0]
     w = _restarted(h)
+    monkeypatch.setitem(server.app.state._state, "watcher", w)
     _show(w)
     w._record_asks("srv-1", set(), 150.0)  # the same ask, seen again by the next daemon
+    send("9", enter=False)  # pressed in the terminal, not one of its choices: no key kept
+    send("1", enter=False)  # one of its choices: kept
     _show(w, activity="running", waiting_on=None)
     w._record_asks("srv-1", {"%4"}, 160.0)  # its screen went unread: no ending yet
+    w.target = "%9"
+    w._publish_states([], record_history=False)
+    w._record_asks("srv-1", set(), 170.0)  # a pane this daemon does not watch: still open
+    w.target = None
+    _show(w, activity="running", waiting_on=None)
     w._record_asks("srv-1", set(), 200.0)
-    _show(w, prompt="Deploy staging too?")
+    _show(w, prompt="Deploy staging too?")  # answered before any tick logged it
+    send("yes, and tell me when", enter=True)
+    _show(w, prompt="Deploy staging too?", options=["Yes", "No", "Later"])  # new choices
     w._record_asks("srv-1", set(), 300.0)
-    with push.pane_input(w, "%4", reply=True):  # typed: answered here, no key kept
-        pass
     w._publish_states([], record_history=False)  # the pane closed
     w._record_asks("srv-1", set(), 400.0)
-    rows = [(r["asked"], r["ended"], r["here"], r["option"]) for r in h.asks(0, 1000)]
-    assert rows == [(100.0, 200.0, 1, "1"), (300.0, 400.0, 1, None)]
-    assert "Approve deploy?" not in json.dumps(h.asks(0, 1000))
+    assert rows()[0] == (asked, 200.0, 1, "1")
+    assert rows()[1][1:] == (300.0, 1, None) and rows()[2] == (300.0, 400.0, 0, None)
+    text = json.dumps(h.asks(0, 2e9))
+    assert "Approve deploy?" not in text and "tell me" not in text
+    assert push.chosen({"answer_style": "menu", "options": ["Yes", "No"]}, "Yes") is None
+
+    h.record_asks([], [{**h.asks(0, 2e9)[0], "uid": "old:1:%2:5", "server": "old:1",
+                        "ended": None, "asked": 500.0, "prs": "[]"}], 500.0)
+    h.record([], "srv-1", 1.9e9)  # pane history's last sight of anything
+    assert h.open_asks("srv-1", lambda _s: False) == {}  # rebooted: the old server is gone
+    assert h.asks(500, 500)[0]["ended"] == 1.9e9

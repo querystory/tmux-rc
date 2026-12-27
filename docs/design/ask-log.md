@@ -34,16 +34,34 @@ final inventory of a tick, as the pane history does, never from the progressive
 publishes during a tick, which mix old and new cards.
 
 A pane whose screen went unread this tick, or has no first reading yet after a restart,
-keeps its ask as it was. Otherwise a failed parse would end an ask that is still on
+keeps its ask as it was, and so does a pane the daemon does not watch (single-pane mode),
+whose absence from the inventory says nothing. Otherwise a failed parse would end an ask that is still on
 screen, and the next read would open it again as a new one, splitting one long wait in
 two. The open asks are read back from the database once at startup for the same reason:
-a restart does not repeat an ask the last daemon already logged.
+a restart does not repeat an ask the last daemon already logged. Open asks of a tmux
+server that is provably gone (a reboot) end when pane history last saw anything, the
+nearest known time to when their panes went; counting the downtime as waiting would make
+every overnight reboot look like hours of neglect.
+
+A new ask that replaces an open one on the same pane starts when it is first seen. The
+dashboard's waiting clock does not restart when a menu's choices change under the same
+prompt, but the ask's identity does, and reusing that clock would count the same minutes
+twice.
+
+The table owes nothing to the optional payload-hash rebuild, so on a nearly full disk,
+where that rebuild is deferred, the table is still created and the log still works.
 
 ## Why "answered here" is marked at the send, not inferred
 
 Every reply tmux-rc sends to a pane already passes one place, the input wrapper that
-ends a snooze. Marking the open ask there costs one line and is exact. Inferring it from
-the screen afterwards would need a guess about who changed it.
+ends a snooze. Marking the ask there is exact. Inferring it from the screen afterwards
+would need a guess about who changed it. The reply is tied to the ask the pane's card
+shows at that moment, and logs that ask first if the tick has not yet: a quick answer to
+a question the phone saw early must not credit the question before it, or vanish.
+
+A key counts as a choice only when it is one of the question's own one-key answers (a
+menu digit, a listed key), whether sent from the answer buttons, a push action, or the
+terminal's keyboard. Anything else counts as a reply from here with no key kept.
 
 A reply from here marks the ask but does not end it: the ask ends when the card leaves
 Needs you, so a reply the agent ignores still counts as waiting.

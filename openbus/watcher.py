@@ -500,6 +500,7 @@ class Watcher:
         self._server: str | None = None
         self._checkpointed: dict[str, tuple] = {}
         self._asks: dict[str, str] | None = None  # uid -> ask_id of its open ask (ask log)
+        self._asks_lock = threading.Lock()
         self._boot: dict[
             str, dict
         ] = {}  # pane_id -> bootstrap {summary, name, events, ts, seq}; ts/seq gate refreshes
@@ -1344,46 +1345,67 @@ class Watcher:
                 # whose parse keeps failing must not stop the whole fleet's history, which
                 # froze it for days when an idle pane's screen never changed again. Its
                 # workers are the old card's too, so none of them count as observed.
+                self._record_asks(current, unread, now)  # first: see History.open_asks
                 self.history.record([{**s, "activity": "unknown", "subagents": [], "agents": 0}
                                      if s.get("pane_id") in unread else s
                                      for s in self.states], current, births=self._birth)
-                self._record_asks(current, unread, now)
             else:
                 self._collection_failed = True
 
+    def _ask_row(self, uid: str, server: str, s: dict, now: float) -> dict:
+        """A new ask's row. One replacing an open ask starts now (the waiting clock does not
+        restart for new choices under the same prompt); else when its pane began waiting."""
+        prs = [f'{p["repo"]}#{p["number"]}' for p in s.get("prs") or ()]
+        return {"uid": uid, "server": server, "ask_id": s["ask_id"], "session": s.get("session"),
+                "cwd": s.get("cwd"), "prs": json.dumps(prs),
+                "asked": now if uid in self._asks else s.get("state_since") or now}
+
+    def _log_asks(self, ended: list[str], asked: list[dict], now: float) -> None:
+        """Write them, then mirror them in memory; under _asks_lock, open asks loaded."""
+        if ended or asked:
+            self.history.record_asks(ended, asked, now)
+        for u in ended:
+            del self._asks[u]
+        self._asks.update((a["uid"], a["ask_id"]) for a in asked)
+
     def _record_asks(self, server: str, unread: set, now: float) -> None:
         """Log each Needs-you ask as it comes and ends (docs/design/ask-log.md). A pane
-        whose screen went unread this tick keeps its ask as it was."""
+        whose screen went unread this tick keeps its ask as it was, and so does one this
+        daemon does not watch (TMUXRC_TARGET)."""
         cards = {pane_key(server, s["pane_id"], self._birth.get(s["pane_id"])): s
                  for s in self.states if s.get("pane_id")}
         read = {u: s for u, s in cards.items() if s["pane_id"] not in unread
                 and s.get("parsed_at") and s.get("parse_ok") is not False}
         try:
-            if self._asks is None:
-                self._asks = self.history.open_asks(server)
-            ended = [u for u, a in self._asks.items()
-                     if (u in read or u not in cards) and read.get(u, {}).get("ask_id") != a]
-            asked = [{"uid": u, "ask_id": s["ask_id"], "session": s.get("session"),
-                      "cwd": s.get("cwd"), "asked": s.get("state_since") or now,
-                      "prs": json.dumps([f'{p["repo"]}#{p["number"]}' for p in s.get("prs") or ()])}
-                     for u, s in read.items()
-                     if s.get("ask_id") and self._asks.get(u) != s["ask_id"]]
-            if ended or asked:
-                self.history.record_asks(ended, asked, now)
+            with self._asks_lock:
+                if self._asks is None:
+                    self._asks = self.history.open_asks(server, partial(_server_alive,
+                                                                        current=server))
+                ended = [u for u, a in self._asks.items() if read.get(u, {}).get("ask_id") != a
+                         and (u in read or (u not in cards and not self.target))]
+                asked = [self._ask_row(u, server, s, now) for u, s in read.items()
+                         if s.get("ask_id") and self._asks.get(u) != s["ask_id"]]
+                self._log_asks(ended, asked, now)
         except (OSError, sqlite3.Error):
             logger.warning("Could not log asks; retrying next tick", exc_info=True)
-            return
-        for u in ended:
-            del self._asks[u]
-        self._asks.update((a["uid"], a["ask_id"]) for a in asked)
 
     def note_reply(self, pane_id: str, option: str | None) -> None:
-        """A reply from tmux-rc reached the pane: mark its open ask, if any, answered here."""
-        if self.history is None or not self._server:
+        """A reply from tmux-rc reached the pane: mark the ask its card shows answered here,
+        logging it first if the tick has yet to."""
+        with self._publish_lock:
+            card = next((s for s in self.states if s.get("pane_id") == pane_id), {})
+        server, now = self._server, time.time()
+        if self.history is None or not server or not card.get("ask_id"):
             return
+        uid = pane_key(server, pane_id, self._birth.get(pane_id))
         try:
-            self.history.answered_here(
-                pane_key(self._server, pane_id, self._birth.get(pane_id)), option)
+            with self._asks_lock:
+                if self._asks is None:
+                    return
+                if self._asks.get(uid) != card["ask_id"]:
+                    self._log_asks([uid] * (uid in self._asks),
+                                   [self._ask_row(uid, server, card, now)], now)
+                self.history.answered_here(uid, option)
         except (OSError, sqlite3.Error):
             logger.warning("Could not log a reply", exc_info=True)
 
