@@ -221,34 +221,34 @@ test("the next question's answer in the same words and place is not the one tapp
 });
 
 test("a held press is for its own session, and an answer's for its question, but a command's outlasts a new question", { skip: !demo && "no Playwright" }, async () => {
-  let birth = "first", ask = "Is it ready?";
+  let birth = "first", ask = "Is it ready?", since = 0;
   const { api, page, asking } = await open({ ...demo.PHONE, height: 1600 }, "#filter=attention", "no-preference",
-    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, birth, offers: ["! make tea", "push"], question: { ...p.question, ask } } : p));
-  // Whether a press on it, held while `change` comes in and lifted once the hold is over, taps it.
+    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, birth, state_since: p.state_since + since, offers: ["! make tea", "push"], question: { ...p.question, ask } } : p));
+  const posts = [];
+  page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/api/panes/") && !r.url().endsWith("/select")) posts.push(decodeURIComponent(r.url()) + r.postData()); });
+  // What is sent by a press on it, held while `change` comes in and lifted once the hold is over.
   const held = async (button, change, came) => {
     await finger(button, "pointerdown");
     change();
     for (let i = 0; !await came(); i++) { assert.ok(i < 100, "never came"); await pause(50); }
     await pause(600);
-    return button.evaluate((el) => {
-      let taken = false;
-      const take = (e) => { taken = true; e.stopImmediatePropagation(); };
-      el.addEventListener("click", take, true);
-      el.dispatchEvent(new PointerEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-      el.removeEventListener("click", take, true);
-      return taken;
-    });
+    await finger(button, "click"); await pause(300);
+    return posts.splice(0).join();
   };
   try {
     const card = page.locator("#pane-list > *").filter({ has: page.locator(`a[href*="${encodeURIComponent(asking.pane_id)}"]`) });
     for (const place of [card, page.locator("#overview")]) {
       if (place !== card) await page.evaluate((id) => { location.hash = `#pane=${encodeURIComponent(id)}`; }, asking.pane_id);
-      const [send, reply] = [/^Send it$/, /^push$/].map((hasText) => place.locator("button", { hasText }));
+      since++; // no longer waiting on what the other place sent
+      const button = (hasText) => place.locator("button", { hasText }), send = button(/^Send it$/), reply = button(/^push$/);
       await reply.waitFor(); await pause(3500);
-      for (const [name, button, outlasts] of [["the command", send, true], ["the suggested reply", reply, false]]) {
-        assert.equal(await held(button, () => { birth += "+"; }, () => button.evaluate((b, birth) => b._asks.includes(`"${birth}"`), birth)), false, `${name}, to another session`); // tmux gave it the pane's id
-        assert.equal(await held(button, () => { ask += "?"; }, async () => (await place.textContent()).includes(ask)), outlasts, `${name}, the question reworded`);
-      }
+      const option = button(await place.locator("button").evaluateAll((all) => all.find((b) => b._asks?.includes("Is it ready?")).textContent)).first();
+      const another = (b) => [b, () => { birth += "+"; }, () => b.evaluate((el, birth) => el._asks.includes(`"${birth}"`), birth)]; // tmux gives the pane's id to another session
+      const reworded = (b) => [b, () => { ask += "?"; }, async () => (await place.textContent()).includes(ask)];
+      for (const b of [option, reply, send]) assert.equal(await held(...another(b)), "", `${await b.textContent()}, to another session`);
+      for (const b of [option, reply]) assert.equal(await held(...reworded(b)), "", `${await b.textContent()}, to another question`);
+      const said = await held(...reworded(send));
+      assert.ok(said.includes(asking.pane_id) && said.includes("make tea"), `the command, the question reworded, sent: ${said}`);
     }
   } finally { await api.close(); }
 });
