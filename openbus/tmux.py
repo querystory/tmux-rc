@@ -913,9 +913,16 @@ AGENT_DIRS = ("~/.local/bin", "~/.claude/local", "~/.opencode/bin", "~/.bun/bin"
 def widened(path: str) -> str:
     """`path`, then the folders it lacks of AGENT_DIRS and of the daemon's own PATH (but its
     virtualenv, as in server_env): last, so what the user's own PATH finds always wins."""
-    venv = os.path.join(os.environ.get("VIRTUAL_ENV") or sys.prefix, "bin")
-    more = [*map(os.path.expanduser, AGENT_DIRS), *os.environ.get("PATH", "").split(os.pathsep)]
-    have = {venv, *path.split(os.pathsep)}
+    # A Python outside any virtualenv shares its folder with other programs: /usr/local/bin.
+    venv = os.environ.get("VIRTUAL_ENV") or (sys.prefix if sys.prefix != sys.base_prefix else "")
+    own = os.environ.get("PATH", "").split(os.pathsep)
+    return _extended(path, [*map(os.path.expanduser, AGENT_DIRS),
+                            *(d for d in own if not venv or d != os.path.join(venv, "bin"))])
+
+
+def _extended(path: str, more: list[str]) -> str:
+    """`path`, then each folder of `more` that exists and it lacks."""
+    have = path.split(os.pathsep)
     extra = [d for d in dict.fromkeys(more) if d and d not in have and os.path.isdir(d)]
     return os.pathsep.join([path, *extra] if path else extra)
 
@@ -1041,8 +1048,9 @@ def new_session(name: str, cwd: str, command: str | list[str] | None = None, win
     `systemctl --user restart tmux-rc` would kill it along with every session in it.
     `command` (a configured launcher's) runs in the first window, as in new_window; None
     leaves tmux's default, the user's login shell. `env` is server_env() if the caller
-    already has it. `size` (columns, rows) sizes a session no client is attached to, which
-    tmux would otherwise make 80x24; it becomes the session's default-size too."""
+    already has it. On a server already running, the command gets that server's PATH, where it
+    was looked up, then `env`'s. `size` (columns, rows) sizes a session no client is attached
+    to, which tmux would otherwise make 80x24; it becomes the session's default-size too."""
     scope = []
     if os.environ.get("INVOCATION_ID"):  # set by systemd for the units it runs
         # Absolute: _run resolves argv[0] on the login shell's PATH, which may lack it.
@@ -1058,9 +1066,11 @@ def new_session(name: str, cwd: str, command: str | list[str] | None = None, win
         argv += ["-n", window]
     if size:
         argv += ["-x", str(size[0]), "-y", str(size[1])]
+    env = server_env() if env is None else env
+    if (path := _server_path()) is not None:
+        env = {**env, "PATH": _extended(path, env.get("PATH", "").split(os.pathsep))}
     try:
-        return _run([*argv, *_argv(command)], prefix=scope,
-                    env=server_env() if env is None else env).strip()
+        return _run([*argv, *_argv(command)], prefix=scope, env=env).strip()
     finally:
         _invalidate_server(_socket_key())
 

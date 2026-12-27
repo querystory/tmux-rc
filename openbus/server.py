@@ -522,18 +522,15 @@ def _unavailable(command: str, path: str | None = None, *,
         # version). That is half an answer, and half an answer here is the daemon's PATH
         # alone — the very thing that was wrong before. Not knowing is not evidence.
         return None
-    # Name WHICH PATH to widen. "Put it on the PATH" is actively misleading here: adding
-    # the directory to the daemon's unit satisfies the first lookup and silences this
-    # message without making the command runnable, because the window inherits the tmux
-    # SERVER's environment. The absolute path is the advice that cannot be misapplied.
+    # Name WHICH PATH to widen: "put it on the PATH" alone would be read as the user's
+    # current shell's. The absolute path is the advice that cannot be misapplied.
     if not daemon_path:  # no server yet: `path` is what the login shell will give it
         return (f"{words[0]} is not on your login shell's PATH, which is the PATH a new "
                 "tmux server started from here gets. Add it in your shell profile, or "
                 "give TMUXRC_LAUNCHERS an absolute path.")
-    return (f"{words[0]} is on neither the daemon's PATH nor the tmux server's. An "
-            "absolute path in TMUXRC_LAUNCHERS always works; otherwise put it on the PATH "
-            "of the shell you start tmux FROM — the window inherits the server's "
-            "environment, so widening the daemon's alone would only hide this message.")
+    return (f"{words[0]} is not on the tmux server's PATH, the daemon's, or in a folder agents "
+            "usually install to. An absolute path in TMUXRC_LAUNCHERS always works; otherwise "
+            "link it into ~/.local/bin, or put it on the PATH of the shell you start tmux FROM.")
 
 
 def _launcher(e: dict) -> dict:
@@ -2365,8 +2362,8 @@ def new_session(body: NewSessionBody, request: Request):
         # greys that launcher out, which a mistyped directory must not do.
         refuse(422, f"{body.cwd} is not a directory")
     # With no server yet, the launcher will run under exactly the PATH new_session gives
-    # the server it starts — a known answer, and the only one: the daemon's own PATH
-    # (its virtualenv included) is not inherited, so it must not vouch for the command.
+    # the server it starts — a known answer, and the only one: the daemon's virtualenv is
+    # not inherited, so the daemon's own PATH must not vouch for the command.
     # One login-shell probe per request, shared by the preflight and the server start.
     env, running = tmux.server_env(), tmux.server_running()
     path = tmux.server_path() if running else env.get("PATH", "")

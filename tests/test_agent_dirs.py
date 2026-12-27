@@ -41,6 +41,36 @@ def test_widened_only_adds_folders_that_exist_and_adds_them_last(local, monkeypa
     assert T.widened("") == f"{local}:/bin"  # no empty entry, which would mean the current folder
 
 
+def test_only_a_virtualenvs_own_folder_is_left_out(monkeypatch, tmp_path):
+    ours = tmp_path / "bin"
+    ours.mkdir()
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    monkeypatch.setenv("PATH", f"{ours}:/bin")
+    monkeypatch.setattr(T.sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(T.sys, "base_prefix", "/elsewhere")
+    assert T.widened("/usr/bin") == "/usr/bin:/bin"
+    monkeypatch.setattr(T.sys, "base_prefix", str(tmp_path))  # no virtualenv: Python's own
+    assert T.widened("/usr/bin") == f"/usr/bin:{ours}:/bin"
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path))  # one that agents install to stays
+    monkeypatch.setattr(T, "AGENT_DIRS", (str(ours),))
+    assert T.widened("/usr/bin") == f"/usr/bin:{ours}:/bin"
+
+
+def test_a_new_session_runs_what_the_running_server_finds(local, private_tmux, tmp_path):
+    """Looked up on the running server's PATH, so run on it, before the login shell's."""
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    executable(mine / "claude",
+               f'#!/bin/sh\necho "mine $PATH" > {tmp_path}/ran\nexec sleep 60\n')
+    private_tmux("-s", "work", "sleep 60")
+    T.set_env("PATH", f"{mine}:{BARE}")
+    r = TestClient(S.app).post("/api/sessions", json={
+        "name": "other", "cwd": str(tmp_path), "launcher": "Claude"})
+    assert r.is_success, r.text
+    who, path = _ran(tmp_path)
+    assert who == "mine" and path.startswith(f"{mine}:{BARE}:") and str(local) in path.split(":")
+
+
 def test_an_agent_off_the_path_is_offered_and_starts(local, private_tmux, tmp_path):
     private_tmux("-s", "work", "sleep 60")
     T.set_env("PATH", BARE)
