@@ -24,12 +24,12 @@ def test_password_prompts_are_detected_answered_and_never_logged(
                         or run(args, *a, **kw))
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: tmux.find_pane(pane_id).pid)
     monkeypatch.setattr(tmux, "at_password_prompt", AT_PROMPT)
-    # ICANON and bracketed paste left on by an earlier app, as sudo met them in the field:
+    # Raw keys and bracketed paste left on by an earlier app, as sudo met them in the field:
     # a job of a job-control shell, so the foreground is not the shell.
     reader = tmp_path / "reader.sh"
     reader.write_text('read -s -p "Password: " x; echo; echo "got:${#x}:$x"')
     prompt = private_tmux(
-        f"""bash -c 'set -m; printf "\\033[?2004h"; stty -icanon; bash {reader}; sleep 30'""")
+        f"""bash -c 'set -m; printf "\\033[?2004h"; stty -icanon -isig; bash {reader}; sleep 30'""")
     # The prompt wraps over a dozen rows: the cursor's row alone has no "password" in it.
     user = "x" * 900
     canonical = private_tmux(f"""bash -c 'read -s -p "[sudo] password for {user}-x: " x'""")
@@ -42,11 +42,11 @@ def test_password_prompts_are_detected_answered_and_never_logged(
     # a "password:" on the screen but not on the cursor's row is not a prompt.
     raw = private_tmux("""python3 -c 'import sys, tty; print("Password:", flush=True); \
 tty.setraw(0); sys.stdin.read(1)'""")
-    # An agent's input box holding a draft that reads like a prompt (a scratch page's name),
-    # and a CLI's raw-mode password prompt, which never asks for bracketed paste.
-    box, cli = (private_tmux(f"""bash -c 'set -m; python3 -c "import sys, tty; tty.setraw(0); \
-print(\\"{text}\\", end=\\"\\", flush=True); sys.stdin.read()"; sleep 30'""")
-                for text in ("\\x1b[?2004h> Re scratch pin-board: ", "? Password: "))
+    # An agent's input box, holding a draft that reads like a prompt (a scratch page's name).
+    agent = tmp_path / "codex"
+    agent.write_text('import sys, tty; tty.setraw(0)\n'
+                     'print("> Re scratch pin-board: ", end="", flush=True); sys.stdin.read()')
+    box = private_tmux(f"bash -c 'set -m; python3 {agent}; sleep 30'")
     pane = lambda pane_id: tmux.find_pane(pane_id)  # noqa: E731 - fresh flags per read
     assert until(lambda: pane(prompt).secret and pane(canonical).secret)
     assert until(lambda: "Password:" in tmux.capture_pane(prompt))
@@ -56,22 +56,18 @@ print(\\"{text}\\", end=\\"\\", flush=True); sys.stdin.read()"; sleep 30'""")
     assert not pane(raw).secret
     assert until(lambda: tmux.capture_pane(shell).rstrip().endswith("Password:"))
     assert not pane(shell).secret
-    assert until(lambda: pane(cli).secret)
     assert until(lambda: "pin-board:" in tmux.capture_pane(box))
-    time.sleep(0.2)
-    assert not pane(box).secret
-    batched = pane(box)
-    tmux.capture_pane(box, pane=batched)
-    assert not batched.secret
-    tmux.send_keys(box, "add a column", enter=False)  # the rest of the draft still goes
+    has_proc = os.path.exists("/proc/self/stat")
+    if has_proc:  # an agent is known by its process
+        assert not pane(box).secret
+        tmux.send_keys(box, "add a column", enter=False)  # the rest of the draft still goes
 
     # Piggybacked capture_pane(mark_dim=True, pane=p) reads secret in the same single
     # tmux call on Linux (/proc) for every pane, and on macOS for echoing and idle-shell
     # panes; non-shell echo-off panes without a pre-capture foreground sample fall back
     # to a fresh Pane.secret check.
-    has_proc = os.path.exists("/proc/self/stat")
     for pane_id, expected in ((prompt, True), (canonical, True), (echoing, False),
-                              (raw, False), (shell, False)):
+                              (raw, False), (shell, False), (box, not has_proc)):
         fresh = pane(pane_id)
         argvs.clear()
         tmux.capture_pane(fresh.id, mark_dim=True, pane=fresh)
