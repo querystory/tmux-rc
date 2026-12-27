@@ -1363,8 +1363,7 @@ def running_pane(entry: dict, watcher, account: str | None = None, home_of=None)
     """The pane a running agent-history session is in, in THIS tmux server, or None.
     Blocking (it may ask tmux): the scratch gallery shares it. A Codex thread is in the pane
     showing it even when no process holds it (another CODEX_HOME's app-server has exited).
-    With `account`, the copy in that config dir is meant, whichever the index names.
-    `home_of`, _home_of or a cache of it (pane_finder)."""
+    With `account`, the copy in that config dir is meant, whichever the index names."""
     home_of = home_of or _home_of
     running = entry.get("running") or {}
     pane = (at := running.get("tmux_pane")) and tmux.running_pane(running, watcher.pane_birth(at))

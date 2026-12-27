@@ -193,7 +193,7 @@ print(int(kept(f"/scratch/sub/thumb.webp?v={v}") and not kept("/scratch/sub/thum
 was = tag()
 (root / "landed").mkdir()
 (root / "landed" / "index.html").write_text("<title>Landed</title>")
-print(int(c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif"))
+print(int(c.get(f"/scratch/?seen={was}").status_code == 200))
 # Its tag goes into its script alone: a card saying the placeholder keeps its words
 (root / "said").mkdir()
 (root / "said" / "index.html").write_text("<title>seen=LISTING_TAG</title>")
@@ -211,23 +211,21 @@ n = len(drawn)
 c.get("/scratch/")
 server._redraw()
 quiet = len(drawn) - n
-(root / "sub" / "meta.json").write_text('{"title": "Renamed", "created": "2020-01-02T00:00:00Z"}')
+# Its date alone, which the listing's tag never reads, is drawn and reloads an open copy, as
+# is an account's badge found while drawing
+was, dated = tag(), lambda: 'data-t="1577923200"' in c.get("/scratch/").text
+(root / "sub" / "meta.json").write_text('{"created": "2020-01-02T00:00:00Z"}')
 with server._drawing:  # a draw under way: a visit gets the page last drawn, at once
-    stale = "Renamed" not in c.get("/scratch/").text
+    stale = not dated()
 server._redraw()
-g = c.get("/scratch/").text  # its date too, which the listing's tag never read
-print(quiet, int(stale and "Renamed" in g and 'data-t="1577923200"' in g), len(drawn) - n)
-# The open copy's check sees any change its cards show: a date alone (which the listing's tag
-# never read), or an account's badge found while drawing
+print(quiet, int(stale and dated() and c.get(f"/scratch/?seen={was}").status_code == 200),
+      len(drawn) - n)
 was = tag()
-(root / "sub" / "meta.json").write_text('{"title": "Renamed", "created": "2021-01-02T00:00:00Z"}')
-server._redraw()
-dated, was = c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif", tag()
 server.accounts.report = lambda *_: {"profiles": [{"name": "Work", "color": "blue",
                                                    "panes": ["%1"], "dir": "/w"}]}
 server._gallery.pop("key")  # read as it is drawn: else within the REDRAW window
 server._redraw()
-print(int(dated and c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif"
+print(int(c.get(f"/scratch/?seen={was}").status_code == 200
           and ">Work</span>" in c.get("/scratch/").text))
 # A page drawn before the panes were found (a visit as the daemon starts) is drawn again once
 # they are, though nothing it lists changed: its card links its pane and open copies reload.
@@ -238,29 +236,19 @@ server._redraw()
 was = tag()
 w.booted, w.states = lambda: True, [{"pane_id": "%1"}]
 server._redraw()
-told = linked() and c.get(f"/scratch/?seen={was}").headers["content-type"] == "image/gif"
+told = linked() and c.get(f"/scratch/?seen={was}").status_code == 200
 w.states = []
 w.booted = lambda: bool(setattr(w, "states", [{"pane_id": "%1"}])) or True
 server._gallery.clear()
 server._redraw()
 print(int(told and linked()))
-w.booted = lambda: True
-# Drawn ahead of a visit, it asks for thumbnails alone: a description (the model) is asked for
-# by the visit, as before
-asks = []
-server.app.state.watcher.use_llm = True
-server.scratch_sidecars.queue = lambda _r, _w, _l, describe=True, then=None: asks.append(describe)
-server._gallery.clear()
-server._redraw()
-warm = list(asks)
-c.get("/scratch/")
-print(int(warm == [False] and asks == [False, True]))
 """
 
 
-def _probe(env, tmp_path):
-    env = {**os.environ, "AGENT_HISTORY_DIR": "/nonexistent", **env}  # no real transcripts
-    out = subprocess.run([sys.executable, "-c", PROBE, str(tmp_path / "state" / "h.db")],
+def _probe(env, tmp_path, probe=PROBE):
+    env = {**os.environ, "AGENT_HISTORY_DIR": "/nonexistent",  # no real transcripts
+           "XDG_STATE_HOME": str(tmp_path / "state"), **env}  # nor the dev's state
+    out = subprocess.run([sys.executable, "-c", probe, str(tmp_path / "state" / "h.db")],
                          stdout=subprocess.PIPE, text=True, check=True, env=env,
                          timeout=60).stdout
     return [int(code) for code in out.split()]
@@ -297,10 +285,46 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 1, 0, 1, 1, 1, 1, 1]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 1, 0, 1, 1, 1, 1]
 
 
 def test_scratch_is_off_unless_configured(tmp_path):
     # Empty rather than absent: the daemon loads .env without overriding, so an operator
     # who enabled scratch there would otherwise switch it back on under this test.
     assert _probe({"TMUXRC_SCRATCH_DIR": ""}, tmp_path)[:3] == [404, 404, 404]
+
+
+RESTART = """
+import sys
+from fastapi.testclient import TestClient
+from types import SimpleNamespace
+from openbus import server
+server.app.state.watcher = SimpleNamespace(states=[], pane_birth=lambda _: None,
+                                           booted=lambda: True)
+server.accounts.report = lambda *_: {"profiles": []}
+server.scratch_sidecars.queue = lambda *_a, **_k: None
+c = TestClient(server.app)
+drawn, draw = [], server.scratch.page
+server.scratch.page = lambda *a, **k: drawn.append(1) or draw(*a, **k)
+tag = lambda: server.re.search(r"seen=(-?[0-9]+)&", c.get("/scratch/").text)[1]
+was, first, ahead = tag(), c.get("/scratch/").text, not drawn
+server._redraw()  # the keeper's first draw
+print(int(ahead), int("Saved" in first), int("Fresh" in c.get("/scratch/").text),
+      int(c.get(f"/scratch/?seen={was}").status_code == 200))  # a pixel: reload
+"""
+
+
+def test_a_restart_serves_the_gallery_saved_until_it_is_drawn(tmp_path):
+    # The first visit after a restart gets the page last drawn at once, not drawn on it; the
+    # keeper's first draw replaces it and the open copy's check sees a change. Scratch moved
+    # elsewhere shows none of it.
+    page = tmp_path / "scratch" / "page"
+    page.mkdir(parents=True)
+    (page / "index.html").write_text("<title>Saved</title>")
+    env = {"TMUXRC_SCRATCH_DIR": str(page.parent), "TMUXRC_SCRATCH_PUBLISH": ""}
+    assert _probe(env, tmp_path, RESTART) == [0, 1, 0, 0]  # nothing saved: drawn on the visit
+    (page / "index.html").write_text("<title>Fresh</title>")
+    assert _probe(env, tmp_path, RESTART) == [1, 1, 1, 1]
+    (tmp_path / "other").mkdir()
+    assert _probe({**env, "TMUXRC_SCRATCH_DIR": str(tmp_path / "other")}, tmp_path,
+                  RESTART)[1:] == [0, 0, 0]

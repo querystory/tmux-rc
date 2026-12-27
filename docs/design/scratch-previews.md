@@ -126,6 +126,14 @@ or a dot name) and refuses a `.archive` that is a link. It raises the Delete con
 itself, so a page that got into the gallery's frame could at worst archive something,
 which can be undone.
 
+**The daemon keeps the gallery drawn, and saved.** Drawing it means finding who made each
+of hundreds of pages, seconds of work, so the daemon draws it ahead of any visit and again
+whenever what it shows changes. Each drawn page is also saved beside tmux-rc's state, so
+the first visit after a restart gets the last page at once instead of waiting for the
+first draw, which competes with everything else the daemon reads at boot. For those few
+seconds the page may be stale: a folder deleted since just 404s when tapped. The fresh
+draw changes the tag (below), so an open copy reloads to it.
+
 **The open gallery checks for changes, by image.** A gallery left open used to miss a
 folder made after it loaded. Its sandbox forbids fetch, so it can't make a conditional
 request. Instead it loads `?seen=<its tag>` as an image every five seconds while on

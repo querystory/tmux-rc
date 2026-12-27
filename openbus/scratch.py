@@ -483,12 +483,10 @@ REDRAW = 300  # seconds: how stale the gallery may be on what drawn_from cannot 
 
 
 def drawn_from(listed: list[dict], states: list[dict], shown=()) -> int:
-    """What the kept gallery's page is drawn from, as one value, to draw it again only once
-    that changed: every card's fields and what tag reads, how each page in progress is coming
-    along (working or quiet, which tag leaves out), the panes its cards linked (`shown`) as
-    they are now, and the REDRAW window it falls in, so what none says (a writer found in
-    another pane, or exited, an account) shows within that. What its open copy compares to
-    reload is the drawn page's own hash (server._redraw), not this."""
+    """One value for what the kept gallery is drawn from, to draw it again only on a change:
+    every card's fields and tag's, each page in progress working or quiet, the panes its
+    cards linked (`shown`) as they are now, and the REDRAW window, within which what none of
+    them says (a writer found in another pane, an account) shows."""
     moving = [dict(i) for i in listed if i["pending"] or i["updating"]]
     _progress(moving, states)
     return hash((tag(listed, states), json.dumps(listed, sort_keys=True, default=str),
@@ -780,8 +778,8 @@ def daemon_panes() -> set[str]:
 def server_of(pane: dict, read=None) -> str | None:
     """The pane's tmux server as one process, as restore.identity() names one: this boot,
     its pid and its start (the pane program's parent, as a server always is), since a pid
-    and its start repeat across boots and machines. None unreadable. `read`, what reads a
-    process's stat (_progress's, read once a draw), else tmux.proc_stat."""
+    and its start repeat across boots and machines. None unreadable. `read`, tmux.proc_stat
+    or a cache of it."""
     read = read or tmux.proc_stat
     stat = read(pane["birth"]) if pane.get("birth") else []
     server = read(stat[1]) if len(stat) >= 20 else []
@@ -993,8 +991,7 @@ def thumbed(i: dict) -> dict:
 
 
 def _thumb(i: dict) -> str:
-    """Its thumbnail's URL, named by which shot it is: kept for good (server.no_cache), so the
-    gallery, side by side and the app share one download, and a new shot is a new URL."""
+    """Its thumbnail's URL, named by which shot it is: kept for good (server.no_cache)."""
     return f'{i.get("under", "")}{quote(i["name"])}/thumb.webp?v={i["thumb_id"]}'
 
 
