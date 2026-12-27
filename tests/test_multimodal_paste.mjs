@@ -151,6 +151,22 @@ test("parsePasteHtml stashes wrapped/unquoted img data URLs without touching cap
   assert.ok(parts[2].src.endsWith("fj"));
   assert.equal(parts[3].src.length, bigUnquoted.length);
   assert.deepEqual(parts[4], { src: "https://cdn.example.org/next.png", alt: "" });
+  // Percent-encoded PNG (>1 KB) with legacy semicolon-less &amp followed by % decodes back to exact bytes.
+  const pctPng = `data:image/png,${[...REAL_PNG_BYTES].map((b) => `%${b.toString(16).padStart(2, "0")}`).join("")}`;
+  const legacyAmpPct = `${pctPng.slice(0, 15)}&amp${pctPng.slice(15)}${"%20".repeat(350)}`;
+  const parts2 = await parsePasteHtml(`<img src="${legacyAmpPct}">`, {
+    fetchImpl: async (_url, init) => {
+      const tok = JSON.parse(init.body).html.match(/data:image\/png;base64,__DATA_\d+__/)[0];
+      return new Response(JSON.stringify({ parts: [{ src: tok, alt: "" }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  const decPct = await fetchPastedImage(parts2[0].src, { measure: async () => ({ w: 8, h: 8 }) });
+  const decBytes = new Uint8Array(await decPct.file.arrayBuffer());
+  assert.equal(decBytes[0], 0x26); // '&' from legacy &amp before '%'
+  assert.deepEqual(Buffer.from(decBytes.slice(1, 1 + REAL_PNG_BYTES.length)), REAL_PNG_BYTES);
+
   assert.match(sendBlock({ sending: false, loading: true, empty: false }), /Loading pasted image/);
   assert.match(sendBlock({ sending: true, loading: true, empty: false }), /Still sending/);
   const over = tooManyFiles([{ file: {} }, { file: {} }, { file: {} }], 2);

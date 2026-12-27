@@ -59,16 +59,19 @@ function withTimeout(signal, ms) {
   const timer = setTimeout(() => ctl.abort(new Error("timed out")), ms);
   return { signal: ctl.signal, done: () => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); } };
 }
+const LEGACY_NO_SEMI = new Set("amp AMP lt LT gt GT quot QUOT copy COPY reg REG nbsp iexcl cent pound curren yen brvbar sect uml ordf laquo not shy macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml".split(" "));
 let _unescape = null;
 function decodeAttrRefs(s) {
   if (!s.includes("&")) return s;
   if (!_unescape && typeof MarkdownIt === "function") _unescape = new MarkdownIt().utils.unescapeAll;
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*)(;?)/gi, (full, body, semi) => {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*)(;?)/gi, (full, body, semi, offset) => {
     if (body[0] === "#") {
       const code = body[1]?.toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
       return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : "\uFFFD";
     }
-    return semi && _unescape ? _unescape(full) : full;
+    if (!_unescape) return full;
+    if (semi) return _unescape(full);
+    return s[offset + full.length] !== "=" && LEGACY_NO_SEMI.has(body) ? _unescape(`&${body};`) : full;
   });
 }
 function compactImgTag(tag, stash) {
@@ -188,7 +191,9 @@ function decodeDataBlob(src, maxBytes) {
     }
     const raw = atob((payload.includes("%") ? unescape(payload) : payload).replace(/\s+/g, ""));
     if (!raw.length || raw.length > maxBytes) throw httpErr(raw.length ? "image too large" : "invalid data image", raw.length ? 413 : 0);
-    return { blob: new Blob([Uint8Array.from(raw, (c) => c.charCodeAt(0))], { type: mime }), mime };
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return { blob: new Blob([bytes], { type: mime }), mime };
   }
   let count = 0;
   for (let i = 0; i < payload.length; i++) {
@@ -196,8 +201,13 @@ function decodeDataBlob(src, maxBytes) {
     if (++count > maxBytes) throw httpErr("image too large", 413);
   }
   if (!count) throw httpErr("invalid data image");
-  const raw = unescape(payload);
-  return { blob: new Blob([Uint8Array.from(raw, (c) => c.charCodeAt(0))], { type: mime }), mime };
+  const bytes = new Uint8Array(count);
+  for (let i = 0, w = 0; i < payload.length; i++) {
+    if (payload.charCodeAt(i) === 37 && /^[0-9a-f]{2}$/i.test(payload.slice(i + 1, i + 3))) {
+      bytes[w++] = parseInt(payload.slice(i + 1, i + 3), 16); i += 2;
+    } else bytes[w++] = payload.charCodeAt(i);
+  }
+  return { blob: new Blob([bytes], { type: mime }), mime };
 }
 export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin = globalThis.location?.origin || "", maxBytes = MAX_FILE_BYTES, timeout = FETCH_TIMEOUT_MS, measure = measureImage } = {}) {
   if (/^data:/i.test(src)) {
