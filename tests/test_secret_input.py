@@ -4,7 +4,6 @@ put in argv or the audit trail."""
 
 import logging
 import os
-import shutil
 import time
 from types import SimpleNamespace
 
@@ -44,10 +43,10 @@ def test_password_prompts_are_detected_answered_and_never_logged(
     raw = private_tmux("""python3 -c 'import sys, tty; print("Password:", flush=True); \
 tty.setraw(0); sys.stdin.read(1)'""")
     # An agent a script started, its input box holding a draft that reads like a prompt.
-    (tmp_path / "codex").symlink_to(shutil.which("bash"))
-    start = tmp_path / "start.sh"
-    start.write_text(f"""{tmp_path}/codex -c 'stty raw -echo; printf "> the map pin: "; sleep 30; :'
-:""")
+    agent, start = tmp_path / "codex", tmp_path / "start.sh"
+    agent.write_text('import sys, tty; tty.setraw(0)\n'
+                     'print("> the map pin: ", end="", flush=True); sys.stdin.read()')
+    start.write_text(f"python3 {agent}\n:")
     box = private_tmux(f"bash -c 'set -m; bash {start}; sleep 30'")
     pane = lambda pane_id: tmux.find_pane(pane_id)  # noqa: E731 - fresh flags per read
     assert until(lambda: pane(prompt).secret and pane(canonical).secret)

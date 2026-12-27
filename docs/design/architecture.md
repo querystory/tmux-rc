@@ -325,7 +325,7 @@ the shell anyway. Asking the classifier instead would cost a model call, and a m
 password field over an agent's prompt, or leave a plain composer echoing a password onto
 the screen. The check reads the tty's termios flags with a local ioctl before and after the screen
 capture (plus the foreground process group from `tcgetpgrp` or Linux `/proc` whenever echo
-is off, never spawning `ps` inside `capture_pane`), and at most one tmux call when echo is
+is off, never spawning `ps` for these samples), and at most one tmux call when echo is
 off (`capture-pane -E #{cursor_y}` — skipped when the tty and foreground checks already
 rule out a prompt, as with an idle macOS Bash readline shell). Steady-state watcher reads piggyback that cursor-row
 capture onto the existing screen capture whenever echo is off and a cheap non-subprocess

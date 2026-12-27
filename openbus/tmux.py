@@ -192,12 +192,12 @@ def _agent_draft(tty: str) -> bool:
         finally:
             os.close(fd)
         rows = subprocess.check_output(
-            ["ps", "-t", tty.removeprefix("/dev/"), "-o", "pid=,pgid=,tpgid=,comm="],
+            ["ps", "-ww", "-t", tty.removeprefix("/dev/"), "-o", "pgid=,tpgid=,args="],
             text=True, timeout=2).splitlines()
     except _UNREADABLE:
         return False
-    return any(group == foreground and {program(pid), os.path.basename(comm)} & PROCESS_TOOLS.keys()
-               for pid, group, foreground, comm in (row.split(None, 3) for row in rows))
+    return any(argv and group == foreground and _program(argv) in PROCESS_TOOLS
+               for group, foreground, *argv in map(str.split, rows))
 
 
 def _prompt_line(text: str, tty: str) -> bool:
@@ -1357,7 +1357,7 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
     check_secret = isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__
     if check_secret:
         # Piggyback the cursor-row capture only when a cheap local foreground sample
-        # (tcgetpgrp or Linux /proc) is available — never spawn `ps` in capture_pane().
+        # (tcgetpgrp or Linux /proc) is available — never spawn `ps` for it.
         before = _tty_state(pane.tty, pane.pid)
         if before and before[0] and before[2] is not None:
             prompt_nonce = os.urandom(16).hex()
@@ -1670,11 +1670,16 @@ def executable(pid: int | str) -> str:
 
 
 def program(pid: int | str) -> str:
-    """The program a process runs: its argv[0], or the script or -m module an interpreter
+    """The program a process runs (_program), from /proc."""
+    # an empty value counts
+    return _program(proc_read(pid, "cmdline").removesuffix("\0").split("\0"))
+
+
+def _program(argv: list[str]) -> str:
+    """The program a command line runs: its argv[0], or the script or -m module an interpreter
     runs. bun/node: the word after it. Python: past its own switches, which may share a
     dash and take their value attached or as the next word (-umfreehand, -W ignore); inline
     -c code names no program, so the interpreter stands."""
-    argv = proc_read(pid, "cmdline").removesuffix("\0").split("\0")  # an empty value counts
     cmd = os.path.basename(argv[0])
     if cmd in INTERPRETERS:
         return os.path.basename(argv[1]) if len(argv) > 1 else cmd
