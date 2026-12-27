@@ -31,16 +31,21 @@ demoTest("☰ opens Side by side before the first state arrives, reading until t
   const opened = api.open(demo.PHONE, "light", "", undefined, async (p) => { got(p); await p.route("**/api/state*", async (r) => { await held; if (++states > 2) return r.fallback(); if (states > 1) await found.promise;
     const url = new URL(r.request().url()), d = await (await r.fetch({ url: url.origin + url.pathname })).json();
     await r.fulfill({ json: states > 1 ? { ...d, version: d.version + 1 } : { ...d, booted: false, panes: [] } }); }); }); // the first state still finds its sessions
-  const page = await loaded;
+  const page = await loaded, asked = [], listed = page.waitForResponse((r) => r.url().endsWith("/api/side-by-side"));
+  await page.route("**/api/side-by-side/*/*", (r) => { asked.push(r.request().url()); return r.fallback(); });
   await page.waitForSelector("#menu-open svg", { state: "attached" });
   await openSideBySide(page);
   await page.locator('.sbs-card:has-text("Reading the comparisons")').waitFor();
+  await listed; await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.equal(await page.locator(".sbs-card [data-pick]").count(), 0); // no pick before it is known which agents still work
+  assert.equal(asked.length, 0); // and none of its files read
   const first = page.waitForResponse((r) => r.url().includes("/api/state"));
   release(); await opened; await first; await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.ok(await page.locator('.sbs-card:has-text("Reading the comparisons")').isVisible()); // sessions still being found are not yet who is at work
   found.resolve();
-  await page.locator(".sbs-entry").first().waitFor(); // then the one run waiting
+  await page.locator(".sbs-entry").first().waitFor(); // then the one run waiting, and read
+  await page.waitForFunction(() => document.querySelectorAll(".sbs-entry")[2]?.textContent.includes("No files changed"));
+  assert.ok(asked.length > 0);
 });
 
 demoTest("compare mode adds the tapped agents to one run", async (api) => {
@@ -558,12 +563,12 @@ demoTest("a card says when its agent needs you, or has exited", async (api) => {
 });
 
 demoTest("a run started or picked on another client shows up here, in an open ☰ too", async (api) => {
-  let step = 0, listed; // 0: no runs, 1: one waits, 2: picked; each long poll waits for the next step
+  let step = 0, served = 0, listed; // 0: no runs, 1: one waits, 2: picked; each long poll waits for the step after the one it has
   const gates = [0, 1, 2].map(() => Promise.withResolvers()), count = '#drawer[open] [data-via="compare-nav"] .count';
   const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
     listed = page.waitForResponse((r) => r.url().endsWith("/api/side-by-side"));
     await withRun((_run, d) => { if (!step) d.runs = []; if (step === 2) for (const r of d.runs) r.pick ??= 0; })(page);
-    await statePolls(page, (long) => long && gates[step].promise, (d) => { d.version = step + 1; d.side_by_side = String(step); });
+    await statePolls(page, (long) => long && gates[served].promise, (d) => { served = step; d.version = step + 1; d.side_by_side = String(step); });
   });
   await listed; await page.click("#menu-open");
   for (const [next, shown] of [[1, "1"], [2, ""]]) {
@@ -585,8 +590,14 @@ demoTest("Side by side opens the run its fresh list has waiting, not one picked 
 });
 
 demoTest("with no comparisons the place is still there, and its view says what it is and starts one", async (api) => {
-  const page = await api.open(demo.PHONE, "light", "", undefined, withRun((_run, d) => { d.runs = []; }));
+  let fail = true;
+  const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
+    await withRun((_run, d) => { d.runs = []; })(page);
+    await page.route("**/api/side-by-side", (r) => (fail ? r.abort() : r.fallback()));
+  });
   await openSideBySide(page);
+  await page.locator('.sbs-card p:has-text("could not be read") ~ .start-session').waitFor(); // unread is not empty, and a start stays offered
+  fail = false; await page.click('.sbs-card [data-act="refresh"]');
   await page.locator('.sbs-card h3:has-text("Nothing here yet")').waitFor();
   await page.click('.sbs-card .start-session[data-act="new"]');
   await page.locator('#launch-dialog[open] #launch-several:has-text("Start one agent instead")').waitFor(); // New session's sheet, comparing

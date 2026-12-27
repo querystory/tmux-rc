@@ -27,7 +27,7 @@ export function warning(n, src) {
 }
 
 export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, accounts, states, notice, open, link, pages, copy, go, launch }) {
-  let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, lists = 0, loading = false, known = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, listTop = 0,
+  let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, lists = 0, loading = false, known = null, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, listTop = 0,
      quick = {}, asking = null; // what a quick read takes here; the run one was asked of from this page
   const opened = new Set(), failed = {}, card = document.createElement("div");
   card.className = "restore-card sbs-card";
@@ -206,14 +206,14 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     row.title = row.ariaLabel = open.length ? `Side by side: ${todo}` : "Side by side";
     const run = panes && current(); // drawn once the sessions are in; a view just opened, once its list is
     if (run) at = run.id;
-    const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || !known, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
+    const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes, known, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
     if (key === drawn) return;
     drawn = key;
     // A repaint keeps the keyboard's place, or the heading when its control is gone.
     const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
     if (!run) {
       const done = runs.filter((r) => r.pick != null);
-      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!panes || !runs.length && !known ? '<p class="muted">Reading the comparisons...</p>' : !runs.length ? "<h3>Nothing here yet</h3><p>Side by side sends one prompt to two to four agents, each in its own copy of the repository, and sets what they made beside each other for you to pick one.</p>"
+      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!panes || !runs.length && known === null ? '<p class="muted">Reading the comparisons...</p>' : !runs.length && !known ? '<p class="muted">The comparisons could not be read. <button type="button" data-act="refresh">Try again</button></p>' : !runs.length ? "<h3>Nothing here yet</h3><p>Side by side sends one prompt to two to four agents, each in its own copy of the repository, and sets what they made beside each other for you to pick one.</p>"
         : `${open.length ? `<h3>${todo}</h3>${open.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
     } else {
       const prompt = `${run.id}/prompt`;
@@ -227,7 +227,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       card.querySelectorAll("[data-pages]").forEach((el) => pages(el, everyone(run)[el.dataset.pages].pages));
     }
     card.querySelector(".landing-head").append(newButton); newButton.hidden = !runs.length; // empty, the body's own button says it
-    if (!runs.length && panes && known) card.append(start);
+    if (!runs.length && panes) card.append(start);
     const same = on?.isConnected ? on : data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
     if (on) (same?.querySelector("summary") || same || card.querySelector("h2")).focus({ preventScroll: true });
   }
@@ -254,9 +254,9 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     loading = true;
     try { got = await request("/api/side-by-side"); } catch { /* asked again below */ }
     if (mine !== lists) return; // a later list, or a tap's answer, is newer than this one
-    loading = false;
-    if (!got) { stamp = null; return; } // so the next state asks again
-    ({ runs, most, longest = Infinity, server, quick = {} } = got); known = true; // a list that failed is not an empty one
+    loading = false; known = !!got; // a list that failed is not an empty one
+    if (!got) { stamp = null; render(); return; } // and the next state asks again
+    ({ runs, most, longest = Infinity, server, quick = {} } = got);
     for (const r of runs) if (r.read && !r.read.old) delete failed[r.id]; // made after all
     if (at === undefined) at = null; // opened, the fresh list picks the run
     render();
@@ -270,6 +270,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     } catch (err) { notice(err.detail || err.message, path === "commit" ? 20000 : 6000); } // a hook's reason takes reading
     busy = false; render(); read();
   }
+  dialog.addEventListener("close", () => { if (dialog._opener === start && !start.isConnected && card.isConnected && document.activeElement === document.body) newButton.focus({ preventScroll: true }); }); // a first run came meanwhile: the + is the way in now
   card.addEventListener("toggle", (e) => { const k = e.target.dataset?.file; if (k) { if (e.target.open) opened.add(k); else opened.delete(k); } }, true);
   card.addEventListener("click", (e) => {
     const b = e.target.closest("button")?.dataset;
