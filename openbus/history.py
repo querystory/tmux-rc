@@ -1,8 +1,7 @@
 """Structural pane history, independent of browser visits and daemon restarts.
 
 Full inventories make removals and empty fleets explicit. Unchanged inventories get a
-heartbeat each minute; an outage is never silently carried forward. Imported logs are
-partial evidence, stored separately so estimates cannot overwrite exact observations.
+heartbeat each minute; an outage is never silently carried forward.
 """
 from __future__ import annotations
 
@@ -27,7 +26,6 @@ logger = logging.getLogger(__name__)
 HEARTBEAT = 60
 COVERAGE = 120
 VISITS = 200  # the drawer shows a handful; this many outlast the panes and folders now gone
-BACKFILL_TTL = 4 * 3600
 STATES = ("Needs you", "Running", "Idle", "Unknown", "Compacting", "Waiting", "Quota blocked")
 MAX_SPAN = 90 * 86400  # bounds a request; the database itself is never pruned
 GOAL_KEY = "running_goal"
@@ -196,8 +194,7 @@ def _create_base(db) -> None:
 
 
 def _add_valid_until(db) -> None:
-    # Legacy imports lack proof of a pane lifetime. Retain them on disk, but
-    # exclude them from charts until a verified re-import supplies bounds.
+    # Nothing reads or writes this table now; rows an old log import left stay on disk.
     columns = {r[1] for r in db.execute("PRAGMA table_info(log_observations)")}
     if "valid_until" not in columns:
         db.execute("ALTER TABLE log_observations ADD COLUMN valid_until REAL")
@@ -608,18 +605,6 @@ class History:
                               "window=? AND t >= ? AND pct > 0 LIMIT 1",
                               (provider, account, window, since)).fetchone() is not None
 
-    def import_logs(self, observations: list[tuple]) -> int:
-        """Idempotent, transactional import. Raw screen/summary text is never stored."""
-        with self.connect() as db:
-            before = db.total_changes
-            db.executemany(
-                "INSERT INTO log_observations VALUES (?, ?, ?, ?, ?) "
-                "ON CONFLICT(t, uid) DO UPDATE SET tool=excluded.tool, state=excluded.state, "
-                "valid_until=excluded.valid_until WHERE log_observations.valid_until IS NULL",
-                observations,
-            )
-            return db.total_changes - before
-
     def set_goal(self, goal: int | None) -> None:
         """The fleet's running goal: one shared number, so every device draws the same line."""
         with self.connect() as db:
@@ -632,11 +617,7 @@ class History:
         bucket size, so a client can average over a window that starts before the chart."""
         now = time.time() if now is None else now
         with self.connect() as db:
-            live_start = db.execute("SELECT min(t) FROM snapshots").fetchone()[0]
-            log_start = db.execute(
-                "SELECT min(t) FROM log_observations WHERE valid_until IS NOT NULL",
-            ).fetchone()[0]
-            first = min((t for t in (live_start, log_start) if t is not None), default=now)
+            first = db.execute("SELECT coalesce(min(t), ?) FROM snapshots", (now,)).fetchone()[0]
             span = max(60, now - first) if window == "all" else duration(window)
             start = max(first, now - span)
             # Bound the response even for years of history. Five-minute bins at 24h,
@@ -649,12 +630,7 @@ class History:
                         math.ceil(desired / 86400) * 86400)
             start = math.floor(max(first, start - lead_span) / step) * step
             goal = db.execute("SELECT value FROM metadata WHERE key=?", (GOAL_KEY,)).fetchone()
-            records = db.execute(
-                "SELECT t, uid, tool, state, valid_until FROM log_observations "
-                "WHERE t>=? AND t<=? AND valid_until IS NOT NULL ORDER BY t, uid",
-                (start - BACKFILL_TTL, min(now, live_start) if live_start else now),
-            ).fetchall()
-            samples, known, cursor, decoded = [], {}, 0, {}
+            samples, decoded = [], {}
             for bucket in range(int(start), int(now) + 1, step):
                 at = min(bucket + step - 0.001, now)
                 live = db.execute(
@@ -681,27 +657,8 @@ class History:
                         decoded[live[1]] = summary
                     samples.append({"t": bucket * 1000, **summary})
                     continue
-                source, panes = "gap", None
-                if live_start is None or at < live_start:
-                    while cursor < len(records) and records[cursor][0] <= at:
-                        t, uid, tool, state, valid_until = records[cursor]
-                        known[uid] = {"t": t, "uid": uid, "tool": tool, "state": state,
-                                      "session": None,
-                                      "valid_until": valid_until}
-                        cursor += 1
-                    panes = [p for p in known.values()
-                             if at - p["t"] <= BACKFILL_TTL and at < p["valid_until"]]
-                    if panes: source = "logs"
-                    else: panes = None
-                counts, groups = grouped(panes) if panes is not None else (None, [])
-                samples.append({"t": bucket * 1000, "n": counts,
-                                "groups": groups, "source": source,
-                                **{key: sum_counts(groups, key) if panes else None
-                                   for key in ("foreground", "background")}})
+                samples.append({"t": bucket * 1000, "n": None, "groups": [], "source": "gap",
+                                "foreground": None, "background": None})
         return {"samples": samples, "step": step * 1000, "first": first * 1000, "now": now * 1000,
                 "goal": int(goal[0]) if goal else None,
-                "states": STATES, "backfill_ttl": BACKFILL_TTL,
-                "backfill_note": ("Log reconstruction (lighter bars) is partial; "
-                                  "matched states carried "
-                                  "forward up to 4 hours within verified pane lifetimes. "
-                                  "Historical tmux sessions are unknown.")}
+                "states": STATES}

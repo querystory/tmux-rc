@@ -101,9 +101,7 @@ function scoped(scope, samples = history) {
   return samples.map(s => {
     if (s.n === null) return s;
     const groups = (s.groups || []).filter(g => inTools(scope, g.tool) && (!scope.session || g.session === scope.session));
-    // A partial log reconstruction cannot prove a filtered fleet was empty. Keep
-    // its timestamp as a gap, including at either end of the selected range.
-    if (!s.groups || (s.source === 'logs' && !groups.length)) return { ...s, n: null, groups: [], source: 'gap' };
+    if (!s.groups) return { ...s, n: null, groups: [], source: 'gap' };
     return { ...s, groups, n: sum(groups.map(g => g.n)),
       foreground: s.foreground == null && !groups.length ? null : sum(groups.map(g => g.foreground)),
       background: s.background == null && !groups.length ? null : sum(groups.map(g => g.background)) };
@@ -653,8 +651,6 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
       'Drag the handles under the chart to zoom; Ctrl + scroll zooms, and on touch, pinch zooms.',
       fleet.metric === 'panes' ? 'Counts each pane once. Older history grouped compacting and external waits under Running.'
         : 'Counts each pane once plus the background agents (sub-agents, workers) its agent shows; hidden workers may be missed, and this is not CPU or token use. Older history has no background counts, so it shows as gaps here; choose Panes only to see it.',
-      data.some(s => s.source === 'logs') ? historyData.backfill_note : '',
-      scope.session && history.some(s => s.source === 'logs') ? 'Older log records have no tmux session identity; they are excluded from this session filter.' : '',
     ].filter(Boolean).forEach(note => notes.append(el('p', '', note)));
     pulse.append(notes);
   }
