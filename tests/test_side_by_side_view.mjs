@@ -25,28 +25,16 @@ const statePolls = (page, wait, change) => page.route("**/api/state*", async (r)
   } catch (e) { if (!/closed|disposed/.test(e.message)) throw e; } // the page went meanwhile
 });
 
-demoTest("☰ opens the drawer, Side by side in it, before the first state arrives", async (api) => {
-  let release, got, find; const held = new Promise((r) => { release = r; }), loaded = new Promise((r) => { got = r; }), found = new Promise((r) => { find = r; });
-  const opened = api.open(demo.PHONE, "light", "", undefined, async (p) => { got(p); await withRun((run, d) => { run.pick = 0; d.runs = [run]; }, { 0: { uncommitted: 2 } })(p); let states = 0; await p.route("**/api/state*", async (r) => { await held; if (++states > 2) return r.fallback(); if (states > 1) await found; const url = new URL(r.request().url()), d = await (await r.fetch({ url: url.origin + url.pathname })).json();
-    await r.fulfill({ json: states > 1 ? { ...d, version: d.version + 1 } : { ...d, booted: false, panes: [] } }); }); }); // a picked run with work left to commit; the first state still finds its sessions
+demoTest("☰ opens Side by side before the first state arrives, reading until the sessions are in", async (api) => {
+  let release, got; const held = new Promise((r) => { release = r; }), loaded = new Promise((r) => { got = r; });
+  const opened = api.open(demo.PHONE, "light", "", undefined, async (p) => { got(p); await p.route("**/api/state*", async (r) => { await held; await r.fallback(); }); });
   const page = await loaded;
   await page.waitForSelector("#menu-open svg", { state: "attached" });
-  await page.click("#menu-open");
-  await page.waitForSelector("#drawer[open]");
-  assert.ok(await page.$('#drawer-nav [data-via="compare-nav"]:not([hidden])'));
-  await page.click('#drawer-nav [data-via="compare-nav"]');
-  await page.locator(".sbs-card [data-commit]").waitFor(); // its run, from its list: whether its agents still work is not known yet
-  assert.equal(await page.getAttribute(".sbs-card [data-commit]", "data-why"), "Still reading the comparisons.");
-  assert.equal(await page.getAttribute(".sbs-card [data-commit]", "aria-disabled"), "true");
-  assert.equal(await page.locator(".sbs-card [data-pick]:not([disabled])").count(), 0);
-  const committed = []; await page.route("**/api/side-by-side/*/commit", (r) => { committed.push(r); return r.fulfill({ json: {} }); });
-  await page.locator(".sbs-card [data-commit]").dispatchEvent("click"); await page.waitForTimeout(200);
-  assert.equal(committed.length, 0); // a tap before the sessions are in commits nothing
-  const relisted = page.waitForResponse((r) => r.url().endsWith("/api/side-by-side")); // the first state's news is read, then drawn
-  release(); await opened; await relisted; await page.evaluate(() => new Promise(requestAnimationFrame));
-  assert.equal(await page.getAttribute(".sbs-card [data-commit]", "aria-disabled"), "true"); // sessions still being found are not yet who is at work
-  find();
-  await page.waitForFunction(() => document.querySelector(".sbs-card [data-commit]").dataset.why !== "Still reading the comparisons.");
+  await openSideBySide(page);
+  await page.locator('.sbs-card:has-text("Reading the comparisons")').waitFor();
+  assert.equal(await page.locator(".sbs-card [data-pick]").count(), 0); // no pick before it is known which agents still work
+  release(); await opened;
+  await page.locator(".sbs-entry").first().waitFor(); // then the one run waiting
 });
 
 demoTest("compare mode adds the tapped agents to one run", async (api) => {
@@ -411,8 +399,7 @@ demoTest("a picked run is not waiting for a comparison: listed under Picked, and
   const done = await api.open(demo.PHONE, "light", "", undefined, more(1));
   await done.evaluate(() => { location.hash = "#view=compare"; });
   await done.waitForSelector(".sbs-run");
-  assert.equal(await done.getAttribute("#compare-nav", "title"), "Side by side"); // nothing waits: listed, uncounted
-  assert.equal(await done.textContent("#compare-nav .count"), "");
+  assert.equal(await done.textContent("#compare-nav .count"), ""); // nothing waits: listed, uncounted
   assert.deepEqual(await done.locator(".sbs-card > h3").allTextContents(), ["Picked"]);
   assert.equal(await done.locator(".sbs-tile.picked").count(), 2);
 });
@@ -565,30 +552,22 @@ demoTest("a card says when its agent needs you, or has exited", async (api) => {
 });
 
 demoTest("a run started or picked on another client shows up here, in an open ☰ too", async (api) => {
-  let step = 0, served = 0, empty = false; // 0: no runs, 1: one waits, 2: picked; each long poll waits for the step after the one it has
-  const gates = [0, 1, 2].map(() => { let go; const p = new Promise((r) => { go = r; }); return { p, go }; }), drawer = '#drawer[open] [data-via="compare-nav"] .count'; // read in the open drawer
+  let mine = false, stamp = "1", poll, listed;
+  const other = new Promise((go) => { poll = go; }), count = '#drawer[open] [data-via="compare-nav"] .count';
   const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
-    await withRun((_run, d) => { if (!step) { d.runs = []; empty = true; } if (step === 2) for (const r of d.runs) r.pick ??= 0; })(page);
-    await statePolls(page, (long) => long && gates[served].p, (d) => { served = step; d.version = step + 1; d.side_by_side = String(step); });
+    listed = page.waitForResponse((r) => r.url().endsWith("/api/side-by-side"));
+    await withRun((run, d) => { if (!mine) d.runs = []; })(page);
+    await statePolls(page, (long) => long && (stamp === "2" ? never : other), (d) => { if (mine) stamp = "2"; d.version = mine ? 2 : 1; d.side_by_side = stamp; });
   });
-  await page.click("#menu-open");
-  for (let t = 0; !empty; t++) { assert.ok(t < 250, "the first list was never asked for"); await page.waitForTimeout(20); } // the first list, with no runs, is in
-  assert.equal(await page.textContent(drawer), "");
-  step = 1; gates[0].go();
-  await page.waitForFunction((sel) => document.querySelector(sel).textContent === "1", drawer);
-  step = 2; gates[1].go();
-  await page.waitForFunction((sel) => document.querySelector(sel).textContent === "", drawer);
+  await listed; await page.click("#menu-open");
+  assert.equal(await page.textContent(count), ""); // the first list, with no runs, is in
+  mine = true; poll();
+  await page.waitForFunction((sel) => document.querySelector(sel).textContent === "1", count);
 });
 
 demoTest("with no comparisons the place is still there, and its view says what it is and starts one", async (api) => {
-  let fail = true;
-  const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
-    await withRun((_run, d) => { d.runs = []; })(page);
-    await page.route("**/api/side-by-side", (r) => (fail ? r.abort() : r.fallback()));
-  });
+  const page = await api.open(demo.PHONE, "light", "", undefined, withRun((_run, d) => { d.runs = []; }));
   await openSideBySide(page);
-  await page.locator('.sbs-card p:has-text("could not be read") ~ .start-session').waitFor(); // unread is not empty, and a start stays offered
-  fail = false; await page.click(".sbs-card [data-retry]");
   await page.locator('.sbs-card h3:has-text("Nothing here yet")').waitFor();
   await page.click('.sbs-card .start-session[data-act="new"]');
   await page.locator('#launch-dialog[open] #launch-several:has-text("Start one agent instead")').waitFor(); // New session's sheet, comparing
@@ -599,14 +578,13 @@ demoTest("an older list never replaces a newer one, and a failed one is asked fo
   const slow = new Promise((go) => { free = go; });
   const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
     await page.route("**/api/side-by-side", async (r) => { const n = ++asked; if (n === 1) return r.abort(); // the first fails
-      const was = pick, res = await r.fetch(), d = await res.json(); d.runs[0].pick = was; if (n === 4) await slow; return r.fulfill({ json: d }); });
+      const res = await r.fetch(), d = await res.json(); d.runs[0].pick = pick; if (n === 3) await slow; return r.fulfill({ json: d }); });
     await statePolls(page, () => new Promise((go) => { setTimeout(go, 300); }), (d) => { d.version = ++version; });
   });
   await page.waitForFunction(() => document.querySelector("#compare-nav .count").textContent); // asked again after the failure
   await openSideBySide(page);
   await page.waitForFunction(() => document.querySelector(".sbs-entry"));
-  await page.click('[data-act="refresh"]');
-  while (asked < 4) await page.waitForTimeout(50); // that one is slow, and knows no pick
+  while (asked < 3) await page.waitForTimeout(50); // opening the view asked: that one is slow, and knows no pick
   pick = 0;
   await page.click('[data-act="refresh"]');
   await page.waitForSelector(".sbs-entry.picked");

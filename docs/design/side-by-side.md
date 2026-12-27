@@ -26,15 +26,10 @@ one, or none. With several runs waiting, the view opens on a list of them. Under
 box, Compare these, offers a quick read of the results, or an agent to review them.
 
 **The view is a place in the navigation,** beside Scratch in the sidebar and in the phone's ☰
-drawer, with the count of runs still waiting on a pick. It was a banner under Sessions, and a
-banner there takes the top of the list on every visit, for something opened only when a run
-finishes. As a place it is a permanent way in and keeps the count; the phone's list gains its top back,
-and the wide sidebar trades a banner shown only while runs waited for one short row always there. It
-opens straight to the one run waiting, or the only run there is, and otherwise to the list of
-runs, picked ones included (All comparisons leads there from one run among several). It is
-there before the first run too, so the feature can be found: the view then says in a line what
-it does, above a button that opens New session's sheet comparing, the same path as its + once
-runs exist.
+drawer, counting the runs still waiting on a pick. It was a banner under Sessions, which took the
+top of the list on every visit for something opened only when a run finishes. A place is always
+there, so the feature can be found before the first run: its empty view says what it does and
+offers New comparison.
 
 ## Decisions
 
