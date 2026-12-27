@@ -85,17 +85,17 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     assert.deepEqual(await wide.evaluate(() => [...document.querySelectorAll("#side-list .sb-group .l")].slice(0, 2).map((n) => n.textContent)), ["Pinned", "Needs you"]);
     assert.ok(await wide.evaluate(() => document.getElementById("banners").previousElementSibling.matches(".sb-row, .sb-card") && document.getElementById("banners").nextElementSibling.textContent.includes("Needs you")));
     // The focus stays where it was: on the meters as one window is narrowed and widened (they follow the
-    // layout) and through polls that change nothing, and on the folded rail's banners.
-    const focused = () => wide.evaluate(() => document.activeElement.id);
-    const keeps = async (id) => {
-      await wide.locator(`#${id}`).waitFor(); await wide.focus(`#${id}`); assert.equal(await focused(), id);
-      await wide.evaluate((id) => { // a move would also reset the strip's scroll: none, not one undone
+    // layout) and through polls that change nothing, and on the banners, the folded rail's too.
+    const focused = (on = wide) => on.evaluate(() => document.activeElement.id);
+    const keeps = async (id, on = wide) => {
+      await on.locator(`#${id}`).waitFor(); await on.focus(`#${id}`); assert.equal(await focused(on), id);
+      await on.evaluate((id) => { // a move would also reset the strip's scroll: none, not one undone
         const node = document.getElementById(id);
         window.moves = 0; window.watch?.disconnect();
         (window.watch = new MutationObserver((ms) => { window.moves += ms.filter((m) => [...m.removedNodes].some((r) => r.contains(node))).length; })).observe(document.body, { childList: true, subtree: true });
       }, id);
-      for (let i = 0; i < 2; i++) await wide.waitForResponse(/\/api\/state/);
-      assert.deepEqual([await focused(), await wide.evaluate(() => window.moves)], [id, 0]);
+      for (let i = 0; i < 2; i++) await on.waitForResponse(/\/api\/state/);
+      assert.deepEqual([await focused(on), await on.evaluate(() => window.moves)], [id, 0]);
     };
     await wide.evaluate(() => { location.hash = ""; }); // narrowed, a pane open would hide the list
     await keeps("usage");
@@ -108,11 +108,10 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     await wide.click("#collapse");
     await keeps("restore");
     await wide.click("#collapse");
-    await wide.focus("#restore");
-    assert.equal(await wide.evaluate(() => document.activeElement.id), "restore");
-    await page.goto(`${api.base}/m/`); // the phone's meters, under Pinned, keep their focus too
+    await keeps("restore");
+    await page.goto(`${api.base}/m/`); // the phone's meters, under Pinned
     await page.waitForFunction(() => document.querySelector("#pane-list > .session-label")?.textContent === "Pinned" && document.getElementById("usage").checkVisibility());
-    await page.focus("#usage");
+    await keeps("usage", page);
     await tap("Unpin", await api.open(demo.PHONE, "light", "#pane=%256", undefined, serve)); // from a third device
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor({ state: "detached" });
     await page.waitForFunction(() => document.querySelector("#pane-list").firstElementChild.id === "usage");

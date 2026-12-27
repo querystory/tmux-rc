@@ -72,15 +72,14 @@ export function setupSidebar(ctx) {
   // Expanded, the whole sidebar above the usage strip scrolls (#sb-scroll); the rail, its list.
   let anchor = null;
   const wrap = document.getElementById("sb-scroll"), scroller = () => prefs.rail ? root : wrap;
-  root.addEventListener("click", (e) => { anchor = e.target.closest("button"); }, true);
+  root.addEventListener("click", (e) => { anchor = !e.target.closest("#banners") && e.target.closest("button"); }, true); // a banner leaves the list as it folds
   const rerender = () => {
     save();
     const el = anchor?.isConnected ? anchor : null, y = el?.getBoundingClientRect().top;
     root.style.paddingBottom = "";
     repaint();
-    const sc = scroller();
-    if (!sc.contains(el)) return; // gone, or out of what scrolls now (a banner, folded to the rail)
-    const want = sc.scrollTop + el.getBoundingClientRect().top - y;
+    if (!el?.isConnected) return;
+    const sc = scroller(), want = sc.scrollTop + el.getBoundingClientRect().top - y;
     sc.scrollTop = want;
     if (sc.scrollTop < want - 1) { // pad a screen, scroll, then trim the padding to fit
       root.style.paddingBottom = `${sc.clientHeight}px`;
