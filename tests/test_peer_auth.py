@@ -9,10 +9,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from openbus import peer_auth, peers
+from tests.helpers import fleet_with, follow, proxy_app
 
 STATE = {"version": 1, "panes": []}
 
@@ -47,9 +47,7 @@ def signed_in(tmp_path, monkeypatch):
 
 
 def iap_fleet(handler):
-    fleet = peers.Fleet(peers.parse("lab=iap+https://lab.example.com"))
-    fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return fleet
+    return fleet_with(handler, "iap+https://lab.example.com")
 
 
 def test_parse_iap_scheme():
@@ -123,19 +121,9 @@ def test_state_poll_and_forward_carry_the_token(signed_in, monkeypatch):
         raise httpx.ConnectError("held")  # a mock answers at once: stand in for the hold
     fleet = iap_fleet(proxy)
 
-    async def poll():
-        task = asyncio.create_task(fleet.run())
-        for _ in range(100):
-            await asyncio.sleep(0.01)
-            if fleet.peers["lab"].state:
-                break
-        task.cancel()
-    asyncio.run(poll())
-    app = FastAPI()
-    app.state.fleet = fleet
-    app.add_middleware(peers.PeerProxy)
-    TestClient(app).post("/api/panes/lab%3A%253/send", json={"text": "hi"},
-                         headers={"authorization": "Bearer the-phones-own"})
+    follow(fleet, lambda lab: lab.state)
+    TestClient(proxy_app(fleet)).post("/api/panes/lab%3A%253/send", json={"text": "hi"},
+                                      headers={"authorization": "Bearer the-phones-own"})
     assert {r.headers["authorization"] for r in seen} == {"Bearer id-1"}
     assert seen[-1].url.raw_path == b"/api/panes/%253/send"
 
@@ -143,15 +131,11 @@ def test_state_poll_and_forward_carry_the_token(signed_in, monkeypatch):
 def test_plain_peer_gets_no_token_and_no_forwarded_credential(signed_in):
     _, _, mints = signed_in
     seen = []
-    fleet = peers.Fleet(peers.parse("lab=http://lab.test:18030"))
-    fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(
-        lambda r: seen.append(r) or httpx.Response(200, json={})))
-    app = FastAPI()
-    app.state.fleet = fleet
-    app.add_middleware(peers.PeerProxy)
-    TestClient(app).get("/api/panes/lab%3A%253/live",
-                        headers={"authorization": "Bearer x", "cookie": "hub-session=x",
-                                 "x-tunnel-secret": "hub-only"})
+    fleet = fleet_with(lambda r: seen.append(r) or httpx.Response(200, json={}))
+    TestClient(proxy_app(fleet)).get(
+        "/api/panes/lab%3A%253/live",
+        headers={"authorization": "Bearer x", "cookie": "hub-session=x",
+                 "x-tunnel-secret": "hub-only"})
     assert not {"authorization", "cookie", "x-tunnel-secret"} & set(seen[0].headers)
     assert mints == []
 
@@ -165,21 +149,10 @@ def test_plain_peer_gets_no_token_and_no_forwarded_credential(signed_in):
 def test_proxy_answers_become_peer_errors(signed_in, monkeypatch, answer, error):
     monkeypatch.setattr(peers, "RETRY", 0.01)
     fleet = iap_fleet(lambda r: answer)
-
-    async def go():
-        task = asyncio.create_task(fleet.run())
-        for _ in range(100):
-            await asyncio.sleep(0.01)
-            if fleet.peers["lab"].error:
-                break
-        task.cancel()
-    asyncio.run(go())
+    follow(fleet, lambda lab: lab.error)
     assert fleet.machines("hub")[1] == {"name": "lab", "online": False, "error": error,
                                         "stale": False, "booted": False}
-    app = FastAPI()
-    app.state.fleet = fleet
-    app.add_middleware(peers.PeerProxy)
-    r = TestClient(app).get("/api/panes/lab%3A%253/live")
+    r = TestClient(proxy_app(fleet)).get("/api/panes/lab%3A%253/live")
     assert (r.status_code, r.text) == (502, f"Machine lab: {error}")
 
 
@@ -218,15 +191,7 @@ def test_a_refused_login_drops_the_peers_panes_at_once(signed_in, monkeypatch):
     monkeypatch.setattr(peers, "RETRY", 0.01)
     answers = [httpx.Response(200, json=STATE)]
     fleet = iap_fleet(lambda r: answers.pop(0) if answers else httpx.Response(403))
-
-    async def go():
-        task = asyncio.create_task(fleet.run())
-        for _ in range(100):
-            await asyncio.sleep(0.01)
-            if fleet.peers["lab"].error:
-                break
-        task.cancel()
-    asyncio.run(go())
+    follow(fleet, lambda lab: lab.error)
     lab = fleet.peers["lab"]
     assert (lab.state, lab.error) == (None, peer_auth.REFUSED)
     assert fleet.machines("hub")[1]["online"] is False

@@ -9,7 +9,6 @@ import shutil
 import signal
 import subprocess
 import time
-import uuid
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -24,15 +23,9 @@ pytestmark = pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not in
 
 
 @pytest.fixture
-def pane(monkeypatch):
-    name = f"fit-test-{uuid.uuid4().hex[:8]}"
-    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", name)
-    monkeypatch.delenv("TMUX", raising=False)
+def pane(private_tmux, monkeypatch):
     monkeypatch.setattr(fit, "_resized", {})
-    yield T._run(["new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "s", "-x", "200",
-                  "-y", "50", "sleep 60"]).strip()
-    for p in T._run(["list-panes", "-a", "-F", "#{pane_id}"]).split():  # no kill-server
-        subprocess.run(["tmux", "-L", name, "kill-pane", "-t", p], check=False)
+    return private_tmux("-s", "s", "-x", "200", "-y", "50", "sleep 60")
 
 
 def size(pane):

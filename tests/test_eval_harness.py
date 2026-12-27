@@ -33,6 +33,22 @@ def _sample(**expected) -> Sample:
     )
 
 
+def _assert_misses(got, expected, field):
+    """The score fails `got` and names `field` as the reason."""
+    ok, diffs = score_structured(got, expected)
+    assert not ok and any(field in d for d in diffs), (got, diffs)
+
+
+def _recording_judge():
+    """A judge that passes everything, and the system prompts it was given."""
+    seen = []
+
+    def judge(system, text):
+        seen.append(system)
+        return {"verdict": "PASS", "reason": "same situation"}
+    return judge, seen
+
+
 def test_new_samples_take_a_number_of_their_own():
     """Two branches taking the same next number leave "sample 129" naming two screens.
     The repeats up to 105 predate this check and keep their names."""
@@ -69,33 +85,23 @@ def test_successful_parse_model_and_cost_expectations_are_opt_in():
 
 
 def test_structured_scalar_mismatch_fails():
-    ok, diffs = score_structured({"activity": "waiting"}, {"activity": "idle"})
-    assert not ok and any("activity" in d for d in diffs)
+    _assert_misses({"activity": "waiting"}, {"activity": "idle"}, "activity")
 
 
 def test_question_scored_by_shape_not_prose():
     # Same shape (menu) with wildly different prompt text still matches — prose is the
     # judge's job, not the structured check.
-    ok, _ = score_structured(
-        {"question": {"prompt": "Run tests?", "answer_style": "menu"}},
-        {"question": {"answer_style": "menu"}},
-    )
-    assert ok
+    assert score_structured({"question": {"prompt": "Run tests?", "answer_style": "menu"}},
+                            {"question": {"answer_style": "menu"}})[0]
     # answer_style mismatch DOES fail (text vs menu is behavior).
-    ok, diffs = score_structured(
-        {"question": {"answer_style": "text"}},
-        {"question": {"answer_style": "menu"}},
-    )
-    assert not ok and any("question" in d for d in diffs)
+    _assert_misses({"question": {"answer_style": "text"}},
+                   {"question": {"answer_style": "menu"}}, "question")
 
 
 def test_question_presence_mismatch_fails():
     # A spurious question (the #85 over-fire) must be caught: candidate has one, expected
     # has none.
-    ok, diffs = score_structured(
-        {"question": {"answer_style": "text"}}, {"activity": "idle"}
-    )
-    assert not ok and any("question" in d for d in diffs)
+    _assert_misses({"question": {"answer_style": "text"}}, {"activity": "idle"}, "question")
 
 
 def test_an_optional_question_may_be_missed_but_not_misshapen():
@@ -119,15 +125,12 @@ def test_prompt_is_pins_the_quoted_line():
 def test_empty_question_dict_counts_as_present():
     # A bare {} question is truthy to the web UI (renders a broken question view), so it
     # must NOT score as absent: candidate {} vs expected-absent is a mismatch.
-    ok, diffs = score_structured({"question": {}}, {"activity": "idle"})
-    assert not ok and any("question" in d for d in diffs)
+    _assert_misses({"question": {}}, {"activity": "idle"}, "question")
 
 
 def test_rewind_and_tasks_scored_by_presence():
-    ok, _ = score_structured({"rewind": {"entries": []}}, {"rewind": {"present": True}})
-    assert ok
-    ok, diffs = score_structured({}, {"tasks": [{"text": "x"}]})
-    assert not ok and any("tasks" in d for d in diffs)
+    assert score_structured({"rewind": {"entries": []}}, {"rewind": {"present": True}})[0]
+    _assert_misses({}, {"tasks": [{"text": "x"}]}, "tasks")
 
 
 def test_tables_is_scored_only_where_a_sample_names_it():
@@ -168,8 +171,7 @@ def test_an_unrenderable_tables_value_does_not_count_as_the_list():
     for junk in ("1. resolve the conflict", {}, [{}], [{"rows": []}], [{"title": "edits"}],
                  [{"rows": "1. resolve the conflict"}], [{"rows": ["not a row"]}],
                  [{"rows": [{"text": "edit 1"}]}], [{"rows": [[]]}], [{"rows": {"1": "resolve"}}]):
-        ok, diffs = score_structured({"tables": junk}, {"tables": True})
-        assert not ok and any("tables" in d for d in diffs), junk
+        _assert_misses({"tables": junk}, {"tables": True}, "tables")
 
 
 def test_evaluate_pass_requires_both_struct_and_judge():
@@ -237,31 +239,25 @@ def test_cursor_fields_scored_only_when_the_sample_pins_them():
     cursor = {"answer_style": "cursor", "selected": 2,
               "keymap": {"next": "Down", "prev": "Up", "select": "Enter", "search": True}}
     # A sample that pins neither is unmoved by whatever the model reported.
-    ok, _ = score_structured({"question": cursor}, {"question": {"answer_style": "cursor"}})
-    assert ok
+    assert score_structured({"question": cursor}, {"question": {"answer_style": "cursor"}})[0]
     # A pinned anchor is compared exactly: off by one row is a different session.
-    ok, diffs = score_structured(
-        {"question": cursor}, {"question": {"answer_style": "cursor", "selected": 3}})
-    assert not ok and any("question" in d for d in diffs)
-    ok, _ = score_structured(
-        {"question": cursor}, {"question": {"answer_style": "cursor", "selected": 2}})
-    assert ok
+    _assert_misses({"question": cursor}, {"question": {"answer_style": "cursor", "selected": 3}},
+                   "question")
+    assert score_structured(
+        {"question": cursor}, {"question": {"answer_style": "cursor", "selected": 2}})[0]
     # A pinned keymap catches a model that stopped advertising a binding the walk needs.
     pinned = {"answer_style": "cursor",
               "keymap": {"next": "Down", "prev": "Up", "select": "Enter", "search": True}}
-    ok, diffs = score_structured(
+    _assert_misses(
         {"question": {"answer_style": "cursor", "keymap": {"next": "Down", "prev": "Up"}}},
-        {"question": pinned})
-    assert not ok and any("question" in d for d in diffs)
+        {"question": pinned}, "question")
     # ...and a missing keymap entirely, which is the silent "nothing to press" case.
-    ok, diffs = score_structured({"question": {"answer_style": "cursor"}}, {"question": pinned})
-    assert not ok and any("question" in d for d in diffs)
+    _assert_misses({"question": {"answer_style": "cursor"}}, {"question": pinned}, "question")
     # Both sides normalize through _keymap, so an omitted `search` and an explicit false
     # are the same answer — otherwise every sample would have to spell out the default.
-    ok, _ = score_structured(
+    assert score_structured(
         {"question": {"answer_style": "cursor", "keymap": {"select": "Enter", "search": False}}},
-        {"question": {"answer_style": "cursor", "keymap": {"select": "Enter"}}})
-    assert ok
+        {"question": {"answer_style": "cursor", "keymap": {"select": "Enter"}}})[0]
 
 
 def test_malformed_keymap_scores_as_a_mismatch_rather_than_exploding():
@@ -269,10 +265,8 @@ def test_malformed_keymap_scores_as_a_mismatch_rather_than_exploding():
     string. Reading bindings off that with .get would raise and take down the whole eval
     run — 15 good samples lost to one bad parse — instead of recording one mismatch."""
     pinned = {"answer_style": "cursor", "keymap": {"select": "Enter"}}
-    ok, diffs = score_structured(
-        {"question": {"answer_style": "cursor", "keymap": "Up/Down to move"}},
-        {"question": pinned})
-    assert not ok and any("question" in d for d in diffs)
+    _assert_misses({"question": {"answer_style": "cursor", "keymap": "Up/Down to move"}},
+                   {"question": pinned}, "question")
 
 
 def test_a_non_boolean_search_flag_is_not_true():
@@ -280,16 +274,12 @@ def test_a_non_boolean_search_flag_is_not_true():
     bool("false") is True — which would let a malformed keymap score as matching a pinned
     `search: true` and walk straight through the gate it exists to be."""
     pinned = {"answer_style": "cursor", "keymap": {"select": "Enter", "search": True}}
-    ok, diffs = score_structured(
-        {"question": {"answer_style": "cursor",
-                      "keymap": {"select": "Enter", "search": "false"}}},
-        {"question": pinned})
-    assert not ok and any("question" in d for d in diffs)
+    _assert_misses({"question": {"answer_style": "cursor",
+                                 "keymap": {"select": "Enter", "search": "false"}}},
+                   {"question": pinned}, "question")
 
 
 def test_production_prompt_composes_tool_fragments(tmp_path, monkeypatch):
-    from openbus import classify as classifier
-
     (tmp_path / "parser_prompt.txt").write_text("Shared\n{{codex}}\n{{claude}}\n{{gemini}}\n")
     for tool in ("codex", "claude", "gemini"):
         (tmp_path / f"parser_{tool}.txt").write_text(tool + " rules\n")
@@ -299,8 +289,6 @@ def test_production_prompt_composes_tool_fragments(tmp_path, monkeypatch):
 
 
 def test_production_prompt_preserves_candidate_bytes(tmp_path, monkeypatch):
-    from openbus import classify as classifier
-
     prompt = "\nParser instructions.\n\n"
     (tmp_path / "parser_prompt.txt").write_text(prompt)
     monkeypatch.setattr(classifier, "__file__", str(tmp_path / "classify.py"))
@@ -311,14 +299,10 @@ def test_production_prompt_preserves_candidate_bytes(tmp_path, monkeypatch):
 def test_reply_buttons_expectation_wants_accept_then_decline():
     want = {"question": {"answer_style": "text", "reply_buttons": True}}
     good = {"question": {"answer_style": "text", "options": ["Yes, go", "No"]}}
-    ok, _ = score_structured(good, want)
-    assert ok
+    assert score_structured(good, want)[0]
     for opts in (["No", "Yes"], ["Yes"], None, ["Yesterday", "No"], ["Yes", "Nothing"]):
-        bad = {"question": {"answer_style": "text", "options": opts}}
-        ok, diffs = score_structured(bad, want)
-        assert not ok and any("options" in d for d in diffs)
-    ok, _ = score_structured({"question": "free text"}, want)  # malformed: a mismatch, no crash
-    assert not ok
+        _assert_misses({"question": {"answer_style": "text", "options": opts}}, want, "options")
+    assert not score_structured({"question": "free text"}, want)[0]  # malformed: no crash
     # A sample that pins `options` scores them exactly: no buttons, or a dropped first
     # choice (a picker's highlighted row), must fail.
     pick = lambda opts: {"question": {"answer_style": "menu", "options": opts}}  # noqa: E731
@@ -366,20 +350,11 @@ def _parsed(headline, prompt=_ASK):
     return classify
 
 
-def _pass_judge(system, text):
-    return {"verdict": "PASS", "reason": "same situation"}
-
-
 def test_english_prose_does_not_pass_sample_340():
     """The judge may agree the meaning matches. An English headline still fails a
     sample whose expected headline is Chinese."""
     sample = _sample_340()
-    seen = []
-
-    def judge(system, text):
-        seen.append(system)
-        return _pass_judge(system, text)
-
+    judge, seen = _recording_judge()
     result = evaluate(
         sample,
         _parsed("Asking whether to open the pull request for the overdue invoice filter"),
@@ -394,12 +369,7 @@ def test_english_prose_does_not_pass_sample_340():
 
 def test_matching_language_headline_can_pass_sample_340():
     sample = _sample_340()
-    seen = []
-
-    def judge(system, text):
-        seen.append(system)
-        return _pass_judge(system, text)
-
+    judge, seen = _recording_judge()
     result = evaluate(sample, _parsed(sample.expected["headline"]), judge)
     assert result.passed, (result.struct_diffs, result.judge_reason)
     assert "and in the same language as the expected headline" in seen[0]
@@ -491,12 +461,7 @@ def test_jobs_reaches_the_runner(monkeypatch, jobs):
 
 
 def test_a_sample_without_summary_language_keeps_the_judge_prompt():
-    seen = []
-
-    def judge(system, text):
-        seen.append(system)
-        return _pass_judge(system, text)
-
+    judge, seen = _recording_judge()
     evaluate(
         _sample(tool="claude", activity="idle", headline="idle at the prompt"),
         lambda system, text: {"tool": "claude", "activity": "idle", "headline": "at the box"},
@@ -508,23 +473,12 @@ def test_a_sample_without_summary_language_keeps_the_judge_prompt():
 def test_a_translated_question_fails_the_pinned_prompt():
     sample = _sample_340()
     assert sample.expected["question"]["prompt"] == _ASK
-    translated = {
-        "tool": "claude",
-        "activity": "waiting",
-        "waiting_on": "user",
-        "headline": sample.expected["headline"],
-        "question": {
-            "answer_style": "text",
-            "prompt": "我现在应该打开拉取请求吗？",
-            "options": ["Yes", "No"],
-        },
-    }
+    translated = _parsed(sample.expected["headline"], "我现在应该打开拉取请求吗？")("", "")
     ok, diffs = score_structured(translated, sample.expected)
     assert not ok
     assert any(d.startswith("question.prompt:") for d in diffs)
 
-    exact = {**translated, "question": {**translated["question"], "prompt": _ASK}}
-    ok, diffs = score_structured(exact, sample.expected)
+    ok, diffs = score_structured(_parsed(sample.expected["headline"])("", ""), sample.expected)
     assert ok, diffs
 
     # Opt-in: the same translation is prose until the sample names `prompt`.
@@ -554,8 +508,7 @@ def test_keys_expectation_pins_each_action_to_its_key():
     assert score_structured(got(["retry"], ["r"]), want)[0]  # an action left out sends nothing
     for opts, keys in ((["Retry", "Fork"], ["f", "r"]), (["Exit"], ["q"]), (None, None),
                        (["Retry", "retry"], ["f", "r"]), (["Retry", "Fork"], ["r"])):
-        ok, diffs = score_structured(got(opts, keys), want)
-        assert not ok and any("keys" in d for d in diffs)
+        _assert_misses(got(opts, keys), want, "keys")
 
 
 def test_a_pinned_free_text_rejects_a_hidden_button():
