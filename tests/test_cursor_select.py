@@ -252,6 +252,7 @@ def test_a_walk_down_a_counted_picker_is_sent(monkeypatch):
     monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: f"{tmux.VISIBLE_SCREEN}\n{RESUME}")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
     monkeypatch.setattr(tmux, "_run", lambda args, *a, **k: sent.append(args) or "")
+    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)  # the fake screen never redraws
     server.app.state.watcher = SimpleNamespace(request_reparse=reparsed.append, states=[])
     read = {"tool": "claude", "question": {
         "prompt": "Resume session (1 of 12)", "answer_style": "cursor", "options": SESSIONS,
@@ -312,6 +313,7 @@ def test_a_step_goes_only_to_the_screen_it_was_read_off(tmp_path, monkeypatch):
     try:
         monkeypatch.setattr(tmux, "_run", run)
         monkeypatch.setattr(tmux, "pane_pid", lambda p: tmux.find_pane(p).pid)
+        monkeypatch.setattr(server, "PICKER_SETTLE_S", 0.05)  # a real menu redraws in its time
         parsed = {"pane_id": pane, "question": {}}
         def reparse():  # the watcher's parse records the picker as it is drawn now
             screen = tmux.capture_pane(pane, mark_dim=True)
