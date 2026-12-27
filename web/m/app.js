@@ -2091,7 +2091,7 @@ async function pollState(signal) {
 function pruneDrafts() {
   // On every poll, drawn or not: a prompt that has ended must not leave a password, an open Reply
   // or a tapped answer's hold to the one after it.
-  if (!panes.find((p) => p.pane_id === active)?.secret) $("secret").value = "";
+  if (!panes.find((p) => p.pane_id === active)?.secret) $("secret").value = $("secret").sent = "";
   renderSidebar.answers.prune(panes);
   panes.forEach(isAnswered);
   // Text already in a pane's draft when its password prompt appeared was likely typed for
@@ -2166,7 +2166,7 @@ async function sendKeys(body, id = active) {
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
     else if (body.question && error.status === 409) { notice("This question changed — check the pane"); startState(); }
-    else notice("Delivery could not be confirmed. Check the terminal before retrying.");
+    else notice(UNSURE);
   } finally { sending = false; render(); }
   return delivered;
 }
@@ -2309,14 +2309,15 @@ function cursorIO(id, committed) {
   };
 }
 const same = (a, b) => a.length === b.length && a.every((s, i) => (s.file || s.text) === (b[i].file || b[i].text));
+const UNSURE = "Delivery could not be confirmed. Check the terminal before retrying.";
 const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal before retrying.";
 // Send a draft to pane `id`: the pane's own composer and a sidebar card's Reply both come
 // through here, so they share one endpoint and one confirmation. Resolves to delivered, or null when held.
 // `value` is a Composer, or the password input, whose text goes as the one "secret" field.
 // The draft is cleared as it goes, not when the reply lands: typing straight after Enter
 // is the next message, and clearing on the reply erased it. A failed send puts the sent
-// draft back in front of whatever was typed since (a password only into an empty field, while
-// the pane still asks for one).
+// draft back in front of whatever was typed since (a password only into an empty field, and not
+// once a poll has seen its prompt end: pruneDrafts forgets it).
 // A reply to a pane that needs you holds its card as a tapped answer does.
 // `birth`: the pane's incarnation the user confirmed; the server types nothing into another.
 // `fields`: from the scratch viewer, `scratch` (the folder, which the server names at the
@@ -2325,7 +2326,7 @@ async function compose(id, value, birth, fields = {}) {
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && rawNeedsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
   const secret = value === $("secret"), sent = secret ? value.value : value.segments();
-  if (secret) value.value = "";
+  if (secret) { value.sent = sent; value.value = ""; }
   else value.replace([]);
   sending = true;
   try {
@@ -2348,14 +2349,14 @@ async function compose(id, value, birth, fields = {}) {
     // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
     // The viewer's composer keeps its own.
     const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
-    if (secret) { if (active === id && !value.value && panes.find((p) => p.pane_id === id)?.secret) value.value = sent; } // the one field is the open pane's
+    if (secret) { if (active === id && !value.value) value.value = value.sent; } // the one field is the open pane's
     else owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
     // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
     // into the composer it came from (not a scratch message, whose page and screenshot can
     // change meanwhile), one more tap sends it into the incarnation the server checked,
     // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
-    if (!error?.held) notice(KEPT);
+    if (!error?.held) notice(secret && value.value !== sent ? UNSURE : KEPT);
     else {
       const offer = owner === value && !typed.length && !fields.scratch;
       if (active === id) text($("draft-status"), "Held");

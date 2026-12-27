@@ -73,9 +73,9 @@ test("a hidden tab still ends what a poll ends, draws a move and leaves a closed
     assert.equal(await page.inputValue("#secret"), "");
     assert.equal(await page.locator("#side-reply").count(), 0);
     await card.getByRole("button", { name: asking.question.options[0], exact: true }).click();
-    await card.locator(".sb-note").waitFor(); // the tapped answer holds the card
+    await card.getByText("Sent, waiting for the agent").waitFor(); // the tapped answer holds the card
     await askAgain();
-    assert.equal(await card.locator(".sb-note").count(), 0);
+    assert.equal(await card.getByRole("button", { name: asking.question.options[0], exact: true }).getAttribute("aria-disabled"), "false");
 
     await hide(true);
     await page.evaluate(() => { location.hash = "#view=heat"; });

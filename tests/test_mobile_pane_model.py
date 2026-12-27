@@ -570,13 +570,17 @@ const paneBindings = Object.fromEntries(
     return [name, paneModel[name]];
   }),
 );
-const functionNames = ["updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane"];
+const functionNames = [
+  "pruneDrafts", "updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane",
+];
 const functions = functionNames.map((name) => {
   const match = source.match(new RegExp(`^(?:async )?function ${name}\\(.*\\n[\\s\\S]*?^}`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
   return match[0];
 });
-const consts = ["KEPT", "online", "paneUrl", "post", "text", "machineOf", "peerOf", "staleFor"];
+const consts = [
+  "KEPT", "UNSURE", "online", "paneUrl", "post", "text", "machineOf", "peerOf", "staleFor",
+];
 for (const name of consts) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
@@ -645,7 +649,8 @@ function app({
     sending: false, block, sendBlock, draftForm,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
-    viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
+    viewerDrafts: new Map(), viewerKey: (p) => p.pane_id, drafts: new Map(),
+    renderSidebar: { drafts: new Map(), answers: { prune() {} } },
     request,
     notice: (value) => notices.push(value), render: () => context.updateComposer(),
     location: { hash: "#pane=%257" }, ending: new Map(),
@@ -721,14 +726,19 @@ test("Reply form refuses an expired launch", async () => {
   assert.equal(notices.at(-1), unavailable);
 });
 
-test("A password that failed to send comes back only while its prompt is open", async () => {
-  for (const open of [true, false]) {
-    const { context, nodes } = app({ panes: [{ pane_id: active, secret: true }], status: 500 });
+test("A password that failed to send comes back only to the prompt it was for", async () => {
+  for (const ended of [false, true]) {
+    const { context, nodes, notices } = app({
+      panes: [{ pane_id: active, secret: true }], status: 500,
+    });
     nodes.secret.value = "not-a-password";
     const sent = context.compose(active, nodes.secret);
-    context.panes[0].secret = open;
+    for (const secret of ended ? [false, true] : [true]) { // the polls while it went
+      context.panes[0].secret = secret; context.pruneDrafts();
+    }
     await sent;
-    assert.equal(nodes.secret.value, open ? "not-a-password" : "");
+    assert.equal(nodes.secret.value, ended ? "" : "not-a-password");
+    assert.equal(notices.at(-1).includes("Draft kept"), !ended);
   }
 });
 
