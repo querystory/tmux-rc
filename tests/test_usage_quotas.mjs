@@ -172,8 +172,11 @@ demoTest("Plan usage folds each quota into its window's chart, and a row picks o
   await touch(long);
   const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1; };
   assert.ok(await row.locator(".uv-q").evaluate(shown), "the quota label shows whole");
-  assert.match(await long.locator(".uv-card").nth(1).locator(".uv-read", { hasText: "Codex" }).locator(".uv-status").textContent(), /full .* · resets /);
-  for (const status of await long.locator(".uv-card").nth(1).locator(".uv-status").all()) // Codex's too, "full … · resets …", in the same narrow column
+  // Codex fills first: two clock times to compare, no countdown, each whole on its line.
+  const codex = long.locator(".uv-card").nth(1).locator(".uv-read", { hasText: "Codex" }).locator(".uv-status");
+  assert.match(await codex.textContent(), /^may fill ~\w{3} [\d:]+ [AP]M · resets \w{3} [\d:]+ [AP]M$/);
+  assert.ok((await codex.locator("span").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))).every((h) => h < 24));
+  for (const status of await long.locator(".uv-card").nth(1).locator(".uv-status").all()) // Codex's two times too, in the same narrow column
     assert.ok(await status.evaluate((el) => /resets/.test(el.textContent) && el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth), "the reset shows whole");
   const reading = long.locator(".uv-card").nth(1).locator(".uv-tip span").first();
   assert.equal(await reading.locator("em").textContent(), "a-rather-long-account-name@example.com"); // the part that truncates

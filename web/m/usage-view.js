@@ -8,7 +8,7 @@
 import { load } from './atlas-charts.js';
 import { segmented } from './atlas.js';
 import { dismissable } from './header-picker.js';
-import { countdown, logo, NAMES, who } from './usage.js';
+import { clock, countdown, logo, NAMES, times, who } from './usage.js';
 import { badge } from './accounts.js';
 import { esc } from './pane-model.js';
 
@@ -20,8 +20,6 @@ const title = name => name.replace(/^5h\b/, '5-hour').replace(/^1d\b/, 'Daily').
 const order = name => name === '5h' ? 0 : name === '7d' ? 1 : 2;
 const day = t => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
 const stamp = t => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-// A clock time: the weekday as well once it is not today.
-const clock = (t, now) => new Date(t).toLocaleString([], { ...(new Date(t).toDateString() !== new Date(now).toDateString() && { weekday: 'short' }), hour: 'numeric', minute: '2-digit' });
 const brief = (t, now) => clock(t, now).replace(/ ([AP])M$/, (_, x) => x.toLowerCase()); // a phone's: "Thu 10:10p"
 
 // The view's choices outlive a visit: the range (a week until one is picked: enough 5h teeth
@@ -123,19 +121,15 @@ function bands(m, now) {
   return m.w.resets_at > now ? [...grey, [m.w.start, m.w.resets_at, 'now']] : grey;
 }
 
-// A meter's current window as numbers, for its chart's heading: the chip, the %, any "full
-// at", and the reset's countdown and clock time.
+// A meter's current window as numbers, for its chart's heading: the chip, the %, and either the
+// forecast and the reset, two times to compare, or the reset and how long to it (not on a phone).
 function readout(m, now, type) {
-  const w = m.w, level = w.limit_at || w.pct >= 100 ? 'full' : (w.projected ?? 0) >= 90 ? 'warn' : '', live = w.resets_at > now;
-  // Both, when it fills first: "full" says the room runs out, "resets" when it comes back. On a
-  // phone each quota is one row (chip, %, status), so its times are short ("Thu 10:10p") and
-  // the reset's clock time is left to the row's tooltip.
-  const at = t => (view.narrow ? brief : clock)(t, now);
-  const reset = live ? `resets ${countdown(w.resets_at - now)}<span class="uv-at">, ${clock(w.resets_at, now)}</span>` : w.resets_at ? 'reset since this reading' : 'not started';
-  const tip = [live && `resets ${stamp(w.resets_at)}`, m.as_of && `as of ${countdown(now - m.as_of)} ago`].filter(Boolean).join(' · ');
+  const w = m.w, level = w.limit_at || w.pct >= 100 ? 'full' : (w.projected ?? 0) >= 90 ? 'warn' : '', { fill, reset } = times(w, now), dated = times(w, now, stamp);
+  const status = fill ? `<span class="out">${fill}</span> · <span>${reset}</span>` : reset ? `${reset}<span class="uv-in">, in ${countdown(w.resets_at - now)}</span>` : w.resets_at ? 'reset since this reading' : 'not started';
+  const tip = [dated.fill, dated.reset, m.as_of && `as of ${countdown(now - m.as_of)} ago`].filter(Boolean).join(' · ');
   // The row's key, its line then its chip (and a quota beside an account's name), picks that series out (on a phone, anywhere on its row).
   return `<span class="uv-read${m.sub ? ' uv-sub' : ''}" title="${esc(tip)}"><button type="button" class="uv-pick" data-type="${esc(type)}" data-id="${esc(m.id)}" aria-pressed="false" aria-label="Pick out ${esc(m.name)} (${esc([NAMES[m.provider], m.dirs].filter(Boolean).join(', '))})">${swatch(m)}${m.sub ? '' : m.chip}${(m.who || m.sub) && m.quota ? `<span class="uv-q"> · ${esc(m.quota)}</span>` : ''}</button><b class="${level}">${Math.round(w.pct)}%</b>`
-    + `<span class="uv-status">${w.limit_at > now && live ? `<span class="out">full ${at(w.limit_at)}</span> · ` : ''}${reset}</span></span>`;
+    + `<span class="uv-status">${status}</span></span>`;
 }
 
 // Each meter's usage at t, read off its points: the tooltip's one exact number per meter, or

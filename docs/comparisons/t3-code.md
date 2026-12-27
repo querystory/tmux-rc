@@ -138,7 +138,7 @@ a large terminal fleet:
   status, reading Scratch pages, and routing replies to any pane — rather than only
   dictating into or reading back one thread.
 - **Pace-fitted quota forecasting:** Estimates at current burn rate when a subscription
-  window is projected to fill before reset ("full in X") alongside `quota_blocked` pane
+  window is projected to fill before reset ("may fill ~Sun 5:26 PM") alongside `quota_blocked` pane
   detection, rather than showing only current balances and reset timestamps.
 - **Self-hosted with no vendor account:** Runs each host behind your own tunnel, IAP, or
   tailnet with no relay account or vendor-imposed cap on separate deployments, direct Web

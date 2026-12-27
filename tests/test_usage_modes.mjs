@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, quotaNext, HIGH_PCT, logo } from "../web/m/usage.js";
+import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, quotaNext, HIGH_PCT, logo, clock, times } from "../web/m/usage.js";
 import { badge } from "../web/m/accounts.js";
 import { LOGOS } from "../web/m/pane-model.js";
 
@@ -40,11 +40,11 @@ test("auto with nothing worth a glance still shows the most urgent meter", () =>
   assert.deepEqual([shown.map(name), quiet.map(name)], [["codex 7d"], ["codex 5h"]]);
 });
 
-test("countdowns and the trend run from the real clock unless told otherwise", () => {
+test("times and the trend run from the real clock unless told otherwise", () => {
   const now = Date.now(), H = 3600e3, el = {};
   const win = { window: "5h", pct: 40, projected: 80, start: now - 2 * H, resets_at: now + 3 * H, samples: [[now - H, 20]] };
   renderUsage(el, [{ provider: "claude", windows: [win] }], { wide: true });
-  assert.match(el.innerHTML, /resets 3h0m</);
+  assert.ok(el.innerHTML.includes(`<small>resets ${clock(win.resets_at, now)}</small>`));
   // The held point sits at now, 40% of the way across the 120-wide trend, not back at its start.
   assert.match(el.innerHTML, /<polyline class="proj" points="48\.0,/);
 });
@@ -58,10 +58,10 @@ test("a reading kept through a failed read says how old it is", () => {
   assert.doesNotMatch(el.innerHTML, /as of/);
 });
 
-test("a reading from before its window reset counts nothing down to zero", () => {
+test("a reading from before its window reset says neither time", () => {
   const now = Date.now(), el = {};
   renderUsage(el, [{ provider: "claude", windows: [{ window: "5h", pct: 90, start: now - 6 * 3600e3, resets_at: now - 60e3, limit_at: now - 120e3, samples: [] }] }], { now });
-  assert.doesNotMatch(el.innerHTML, /resets|full in/);
+  assert.doesNotMatch(el.innerHTML, /resets|may fill/);
 });
 
 test("a window not yet opened (no reset) draws a bar, not a trend", () => {
@@ -81,11 +81,23 @@ test("the session list's strip draws a ring card per window, the account by its 
   const win = { window: "7d", pct: 40, projected: 80, start: now - 2 * H, resets_at: now + 3 * H, samples: [] };
   renderStrip(el, [{ provider: "claude", label: "Work", chip: '<span class="acct-badge">Work</span>', windows: [win] }], { now });
   assert.match(el.innerHTML, /class="usage-card " [^>]*style="--p:40"><i class="usage-ring">/);
-  assert.match(el.innerHTML, /<small>· resets 3h0m<\/small>/);
+  assert.ok(el.innerHTML.includes(`<small>· resets ${clock(win.resets_at, now)}</small>`));
   assert.match(el.innerHTML, /<span><span class="acct-badge">Work<\/span> · 7d<\/span>/);
   renderStrip(el, [{ provider: "claude", windows: [{ ...win, limit_at: now + H }] }], { now });
-  assert.match(el.innerHTML, /<small class="out">· full in 1h0m<\/small>/);
-  assert.match(el.innerHTML, /alt="" width="12" height="12">Claude · 7d/); // one account: the provider, by its logo
+  const { fill, reset } = times({ ...win, limit_at: now + H }, now);
+  assert.ok(el.innerHTML.includes(`<small class="out">· ${fill}</small>`)); // the forecast, and the reset still beside the window
+  assert.ok(el.innerHTML.includes(`alt="" width="12" height="12">Claude · 7d · ${reset}</span>`)); // one account: the provider, by its logo
+  assert.ok(el.innerHTML.includes(`40% used, ${fill}, ${reset};`)); // and to a screen reader, in the same words
+});
+
+test("a forecast and a reset are worded apart, each with its day, and its date a week on", () => {
+  const at = (day, h, m = 0) => new Date(2026, 5, day, h, m).getTime(), now = at(16, 21); // a Tuesday evening
+  const win = { pct: 76, limit_at: at(16, 23, 26), resets_at: at(22, 20) };
+  assert.deepEqual(times(win, now), { fill: `may fill ~${clock(win.limit_at, now)}`, reset: `resets ${clock(win.resets_at, now)}` });
+  const parts = (t) => [/Tue|Mon/, /Jun/].map((re) => re.test(clock(t, now)));
+  assert.deepEqual([win.limit_at, win.resets_at, at(23, 20)].map(parts), [[true, false], [true, false], [true, true]]); // under 7 x 24h, but Tuesday again
+  for (const pct of [99.6, 100]) assert.equal(times({ ...win, pct }, now).fill, ""); // it reads 100%: full, no forecast
+  assert.deepEqual(times(win, win.resets_at), { fill: "", reset: "" });
 });
 
 test("a kept reading's age is said once for the strip, by the oldest", () => {
