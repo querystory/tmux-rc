@@ -65,3 +65,24 @@ test("a row names its account and tmux session only when there are several, what
     } finally { await demo.close(); }
   }
 });
+
+test("answers drop their numbers only where that keeps them on one row, and get them back with the room", { skip: !browser && "no Playwright", timeout: 60000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.PHONE, "light", "#pane=%2548");
+    await page.locator("#options .ny-n").nth(1).waitFor();
+    const at = (width) => page.evaluate(async (width) => {
+      const box = document.querySelector("#options"), frame = () => new Promise(requestAnimationFrame);
+      box.style.width = width;
+      for (let i = 0; i < 4; i++) await frame(); // the resize is seen, then refitted a frame later
+      const [a, b] = box.children;
+      return { width: box.getBoundingClientRect().width, numbers: a.querySelector(".ny-n").checkVisibility(), oneRow: a.offsetTop === b.offsetTop };
+    }, width);
+    const { width, ...fits } = await at("max-content"); // just wide enough for both, numbers and all
+    assert.deepEqual(fits, { numbers: true, oneRow: true });
+    for (const [px, numbers, oneRow] of [[width - 10, false, true], [150, true, false], [width - 10, false, true], [width + 10, true, true]]) {
+      const { width: _, ...is } = await at(`${px}px`);
+      assert.deepEqual(is, { numbers, oneRow }, `${px}px of ${width}`);
+    }
+  } finally { await demo.close(); }
+});
