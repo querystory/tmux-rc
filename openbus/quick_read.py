@@ -33,7 +33,7 @@ def unset() -> str | None:
     if llm_compatible.classifier_configured() or any(
             os.environ.get(k) for k in ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY")):
         return None
-    return "Quick read needs a model key. Set GEMINI_API_KEY, then restart tmux-rc."
+    return "Quick read needs a model key. Set GEMINI_API_KEY, then restart openbus."
 
 
 def cents() -> int | None:

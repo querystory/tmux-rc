@@ -1,4 +1,4 @@
-# tmux-rc — Requirements
+# openbus — Requirements
 
 Record of what the project owner asked for during the 2026-07 proof of concept, with the
 boxes brought up to date on 2026-10-29. `[x]` done+verified, `[ ]` open, `[~]` partial/unverified.
@@ -12,7 +12,7 @@ Current behaviour is documented from [docs/_index.md](_index.md), not here.
 
 ## Model / LLM
 - [x] Use current Gemini flash-lite: **gemini-3.1-flash-lite** (was wrongly on 2.5-flash-lite). Override `TMUXRC_GEMINI_MODEL`.
-- [x] status_line must SUMMARIZE THE TASK ("Building tmux-rc remote control…"), optionally a subtask — not just echo the working verb. (Now the card's `headline`.)
+- [x] status_line must SUMMARIZE THE TASK ("Building openbus remote control…"), optionally a subtask — not just echo the working verb. (Now the card's `headline`.)
 - [x] Shell panes: describe running command / finished / exit status, not just Claude Code.
 
 ## Classification correctness
@@ -26,7 +26,7 @@ Current behaviour is documented from [docs/_index.md](_index.md), not here.
       the user scroll through them + restore. ↑/↓ move the ❯ cursor (card reflects),
       Enter restores; diff-stat lines attach to their entry as its `note`.
 - [x] **Label uses the agent's session name** (c758f73). Parser reads the title
-      Claude Code prints (e.g. "tmux-rc-dev") and it wins over tmux/cwd label.
+      Claude Code prints (e.g. "openbus-dev") and it wins over tmux/cwd label.
       Verified live.
 - [ ] **Reconsider ↑/↓ buttons** — only clearly useful for navigating pickers like
       Rewind; keep them for that. Shell history recall from a phone is marginal.
@@ -57,7 +57,7 @@ At the time of writing the classifier had drifted into a pile of brittle regexes
 text of Claude Code's UI (Rewind header, ❯ cursor, "No code changes", "N files
 changed", status-line fields, spinner glyphs). This DEFEATS THE POINT of using an LLM:
 it breaks the instant Anthropic changes a label, the user edits their status line, or
-tmux-rc points at Codex/Gemini (which render completely differently).
+openbus points at Codex/Gemini (which render completely differently).
 
 **Correct architecture (to refactor toward): the LLM is the parser.** Feed the pane
 text (and later the screenshot) to Flash Lite and get back structured JSON for whatever
@@ -66,7 +66,7 @@ resilient to UI wording changes. Regexes should be at most a cheap fast-path for
 hot loop (change detection / obvious idle), NEVER the source of truth for parsing agent
 UI. Before adding any more UI-specific detection: move parsing into the LLM schema.
 Paused here on 2026-07-14 for that redesign; prompt changes now go through the eval
-harness described in [AGENTS.md](https://github.com/querystory/tmux-rc/blob/main/AGENTS.md#classifier--prompt-changes).
+harness described in [AGENTS.md](https://github.com/querystory/openbus/blob/main/AGENTS.md#classifier--prompt-changes).
 
 ## Activity narrative
 - [x] **Accumulated activity log** (e7edfdd). Events accumulate client-side per-pane

@@ -1,12 +1,12 @@
-# Configuring your agents for tmux-rc
+# Configuring your agents for openbus
 
 Status: **guidance for users** — how to set up the coding agents in your panes so
-tmux-rc reads them well and cheaply. Nothing here is required: tmux-rc's founding rule is
+openbus reads them well and cheaply. Nothing here is required: openbus's founding rule is
 that it watches what a pane *renders* and integrates with no agent in particular, so an
 unconfigured agent works. These settings make it work *better*, and two of them make it
 work considerably cheaper.
 
-tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
+openbus recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
 omp, Freehand (`freehand`), GitHub Copilot CLI (`copilot`), Grok Build (`grok`) and Qwen Code (`qwen`) ([how well each is
 supported](agents.md)), and the **+** menu launches each of them. Devin, Amp, Droid (Factory), Kiro (`kiro-cli`) and Auggie are named and in the
 **+** menu too, but untested, since each needs a vendor account. A `TMUXRC_LAUNCHERS` list (variants
@@ -21,9 +21,9 @@ own, so you watch it, see any error and sign in there. It installs into your hom
 (`npm --prefix ~/.local`, `uv tool`, or the vendor's script), never with sudo, and the agent
 joins the menu once its program is on the PATH tmux runs commands with.
 
-## Why your agent's settings are tmux-rc's business at all
+## Why your agent's settings are openbus's business at all
 
-tmux-rc never asks an agent what it is doing — it looks at the pane, the same pixels you
+openbus never asks an agent what it is doing — it looks at the pane, the same pixels you
 would. Two consequences follow, and every recommendation below is one of them:
 
 1. **Repainting costs money.** The daemon decides whether to re-run its LLM classifier by
@@ -59,7 +59,7 @@ terminal title.
 Include the model in the status line too: it gives the classifier context and becomes
 part of the card's subtitle. But a model is not an agent identity: OpenCode, omp and
 Freehand can all run Claude, GPT or Gemini models. Keep the agent's own banner visible
-as well; tmux-rc uses the foreground process as evidence where it can, rather than
+as well; openbus uses the foreground process as evidence where it can, rather than
 relabeling a Freehand pane as Codex just because it runs a GPT model.
 
 For Codex that is `"model-with-reasoning"` in `status_line`, next to the
@@ -136,11 +136,11 @@ In `~/.codex/config.toml`, under `[tui]`:
     animations = false
     whimsy = false
 
-**tmux-rc already defends itself against this** — `_fingerprint` in `openbus/watcher.py`
+**openbus already defends itself against this** — `_fingerprint` in `openbus/watcher.py`
 flattens the band of lines the animation plays over, so you are not exposed if you skip
 this. Turn it off anyway if you can: suppressing decoration at the source is strictly
 better than pattern-matching it downstream, and the same reasoning applies to whatever
-animated chrome your agent adds next, which tmux-rc will not know about.
+animated chrome your agent adds next, which openbus will not know about.
 
 The general rule this is an instance of: **anything that repaints on a timer rather than
 on progress is pure cost.** Elapsed timers, token counters, cost and context readouts, and
@@ -202,7 +202,7 @@ daemon loads for itself at import — the unit sets no `TMUXRC_TARGET`, and a
 daemon that is already running keeps its old setting until you restart it
 (`systemctl --user restart tmux-rc`) — otherwise it goes on watching every pane.
 
-See the `TMUXRC_TARGET` row in the [README](https://github.com/querystory/tmux-rc#config-env)
+See the `TMUXRC_TARGET` row in the [README](https://github.com/querystory/openbus#config-env)
 for the accepted forms — a pane id is the one that is always unambiguous. Note that this
 restricts watching to a *single* pane, so it is a blunt instrument: today it is the
 right answer when you have one agent you care about, and the wrong one when you have a
@@ -241,12 +241,12 @@ Claude guard ignores Freehand's payload.** A clean doctor result does not prove
 Freehand policy enforcement.
 
 For supported transcript readers, refresh hooks and resume limitations, see
-[agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history).
+[agent-history](https://github.com/querystory/openbus/tree/main/agent-history).
 Pane recognition alone does not imply automatic conversation recovery.
 
 ## Antigravity (`agy`): accounts and gcloud ADC
 
-Antigravity CLI documents no config-dir variable, but tmux-rc runs several of its accounts
+Antigravity CLI documents no config-dir variable, but openbus runs several of its accounts
 side by side on two switches it does not document (see [agent accounts](design/agent-accounts.md#antigravity)).
 Your usual `agy` login stays as it is. To add another account, sign it in from any window:
 
@@ -284,7 +284,7 @@ daemon under `~/.gemini/antigravity-cli/daemon/`, test both entries side by side
 to keep personal OAuth and ADC panes open simultaneously.
 
 That entry is also the way on when a personal-login pane runs out of quota. When the parser
-marks an `agy` pane quota-blocked, its card names what tmux-rc can tell without reading the
+marks an `agy` pane quota-blocked, its card names what openbus can tell without reading the
 screen (a pool the meters show spent, or the credits setting below) and offers to restart
 that pane on the ADC launcher in the same directory. It restarts the pane rather than opening
 a window beside it, because the blocked one can do nothing until its pool refills. The
@@ -298,7 +298,7 @@ shows only the parser's "Quota blocked".
 A Google One AI plan's credits can carry `agy` past a spent 5-hour or weekly pool, but `agy`
 uses them only when `useG1Credits` is `true` in its `settings.json`, and it leaves that unset
 (off) until you set it. So an account with credits still blocks when a pool runs out, with
-nothing on screen saying why. tmux-rc reads that setting in each account's dir and says
+nothing on screen saying why. openbus reads that setting in each account's dir and says
 "credits off" on its Antigravity meters in the session list's strip and the dashboard's Plan
 usage card, and `make doctor` prints a warning (for the default `~/.gemini` only). Both are
 about the personal login only: an ADC session bills a Google Cloud project and has no credits
@@ -335,7 +335,7 @@ change shape or vanish; see [plan usage](design/plan-usage.md) ("Sources, and wh
 
 Let your agent put its title on screen (and name the window yourself when it can't) so the
 phone can tell your agents apart; turn off decoration that moves on a timer; keep agents off the alternate screen so their history is readable; and don't
-point the watcher at something that repaints forever. The first is about whether tmux-rc
+point the watcher at something that repaints forever. The first is about whether openbus
 is *usable* from a phone. The rest are about what it costs you per day, and the numbers
 above are what that bill looks like when nobody is paying attention.
 

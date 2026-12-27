@@ -2,7 +2,7 @@
 title: Install the client
 ---
 
-The tmux-rc client is an installable web app served by your own daemon. Open your
+The openbus client is an installable web app served by your own daemon. Open your
 remote HTTPS address on desktop or phone; the dashboard loads in your browser.
 Installation is optional for browsing and direct control. iPhone push notifications
 require the installed Home Screen app.
@@ -12,9 +12,9 @@ Install the app from your daemon's address, rather than from this documentation 
 
 ## iOS
 
-1. Open your authenticated HTTPS tmux-rc address in Safari or Chrome.
+1. Open your authenticated HTTPS openbus address in Safari or Chrome.
 2. Choose **Share → Add to Home Screen → Add**. Keep **Open as Web App** enabled if offered.
-3. Launch tmux-rc from its Home Screen icon and sign in if prompted.
+3. Launch openbus from its Home Screen icon and sign in if prompted.
 4. In **Settings** (the gear), turn on **Push notifications** and allow them.
 
 Follow [iPhone setup](iphone-setup.md) for voice, notification testing, and screen-lock
@@ -22,14 +22,14 @@ behavior. Use iOS 16.4 or newer for Web Push.
 
 ## Android
 
-1. Open your authenticated HTTPS tmux-rc address in Chrome.
+1. Open your authenticated HTTPS openbus address in Chrome.
 2. Open the browser menu and choose **Install and create shortcut → Install**.
    Depending on your browser version, the entry may be called **Install app** or
    **Add to Home screen**.
-3. Launch tmux-rc from the installed icon.
+3. Launch openbus from the installed icon.
 4. In **Settings** (the gear), turn on **Push notifications** and allow them. For voice, allow microphone access separately.
 
-The installed app is a share target: share a link from another app to tmux-rc and pick
+The installed app is a share target: share a link from another app to openbus and pick
 the pane it goes to ([details](iphone-setup.md#share-a-link-into-a-pane), with the iOS
 Shortcut that stands in there). The client updates from your daemon; you do not need
 to download an APK.

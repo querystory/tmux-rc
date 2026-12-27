@@ -1,4 +1,4 @@
-# Contributing to tmux-rc
+# Contributing to openbus
 
 Contributions are welcome, from people and from the coding agents they run
 ([who has so far](README.md#contributors)). Your PR merges as yours, under your name. This
@@ -88,6 +88,6 @@ rename, a toggle, polish) go in a follow-up PR after yours lands, not in a rewri
 
 ## Questions
 
-Open an [issue](https://github.com/querystory/tmux-rc/issues) for bugs, ideas and "how do
+Open an [issue](https://github.com/querystory/openbus/issues) for bugs, ideas and "how do
 I" questions; a half-formed one is fine. Security problems go through
 [SECURITY.md](SECURITY.md) instead, privately.

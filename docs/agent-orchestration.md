@@ -4,7 +4,7 @@ Status: **guidance for users** — the mechanics of driving agent sessions in ot
 from an agent session, and which of those mechanics fail without telling you.
 
 [Configuring your agents](agent-setup.md) covers making a pane *readable* — settings
-that let tmux-rc name and watch your agents well. This page covers the other direction:
+that let openbus name and watch your agents well. This page covers the other direction:
 one agent session that **drives** others in sibling panes with `send-keys` and
 `capture-pane`. It is a how-to, not an argument; the argument for doing this on a bus
 instead is [the agent client](design/agent-client.md).
@@ -128,13 +128,13 @@ Two separate ways to type into the wrong pane:
 
 - **tmux auto-renames a window to the command running in it**, so windows you named turn
   back into `claude`, `node` and friends. Set `automatic-rename off` on the window
-  *before* `rename-window`, or the name you set is temporary. (tmux-rc already defends
+  *before* `rename-window`, or the name you set is temporary. (openbus already defends
   its own labels against this — `Pane.label` rejects command-shaped names outright — but
   that does not help a script addressing panes by name.)
 - **Window indices renumber when a window closes**, silently retargeting anything that
   addressed a window by number.
 
-Address by **pane id** (`%3`). It is what every tmux-rc endpoint is keyed on and the
+Address by **pane id** (`%3`). It is what every openbus endpoint is keyed on and the
 only form that is unambiguous while the pane lives — but note that bound: tmux
 *recycles* pane ids, so an id you cached before a pane closed can later name a different
 pane entirely. That is why the daemon pairs the id with the pane's pid. An orchestrator

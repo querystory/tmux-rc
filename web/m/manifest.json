@@ -1,7 +1,7 @@
 {
   "id": "/m",
-  "name": "tmux-rc",
-  "short_name": "tmux-rc",
+  "name": "openbus",
+  "short_name": "openbus",
   "start_url": "/m",
   "scope": "/m",
   "display": "standalone",

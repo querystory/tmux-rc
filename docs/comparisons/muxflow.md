@@ -12,7 +12,7 @@ we have not installed it for this comparison.
 
 Sessions and processes remain on the host. The app maps tmux sessions to workspaces
 and windows to tabs; session/window renames flow both ways. This makes it closer to
-tmux-rc's existing-terminal model than a manager that owns provider-backed chats.
+openbus's existing-terminal model than a manager that owns provider-backed chats.
 [Project overview](https://github.com/gal064/muxflow).
 
 Remote access uses the system OpenSSH client and a managed host helper over a private
@@ -26,27 +26,27 @@ Codex and Claude Code have lifecycle adapters. Hooks are the primary state sourc
 process detection alone does not establish working, blocked, or idle. An agent can
 appear with unknown state when its hooks are absent. Codex transcript monitoring
 repairs specified missing lifecycle transitions. Its hook implementation also tracks
-child activity, so subagent awareness is not exclusive to tmux-rc.
+child activity, so subagent awareness is not exclusive to openbus.
 [Agent hooks](https://github.com/gal064/muxflow/blob/main/docs/agent-hooks.md).
 
-tmux-rc uses terminal capture/classification alongside available harness history and
+openbus uses terminal capture/classification alongside available harness history and
 agent detail. This can cover terminal work without an equivalent MuxFlow lifecycle
 adapter, but inferred state can be ambiguous. Hooks and terminal interpretation have
 different failure modes; neither should be described as universally more accurate.
-[tmux-rc architecture](../design/architecture.md).
+[openbus architecture](../design/architecture.md).
 
 ## Remote and voice workflow
 
 MuxFlow documents macOS, Linux, and Android clients, with iOS forthcoming. It supports
 remote screenshot/file paste and port forwarding. Android voice is described as
-hold-to-talk with spoken agent replies. tmux-rc instead provides a browser/PWA and
+hold-to-talk with spoken agent replies. openbus instead provides a browser/PWA and
 text/voice fleet controls. Both have voice features; compare interaction style and
 scope rather than simply marking voice present or absent.
 [Features and platform availability](https://github.com/gal064/muxflow).
 
-## Why tmux-rc, and where MuxFlow fits alongside it
+## Why openbus, and where MuxFlow fits alongside it
 
-MuxFlow comes closest to our existing-terminal starting point. We built tmux-rc
+MuxFlow comes closest to our existing-terminal starting point. We built openbus
 around the overview we wanted across many sessions: what needs us, what each agent
 is doing, usage projections, and conversational fleet controls. MuxFlow can supply
 a native terminal and SSH workspace surface alongside that overview. Both can

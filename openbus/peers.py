@@ -341,7 +341,7 @@ async def probe(peer: Peer, client: httpx.AsyncClient) -> str:
     try:  # as _follow reads it: a 200 sign-in page or an empty answer supplies no panes
         r.json()["panes"]
     except (ValueError, KeyError, TypeError):
-        return "answered, but not with tmux-rc's state"
+        return "answered, but not with openbus's state"
     return "reachable"
 
 

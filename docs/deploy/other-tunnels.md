@@ -14,7 +14,7 @@ that port can control your terminal** — which means any other user account on 
 any process you run, including a compromised dependency or a browser page that can reach
 localhost. That is the baseline before you expose anything.
 
-> **Run tmux-rc only on a single-user machine.** A loopback bind is not a permission
+> **Run openbus only on a single-user machine.** A loopback bind is not a permission
 > check: on a shared host, every other account can reach `127.0.0.1:18030` and type into
 > your terminals. There is no per-user isolation to fall back on, so a multi-user box is
 > out of scope for this project as it stands.

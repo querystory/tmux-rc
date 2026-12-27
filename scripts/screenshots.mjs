@@ -209,10 +209,10 @@ function openScratch(name, shows, select) {
   };
 }
 
-// The website's Fleet graph, close up on the tmux-rc session that only its demo has
+// The website's Fleet graph, close up on the openbus session that only its demo has
 // (TMUXRC_DEMO_GRAPH=1, demo_fleet.py): every label a node carries, readable. And its
 // comparison, three agents' prototypes of one prompt (demo_fleet.showcase_run).
-const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc")],
+const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("openbus")],
   ["website-compare", WIDE, "light", "#view=compare", showcase],
   ["website-compare-read", WIDE, "light", "#view=compare", (page) => showcase(page, true)],
   ["website-compare-phone", PHONE, "light", "#view=compare", (page) => showcase(page, true)]];
@@ -604,7 +604,7 @@ try {
       await page.route("**/api/state*", async (route) => {
         try {
           const response = await route.fetch({ timeout: 0 }), data = await response.json();
-          if (name.startsWith("website-")) data.panes = data.panes.filter((p) => p.waiting_on !== "user" || p.title === "refunds" || p.session === "tmux-rc");
+          if (name.startsWith("website-")) data.panes = data.panes.filter((p) => p.waiting_on !== "user" || p.title === "refunds" || p.session === "openbus");
           if (!name.includes("stale")) Object.assign(data, { memory: {}, stopped: [], panes: data.panes.map(({ stale, ...p }) => p) });
           await route.fulfill({ response, json: data });
         } catch { /* page gone */ }

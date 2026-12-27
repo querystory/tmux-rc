@@ -1,5 +1,5 @@
 ---
-title: tmux-rc
+title: openbus
 toc: false
 ---
 
@@ -7,4 +7,4 @@ Manage your coding agents remotely, from desktop or phone. Use text and voice ch
 or direct dashboard controls with your existing tmux sessions.
 
 [Get started](getting-started.md) · [Documentation](documentation.md) ·
-[Source](https://github.com/querystory/tmux-rc)
+[Source](https://github.com/querystory/openbus)

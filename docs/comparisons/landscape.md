@@ -70,7 +70,7 @@ back to the real tmux server, which remains alive after detach. This is actual
 tmux introspection, not merely a terminal in which a user could run tmux.
 [Remote tmux mirroring](https://cmux.com/docs/remote-tmux).
 
-**Our assessment:** cmux is a plausible companion to tmux-rc for a Mac user who wants
+**Our assessment:** cmux is a plausible companion to openbus for a Mac user who wants
 a native terminal view of the same remote fleet. No conversation migration is needed
 in principle; interoperability has not been tested here. Check beta limitations,
 especially paste behavior and mirror restoration, before relying on it for remote work.
@@ -129,7 +129,7 @@ handoff is documented, but adoption of arbitrary tmux panes was not established.
 [remote engineering workflow](https://developers.openai.com/blog/mastering-codex-remote-for-engineering).
 
 **Our assessment:** these are worth trying for deep native interaction with their
-respective harnesses. tmux-rc remains useful when the overview must include agents
+respective harnesses. openbus remains useful when the overview must include agents
 from several vendors and ordinary terminal work on the same tmux server.
 
 ## What to investigate next
