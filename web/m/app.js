@@ -254,7 +254,8 @@ function draft(id = active) {
 // `node` put `where` ("before" or "after") `at`, only if it is not there already: moving it
 // anew each poll would reset its scroll and drop the keyboard's focus.
 const place = (node, where, at) => { if (at[where === "after" ? "nextElementSibling" : "previousElementSibling"] !== node) at[where](node); };
-// Keep interactive nodes in place while long-polls repaint: a mobile tap may span a poll.
+// Keep interactive nodes in place while long-polls repaint: a mobile tap may span a poll. The node
+// holding the focus is never moved (that would drop it): what stands before it moves past it instead.
 function reconcile(parent, values, keyOf, build, update) {
   const previous = new Map([...parent.children].map((node) => [node._key, node]));
   values.forEach((value, index) => {
@@ -263,7 +264,8 @@ function reconcile(parent, values, keyOf, build, update) {
     previous.delete(key);
     node._key = key;
     update(node, value, index);
-    if (parent.children[index] !== node) parent.insertBefore(node, parent.children[index] || null);
+    if (node.parentElement === parent && node.contains(document.activeElement)) while (parent.children[index] !== node) parent.append(parent.children[index]);
+    else if (parent.children[index] !== node) parent.insertBefore(node, parent.children[index] || null);
   });
   previous.forEach((node) => node.remove());
 }

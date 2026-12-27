@@ -124,4 +124,4 @@ jobs:
           enable-cache: auto
           python-version: "3.12"
       - run: make playwright
-      - run: node --test tests/test_live_lists.mjs
+      - run: node --test tests/test_live_lists.mjs tests/test_pinned.mjs

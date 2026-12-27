@@ -9,7 +9,7 @@ A fleet of agents burns subscription limits much faster than one person typing. 
 moment that matters is not "you are at 100%", it is "at this pace you hit 100% an hour
 before the window resets": that is when you pause a sweep, move work to another account,
 or let a pane idle. So the UI shows each window's percentage all the time (atop the phone's
-list, under Pinned when something is pinned; the sidebar foot on desktop; the collapsed rail
+list, under the Pinned group when the list shows one; the sidebar foot on desktop; the collapsed rail
 leaves it out, as it leaves out every card's text), as one small card per window (colours below), and the usage view draws the trends.
 
 The session list's strip (the phone's list top or under its Pinned, the sidebar's foot) draws
@@ -39,7 +39,7 @@ The dashboard's card draws a meter per window. Its first version showed a bare "
 
 ### When the phone shows it
 
-Even as one row, the strip sits above the list, and most of the time nothing in it
+Even as one row, the strip sits above the list (or under its Pinned group), and most of the time nothing in it
 asks for anything. So Settings has a Plan usage choice of Auto, On and Off,
 remembered per browser like the theme. On is the full strip and Off hides it. Auto, the
 default, shows the meters worth a glance and folds the rest into a "+N", the strip's last

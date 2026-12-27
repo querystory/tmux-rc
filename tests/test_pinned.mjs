@@ -84,9 +84,11 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor();
     assert.deepEqual(await wide.evaluate(() => [...document.querySelectorAll("#side-list .sb-group .l")].slice(0, 2).map((n) => n.textContent)), ["Pinned", "Needs you"]);
     assert.ok(await wide.evaluate(() => document.getElementById("banners").previousElementSibling.matches(".sb-row, .sb-card") && document.getElementById("banners").nextElementSibling.textContent.includes("Needs you")));
+    await wide.focus("#restore");
     await page.goto(`${api.base}/m/#pane=%256`);
     await tap("Unpin");
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor({ state: "detached" });
+    assert.equal(await wide.evaluate(() => document.activeElement.id), "restore", "the poll that dropped Pinned kept the banner's focus");
     assert.deepEqual(sent, [["%6", "born-%6", null], ["%6", "born-%6", 1]]);
   } finally { await api.close(); }
 });
