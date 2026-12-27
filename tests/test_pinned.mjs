@@ -64,7 +64,7 @@ test("the Needs you tab and a shared link's list have no Pinned group", () => {
   assert.equal(phone(fleet, { shared: "https://example.com" }), "(usage) (banners) %3 %5 %1 %4 %6 %2");
 });
 
-const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
+const demo = await import("../scripts/demo_browser.mjs").catch((e) => { if (process.env.NEED_BROWSER) throw e; return null; }); // CI's browser job must not skip it
 test("Pin in the pane's menu puts it in the list's Pinned group, a filter still leaves it out, and Unpin takes it away", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
@@ -89,6 +89,12 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     await wide.setViewportSize(demo.WIDE);
     await wide.waitForFunction(() => document.getElementById("usage").previousElementSibling.id === "usage-handle");
     await wide.locator("#restore").waitFor(); // shown by its own request
+    // Polls that change nothing leave the focus where it was: on the meters, and the folded rail's banners.
+    const keeps = async (id) => { await wide.focus(`#${id}`); for (let i = 0; i < 2; i++) await wide.waitForResponse(/\/api\/state/); assert.equal(await wide.evaluate(() => document.activeElement.id), id); };
+    await keeps("usage");
+    await wide.click("#collapse");
+    await keeps("restore");
+    await wide.click("#collapse");
     await wide.focus("#restore");
     assert.equal(await wide.evaluate(() => document.activeElement.id), "restore");
     await page.goto(`${api.base}/m/`); // the phone's meters, under Pinned, keep their focus too
