@@ -849,7 +849,7 @@ export function renderGraphView(root, panes, ctx) {
     };
     // The radial's lens chips, marked in either mode.
     const lensChips = () => { for (const b of lenses.querySelectorAll('button')) { b.hidden = b.dataset.lens === 'account' && !ctx.several(); b.setAttribute('aria-pressed', String(b.dataset.lens === g.lens())); } };
-    root._groups = () => groups.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.group === group)));
+    root._groups = () => { groups.hidden = style() === 'Radial'; groups.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.group === group))); }; // the sessions picture's, gone with its style
     root._zooms = zooms;
     let saved = 'session';
     try { saved = localStorage.getItem('tmuxrc-graph-lens') || saved; } catch {}

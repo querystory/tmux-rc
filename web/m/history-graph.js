@@ -114,7 +114,7 @@ function topRow(nodes, W, top) {
   // differ instead ("company-northamerica…" and "company-southamerican…" read "…northa…" and
   // "…southa…"); boxes alike even so are numbered.
   let fitted = lines.map((l, i) => l.map(v => fit(v, space(i))));
-  const from = (i, j) => Math.max(0, ...lines.map((l, k) => { if (k === i || l[j] == null) return 0; let p = 0; while (p < l[j].length && l[j][p] === lines[i][j][p]) p++; return p; }));
+  const from = (i, j) => Math.max(0, ...lines.map((l, k) => { if (k === i || l[j] == null || l[j] === lines[i][j]) return 0; /* the same name is no distinction */ let p = 0; while (p < l[j].length && l[j][p] === lines[i][j][p]) p++; return p; }));
   fitted = fitted.map((f, i) => f.map((v, j) => { const p = v.endsWith('…') ? from(i, j) : 0; return p >= v.length - 1 ? `…${fit(lines[i][j].slice(p), space(i) - 8)}` : v; }));
   fitted = fitted.map((f, i) => fitted.some((g, j) => j !== i && g.join() === f.join()) ? [...f.slice(0, -1), `${fit(f.at(-1), space(i) - 16)} ${i + 1}`] : f);
   let x = 2;

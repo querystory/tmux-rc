@@ -169,3 +169,9 @@ test("accounts that start alike show from where they first differ", () => {
     assert.ok(new Set(first).size === first.length && !first.some((t) => /\d$/.test(t)), `${pair}: ${first}`);
   }
 });
+
+test("one account in two boxes (yours and your agents') keeps its name", () => {
+  const acc = sessions.map((s, i) => ({ ...s, account: i % 3 ? "codex-production" : "codex-staging", account_dir: i % 3 ? "p" : "s" }));
+  const lines = [...layout({ areas, sessions: acc, links: [] }, 358, 1e4, 18, 30, ["who", "account"]).svg.matchAll(/font-size="12" font-weight="600">([^<]+)</g)].map((m) => m[1]);
+  assert.ok(lines.length && lines.every((t) => t.replace("…", "").length > 1), `bare cuts: ${lines}`);
+});
