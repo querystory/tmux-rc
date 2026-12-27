@@ -122,13 +122,20 @@ def test_dead_server_is_offered_and_a_live_one_is_not(server, tmp_path, monkeypa
     assert R.candidate(history) is None  # and an older loss never surfaces in its place
 
 
-def test_a_server_left_with_only_tmux_ides_sessions_offers_nothing(server, tmp_path):
+def test_a_server_with_only_tmux_ides_sessions_offers_nothing_and_hides_nothing(server,
+                                                                                 tmp_path):
     history = History(tmp_path / "h.db")
     server()
-    tmux("new-session", "-d", "-s", "_tmux-ide-chrome")
-    R.Recorder(history).tick([])
+    tmux("new-session", "-d", "-s", "old", "-c", str(tmp_path))
+    R.Recorder(history).tick([], now=1000)
     stop()
-    assert R.candidate(history) is None
+    server()  # a replacement holding only tmux-ide's sessions, then gone too
+    tmux("new-session", "-d", "-s", "_tmux-ide-chrome")
+    R.Recorder(history).tick([], now=2000)
+    stop()
+    assert R.candidate(history)["sessions"][0]["name"] == "old"  # the real loss, not hidden
+    assert R.consume(history, R.candidate(history)["server"], "dismissed")
+    assert R.candidate(history) is None  # and the empty one is never offered
 
 
 def test_grouped_and_linked_windows_are_recorded_once(server, tmp_path):

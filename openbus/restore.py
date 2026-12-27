@@ -298,11 +298,10 @@ def candidate(history) -> dict | None:
         rows = db.execute("SELECT server, last_seen, payload, consumed FROM layout_snapshots "
                           "ORDER BY last_seen DESC").fetchall()
     for server, last_seen, payload, consumed in rows:
-        if alive(server):
-            continue
         found = json.loads(payload)
-        return None if consumed or not found["sessions"] else {
-            "server": server, "died_at": last_seen, **found}
+        if alive(server) or not (consumed or found["sessions"]):
+            continue  # still running, or it held nothing of the user's (another tool's only)
+        return None if consumed else {"server": server, "died_at": last_seen, **found}
     return None
 
 
