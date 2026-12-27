@@ -134,9 +134,14 @@ def test_a_server_with_only_tmux_ides_sessions_offers_nothing_and_hides_nothing(
     tmux("new-session", "-d", "-s", "_tmux-ide-chrome")
     recorder = R.Recorder(history)
     recorder.tick([], now=2000)
+    replacement = R.identity()
+
+    def saved():
+        return next(json.loads(p) for s, _, p in rows(history) if s == replacement)["sessions"]
+    assert [s["name"] for s in saved()] == ["mine"]
     tmux("kill-pane", "-t", pane_of("mine:0"))  # our own test pane, on the private server
     recorder.tick([], now=2000 + R.EVERY)
-    assert sorted(len(json.loads(r[2])["sessions"]) for r in rows(history)) == [0, 1]
+    assert saved() == []  # the same server's row, replaced
     stop()
     assert R.candidate(history)["sessions"][0]["name"] == "old"  # the real loss, not hidden
     assert R.consume(history, R.candidate(history)["server"], "dismissed")
