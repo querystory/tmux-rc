@@ -2,6 +2,7 @@
 starts: the menu, its launch and every other start look in tmux.AGENT_DIRS after PATH."""
 
 import os
+import shutil
 
 import pytest
 from fastapi.testclient import TestClient
@@ -136,3 +137,35 @@ def test_an_agent_installed_nowhere_is_still_offered_to_install(local, private_t
     got = TestClient(S.app).get("/api/launchers").json()
     assert "omp" not in [e["label"] for e in got["launchers"]]
     assert "omp" in [m["name"] for m in got["more"]]
+
+
+@pytest.mark.parametrize(("route", "body"), [
+    ("teleport", {"cloud": "session_01ExampleSeedPlanner"}),
+    ("accounts/login", {"dir": "/work/.claude"}),
+])
+def test_teleport_and_sign_in_look_where_their_window_does(private_tmux, tmp_path, monkeypatch,
+                                                           route, body):
+    """On the session's own PATH, whether it holds an agent the server's lacks or the reverse."""
+    mine, tools = tmp_path / "mine", tmp_path / "tools"
+    executable(mine / "claude", f"#!/bin/sh\necho mine > {tmp_path}/ran\nexec sleep 60\n")
+    tools.mkdir()
+    (tools / "tmux").symlink_to(shutil.which("tmux"))
+    monkeypatch.setenv("PATH", f"{tools}:{BARE}")  # no agent of the dev's own
+    monkeypatch.delenv("TMUXRC_TARGET", raising=False)
+    monkeypatch.setattr(S.teleport, "fetch",
+                        lambda *_: {"title": "Seed", "config": {"outcomes": []}})
+    monkeypatch.setattr(S.accounts, "find", lambda *_: {
+        "provider": "claude", "name": "Work", "dir": "/work/.claude", "tilde": "/work/.claude"})
+    private_tmux("-s", "work", "sleep 60")
+    client = TestClient(S.app)
+
+    def ask():
+        return client.post(f"/api/{route}", json={"session": "work", **body})
+    T.set_env("PATH", f"{mine}:{BARE}")
+    T.set_env("PATH", BARE, session="work")
+    assert ask().status_code == 400 and len(T.list_panes()) == 1
+    T.set_env("PATH", BARE)
+    T.set_env("PATH", f"{mine}:{BARE}", session="work")
+    r = ask()
+    assert r.status_code == 200, r.text
+    assert _ran(tmp_path) == ["mine"]

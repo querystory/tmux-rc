@@ -1663,7 +1663,7 @@ def launchers():
                if agents.install(n) and _absent(a["commands"], path) == a["commands"]]
     more = [] if os.environ.get("TMUXRC_TARGET") else _more_agents(missing, path)
     for e in _launchers():
-        # With no server, a window runs on the login PATH alone, as create_session checks.
+        # The PATH a window would run on; with no server, as new_session starts one (server_env).
         why = _unavailable(e["command"], path)
         if why and e.get("auto") and (os.environ.get("TMUXRC_LAUNCHERS") or e["icon"] in missing):
             continue
@@ -2348,8 +2348,8 @@ def new_session(body: NewSessionBody, request: Request):
         # greys that launcher out, which a mistyped directory must not do.
         refuse(422, f"{body.cwd} is not a directory")
     # With no server yet, the launcher will run under exactly the PATH new_session gives
-    # the server it starts — a known answer, and the only one: the daemon's virtualenv is
-    # not inherited, so the daemon's own PATH must not vouch for the command.
+    # the server it starts: the login shell's, then the install folders and the daemon's own
+    # but its virtualenv (tmux.widened).
     # One login-shell probe per request, shared by the preflight and the server start.
     env, running = tmux.server_env(), tmux.server_running()
     path = tmux.server_path() if running else env.get("PATH", "")
