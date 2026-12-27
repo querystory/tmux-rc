@@ -32,8 +32,9 @@ _SIZE = "#{window_width}x#{window_height}"
 # panes (all of them redraw when it is resized).
 _FMT = "\t".join(["#{window_panes}", "#{window_zoomed_flag}", "#{pane_active}",
                   "#{window_linked_sessions_list}",
-                  # Not a control-mode or ignore-size client: another tool's (tmux-ide's).
-                  ("#{L:#{?#{||:#{client_control_mode},#{m:*ignore-size*,#{client_flags}}},,"
+                  # Not an ignore-size client: one that asked not to size the window, such
+                  # as tmux-ide's mirror and viewers.
+                  ("#{L:#{?#{m:*ignore-size*,#{client_flags}},,"
                    "#{client_activity} #{client_session}},}"), "#{alternate_on}", _SIZE,
                   f"#{{{MARK}}}", "#{P:#{pane_id} }"])
 

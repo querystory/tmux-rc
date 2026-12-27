@@ -122,6 +122,15 @@ def test_dead_server_is_offered_and_a_live_one_is_not(server, tmp_path, monkeypa
     assert R.candidate(history) is None  # and an older loss never surfaces in its place
 
 
+def test_a_server_left_with_only_tmux_ides_sessions_offers_nothing(server, tmp_path):
+    history = History(tmp_path / "h.db")
+    server()
+    tmux("new-session", "-d", "-s", "_tmux-ide-chrome")
+    R.Recorder(history).tick([])
+    stop()
+    assert R.candidate(history) is None
+
+
 def test_grouped_and_linked_windows_are_recorded_once(server, tmp_path):
     server()
     tmux("new-session", "-d", "-s", "a")

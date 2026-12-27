@@ -79,7 +79,7 @@ def attached(session, *attach):
     try:
         while T._run(["display-message", "-p", "-t", session,
                       "#{session_attached}"]).strip() == "0":
-            pass
+            assert client.poll() is None, os.read(leader, 4096)  # it could not attach
         yield
     finally:
         os.close(leader)  # first: a client blocked writing its screen then exits on SIGTERM
@@ -119,14 +119,15 @@ def test_a_terminal_nobody_has_used_lately_does_not_count(pane, monkeypatch):
         assert size(pane) == "70x300 70x300"
 
 
-@pytest.mark.parametrize("attach", [("-C", "attach"), ("attach", "-f", "ignore-size")],
-                         ids=["control-mode", "ignore-size"])
-def test_another_tools_client_is_not_a_terminal(pane, attach):
-    """tmux-ide keeps a control-mode client attached, and its Mac app attaches with
-    ignore-size: neither is a terminal someone is at, so the window still fits."""
+@pytest.mark.parametrize(("attach", "desk"), [
+    (("-C", "attach", "-f", "ignore-size"), False),  # tmux-ide's mirror
+    (("attach", "-f", "ignore-size"), False),  # a tmux-ide viewer
+    (("-C", "attach"), True),  # iTerm2's tmux integration: a terminal someone is at
+], ids=["mirror", "viewer", "iterm2"])
+def test_a_client_that_asked_not_to_size_the_window_is_not_a_terminal(pane, attach, desk):
     with attached("s", *attach):
-        assert fit.view(pane, 60) is False
-        assert size(pane) == "60x50 60"
+        assert fit.view(pane, 60) is desk
+        assert size(pane) == ("200x50 " if desk else "60x50 60")
 
 
 def test_in_use_counts_only_recent_clients(monkeypatch):

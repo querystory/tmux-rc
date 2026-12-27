@@ -108,6 +108,7 @@ def test_launcher_runs_in_the_first_window(sock, audits, tmp_path):
     ({"name": "a:b"}, 422),
     ({"name": "a.b"}, 422),
     ({"name": ""}, 422),
+    ({"name": "_tmux-ide-notes"}, 422),  # would be hidden the moment it exists
 ])
 def test_refusals_never_touch_tmux(sock, audits, body, status):
     _new(status, **body)

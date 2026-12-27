@@ -300,7 +300,9 @@ def candidate(history) -> dict | None:
     for server, last_seen, payload, consumed in rows:
         if alive(server):
             continue
-        return None if consumed else {"server": server, "died_at": last_seen, **json.loads(payload)}
+        found = json.loads(payload)
+        return None if consumed or not found["sessions"] else {
+            "server": server, "died_at": last_seen, **found}
     return None
 
 

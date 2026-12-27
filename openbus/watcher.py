@@ -1056,6 +1056,8 @@ class Watcher:
             self._collection_failed = False
             if not self.target:
                 self._gc(set())  # empty inventory, not just an unmatched target label
+            if self._recorder and history_server:  # alive on another tool's sessions alone
+                self._recorder.tick([])  # the user closed theirs: nothing to offer back
             self._publish_states([], record_history=history_server is not None,
                                  history_server=history_server)
             return
