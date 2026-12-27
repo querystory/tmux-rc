@@ -199,13 +199,24 @@ test("the next question's answer in the same words and place is not the one tapp
     ask = undefined;
     await pause(600);
     await page.route("**/api/restore", (route) => route.fulfill({ json: { candidate: null } })); // spent in another tab
-    assert.ok(await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 61000; return !document.querySelector("#restore").hidden; }), "an offer stands above the list, and is asked about again after a minute");
-    assert.equal(await tap(""), false, "what the restore offer had pushed down took the tap");
+    assert.ok(await page.evaluate(() => !document.querySelector("#restore").hidden), "an offer stands above the list");
+    let up = tap(""); // it watches from here on
+    await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 61000; }); // it is asked about again after a minute
+    assert.equal(await up, false, "what the restore offer had pushed down took the tap");
     await pause(600);
     await page.route("**/api/side-by-side", async (route) => { const response = await route.fetch(), data = await response.json(); await route.fulfill({ response, json: { ...data, runs: data.runs.map((r) => ({ ...r, pick: r.pick ?? 0 })) } }); });
     assert.ok(await page.evaluate(() => !document.querySelector("#side-by-side").hidden), "a comparison waits above the list");
+    up = tap("");
+    await page.evaluate(() => {}); // it is watching
     state.side_by_side = "picked in another tab";
-    assert.equal(await tap(""), false, "what the comparison had pushed down took the tap");
+    assert.equal(await up, false, "what the comparison had pushed down took the tap");
+    await pause(600);
+    const nudge = (type) => page.evaluate((type) => document.querySelector("#nudge b").dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, detail: 1 })), type);
+    await nudge("pointerdown");
+    state.nudge = { ...state.nudge, url: "https://github.com/example-org/docs/pull/81" }; // the finger is still down
+    await page.waitForFunction((url) => document.querySelector("#nudge")._asks === url, state.nudge.url);
+    await nudge("click");
+    assert.equal(new URL(page.url()).hash, "#filter=attention", "a tap on one reminder opened the next one's");
     prompt = "Ship the sky one?";
     await page.waitForFunction(() => document.querySelector("#pane-list").innerText.includes("sky"), null, { polling: "raf" });
     await page.evaluate(() => document.querySelector("#search").dispatchEvent(new Event("input", { bubbles: true })));
@@ -255,32 +266,36 @@ test("a pull request's line that took the place of another, or of a heading, is 
   } finally { await api.close(); }
 });
 
-test("a file's changes that come late push down nothing that takes a tap meant for what was there", { skip: !demo && "no Playwright" }, async () => {
+for (const [what, hash, url, start, below] of [
+  ["a file's changes", "#view=prs", "**/api/prs/diff*", async (page) => {
+    const line = page.locator(".prs-view article", { hasText: "#414" });
+    await line.locator("[data-pr-open]").click(); await line.locator(".pr-file summary").first().click();
+  }, '.prs-view article:has(a[href$="/377"]) [data-pr-open]'],
+  ["a session report", "#pane=%2548", "**/report?*", (page) => page.click(".report-open"), "#pr-links [data-pr-open]"],
+]) test(`${what}, come late: nothing pushed down takes a tap meant for what was there`, { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
-    let go;
-    const ready = new Promise((r) => { go = r; });
-    const page = await api.open({ ...demo.PHONE, height: 1600 }, "light", "#view=prs", undefined, (page) => page.route("**/api/prs/diff*", async (route) => { await ready; await route.fallback().catch(() => {}); }));
-    const line = page.locator(".prs-view article", { hasText: "#414" });
-    await line.waitFor(); await pause(3500);
-    await line.locator("[data-pr-open]").click(); await line.locator(".pr-file summary").first().click();
-    await line.locator(".pr-file .muted").waitFor(); await pause(600);
-    // Presses the next pull request, at once or as the changes push it down; whether it got through.
-    const press = (moved) => page.evaluate((moved) => new Promise((done, failed) => {
-      setTimeout(() => failed(new Error("the next line never moved")), 8000);
-      const next = [...document.querySelectorAll(".prs-view article")].find((a) => a._pr.number === 377).querySelector("[data-pr-open]"), from = next.getBoundingClientRect().y;
+    let go, asked;
+    const ready = new Promise((r) => { go = r; }), waiting = new Promise((r) => { asked = r; });
+    const page = await api.open({ ...demo.PHONE, height: 1600 }, "light", hash, undefined, (page) => page.route(url, async (route) => { asked(); await ready; await route.fallback().catch(() => {}); }));
+    await page.locator(below).first().waitFor(); await pause(3500);
+    await start(page); await waiting; await pause(600);
+    // Presses what is below, at once or as it is pushed down; whether it got through.
+    const press = (moved) => page.evaluate(([below, moved]) => new Promise((done, failed) => {
+      setTimeout(() => failed(new Error("what is below never moved")), 8000);
+      const from = document.querySelector(below).getBoundingClientRect().y;
       const look = () => {
-        const r = next.getBoundingClientRect();
+        const el = document.querySelector(below), r = el.getBoundingClientRect();
         if (moved && r.y < from + 5) return requestAnimationFrame(look);
         let pressed = false;
         document.addEventListener("pointerdown", () => { pressed = true; }, { once: true });
-        next.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 }));
+        el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 }));
         done(pressed);
       };
       look();
-    }), moved);
+    }), [below, moved]);
     const early = press(true);
-    await pause(100); go();
+    await page.evaluate(() => {}); go(); // it is watching
     assert.equal(await early, false);
     await pause(600);
     assert.equal(await press(false), true, "at rest it takes one");

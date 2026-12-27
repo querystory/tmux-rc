@@ -267,7 +267,7 @@ demoTest("an agent that exits unseen has its changes read again with its exit", 
 });
 
 // Its row in the list, once it has stood there a moment: one that has just come takes no tap (live-lists.js).
-const tapRow = async (page) => { await page.waitForSelector("#side-by-side:not([hidden])"); await page.waitForTimeout(300); await page.click("#side-by-side"); };
+const tapRow = async (page) => { await page.waitForSelector("#side-by-side:not([hidden])"); await page.waitForTimeout(500); await page.click("#side-by-side"); };
 demoTest("opening the view reads each entry once, and shows no state it does not know", async (api) => {
   const asked = [];
   let answer;
