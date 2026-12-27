@@ -5,6 +5,7 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
+from shlex import quote
 
 import pytest
 
@@ -34,22 +35,24 @@ class _NoLoginShell:
 
 @pytest.fixture(scope="session", autouse=True)
 def _stubs(tmp_path_factory):
-    """Stand before the real programs, for everything a test starts: a gh that fails, so a run
-    of the suite makes no API call, and a tmux whose new servers ignore the dev's tmux.conf.
-    git stays the real one, without the dev's gitconfig."""
+    """Stand before the real programs, for everything a test starts, whatever environment the
+    app gives it: a gh that fails, so a run of the suite makes no API call, a tmux whose new
+    servers ignore the dev's tmux.conf, and a git without the dev's configuration."""
     bin_dir = tmp_path_factory.mktemp("bin")
     executable(bin_dir / "gh", "#!/bin/sh\nexit 1\n")
-    if real := shutil.which("tmux"):
-        # A test with a home of its own keeps the tmux.conf it put there.
-        executable(bin_dir / "tmux", f'#!/bin/sh\n[ "$HOME" = "{Path.home()}" ] && '
-                                     f'set -- -f /dev/null "$@"\nexec {real} "$@"\n')
+    for name, first in {
+            "git": "export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1",
+            # A test with a home of its own keeps the tmux.conf it put there.
+            "tmux": f'[ "$HOME" = {quote(str(Path.home()))} ] && set -- -f /dev/null "$@"'}.items():
+        if real := shutil.which(name):
+            executable(bin_dir / name, f'#!/bin/sh\n{first}\nexec {quote(real)} "$@"\n')
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        for key in [k for k in os.environ if k.startswith("GIT_")]:
+            patch.delenv(key)  # a git hook's GIT_DIR would turn every git here on its repository
         for who in ("AUTHOR", "COMMITTER"):
             patch.setenv(f"GIT_{who}_NAME", "Ada")
             patch.setenv(f"GIT_{who}_EMAIL", "ada@example.org")
-        patch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
-        patch.setenv("GIT_CONFIG_NOSYSTEM", "1")
         # Nor the dev's login profile: a server tmux-rc starts asks `$SHELL -lc` for PATH
         # (tmux.server_env), and a profile can take a second or more, every time. That one
         # call runs as `$SHELL -c`; $SHELL itself, and so the server and its panes, is untouched.

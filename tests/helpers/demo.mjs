@@ -24,10 +24,10 @@ export async function shared(env = {}) {
     })) };
 }
 
-// A test of `run(api)`, on the shared server; `fresh`: on a server of its own.
+// A test of `run(api)`, on the shared server; `fresh`: on a server of its own. `timeout`: node's, in ms.
 export function demoTest(name, options, run = options) {
-  const { env, fresh } = options;
-  test(name, { skip }, async () => {
+  const { env, fresh, timeout } = options;
+  test(name, { skip, timeout }, async () => {
     const api = await (fresh ? demo.startDemo(undefined, env) : shared(env));
     try { await run(api); } finally { await api.close(); }
   });

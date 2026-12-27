@@ -58,12 +58,14 @@ def executable(path, text):
 
 def close_panes(name):
     """Close every pane on a test's own socket (conftest's fresh_socket); the last one takes
-    the server with it. (No kill-server, even here: see AGENTS.md.)"""
+    the server with it. One that doesn't answer fails the test. (No kill-server, even here: see
+    AGENTS.md.)"""
     tmux = ["tmux", "-L", name]
     panes = subprocess.run([*tmux, "list-panes", "-a", "-F", "#{pane_id}"],
-                           capture_output=True, text=True, check=False).stdout.split()
+                           capture_output=True, text=True, check=False, timeout=10).stdout.split()
     for pane in panes:
-        subprocess.run([*tmux, "kill-pane", "-t", pane], check=False, capture_output=True)
+        subprocess.run([*tmux, "kill-pane", "-t", pane], check=False, capture_output=True,
+                       timeout=10)
 
 
 def admit(middleware, headers, **scope):

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { demo, demoTest } from "./helpers/demo.mjs";
 
-demoTest("a pull request opens on its files, and a file being read stays open when the list is redrawn", async (api) => {
+demoTest("a pull request opens on its files, and a file being read stays open when the list is redrawn", { timeout: 120000 }, async (api) => {
   const asked = [];
   const page = await api.open(demo.PHONE, "light", "#pane=%259", undefined, async (p) => {
     await p.route("**/api/prs?**", (route) => route.fulfill({ json: { prs: [], states: {}, complete: true, configured: false } }));
