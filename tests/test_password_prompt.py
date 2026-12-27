@@ -472,6 +472,7 @@ def test_echo_turning_off_mid_capture_masks_unchanged_screen(monkeypatch):
     quiet = [False]
     monkeypatch.setattr(tmux, "_tty_state", lambda tty, pid: (quiet[0], False, 99999))
     monkeypatch.setattr(tmux, "_quiet_reader", lambda tty, pid: quiet[0])
+    monkeypatch.setattr(tmux, "_text_editor", lambda pane_id, tty: False)
     calls = []
 
     def fake_run(args):
@@ -563,6 +564,7 @@ def test_slow_classify_rechecks_secret_before_publishing(
     quiet, prompt = [before_quiet], [before_prompt]
     monkeypatch.setattr(tmux, "_tty_state", lambda tty, pid: (quiet[0], False, 99999))
     monkeypatch.setattr(tmux, "_quiet_reader", lambda tty, pid: quiet[0])
+    monkeypatch.setattr(tmux, "_text_editor", lambda pane_id, tty: False)
     pane = _pane("sudo", "/dev/pts/9")
     calls = []
 
@@ -600,6 +602,7 @@ def test_prepublish_masks_existing_and_fresh_panes_and_failed_capture_rechecks(m
 
     monkeypatch.setattr(tmux, "_tty_state", lambda tty, pid: (quiet[tty], False, 99999))
     monkeypatch.setattr(tmux, "_quiet_reader", lambda tty, pid: quiet[tty])
+    monkeypatch.setattr(tmux, "_text_editor", lambda pane_id, tty: False)
 
     def make_panes():
         out = [_pane("node", "%1", "%1")]

@@ -180,8 +180,27 @@ def _prompt_capture_args(pane_id: str) -> list[str]:
     return ["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", "#{cursor_y}"]
 
 
-def _prompt_line(text: str) -> bool:
-    return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2]))
+def _text_editor(pane_id: str, tty: str) -> bool:
+    """The pane's app edits text itself, as agents do: it takes ^C as a key (ISIG off) and
+    asked for bracketed paste. A password prompt may have either (a raw-mode CLI's, a mode an
+    earlier app left on), not both. Can't tell, or a tmux without the flag, reads as no."""
+    try:
+        fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            if termios.tcgetattr(fd)[3] & termios.ISIG:
+                return False
+        finally:
+            os.close(fd)
+        return _run(["display-message", "-p", "-t", pane_id,
+                     "#{bracket_paste_flag}"]).strip() == "1"
+    except _UNREADABLE:
+        return False
+
+
+def _prompt_line(text: str, pane_id: str, tty: str) -> bool:
+    """The cursor's line asks for a password, and is not a draft that only reads like it."""
+    return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2])
+                ) and not _text_editor(pane_id, tty)
 
 
 def _password_prompt(
@@ -197,7 +216,7 @@ def _password_prompt(
     # is cut off only if the prompt is taller than the pane.
     line = _run(_prompt_capture_args(pane_id))
     # ECHO again after the screen read: a prompt answered meanwhile left its row behind.
-    return _prompt_line(line) and _quiet_reader(tty, shell_pid)
+    return _prompt_line(line, pane_id, tty) and _quiet_reader(tty, shell_pid)
 
 
 @dataclass(frozen=True)
@@ -268,7 +287,8 @@ class Pane:
         The tty's ECHO is off — sudo, ssh, getpass and `read -s` all turn it off, but so
         do agent TUIs, editors and an idle shell's readline, so it only rules out; an
         idle shell is ruled out outright (see _quiet_reader). And
-        the row the cursor sits on ends in a password prompt. ICANON is not a signal:
+        the row the cursor sits on ends in a password prompt, not a draft in an app's own
+        text box (see _text_editor). ICANON is not a signal:
         sudo keeps whatever mode it finds, and a tty a crashed app left raw (-icanon)
         is common in the field. Cached on the `Pane` until invalidated (the watcher
         clears it before publishing slow-classified updates): `capture_pane(..., pane=p)`
@@ -1357,7 +1377,7 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
             pane.__dict__["secret_state"] = False
         elif prompt_out is not None and after == before:
             quiet = after[1] or after[2] != int(pane.pid)
-            val = quiet and _prompt_line(prompt_out)
+            val = quiet and _prompt_line(prompt_out, pane.id, pane.tty)
             pane.__dict__["secret"] = val
             pane.__dict__["secret_state"] = val
     if mark_dim:

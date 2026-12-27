@@ -42,6 +42,11 @@ def test_password_prompts_are_detected_answered_and_never_logged(
     # a "password:" on the screen but not on the cursor's row is not a prompt.
     raw = private_tmux("""python3 -c 'import sys, tty; print("Password:", flush=True); \
 tty.setraw(0); sys.stdin.read(1)'""")
+    # An agent's input box holding a draft that reads like a prompt (a scratch page's name),
+    # and a CLI's raw-mode password prompt, which never asks for bracketed paste.
+    box, cli = (private_tmux(f"""bash -c 'set -m; python3 -c "import sys, tty; tty.setraw(0); \
+print(\\"{text}\\", end=\\"\\", flush=True); sys.stdin.read()"; sleep 30'""")
+                for text in ("\\x1b[?2004h> Re scratch pin-board: ", "? Password: "))
     pane = lambda pane_id: tmux.find_pane(pane_id)  # noqa: E731 - fresh flags per read
     assert until(lambda: pane(prompt).secret and pane(canonical).secret)
     assert until(lambda: "Password:" in tmux.capture_pane(prompt))
@@ -51,6 +56,14 @@ tty.setraw(0); sys.stdin.read(1)'""")
     assert not pane(raw).secret
     assert until(lambda: tmux.capture_pane(shell).rstrip().endswith("Password:"))
     assert not pane(shell).secret
+    assert until(lambda: pane(cli).secret)
+    assert until(lambda: "pin-board:" in tmux.capture_pane(box))
+    time.sleep(0.2)
+    assert not pane(box).secret
+    batched = pane(box)
+    tmux.capture_pane(box, pane=batched)
+    assert not batched.secret
+    tmux.send_keys(box, "add a column", enter=False)  # the rest of the draft still goes
 
     # Piggybacked capture_pane(mark_dim=True, pane=p) reads secret in the same single
     # tmux call on Linux (/proc) for every pane, and on macOS for echoing and idle-shell
