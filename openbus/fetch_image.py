@@ -342,13 +342,11 @@ class _PasteParser(HTMLParser):
     def __init__(self, origin: str):
         super().__init__(convert_charrefs=True)
         self.origin, self.parts, self.chunks = origin, [], []
-        self.started, self.line_start, self.ends_space, self.pending, self.overflow = (
-            False, True, False, 0, 0,
-        )
+        self.started, self.line_start, self.ends_space, self.pending = False, True, False, 0
         self.stack: list[list] = []  # frames: tag, hidden, pre, child_foreign, cell_count
 
     def _hidden(self) -> bool:
-        return self.overflow > 0 or bool(self.stack and self.stack[-1][1])
+        return bool(self.stack and self.stack[-1][1])
 
     def _in_pre(self) -> bool:
         return bool(self.stack and self.stack[-1][2])
@@ -408,10 +406,6 @@ class _PasteParser(HTMLParser):
         self._emit(data)
 
     def handle_starttag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
-        if self.overflow > 0:
-            if tag not in _VOID_TAGS:
-                self.overflow += 1
-            return
         if tag == "body":
             self.handle_endtag("head")
         attrs = _raw_attrs(self.get_starttag_text() or "", attrs_list)
@@ -455,25 +449,18 @@ class _PasteParser(HTMLParser):
                         break
         if tag not in _VOID_TAGS:
             if len(self.stack) >= MAX_HTML_DEPTH:
-                self.overflow += 1
-                return
+                raise FetchImageError(413, "pasted HTML too deeply nested")
             foreign = tag in ("svg", "math") or (bool(self.stack) and self.stack[-1][3])
             in_pre = self._in_pre() or tag == "pre"
             self.stack.append([tag, hide, in_pre, foreign and tag not in _SVG_HTML_POINTS, 0])
 
     def handle_startendtag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
-        if self.overflow > 0:
-            return
         foreign = tag in ("svg", "math") or (bool(self.stack) and self.stack[-1][3])
         self.handle_starttag(tag, attrs_list)
         if foreign and tag not in _VOID_TAGS:
             self.handle_endtag(tag)
 
     def handle_endtag(self, tag: str) -> None:
-        if self.overflow > 0:
-            if tag not in _VOID_TAGS:
-                self.overflow -= 1
-            return
         if not self._hidden() and self.started:
             if tag in _PARA_TAGS:
                 self.pending = max(self.pending, 2)

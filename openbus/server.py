@@ -3071,6 +3071,31 @@ class ParsePasteBody(BaseModel):
     include_text_only: bool = False
 
 
+async def _wait_disconnect(request: Request) -> None:
+    while (await request.receive()).get("type") != "http.disconnect":
+        pass
+
+
+async def _run_until_disconnect(request: Request, coro):
+    """Run `coro`, canceling it immediately if the client disconnects. Returns (done, value)."""
+    work = asyncio.create_task(coro)
+    disc = asyncio.create_task(_wait_disconnect(request))
+    try:
+        done, _ = await asyncio.wait({work, disc}, return_when=asyncio.FIRST_COMPLETED)
+        if disc in done and not work.done():
+            work.cancel()
+            with suppress(asyncio.CancelledError):
+                await work
+            return False, None
+        return True, await work
+    finally:
+        for task in (work, disc):
+            if not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+
 @app.post("/api/parse-paste")
 async def parse_paste(body: ParsePasteBody, request: Request, response: Response):
     """Extract ordered text and raster-image URLs from clipboard HTML via stdlib html.parser."""
@@ -3078,47 +3103,34 @@ async def parse_paste(body: ParsePasteBody, request: Request, response: Response
         raise HTTPException(413, "pasted HTML too large")
     origin = (request.headers.get("origin") or "").strip()
     try:
-        parts = await fetch_image.parse_paste_async(
-            body.html, origin=origin, include_text_only=body.include_text_only,
+        ok, parts = await _run_until_disconnect(
+            request,
+            fetch_image.parse_paste_async(
+                body.html, origin=origin, include_text_only=body.include_text_only,
+            ),
         )
     except fetch_image.FetchImageError as error:
         raise HTTPException(error.status, error.detail) from None
+    if not ok:
+        return Response(status_code=499)
     response.headers["Cache-Control"] = "no-store"
     return {"parts": parts}
-
-
-async def _wait_disconnect(request: Request) -> None:
-    while (await request.receive()).get("type") != "http.disconnect":
-        pass
 
 
 @app.post("/api/fetch-image")
 async def fetch_remote_image(body: FetchImageBody, request: Request):
     """Fetch a public http(s) image pasted from clipboard HTML, with SSRF protection."""
-    fetch_task = asyncio.create_task(
-        fetch_image.fetch(body.url, max_bytes=UPLOAD_MAX_BYTES)
-    )
-    disc_task = asyncio.create_task(_wait_disconnect(request))
     try:
-        done, _ = await asyncio.wait(
-            {fetch_task, disc_task}, return_when=asyncio.FIRST_COMPLETED
+        ok, result = await _run_until_disconnect(
+            request, fetch_image.fetch(body.url, max_bytes=UPLOAD_MAX_BYTES),
         )
-        if disc_task in done and not fetch_task.done():
-            fetch_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await fetch_task
-            _audit(request, "fetch_image", "-", outcome="cancelled")
-            return Response(status_code=499)
-        data, mime, width, height = await fetch_task
     except fetch_image.FetchImageError as error:
         _audit(request, "fetch_image", "-", outcome=f"rejected: {error.detail}"[:80])
         raise HTTPException(error.status, error.detail) from None
-    finally:
-        for task in (fetch_task, disc_task):
-            if not task.done():
-                task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
+    if not ok:
+        _audit(request, "fetch_image", "-", outcome="cancelled")
+        return Response(status_code=499)
+    data, mime, width, height = result
     _audit(request, "fetch_image", "-", detail=f"{mime} {len(data)}B")
     return Response(
         data,

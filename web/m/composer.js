@@ -14,9 +14,18 @@ const httpErr = (msg, status) => Object.assign(new Error(msg), status ? { status
 // Shared concurrency gates across pastes: bounds daemon fetches and serializes browser decodes.
 function semaphore(limit) {
   let active = 0; const wait = [];
+  const release = () => {
+    active--;
+    while (wait.length) {
+      const next = wait.shift();
+      next.signal?.removeEventListener("abort", next.onAbort);
+      if (!next.signal?.aborted) { active++; next.resolve(); return; }
+    }
+  };
   return async (fn, signal) => {
     if (signal?.aborted) throw httpErr("aborted");
-    if (active >= limit) {
+    if (active < limit) active++;
+    else {
       await new Promise((resolve, reject) => {
         const entry = { resolve, signal, onAbort: () => {
           const i = wait.indexOf(entry);
@@ -26,13 +35,10 @@ function semaphore(limit) {
         wait.push(entry);
       });
     }
-    if (signal?.aborted) throw httpErr("aborted");
-    active++;
-    try { return await fn(); } finally {
-      active--;
-      const next = wait.shift();
-      if (next) { next.signal?.removeEventListener("abort", next.onAbort); next.resolve(); }
-    }
+    try {
+      if (signal?.aborted) throw httpErr("aborted");
+      return await fn();
+    } finally { release(); }
   };
 }
 const downloadGate = semaphore(PASTE_CONCURRENCY);
@@ -56,7 +62,7 @@ export async function parsePasteHtml(html, { includeTextOnly = false, signal, fe
   // so multi-MB wrapped embedded images stay under proxy/parser caps without touching captions.
   const dataUrls = [];
   const stash = (url) => { const t = `data:image/png;base64,__DATA_${dataUrls.length}__`; dataUrls.push(url); return t; };
-  const compact = html.replace(/<img\b[^>]*>/gi, (tag) => tag
+  const compact = html.replace(/<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, (tag) => tag
     .replace(/(\bsrc\s*=\s*)(["'])\s*(data:image\/(?:png|jpeg|jpg|webp|gif)(?:;[^,"']*)?,[^"']{1024,})\2/gi, (_, pre, q, url) => `${pre}${q}${stash(url.trim())}${q}`)
     .replace(/(\bsrc\s*=\s*)(data:image\/(?:png|jpeg|jpg|webp|gif)(?:;[^,"'\s<>]*)?,[^"'\s<>]{1024,})/gi, (_, pre, url) => `${pre}${stash(url)}`));
   const req = withTimeout(signal, timeout);
@@ -117,7 +123,7 @@ function decodeDataBlob(src, maxBytes) {
     for (let i = 0; i < payload.length; i++) {
       let c = payload.charCodeAt(i);
       if (c === 37 && /^[0-9a-f]{2}$/i.test(payload.slice(i + 1, i + 3))) { c = parseInt(payload.slice(i + 1, i + 3), 16); i += 2; }
-      if (c === 32 || c === 9 || c === 10 || c === 13) continue;
+      if (c === 32 || (c >= 9 && c <= 13)) continue;
       if (c === 61) pad++;
       if (++chars && Math.floor((chars * 3) / 4) - pad > maxBytes) throw httpErr("image too large", 413);
     }

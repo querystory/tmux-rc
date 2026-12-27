@@ -55,9 +55,9 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
     assert.equal(atobCalled, false);
   } finally { globalThis.atob = origAtob; }
 
-  // Canceled queued decode never calls createImageBitmap once the active decode finishes.
+  // Canceled queued decode (including abort right after handoff) never blocks the next waiter.
   const origBitmap = globalThis.createImageBitmap;
-  let releaseBmp, bmps = 0;
+  let releaseBmp, bmps = 0, checks = 0;
   const bmpGate = new Promise((r) => { releaseBmp = r; });
   globalThis.createImageBitmap = async () => {
     bmps++;
@@ -66,13 +66,15 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
   };
   try {
     const first = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`);
-    const ctl = new AbortController();
-    const second = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`, { signal: ctl.signal });
-    ctl.abort();
-    await assert.rejects(second, /aborted/);
+    // Turns aborted right after handoff (entry check=1, release check=2, resume check=3 -> true).
+    const postHandoffAbort = { get aborted() { return ++checks > 2; }, addEventListener() {}, removeEventListener() {} };
+    const second = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`, { signal: postHandoffAbort });
+    const third = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`);
     releaseBmp();
     await first;
-    assert.equal(bmps, 1);
+    await assert.rejects(second, /aborted/);
+    await third;
+    assert.equal(bmps, 2);
   } finally { globalThis.createImageBitmap = origBitmap; }
 
   const escaped = await fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64.replace(/=/g, "%3D")}`, {
@@ -127,7 +129,7 @@ test("parsePasteHtml stashes wrapped img data URLs without touching captions; to
   const wrapped = `data:image/png;base64,${"A".repeat(1200)}\n${"B".repeat(1200)}`;
   const caption = `data:image/png;base64,${"C".repeat(1200)}`;
   let postedHtml = "";
-  const parts = await parsePasteHtml(`<p>${caption}</p><img src="${wrapped}">`, {
+  const parts = await parsePasteHtml(`<p>${caption}</p><img alt="Water > 5 cm" src="${wrapped}">`, {
     fetchImpl: async (_url, init) => {
       postedHtml = JSON.parse(init.body).html;
       const m = postedHtml.match(/src="([^"]+)"/);

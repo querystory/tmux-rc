@@ -349,13 +349,15 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
         {"src": "https://cdn.example.org/chart.png?size=large&copy=2026&v=2", "alt": "Chart"},
         {"text": "\n\n[fire]\n\nClosing note."},
     ]
-    # Deeply nested HTML skips over-depth hidden subtrees; unquoted trailing slashes stay intact.
+    # Over-depth HTML is rejected cleanly (413); unquoted trailing slashes stay intact.
     deep_hidden = (
         "<div>" * 300
-        + '<div hidden><img src="https://cdn.example.org/hidden.png"></div>'
+        + '<div hidden></span><img src="https://cdn.example.org/hidden.png"></div>'
         + "</div>" * 300
     )
-    assert fetch_image.parse_paste_html(deep_hidden) == []
+    with pytest.raises(fetch_image.FetchImageError) as exc:
+        fetch_image.parse_paste_html(deep_hidden)
+    assert exc.value.status == 413
     assert fetch_image.parse_paste_html("<img src=https://cdn.example.org/p.png?v=a/>") == [
         {"src": "https://cdn.example.org/p.png?v=a/", "alt": ""},
     ]
