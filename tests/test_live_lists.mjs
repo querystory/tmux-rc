@@ -349,6 +349,26 @@ test("what a pull request's hold moves, saved or lifted, takes no tap meant for 
   } finally { await api.close(); }
 });
 
+test("an account renamed elsewhere, its filter's chip now a line taller, takes no tap meant for the list under it", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let name = "Work";
+    const page = await api.open({ ...demo.WIDE, height: 1600 }, "light", "#acct=claude,claude-home", undefined, async (page) => {
+      await page.addInitScript(watch);
+      await page.route("**/api/accounts", async (route) => { const response = await route.fetch(), data = await response.json(); await route.fulfill({ response, json: { ...data, profiles: data.profiles.flatMap((p) => p.name === "Work" ? [{ ...p, name }, { ...p, name: "Home", dir: `${p.dir}-home`, tilde: "~/.claude-home", default: false }] : p) } }); }); // two of one provider: there is a filter
+    });
+    await page.locator("#sb-sticky .acct-badge").first().waitFor(); await pause(3500);
+    const early = page.evaluate(() => {
+      const at = () => document.querySelector("#side-list .sb-replies button"), from = at().getBoundingClientRect();
+      return tapWhen(() => Math.abs(at().getBoundingClientRect().y - from.y) > from.height / 2 + 1 && at());
+    });
+    await page.evaluate(() => {}); // it is watching
+    name = "Work for the harbour museum";
+    await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 61000; document.dispatchEvent(new Event("visibilitychange")); }); // asked about again after a minute
+    assert.equal(await early, false);
+  } finally { await api.close(); }
+});
+
 test("the usage meters take no tap meant for what stood where they appear", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
