@@ -28,8 +28,8 @@ Ctrl-C before you set up the service below, since both use port 18030.
 [Vertex AI](getting-started.md#use-vertex-ai-instead). Either one sends the text of your panes
 to Google.
 
-Start tmux from your own terminal rather than from tmux-rc. New windows look for agents on the
-PATH tmux was started with.
+Start tmux from your own terminal rather than from tmux-rc. tmux-rc looks for agents first on
+the PATH tmux was started with.
 
 ## Run it as a service
 
@@ -147,8 +147,8 @@ These come from code that expects Linux.
 
 **An installed agent is missing from New session.** tmux-rc looks on the PATH tmux was started
 with, then where agents usually install: `~/.local/bin`, `~/.claude/local`, `~/.opencode/bin`,
-`~/.bun/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. It cannot see a shell alias to anywhere
-else. Link that program into one of those folders, then open New session again:
+`~/.bun/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, then on the service's own PATH. It cannot
+see a shell alias to anywhere else. Link that program into one of those folders, then open New session again:
 
 ```bash
 mkdir -p ~/.local/bin
@@ -167,8 +167,8 @@ missing there. Add this to `~/.bash_profile` and open a new pane:
 missing from `TMUXRC_ALLOWED_ORIGINS`. It must match exactly, with `https://` and no slash at
 the end.
 
-**Summaries stop after a day or so on Vertex AI.** A login from
-`gcloud auth application-default login` expires. Run it again, or use a
+**Summaries on Vertex AI stop working.** A login from `gcloud auth application-default login`
+can expire. Run it again, or use a
 [service account key](design/durable-vertex-auth.md), which suits a service better.
 `gcloud auth login` is separate and does not renew it.
 
