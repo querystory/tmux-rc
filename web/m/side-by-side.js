@@ -263,7 +263,9 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     ({ runs, most, longest = Infinity, server, quick = {} } = got);
     for (const r of runs) if (r.read && !r.read.old) delete failed[r.id]; // made after all
     render();
+    return true; // this list stands
   }
+  const reload = () => load().then((stands) => stands && read()); // a list a later one replaced leaves the reading to that one's asker
   // Opened by a link or a reload, the view has its first reading once the runs and panes are in.
   const first = () => { if (panes && !loading && card.isConnected && current() && readFor !== current().id) read(); };
   async function act(path, body, id = at) {
@@ -290,11 +292,11 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.commit) act("commit", { entry: +b.commit });
     if (b.request) { const e = current().entries[b.request]; if (askable(e)) go(paneOf(e).pane_id, e.ask); else render(); } // a draft: sending is the user's
     if (b.act === "new") { launch(e.target.closest("button")); compare(true); }
-    if (b.act === "refresh" || "retry" in b) load().then(read);
+    if (b.act === "refresh" || "retry" in b) reload();
     if (b.act === "read" && !b.why) quickRead(at);
     if (b.act === "review" && !b.why) choose(current());
   });
-  const show = () => { at = null; listState = null; const ready = load(); render(); open(); ready.then(read); };
+  const show = () => { at = null; listState = null; reload(); render(); open(); };
 
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
   const top = document.createElement("div"), foot = document.createElement("div");
