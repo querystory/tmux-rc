@@ -60,7 +60,7 @@ function groups(subset, query, sort) {
 
 export function setupSidebar(ctx) {
   const { licon, reconcile, text, renderItems } = ctx;
-  const root = document.getElementById("side-list");
+  const root = document.getElementById("side-list"), banners = document.getElementById("banners");
   let shown = [], replyTo = null;
   // Inline drafts, per pane like the footer's: kept until sent or cancelled.
   const drafts = new Map(), draft = () => drafts.get(replyTo);
@@ -314,6 +314,7 @@ export function setupSidebar(ctx) {
   // Folded to the rail: every pane the list shows, in its order, each with its state's dot
   // (and, with several accounts, its account's); hovering one shows its card.
   function rail(subset, query) { // the query keeps a search's folds for when it expands
+    root.before(banners); // above the rail, out of the list's way
     reconcile(root, groups(subset, query, ctx.sort()).flatMap((g) => g.panes), (p) => `rail:${p.pane_id}`, () => {
       const b = document.createElement("a");
       b.className = "sb-rail";
@@ -418,8 +419,11 @@ export function setupSidebar(ctx) {
     // with offers to tap is a card in any group, as Needs you is.
     // Searching, a Needs-you pane the search misses is a row: the matches stay in reach.
     const of = (g) => [{ g }, ...g.panes.filter((p) => g.open || p.pane_id === ctx.active()).map((p) => ({ p, g, card: !(query && ctx.outside(p)) && (g.cards || ctx.offers(p).length > 0) }))];
-    reconcile(root, shown.flatMap(of), (i) => i.p ? `${i.card ? "c" : "r"}:${i.p.pane_id}` : `g:${i.g.id}`,
-      (i) => i.p ? row(i.card) : head(i.g), (node, i) => i.p ? updateRow(node, i) : updateHead(node, i.g));
+    // The banners follow Pinned (always the first group), else lead the list.
+    const items = shown.flatMap(of);
+    items.splice(shown[0]?.id === "pinned" ? of(shown[0]).length : 0, 0, {});
+    reconcile(root, items, (i) => i.p ? `${i.card ? "c" : "r"}:${i.p.pane_id}` : i.g ? `g:${i.g.id}` : "banners",
+      (i) => i.p ? row(i.card) : i.g ? head(i.g) : banners, (node, i) => i.p ? updateRow(node, i) : i.g && updateHead(node, i.g));
     fitAll();
     const n = subset.reduce((n, p) => n + liveSubagents(p).length, 0);
     subs.setAttribute("aria-pressed", String(prefs.subagents));

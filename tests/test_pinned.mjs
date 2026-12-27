@@ -44,24 +44,24 @@ function phone(panes, { sort = "updated", filter = [], shared = null, one = fals
   let rows;
   const box = vm.createContext({ needsYou, newestFirst, pinnedOf, outside: new Set(outside), sort, filter, shared, oneSession: () => one, $: () => null, reconcile: (_el, list) => { rows = list; } });
   vm.runInContext(`${cut(read("app.js"), "function renderPhoneList(", "\n}\n")}; renderPhoneList`, box)([...panes], "");
-  return rows.map((r) => r.heading ? `[${r.heading}]` : r.pane_id).join(" ");
+  return rows.map((r) => r.heading ? `[${r.heading}]` : r.key ? `(${r.key})` : r.pane_id).join(" ");
 }
 
-test("the phone's list leads with the pinned, one that needs you in its place there", () => {
-  assert.equal(phone(fleet), "[Pinned] %4 %2 %5 [Other sessions] %1 %6 %3");
-  assert.equal(phone(fleet, { sort: "session" }), "[Pinned] %4 %2 %5 [web] %1 %3 [ops] %6");
-  assert.equal(phone(fleet, { sort: "session", one: true }), "[Pinned] %4 %2 %5 [Other sessions] %1 %3 %6");
-  assert.equal(phone(without("%2").filter((p) => p.pinned)), "[Pinned] %4 %5"); // a filter left nothing else
-  assert.equal(phone(fleet.map((p) => ({ ...p, pinned: null }))), "%1 %4 %6 %3 %5 %2");
+test("the phone's list leads with the pinned, one that needs you in its place there, then the banners", () => {
+  assert.equal(phone(fleet), "[Pinned] %4 %2 %5 (banners) [Other sessions] %1 %6 %3");
+  assert.equal(phone(fleet, { sort: "session" }), "[Pinned] %4 %2 %5 (banners) [web] %1 %3 [ops] %6");
+  assert.equal(phone(fleet, { sort: "session", one: true }), "[Pinned] %4 %2 %5 (banners) [Other sessions] %1 %3 %6");
+  assert.equal(phone(without("%2").filter((p) => p.pinned)), "[Pinned] %4 %5 (banners)"); // a filter left nothing else
+  assert.equal(phone(fleet.map((p) => ({ ...p, pinned: null }))), "(banners) %1 %4 %6 %3 %5 %2");
 });
 
 test("a pinned pane shown only because it needs you, outside the filter, is not promoted", () => {
-  assert.equal(phone(fleet.filter((p) => p.pinned), { outside: ["%5"] }), "[Pinned] %4 %2 [Other sessions] %5");
+  assert.equal(phone(fleet.filter((p) => p.pinned), { outside: ["%5"] }), "[Pinned] %4 %2 (banners) [Other sessions] %5");
 });
 
 test("the Needs you tab and a shared link's list have no Pinned group", () => {
-  assert.equal(phone(fleet.filter(needsYou), { filter: ["attention"] }), "%3 %5");
-  assert.equal(phone(fleet, { shared: "https://example.com" }), "%3 %5 %1 %4 %6 %2");
+  assert.equal(phone(fleet.filter(needsYou), { filter: ["attention"] }), "(banners) %3 %5");
+  assert.equal(phone(fleet, { shared: "https://example.com" }), "(banners) %3 %5 %1 %4 %6 %2");
 });
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
@@ -71,11 +71,11 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     const sent = [], pins = new Map(), serve = (page) => demo.servePins(page, pins, sent);
     const page = await api.open(demo.PHONE, "light", "#pane=%256", undefined, serve);
     const tap = async (label) => { await page.waitForFunction(() => document.getElementById("pane-title").textContent.includes("shop-api")); await page.click("#pane-menu-button"); assert.equal(await page.locator("#pin-pane").innerText(), label); await page.click("#pin-pane"); };
-    const top = () => page.evaluate(() => [...document.querySelectorAll("#pane-list > *")].slice(0, 3).map((n) => n._p?.pane_id || n.textContent));
+    const top = () => page.evaluate(() => [...document.querySelectorAll("#pane-list > *")].slice(0, 4).map((n) => n._p?.pane_id || n.id || n.textContent));
     await tap("Pin");
     await page.click("#back");
     await page.waitForFunction(() => document.querySelector("#pane-list > .session-label")?.textContent === "Pinned");
-    assert.deepEqual(await top(), ["Pinned", "%6", "Other sessions"]);
+    assert.deepEqual(await top(), ["Pinned", "%6", "banners", "Other sessions"]);
     assert.equal(await page.evaluate(() => [...document.querySelectorAll("#pane-list > *")].filter((n) => n._p?.pane_id === "%6").length), 1);
     await page.click("#attention-tab"); // the pinned shell does not need you
     await page.waitForFunction(() => ![...document.querySelectorAll("#pane-list > *")].some((n) => n._p?.pane_id === "%6"));
@@ -83,6 +83,7 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     const wide = await api.open(demo.WIDE, "light", "#pane=%256", undefined, serve); // another device
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor();
     assert.deepEqual(await wide.evaluate(() => [...document.querySelectorAll("#side-list .sb-group .l")].slice(0, 2).map((n) => n.textContent)), ["Pinned", "Needs you"]);
+    assert.ok(await wide.evaluate(() => document.getElementById("banners").previousElementSibling.matches(".sb-row, .sb-card") && document.getElementById("banners").nextElementSibling.textContent.includes("Needs you")));
     await page.goto(`${api.base}/m/#pane=%256`);
     await tap("Unpin");
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor({ state: "detached" });

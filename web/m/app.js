@@ -617,20 +617,22 @@ function renderList() {
 // sorted place: pinning them on top shoved the list around whenever a pane started asking.
 // Picking a pane for a shared link (boot) is the exception: Needs you first, as the sidebar has
 // it, then the newest, whatever the saved sort. Pinned sessions lead the list, in the order
-// pinned, and one that starts asking becomes a card in its place there. Only a list that is about
-// who needs you (their tab, a shared link's) has no such group.
+// pinned, and one that starts asking becomes a card in its place there; the banners follow them.
+// Only a list that is about who needs you (their tab, a shared link's) has no such group.
 function renderPhoneList(subset, query) {
+  const BANNERS = { key: "banners" };
   const pinned = shared || String(filter) === "attention" ? [] : pinnedOf(subset.filter((p) => !outside.has(p.pane_id))); // a pin brings none past the filter
   subset = subset.filter((p) => !pinned.includes(p));
   const rest = sort === "updated" || shared ? subset.sort((a, b) => (shared ? needsYou(b) - needsYou(a) : 0) || newestFirst(a, b)) : oneSession() ? subset
     // Sessions as the watcher lists them: tmux's own order.
     : [...new Set(subset.map((p) => p.session))].flatMap((session) => [{ heading: session || "Session", key: `session:${session}` }, ...subset.filter((p) => p.session === session)]);
   // Headings tell the pinned from the rest, which may have its own (its sessions').
-  const rows = pinned.length ? [{ heading: "Pinned", key: "pinned" }, ...pinned, ...(rest.length && !rest[0].heading ? [{ heading: "Other sessions", key: "others" }] : []), ...rest] : rest;
+  const rows = pinned.length ? [{ heading: "Pinned", key: "pinned" }, ...pinned, BANNERS, ...(rest.length && !rest[0].heading ? [{ heading: "Other sessions", key: "others" }] : []), ...rest] : [BANNERS, ...rest];
   // A card for answers to tap: a question's, or a finished turn's offers.
   // Searching, a Needs-you pane the search misses is a row, as in the sidebar.
   const carded = (p) => !(query && outside.has(p.pane_id)) && (needsYou(p) || offersOf(p).length > 0);
-  reconcile($("pane-list"), rows, (p) => p.heading ? p.key : carded(p) ? `ask:${p.pane_id}` : p.pane_id, (p) => {
+  reconcile($("pane-list"), rows, (p) => p.heading || p === BANNERS ? p.key : carded(p) ? `ask:${p.pane_id}` : p.pane_id, (p) => {
+    if (p === BANNERS) return $("banners");
     if (p.heading) { const node = document.createElement("h2"); node.className = "session-label"; return node; }
     if (!carded(p)) return makeRow(p);
     const card = document.createElement("div");
@@ -639,6 +641,7 @@ function renderPhoneList(subset, query) {
     renderSidebar.answers.add(card);
     return card;
   }, (node, p) => {
+    if (p === BANNERS) return;
     if (p.heading) return text(node, p.heading);
     node._p = p;
     markEnding(node, p);
