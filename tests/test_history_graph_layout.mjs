@@ -134,3 +134,11 @@ test("ticked together, who and tool break the top row into combined boxes, a lin
   const top = [...layout({ areas, sessions: many, links: [] }, 358, 1e4, 18, 30, ["who", "tool"]).svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
   assert.ok(top.length <= 5 && top.at(-1) === "Other", `the rest fold into Other: ${top}`);
 });
+
+test("combined accounts that fit alike keep the distinguishing ends on the account line", () => {
+  const acc = sessions.map((s, i) => ({ ...s, tool: "codex", account: i % 10 ? "codex" : ["codex-company-north", "codex-company-south"][(i / 10) % 2], account_dir: "" }));
+  const L = layout({ areas, sessions: acc, links: [] }, 358, 1e4, 18, 30, ["account", "tool"]);
+  const first = [...L.svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
+  assert.equal(new Set(first).size, first.length, `alike: ${first}`);
+  assert.ok(first.some((t) => /orth$/.test(t)) && first.some((t) => /uth$/.test(t)), `ends kept: ${first}`);
+});

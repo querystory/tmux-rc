@@ -198,9 +198,11 @@ sessions picture is where the agents' sessions are. A timeline (a lane per repos
 along the bottom) was mocked and rejected: a busy repository's lane turns into a solid bar
 within a week.
 
-The sessions picture groups its circles by repository, worktree or tool, and its top row shows
-who started each session, each account (named by its config dir, so never an email) or each
-tool; boxes are as wide as their share and the smallest fold into Other. The app's account and
+The sessions picture groups its circles by repository, worktree or tool. Its top row breaks the
+sessions down by who started them, their account (named by its config dir, so never an email)
+and their tool, ticked in any combination: Who and Tool together give a box per pair, "You ·
+Claude", "Agents · Codex". Boxes are as wide as their share, and the smallest fold into Other,
+four named at most on a phone. The app's account and
 agent filters scope History as they scope the panes: each session carries the config dir it was
 written in, which is what an account is in the app.
 

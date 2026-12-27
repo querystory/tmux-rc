@@ -7,6 +7,7 @@ import { AGENTS } from './agents.js';
 import { STATES, stateOf, segmented } from './atlas.js';
 import { esc, paneName, paneHeadline, records, since, shownAt, home, modelProvider } from './pane-model.js';
 import * as hist from './history-graph.js';
+import { dismissable } from './header-picker.js';
 
 const LENSES = [['session', 'Session'], ['account', 'Account'], ['repo', 'Repo / dir'], ['worktree', 'Worktree'], ['tool', 'Tool / model']];
 const LEGEND = {
@@ -56,7 +57,7 @@ function topMenu(redraw) {
     boxes.forEach(b => { b.checked = top.includes(b.value); b.disabled = top.length === 1 && b.checked; });
     menu.firstChild.textContent = `Top: ${top.map(d => hist.TOPS.find(t => t[0] === d)[1].replace(' started', '')).join(' + ')}`;
   };
-  document.addEventListener('click', e => { if (menu.open && !menu.contains(e.target)) menu.open = false; }); // a tap elsewhere closes it
+  dismissable(menu); // Escape, a tap elsewhere or a resize closes it, as every menu here
   return menu;
 }
 let group = kept('tmuxrc-graph-group', hist.GROUPS.map(g => g[0]), 'repo'); // and how it groups its circles

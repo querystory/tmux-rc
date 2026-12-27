@@ -107,8 +107,11 @@ function topRow(nodes, W, top) {
   groups.forEach(([k], i) => { if (shown.some((t, j) => j !== i && t === shown[i])) lines[i] = raw.get(k); });
   const total = runs(nodes) || 1, want = groups.map(g => Math.max(MIN, room(groups.length) * runs(g[1]) / total)), k = room(groups.length) / want.reduce((a, b) => a + b, 0);
   const widths = want.map(w => w * k), space = i => widths[i] - 10 - (i === groups.length - 1 ? 14 : 0);
-  // Each line fitted to its box; two boxes that still read alike are numbered.
+  // Each line fitted to its box. A line cut where another box's differs only later keeps its end
+  // instead ("…north", "…south"); boxes alike even so are numbered.
   let fitted = lines.map((l, i) => l.map(v => fit(v, space(i))));
+  fitted = fitted.map((f, i) => f.map((v, j) => v.endsWith('…') && lines.some((l, k) => k !== i && l[j] != null && l[j] !== lines[i][j] && l[j].startsWith(v.slice(0, -1)))
+    ? `…${lines[i][j].slice(-Math.max(3, Math.floor(space(i) / 7.2) - 1))}` : v));
   fitted = fitted.map((f, i) => fitted.some((g, j) => j !== i && g.join() === f.join()) ? [...f.slice(0, -1), `${fit(f.at(-1), space(i) - 16)} ${i + 1}`] : f);
   let x = 2;
   return groups.map(([id, ms], i) => {
@@ -193,10 +196,8 @@ export function picture(data, width, top = 'who', note = KEY, by = 'repo') {
   return { L, svg: `<svg viewBox="${L.X0} 0 ${L.W} ${L.H}" role="img" aria-label="Your sessions by ${({ repo: 'repository', worktree: 'worktree', tool: 'tool' })[by] || 'repository'}">${L.svg}${chevron}${rings}${L.labels.map(g => label(g.x, g.y, g.text, g.colour, 'text-anchor="middle"')).join('')}</svg>`,
     rest: (named.length ? `<p class="fg-hist-key">${named.map((n, i) => `<span><i style="background:${L.colour[n.area]}">${i + 1}</i>${esc(n.title)}</span>`).join('')}</p>` : '') + `<p class="muted">${note}</p>` };
 }
-// The card: the top row is its own menu, a native select laid over it with a chevron in its
-// last box. The select stays mounted as the picture under it is redrawn, so focus stays put.
-// The card's picture, under the top-row menu `menu` (graph.js), which stays mounted as the
-// picture is redrawn and is laid over the row, so the row is the menu.
+// The card's picture, under the top-row menu `menu` (graph.js, its ticks), which stays mounted
+// as the picture is redrawn and is laid over the row, so the row is the menu.
 export function card(box, data, days, width, top = 'who', note = KEY, by = 'repo', menu = null) {
   if (!data.sessions.length) { box.innerHTML = `<p class="muted">${summary(data, days)}.</p>`; return; }
   if (!box.querySelector('.fg-hist-pic')) box.innerHTML = '<div class="fg-hist-pic"><div></div></div><div></div>';
