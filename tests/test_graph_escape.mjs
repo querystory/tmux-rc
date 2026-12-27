@@ -54,3 +54,25 @@ test("Escape closes the Top menu first: from a tick, focus returns to its button
     await api.close();
   }
 });
+
+test("picking Radial with only agents' sessions in range hides and closes the Top menu and the grouping", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  const agentOnly = { areas: [["widgets", "#4e79a7"]], links: [], sessions: [{ id: "a", title: "", area: "widgets", repo: "widgets", size: 5e5, steered: false, runs: 3, messages: 0,
+    last: Date.now() / 1000 - 600, tool: "codex", account: "codex", account_dir: "~/.codex", branch: "review", parent: -1 }] };
+  try {
+    const page = await api.open(demo.WIDE, "light", "#view=graph", undefined, async (p) => {
+      await p.addInitScript(() => localStorage.setItem("tmuxrc-graph-mode", "History"));
+      await p.route("**/api/history-graph*", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(agentOnly) }));
+    });
+    await page.waitForSelector(".fg-stage circle");
+    await page.click(".fg-modes .fg-top > summary");
+    await page.selectOption(".fg-modes .atlas-range", "style:Radial");
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator(".fg-modes .fg-top[open]").count(), 0, "Top closes");
+    assert.ok(!await page.locator(".fg-modes .fg-top").isVisible(), "and hides");
+    assert.ok(!await page.locator(".fg-groups").isVisible(), "the sessions picture's grouping hides too");
+    assert.match(await page.locator(".fg-stage").textContent(), /draw as Sessions/, "and the picture says why there is no radial");
+  } finally {
+    await api.close();
+  }
+});

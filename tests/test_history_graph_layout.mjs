@@ -175,3 +175,9 @@ test("one account in two boxes (yours and your agents') keeps its name", () => {
   const lines = [...layout({ areas, sessions: acc, links: [] }, 358, 1e4, 18, 30, ["who", "account"]).svg.matchAll(/font-size="12" font-weight="600">([^<]+)</g)].map((m) => m[1]);
   assert.ok(lines.length && lines.every((t) => t.replace("…", "").length > 1), `bare cuts: ${lines}`);
 });
+
+test("an account whose name is all prefix of another's keeps its cut name", () => {
+  const acc = sessions.map((s, i) => ({ ...s, tool: "codex", account: ["codex", "codex-production", "codex-production-east", "codex-lab"][i % 4], account_dir: String(i % 4) }));
+  const first = [...layout({ areas, sessions: acc, links: [] }, 358, 1e4, 18, 30, ["account", "tool"]).svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
+  assert.ok(first.every((t) => t.replace("…", "").length > 1), `bare cuts: ${first}`);
+});
