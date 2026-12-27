@@ -310,7 +310,11 @@ def candidate(history) -> dict | None:
         rows = db.execute("SELECT server, last_seen, payload, consumed FROM layout_snapshots "
                           "ORDER BY last_seen DESC").fetchall()
     for server, last_seen, payload, consumed in rows:
-        found = json.loads(payload)
+        found = json.loads(payload)  # one saved before tmux-ide's sessions were left out too
+        found["sessions"] = [s for s in found["sessions"]
+                             if not s["name"].startswith(tmux.INTERNAL_SESSION_PREFIX)]
+        kept = {w["id"] for s in found["sessions"] for w in s["windows"]}
+        found["windows"] = {k: w for k, w in found["windows"].items() if k in kept}
         if alive(server) or not (consumed or found["sessions"]):
             continue  # still running, or it held nothing of the user's (another tool's only)
         return None if consumed else {"server": server, "died_at": last_seen, **found}

@@ -122,12 +122,15 @@ def test_dead_server_is_offered_and_a_live_one_is_not(server, tmp_path, monkeypa
     assert R.candidate(history) is None  # and an older loss never surfaces in its place
 
 
-def test_a_server_with_only_tmux_ides_sessions_offers_nothing_and_hides_nothing(server,
-                                                                                 tmp_path):
+def test_a_server_with_only_tmux_ides_sessions_offers_nothing_and_hides_nothing(
+        server, tmp_path, monkeypatch):
     history = History(tmp_path / "h.db")
     server()
     tmux("new-session", "-d", "-s", "old", "-c", str(tmp_path))
-    R.Recorder(history).tick([], now=1000)
+    tmux("new-session", "-d", "-s", "_tmux-ide-chrome")
+    with monkeypatch.context() as m:  # saved before this release, tmux-ide's session too
+        m.setattr(R.tmux, "INTERNAL_SESSION_PREFIX", "\0")
+        R.Recorder(history).tick([], now=1000)
     stop()
     server()  # a replacement: the user closes their session while tmux-ide keeps it up
     tmux("new-session", "-d", "-s", "mine")
@@ -143,7 +146,8 @@ def test_a_server_with_only_tmux_ides_sessions_offers_nothing_and_hides_nothing(
     recorder.tick([], now=2000 + R.EVERY)
     assert saved() == []  # the same server's row, replaced
     stop()
-    assert R.candidate(history)["sessions"][0]["name"] == "old"  # the real loss, not hidden
+    found = R.candidate(history)  # the real loss, not hidden, and tmux-ide's never rebuilt
+    assert [s["name"] for s in found["sessions"]] == ["old"] and len(found["windows"]) == 1
     assert R.consume(history, R.candidate(history)["server"], "dismissed")
     assert R.candidate(history) is None  # and the empty one is never offered
 
