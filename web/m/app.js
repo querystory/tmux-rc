@@ -1119,8 +1119,8 @@ async function findMaker(href) {
   shotChip(true); useMaker(to);
 }
 function useMaker(to) {
-  if (!viewerDrafts.has(to.id)) viewerDrafts.set(to.id, new Composer(() => { text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
-  viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
+  if (!viewerDrafts.has(to.id)) viewerDrafts.set(to.id, new Composer(() => { viewerDrafts.get(to.id).failed = ""; text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
+  viewerTo = to; text($("viewer-status"), viewerDrafts.get(to.id).failed); text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
 }
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
 // Picking one moves the page there, for every device, until that pane closes. Send waits for
@@ -1194,10 +1194,11 @@ $("viewer-form").onsubmit = async (event) => {
   if (moving !== check || viewerTo !== to || !viewer.open) return; // a pick since, or another visit (findMaker and a navigation reset viewerTo)
   moving = null;
   if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
+  if (now.id !== to.id) return text($("viewer-status"), "This page was replaced since you opened it. Your message is kept here: open the page again to write about the new one.");
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
   const value = viewerDrafts.get(viewerTo.id), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // Only on the visit it was sent from, and "Sent" not over a next draft typed meanwhile.
-  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent ? $("viewer-notice").textContent : value.segments().length ? "" : "Sent"); // a failure's notice stays by its draft when another notice takes the bar
+  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent ? value.failed : value.segments().length ? "" : "Sent");
 };
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
@@ -2355,7 +2356,8 @@ async function compose(id, value, birth, fields = {}) {
     // change meanwhile), one more tap sends it into the incarnation the server checked,
     // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
     // The server answers 4xx before it types, or with `typed`; anything else can't tell.
-    if (!error?.held) notice(secret ? "Delivery could not be confirmed. Check the terminal before typing the password again."
+    // Kept with the draft too (the viewer's footer), as another notice may take the bar.
+    if (!error?.held) notice(value.failed = secret ? "Delivery could not be confirmed. Check the terminal before typing the password again."
       : error?.typed ? `At least part of this message was typed in the pane. Check there, and clear it, before sending again. ${error.detail}`
         : !asked || error?.status < 500 ? `Nothing was sent: ${error?.detail || "the request failed."}` : KEPT);
     else {

@@ -3520,7 +3520,7 @@ if _scratch_dir:
         page = scratch.named(root, name) or scratch.named(scratch.archive(root), name) or {}
         return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
                 "about": scratch.about(root, name), "title": page.get("title"),
-                "icon": page.get("icon"), "id": page.get("inode")}
+                "icon": page.get("icon"), "id": page and f'{page["inode"]}:{name}'}
 
     @app.get("/api/scratch/{name}/version")
     def scratch_version(name: str, archived: bool = False) -> dict:
