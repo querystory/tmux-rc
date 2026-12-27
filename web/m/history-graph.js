@@ -114,9 +114,9 @@ function topRow(nodes, W, top) {
   // instead ("…north", "…south"); boxes alike even so are numbered.
   let fitted = lines.map((l, i) => l.map(v => fit(v, space(i))));
   // The word of a line no other box's has ("north" of company-north-work), else its end.
-  const own = (i, j) => { // one that fits whole, else one whose cut still matches no other box's
+  const own = (i, j) => { // one that fits whole, else one whose cut still matches no other box's, else none (its end)
     const words = lines[i][j].split(/[-_. ]/).filter(w => w && !lines.some((l, k) => k !== i && l[j]?.split(/[-_. ]/).includes(w))), shown = w => fit(w, space(i));
-    return words.find(w => !shown(w).endsWith('…')) || words.find(w => !lines.some((l, k) => k !== i && l[j]?.includes(shown(w).slice(0, -1)))) || words[0];
+    return words.find(w => !shown(w).endsWith('…')) || words.find(w => !lines.some((l, k) => k !== i && l[j]?.includes(shown(w).slice(0, -1))));
   };
   fitted = fitted.map((f, i) => f.map((v, j) => v.endsWith('…') && lines.some((l, k) => k !== i && l[j] != null && l[j] !== lines[i][j] && l[j].startsWith(v.slice(0, -1)))
     ? own(i, j) ? fit(own(i, j), space(i)) : `…${lines[i][j].slice(-Math.max(3, Math.floor(space(i) / 7.2) - 1))}` : v));
