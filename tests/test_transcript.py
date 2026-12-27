@@ -760,7 +760,7 @@ def test_plan_usage_agent_short_circuits_on_first_match(monkeypatch):
 def test_an_agy_turn_is_live_as_its_own_conversation_list_says(tmp_path, monkeypatch):
     """agy's turn state is the row Agent View reads for the conversation the pane's foreground
     agy holds the presence lock of, reread as agy writes its log. A suspended agy job's row,
-    a shell in front, and a conversation with no row yet say nothing."""
+    another program in front, and a conversation with no row yet say nothing."""
     home = tmp_path / ".gemini"
     (home / "antigravity-cli/presence").mkdir(parents=True)
     for c in ("front", "back"):
@@ -804,7 +804,7 @@ def test_an_agy_turn_is_live_as_its_own_conversation_list_says(tmp_path, monkeyp
             db.execute("UPDATE conversation_summaries SET status = 'CASCADE_RUN_STATUS_RUNNING'"
                        " WHERE conversation_id = 'back'")
             assert transcript.turn_live(pane, "") is False
-            assert transcript.read_pane(replace(pane, current_command="bash"), "").turn_live is None
+            assert transcript.read_pane(replace(pane, current_command="vim"), "").turn_live is None
             db.execute("DELETE FROM conversation_summaries WHERE conversation_id = 'front'")
             assert transcript.turn_live(pane, "") is None  # no row for it yet
             # A Claude suspended behind it is not on screen: its transcript is never read.
