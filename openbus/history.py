@@ -194,7 +194,8 @@ def _create_base(db) -> None:
 
 
 def _add_valid_until(db) -> None:
-    # Nothing reads or writes this table now; rows an old log import left stay on disk.
+    # Only these migrations touch this table now: rows an old log import left stay on
+    # disk, and no chart shows them.
     columns = {r[1] for r in db.execute("PRAGMA table_info(log_observations)")}
     if "valid_until" not in columns:
         db.execute("ALTER TABLE log_observations ADD COLUMN valid_until REAL")

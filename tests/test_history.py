@@ -217,20 +217,6 @@ def test_recycled_pane_records_identity_change_before_heartbeat(tmp_path):
     ]
 
 
-def test_old_log_imports_stay_on_disk_but_are_not_shown(tmp_path):
-    import sqlite3
-
-    path = tmp_path / "h.db"
-    with sqlite3.connect(path) as db:
-        db.execute("CREATE TABLE log_observations (t REAL, uid TEXT, tool TEXT, state INTEGER, "
-                   "PRIMARY KEY(t, uid))")
-        db.execute("INSERT INTO log_observations VALUES (600, 's:%1', 'claude', 1)")
-    h = History(path)
-    assert h.query("all", now=700)["samples"][-1]["n"] is None
-    with h.connect() as db:
-        assert db.execute("SELECT count(*) FROM log_observations").fetchone()[0] == 1
-
-
 def test_database_and_recreated_sidecars_are_private(tmp_path):
     import stat
 
@@ -375,7 +361,7 @@ def test_old_history_does_not_invent_worker_counts(tmp_path):
 
 
 @pytest.mark.parametrize("legacy", ["BETWEEN 0 AND 3", "BETWEEN 0 AND 5"])
-def test_log_constraint_upgrade_keeps_old_observations(tmp_path, legacy):
+def test_old_log_imports_survive_an_upgrade_but_are_not_shown(tmp_path, legacy):
     import sqlite3
 
     path = tmp_path / "h.db"
@@ -384,7 +370,10 @@ def test_log_constraint_upgrade_keeps_old_observations(tmp_path, legacy):
                    f"state INTEGER CHECK(state {legacy}), "
                    "valid_until REAL, PRIMARY KEY(t,uid))")
         db.execute("INSERT INTO log_observations VALUES (600, 'old', 'claude', 1, 900)")
-    with History(path).connect() as db:
+    h = History(path)
+    data = h.query("all", now=700)
+    assert (data["first"], data["samples"][-1]["n"]) == (700_000, None)
+    with h.connect() as db:
         db.execute("INSERT INTO log_observations VALUES (660, 'quota', 'claude', 6, 900)")
         assert db.execute("SELECT uid, state FROM log_observations ORDER BY t").fetchall() == [
             ("old", 1), ("quota", 6)]
