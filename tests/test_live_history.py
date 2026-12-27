@@ -449,10 +449,10 @@ def test_new_window_argv_reaches_the_program_unparsed(tmp_path, monkeypatch):
     try:
         tmux.new_window("t", "n", ["sh", "-c", 'printf "%s|" "$@" > "$0"', str(out),
                                    f"a b;touch {marker}", "$(x)"], str(tmp_path))
-        for _ in range(50):
+        for _ in range(250):  # up to 2.5s for a slow terminal
             if out.exists() and out.read_text():
                 break
-            subprocess.run(["sleep", "0.05"], check=True)
+            time.sleep(0.01)
         assert out.read_text() == f"a b;touch {marker}|$(x)|"
         assert not marker.exists()
     finally:

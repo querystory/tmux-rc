@@ -321,7 +321,7 @@ def test_shared_parent_is_rejected_without_changing_its_permissions(tmp_path):
 
 def test_heartbeats_coalesce_without_losing_outages_or_state_changes(tmp_path):
     h = History(tmp_path / "h.db")
-    for now in range(600, 87000, 60):
+    for now in range(83400, 87000, 60):  # an hour of heartbeats, straddling the 1h window
         h.record([pane()], "s", now)
     with h.connect() as db:
         assert db.execute("SELECT count(*) FROM inventory_payloads").fetchone()[0] == 1
@@ -335,6 +335,29 @@ def test_heartbeats_coalesce_without_losing_outages_or_state_changes(tmp_path):
     samples = h.query("1h", now=88000)["samples"]
     assert any(s["source"] == "gap" for s in samples)
     assert samples[-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
+
+
+def test_only_observations_skip_the_commit_fsync(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    h, real, levels = History(tmp_path / "h.db"), History.connect, []
+
+    @contextmanager
+    def connect(self, **how):
+        with real(self, **how) as db:
+            levels.append(db.execute("PRAGMA synchronous").fetchone()[0])
+            yield db
+
+    monkeypatch.setattr(History, "connect", connect)
+    h.record([pane()], "s", 600)
+    assert h.save_checkpoints([{"uid": "s:%1:5", "server": "s", "fp": "x", "idle_since": None,
+                                "card": None, "last_activity_at": 600.0}], now=600)
+    assert levels == [1, 1]  # NORMAL for the observations
+    assert list(h.load_checkpoints()) == ["s:%1:5"]
+    levels.clear()
+    h.delete_checkpoints(["s:%1:5"])  # what an expunge confirms
+    assert levels == [2]  # FULL
+    assert h.load_checkpoints() == {}
 
 
 def test_legacy_snapshot_migration_preserves_history_and_gaps(tmp_path):
@@ -778,9 +801,9 @@ def test_payload_hash_migration_recovers_from_disk_full_mid_copy(tmp_path, monke
     capped = False
 
     @contextmanager
-    def capped_connect(self):
+    def capped_connect(self, **how):
         nonlocal capped
-        with real_connect(self) as db:
+        with real_connect(self, **how) as db:
             if not capped:
                 capped = True
                 # Leave room for metadata/user_version on retry, not for table creation/copy.
@@ -840,8 +863,8 @@ def test_deferred_history_adopts_concurrent_hash_upgrade(tmp_path, monkeypatch):
     traced = []
 
     @contextmanager
-    def tracing_connect(self):
-        with real_connect(self) as db:
+    def tracing_connect(self, **how):
+        with real_connect(self, **how) as db:
             db.set_trace_callback(traced.append)
             yield db
 

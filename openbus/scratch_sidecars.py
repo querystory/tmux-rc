@@ -191,7 +191,9 @@ def serving(root: Path, web: Path):
     """A loopback listener for the renderer that serves scratch alone: through the daemon,
     a page could frame, or navigate itself to, the API, and the shot would publish it."""
     server = _Server(("127.0.0.1", 0), partial(_Static, directory=str(root), web=web))
-    threading.Thread(target=server.serve_forever, daemon=True, name="scratch-static").start()
+    # A short poll: shutdown() waits for it, and the default half second held every worker.
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True,
+                     name="scratch-static").start()
     try:
         yield f"http://127.0.0.1:{server.server_port}/scratch"
     finally:

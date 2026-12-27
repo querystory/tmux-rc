@@ -427,17 +427,23 @@ def render_script() -> str:
 import assert from "node:assert/strict";
 import {{ pickCursorRow, STALE }} from {json.dumps(MODULE)};
 
-// Virtual time. The walk's waits are real timers (a 120ms poll, a 300ms guard, a 4s
-// hold, a 15s give-up), which cost half a minute of wall clock here. Each timer instead
-// fires once nothing else can run, with the clock jumped to when it was due, so the
-// order of events and every Date.now() sum are what real time would give.
-let clock = Date.now();
+// A virtual clock: the walk's waits (polls, settles, 15s deadlines) take no real time. The
+// earliest timer fires once every promise has settled, as on an idle event loop.
+let now = Date.now(), seq = 0, armed = false;
 const timers = [];
-Date.now = () => clock;
+Date.now = () => now;
+const arm = () => {{ if (!armed && timers.length) {{ armed = true; setImmediate(fire); }} }};
+function fire() {{
+  armed = false;
+  timers.sort((a, b) => a.at - b.at || a.seq - b.seq);
+  const t = timers.shift();
+  now = Math.max(now, t.at);
+  t.fn();
+  arm();
+}}
 globalThis.setTimeout = (fn, ms = 0) => {{
-  timers.push({{ at: clock + ms, fn }});
-  timers.sort((a, b) => a.at - b.at); // stable: equal deadlines keep their order
-  setImmediate(() => {{ const t = timers.shift(); clock = Math.max(clock, t.at); t.fn(); }});
+  timers.push({{ at: now + ms, fn, seq: seq++ }});
+  arm();
 }};
 
 // A picker that answers exactly like the daemon does: parsed_at only advances on a

@@ -37,6 +37,7 @@ from .history import snoozed
 logger = logging.getLogger(__name__)
 
 SETTLE_SECONDS = 5.0
+TICK_SECONDS = 1.0  # the loops' beat: every step runs a whole number of ticks apart
 RATE_WINDOW_SECONDS = 15 * 60.0
 RATE_MAX = 3
 NONCE_SECONDS = 10 * 60.0
@@ -695,7 +696,7 @@ class PushManager:
     async def _loop(self, *steps: tuple) -> None:
         """Each (step, every n seconds) in turn, those after one not due skipped too."""
         for tick in itertools.count():
-            await asyncio.sleep(1)
+            await asyncio.sleep(TICK_SECONDS)
             for step, every in steps:
                 if tick % every:
                     break

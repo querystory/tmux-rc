@@ -48,6 +48,7 @@ from . import (
     transcript,
 )
 from .classify import _host_tool, _load_prompt, _visible
+from .config import env_flag
 from .expunge import codex_names, codex_status_line, codex_status_segments, codex_thread
 from .live_chat import TURNS_KEPT, TURNS_QUEUED
 from .live_providers import KEYS, LiveModel
@@ -64,7 +65,7 @@ def enabled() -> bool:
     TMUXRC_LIVE_MODE=1, then restart the daemon: .env is loaded once at process start
     (python-dotenv), so a StatReload does NOT re-read it — a full restart does. Read from
     os.environ per-call (not cached) so an env change is picked up without a code edit."""
-    return os.environ.get("TMUXRC_LIVE_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+    return env_flag("TMUXRC_LIVE_MODE")
 
 
 # Ambient [tmux update] messages: at most one per this many seconds, and only when the
