@@ -90,8 +90,8 @@ def test_a_new_login_drops_the_cached_token(signed_in):
 
     async def go():
         a = await signer.headers()
-        peer_auth._write_private(signer.token_path,  # what `make peer-login` does, elsewhere
-                                 {"client_id": "hub-client", "refresh_token": "refresh-2"})
+        peer_auth.save(signer.token_path,  # what `make peer-login` does, elsewhere
+                       {"client_id": "hub-client", "refresh_token": "refresh-2"})
         return a, await signer.headers()
     a, b = asyncio.run(go())
     assert (a, b) == ({"Authorization": "Bearer id-1"}, {"Authorization": "Bearer id-2"})

@@ -31,7 +31,6 @@ from .transcript import _entries, _stamp, _typed
 
 NOTE_CHARS = 4000  # a tool note's cut, as Codex's importer cuts a tool result
 BUDGET = 400_000  # characters a written Claude transcript keeps: about 100k tokens
-TURN = BUDGET // 4  # and any one turn: the first ask and the newest turn always fit
 IMPORT_S = 60.0  # how long Codex's importer may take
 PROJECT_NAME = 200  # the longest project folder name Claude Code spells out whole
 TOOL = {"function_call": "arguments", "custom_tool_call": "input"}  # a Codex call's input field
@@ -384,7 +383,7 @@ def codex_turns(rollouts: list[Path]) -> list[list[str]]:
 def budget(turns: list[list[str]], limit: int = BUDGET) -> list[list[str]]:
     """The first turn (the person's first ask) and the newest that fit in `limit` characters,
     with a note where turns were left out; a turn over a quarter of it keeps its start."""
-    cap = limit // 4
+    cap = limit // 4  # any one turn: the first ask and the newest turn always fit
     turns = [[r, t if len(t) <= cap else t[:cap] + "\n[The rest of this turn was cut to fit.]"]
              for r, t in turns]
     kept, size = [], len(turns[0][1]) if turns else 0

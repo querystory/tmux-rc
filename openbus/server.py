@@ -36,7 +36,7 @@ from dataclasses import replace
 from functools import partial
 from http import HTTPStatus
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NoReturn
 from urllib.parse import parse_qs, quote, urlencode
 
 # Load .env BEFORE importing the watcher/llm/telemetry chain — those read config from
@@ -796,10 +796,11 @@ app.add_middleware(TrustedHostMiddleware)
 
 def _web_version() -> str:
     h = hashlib.md5()
-    for p in sorted(WEB_DIR.rglob("*")):
-        if p.is_file():
-            h.update(p.relative_to(WEB_DIR).as_posix().encode())
-            h.update(str(p.stat().st_mtime_ns).encode())
+    for folder, inner, names in os.walk(WEB_DIR):  # each asset asks: rglob took 6x as long
+        inner.sort()
+        for path in (os.path.join(folder, n) for n in sorted(names)):
+            if os.path.isfile(path):
+                h.update(f"{path}{os.stat(path).st_mtime_ns}".encode())
     return h.hexdigest()
 
 
@@ -1249,22 +1250,22 @@ def list_events(pane_id: str):
     return list(app.state.watcher.events_log.get(pane_id, []))
 
 
-def _prs(pane_id: str) -> list[dict]:
-    return next((s.get("prs") or [] for s in app.state.watcher.states
-                 if s["pane_id"] == pane_id), [])
+def _card(pane_id: str) -> dict:
+    return next((s for s in app.state.watcher.states if s.get("pane_id") == pane_id), {})
 
 
 @app.get("/api/panes/{pane_id}/prs")
 def pane_prs(pane_id: str):
     """The lines each of the pane's pull requests changes, by file (pr_lines.py). Answers at
     once with what is known."""
-    return app.state.pr_lines.read(_prs(pane_id), app.state.worktrees.rows)
+    return app.state.pr_lines.read(_card(pane_id).get("prs") or [], app.state.worktrees.rows)
 
 
 @app.get("/api/panes/{pane_id}/prs/diff")
 def pane_pr_diff(pane_id: str, repo: str, number: int, at: str, path: str):
     """The changed lines of a file of one of them."""
-    diff = (repo, number) in ((pr["repo"], pr["number"]) for pr in _prs(pane_id)) \
+    diff = (repo, number) in (
+        (pr["repo"], pr["number"]) for pr in _card(pane_id).get("prs") or []) \
         and app.state.pr_lines.diff(repo, number, at, path)
     if not diff:
         raise HTTPException(404, "no such file in a pull request of this pane")
@@ -1475,19 +1476,7 @@ def send(pane_id: str, body: SendBody, request: Request):
     # so canonicalizing costs nothing; doing it inside send_keys would put a list-panes
     # subprocess on every keystroke. Audits keep the caller's spelling, which is what the
     # client actually asked for.
-    pane = tmux.find_pane(pane_id)
-    if pane is None:
-        # Refused attempts are audited too — probing for pane ids is exactly the
-        # traffic a forensic reader wants to see.
-        _audit(
-            request,
-            "send_keys",
-            pane_id,
-            detail,
-            body.keys,
-            outcome="rejected: pane not found",
-        )
-        raise HTTPException(404, "pane not found")
+    pane = _find_pane(request, "send_keys", pane_id, detail, body.keys)
     # A menu digit (or a key-style key) means nothing on its own: the "1" that said Yes to
     # one ask says Yes to whatever replaced it. So a one-key answer names its question,
     # claimed under the send lock exactly as a push action is.
@@ -1553,9 +1542,9 @@ def send(pane_id: str, body: SendBody, request: Request):
     return {"ok": True, **after}
 
 
-def _screen(pane_id: str) -> str | None:
+def _screen(pane_id: str, *, mark_dim: bool = False) -> str | None:
     try:
-        return tmux.capture_pane(pane_id)
+        return tmux.capture_pane(pane_id, mark_dim=mark_dim)
     except subprocess.CalledProcessError:  # closed: nothing to compare
         return None
 
@@ -1593,9 +1582,7 @@ def _picker_after(pane_id: str, body: SendBody) -> dict:
     digest = None
     for _ in range(PICKER_SETTLE_POLLS):
         time.sleep(PICKER_SETTLE_S)
-        try:
-            screen = tmux.capture_pane(pane_id, mark_dim=True)
-        except subprocess.CalledProcessError:  # the pane closed: nothing to read
+        if (screen := _screen(pane_id, mark_dim=True)) is None:  # the pane closed
             return {"picker": None}
         digest = picker_digest(screen, body.prompt)
         if digest != body.picker:  # redrawn, or the picker is gone
@@ -1604,9 +1591,7 @@ def _picker_after(pane_id: str, body: SendBody) -> dict:
     # from two frames apart, so a repaint caught blank in between does not count.
     if not digest and prompt_gone(screen, body.prompt):
         time.sleep(PICKER_SETTLE_S * 3)
-        try:
-            screen = tmux.capture_pane(pane_id, mark_dim=True)
-        except subprocess.CalledProcessError:  # closed: its card is going anyway
+        if (screen := _screen(pane_id, mark_dim=True)) is None:  # its card is going anyway
             return {"picker": None}
         digest = picker_digest(screen, body.prompt)  # repainted: the walk goes on from this
         if not digest and prompt_gone(screen, body.prompt):
@@ -1665,17 +1650,12 @@ def _mouse(action: str, pane_id: str, detail: str, request: Request,
     """Deliver a synthesized mouse report to the canonical pane (the per-pane lock is
     keyed on it, as in send()) and audit every outcome, refusals included."""
     try:
-        pane = tmux.find_pane(pane_id)
-        if pane is None:
-            _audit(request, action, pane_id, detail, outcome="rejected: pane not found")
-            raise HTTPException(404, "pane not found")
-        sent = deliver(pane)
+        sent = deliver(_find_pane(request, action, pane_id, detail))
     except subprocess.CalledProcessError as e:
         _audit(request, action, pane_id, detail, outcome=f"error: tmux rc {e.returncode}")
         raise _pane_err(e) from e
     except tmux.PaneChangedError as e:
-        _audit(request, action, pane_id, detail, outcome="rejected: pane changed")
-        raise HTTPException(409, str(e)) from e
+        _refuse(request, action, detail, 409, str(e), pane=pane_id, audited="pane changed")
     _audit(request, action, pane_id, detail, outcome="ok" if sent else "not sent")
     return sent
 
@@ -1793,42 +1773,35 @@ def new_window(body: NewWindowBody, request: Request):
     """Open a new window in `session` running a CONFIGURED launcher. The label→command
     mapping lives in the daemon so this endpoint can't be handed arbitrary strings —
     anything not in the config is refused (and audited)."""
-    entry = next((e for e in _launchers() if e["label"] == body.launcher), None)
     # !r + a cap: both fields are client-supplied, and an audit line is one line. A
     # newline in `session` would otherwise forge a second record in the log.
     detail = f"session={body.session[:80]!r} launcher={body.launcher[:80]!r}" + (
         f" replace={body.replace[0][:20]!r}" if body.replace else "")
-    if entry is None:
-        _audit(request, "new_window", "-", detail, outcome="rejected: unknown launcher")
-        raise HTTPException(404, "unknown launcher")
+    refuse = partial(_refuse, request, "new_window", detail)
+    entry = _configured(body.launcher, refuse)
     if not any(p.session == body.session for p in tmux.list_panes()):
-        _audit(request, "new_window", "-", detail, outcome="rejected: session not found")
-        raise HTTPException(404, "session not found")
+        refuse(404, "session not found")
     # Check the command EXISTS before opening a window for it. Without this the window
     # is created, the shell exits instantly ("command not found"), the pane is gone
     # before the phone can select it, and the only thing the user sees is a bogus
     # "could not focus this pane" — a third-order symptom of a PATH problem.
     why = _unavailable(entry["command"], tmux.server_path())
     if why:
-        _audit(request, "new_window", "-", detail, outcome="rejected: command not found")
-        raise HTTPException(400, why)
+        refuse(400, why, audited="command not found")
     command = _on_account(entry, body.account)
     if command is None:
-        _audit(request, "new_window", "-", detail, outcome="rejected: unknown account")
-        raise HTTPException(404, "unknown account")
+        refuse(404, "unknown account")
     if body.replace:
         pane = tmux.find_pane(body.replace[0])
-        state = next((s for s in app.state.watcher.states
-                      if pane and s.get("pane_id") == pane.id), {})
+        state = _card(pane.id) if pane else {}
         if not (pane and pane.pid == body.replace[1] == state.get("birth")
                 and pane.session == body.session and state.get("activity") == "quota_blocked"
                 and app.state.watcher.pane_parse_valid(pane.id)):  # not a card kept from before
-            _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
+            refuse(409, "that pane is no longer quota-blocked")
         if not _adc_launcher(entry["command"]):  # the config changed since the card was drawn
-            _refuse(request, "new_window", detail, 409, "that launcher does not run agy on gcloud")
+            refuse(409, "that launcher does not run agy on gcloud")
         if not plan_usage.personal_agy(pane.pid):
-            _refuse(request, "new_window", detail, 409,
-                    "that pane no longer runs agy on its personal login")
+            refuse(409, "that pane no longer runs agy on its personal login")
     try:
         restarted = body.replace and tmux.respawn(pane.id, command, pane.cwd, pane.pid)
         pane_id = pane.id if body.replace else tmux.new_window(body.session, entry["label"],
@@ -1837,9 +1810,15 @@ def new_window(body: NewWindowBody, request: Request):
         _audit(request, "new_window", "-", detail, outcome=f"error: {e}"[:80])
         raise
     if body.replace and not restarted:  # tmux found another process in it by then
-        _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
+        refuse(409, "that pane is no longer quota-blocked")
     _audit(request, "new_window", pane_id, detail)
     return _opened(pane_id)
+
+
+def _configured(label: str, refuse) -> dict:
+    """The configured launcher of that label, or `refuse`d."""
+    return next((e for e in _launchers() if e["label"] == label), None) \
+        or refuse(404, "unknown launcher")
 
 
 def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
@@ -1867,9 +1846,7 @@ def launcher_models_route(body: ModelsBody):
 def launcher_models(launcher: str, cwd: str = "~", account: str | None = None,
                     run: dict | None = None):
     """The models a side-by-side entry may name: the launcher's own, or what its agent lists."""
-    entry = next((e for e in _launchers() if e["label"] == launcher), None)
-    if entry is None:
-        raise HTTPException(404, "unknown launcher")
+    entry = _configured(launcher, partial(_require, None))
     try:
         return {"models": side_by_side.models(entry, os.path.expanduser(cwd),
                                               side_by_side.account(
@@ -1915,9 +1892,7 @@ def side_by_side_repos():
 def _side_by_side_pick(e: SideBySideEntry, cwd: str, path: str | None, refuse,
                        run: dict | None = None) -> tuple[dict, str | None, str | None]:
     """The launcher, model and account a tap asked for, each checked against what is offered."""
-    entry = next((x for x in _launchers() if x["label"] == e.launcher), None)
-    if entry is None:
-        refuse(404, "unknown launcher")
+    entry = _configured(e.launcher, refuse)
     if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
         refuse(400, f"{e.launcher}: {why}")
     try:
@@ -2097,9 +2072,22 @@ def teleport_session(body: TeleportBody, request: Request):
     return {**_opened(pane_id), "repo": info["repo"], "also": info["also"]}
 
 
-def _refuse(request: Request, action: str, detail: str, status: int, why: str, **extra):
-    _audit(request, action, "-", detail, outcome=f"rejected: {why}"[:80])
+def _refuse(request: Request, action: str, detail: str, status: int, why: str, *,
+            pane: str = "-", audited: str = "", **extra) -> NoReturn:
+    """Audit a refusal, by its reason or a shorter `audited` one, and answer with it."""
+    _audit(request, action, pane, detail, outcome=f"rejected: {audited or why}"[:80])
     raise HTTPException(status, {"message": why, **extra} if extra else why)
+
+
+def _find_pane(request: Request, action: str, pane_id: str, detail: str = "",
+               keys: str | None = None) -> tmux.Pane:
+    """The pane, or a 404 that is audited too: probing for pane ids is exactly the traffic a
+    forensic reader wants to see."""
+    pane = tmux.find_pane(pane_id)
+    if pane is None:
+        _audit(request, action, pane_id, detail, keys, outcome="rejected: pane not found")
+        raise HTTPException(404, "pane not found")
+    return pane
 
 
 def _single_pane(refuse, what: str):
@@ -2163,38 +2151,38 @@ def account_login(body: SignInBody, request: Request):
     variable on this very dir, its program the provider's own binary, and it runs as argv
     with that variable set here, never through a shell."""
     profile = _session_account(body, request, "account_login")
-    if (provider := profile["provider"]) not in ENV:  # a flag (antigravity.py), not a variable
-        _refuse(request, "account_login", body.dir[:120], 422, "Sign in from a window: "
-                + shlex.join(accounts.command(provider, profile["dir"], accounts.LOGIN[provider])))
-    default, var = accounts.LOGIN[profile["provider"]], ENV[profile["provider"]]
+    provider, default = profile["provider"], accounts.LOGIN[profile["provider"]]
+    refuse = partial(_refuse, request, "account_login", body.dir[:120])
+    if provider not in ENV:  # a flag (antigravity.py), not a variable
+        refuse(422, "Sign in from a window: "
+               + shlex.join(accounts.command(provider, profile["dir"], default)))
+    var = ENV[provider]
     try:
         words = (shlex.split(body.command) if body.command is not None
                  else [f"{var}={profile['dir']}", *default])
     except ValueError as e:
-        _refuse(request, "account_login", body.dir[:120], 400, f"Cannot read that command: {e}")
+        refuse(400, f"Cannot read that command: {e}")
     lead = list(itertools.takewhile(lambda w: re.match(r"[A-Za-z_]\w*=", w), words))
     argv = words[len(lead):]
     if [(k, canonical(v)) for k, v in (w.split("=", 1) for w in lead)] != [(var, profile["dir"])]:
-        _refuse(request, "account_login", body.dir[:120], 400,
-                f"The command must keep {var}={profile['tilde']}")
+        refuse(400, f"The command must keep {var}={profile['tilde']}")
     if argv[:len(default)] != default:  # `codex login …`; Claude's is just `claude`
-        _refuse(request, "account_login", body.dir[:120], 400,
-                f"The sign-in command must run {' '.join(default)}")
+        refuse(400, f"The sign-in command must run {' '.join(default)}")
     if why := _unavailable(argv[0], tmux.server_path()):
-        _refuse(request, "account_login", body.dir[:120], 400, why)
+        refuse(400, why)
     device = "--device-auth" in argv
     with _SIGN_IN_LOCK:  # the check and the window it allows, as one step
         # A browser `codex login` listens on one fixed port: a second could not take callbacks.
-        if profile["provider"] == "codex" and not device and any(
+        if provider == "codex" and not device and any(
                 e["codex"] and not e["device"] for _, e in _live_sign_ins()):
-            _refuse(request, "account_login", body.dir[:120], 409, "A browser sign-in to Codex "
-                    "is already open. Finish or close it first, or use a device code.")
+            refuse(409, "A browser sign-in to Codex is already open. Finish or close it first, "
+                        "or use a device code.")
         pane_id = tmux.new_window(body.session, f"sign in: {profile['name']}"[:40],
-                                  accounts.command(profile["provider"], profile["dir"], argv))
+                                  accounts.command(provider, profile["dir"], argv))
         pid = tmux.pane_pid(pane_id) or ""
         _SIGN_IN.pop(pane_id, None)  # a recycled id goes last, as the newest window
         _SIGN_IN[pane_id] = {"pid": pid, "dir": profile["dir"], "device": device,
-                             "codex": profile["provider"] == "codex", "session": body.session}
+                             "codex": provider == "codex", "session": body.session}
     _audit(request, "account_login", pane_id, f"dir={body.dir[:120]!r}")
     return {**_opened(pane_id), "pid": pid}
 
@@ -2205,12 +2193,6 @@ _SIGN_IN: dict[str, dict] = {}
 # Opening, closing, pruning and replaying to sign-in windows, one at a time: the registry
 # and the one callback port then never change under a request that relies on them.
 _SIGN_IN_LOCK = threading.RLock()
-
-
-def _alive(pane_id: str, entry: dict | None) -> bool:
-    """Whether this entry's own process still runs in that pane (tmux recycles pane ids)."""
-    return bool(entry and entry["pid"] and tmux.pane_pid(pane_id) == entry["pid"]
-                and not tmux.pane_dead(pane_id))  # remain-on-exit keeps a finished one
 
 
 def _live_sign_ins() -> list[tuple[str, dict]]:
@@ -2237,9 +2219,12 @@ def _sign_in_screen(pane_id: str) -> str:
 
 
 def _sign_in(pane_id: str) -> dict | None:
-    """The sign-in window this daemon opened in that pane, while it is still there."""
+    """The sign-in window this daemon opened in that pane, while its own process still runs
+    there (tmux recycles pane ids, and remain-on-exit keeps a finished one). Unlike
+    _live_sign_ins it forgets nothing: one failed look must not end a sign-in."""
     entry = _SIGN_IN.get(pane_id)
-    return entry if _alive(pane_id, entry) else None
+    return entry if (entry and entry["pid"] and tmux.pane_pid(pane_id) == entry["pid"]
+                     and not tmux.pane_dead(pane_id)) else None
 
 
 @app.get("/api/accounts/login/window")
@@ -2373,11 +2358,7 @@ def new_session(body: NewSessionBody, request: Request):
     # the session would not be called what was asked for; refuse rather than surprise.
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", body.name):
         refuse(422, "session names are 1-64 letters, digits, - and _")
-    entry = None
-    if body.launcher is not None:
-        entry = next((e for e in _launchers() if e["label"] == body.launcher), None)
-        if entry is None:
-            refuse(404, "unknown launcher")
+    entry = None if body.launcher is None else _configured(body.launcher, refuse)
     cwd = os.path.expanduser(body.cwd)
     if not (os.path.isabs(cwd) and os.path.isdir(cwd)):
         # 422, not 400: the phone reads a 400 as the launcher preflight's verdict and
@@ -2411,9 +2392,7 @@ def new_session(body: NewSessionBody, request: Request):
 def select(pane_id: str, request: Request, follow: bool = True):
     """The app opened this pane; unless the phone's Desktop follows phone is off (follow=0),
     tmux focuses it too, so the host follows."""
-    if (pane := tmux.find_pane(pane_id)) is None:
-        _audit(request, "select_pane", pane_id, outcome="rejected: pane not found")
-        raise HTTPException(404, "pane not found")
+    pane = _find_pane(request, "select_pane", pane_id)
     if follow:
         try:
             tmux.select_pane(pane_id)
@@ -2433,18 +2412,14 @@ def _kill_window(request: Request, pane_id: str, action: str, detail: str = "",
     """Kill the pane's window; with `pid`, only while that process still owns the pane
     (tmux.kill_window), refusing if it no longer does. Returns the panes killed, (id, pid),
     which also leave the published deck at once."""
-    pane = tmux.find_pane(pane_id)
-    if pane is None:
-        _audit(request, action, pane_id, detail, outcome="rejected: pane not found")
-        raise HTTPException(404, "pane not found")
+    pane = _find_pane(request, action, pane_id, detail)
     try:
         killed = tmux.kill_window(pane.id, pid)
     except Exception as e:
         _audit(request, action, pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise
     if not killed:
-        _audit(request, action, pane_id, detail, outcome="rejected: the pane changed")
-        raise HTTPException(409, "the pane changed")
+        _refuse(request, action, detail, 409, "the pane changed", pane=pane_id)
     app.state.watcher.drop_panes({pane_id for pane_id, _ in killed})
     return killed
 
@@ -2504,8 +2479,7 @@ def wake_pane(pane_id: str, request: Request, birth: str = ""):
     """Wake a snoozed pane immediately."""
     status = app.state.watcher.wake_pane(pane_id, birth=birth)
     if status == "birth_mismatch":
-        _audit(request, "wake", pane_id, outcome="rejected: the pane changed")
-        raise HTTPException(409, "the pane changed")
+        _refuse(request, "wake", "", 409, "the pane changed", pane=pane_id)
     if status == "unsaved":
         _audit(request, "wake", pane_id, outcome="error: could not clear saved snooze")
         raise HTTPException(503, "the pane is awake, but its saved snooze isn't cleared yet; "
@@ -2522,8 +2496,7 @@ def rename(pane_id: str, body: RenameBody, request: Request):
     detail = f"name={body.name!r} session={body.session!r}"[:300]
     pane = tmux.find_pane(pane_id)
     if not pane or (body.birth and pane.pid != body.birth):
-        _audit(request, "rename", pane_id, detail, outcome="rejected: the pane changed")
-        raise HTTPException(404 if not pane else 409, "the pane changed")
+        _refuse(request, "rename", detail, 409 if pane else 404, "the pane changed", pane=pane_id)
     session = body.session if body.session != pane.session else None
     if session and body.was and body.was != pane.session:
         _refuse(request, "rename", detail, 409, "the pane changed")
@@ -2608,8 +2581,7 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         pane, s, _ = _pane_session(pane_id, body.birth, body.session_id)
         uid = app.state.watcher.checkpoint_key(pane.id, pane.pid)
     except HTTPException as e:
-        _audit(request, "expunge", pane_id, detail, outcome=f"rejected: {e.detail}"[:80])
-        raise
+        _refuse(request, "expunge", detail, e.status_code, e.detail, pane=pane_id)
     except (OSError, subprocess.CalledProcessError) as e:
         _audit(request, "expunge", pane_id, detail, outcome="rejected: no tmux server id")
         raise HTTPException(409, "tmux can't name its server, so tmux-rc's own card for the "
@@ -2619,13 +2591,11 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
     # The kill's guard is the pane's process, usually a shell; the agent it ran is checked
     # here too, so one that was replaced since the preview never takes its successor down.
     if not expunge.alive(s):
-        _audit(request, "expunge", pane_id, detail, outcome="rejected: agent exited")
-        raise HTTPException(409, "the agent exited before the window was killed: nothing was "
-                                 "touched")
+        _refuse(request, "expunge", detail, 409, "the agent exited before the window was killed: "
+                "nothing was touched", pane=pane_id, audited="agent exited")
     if app.state.watcher.history is None:  # its own card for the pane could not be deleted
-        _audit(request, "expunge", pane_id, detail, outcome="rejected: no history database")
-        raise HTTPException(409, "tmux-rc's history database is unavailable: nothing was "
-                                 "touched")
+        _refuse(request, "expunge", detail, 409, "tmux-rc's history database is unavailable: "
+                "nothing was touched", pane=pane_id, audited="no history database")
     killed = _kill_window(request, pane.id, "expunge", detail, pane.pid)
     if not expunge.wait_gone(s):  # the window is gone, so this is a failure, not a refusal
         _audit(request, "expunge", pane_id, detail, outcome="error: agent still running")
@@ -3078,30 +3048,17 @@ async def send_image(pane_id: str, file: UploadFile, request: Request):
     200. The upload is staged to disk in both modes."""
     # Canonical pane id for the same reason /send resolves one: _deliver_image types into
     # the pane, and send_keys locks per pane id.
-    pane = tmux.find_pane(pane_id)
-    if pane is None:
-        _audit(request, "paste_image", pane_id, outcome="rejected: pane not found")
-        raise HTTPException(404, "pane not found")
+    pane = _find_pane(request, "paste_image", pane_id)
     mime = file.content_type or "image/png"
+    refuse = partial(_refuse, request, "paste_image", mime, pane=pane_id)
     if mime not in _EXT:
-        _audit(
-            request,
-            "paste_image",
-            pane_id,
-            detail=mime,
-            outcome="rejected: unsupported type",
-        )
-        raise HTTPException(415, f"unsupported image type: {mime}")
+        refuse(415, f"unsupported image type: {mime}", audited="unsupported type")
     # Cap the read: an unbounded read() of a huge upload would balloon daemon memory.
     data = await file.read(UPLOAD_MAX_BYTES + 1)
     if len(data) > UPLOAD_MAX_BYTES:
-        _audit(
-            request, "paste_image", pane_id, detail=mime, outcome="rejected: too large"
-        )
-        raise HTTPException(413, f"image too large (max {UPLOAD_MAX_BYTES // 2**20}MB)")
+        refuse(413, f"image too large (max {UPLOAD_MAX_BYTES // 2**20}MB)", audited="too large")
     if not data:
-        _audit(request, "paste_image", pane_id, detail=mime, outcome="rejected: empty")
-        raise HTTPException(400, "empty upload")
+        refuse(400, "empty upload", audited="empty")
     detail = f"{mime} {len(data)}B"
 
     try:
@@ -3409,20 +3366,22 @@ def _to_png(data: bytes) -> bytes:
     return buf.getvalue()
 
 
+def _add_slash(prefix: str) -> Callable:
+    """A handler redirecting to prefix/, keeping the query."""
+    def slash(request: Request) -> RedirectResponse:
+        query = request.url.query
+        return RedirectResponse(prefix + "/" + (f"?{query}" if query else ""))
+    return slash
+
+
 def _mount_static(prefix: str, directory: str, files=StaticFiles) -> None:
     """Serve a directory read-only at prefix/, before the "/" mount so it wins. StaticFiles
     confines lookups to the directory (no ../ or symlink escape) and lists nothing.
     Bare prefix (no trailing slash) 404s under the real ASGI server — the mount only
     answers prefix/… and the later "/" catch-all doesn't serve it either. (Note:
     Starlette's TestClient *does* auto-redirect it, so this route looks removable in a
-    unit test but is load-bearing in production — don't delete it.) Redirect to prefix/,
-    keeping the query."""
-
-    def slash(request: Request) -> RedirectResponse:
-        query = request.url.query
-        return RedirectResponse(prefix + "/" + (f"?{query}" if query else ""))
-
-    app.add_api_route(prefix, slash, include_in_schema=False)
+    unit test but is load-bearing in production — don't delete it.)"""
+    app.add_api_route(prefix, _add_slash(prefix), include_in_schema=False)
     app.mount(prefix, files(directory=directory, html=True), name=prefix.strip("/"))
 
 
@@ -3705,10 +3664,7 @@ for _path in ("/m", "/m/", "/m/index.html"):
 # service-worker registration, so a phone app installed from /m is untouched. The Location is
 # relative for the same TLS-terminating-tunnel reason as /m above, and the browser carries
 # the fragment across the redirect itself; m/app.js rewrites the old desktop hash routes.
-@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
-def root_redirect(request: Request) -> RedirectResponse:
-    query = request.url.query
-    return RedirectResponse("/m/" + (f"?{query}" if query else ""))
+app.add_api_route("/", _add_slash("/m"), methods=["GET", "HEAD"], include_in_schema=False)
 
 
 # Static files last so /api/* and /docs win. html=True serves index.html at /m/.

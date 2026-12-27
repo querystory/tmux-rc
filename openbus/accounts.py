@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import agent_history, antigravity, google_quota, plan_usage, tmux
 from .expunge import _FILES, Refused, Session, _registration, config_dir
+from .expunge import open_files as _open_files
 from .plan_usage import ENV
 from .plan_usage import canonical as _canonical
 
@@ -537,19 +538,9 @@ def running(s: Session, target: Path, pids: list[str] | None = None) -> bool:
             with contextlib.suppress(Refused):
                 if config_dir(int(pid), s.harness).resolve() == dst:
                     return True
-        with contextlib.suppress(OSError):
-            fds = Path(f"/proc/{pid}/fd")
-            if any(_link(fds / fd) in held for fd in os.listdir(fds)):
-                return True
+        if any(path in held for path in _open_files(pid)):
+            return True
     return False
-
-
-def _link(path: Path) -> str:
-    """Where a link points, or "" once it is gone (a descriptor closed meanwhile)."""
-    try:
-        return os.readlink(path)
-    except OSError:
-        return ""
 
 
 def _whole_records(log: Path) -> None:

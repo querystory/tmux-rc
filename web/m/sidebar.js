@@ -227,18 +227,9 @@ export function setupSidebar(ctx) {
     };
   }
   function updateRow(node, { p, g, card }) {
-    node._p = p;
-    ctx.paneLink(node.firstChild, p.pane_id);
-    markEnding(node, p);
+    markPane(node, p, node.firstChild);
     node.classList.toggle("need", ctx.asks(p));
-    node.classList.toggle("outside", ctx.outside(p)); // needs you, shown though the filter leaves it out
-    // On the card for its styling and on its link, which is what assistive tech lands on.
-    for (const el of [node, node.firstChild]) {
-      if (p.pane_id === ctx.active()) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
-    }
-    const img = node.querySelector("img");
-    img.alt = p.tool || "tmux";
-    markWorking(img, p, ctx.logos);
+    node.querySelector("img").alt = p.tool || "tmux";
     // By state the session is context; by session it is the group heading already.
     text(node.querySelector("b"), paneName(p));
     text(node.querySelector(".s"), (!bySession() || g.id === "need") && sessionOf(p) ? ` · ${sessionOf(p)}` : "");
@@ -325,18 +316,25 @@ export function setupSidebar(ctx) {
       b.innerHTML = '<span class="sb-logo"><img alt=""></span><span class="sb-acct"></span>';
       return b;
     }, (b, p) => {
-      b._p = p;
-      ctx.paneLink(b, p.pane_id);
-      markEnding(b, p);
+      markPane(b, p, b);
       const agents = subagentCount(p);
       b.ariaLabel = `${[sessionOf(p), paneName(p)].filter(Boolean).join(" / ")}${agents ? `, ${agents} sub-agent${agents === 1 ? "" : "s"} working` : ""}${ctx.outside(p) ? ", outside filter" : ""}`;
       b.classList.toggle("need", ctx.asks(p));
       b.dataset.state = ctx.asks(p) ? "need" : isRunning(p) ? "run" : "";
-      b.classList.toggle("outside", ctx.outside(p));
-      if (p.pane_id === ctx.active()) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
-      markWorking(b.querySelector("img"), p, ctx.logos);
       ctx.html(b.lastChild, ctx.badge(p.pane_id));
     });
+  }
+  // What a row, a card and a rail icon all show of pane `p`; `link` is the part that opens it.
+  function markPane(node, p, link) {
+    node._p = p;
+    ctx.paneLink(link, p.pane_id);
+    markEnding(node, p);
+    node.classList.toggle("outside", ctx.outside(p)); // needs you, shown though the filter leaves it out
+    // On the card for its styling and on its link, which is what assistive tech lands on.
+    for (const el of [node, link]) {
+      if (p.pane_id === ctx.active()) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
+    }
+    markWorking(node.querySelector("img"), p, ctx.logos);
   }
 
   // The hover card: what the pane overview would tell you, from the same /api/state record

@@ -392,7 +392,7 @@ def test_openai_backends_gate_on_their_keys(monkeypatch):
     for v in ("OPENAI_API_KEY", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"):
         monkeypatch.delenv(v, raising=False)
     def voice():
-        return [m.label for m in P.available() if not m.text]
+        return [m.label for m in P.models() if m.available() and not m.text]
 
     assert voice() == []
     monkeypatch.setenv("OPENAI_API_KEY", "k")
@@ -401,7 +401,7 @@ def test_openai_backends_gate_on_their_keys(monkeypatch):
     monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "h")
     assert voice() == ["GPT", "GPT (Azure)"]
     # no rates given → 2.5's card, visibly
-    assert next(m for m in P.available() if m.label == "GPT").hint == (
+    assert next(m for m in P.models() if m.label == "GPT").hint == (
         "OpenAI · $3/$12 per 1M audio"
     )
 

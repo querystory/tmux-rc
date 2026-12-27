@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from openbus import plan_usage
+from openbus import google_quota, plan_usage
 from openbus.history import History
 from openbus.plan_usage import PlanUsage, claude_samples, codex_samples, ended, project, read_codex
 
@@ -262,7 +262,7 @@ def test_each_codex_home_is_its_own_account_before_and_after_it_logs(tmp_path):
 
 def test_a_redirect_never_carries_the_token():
     request = plan_usage.urllib.request.Request(plan_usage.USAGE_URL)
-    assert plan_usage._NoRedirect().redirect_request(
+    assert google_quota._NoRedirect().redirect_request(
         request, None, 302, "Found", {}, "https://elsewhere.example/") is None
 
 

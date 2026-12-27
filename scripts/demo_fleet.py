@@ -622,19 +622,14 @@ _SHOWCASE = "5d27b9e4"
 WEBSITE = os.environ.get("TMUXRC_DEMO_GRAPH") == "1"
 
 
-def _run_entry(n: int, icon: str, label: str, model: str | None, ran: str, pane: int,
-               cost: str | None = None, run: str = _RUN, repo: str = "shop-api") -> dict:
+def _entry(n: int, icon: str, label: str, model: str | None, ran: str | None, title: str,
+           cost: str | None = None, run: str = _RUN, repo: str = "shop-api") -> dict:
+    """An entry working in the pane of that title."""
+    titles = [line.split("|")[3] for line in ROWS.splitlines()]
     return {"label": label, "icon": icon, "model": model, "ran": ran, "cost": cost,
             "branch": f"side-by-side-{run}-{n}-{icon}",
             "worktree": f"/work/side-by-side/{run}/{repo}-{n}-{icon}",
-            "pane": f"%{pane}", "birth": None, "started": NOW - 1500}
-
-
-def _entry(n: int, icon: str, label: str, model: str | None, ran: str, title: str,
-           *more) -> dict:
-    """An entry working in the pane of that title."""
-    titles = [line.split("|")[3] for line in ROWS.splitlines()]
-    return _run_entry(n, icon, label, model, ran, titles.index(title) + 1, *more)
+            "pane": f"%{titles.index(title) + 1}", "birth": None, "started": NOW - 1500}
 
 
 def side_by_side_runs() -> list[dict]:
@@ -722,9 +717,8 @@ def quick_read() -> dict:
 
 def review(launcher: dict, model: str | None, *, transcripts: bool) -> dict:
     """An agent sent to review them: the fleet's busiest pane stands in for it."""
-    titles = [line.split("|")[3] for line in ROWS.splitlines()]
-    return _run_entry(9, launcher["icon"], launcher["label"], model, None,
-                      titles.index("e2e triage") + 1) | {"transcripts": transcripts}
+    return _entry(9, launcher["icon"], launcher["label"], model, None,
+                  "e2e triage") | {"transcripts": transcripts}
 
 
 def side_by_side_facts(n: int) -> dict:
@@ -916,8 +910,7 @@ def seed_usage(usage, two: bool = False):
                     rows.append((tool, name, window, seconds, t,
                                  min(100, round(peak * x ** 1.2)), e))
                     t -= 300 if t > NOW - 8 * 86400 else 3600
-        # "short": what a base tree from before accounts.py labels a meter by.
-        usage.accounts[(tool, name)] = {"homes": [name], "short": PROFILES[name][0], "panes": [
+        usage.accounts[(tool, name)] = {"homes": [name], "panes": [
             p["pane_id"] for p in panes if p["tool"] == tool and p["session"] in sessions],
             "error": "unavailable" if tool in STALE else None}
     usage.history.record_usage(rows)

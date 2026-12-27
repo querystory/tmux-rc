@@ -61,3 +61,11 @@ def test_a_deleted_or_archived_folder_drops_out(root, tmp_path):
     assert [p["name"] for p in scratch.pinned(root, store)] == ["flows"]
     store.write_text("{}")
     assert scratch.pinned(root, store) == []
+
+
+def test_a_save_that_fails_keeps_the_old_store_and_leaves_no_copy(tmp_path):
+    store = tmp_path / "state" / "pins.json"
+    scratch.save(store, ["a"])
+    with pytest.raises(TypeError):
+        scratch.save(store, ["b", object()])
+    assert scratch.load(store, []) == ["a"] and list(store.parent.iterdir()) == [store]

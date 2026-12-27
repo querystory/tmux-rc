@@ -3,6 +3,7 @@ pages' surface and the scorer, over the invented fixture in research/eval/digest
 import copy
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -222,3 +223,12 @@ def test_without_github_it_says_so_and_marks_no_page_updating(monkeypatch, tmp_p
     with pytest.raises(SystemExit, match="Is gh installed and signed in"):
         digest.main()
     assert meta.read_text() == "{}"
+
+
+@pytest.mark.parametrize("failure", [subprocess.TimeoutExpired("git", 30), OSError("no git")])
+def test_a_git_call_that_never_answers_costs_one_repository_not_the_page(monkeypatch, failure):
+    def run(argv, **_kw):
+        raise failure
+    monkeypatch.setattr(subprocess, "run", run)
+    assert digest.git("status") is None
+    assert digest.worktrees(["/w/repo"]) == []
