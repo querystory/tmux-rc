@@ -242,11 +242,11 @@ demoTest("a run that starts late leaves a newer draft in the sheet alone", async
   assert.ok(await page.evaluate(() => document.getElementById("launch-dialog").open));
 
   let lists = 0; // once more, its run in the list, and further on, by the time Start answers
-  const fresh = { ...old, id: "0ddba11", pick: 0 }, held = new Promise(() => {}); // what is read after Start answers never comes
+  const fresh = { ...old, id: "0ddba11", pick: 0 }, held = new Promise(() => {}); // what is read after Start answers never comes; opening the view reads anew
   answer = null;
   await page.click("#compare-go");
   while (!answer) await page.waitForTimeout(50);
-  await page.route("**/api/side-by-side", async (r) => { if (r.request().method() !== "GET") return r.fallback(); if (++lists > 1) await held; return r.fulfill({ json: { runs: [{ ...fresh, name: "Further on by now" }, { ...fresh, id: "another" }], most: 4 } }); });
+  await page.route("**/api/side-by-side", async (r) => { if (r.request().method() !== "GET") return r.fallback(); if (++lists === 2) await held; return r.fulfill({ json: { runs: [{ ...fresh, name: "Further on by now" }, { ...fresh, id: "another" }], most: 4 } }); });
   await page.click("#launch-several"); await page.click("#launch-several"); // opened again: the list is read
   while (!lists) await page.waitForTimeout(50);
   await page.waitForFunction(() => /Past comparisons \(2\)/.test(document.getElementById("compare-past").textContent));
@@ -307,6 +307,7 @@ demoTest("opening the view reads each entry once, and shows no state it does not
   await link.goto(page.url().replace(/#.*/, "#view=compare"));
   await link.waitForTimeout(1500);
   assert.doesNotMatch(await link.textContent("body"), /Pick|Nothing here yet/);
+  assert.ok(await link.locator('.sbs-card:has-text("Reading the comparisons")').isVisible());
   answer();
   await link.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-grid")?.textContent));
   assert.deepEqual(asked.sort(), ["0", "1", "2"]); // and none again since
@@ -586,7 +587,11 @@ demoTest("Side by side opens the run its fresh list has waiting, not one picked 
     await withRun((run, d) => { run.pick = 0; d.runs = fresh ? [run, { ...run, id: "f2e5a01", name: "Started elsewhere", pick: null }] : [run]; })(page);
   });
   await listed; fresh = true; // another client started one, unseen here yet
+  const slow = Promise.withResolvers(); await page.route("**/api/side-by-side", async (r) => { await slow.promise; await r.fallback(); });
   await openSideBySide(page);
+  await page.locator('.sbs-card:has-text("Reading the comparisons")').waitFor();
+  assert.equal(await page.locator(".sbs-card :is(.sbs-run, button[data-pick])").count(), 0); // nothing from the cached list to tap
+  slow.resolve();
   await page.waitForFunction(() => document.querySelector(".sbs-card h2")?.textContent === "Started elsewhere");
 });
 
