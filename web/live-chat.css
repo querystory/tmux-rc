@@ -10,16 +10,14 @@
 #chat-input .attach-chip { width: 22px; height: 22px; margin: 0 0 0 2px; vertical-align: top; }
 #chat-input .attach-chip.file { width: auto; height: auto; }
 .chat-compose { align-items: flex-end; }
-.chat-compose .chat-attach, .chat-compose .chat-min { flex: none; width: 44px; height: 44px; padding: 0;
+.chat-compose .chat-attach { flex: none; width: 44px; height: 44px; padding: 0;
   display: grid; place-items: center; }
 .chat-thumb { display: block; max-width: min(220px, 100%); max-height: 160px; margin: 4px 0;
   border-radius: 8px; object-fit: contain; }
-.chat-bubble { --chat-bubble-bottom: calc(96px + env(safe-area-inset-bottom));
-  position: fixed; right: 16px; bottom: var(--chat-bubble-bottom); z-index: 60;
+.chat-bubble { position: fixed; right: 16px; bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 60;
   width: 56px; height: 56px; display: grid; place-items: center; padding: 0; border-radius: 50%;
   border: 1px solid var(--line); background: var(--surface); color: var(--accent);
   box-shadow: 0 6px 20px #0006; cursor: pointer; }
-.chat-bubble[hidden] { display: none; }
 .chat-bubble span:first-child { display: grid; }
 .chat-bubble svg { width: 24px; height: 24px; }
 .chat-bubble.unread::after { content: ""; position: absolute; top: 4px; right: 4px; width: 12px; height: 12px;
@@ -63,7 +61,6 @@
 .chat-markdown th, .chat-markdown td { padding: 5px 8px; border: 1px solid var(--line); }
 
 .chat-starters { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0 12px; }
-.chat-starters[hidden] { display: none; }
 .chat-starters button { min-height: 44px; padding: 10px 14px; border: 1px solid var(--line);
   border-radius: 18px; background: var(--surface); color: var(--accent); text-align: left;
   font: inherit; cursor: pointer; }
