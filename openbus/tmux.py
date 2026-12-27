@@ -18,6 +18,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import termios
 import threading
 import time
@@ -499,13 +500,15 @@ def _boot_id(*, strict: bool) -> str:
 
 
 def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None = None,
-         env: dict[str, str] | None = None) -> str:
+         env: dict[str, str] | None = None, path: str | None = None) -> str:
     """Run a tmux command, returning stdout. Raises on non-zero exit.
 
     Every tmux call goes through here, so TMUXRC_TMUX_SOCKET (a `tmux -L` socket name)
     points the whole daemon at a server other than the default one: a dev daemon or test
     can then create and kill sessions without touching the user's own server. `prefix`
-    and `env` exist for new_session alone — see there.
+    and `env` exist for new_session alone — see there. `path` is the PATH a command it starts
+    runs on: tmux takes that from the client that asks, over the server's and any `-e`, so
+    without it an agent would run on the daemon's own, which may not have it.
 
     Bounded by a timeout so a wedged tmux (server hang, blocked pipe) can't block the poll
     thread forever and silently freeze all cards (the 'stale, no error' failure). A
@@ -517,6 +520,8 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
         path_env = os.environ.get("PATH") if env is None else env.get("PATH", "")
         # Wrapper launches (systemd-run --scope) resolve tmux themselves against env PATH.
         binary = "tmux" if prefix else _tmux_bin(path_env)
+        if path is not None:
+            env = {**(os.environ if env is None else env), "PATH": path}
         cmd = [*(prefix or []), binary, *(["-L", sock] if sock else []), *args]
         try:
             return subprocess.run(
@@ -835,11 +840,13 @@ def _owned(pid: str) -> str:
     return f"#{{==:#{{pane_pid}},{int(pid)}}}"
 
 
-def _run_if(pane_id: str, guard: str, command: str) -> list[str] | None:
+def _run_if(pane_id: str, guard: str, command: str,
+            path: str | None = None) -> list[str] | None:
     """The output lines of tmux `command`, or None if `guard` declined it. The server checks
     and runs in one command, so nothing can change in between."""
     lines = [line for line in _run(["if-shell", "-F", "-t", pane_id, guard, command,
-                                    "display-message -p kept"]).splitlines() if line]
+                                    "display-message -p kept"], path=path).splitlines()
+             if line]
     return None if lines == ["kept"] else lines
 
 
@@ -896,9 +903,39 @@ def rename(pane: Pane, session: str | None, name: str | None) -> bool:
     return True
 
 
+# Where the known agents' own installers and Homebrew put programs. The PATH of a tmux server
+# or a service often lacks some: a Mac's service PATH has no Homebrew, and Claude Code's local
+# install is only ever a shell alias, which no PATH lookup sees.
+AGENT_DIRS = ("~/.local/bin", "~/.claude/local", "~/.opencode/bin", "~/.bun/bin",
+              "/opt/homebrew/bin", "/usr/local/bin")
+
+
+def widened(path: str) -> str:
+    """`path`, then the folders it lacks of AGENT_DIRS and of the daemon's own PATH (but its
+    virtualenv, as in server_env): last, so what the user's own PATH finds always wins."""
+    venv = os.path.join(os.environ.get("VIRTUAL_ENV") or sys.prefix, "bin")
+    more = [*map(os.path.expanduser, AGENT_DIRS), *os.environ.get("PATH", "").split(os.pathsep)]
+    have = {venv, *path.split(os.pathsep)}
+    extra = [d for d in dict.fromkeys(more) if d and d not in have and os.path.isdir(d)]
+    return os.pathsep.join([path, *extra] if path else extra)
+
+
+def session_path(session: str) -> str | None:
+    """The PATH a command tmux-rc starts in `session` is looked up in, and runs on: the
+    session's own if it sets one, else the server's, widened. None if tmux can't say."""
+    env = show_env(session, fresh=True)
+    return widened(env["PATH"]) if "PATH" in env else server_path()
+
+
 def server_path() -> str | None:
-    """PATH from the tmux SERVER's global environment — the list a new window's command is
-    actually looked up in — or None if tmux can't say.
+    """The PATH a command tmux-rc starts is looked up in: the tmux server's, widened to where
+    agents install."""
+    path = _server_path()
+    return None if path is None else widened(path)
+
+
+def _server_path() -> str | None:
+    """PATH from the tmux SERVER's global environment, or None if tmux can't say.
 
     The daemon rarely starts the server (only new_session with none running, after a
     reboot); it normally connects to whatever is already running. A server started from a
@@ -937,8 +974,8 @@ def new_window(session: str, name: str, command: str | list[str], cwd: str | Non
     arguments are never parsed as shell syntax, but each still goes through _literal."""
     return _run(
         ["new-window", "-d", "-P", "-F", "#{pane_id}", "-c", cwd or "#{session_path}",
-         "-t", f"{session}:", "-n", _literal(name), "--", *_argv(command)]
-    ).strip()
+         "-t", f"{session}:", "-n", _literal(name), "--", *_argv(command)],
+        path=session_path(session)).strip()
 
 
 def respawn(pane_id: str, command: str | list[str], cwd: str, pid: str) -> bool:
@@ -947,7 +984,8 @@ def respawn(pane_id: str, command: str | list[str], cwd: str, pid: str) -> bool:
     the restarted agent. False when it declined."""
     restart = shlex.join(["respawn-pane", "-k", "-c", cwd, "-t", pane_id, "--",
                           *([command] if isinstance(command, str) else command)])
-    return _run_if(pane_id, _owned(pid), restart) is not None
+    session = _run(["display-message", "-p", "-t", pane_id, "#{session_name}"]).strip()
+    return _run_if(pane_id, _owned(pid), restart, path=session_path(session)) is not None
 
 
 # What a tmux server this daemon STARTS may inherit. The server's environment becomes every
@@ -989,7 +1027,7 @@ def server_env() -> dict[str, str]:
     except (OSError, subprocess.SubprocessError):
         logger.warning("Login shell did not report a PATH; the new tmux server gets the "
                        "daemon's", exc_info=True)
-    return env
+    return env | {"PATH": widened(env.get("PATH", ""))}
 
 
 def new_session(name: str, cwd: str, command: str | list[str] | None = None, window: str = "",

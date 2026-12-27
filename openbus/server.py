@@ -1785,7 +1785,7 @@ def new_window(body: NewWindowBody, request: Request):
     # is created, the shell exits instantly ("command not found"), the pane is gone
     # before the phone can select it, and the only thing the user sees is a bogus
     # "could not focus this pane" — a third-order symptom of a PATH problem.
-    why = _unavailable(entry["command"], tmux.server_path())
+    why = _unavailable(entry["command"], tmux.session_path(body.session))
     if why:
         refuse(400, why, audited="command not found")
     command = _on_account(entry, body.account)
@@ -2676,7 +2676,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, 400, "replace or resume, not both")
     # Before copying anything, and on the PATH the window inherits: its session's own, if
     # it sets one, else the tmux server's.
-    path = _session_path(pane.session)
+    path = tmux.session_path(pane.session)
     if path is not None and not shutil.which(agent, path=path):
         _refuse(request, "move_session", detail, 400,
                 f"{agent} is not on the tmux session's PATH, so no window could start it")
@@ -2802,13 +2802,6 @@ def _require(ok: object, status: int, why: str) -> None:
         raise HTTPException(status, why)
 
 
-def _session_path(session: str) -> str | None:
-    """The PATH a window in `session` inherits: the session's own, if it sets one, else the
-    tmux server's; None if unknown."""
-    env = tmux.show_env(session, fresh=True)
-    return env["PATH"] if "PATH" in env else tmux.server_path()
-
-
 def _on_path(agent: str, path: str | None) -> bool:
     return path is None or shutil.which(AGENTS[agent]["commands"][0], path=path) is not None
 
@@ -2824,7 +2817,7 @@ def handoff_options(pane_id: str, birth: str):
     except (OSError, ValueError) as e:
         raise HTTPException(409, f"the transcript can't be read ({type(e).__name__})") from e
     native = handoff.movable(live.tool, paths)  # however little of it a brief could read
-    vendor, path = None, _session_path(pane.session)
+    vendor, path = None, tmux.session_path(pane.session)
     with suppress(ValueError, RuntimeError):  # a misconfigured endpoint: Full transcript stays
         vendor = handoff.daemon_vendor()
     return {
@@ -2881,7 +2874,7 @@ def handoff_launch(pane_id: str, body: HandoffLaunchBody, request: Request):
         argv = handoff.launch_argv(body.agent, body.brief, profile and profile["dir"])
         with _MOVES:
             pane, *_ = _handoff_source(pane_id, body.birth, body)
-            _require(_on_path(body.agent, _session_path(pane.session)), 400,
+            _require(_on_path(body.agent, tmux.session_path(pane.session)), 400,
                      f"{AGENTS[body.agent]['commands'][0]} is not on the tmux session's PATH, "
                      "so no window could start it")
             _require(os.path.isdir(pane.cwd), 409, "the agent's working directory no longer exists")

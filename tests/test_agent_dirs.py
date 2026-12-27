@@ -1,0 +1,91 @@
+"""An agent installed where its installer puts it, off the tmux server's PATH, is found and
+starts: the menu, its launch and every other start look in tmux.AGENT_DIRS after PATH."""
+
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+import openbus.server as S
+import openbus.side_by_side as sbs
+import openbus.tmux as T
+from tests.helpers import executable, until
+
+BARE = "/usr/bin:/bin"
+
+
+@pytest.fixture
+def local(monkeypatch, tmp_path):
+    """A folder only AGENT_DIRS names, holding a `claude` that says which one ran, on what PATH."""
+    folder = tmp_path / "local"
+    folder.mkdir()
+    executable(folder / "claude",
+               f'#!/bin/sh\necho "local $PATH" > {tmp_path}/ran\nexec sleep 60\n')
+    monkeypatch.setattr(T, "AGENT_DIRS", (str(folder), str(tmp_path / "missing")))
+    monkeypatch.delenv("TMUXRC_LAUNCHERS", raising=False)
+    monkeypatch.delenv("TMUXRC_TARGET", raising=False)
+    return folder
+
+
+def _ran(tmp_path):
+    until(lambda: (tmp_path / "ran").exists() and (tmp_path / "ran").read_text().endswith("\n"))
+    return (tmp_path / "ran").read_text().split()
+
+
+def test_widened_only_adds_folders_that_exist_and_adds_them_last(local, monkeypatch):
+    monkeypatch.setenv("VIRTUAL_ENV", "/usr")  # its bin is the daemon's, not the user's
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert T.widened("/sbin") == f"/sbin:{local}:/bin"  # the daemon's own PATH after all
+    assert T.widened(BARE) == f"{BARE}:{local}"
+    assert T.widened(f"{local}:/bin") == f"{local}:/bin"
+    assert T.widened("") == f"{local}:/bin"  # no empty entry, which would mean the current folder
+
+
+def test_an_agent_off_the_path_is_offered_and_starts(local, private_tmux, tmp_path):
+    private_tmux("-s", "work", "sleep 60")
+    T.set_env("PATH", BARE)
+    client = TestClient(S.app)
+    got = client.get("/api/launchers").json()
+    assert "Claude" in [e["label"] for e in got["launchers"]]
+    assert "claude" not in [m["name"] for m in got["more"]]
+    assert client.post("/api/windows", json={"session": "work", "launcher": "Claude"}).is_success
+    who, path = _ran(tmp_path)
+    assert who == "local" and path.startswith(f"{BARE}:{local}")
+    assert T.show_env(fresh=True)["PATH"] == BARE  # the user's own panes keep their PATH
+
+
+def test_the_users_own_path_wins(local, private_tmux, tmp_path):
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    executable(mine / "claude", f"#!/bin/sh\necho mine > {tmp_path}/ran\nexec sleep 60\n")
+    private_tmux("-s", "work", "sleep 60")
+    T.set_env("PATH", "/nowhere")
+    T.set_env("PATH", f"{mine}:{BARE}", session="work")  # a session's own, over the server's
+    T.new_window("work", "claude", ["claude"])
+    assert _ran(tmp_path) == ["mine"]
+
+
+def test_a_restarted_pane_and_a_new_session_find_it_too(local, private_tmux, tmp_path):
+    pane = private_tmux("-s", "work", "sleep 60")
+    T.set_env("PATH", BARE)
+    pid = T.run("display-message", "-p", "-t", pane, "#{pane_pid}")
+    assert T.respawn(pane, ["claude"], str(tmp_path), pid)
+    assert _ran(tmp_path)[0] == "local"
+    os.unlink(tmp_path / "ran")
+    T.new_session("other", str(tmp_path), ["claude"])
+    assert _ran(tmp_path)[0] == "local"
+
+
+def test_a_server_tmux_rc_starts_and_the_model_list_have_it(local, private_tmux):
+    assert str(local) in T.server_env()["PATH"].split(":")
+    private_tmux("-s", "work", "sleep 60")
+    T.set_env("PATH", BARE)
+    assert sbs.session_env("/")["PATH"].startswith(f"{BARE}:{local}")
+
+
+def test_an_agent_installed_nowhere_is_still_offered_to_install(local, private_tmux):
+    private_tmux("-s", "work", "sleep 60")
+    T.set_env("PATH", BARE)
+    got = TestClient(S.app).get("/api/launchers").json()
+    assert "omp" not in [e["label"] for e in got["launchers"]]
+    assert "omp" in [m["name"] for m in got["more"]]
