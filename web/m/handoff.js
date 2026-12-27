@@ -97,7 +97,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
   }
   const back = () => (S.target.accounts.length > 1 ? pick(S.target) : targets());
   // A second opinion skips the brief: its message is reviewPrompt's, editable before it starts.
-  const next = () => (S.review ? (Object.assign(S, { brief: S.brief || reviewPrompt(S.options), meta: `${S.target.label}${S.account ? ` on ${S.account.name}` : ""} starts in this folder with this message.` }), review()) : configure());
+  const next = () => (S.review ? (Object.assign(S, { brief: S.brief ?? reviewPrompt(S.options), meta: `${S.target.label}${S.account ? ` on ${S.account.name}` : ""} starts in this folder with this message.` }), review()) : configure());
 
   function configure() {
     const t = S.target, o = S.options, acct = S.account, native = S.mode === "native", paste = S.mode === "paste";

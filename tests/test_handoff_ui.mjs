@@ -56,7 +56,7 @@ test("Second opinion starts the picked agent on the edited message, with no brie
   const posts = [];
   try {
     const page = await api.open(demo.PHONE, "light", "#pane=%259", undefined, async (p) => {
-      await p.route("**/handoff/options*", (r) => r.fulfill({ json: options({ agent_token: "t", session_id: "", source_account: "", targets: [options().targets[3]] }) }));
+      await p.route("**/handoff/options*", (r) => /[?&]review=true/.test(r.request().url()) ? r.fulfill({ json: options({ agent_token: "t", session_id: "", source_account: "", targets: [options().targets[3]] }) }) : r.fulfill({ status: 409, json: { detail: "the transcript can't be read" } }));
       await p.route(/\/handoff(\/preview)?$/, (r) => { posts.push([r.request().url(), r.request().postDataJSON()]); return r.fulfill({ json: { ok: true, pane_id: "%9", started: true } }); });
     });
     await page.click("#pane-menu-button");
@@ -66,6 +66,11 @@ test("Second opinion starts the picked agent on the edited message, with no brie
     await page.click("#move-handoff [data-back]");
     await page.click("#move-choices button");
     assert.equal(await page.inputValue("#hf-brief"), "Second opinion: look only at the pump.");
+    await page.fill("#hf-brief", "");
+    await page.click("#move-handoff [data-back]");
+    await page.click("#move-choices button");
+    assert.equal(await page.locator("#move-handoff [data-go]").isDisabled(), true); // a cleared draft stays cleared
+    await page.fill("#hf-brief", "Second opinion: look only at the pump.");
     await page.click("#move-handoff [data-go]");
     await page.waitForSelector("#move-choices button:not([disabled])");
     assert.equal(posts.length, 1);

@@ -35,8 +35,10 @@ instruction, not a guarantee, as with every other agent tmux-rc starts.
 that take an opening prompt, checks each is on the session's PATH, offers its signed-in
 accounts, binds the request to the pane incarnation and agent it showed, and opens the window in
 the pane's own cwd. A second opinion is that path with a different opening message, so it reuses
-all of it. The only server change is a flag that names the window and the audit line as a
-review, so the user can tell the reviewer's window from a handoff's.
+all of it. The server takes a review flag in two places: its list of agents then skips reading
+the transcript, which a review never sends, so a transcript Move cannot read does not stop a
+review; and its launch names the window and the audit line as a review, so the user can tell
+the reviewer's window from a handoff's.
 
 **No model writes the message.** Handoff's brief is written by the daemon's model from the
 transcript. A review needs no brief: the reviewer reads the diff and the branch itself, which
