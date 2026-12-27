@@ -226,7 +226,6 @@ def _server_clock(monkeypatch, clock: _Clock, host_ahead_s: float = 0.0):
 @pytest.fixture
 def env(monkeypatch):
     llm._clear_prompt_caches()
-    llm._backoff.update(delay=0.0, until=0.0, armed=0.0, reason="")
     llm.last_error["msg"] = None
     monkeypatch.setattr(llm, "_bad_ttl_warned", None)
     monkeypatch.delenv("TMUXRC_LLM_CACHE", raising=False)
@@ -245,7 +244,6 @@ def env(monkeypatch):
     yield fake, clock
     llm._wait_prompt_caches()
     llm._clear_prompt_caches()
-    llm._backoff.update(delay=0.0, until=0.0, armed=0.0, reason="")
     llm.last_error["msg"] = None
 
 
