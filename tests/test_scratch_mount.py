@@ -349,8 +349,9 @@ server.app.state.watcher = SimpleNamespace(states=[], pane_birth=lambda _: None,
                                            booted=lambda: True)
 server.accounts.report = lambda *_: {"profiles": []}
 server.scratch_sidecars.queue = lambda *_a, **_k: None
-server.tmux.rows = lambda *_: [["%1", "77"]]  # tmux's panes, never this machine's
+server.tmux.rows = lambda *_: [["%1", "77"]]  # tmux's panes and the boot, never this machine's
 c = TestClient(server.app)
+server.tmux.boot_id = lambda **_: os.environ.get("BOOT_ID", "this boot")
 if os.environ.get("BREAK_DRAW"):  # a saved page refused and the draw failing: no page, never it
     server.scratch.page = lambda *_a, **_k: 1 / 0
     sys.exit(print(c.get("/scratch/").status_code))
@@ -375,16 +376,20 @@ def test_a_restart_serves_the_gallery_saved_until_it_is_drawn(tmp_path):
     assert _probe(env, tmp_path, RESTART) == [1, 1, 1]  # Saved: not drawn on the visit
     saved = tmp_path / "state" / "tmux-rc" / "gallery.json"  # the user's alone
     assert saved.stat().st_mode & 0o077 == saved.parent.stat().st_mode & 0o077 == 0
-    # %1 now another pane (tmux restarted, say), or the same row in another boot; else served
-    for linked, boot, now, want in (({"%1": "78"}, None, "Saved", [1, 0, 0]),
-                                    ({"%1": "77"}, "an earlier boot", "Saved", [1, 0, 0]),
-                                    ({"%1": "77"}, None, "Fresh", [1, 1, 1])):
-        s = {k: [*v[:2], linked, boot or v[3]] for k, v in json.loads(saved.read_text()).items()}
+    # %1 now another pane (tmux restarted, say), or the same row in another boot or with no
+    # boot id to tell; else served
+    no_boot = {**env, "BOOT_ID": "nobootid"}
+    for at, linked, boot, now, want in (
+            (env, {"%1": "78"}, "this boot", "Saved", [1, 0, 0]),
+            (env, {"%1": "77"}, "an earlier boot", "Saved", [1, 0, 0]),
+            (no_boot, {"%1": "77"}, "nobootid", "Saved", [1, 0, 0]),
+            (env, {"%1": "77"}, "this boot", "Fresh", [1, 1, 1])):
+        s = {k: [*v[:2], linked, boot] for k, v in json.loads(saved.read_text()).items()}
         saved.write_text(json.dumps(s))
         (page / "index.html").write_text(f"<title>{now}</title>")
         if want[1] == 0:
-            assert _probe({**env, "BREAK_DRAW": "1"}, tmp_path, RESTART) == [503]
-        assert _probe(env, tmp_path, RESTART) == want
+            assert _probe({**at, "BREAK_DRAW": "1"}, tmp_path, RESTART) == [503]
+        assert _probe(at, tmp_path, RESTART) == want
     (tmp_path / "other").mkdir()
     assert _probe({**env, "TMUXRC_SCRATCH_DIR": str(tmp_path / "other")}, tmp_path,
                   RESTART) == [0, 0, 0]
