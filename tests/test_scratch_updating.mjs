@@ -62,15 +62,20 @@ test("an open page says it is being updated until it is done, its agent stops or
     // Its own check offers an edit the folder's version does not show, and with Auto-reload off
     // takes nothing. An author's words and links in the bar's class are left alone.
     const text = page.frameLocator("#scratch-viewer iframe").locator("article");
+    // One image never arrives: the viewer has spoken all the same.
+    write("notes", "index.md", "# Notes\n\n![Plan](/scratch/notes/stalled.png)");
+    await page.route("**/stalled.png", () => {});
     const same = { version: "same", update: { label: "Updating", what: "More notes", stopped: false } };
     await page.route("**/api/scratch/notes/version", (route) => route.fulfill({ json: same }));
     await go("garden"); await go("notes"); await inner.waitFor({ state: "attached" }); await inner.waitFor({ state: "hidden" });
-    write("notes", "index.md", '# Edited\n\n## Updating\n\n<nav><a class="updating" href="plan.md">Provisional</a></nav>');
+    write("notes", "index.md", '# Edited\n\n## Update Bar\n\n<nav><a class="updating" href="plan.md">Provisional</a></nav>');
     const loads = []; page.on("request", (r) => { if (r.isNavigationRequest() && r.url().includes("/notes/")) loads.push(r.url()); });
     await ask(); await offer.waitFor(); await page.waitForTimeout(300);
-    assert.deepEqual(loads, []);
+    const asks = []; page.on("request", (r) => { if (r.url().includes("/notes/?seen=")) asks.push(r.url()); });
+    await ask(); await page.waitForTimeout(300); // handed over: it asks no more
+    assert.deepEqual([loads, asks], [[], []]);
     await opens("notes", () => offer.click()); await text.getByText("Provisional").waitFor();
-    await inner.waitFor({ state: "hidden" }); assert.ok(await text.getByText("Provisional").isVisible());
+    await inner.waitFor({ state: "hidden" }); for (const own of ["Provisional", "Update Bar"]) assert.ok(await text.getByText(own).isVisible());
     await page.unroute("**/api/scratch/notes/version");
     write("plain", "index.md", "# Plain"); meta("plain", { title: "Plain" });
     await go("plain"); await line.waitFor({ state: "hidden" });
