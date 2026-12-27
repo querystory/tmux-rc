@@ -45,13 +45,14 @@ test("a hidden tab still ends what a poll ends, draws a move and leaves a closed
   try {
     const state = await (await fetch(`${api.base}/api/state`)).json();
     const own = state.panes.find((p) => p.activity === "running" && !p.question), asking = state.panes.find((p) => p.question?.options?.length && p.question.answer_style !== "cursor" && p.activity === "waiting");
-    let panes, version = 100, polls = 0;
+    let panes, gate, held, version = 100, polls = 0;
     const set = (mine, theirs) => { panes = state.panes.map((p) => p === own ? { ...p, ...mine } : p === asking ? { ...p, ...theirs } : p); };
     set({ secret: true });
     const page = await api.open(demo.WIDE, "light", `#pane=${encodeURIComponent(own.pane_id)}`, undefined, async (page) => {
       await page.addInitScript(() => { window.away = false; Object.defineProperty(document, "hidden", { get: () => window.away }); });
       await page.route("**/api/state*", async (route) => {
         await new Promise((done) => setTimeout(done, 100));
+        if (gate) { held(); await gate; }
         await route.fulfill({ json: { ...state, version: ++version, panes } }).catch(() => {}); polls++;
       });
     });
@@ -62,10 +63,12 @@ test("a hidden tab still ends what a poll ends, draws a move and leaves a closed
 
     await page.fill("#secret", "not-a-password");
     const card = page.locator(`#side-list .sb-card:has(a[href*="${encodeURIComponent(asking.pane_id)}"])`);
-    const askAgain = async (between) => { // both prompts end and come back the same, all while hidden
+    const askAgain = async (between) => { // both prompts end and come back the same, all while hidden, with no poll during `between`
       await hide(true);
-      set({ secret: false }, { activity: "running", question: null }); await polled(); await between?.();
-      set({ secret: true }); await polled();
+      set({ secret: false }, { activity: "running", question: null }); await polled();
+      let go; const stopped = new Promise((done) => { held = done; }); gate = new Promise((done) => { go = done; });
+      await stopped; await between?.();
+      set({ secret: true }); gate = null; go(); await polled();
       await hide(false);
     };
     await card.getByRole("button", { name: "Reply" }).click();
