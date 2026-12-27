@@ -247,3 +247,35 @@ test("a pull request's line that took the place of another, or of a heading, is 
     assert.equal(await press(second), 1, "at rest it is picked");
   } finally { await api.close(); }
 });
+
+test("a file's changes that come late push down nothing that takes a tap meant for what was there", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let go;
+    const ready = new Promise((r) => { go = r; });
+    const page = await api.open({ ...demo.PHONE, height: 1600 }, "light", "#view=prs", undefined, (page) => page.route("**/api/prs/diff*", async (route) => { await ready; await route.fallback().catch(() => {}); }));
+    const line = page.locator(".prs-view article", { hasText: "#414" });
+    await line.waitFor(); await pause(3500);
+    await line.locator("[data-pr-open]").click(); await line.locator(".pr-file summary").first().click();
+    await line.locator(".pr-file .muted").waitFor(); await pause(600);
+    // Presses the next pull request, at once or as the changes push it down; whether it got through.
+    const press = (moved) => page.evaluate((moved) => new Promise((done, failed) => {
+      setTimeout(() => failed(new Error("the next line never moved")), 8000);
+      const next = [...document.querySelectorAll(".prs-view article")].find((a) => a._pr.number === 377).querySelector("[data-pr-open]"), from = next.getBoundingClientRect().y;
+      const look = () => {
+        const r = next.getBoundingClientRect();
+        if (moved && r.y < from + 5) return requestAnimationFrame(look);
+        let pressed = false;
+        document.addEventListener("pointerdown", () => { pressed = true; }, { once: true });
+        next.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 }));
+        done(pressed);
+      };
+      look();
+    }), moved);
+    const early = press(true);
+    await pause(100); go();
+    assert.equal(await early, false);
+    await pause(600);
+    assert.equal(await press(false), true, "at rest it takes one");
+  } finally { await api.close(); }
+});
