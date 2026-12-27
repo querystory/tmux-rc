@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from openbus import google_quota, push, server, tmux, transcript, watcher
+from openbus import google_quota, llm, push, server, tmux, transcript, watcher
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -48,6 +48,13 @@ def _no_github(tmp_path_factory):
 def _test_client_host(monkeypatch):
     """TestClient uses a fictional hostname; production never implicitly trusts it."""
     monkeypatch.setenv("TMUXRC_ALLOWED_HOSTS", "testserver")
+
+
+@pytest.fixture(autouse=True)
+def _no_llm_brake(monkeypatch):
+    """llm's failure brake is process-wide and lasts 15s or more: one test that arms it must not
+    make the next test on the same worker, whichever it is, find the model refusing calls."""
+    monkeypatch.setattr(llm, "_backoff", {"delay": 0., "until": 0., "armed": 0., "reason": ""})
 
 
 @pytest.fixture(autouse=True)
