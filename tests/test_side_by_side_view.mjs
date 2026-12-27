@@ -12,6 +12,8 @@ const twoAgents = async (page) => {
 };
 // The fleet's state as `change` leaves it, each answer after `wait(long)`: long for a poll that
 // waits for a newer version, which the demo itself never has.
+// A phone reaches Side by side from the ☰ drawer, as a navigation place.
+const openSideBySide = async (page) => { await page.locator("#compare-nav:not([hidden])").waitFor({ state: "attached" }); await page.click("#menu-open"); await page.click('#drawer-nav [data-via="compare-nav"]'); };
 const never = new Promise(() => {});
 const statePolls = (page, wait, change) => page.route("**/api/state*", async (r) => {
   try {
@@ -273,7 +275,7 @@ demoTest("opening the view reads each entry once, and shows no state it does not
   const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
     await page.route("**/api/side-by-side/*/*", (r) => { asked.push(r.request().url().slice(-1)); return r.fallback(); });
   });
-  await page.click("#side-by-side");
+  await openSideBySide(page);
   await page.waitForFunction(() => /No files changed/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent)); // read, and shown
 
   const link = await page.context().newPage(); // a link, before anything has been read
@@ -330,8 +332,8 @@ const withRun = (change, facts) => async (page) => {
 
 demoTest("several runs waiting are listed, and a run's cards lead with their pages, or the pane's headline until then", async (api) => {
   const page = await api.open(demo.PHONE, "light", "", undefined, withRun((_run, d) => { d.runs[1].pick = null; d.runs[1].entries[0].reply = "**Done.** Every heading has an anchor."; d.runs[1].entries[1].pane = "%901"; }));
-  await page.waitForFunction(() => /2 to compare/.test(document.getElementById("side-by-side").textContent));
-  await page.click("#side-by-side");
+  await page.waitForFunction(() => /2 to compare/.test(document.getElementById("compare-nav").title));
+  await openSideBySide(page);
   await page.waitForSelector(".sbs-run");
   assert.equal(await page.locator(".sbs-run").count(), 2);
   const flat = (all) => all.map((x) => x.replace(/\n/g, "")); // as shown: the words are placed by the screen's width
@@ -361,15 +363,15 @@ demoTest("several runs waiting are listed, and a run's cards lead with their pag
   await page.waitForSelector(".sbs-run");
 });
 
-demoTest("a picked run is not waiting for a comparison: listed under Picked, and the row counts the rest", async (api) => {
+demoTest("a picked run is not waiting for a comparison: listed under Picked, and the place counts the rest", async (api) => {
   const more = (pick) => withRun((run, d) => { // and a run stored when an entry could be discarded
     run.pick = pick; run.entries[0].pages[0].thumb = null; run.entries[2].pages = [{ title: "First", description: "Its first report", href: "first/", at: 1, thumb: null }, run.entries[1].pages[0]]; // of an agent at work
     Object.assign(d.runs[1].entries[1], { pane: "%901", discarded: 1, kept: { why: "it is locked", left: [], count: 0, id: "" } });
   });
-  const page = await api.open(demo.PHONE, "light", "", undefined, more(null)), row = page.locator("#side-by-side:not([hidden])");
-  await row.waitFor();
-  assert.match(await row.textContent(), /1 to compare/);
-  await row.click();
+  const page = await api.open(demo.PHONE, "light", "", undefined, more(null));
+  await page.waitForFunction(() => /1 to compare/.test(document.getElementById("compare-nav").title));
+  assert.equal(await page.textContent("#compare-nav .count"), "1");
+  await openSideBySide(page);
   await page.waitForSelector(".sbs-entry"); // the one waiting opens at once
   assert.equal(await page.textContent(".sbs-card h2"), "Empty CSV import fix");
   await page.click('[data-act="runs"]');
@@ -383,7 +385,8 @@ demoTest("a picked run is not waiting for a comparison: listed under Picked, and
   assert.doesNotMatch(await page.textContent(".sbs-card"), /iscard|locked|Window closed/);
 
   const done = await api.open(demo.PHONE, "light", "", undefined, more(1));
-  assert.equal(await done.locator("#side-by-side").isHidden(), true); // nothing waits
+  await done.waitForFunction(() => document.getElementById("compare-nav").title === "Side by side"); // nothing waits: listed, uncounted
+  assert.equal(await done.textContent("#compare-nav .count"), "");
   await done.evaluate(() => { location.hash = "#view=compare"; });
   await done.waitForSelector(".sbs-run");
   assert.deepEqual(await done.locator(".sbs-card > h3").allTextContents(), ["Picked"]);
@@ -393,7 +396,7 @@ demoTest("a picked run is not waiting for a comparison: listed under Picked, and
 demoTest("an idle agent never asked for a report gets the request as a draft in its pane, and nothing is sent", async (api) => {
   const sent = [];
   const page = await api.open(demo.PHONE, "light", "", undefined, (page) => page.route("**/api/panes/*/{send,compose}", (r) => { sent.push(r.request().url()); return r.fulfill({ json: { ok: true } }); }));
-  await page.click("#side-by-side:not([hidden])");
+  await openSideBySide(page);
   await page.waitForSelector(".sbs-entry"); // the one run waiting opens at once
   assert.equal(await page.locator("[data-request]").count(), 0); // reports in, or still working
   await page.click('[data-act="runs"]');
@@ -544,9 +547,9 @@ demoTest("a run started or picked on another client shows up here", async (api) 
     await withRun((run, d) => { if (!mine) d.runs = []; })(page);
     await statePolls(page, (long) => long && (stamp === "2" ? never : other), (d) => { if (mine) stamp = "2"; d.version = mine ? 2 : 1; d.side_by_side = stamp; });
   });
-  assert.equal(await page.locator("#side-by-side").isHidden(), true);
+  assert.equal(await page.locator("#compare-nav[hidden]").count(), 1);
   mine = true; poll();
-  await page.waitForSelector("#side-by-side:not([hidden])");
+  await page.locator("#compare-nav:not([hidden])").waitFor({ state: "attached" });
 });
 
 demoTest("an older list never replaces a newer one, and a failed one is asked for again", async (api) => {
@@ -557,7 +560,7 @@ demoTest("an older list never replaces a newer one, and a failed one is asked fo
       const res = await r.fetch(), d = await res.json(); d.runs[0].pick = pick; if (n === 3) await slow; return r.fulfill({ json: d }); });
     await statePolls(page, () => new Promise((go) => { setTimeout(go, 300); }), (d) => { d.version = ++version; });
   });
-  await page.click("#side-by-side:not([hidden])"); // there at all: asked again after the failure
+  await openSideBySide(page); // there at all: asked again after the failure
   await page.waitForFunction(() => document.querySelector(".sbs-entry"));
   while (asked < 3) await page.waitForTimeout(50); // opening the view asked: that one is slow, and knows no pick
   pick = 0;

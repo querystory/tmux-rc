@@ -364,7 +364,7 @@ dialog::backdrop { background: #0008; opacity: var(--drag, 1); } /* fades as the
 .drawer-brand { display: flex; align-items: center; gap: 10px; padding: 10px 16px 14px; font-size: 20px; font-weight: 650; }
 #drawer-nav button { display: flex; align-items: center; gap: 18px; width: 100%; min-height: 48px; padding: 0 16px; border-radius: 24px; font-size: 15px; font-weight: 600; text-align: left; }
 #drawer-nav [aria-current="page"] { background: var(--accent-bg); color: var(--accent); }
-#drawer-nav .count { margin-left: auto; color: var(--amber); font-weight: 700; }
+:is(#drawer-nav, #sb-nav) .count { order: 1; margin-left: auto; color: var(--amber); font-weight: 700; }
 /* Recent panes and scratch pages under the places: a small muted label each, lighter rows. */
 .drawer-recent h2 { margin: 14px 16px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .drawer-recent > :is(button, a) { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 44px; padding: 0 16px; border-radius: 22px; font-size: 14px; color: var(--fg); text-decoration: none; text-align: left; }
@@ -652,8 +652,8 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #sb-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 #sb-sticky { position: sticky; top: 0; z-index: 3; flex: none; background: var(--surface); transition: box-shadow 120ms; }
 #sb-sticky.stuck { box-shadow: 0 1px 0 var(--line), 0 6px 12px -8px rgb(0 0 0 / .25); }
-:is(#dash-nav, #prs-nav, #graph-nav, #scratch-nav)[aria-pressed="true"] { background: var(--raised); font-weight: 600; }
-:is(#dash-nav, #prs-nav, #graph-nav, #scratch-nav)[aria-pressed="true"] svg { color: var(--fg); }
+:is(#dash-nav, #prs-nav, #graph-nav, #scratch-nav, #compare-nav)[aria-pressed="true"] { background: var(--raised); font-weight: 600; }
+:is(#dash-nav, #prs-nav, #graph-nav, #scratch-nav, #compare-nav)[aria-pressed="true"] svg { color: var(--fg); }
 /* Sessions: the section's title and its green +; search and the filter on one row under it. */
 #sb-sess { display: flex; align-items: center; min-height: 34px; padding: 6px 14px 0 17px; flex: none; }
 #sb-sess b { padding-right: 8px; font-size: 14px; font-weight: 700; }
@@ -740,12 +740,12 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #app.rail :is(#brand, #sb-sess > b, .search-clear, #empty, .empty-needs, #divider, #sb-recent, .sb-count, .sb-subs, .acct-pill, #usage, #usage-handle) { display: none; }
 #app.rail #collapse { margin: 12px 0 6px; }
 #app.rail :is(#new-window, #find > *) { order: 1; }
-#app.rail :is(#dash-nav, #prs-nav, #graph-nav, #scratch-nav, #sb-pins) { order: 2; }
+#app.rail :is(#dash-nav, #prs-nav, #graph-nav, #scratch-nav, #compare-nav, #sb-pins) { order: 2; }
 #app.rail :is(#chat, #live-mode) { order: 3; }
 #app.rail #side-list { order: 4; }
 #app.rail #settings-open { order: 5; margin: 6px 0 10px; }
 #app.rail :is(#sb-nav .icon-button, #chat, #live-mode):not([hidden]) { display: inline-flex; width: 36px; height: 36px; min-height: 36px; padding: 0; justify-content: center; border-radius: 8px; }
-#app.rail #sb-nav .icon-button::after { content: none; }
+#app.rail #sb-nav .icon-button::after, #app.rail #sb-nav .count { display: none; }
 #app.rail :is(#sb-nav .icon-button, #chat, #live-mode, #search-icon) svg { width: 18px; height: 18px; }
 #app.rail #sb-sess #new-window { width: 28px; height: 28px; min-height: 28px; margin: 4px 0; }
 #app.rail #find .search { flex: none; width: 36px; height: 36px; padding: 0; justify-content: center; background: none; cursor: pointer; }
@@ -1496,10 +1496,10 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 .acct-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); }
 @media (prefers-reduced-motion: no-preference) { .acct-spin { animation: logo-spin 1s linear infinite; } }
 /* Restore (restore.js): a row heading the list while there is an offer, and its own view. */
-#restore, #stale, #side-by-side, #memory-warning { display: flex; align-items: center; gap: 8px; width: calc(100% - 24px); margin: 8px 12px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg); color: inherit; font: inherit; text-align: left; cursor: pointer; }
-#restore[aria-pressed="true"], #stale[aria-pressed="true"], #side-by-side[aria-pressed="true"] { background: var(--accent-bg); }
-#restore > span, #stale > span, #side-by-side > span, #memory-warning > span { flex: 1; }
-#restore small, #stale small, #side-by-side small, #memory-warning small, .restore-pane small, .stale-pr small, .stale-done small, #launch-more small, dialog .acct-check small, .acct-on { display: block; color: var(--muted); font-size: 12px; }
+#restore, #stale, #memory-warning { display: flex; align-items: center; gap: 8px; width: calc(100% - 24px); margin: 8px 12px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+#restore[aria-pressed="true"], #stale[aria-pressed="true"] { background: var(--accent-bg); }
+#restore > span, #stale > span, #memory-warning > span { flex: 1; }
+#restore small, #stale small, #memory-warning small, .restore-pane small, .stale-pr small, .stale-done small, #launch-more small, dialog .acct-check small, .acct-on { display: block; color: var(--muted); font-size: 12px; }
 /* Stale sessions (stale.js) borrow Restore's row and view; the memory warning heads the dashboard. */
 #memory-warning { width: 100%; margin: 0 0 12px; border-color: var(--amber); background: var(--amber-bg); }
 .restore-pane button { margin-left: auto; min-height: 32px; padding: 0 10px; border-radius: 6px; }
@@ -1507,8 +1507,8 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 .restore-pane .stale-go { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .stale-go > span { flex: 1; min-width: 0; }
 .stale-go > svg { flex: none; margin-top: 2px; color: var(--muted); }
-#app.rail #restore:not([hidden]), #app.rail #stale:not([hidden]), #app.rail #side-by-side:not([hidden]) { order: 4; width: 36px; height: 36px; min-height: 36px; margin: 6px 0 0; padding: 0; justify-content: center; border-radius: 8px; }
-#app.rail #restore > :not(:first-child), #app.rail #stale > :not(:first-child), #app.rail #side-by-side > :not(:first-child) { display: none; }
+#app.rail #restore:not([hidden]), #app.rail #stale:not([hidden]) { order: 4; width: 36px; height: 36px; min-height: 36px; margin: 6px 0 0; padding: 0; justify-content: center; border-radius: 8px; }
+#app.rail #restore > :not(:first-child), #app.rail #stale > :not(:first-child) { display: none; }
 .restore-card { max-width: 760px; }
 .restore-card > p { margin: 0 0 10px; }
 .restore-session summary { display: flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }

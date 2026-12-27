@@ -3,7 +3,7 @@
 // that sets their results beside each other to pick from. What git measured is the daemon's
 // (openbus/side_by_side.py); an agent's state is its pane's, in the list's own words.
 // Under the results, "Compare these": a model's quick read of them, or an agent sent to review them.
-// `row` is the list's way in, shown while a run still waits on a pick.
+// `row` is its navigation place, shown once there is a run, counting those still waiting on a pick.
 import { esc, home, isRunning, needsYou, paneHeadline, panePending, since, FILTERS } from "/m/pane-model.js";
 import { block } from "/m/composer.js";
 import { renderChatMarkdown } from "/chat-markdown.js";
@@ -201,11 +201,9 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const newButton = document.createRange().createContextualFragment(`<button type="button" id="sbs-new" class="icon-button fab" data-act="new" aria-label="New comparison" title="New comparison">${licon("plus")}</button>`).firstChild;
   function render() {
     const open = waiting(), todo = `${open.length} to compare`;
-    row.hidden = !open.length;
-    row.innerHTML = `${licon("columns", 18)}<span><strong>Side by side</strong><small>${todo}</small></span>${licon("chevron", 16)}`;
-    // The folded rail hides the text, so the name rides on the button itself.
-    row.title = `Side by side: ${todo}`;
-    row.setAttribute("aria-label", row.title);
+    row.hidden = !runs.length;
+    row.innerHTML = `${licon("columns")}<span class="count">${open.length || ""}</span>`;
+    row.title = open.length ? `Side by side: ${todo}` : "Side by side"; // the folded rail shows neither label nor count
     const run = current();
     if (run) at = run.id;
     const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || loading, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
@@ -291,7 +289,6 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.act === "review" && !b.why) choose(current());
   });
   const show = () => { at = null; render(); const ready = load(); open(); ready.then(read); };
-  row.onclick = show;
 
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
   const top = document.createElement("div"), foot = document.createElement("div");
