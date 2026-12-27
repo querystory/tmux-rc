@@ -5,8 +5,7 @@
 // with no script would be left in its place for good: it says so and asks again, backing off to 30s.
 const SEEN = "{seen}";
 let fails = 0;
-const ask = () => { if (document.documentElement.classList.contains("viewed")) return; // the app's viewer asks for it (checkUpdate)
-  const img = new Image(); let late; // an ask unanswered in 10s failed too
+const ask = () => { const img = new Image(); let late; // an ask unanswered in 10s failed too
   const end = (ok) => { if (!late) return; clearTimeout(late); late = null; img.onload = img.onerror = null;
     document.getElementById("offline").hidden = ok || ++fails < 2;
     if (ok) fails = 0;

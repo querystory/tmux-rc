@@ -53,21 +53,11 @@ test("an open page says it is being updated until it is done, its agent stops or
     write("garden", "index.html", "<p>Beds as of April, all of them"); meta("garden", {}); await ask();
     await page.locator("#viewer-reload").waitFor();
     assert.equal(await line.isVisible(), false);
-    // A Markdown page's own bar gives way to the line; a page at rest has none.
+    // A Markdown page says so itself, and the line is not left over it; a page at rest has neither.
     await page.evaluate(() => { location.hash = "#view=scratch&open=/scratch/notes/"; });
-    await reads("Updating: More notes");
-    const inner = page.frameLocator("#scratch-viewer iframe").locator(".updating");
-    await inner.waitFor({ state: "attached" });
-    assert.equal(await inner.isVisible(), false);
-    // Its edit is offered, as any page's, not taken: Auto-reload is off. So is an update that
-    // ends with its files as they were.
-    const body = page.frameLocator("#scratch-viewer iframe").locator("article"), offer = page.locator("#viewer-reload");
-    write("notes", "index.md", "# More notes"); await ask(); await offer.waitFor();
-    await ask(); await page.waitForTimeout(500); // the page's own ask, were it still to make one
-    assert.match(await body.textContent(), /^\s*Notes/);
-    await offer.click(); await body.filter({ hasText: "More notes" }).waitFor();
-    await offer.waitFor({ state: "hidden" }); await reads("Updating: More notes");
-    meta("notes", { title: "Notes" }); await ask(); await offer.waitFor();
+    await page.frameLocator("#scratch-viewer iframe").locator(".updating", { hasText: "More notes" }).waitFor();
+    await ask(); await page.waitForTimeout(300);
+    assert.equal(await line.isVisible(), false);
     await page.evaluate(() => { location.hash = "#view=scratch&open=/scratch/garden/"; });
     await line.waitFor({ state: "hidden" });
     // Answers out of order: the later ask's stands.

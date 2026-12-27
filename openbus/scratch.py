@@ -1165,8 +1165,8 @@ def update(i: dict | None, states: list[dict], pane_of=lambda _entry: None) -> d
 def bar(root: Path, name: str, *who) -> tuple[str, str] | None:
     """An updating folder's notice on its rendered (Markdown) pages (`who`: update's): the
     tab's label and a thin bar, whose ask (as the placeholder's) reloads the page once the
-    update is done or its files change; in the app's viewer, which says and does both itself,
-    neither. None for any other folder, ("", "") for no answer yet. Archived, as placeholder's."""
+    update is done or its files change. None for any other folder, ("", "") for no answer yet.
+    Archived, as placeholder's."""
     if not (u := update(_at(root, name), *who)):
         return u if u is None else ("", "")
     label, what = u["label"], u["what"]
