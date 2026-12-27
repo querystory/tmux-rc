@@ -204,10 +204,14 @@ The shared handler:
 
 Deliberately **absent**: pane switching (the model doesn't need focus to act —
 `send_keys` targets any pane), pane creation ("open claude in a new pane in ~/src/x" is
-the obvious v0.2; `POST /api/windows` already opens configured launchers),
+the obvious v0.2; `POST /api/windows` already opens configured launchers), and
 kill/destroy (destructive, needs the risk tiers in
-[the control plane](agentic-control-plane.md)), and any read tool for pane state (state
-is pushed, not pulled). Scratch pages are the one thing pulled; see below.
+[the control plane](agentic-control-plane.md)). Pane state is pushed as summaries; three
+things are pulled on demand: a scratch page (below), the page list as it stands
+(read_scratch with no folder, newest made first), and one pane with read_pane: the end of
+its screen and, for a Claude or Codex agent, its last turns with each one's time, from its
+transcript, within 8,000 characters. That is for saying what a window did rather than
+guessing from its summary.
 
 ## Scratch pages: an index pushed, a page pulled
 
@@ -604,10 +608,9 @@ pane idle for two days over the window titled "acmelinux codex installation", an
 named it only by its tmux address, so nothing on it said which window that was. The card
 now names the pane as the list row does (title, tool and session chip, "example-app · codex in
 example-app"), and Open lets the user look before answering. It used to lead with the window
-number and append the tmux address, but the phone shows the number only in a row's small
-print and the address nowhere, so leading with them read as jargon on the one surface
+number and append the tmux address, but the phone's rows show neither, so leading with them read as jargon on the one surface
 where the user must recognise the target; the address now goes only to the audit record. The window number comes back only to tell two otherwise
-identical panes apart, since nothing else on their rows differs. Opening does not answer
+identical panes apart, on the card, their list rows and the Send sheet alike. Opening does not answer
 the card: it stays pending on the chat bubble until Send or Cancel, since looking is the
 point and a card that resolved on navigation would force a choice before the look.
 

@@ -26,7 +26,6 @@ from jeepney.io.blocking import open_dbus_connection
 from . import antigravity
 
 logger = logging.getLogger(__name__)
-TOOLS = ("antigravity", "gemini")
 # agy's own endpoint (its logs show it calls the daily host). It answers an Antigravity
 # plan only to a client that names itself one, and includes the Gemini pool only for a
 # recent agy version (1.0.0 gets the Claude and GPT pool alone), so the User-Agent says both.
@@ -68,11 +67,7 @@ def keyring(attrs: dict) -> bytes | None:
 
 
 def _epoch(stamp: str) -> float:
-    """An RFC 3339 time; Go's has nanoseconds, which fromisoformat takes only up to micro."""
-    head, dot, rest = stamp.partition(".")
-    if dot:
-        digits = len(rest) - len(rest.lstrip("0123456789"))
-        stamp = f"{head}.{rest[:min(digits, 6)]}{rest[digits:]}"
+    """An RFC 3339 time; Go's has nanoseconds, which fromisoformat cuts to micro."""
     return datetime.fromisoformat(stamp).timestamp()
 
 
@@ -89,9 +84,10 @@ def agy_login(raw: bytes | None) -> dict | None:
 def agy_login_at(config: Path, read=None) -> dict | None:
     """The login agy signs in with on this account's dir (antigravity.py): for the default,
     the keyring's, which agy itself reads first there; else, and for every other dir, the
-    dir's token file, in the same format."""
+    dir's token file (antigravity.TOKENS), in the same format."""
     raw = (read or keyring)(ITEMS["antigravity"]) if config == antigravity.default() else None
-    return agy_login(raw or _token(config / antigravity.TOKEN))
+    tokens = (_token(config / t) for t in antigravity.TOKENS)  # the first agy 1.6.3 writes
+    return agy_login(raw or next(filter(None, tokens), None))
 
 
 def _token(path: Path) -> bytes | None:
@@ -241,7 +237,7 @@ def credits_off(home: Path | str | None = None) -> bool:
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_):  # urllib would carry the token to any redirect target
-        return None
+        return None  # so a 3xx is an HTTPError: "unavailable"
 
 
 OPENER = urllib.request.build_opener(_NoRedirect)

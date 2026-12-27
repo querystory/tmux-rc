@@ -30,7 +30,7 @@ export function reportHtml(r, { licon, working = false, all = false }) {
     ${cell("You stepped in", r.stepped_in == null ? unknown("your messages to this session aren't indexed.") : r.stepped_in ? `${plural(r.stepped_in, "message")} after your first${since && `,${since}`}` : "Not once after your first message")}</div>`;
 }
 
-export function setupReport({ mount, request, slow, licon }) {
+export function setupReport({ mount, live = (paint) => paint(), request, slow, licon }) {
   let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", loads = 0;
   const [button, body] = ["button", "div"].map((t) => document.createElement(t));
   Object.assign(button, { type: "button", className: "report-open" });
@@ -56,7 +56,7 @@ export function setupReport({ mount, request, slow, licon }) {
     let next = got, why = "";
     try { next = await request(`/api/panes/${encodeURIComponent(pane.pane_id)}/report?birth=${encodeURIComponent(pane.birth)}`, {}, slow); }
     catch (err) { why = err.detail || err.message; }
-    if (asked === ask && mine === loads) { got = next; error = why; render(); }
+    if (asked === ask && mine === loads) { got = next; error = why; live(render); }
   }
   button.onclick = () => { open = !open; if (open) { error = ""; load(); } else asked = ""; render(); };
   body.addEventListener("click", (e) => { if (e.target.closest("[data-all]")) { all = !all; render(); } });
