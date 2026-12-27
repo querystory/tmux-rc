@@ -86,8 +86,8 @@ mark's removal sends a push, `Updated: <title>`. The viewer's line, above the pa
 spinner and says what is changing. It goes once the update is done, and **Update available**
 (or Auto-reload) brings the new page. If the agent has stopped, or tmux-rc can't be reached,
 the spinner goes and the line says so. With reduced motion on, the spinner stands still. A
-Markdown page carries a thin bar of its own instead, in a tab too, and reloads itself when
-done; an HTML page in a tab is served as it is, so reopen it. There is no status database
+Markdown page opened during an update also reloads itself when done, and in a tab carries a
+thin bar of its own; an HTML page in a tab is served as it is, so reopen it. There is no status database
 behind any of this:
 the state is read from the folder itself, so an agent that crashes cannot leave a stale
 "done", and it survives a daemon restart.

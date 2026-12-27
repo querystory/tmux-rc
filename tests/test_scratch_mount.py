@@ -121,7 +121,7 @@ if server._scratch_dir:
     scanned.clear()
     page = c.get("/scratch/rev/").text  # asked every few seconds: no accounts scanned
     print(int("<title>Updating · Rev</title>" in page and "Updating: the intro · reloads" in page
-              and c.get("/api/scratch/rev/version").json()["update"] is None
+              and c.get("/api/scratch/rev/version").json()["update"]["what"] == "the intro"
               and scanned == []))
     width = lambda q: Image.open(io.BytesIO(c.get(f"/scratch/rev?seen={q}").content)).width
     mine = server.re.search(r'const SEEN = "([^"]+)"', page)[1]

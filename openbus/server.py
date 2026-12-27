@@ -3542,16 +3542,14 @@ if _scratch_dir:
     @app.get("/api/scratch/{name}/version")
     def scratch_version(name: str, archived: bool = False) -> dict:
         """The folder's version (scratch.version) and the `update` under way to its page
-        (scratch.update; None if it says so itself), for the scratch viewer. Where the host
-        publishes, a live folder's published copy and why its last copy failed too, for the
-        viewer's Publish (never an archived one's, as the gallery's)."""
+        (scratch.update), for the scratch viewer. Where the host publishes, a live folder's
+        published copy and why its last copy failed too, for the viewer's Publish (never an
+        archived one's, as the gallery's)."""
         root = Path(_scratch_dir)
         if (i := scratch.viewed(root, f"{scratch_markdown.ARCHIVE}/{name}" if archived
                                 else name)) is None:
             raise HTTPException(404)  # mid-rewrite, gone or in progress: no answer, not a change
-        said = i["page"].suffix == ".md"  # the page wears its own bar (scratch.bar)
-        answer = {"version": scratch.version(i),
-                  "update": None if said else scratch.update(i, *_makers())}
+        answer = {"version": scratch.version(i), "update": scratch.update(i, *_makers())}
         # none for an archived page, at its old link too
         if i["folder"].parent != root or not scratch_publish.configured():
             return answer

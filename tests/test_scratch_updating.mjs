@@ -48,18 +48,21 @@ test("an open page says it is being updated until it is done, its agent stops or
     meta("garden", { updating: "Adding the spring beds", pane: "%999" }); await ask(); // its agent's pane has closed
     await reads(/^Update stopped: /);
     assert.equal(await line.evaluate((node) => getComputedStyle(node, "::before").content), "none");
-    // Done: the line goes and the new page is offered.
+    // Done: the line goes and the page is offered afresh, though its files' times say nothing new.
+    const offer = page.locator("#viewer-reload"), opens = async (name, act) => { const first = page.waitForResponse(`**/api/scratch/${name}/version`); await act(); await first; };
+    const go = (name) => opens(name, () => page.evaluate((to) => { location.hash = `#view=scratch&open=/scratch/${to}/`; }, name));
     meta("garden", { updating: "Adding the spring beds" }); await ask(); await reads(/^Updating/);
-    write("garden", "index.html", "<p>Beds as of April, all of them"); meta("garden", {}); await ask();
-    await page.locator("#viewer-reload").waitFor();
+    meta("garden", {}); await ask(); await offer.waitFor();
     assert.equal(await line.isVisible(), false);
-    // A Markdown page says so itself, and the line is not left over it; a page at rest has neither.
-    await page.evaluate(() => { location.hash = "#view=scratch&open=/scratch/notes/"; });
-    await page.frameLocator("#scratch-viewer iframe").locator(".updating", { hasText: "More notes" }).waitFor();
-    await ask(); await page.waitForTimeout(300);
-    assert.equal(await line.isVisible(), false);
-    await page.evaluate(() => { location.hash = "#view=scratch&open=/scratch/garden/"; });
-    await line.waitFor({ state: "hidden" });
+    await opens("garden", () => offer.click()); await offer.waitFor({ state: "hidden" });
+    // A Markdown page opened during its update leaves the saying to the line; one opened before has no bar of its own.
+    await go("notes"); await reads("Updating: More notes");
+    const inner = page.frameLocator("#scratch-viewer iframe").locator(".updating");
+    await inner.waitFor({ state: "attached" }); await inner.waitFor({ state: "hidden" });
+    write("plain", "index.md", "# Plain"); meta("plain", { title: "Plain" });
+    await go("plain"); await line.waitFor({ state: "hidden" });
+    meta("plain", { title: "Plain", updating: "Less plain" }); await ask(); await reads("Updating: Less plain");
+    await go("garden"); await line.waitFor({ state: "hidden" });
     // Answers out of order: the later ask's stands.
     let release, n = 0; const held = new Promise((r) => { release = r; });
     await page.route("**/api/scratch/garden/version", async (route) => {
