@@ -1028,7 +1028,9 @@ async function checkUpdate() {
   if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
   if (turn < heard) return; // one asked since was answered first
   heard = turn;
+  const was = viewerUpdating;
   if (frame.loads < 2) paintUpdating(answer); // else it navigated: not the page asked about
+  if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
   if (!version) return; // no answer
   paintPublish(answer);
   if (!$("viewer-reload").hidden) return; // an update already shown

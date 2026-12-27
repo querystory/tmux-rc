@@ -8,9 +8,9 @@ on:
   pull_request:
     # The Makefile holds the Playwright pin and the shot targets: a bump there re-shoots too,
     # as does a change to this workflow or the action that installs its font.
-    paths: ["web/**", "scripts/demo_*", "scripts/screenshots*", "openbus/server.py", "Makefile",
-      ".github/workflows/screenshots.yml", ".github/actions/apt-install/**",
-      "tests/test_working_logo.mjs", "tests/test_hidden_render.mjs"]
+    paths: ["web/**", "scripts/demo_*", "scripts/screenshots*", "openbus/server.py", "openbus/scratch*",
+      "Makefile", ".github/workflows/screenshots.yml", ".github/actions/apt-install/**",
+      "tests/test_working_logo.mjs", "tests/test_hidden_render.mjs", "tests/test_scratch_updating.mjs"]
 
 concurrency:
   group: screenshots-${{ github.event.pull_request.number }}

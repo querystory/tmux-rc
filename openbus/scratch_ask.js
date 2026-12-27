@@ -5,7 +5,8 @@
 // with no script would be left in its place for good: it says so and asks again, backing off to 30s.
 const SEEN = "{seen}";
 let fails = 0;
-const ask = () => { const img = new Image(); let late; // an ask unanswered in 10s failed too
+const ask = () => { if (document.documentElement.classList.contains("viewed")) return; // the app's viewer asks for it (checkUpdate)
+  const img = new Image(); let late; // an ask unanswered in 10s failed too
   const end = (ok) => { if (!late) return; clearTimeout(late); late = null; img.onload = img.onerror = null;
     document.getElementById("offline").hidden = ok || ++fails < 2;
     if (ok) fails = 0;
@@ -14,4 +15,4 @@ const ask = () => { const img = new Image(); let late; // an ask unanswered in 1
   late = setTimeout(() => { end(false); img.src = ""; }, 10000);
   img.onload = () => end(true); img.onerror = () => end(false);
   img.src = location.pathname.match(/^\/[^/]+\/(\.archive\/)?[^/]+/)[0] + "/?seen=" + SEEN + "&t=" + Date.now(); }; // its folder's
-if (window.top === window || !document.querySelector(".updating")) setTimeout(ask, {every}); // the app's viewer asks for an updating page itself (checkUpdate)
+setTimeout(ask, {every});
