@@ -181,9 +181,9 @@ def _prompt_capture_args(pane_id: str) -> list[str]:
 
 
 def _agent_draft(tty: str) -> bool:
-    """The cursor's row is a draft in an agent's input box: the tty is fully raw, as agents
-    keep it, and one is in its foreground group (not always leading it: a script may have
-    started it). Can't tell reads as no."""
+    """The cursor's row is a draft in an agent's input box: the tty edits no lines and
+    passes ^C on as a key, as agents keep it, and one is in its foreground group (not always
+    leading it: a script may have started it). Can't tell reads as no."""
     try:
         fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
         try:
@@ -192,12 +192,13 @@ def _agent_draft(tty: str) -> bool:
         finally:
             os.close(fd)
         rows = subprocess.check_output(
-            ["ps", "-ww", "-t", tty.removeprefix("/dev/"), "-o", "pgid=,tpgid=,args="],
+            ["ps", "-ww", "-t", tty.removeprefix("/dev/"), "-o", "pid=,pgid=,tpgid=,args="],
             text=True, timeout=2).splitlines()
     except _UNREADABLE:
         return False
-    return any(argv and group == foreground and _program(argv) in PROCESS_TOOLS
-               for group, foreground, *argv in map(str.split, rows))
+    # /proc has the exact arguments; ps's text, where there is none, splits a path at a space.
+    return any(argv and group == foreground and (program(pid) or _program(argv)) in PROCESS_TOOLS
+               for pid, group, foreground, *argv in map(str.split, rows))
 
 
 def _prompt_line(text: str, tty: str) -> bool:

@@ -317,8 +317,8 @@ cursor row was read; the send path treats an unreadable check as a password prom
 a raw pane on macOS (echo and line editing both off, nothing asking for a password)
 refused every send. That group check keeps sudo on a raw tty (its own job) and `read -s`
 (line editing on) while ruling out a shell that is merely waiting for a command. An agent's draft can end like a prompt too ("the map pin:"),
-and was refused as one. So a matching row on a fully raw tty is a draft when `ps` finds an agent in
-the foreground group, asked only once the row matches. Terminal modes alone cannot settle it: a
+and was refused as one. So a matching row on a tty with echo, line editing
+and ^C handling all off is a draft when `ps` finds an agent in the foreground group, asked only once the row matches. Terminal modes alone cannot settle it: a
 `read -s` keeps the raw keys and bracketed paste an earlier app left on. "Not the
 shell" alone was rejected as the rule: it would miss `read -s`, and an agent TUI is never
 the shell anyway. Asking the classifier instead would cost a model call, and a misread would put a
