@@ -47,3 +47,29 @@ test("a second opinion asks for one review of this folder's work, read by the pe
   for (const part of [/^Second opinion: Claude has been working in this folder/, /uncommitted changes/, /most serious first/, /Only read/, /Then wait for me\.$/]) assert.match(told, part);
   assert.ok(briefBytes(told) < BRIEF_LIMIT);
 });
+
+// The sheet end to end on the demo fleet: Start sends the edited message, marked as a review,
+// with no brief asked for, and the edit outlives going back to pick again. Needs Playwright.
+const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
+test("Second opinion starts the picked agent on the edited message, with no brief", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  const posts = [];
+  try {
+    const page = await api.open(demo.PHONE, "light", "#pane=%259", undefined, async (p) => {
+      await p.route("**/handoff/options*", (r) => r.fulfill({ json: options({ agent_token: "t", session_id: "", source_account: "", targets: [options().targets[3]] }) }));
+      await p.route(/\/handoff(\/preview)?$/, (r) => { posts.push([r.request().url(), r.request().postDataJSON()]); return r.fulfill({ json: { ok: true, pane_id: "%9", started: true } }); });
+    });
+    await page.click("#pane-menu-button");
+    await page.click("#second-opinion");
+    await page.click("#move-choices button");
+    await page.fill("#hf-brief", "Second opinion: look only at the pump.");
+    await page.click("#move-handoff [data-back]");
+    await page.click("#move-choices button");
+    assert.equal(await page.inputValue("#hf-brief"), "Second opinion: look only at the pump.");
+    await page.click("#move-handoff [data-go]");
+    await page.waitForSelector("#move-choices button:not([disabled])");
+    assert.equal(posts.length, 1);
+    assert.match(posts[0][0], /\/handoff$/);
+    assert.deepEqual([posts[0][1].brief, posts[0][1].review, posts[0][1].agent], ["Second opinion: look only at the pump.", true, "gemini"]);
+  } finally { await api.close(); }
+});

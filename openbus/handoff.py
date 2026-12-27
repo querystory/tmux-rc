@@ -441,4 +441,4 @@ def window_title(source_title: str, target: str, *, review: bool = False) -> str
     """The original session's title, tagged with the agent that has it now, or reviews it."""
     clean = _clean_line(source_title, 28).strip()
     tag = label(target) + (" review" if review else "")
-    return f"{clean} ({tag})"[:40] if clean else tag if review else f"{tag} handoff"
+    return f"{clean[:37 - len(tag)].rstrip()} ({tag})" if clean else tag if review else f"{tag} handoff"

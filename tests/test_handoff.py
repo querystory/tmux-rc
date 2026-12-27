@@ -427,6 +427,18 @@ def test_a_second_opinion_starts_like_a_handoff_and_says_it_reviews(desk, tmp_pa
     assert (session, title, kw["cwd"], argv[-1]) == (
         "work", "Pump (Codex review)", str(tmp_path), "Second opinion: review this folder.")
     assert handoff.window_title("", "codex", review=True) == "Codex review"
+    long = handoff.window_title("Keep closed sessions hidden!", "antigravity", review=True)
+    assert long.endswith("(Antigravity review)") and len(long) <= 40
+
+
+def test_an_unreadable_transcript_stops_a_move_but_not_a_review(desk, monkeypatch):
+    def unreadable(_s):
+        raise ValueError("a linked transcript")
+    monkeypatch.setattr(handoff, "transcript_paths", unreadable)
+    assert desk.options().status_code == 409
+    shown = TestClient(server.app).get(
+        "/api/panes/%259/handoff/options?birth=4242&review=true").json()
+    assert shown["evidence_kind"] == "screen" and shown["native_targets"] == []
 
 
 def test_a_reused_pane_id_never_lends_its_old_title(desk, monkeypatch):

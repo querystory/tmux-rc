@@ -21,7 +21,7 @@ export function consent(o, t, account, paste) {
 
 // A second opinion's opening message: one review of this folder's work, read by the person, who
 // decides what goes back. No model writes it (docs/design/second-opinion.md).
-export const reviewPrompt = (o) => `Second opinion: ${o.source_label} has been working in this folder. Review its work: the uncommitted changes, and the commits on this branch that the default branch does not have, with its pull request if it has one. List the problems you find, most serious first, each with where it is and why it matters, then say whether you would ship it as it is. Only read: leave the files, the branch and any pull request as they are, since I decide what goes back. Then wait for me.`;
+export const reviewPrompt = (o) => `Second opinion: ${o.source_label} has been working in this folder. Review its work: the uncommitted changes, and the commits this branch adds over its base: its pull request's base branch if it has a pull request, else the default branch. List the problems you find, most serious first, each with where it is and why it matters, then say whether you would ship it as it is. Only read: leave the files, the branch and any pull request as they are, since I decide what goes back. Then wait for me.`;
 
 // Each target with its accounts and, when it can't be picked, why.
 export function targetChoices(o, signedInTo) {
@@ -97,7 +97,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
   }
   const back = () => (S.target.accounts.length > 1 ? pick(S.target) : targets());
   // A second opinion skips the brief: its message is reviewPrompt's, editable before it starts.
-  const next = () => (S.review ? (Object.assign(S, { brief: reviewPrompt(S.options), meta: `${S.target.label}${S.account ? ` on ${S.account.name}` : ""} starts in this folder with this message.` }), review()) : configure());
+  const next = () => (S.review ? (Object.assign(S, { brief: S.brief || reviewPrompt(S.options), meta: `${S.target.label}${S.account ? ` on ${S.account.name}` : ""} starts in this folder with this message.` }), review()) : configure());
 
   function configure() {
     const t = S.target, o = S.options, acct = S.account, native = S.mode === "native", paste = S.mode === "paste";
@@ -158,7 +158,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
     const mine = seq;
     if (!await accounts.refresh()) return mine === seq && notice("Could not load the accounts.", 6000);
     let options;
-    try { options = await request(`${paneUrl(pane.pane_id, "handoff/options")}?birth=${encodeURIComponent(pane.birth ?? "")}`); }
+    try { options = await request(`${paneUrl(pane.pane_id, "handoff/options")}?birth=${encodeURIComponent(pane.birth ?? "")}${review ? "&review=true" : ""}`); }
     catch (error) { return mine === seq && notice(`Could not open ${review ? "Second opinion" : "Move"}: ${why(error, "connection lost")}`, 6000); }
     if (mine !== seq) return;
     S = { pane, options, review };

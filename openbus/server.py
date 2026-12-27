@@ -2788,7 +2788,7 @@ def _handoff_source(pane_id: str, birth: str, expected: HandoffBody | None = Non
     if expected and (live.token, session.session_id if session else "", account) != (
             expected.agent_token, expected.session_id, expected.source_account):
         raise HTTPException(409, "the agent, conversation or account in this pane changed "
-                                 "since the menu opened: open Move again")
+                                 "since the menu opened: open it again from the pane menu")
     with suppress(OSError):
         pane = replace(pane, cwd=os.readlink(f"/proc/{live.pid}/cwd"))
     return pane, live, session, account
@@ -2828,15 +2828,18 @@ def _on_path(agent: str, path: str | None) -> bool:
 
 
 @app.get("/api/panes/{pane_id}/handoff/options")
-def handoff_options(pane_id: str, birth: str):
-    """The agents this pane's work can move to, and what would be read from it."""
+def handoff_options(pane_id: str, birth: str, review: bool = False):
+    """The agents this pane's work can move to, and what would be read from it. A review
+    reads nothing from it, so an unreadable transcript does not stop one."""
     pane, live, session, account = _handoff_source(pane_id, birth)
     try:  # its type only: it may hold a path
         paths = handoff.transcript_paths(session)
         size = sum(p.stat().st_size for p in paths)
         kind = handoff.evidence_kind(session, paths)
     except (OSError, ValueError) as e:
-        raise HTTPException(409, f"the transcript can't be read ({type(e).__name__})") from e
+        if not review:
+            raise HTTPException(409, f"the transcript can't be read ({type(e).__name__})") from e
+        paths, size, kind = [], 0, "screen"
     native = handoff.movable(live.tool, paths)  # however little of it a brief could read
     vendor, path = None, tmux.session_path(pane.session)
     with suppress(ValueError, RuntimeError):  # a misconfigured endpoint: Full transcript stays

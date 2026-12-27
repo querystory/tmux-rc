@@ -41,8 +41,8 @@ review, so the user can tell the reviewer's window from a handoff's.
 **No model writes the message.** Handoff's brief is written by the daemon's model from the
 transcript. A review needs no brief: the reviewer reads the diff and the branch itself, which
 is the point of an independent look. So the message is a fixed request the user can edit, and
-tmux-rc adds no LLM call. The reviewer itself runs on the user's own subscription for that
-agent, like any window they open. Nothing from the transcript is sent, so the consent question
+no model call prepares it. The reviewer runs on the user's own subscription for that agent,
+and its window is read by the parser like any other pane's. Nothing from the transcript is sent, so the consent question
 Handoff asks does not arise.
 
 **The findings stay in the reviewer's pane.** Its window is an ordinary pane, so the parser
