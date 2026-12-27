@@ -7,7 +7,7 @@ const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // In the page: every slide of an item as it starts, and a tap on what `find` gives, in the very frame it
-// first gives something (so within the hold, however slow the machine). Whether its press got through.
+// first gives something (so within the hold, however slow the machine). Whether its press, or its click, got through.
 const watch = () => {
   window.tapWhen = (find, click = true, spot) => new Promise((done, failed) => {
     setTimeout(() => failed(new Error(`never came: ${find}`)), 8000);
@@ -19,7 +19,7 @@ const watch = () => {
       const r = el.getBoundingClientRect(), hit = document.elementFromPoint(...spot || [r.x + r.width / 2, r.y + r.height / 2]);
       if (!el.contains(hit)) return failed(new Error(`a finger there would hit ${hit?.outerHTML.slice(0, 120)}`));
       const [clientX, clientY] = spot || [r.x + r.width / 2, r.y + r.height / 2], at = { bubbles: true, cancelable: true, detail: 1, clientX, clientY };
-      for (const type of click ? ["pointerdown", "click"] : ["pointerdown"]) window.uncanceled = hit.dispatchEvent(new PointerEvent(type, at));
+      for (const type of click ? ["pointerdown", "click"] : ["pointerdown"]) if (hit.dispatchEvent(new PointerEvent(type, at)) && type === "click") pressed = true;
       done(pressed);
     };
     look();
@@ -263,7 +263,6 @@ test("a held press is for its own session, and an answer's for its question, but
     await page.evaluate(() => {}); // it is watching
     events.push({ ts: 2000, text: "See https://example.com/two" }); // newest first: where the other link was
     assert.equal(await early, false, "a link that took another's place took its tap");
-    assert.equal(await page.evaluate(() => window.uncanceled), false, "and its click opened it");
   } finally { await api.close(); }
 });
 
@@ -337,7 +336,7 @@ test("what a pull request's hold moves, saved or lifted, takes no tap meant for 
           const el = at(), r = el.getBoundingClientRect();
           spot.splice(0, 2, r.x + r.width / 2, r.y > y ? r.bottom - 2 : r.y + 2);
           return Math.abs(r.y - y) >= 4 && el;
-        }, true, spot).then((pressed) => pressed || window.uncanceled);
+        }, true, spot);
       });
       await page.evaluate(() => {}); // it is watching
       let go;
@@ -452,7 +451,7 @@ for (const [what, viewport, hash, url, start, below] of [
     // Presses what is below, at once or as it is pushed down; whether it got through.
     const press = (moved) => page.evaluate(([below, moved]) => {
       const box = () => document.querySelector(below).getBoundingClientRect(), from = box();
-      return tapWhen(() => (!moved || box().y > from.y + from.height / 2 + 1) && document.querySelector(below), false); // its middle is off where it stood
+      return tapWhen(() => (!moved || box().y > from.y + from.height / 2 + 1) && document.querySelector(below), moved); // its middle is off where it stood; at rest a press alone, so nothing is sent
     }, [below, moved]);
     await page.evaluate(() => window.ran.splice(0));
     const early = press(true);
