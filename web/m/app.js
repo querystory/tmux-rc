@@ -1009,11 +1009,24 @@ function paintUpdate(available) {
   if (available && $("viewer-auto").checked) return reloadViewer();
   $("viewer-reload").hidden = !available; $("viewer-auto-box").hidden = !available && !$("viewer-auto").checked;
 }
+// Meanwhile a line above the page says it is `updating` (its meta.json), as its gallery card does.
+// It spins only while that is known: not once its agent has stopped, nor after two asks
+// unanswered, when the line stays and says so.
+let viewerUpdating = null, missed = 0;
+function paintUpdating({ version, update }) {
+  missed = version ? 0 : missed + 1;
+  if (version && (!update || update.label)) viewerUpdating = update; // empty: its meta.json is being written
+  const lost = missed > 1, still = lost || !!viewerUpdating?.stopped, line = $("viewer-updating");
+  line.classList.toggle("pending", !!viewerUpdating && !still); line.classList.toggle("stopped", still);
+  text(line, viewerUpdating ? `${viewerUpdating.label}: ${viewerUpdating.what}${lost ? " · can’t check now, trying again" : ""}` : "");
+}
 async function checkUpdate() {
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
   if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
   const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`).catch(() => ({})), { version } = answer;
-  if (!version || frame !== viewer.querySelector("iframe")) return; // no answer, or another page meanwhile
+  if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
+  paintUpdating(answer);
+  if (!version) return; // no answer
   paintPublish(answer);
   if (!$("viewer-reload").hidden) return; // an update already shown
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
@@ -1049,7 +1062,7 @@ $("viewer-auto").onchange = () => {
 };
 function viewScratch(href, title) {
   const out = new URL(href, location.href); out.searchParams.set("bare", ""); // a tab, not the viewer again (server.py)
-  $("viewer-out").href = out; paintPublish({}); // till its folder's answer (checkUpdate); a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
+  $("viewer-out").href = out; paintUpdating({ version: true }); paintPublish({}); // till its folder's answer (checkUpdate); a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
@@ -1086,7 +1099,7 @@ const loadPins = () => request("/api/pins").then(paintPins, () => {});
 // in the viewer, over Scratch as the gallery's own pages are: route() closes a viewer left
 // anywhere else. Not the viewer's own way out to a tab, nor a click handled already (the
 // drawer's, which shuts first).
-const viewLink = (a) => { openPage("scratch"); viewScratch(a.href, a.title || a.firstChild.textContent); };
+const viewLink = (a) => { openPage("scratch"); viewScratch(a.href, a.dataset?.title || a.title || a.firstChild.textContent); };
 const scratchLink = (a) => !!scratchUrl(a?.href, location.href);
 addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (!e.defaultPrevented && !["viewer-out", "viewer-get"].includes(a?.id) && scratchLink(a)) inApp(() => viewLink(a))(e); });
 // One save at a time: each reads the list the one before it wrote, so none drops another's pin.

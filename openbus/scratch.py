@@ -1143,21 +1143,31 @@ def version(root: Path, name: str) -> str | None:
     return f'{i["inode"]}:{i["page"].name}:{i["files"]}:{i["updated"]}'
 
 
-def bar(root: Path, name: str, states: list[dict],
-        pane_of=lambda _entry: None) -> tuple[str, str] | None:
-    """An updating folder's notice on its rendered (Markdown) pages: the tab's label and a
-    thin bar, whose ask (as the placeholder's) reloads the page once the update is done or
-    its files change. None for any other folder. `states` and `pane_of` find its reviser as
-    the gallery does (no accounts: it is asked every few seconds). Archived, as
-    placeholder's. ("", "") while meta.json is unreadable (mid-write): no answer yet."""
+def update(root: Path, name: str, states: list[dict],
+           pane_of=lambda _entry: None) -> dict | None:
+    """The update under way to a folder's page, for its Markdown bar and the app's viewer: its
+    `label` (status), `what` is changing, and whether it has `stopped`. None for any other
+    folder. `states` and `pane_of` find its reviser as the gallery does (no accounts: it is
+    asked every few seconds). Archived, as placeholder's. Empty while meta.json is unreadable
+    (mid-write): no answer yet."""
     i = _at(root, name)
     if i and not i["read"]:
-        return "", ""
+        return {}
     if not (i and i["updating"]):
         return None
     resolve([i], states, [], pane_of)
-    label, every = status(i), 60000 if i["state"] == "stopped" else 5000
-    return label, (f'<p class="updating {i["state"]}" role="status">{label}: '
-                   f'{escape(i["updating"])} · reloads when done'
+    return {"label": status(i), "what": str(i["updating"]), "stopped": i["state"] == "stopped",
+            "updated": i["updated"]}
+
+
+def bar(*page) -> tuple[str, str] | None:
+    """An updating folder's notice on its rendered (Markdown) pages (`page`: update's): the
+    tab's label and a thin bar, whose ask (as the placeholder's) reloads the page once the
+    update is done or its files change. None for any other folder, ("", "") for no answer yet."""
+    if not (u := update(*page)):
+        return u if u is None else ("", "")
+    label, what = u["label"], u["what"]
+    return label, (f'<p class="updating{" stopped" * u["stopped"]}" role="status">{label}: '
+                   f'{escape(what)} · reloads when done'
                    '<span id="offline" hidden> · Reconnecting…</span></p>'
-                   + _ask(hash((label, i["updating"], i["updated"])), every))
+                   + _ask(hash((label, what, u["updated"])), 60000 if u["stopped"] else 5000))

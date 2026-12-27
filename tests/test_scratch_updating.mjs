@@ -1,0 +1,64 @@
+// A page open in the scratch viewer says, for as long as its agent is updating it, that it is, over
+// the real routes: an HTML page can't say so itself, and once looked merely old. Needs the
+// Makefile's Playwright (make screenshots installs it); skipped without it.
+import assert from "node:assert/strict";
+import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
+
+test("an open page says it is being updated until it is done, its agent stops or nothing answers", { skip: !demo && "no Playwright" }, async (t) => {
+  const api = await demo.startDemo();
+  t.after(() => api.close());
+  const run = path.resolve(tmpdir(), `tmux-rc-demo-${process.pid}-${new URL(api.base).port}`);
+  const root = path.join(run, readdirSync(run).find((name) => name.startsWith("scratch-")));
+  const write = (name, file, body) => { // whole, as an agent's json.dump nearly is
+    mkdirSync(path.join(root, name), { recursive: true });
+    writeFileSync(path.join(root, name, ".new"), body); renameSync(path.join(root, name, ".new"), path.join(root, name, file));
+  };
+  const meta = (name, fields) => write(name, "meta.json", JSON.stringify({ title: "Garden plan", pane: "%5", ...fields }));
+  for (const [size, viewport] of [["desktop", demo.WIDE], ["phone", demo.PHONE]]) await t.test(size, async () => {
+    write("garden", "index.html", "<p>Beds as of March"); meta("garden", { updating: "Adding the spring beds" });
+    write("notes", "index.md", "# Notes"); meta("notes", { title: "Notes", updating: "More notes" });
+    const page = await api.open(viewport, "light", "#view=scratch&open=/scratch/garden/", undefined, (p) => p.clock.install());
+    const line = page.locator("#viewer-updating"), ask = () => page.clock.fastForward(5000);
+    const reads = (words) => line.filter({ hasText: words }).waitFor({ timeout: 10000 });
+    const spins = () => line.evaluate((node) => getComputedStyle(node, "::before").animationName);
+    await reads(/^Updating: Adding the spring beds$/);
+    assert.equal(await line.getAttribute("role"), "status");
+    assert.ok(await line.evaluate((node) => node.getBoundingClientRect().bottom <= document.querySelector("#scratch-viewer iframe").getBoundingClientRect().top && node.scrollWidth <= node.clientWidth), "above the page, all of it in view");
+    await page.evaluate(() => [...document.querySelectorAll("style")].find((s) => s.textContent.includes("demo-still")).remove());
+    assert.equal(await spins(), "none"); // reduced motion: the ring stands still beside the words
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    assert.equal(await spins(), "logo-spin");
+    writeFileSync(path.join(root, "garden", "meta.json"), "{"); // half-written: no news
+    await ask(); await page.waitForTimeout(300);
+    await reads(/^Updating: Adding/);
+    // Nothing answers: it stops spinning and says so, then picks up again.
+    meta("garden", { updating: "Adding the spring beds" });
+    await page.route("**/api/scratch/garden/version", (route) => route.abort());
+    await ask(); await page.waitForTimeout(200); await ask();
+    await reads("trying again");
+    assert.equal(await line.evaluate((node) => getComputedStyle(node, "::before").content), "none");
+    await page.unroute("**/api/scratch/garden/version"); await ask();
+    await reads(/^Updating: Adding the spring beds$/);
+    assert.equal(await spins(), "logo-spin");
+    meta("garden", { updating: "Adding the spring beds", pane: "%999" }); await ask(); // its agent's pane has closed
+    await reads(/^Update stopped: /);
+    assert.equal(await line.evaluate((node) => getComputedStyle(node, "::before").content), "none");
+    // Done: the line goes and the new page is offered.
+    meta("garden", { updating: "Adding the spring beds" }); await ask(); await reads(/^Updating/);
+    write("garden", "index.html", "<p>Beds as of April, all of them"); meta("garden", {}); await ask();
+    await page.locator("#viewer-reload").waitFor();
+    assert.equal(await line.isVisible(), false);
+    // A Markdown page's own bar gives way to the line; a page at rest has none.
+    await page.evaluate(() => { location.hash = "#view=scratch&open=/scratch/notes/"; });
+    await reads("Updating: More notes");
+    assert.equal(await page.frameLocator("#scratch-viewer iframe").locator(".updating").isVisible(), false);
+    await page.evaluate(() => { location.hash = "#view=scratch&open=/scratch/garden/"; });
+    await line.waitFor({ state: "hidden" });
+    await page.close();
+  });
+});
