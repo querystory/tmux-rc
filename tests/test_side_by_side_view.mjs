@@ -36,7 +36,11 @@ demoTest("☰ opens the drawer, Side by side in it, before the first state arriv
   await page.click('#drawer-nav [data-via="compare-nav"]');
   await page.locator(".sbs-card [data-commit]").waitFor(); // its run, from its list: whether its agents still work is not known yet
   assert.equal(await page.getAttribute(".sbs-card [data-commit]", "data-why"), "Still reading the comparisons.");
-  assert.equal(await page.locator('.sbs-card [data-pick]:not([disabled]), .sbs-card [data-commit][aria-disabled="false"]').count(), 0);
+  assert.equal(await page.getAttribute(".sbs-card [data-commit]", "aria-disabled"), "true");
+  assert.equal(await page.locator(".sbs-card [data-pick]:not([disabled])").count(), 0);
+  const committed = []; await page.route("**/api/side-by-side/*/commit", (r) => { committed.push(r); return r.fulfill({ json: {} }); });
+  await page.locator(".sbs-card [data-commit]").dispatchEvent("click"); await page.waitForTimeout(200);
+  assert.equal(committed.length, 0); // a tap before the sessions are in commits nothing
   release(); await opened;
   await page.waitForFunction(() => document.querySelector(".sbs-card [data-commit]").dataset.why !== "Still reading the comparisons.");
 });
