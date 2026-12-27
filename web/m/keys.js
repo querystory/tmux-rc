@@ -85,13 +85,13 @@ export function inputQueue(send) {
 // Desk shortcuts outside the terminal: N opens the next pane that needs you, 1-9 press the
 // open pane's answer in that place, Space shows its latest output. Never while typing (a
 // text field, the composer), in the terminal (its keys are the pane's), in a dialog (the
-// live view, a sheet), on a held key or with a modifier, so typing and chords stay where
-// they were going. Space on a focused control is that control's.
+// live view, a sheet), on a held key or with a modifier (Shift too, for Space), so typing
+// and chords stay where they were going. Space on a focused control is that control's.
 export function deskKey(e) {
   const t = e.target;
   if (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey || t.isContentEditable || t.closest?.("input, textarea, select, dialog, #terminal-scroll")) return null;
   if (/^[1-9]$/.test(e.key)) return { answer: Number(e.key) - 1 };
   if (e.key === "n") return { next: true };
-  if (e.key === " " && !t.closest?.("button, a, summary")) return { latest: true };
+  if (e.key === " " && !e.shiftKey && !t.closest?.("button, a, summary")) return { latest: true };
   return null;
 }

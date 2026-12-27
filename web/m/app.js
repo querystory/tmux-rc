@@ -2865,17 +2865,19 @@ modeSwitch("click-mode", "tmuxrc-click-mode", (on) => {
 const keysOn = modeSwitch("key-mode", "tmuxrc-key-passthrough", (on) => {
   $("terminal").classList.toggle("keys-live", on);
   html($("key-mode"), `${licon("keyboard", 16)}${on ? "Keys" : "Keys off"}`);
-  return `${on
-    ? "Keys on: with the terminal focused, typing, Esc, Tab, arrows and Ctrl keys go to the pane; F6 leaves the terminal. Click to keep them in the browser."
-    : "Keys off: the browser keeps its keys. Click to send keystrokes to the pane while the terminal is focused."} Elsewhere: N opens the next pane that needs you, 1-9 pick its answer, Space shows the latest output.`;
+  return on
+    ? "Keys on: with the terminal focused, typing, Esc, Tab, arrows and Ctrl keys go to the pane; F6 leaves the terminal. Elsewhere, N opens the next pane that needs you, 1-9 pick its answer, Space shows the latest output. Click to keep them in the browser."
+    : "Keys off: the browser keeps its keys, N, 1-9 and Space included. Click to send keystrokes to the pane while the terminal is focused.";
 });
-// Desk shortcuts (keys.js deskKey), outside the terminal whichever way the switch is set.
+// Desk shortcuts (keys.js deskKey) outside the terminal, while the Keys switch is on (it turns
+// single-key shortcuts off, as WCAG 2.1.4 asks). A key presses only a button on screen: an
+// answer in a folded overview, or Latest output with no terminal shown, is left alone.
 document.addEventListener("keydown", (e) => {
-  const key = !document.querySelector("dialog:modal") && deskKey(e);
+  const key = keysOn() && !document.querySelector("dialog:modal") && deskKey(e);
   if (!key) return;
-  const at = panes.findIndex((p) => p.pane_id === active) + 1, next = [...panes.slice(at), ...panes.slice(0, at)].find(asks); // the list wraps
-  const button = key.next ? null : key.latest ? active && $("tail") : !$("question").hidden && $("options").children[key.answer];
-  if (key.next ? !next : !button) return;
+  const at = panes.findIndex((p) => p.pane_id === active) + 1, next = [...panes.slice(at), ...panes.slice(0, at)].find((p) => asks(p) && !p.ending); // the list wraps
+  const button = key.next ? null : key.latest ? $("tail") : $("options").children[key.answer];
+  if (key.next ? !next : !button?.getClientRects().length || button.closest("[inert]")) return;
   e.preventDefault();
   if (key.next) navigate(next.pane_id); else button.click(); // a greyed answer says why, as a tap does
 });

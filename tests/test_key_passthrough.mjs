@@ -123,7 +123,7 @@ test("desk keys act outside the terminal, never on typing, chords or a focused c
   assert.deepEqual(desk("n", on("a")), { next: true });
   assert.deepEqual(desk(" "), { latest: true });
   for (const [k, t, mods] of [["0"], ["N"], ["x"], [" ", on("button")], [" ", on("summary")], ["1", on("#terminal-scroll")], ["n", on("textarea")], ["1", on("input")], ["n", on("dialog")],
-    ["1", { isContentEditable: true, closest: () => null }], ["1", on(), { ctrlKey: true }], ["n", on(), { metaKey: true }], ["2", on(), { altKey: true }], ["n", on(), { repeat: true }], ["1", on(), { isComposing: true }], ["1", on(), { defaultPrevented: true }]]) {
+    ["1", { isContentEditable: true, closest: () => null }], ["1", on(), { ctrlKey: true }], ["n", on(), { metaKey: true }], ["2", on(), { altKey: true }], ["n", on(), { repeat: true }], [" ", on(), { shiftKey: true }], ["1", on(), { isComposing: true }], ["1", on(), { defaultPrevented: true }]]) {
     assert.equal(desk(k, t, mods), null, `${JSON.stringify(k)} ${JSON.stringify(mods)}`);
   }
 });
