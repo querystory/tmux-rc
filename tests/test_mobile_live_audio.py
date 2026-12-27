@@ -237,7 +237,8 @@ class Socket {
 }
 let initiallyEnded = false;
 const navigator = {audioSession, serviceWorker: new EventTarget(), wakeLock: {request: async () => {
-  const lock = {released: false, async release() {this.released = true;}};
+  const lock = Object.assign(new EventTarget(), {released: false,
+    async release() {this.released = true; this.dispatchEvent(new Event('release'));}});
   locks.push(lock); return lock;
 }}, mediaDevices: {getUserMedia: async () => {
   const track = {readyState: initiallyEnded ? 'ended' : 'live', muted: false,
@@ -396,6 +397,32 @@ process.once('beforeExit', () => assert.ok(completed, 'lifecycle test left a pen
   const lateLock = {released: false, async release() {this.released = true;}};
   resolveLock(lateLock); await flush(); assert.equal(lateLock.released, true);
   completed = true;
+})().catch((error) => {console.error(error); process.exitCode = 1;});
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_live_wake_lock_is_retaken_and_a_refusal_is_shown():
+    _run_live(r"""
+(async () => {
+  await document.getElementById('voice-start').onclick(); await flush();
+  sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening'})});
+  // The system dropping the lock while the page stays visible gets it back.
+  await locks[0].release(); await flush();
+  assert.equal(locks.length, 2); assert.equal(locks[1].released, false);
+  assert.doesNotMatch(status(), /Screen may lock/);
+  // A refusal is shown beside the audio status, and cleared once a lock is held.
+  const request = navigator.wakeLock.request;
+  navigator.wakeLock.request = async () => { throw Error('NotAllowedError'); };
+  await locks[1].release(); await flush();
+  assert.match(status(), /^Listening.*Screen may lock/);
+  navigator.wakeLock.request = request;
+  document.dispatchEvent(new Event('visibilitychange')); await flush();
+  assert.equal(locks.length, 3); assert.match(status(), /^Listening/);
+  assert.doesNotMatch(status(), /Screen may lock/);
+  // Ending the session releases the lock without taking a new one.
+  document.getElementById('voice-start').onclick(); await flush();
+  assert.equal(locks.length, 3); assert.ok(locks.every((lock) => lock.released));
 })().catch((error) => {console.error(error); process.exitCode = 1;});
 """)
 

@@ -50,7 +50,7 @@ opens with the link in its composer, as a draft link would: nothing is sent unti
 
 | Situation | Expected behavior / what to do |
 |---|---|
-| Live Mode in the foreground | The app requests a screen wake lock to prevent automatic screen timeout. This is best-effort: browser policy or Low Power Mode can deny it. |
+| Live Mode in the foreground | The app holds a screen wake lock to prevent automatic screen timeout, and takes it back if the system drops it while the app is open. Low Power Mode or browser policy can refuse it; the status line then says **Screen may lock**, so turn Low Power Mode off or raise Auto-Lock. |
 | Switch apps or lock the phone | The app does not deliberately stop Live Mode just because it becomes hidden. It keeps the microphone/socket and attempts audio recovery, but iOS can interrupt audio or suspend the page. Do not assume it is still listening. |
 | Screen timed out; voice stopped | Unlock and reopen the Home Screen app. Open Live Mode and follow the **Audio interrupted** message; tap the microphone control to resume, checking its mute state. If recovery fails, stop and start Live Mode again. |
 | Network or tunnel interruption | Live Mode attempts bounded reconnection after an established connection drops. If it ends with **Live Mode disconnected. Try again.**, start it again once connectivity returns. |

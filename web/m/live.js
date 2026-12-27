@@ -369,9 +369,13 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     try {
       const lock = await navigator.wakeLock.request("screen");
       if (run !== current || document.hidden) await lock.release();
-      else current.wakeLock = lock;
-    } catch { /* Optional: low-power mode or browser policy can deny wake locks. */ }
-    finally { current.wakePending = false; }
+      else {
+        // The system can drop the lock while the page stays visible: take it back.
+        current.wakeLock = lock; lock.addEventListener("release", () => keepAwake(current));
+      }
+      current.wakeDenied = false;
+    } catch { current.wakeDenied = true; } // Low Power Mode or browser policy.
+    finally { current.wakePending = false; audioStatus(current); }
   }
   function audioStatus(current) {
     if (run !== current) return;
@@ -383,7 +387,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (!interrupted && current.stream) current.resolveReady?.();
     if (!current.listening && !current.stream) return;
     status(interrupted ? "Audio interrupted. Return to the app and tap the microphone to resume." :
-      current.muted ? "Microphone muted" : current.listening ? `Listening / ${current.model || "Default"}` : current.connectionStatus || "Connecting...");
+      (current.muted ? "Microphone muted" : current.listening ? `Listening / ${current.model || "Default"}` : current.connectionStatus || "Connecting...") +
+      (current.wakeDenied ? ". Screen may lock: keep-awake was refused (Low Power Mode?)" : ""));
   }
   function resumeAudio(current, userGesture = false) {
     audioStatus(current);
