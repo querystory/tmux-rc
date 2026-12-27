@@ -1091,7 +1091,7 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
 .usage-cell img { vertical-align: -2px; margin-right: 5px; border-radius: 3px; }
 .usage-cell b { font-variant-numeric: tabular-nums; margin-left: 2px; }
 .usage-cell:is(.warn, .full) b, .usage-cell .out { color: var(--u); } /* a run-out forecast stacks over the reset, which always shows */
-.usage-cell small { display: block; font-size: 11px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.usage-cell small { display: block; font-size: 11px; line-height: 14px; }
 /* The notes on the left, the account's chip (several only) in the corner across from them. */
 .usage-foot { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 6px; min-width: 0; }
 .usage-foot > div { flex: 1 0 auto; max-width: 100%; }

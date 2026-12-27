@@ -37,6 +37,11 @@ demoTest("Plan usage folds each quota into its window's chart, and a row picks o
       split: [...head.querySelectorAll(".uv-sub")].filter((e) => top(e) !== top(e.previousElementSibling)).length };
   });
   assert.ok(lines5h.lines > 1 && lines5h.split === 0, JSON.stringify(lines5h));
+  // Which drops the countdown beside a reset; with room, it shows.
+  const countdown = wide.locator(".uv-in").first();
+  assert.equal(await countdown.isVisible(), false);
+  await wide.setViewportSize(demo.WIDE);
+  await countdown.waitFor();
   await wide.context().close();
   // One account, one colour; its quotas by their lines, the primary one solid (Antigravity's Gemini pool).
   // Each one's lines: its earlier windows, its current one, its forecast.

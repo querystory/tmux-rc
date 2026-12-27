@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, quotaNext, HIGH_PCT, logo, clock, times } from "../web/m/usage.js";
+import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, quotaNext, HIGH_PCT, logo, clock, percent, times } from "../web/m/usage.js";
 import { badge } from "../web/m/accounts.js";
 import { LOGOS } from "../web/m/pane-model.js";
 
@@ -94,9 +94,9 @@ test("a forecast and a reset are worded apart, each with its day, and its date a
   const at = (day, h, m = 0) => new Date(2026, 5, day, h, m).getTime(), now = at(16, 21); // a Tuesday evening
   const win = { pct: 76, limit_at: at(16, 23, 26), resets_at: at(22, 20) };
   assert.deepEqual(times(win, now), { fill: `may fill ~${clock(win.limit_at, now)}`, reset: `resets ${clock(win.resets_at, now)}` });
-  const parts = (t) => [/Tue|Mon/, /Jun/].map((re) => re.test(clock(t, now)));
-  assert.deepEqual([win.limit_at, win.resets_at, at(23, 20)].map(parts), [[true, false], [true, false], [true, true]]); // under 7 x 24h, but Tuesday again
-  for (const pct of [99.6, 100]) assert.equal(times({ ...win, pct }, now).fill, ""); // it reads 100%: full, no forecast
+  assert.notEqual(clock(at(17, 20), now), clock(at(18, 20), now)); // the day, in any locale
+  assert.ok(clock(at(23, 20), now).length > clock(at(22, 20), now).length); // and the date: under 7 x 24h, but Tuesday again
+  assert.deepEqual([99.6, 100].map((pct) => [percent({ pct }), !!times({ ...win, pct }, now).fill]), [[99, true], [100, false]]); // full, or may fill, never both
   assert.deepEqual(times(win, win.resets_at), { fill: "", reset: "" });
 });
 

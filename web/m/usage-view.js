@@ -8,7 +8,7 @@
 import { load } from './atlas-charts.js';
 import { segmented } from './atlas.js';
 import { dismissable } from './header-picker.js';
-import { clock, countdown, logo, NAMES, times, who } from './usage.js';
+import { clock, countdown, logo, NAMES, percent, times, who } from './usage.js';
 import { badge } from './accounts.js';
 import { esc } from './pane-model.js';
 
@@ -128,7 +128,7 @@ function readout(m, now, type) {
   const status = fill ? `<span class="out">${fill}</span> · <span>${reset}</span>` : reset ? `${reset}<span class="uv-in">, in ${countdown(w.resets_at - now)}</span>` : w.resets_at ? 'reset since this reading' : 'not started';
   const tip = [dated.fill, dated.reset, m.as_of && `as of ${countdown(now - m.as_of)} ago`].filter(Boolean).join(' · ');
   // The row's key, its line then its chip (and a quota beside an account's name), picks that series out (on a phone, anywhere on its row).
-  return `<span class="uv-read${m.sub ? ' uv-sub' : ''}" title="${esc(tip)}"><button type="button" class="uv-pick" data-type="${esc(type)}" data-id="${esc(m.id)}" aria-pressed="false" aria-label="Pick out ${esc(m.name)} (${esc([NAMES[m.provider], m.dirs].filter(Boolean).join(', '))})">${swatch(m)}${m.sub ? '' : m.chip}${(m.who || m.sub) && m.quota ? `<span class="uv-q"> · ${esc(m.quota)}</span>` : ''}</button><b class="${level}">${Math.round(w.pct)}%</b>`
+  return `<span class="uv-read${m.sub ? ' uv-sub' : ''}" title="${esc(tip)}"><button type="button" class="uv-pick" data-type="${esc(type)}" data-id="${esc(m.id)}" aria-pressed="false" aria-label="Pick out ${esc(m.name)} (${esc([NAMES[m.provider], m.dirs].filter(Boolean).join(', '))})">${swatch(m)}${m.sub ? '' : m.chip}${(m.who || m.sub) && m.quota ? `<span class="uv-q"> · ${esc(m.quota)}</span>` : ''}</button><b class="${level}">${percent(w)}%</b>`
     + `<span class="uv-status">${status}</span></span>`;
 }
 
@@ -282,7 +282,7 @@ export function renderUsageView(root, all, options) {
     mark(card.headEl, card.type);
     // The chart in words: what the canvas shows past the heading's numbers.
     card.chartEl.setAttribute('aria-label', `${title(card.type)} usage over time. ${card.meters.map(m => `${m.name}: ${(m.w.past || []).length} earlier windows loaded, `
-      + `${m.hits.length ? `${m.hits.length} hit the limit, the last ${stamp(Math.max(...m.hits))}` : 'none hit the limit'}; now ${Math.round(m.w.pct)}%`
+      + `${m.hits.length ? `${m.hits.length} hit the limit, the last ${stamp(Math.max(...m.hits))}` : 'none hit the limit'}; now ${percent(m.w)}%`
       + (m.w.projected != null ? `, ${Math.round(m.w.projected)}% by the reset at this pace` : '')).join('. ')}. Plus and minus zoom, left and right arrows pan.`);
   }
   paint();
