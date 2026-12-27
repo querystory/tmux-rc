@@ -48,7 +48,7 @@ the first list to load is not news.
 
 ## Cost
 
-Each live paint measures the lists before and after, so this must stay small beside the paint. Rows
-more than a screen away are not measured, only known to be above or below, and slide in from that
-edge; only what is on screen has its actions measured, since nothing else can be tapped. The rows
+Each live paint measures the lists before and after, so this must stay small beside the paint. In a
+group of more than 30, rows over a screen away are not measured, only known to be above or below, and
+slide in from that edge; only what is on screen has its actions measured, since nothing else can be tapped. The rows
 are read from their boxes, as searching the whole page for them cost more than measuring them did.
