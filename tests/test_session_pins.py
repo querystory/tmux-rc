@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import openbus.server as S
-from openbus import agent_history, restore, session_pins, tmux
+from openbus import agent_history, restore, session_pins, tmux, watcher
 from openbus.history import History, pane_key
 from openbus.session_pins import SessionPins
 from openbus.watcher import Watcher
@@ -185,6 +185,8 @@ def agents(monkeypatch):
     sockets, live = [], {}
     monkeypatch.delenv("TMUX", raising=False)
     monkeypatch.setattr(S, "_audit", lambda *_a, **_k: None)
+    # conftest stubs the recorder off the dev's server; this one is private
+    monkeypatch.setattr(watcher, "Recorder", restore.Recorder)
     monkeypatch.setattr(agent_history, "live", lambda *_a: {"unknown": [], "sessions": {
         sid: {"pid": int(pid), "harness": "claude"} for sid, pid in live.items()}})
 
