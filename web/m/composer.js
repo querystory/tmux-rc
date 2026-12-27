@@ -196,16 +196,27 @@ function decodeDataBlob(src, maxBytes) {
     return { blob: new Blob([bytes], { type: mime }), mime };
   }
   let count = 0;
-  for (let i = 0; i < payload.length; i++) {
-    if (payload.charCodeAt(i) === 37 && /^[0-9a-f]{2}$/i.test(payload.slice(i + 1, i + 3))) i += 2;
-    if (++count > maxBytes) throw httpErr("image too large", 413);
+  for (let i = 0; i < payload.length; ) {
+    if (payload.charCodeAt(i) === 37 && /^[0-9a-f]{2}$/i.test(payload.slice(i + 1, i + 3))) {
+      count++; i += 3;
+    } else {
+      const cp = payload.codePointAt(i);
+      count += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+      i += cp > 0xffff ? 2 : 1;
+    }
+    if (count > maxBytes) throw httpErr("image too large", 413);
   }
   if (!count) throw httpErr("invalid data image");
-  const bytes = new Uint8Array(count);
-  for (let i = 0, w = 0; i < payload.length; i++) {
+  const bytes = new Uint8Array(count), enc = new TextEncoder();
+  for (let i = 0, w = 0; i < payload.length; ) {
     if (payload.charCodeAt(i) === 37 && /^[0-9a-f]{2}$/i.test(payload.slice(i + 1, i + 3))) {
-      bytes[w++] = parseInt(payload.slice(i + 1, i + 3), 16); i += 2;
-    } else bytes[w++] = payload.charCodeAt(i);
+      bytes[w++] = parseInt(payload.slice(i + 1, i + 3), 16); i += 3;
+    } else {
+      const cp = payload.codePointAt(i), step = cp > 0xffff ? 2 : 1;
+      if (cp < 0x80) bytes[w++] = cp;
+      else w += enc.encodeInto(payload.slice(i, i + step), bytes.subarray(w)).written;
+      i += step;
+    }
   }
   return { blob: new Blob([bytes], { type: mime }), mime };
 }
