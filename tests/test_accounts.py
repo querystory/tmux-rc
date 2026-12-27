@@ -786,8 +786,9 @@ def test_a_link_inside_the_session_refuses_the_move(home, moving, tmp_path):
 
 
 def test_a_move_whose_agent_cannot_start_copies_nothing(home, moving, monkeypatch):
-    # On the daemon's PATH, not tmux's: the window would still fail to start it.
-    monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if path == "/s" else None)
+    # Nowhere on the PATH the window would get, which the install folders follow.
+    monkeypatch.setattr(S.shutil, "which",
+                        lambda c, path=None: c if (path or "").split(":")[0] == "/s" else None)
     assert moving(".claude-personal").status_code == 400
     assert not (home / ".claude-personal/projects").exists()
     # A session's own PATH, which the window inherits, wins over the server's.

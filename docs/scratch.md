@@ -96,9 +96,9 @@ the state is read from the folder itself, so an agent that crashes cannot leave 
 
 The viewer's footer is a message box addressed to the pane that made the page, the same
 composer as the pane's own. A message opens with `Re scratch <folder>: ` so the agent knows
-which page you mean, and by default carries a screenshot of the page: the daemon draws
+which page you mean, and by default a screenshot of the page follows your words: the daemon draws
 it afresh at your screen's width and theme, the whole page from the top (cut at 6000
-pixels), so "the chart on the right is wrong" needs no further description;
+pixels, and saying so), so "the chart on the right is wrong" needs no further description;
 **Screenshot attached** toggles it off. The box sends only while
 that very pane is still open, never to another pane that later took its id.
 
