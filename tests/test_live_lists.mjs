@@ -63,7 +63,8 @@ for (const [name, viewport, hash, list, reducedMotion] of [["wide", "WIDE", "", 
       const from = (await answer.boundingBox()).y;
       show(false);
       // In the page, so that it lands within the hold however slow the machine.
-      const tapped = await page.evaluate(([sel, gone, id, from]) => new Promise((done) => {
+      const tapped = await page.evaluate(([sel, gone, id, from]) => new Promise((done, failed) => {
+        setTimeout(() => failed(new Error("the answer never moved back")), 8000);
         const node = (id) => [...document.querySelectorAll(sel)].find((n) => n._p?.pane_id === id);
         const look = () => {
           if (node(gone)?.matches(".sb-card, .pane-card")) return requestAnimationFrame(look);
@@ -95,7 +96,7 @@ async function open(viewport, hash, reducedMotion, fleet) {
     await page.addInitScript(watch);
     await page.route("**/api/state*", async (route) => { await pause(60); version++; await route.fulfill({ json: { ...state, version, panes: fleet(state.panes, { asking: asking[0], idle, n: version }) } }).catch(() => {}); });
     page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/api/panes/")) sent.push(r.url()); });
-  });
+  }).catch(async (e) => { await api.close(); throw e; });
   const card = (id) => page.locator("#side-list > *, #pane-list > *").filter({ has: page.locator(`a[href*="${encodeURIComponent(id)}"]`) });
   const middle = async (what) => { const b = await what.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
   return { api, page, sent, asking: asking[0], idle, answer: card(asking[0].pane_id).locator(".sb-replies button").first(), middle };
@@ -149,5 +150,37 @@ test("just loaded, a target its page is still pushing about takes the first tap"
     await page.mouse.click(...await middle(answer));
     await pause(200);
     assert.equal(sent.length, 1, "a normal tap, seconds before the page is done loading");
+  } finally { await api.close(); }
+});
+
+test("the next question's answer in the same words and place is not the one tapped, and a search ends the hold", { skip: !demo && "no Playwright" }, async () => {
+  let prompt = "Ship the red one?";
+  const { api, page, sent, answer, asking, middle } = await open({ ...demo.PHONE, height: 1600 }, "#filter=attention", "no-preference",
+    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, question: { ...p.question, prompt } } : p));
+  // Its answer is tapped the moment `ready` says so; whether a press on it got through to the page.
+  const tap = (ready) => page.evaluate(([id, ready]) => new Promise((done, failed) => {
+    setTimeout(() => failed(new Error("never ready")), 8000);
+    const look = () => {
+      const card = [...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === id), b = card?.querySelector(".sb-replies button");
+      if (!b || !card.innerText.includes(ready)) return requestAnimationFrame(look);
+      let pressed = false;
+      document.addEventListener("pointerdown", () => { pressed = true; }, { once: true });
+      const r = b.getBoundingClientRect(), at = { bubbles: true, cancelable: true, detail: 1, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
+      for (const type of ["pointerdown", "click"]) b.dispatchEvent(new PointerEvent(type, at));
+      done(pressed);
+    };
+    look();
+  }), [asking.pane_id, ready]);
+  try {
+    await answer.waitFor(); await pause(3500);
+    prompt = "Ship the tan one?";
+    assert.equal(await tap("tan"), false, "a long press would have begun");
+    assert.equal(sent.length, 0, "the answer to one question went to the next");
+    prompt = "Ship the sky one?";
+    await page.waitForFunction(() => document.querySelector("#pane-list").innerText.includes("sky"), null, { polling: "raf" });
+    await page.evaluate(() => document.querySelector("#search").dispatchEvent(new Event("input", { bubbles: true })));
+    assert.equal(await tap("sky"), true);
+    await pause(150);
+    assert.equal(sent.length, 1);
   } finally { await api.close(); }
 });

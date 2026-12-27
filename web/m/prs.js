@@ -201,6 +201,7 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
     text($(".pr-behind"), stale(data?.prs || []));
   }
   function render() {
+    showMoves.forget(); // as app.js's renderList
     const want = wanted && data?.prs.find((p) => p.url === wanted && p.state === "ready");
     if (want || (data?.complete && !data.failed && reads > wantedAt)) wanted = null; // a PR gone from Ready since the tap opens nothing
     if (want) { input.value = ""; entries.reveal(`page ${want.url}`); holding.has(want.url) || holding.set(want.url, { kind: "held", head: want.head }); }

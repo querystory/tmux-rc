@@ -11,10 +11,10 @@ const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 // A pane keeps its place whether it is drawn as a row or a card.
 const keyOf = (node) => node._p?.pane_id ?? node._pr?.url ?? node._key ?? (node.dataset.key || node);
 // The same action, though a repaint drew it as a new element: two panes', or two pull requests',
-// answers may read alike.
+// answers may read alike, and so may one question's and the next one's (_asks: what it answers).
 const labelOf = (el) => el.dataset.key || el.getAttribute("href") || el.ariaLabel || el.textContent;
-const same = (a, b) => a.el === b.el || !a.el.isConnected && a.item === b.item && a.pr === b.pr && labelOf(a.el) === labelOf(b.el);
-const identify = (el, node) => ({ el, item: keyOf(node), pr: el.closest("article")?._pr?.url });
+const same = (a, b) => a.asks === b.asks && (a.el === b.el || !a.el.isConnected && a.item === b.item && a.pr === b.pr && labelOf(a.el) === labelOf(b.el));
+const identify = (el, node) => ({ el, asks: el._asks, item: keyOf(node), pr: el.closest("article")?._pr?.url });
 const onScreen = ({ y, h }) => y < innerHeight && y + h > 0;
 const near = ({ y, h }) => y < 2 * innerHeight && y + h > -innerHeight; // or within a screen of it, to slide in from there
 const scrolled = (box) => box ? box.scrollTop + scrolled(box.parentElement) : 0;
@@ -77,7 +77,7 @@ export function liveLists(lists) {
       const was = before[i];
       if (!of || was.of !== of || !was.items.size && !was.away.size) { opened[i] = now; return; } // just opened: nothing has moved
       // `scrolls` as they are after: the browser may have held the reader's place through the change.
-      if ([...was.actions].some(([el, had]) => !actions.has(el) || apart(actions.get(el), had))) shifts.push({ ...was, list: i, scrolls, at: now, loading: now - opened[i] < LOAD_MS });
+      if ([...was.actions].some(([el, had]) => !actions.has(el) || had.asks !== actions.get(el).asks || apart(actions.get(el), had))) shifts.push({ ...was, list: i, scrolls, at: now, loading: now - opened[i] < LOAD_MS });
       const filled = ![...items.keys()].some((key) => was.items.has(key) || was.away.has(key)); // nothing was there before: no room to wait for, nothing to tell apart
       const moves = [], move = (from, to) => { if ((onScreen(from) || onScreen(to)) && (apart(from, to) || from.node !== to.node && (from.dx || from.dy))) moves.push({ from, to, far: Math.abs(from.y - to.y) }); };
       for (const [key, to] of items) {
@@ -113,7 +113,7 @@ export function liveLists(lists) {
   // An action does only what was pressed, and only if the press was aimed at it: not one that came
   // under the finger, before it touched or before it lifted. A key's click (detail 0) has no aim.
   const action = (e) => e.target.closest?.(ACTION), listed = (el) => el && lists().map(([nodes], list) => ({ el, list, node: nodes.find((n) => n.contains(el)) })).find((it) => it.node);
-  addEventListener("pointerdown", (e) => { const it = listed(action(e)); pressed = { on: it && identify(it.el, it.node), missed: !!it && misses(it, e.clientX, e.clientY) }; }, true);
+  addEventListener("pointerdown", (e) => { const it = listed(action(e)); pressed = { on: it && identify(it.el, it.node), missed: !!it && misses(it, e.clientX, e.clientY) }; if (pressed.missed) e.stopImmediatePropagation(); }, true); // nor does it start a long press
   addEventListener("pointercancel", () => { pressed = null; }, true);
   for (const type of ["click", "auxclick"]) addEventListener(type, (e) => {
     const press = pressed, it = listed(action(e));
@@ -132,6 +132,6 @@ export function liveLists(lists) {
       return done;
     } finally { painting = false; }
   };
-  live.forget = () => { shifts = []; opened = lists().map(() => performance.now()); }; // the reader went elsewhere: no list there has moved
+  live.forget = () => { if (painting) return; shifts = []; opened = lists().map(() => performance.now()); }; // the reader went elsewhere, or asked for another list: nothing there has moved
   return live;
 }

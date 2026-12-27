@@ -24,10 +24,13 @@ to an answer lands on whatever took its place, which can be another agent's answ
 - A tap that was taken ends the hold: the reader has seen the list, and what moves next is theirs.
 - A press counts only for the action it began on, so one that slides under a resting finger is not
   tapped when the finger lifts.
+- An answer is to its question: if the next question offers the same words in the same place, a tap
+  meant for the first is dropped too.
+- A search or a sort is the reader's own change, so it ends the hold.
 - Keyboard and screen reader clicks are not held: they go to the focused control wherever it is.
 
-With reduced motion nothing travels. New items, and those that changed places, get an outline that
-fades, and the hold is the same, since a list that jumps is where it matters most.
+With reduced motion nothing travels. New items, and those that passed over another, get an outline that
+fades (not what they pushed along, or the whole list would flash), and the hold is the same, since a list that jumps is where it matters most.
 
 ## Where
 
