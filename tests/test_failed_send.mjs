@@ -31,8 +31,8 @@ for (const [name, url, answer, said] of CASES) demoTest(`a failed scratch send i
     document.querySelector("#viewer-reply").dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
   });
   const reopen = async () => { await page.click("#close-viewer"); await open(); await page.waitForSelector("#viewer-form:not([hidden])"); };
-  await page.click("#viewer-send");
-  if (late) { while (!failed) await page.waitForTimeout(20); await reopen(); fail(); }
+  await Promise.all([page.waitForRequest(url), page.click("#viewer-send")]);
+  if (late) { await reopen(); fail(); }
   await page.waitForSelector("#viewer-notice:not([hidden])");
   await page.waitForSelector(`#viewer-reply[contenteditable="${!answer}"]`); // the pane's next state, drawn
   assert.match(await page.textContent("#viewer-notice"), said);
