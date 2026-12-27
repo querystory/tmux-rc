@@ -1,10 +1,11 @@
 import ctypes
 import os
+import subprocess
 import sys
 
 import pytest
 
-from openbus import google_quota, push, tmux, transcript, watcher
+from openbus import google_quota, llm, push, server, tmux, transcript, watcher
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -13,6 +14,18 @@ if sys.platform == "linux":
     prctl.argtypes, prctl.restype = [ctypes.c_int, *[ctypes.c_ulong] * 4], ctypes.c_int
     if prctl(38, 1, 0, 0, 0):  # PR_SET_NO_NEW_PRIVS
         raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS")
+
+
+class _NoLoginShell:
+    """subprocess, but a `shell -lc cmd` runs as `shell -c cmd`."""
+
+    def __getattr__(self, name):
+        return getattr(subprocess, name)
+
+    def run(self, argv, *args, **kwargs):
+        if argv[1:2] == ["-lc"]:
+            argv = [argv[0], "-c", *argv[2:]]
+        return subprocess.run(argv, *args, **kwargs)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -24,6 +37,10 @@ def _no_github(tmp_path_factory):
     stub.chmod(0o755)
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
+        # Nor the dev's login profile: a server tmux-rc starts asks `$SHELL -lc` for PATH
+        # (tmux.server_env), and a profile can take a second or more, every time. That one
+        # call runs as `$SHELL -c`; $SHELL itself, and so the server and its panes, is untouched.
+        patch.setattr(tmux, "subprocess", _NoLoginShell())
         yield
 
 
@@ -34,14 +51,20 @@ def _test_client_host(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_leftover_watcher():
-    """Tests put a stand-in on the shared app; the next test, whichever it is, starts without."""
-    if server := sys.modules.get("openbus.server"):
-        server.app.state._state.pop("watcher", None)
+def _no_llm_brake(monkeypatch):
+    """llm's failure brake is process-wide and lasts 15s or more: one test that arms it must not
+    make the next test on the same worker, whichever it is, find the model refusing calls."""
+    monkeypatch.setattr(llm, "_backoff", {"delay": 0., "until": 0., "armed": 0., "reason": ""})
 
 
 @pytest.fixture(autouse=True)
-def _vertex_project(monkeypatch):
+def _no_leftover_watcher():
+    """Tests put a stand-in on the shared app; the next test, whichever it is, starts without."""
+    server.app.state._state.pop("watcher", None)
+
+
+@pytest.fixture(autouse=True)
+def _vertex_project(monkeypatch, tmp_path):
     """Vertex entries are offered only when a project is set. Supply one so the suite does
     not depend on the checkout's .env (a worktree has none) for what it offers."""
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-project")
@@ -50,6 +73,11 @@ def _vertex_project(monkeypatch):
     monkeypatch.delenv("TMUXRC_SUMMARY_LANGUAGE", raising=False)  # nor the dev's summary language
     monkeypatch.delenv("TMUXRC_PR_EXPORT", raising=False)  # nor the dev's pull requests
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")  # nor recordings in the dev's state dir
+    # Nor the dev's agent-history: its index and binary would have tests grep and reconcile
+    # every real transcript, for seconds, as CI (which has neither) never does.
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "agent-history"))
+    monkeypatch.setenv("TMUXRC_AGENT_HISTORY", "/nonexistent")
+    monkeypatch.setenv("TMUXRC_THUMB_BROWSER", "/nonexistent")  # nor a Chromium per thumbnail
 
 
 @pytest.fixture(autouse=True)
@@ -76,11 +104,16 @@ def _no_enter_settle(monkeypatch):
     zero by default here. test_send_enter_settle.py opts back in."""
     monkeypatch.setattr(tmux, "_ENTER_SETTLE_S", 0)
     monkeypatch.setattr(watcher, "CONFIRM_SECONDS", 0)  # likewise a new question's recapture
+    # and a send's wait for the screen to redraw, which a stand-in screen never does
+    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)
     monkeypatch.setattr(watcher, "SUMMARY_UNVIEWED_SECONDS",  # never the dev's setting
                         watcher.SUMMARY_REFRESH_SECONDS)
     # Unit tests never address a real pane. Identity-specific tests override this.
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "1234")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda pane_id: False)
+    # Nor list the dev's real server and scan all of /proc for a reboot-restore snapshot
+    # (test_restore.py drives restore.Recorder itself, on its own server).
+    monkeypatch.setattr(watcher, "Recorder", lambda history: None)
     monkeypatch.setattr(tmux, "_last_paste", {})
     tmux.clear_metadata_cache()
     # No picker is open: a typed message goes (test_push tests the hold itself).

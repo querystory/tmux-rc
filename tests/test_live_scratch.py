@@ -125,10 +125,12 @@ def test_read_scratch_returns_the_page_as_data(root, monkeypatch):
     assert _read({"folder": "site"})["text"] == "Late"
     page.write_text(f"<script>{'x' * 65520}</script{' ' * 70000}><p>Late</p>")
     assert _read({"folder": "site"})["text"] == "Late"
-    page.write_text(f"<p>Early</p><!--{'x' * 3_000_000}-->{'<i> </i>' * 400_000}<p>Late</p>")
+    # Over 1 MiB of markup in few tags: the cap is on markup held unparsed, not on bytes read.
+    markup = f"<i title='{'x' * 1000}'> </i>" * 1100
+    page.write_text(f"<p>Early</p><!--{'x' * 3_000_000}-->{markup}<p>Late</p>")
     assert _read({"folder": "site"}) | {"note": ""} == {  # stops on a comment left open
         "status": "ok", "title": "site", "text": "Early", "truncated": True, "note": ""}
-    page.write_text(f"{'<i> </i>' * 400_000}<p>Late</p>")
+    page.write_text(f"{markup}<p>Late</p>")
     assert _read({"folder": "site"})["text"] == "Late"
     page.write_text(f"<p>{'a' * 65531} 1234 passed</p>")
     assert L.scratch_sidecars.text(page, root, 10**6)[0].endswith(" 1234 passed")

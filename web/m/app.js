@@ -1208,8 +1208,9 @@ $("viewer-form").onsubmit = async (event) => {
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
 // The ask, in the app's own sheet outside the frame, where the page can neither draw nor tap:
-// the exact line, the pane by name, agent, session and window, and the page that asked. Only
-// a tap here sends it, through the composer's path, and the user stays on the page. Send waits
+// the exact line, the pane by name, agent and session (and window, if another reads the same),
+// and the page that asked. Only a tap here sends it, through the composer's path, and the user
+// stays on the page. Send waits
 // half a second, so a tap already in flight when the sheet appears can't land on it. There is
 // no "don't ask again": a silent send is what an injected page would want.
 // `picked` offers another pane, for the app's own asks only (a page names its one), and is told it.
@@ -1222,7 +1223,7 @@ function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null
   const aim = (p) => { // at nobody yet, when `picked` is to say who
     pane = p; name = p && paneName(p);
     text($("send-what"), p ? `Send "${line}" to ${name}?` : `Send "${line}" to which session?`);
-    text($("send-where"), `${p ? `${p.tool} in ${p.session}, window ${p.window_index}. ` : ""}Asked by ${by}.`);
+    text($("send-where"), `${p ? `${[`${p.tool} in ${p.session}`, twinWindow(p, panes)].filter(Boolean).join(", ")}. ` : ""}Asked by ${by}.`);
     $("send-edit").disabled = !p;
     go.disabled = true; clearTimeout(sendReady); if (p) sendReady = setTimeout(() => { go.disabled = false; }, 500);
   };
@@ -1559,7 +1560,7 @@ function renderRichContent(pane) {
   renderLinks($("pr-more"), prs.slice(3), false, changes);
   show("more-prs", prs.length > 3); text($("more-prs").firstChild, `${prs.length - 3} more`);
   renderLinks($("page-links"), pages.slice(0, 3));
-  text($("more-pages").firstChild, `See all ${all.pages.length}`); // the question's page too
+  text($("more-pages").firstChild, pages.length > $("page-links").childElementCount ? `See all ${all.pages.length}` : "Details"); // the question's page too
   const tables = (Array.isArray(pane?.tables) ? pane.tables : []).filter((table) => table && Array.isArray(table.rows));
   show("table-section", !!tables.length);
   // Reconcile inside stable scroll containers so a poll never resets a table's position.
