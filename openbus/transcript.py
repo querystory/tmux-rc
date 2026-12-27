@@ -24,9 +24,16 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-from . import plan_usage, tmux
+from . import antigravity, plan_usage, tmux
 from .classify import _host_tool, _programs
-from .expunge import codex_names, codex_status_line, codex_status_segments, codex_thread
+from .expunge import (
+    Refused,
+    agy_conversation,
+    codex_names,
+    codex_status_line,
+    codex_status_segments,
+    codex_thread,
+)
 from .tmux import Pane
 
 # The final message sits at the end, but a session's file grows to megabytes (pasted
@@ -560,9 +567,28 @@ def turn_live(pane: Pane, text: str) -> bool | None:
     (None): open from task_started to task_complete or turn_aborted. Codex hides its
     "Working" row while a message prints mid-turn, so the screen alone can show a live turn
     as over. Claude's transcript is not read for this: a turn it closes can leave background
-    agents working, and whether the pane is busy is the model's read of the screen."""
+    agents working, and whether the pane is busy is the model's read of the screen. agy's
+    is its own list of conversations (_agy_live)."""
     path = _codex_file(pane, text)
-    return _follow(path)[0] if path else None
+    return _follow(path)[0] if path else _agy_live(pane)
+
+
+def _agy_live(pane: Pane) -> bool | None:
+    """Whether agy's own list has the conversation agy shows in `pane` working (True), not
+    (False), or cannot say (None). agy prints no mark when a turn ends, and a turn paused
+    on its background work looks ended on screen; the list it writes for Agent View knows."""
+    if not pane.pid or _host_tool(pane) != "antigravity":
+        return None
+    for pid in tmux.processes(pane.pid):
+        if tmux.proc_read(pid, "comm").strip() != "agy":
+            continue
+        try:
+            shown = agy_conversation(int(pid))
+        except Refused:  # gone meanwhile
+            return None
+        working = shown and antigravity.working(shown[0])
+        return None if working is None else shown[1] in working
+    return None
 
 
 def _format_model(ran: str | None) -> str | None:
@@ -612,7 +638,7 @@ def read_pane(pane: Pane, text: str) -> PaneTranscript:
         return PaneTranscript(_reply(claude, stamp), _follow(codex)[0] if codex else None,
                               _turn(claude, stamp), _format_model(_claude_model(claude, stamp)))
     if not codex:
-        return PaneTranscript(None, None, None, None)
+        return PaneTranscript(None, _agy_live(pane), None, None)
     stamp = _stamp(codex)
     live, ran = _follow(codex)
     return PaneTranscript(_reply(codex, stamp), live, _turn(codex, stamp), _format_model(ran))

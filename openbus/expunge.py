@@ -208,22 +208,29 @@ def config_dir(pid: int, harness: str) -> Path:
     return _home(pid, "CLAUDE_CONFIG_DIR" if harness == "claude" else "CODEX_HOME", f".{harness}")
 
 
+def agy_conversation(pid: int) -> tuple[Path, str] | None:
+    """(its config dir, the conversation id) of the conversation agy process `pid` shows,
+    whose presence/<id>.lock it holds; None while it shows none."""
+    home = config_dir(pid, "antigravity")
+    presence = str((home / antigravity.PRESENCE).resolve()) + os.sep
+    fds = []
+    with contextlib.suppress(OSError):
+        fds = os.listdir(f"/proc/{pid}/fd")
+    for fd in fds:
+        with contextlib.suppress(OSError):  # closed meanwhile: the rest still count
+            held = os.readlink(f"/proc/{pid}/fd/{fd}")
+            if held.startswith(presence) and held.endswith(".lock"):
+                return home, held[len(presence):-5]
+    return None
+
+
 def _agent(pid: int, screen: str, title: str) -> Session | None:
     """The Claude, Codex or agy session this process is, if it is one."""
     start = "".join(tmux.proc_stat(pid)[19:20])
-    if tmux.proc_read(pid, "comm").strip() == "agy":  # holds presence/<id>.lock for the one shown
-        home = config_dir(pid, "antigravity")
-        presence = str((home / antigravity.PRESENCE).resolve()) + os.sep
-        fds = []
-        with contextlib.suppress(OSError):
-            fds = os.listdir(f"/proc/{pid}/fd")
-        for fd in fds:
-            with contextlib.suppress(OSError):  # closed meanwhile: the rest still count
-                held = os.readlink(f"/proc/{pid}/fd/{fd}")
-                if held.startswith(presence) and held.endswith(".lock"):
-                    return Session("antigravity", held[len(presence):-5], home,
-                                   _index(pid, "antigravity"), pid, start)
-        raise Empty("this agent has not opened a conversation yet")
+    if tmux.proc_read(pid, "comm").strip() == "agy":
+        if not (shown := agy_conversation(pid)):
+            raise Empty("this agent has not opened a conversation yet")
+        return Session("antigravity", shown[1], shown[0], _index(pid, "antigravity"), pid, start)
     home = config_dir(pid, "claude")
     # Claude Code registers each running session as sessions/<pid>.json. A file left by an
     # earlier process with this pid has a different start time.

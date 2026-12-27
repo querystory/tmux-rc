@@ -5,15 +5,18 @@ import concurrent.futures
 import contextvars
 import json
 import os
+import sqlite3
+import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from openbus import plan_usage, transcript
+from openbus import antigravity, plan_usage, transcript
 from openbus.tmux import Pane
 
 SID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
@@ -748,3 +751,32 @@ def test_plan_usage_agent_short_circuits_on_first_match(monkeypatch):
     assert plan_usage._agent("10", "claude") == "11"
     assert walked == ["10", "11"]  # stopped before descendant 12
     assert programs == ["10"]  # skipped cmdline read once comm matched "claude"
+
+
+def test_an_agy_turn_is_live_as_its_own_conversation_list_says(tmp_path):
+    """agy's turn state is the row Agent View reads for the conversation the pane's agy
+    holds the presence lock of, reread when agy writes the list."""
+    home = tmp_path / ".gemini"
+    (home / "antigravity-cli/presence").mkdir(parents=True)
+    lock = home / "antigravity-cli/presence/c1.lock"
+    lock.touch()
+    with closing(sqlite3.connect(home / antigravity.STORE)) as db, db:
+        db.execute("CREATE TABLE conversation_summaries (conversation_id TEXT, status TEXT,"
+                   " not_fully_idle NUMERIC)")
+        db.execute("INSERT INTO conversation_summaries VALUES"
+                   " ('c1', 'CASCADE_RUN_STATUS_RUNNING', 0), ('c2', 'CASCADE_RUN_STATUS_IDLE', 1)")
+    agy = tmp_path / "agy"
+    agy.symlink_to("/bin/sh")
+    with subprocess.Popen([agy, "-c", 'exec 3<"$0"; echo; read -r _', lock],
+                          env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]},
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+        p.stdout.readline()  # holding it now
+        try:
+            pane = Pane("work", "0", "agy", "0", "%0", "agy", "t", "/x", pid=str(p.pid))
+            assert transcript.read_pane(pane, "").turn_live is True
+            with closing(sqlite3.connect(home / antigravity.STORE)) as db, db:
+                db.execute("UPDATE conversation_summaries SET status = 'CASCADE_RUN_STATUS_IDLE'")
+            assert transcript.turn_live(pane, "") is False  # its turn over
+            assert transcript.turn_live(replace(pane, current_command="bash"), "") is None
+        finally:
+            p.stdin.close()

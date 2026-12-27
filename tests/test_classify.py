@@ -2436,3 +2436,12 @@ def test_a_startup_banner_with_no_turn_under_it_is_fresh():
                 r = classify(_pane(tool), f"{VISIBLE_SCREEN}\n{shown}",
                              _llm({"tool": tool, "activity": "idle", **said}))
                 assert (r.get("fresh"), r.get("resumable")) == want, (tool, said, shown)
+
+
+def test_agy_s_own_run_state_reaches_the_model_on_agy_panes_only():
+    sent = []
+    for cmd, live in (("agy", True), ("agy", False), ("agy", None), ("codex", True)):
+        classify(_pane(cmd), "> \n", llm_fn=lambda _s, text: sent.append(text) or {},
+                 turn_live=live)
+    facts = [text.partition("]")[0].partition("; ")[2] for text in sent]
+    assert facts == ["agy run state is 'running'", "agy run state is 'idle'", "", ""]
