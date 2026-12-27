@@ -303,7 +303,8 @@ def session_env(repo: str) -> dict[str, str]:
     if not tmux.server_running():
         return tmux.server_env()
     there = live.session_for(tmux.list_panes(), repo, home(repo))
-    return {**tmux.show_env(fresh=True), **tmux.show_env(there, fresh=True)}
+    env = {**tmux.show_env(fresh=True), **tmux.show_env(there, fresh=True)}
+    return env | ({"PATH": tmux.widened(env["PATH"])} if "PATH" in env else {})
 
 
 def starts_on(repo: str, env: dict[str, str] | None = None) -> dict[str, str]:
