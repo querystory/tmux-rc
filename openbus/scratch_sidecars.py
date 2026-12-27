@@ -222,7 +222,8 @@ def serving(root: Path, web: Path):
 
 
 def _thumbnail(root: Path, url: str, item: dict) -> None:
-    if (*_version(item), "shot") in item["asks"]:
+    if (*_version(item), "shot") in item["asks"] and _version(item) not in _done:  # a job queued
+        # again after an archive and Undo, shot already
         item["made"] = shoot(url, root / item["name"] / "thumb.webp", root, item["updated"],
                              item["inode"])
 

@@ -341,6 +341,26 @@ def test_a_description_made_without_a_browser_leaves_the_shot_to_ask(tmp_path, m
     assert done == ["said", "shot"]
 
 
+def test_a_shot_queued_across_an_archive_and_undo_is_taken_once(tmp_path, monkeypatch):
+    shots, gate = [], __import__("threading").Event()
+    monkeypatch.setattr(S, "_tried", set())
+    monkeypatch.setattr(S, "_done", set())
+    monkeypatch.setattr(S, "browser", lambda: "/bundled/shell")
+    monkeypatch.setattr(S, "shoot", lambda url, *_a, **_k: gate.wait(30) and shots.append(url))
+    monkeypatch.setattr(S, "describe", lambda *_: None)
+    _page(tmp_path, "a")
+    S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path))  # a's shot holds the worker
+    _page(tmp_path, "b")
+    S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path))  # b's waits behind it
+    for action in ("archive", "unarchive"):
+        S.forget(scratch.act(tmp_path, action, ["b"]))
+    S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path))  # b again, as the gallery asks
+    gate.set()
+    while (worker := S._worker) is not None:
+        worker.join()
+    assert sorted(u.rstrip("/").rpartition("/")[2] for u in shots) == ["a", "b"]
+
+
 def test_a_worker_that_cannot_serve_lets_the_next_listing_start_another(tmp_path, monkeypatch):
     said = []
     monkeypatch.setattr(S, "_tried", set())

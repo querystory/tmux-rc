@@ -358,8 +358,8 @@ print(int("Saved" in first), int("Fresh" in c.get("/scratch/").text),
 
 def test_a_restart_serves_the_gallery_saved_until_it_is_drawn(tmp_path):
     # The first visit after a restart gets the page last drawn at once, not drawn on it; the
-    # keeper's first draw replaces it and the open copy's check sees a change. Under another
-    # tmux server (its cards' panes are others) or with scratch elsewhere, none of it shows.
+    # keeper's first draw replaces it and the open copy's check sees a change. Once a pane it
+    # links is gone (its id may be another's) or with scratch elsewhere, none of it shows.
     page = tmp_path / "scratch" / "page"
     page.mkdir(parents=True)
     (page / "index.html").write_text("<title>Saved</title>")
@@ -369,8 +369,8 @@ def test_a_restart_serves_the_gallery_saved_until_it_is_drawn(tmp_path):
     assert _probe(env, tmp_path, RESTART) == [1, 1, 1]  # Saved: not drawn on the visit
     saved = tmp_path / "state" / "tmux-rc" / "gallery.json"  # the user's alone
     assert saved.stat().st_mode & 0o077 == saved.parent.stat().st_mode & 0o077 == 0
-    other = {k: [*v[:2], "other"] for k, v in json.loads(saved.read_text()).items()}
-    saved.write_text(json.dumps(other))  # its cards' panes in another tmux server
+    other = {k: [*v[:2], {"%999999": "1"}] for k, v in json.loads(saved.read_text()).items()}
+    saved.write_text(json.dumps(other))  # a pane it links is gone (tmux restarted, say)
     (page / "index.html").write_text("<title>Saved</title>")
     assert _probe(env, tmp_path, RESTART) == [1, 0, 0]
     (tmp_path / "other").mkdir()
