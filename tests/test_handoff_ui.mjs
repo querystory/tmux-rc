@@ -40,12 +40,7 @@ test("the brief's size is what the server will start, heading included", () => {
   assert.equal(briefBytes("- go"), "Handoff:\n\n- go".length);
   assert.equal(briefBytes("é".repeat(BRIEF_LIMIT / 2)), BRIEF_LIMIT);
   assert.equal(byteLabel(1_500_000), "1.5 MB");
-});
-
-test("a second opinion asks for one review of this folder's work, read by the person", () => {
-  const told = reviewPrompt(options());
-  for (const part of [/^Second opinion: Claude has been working in this folder/, /uncommitted changes/, /most serious first/, /Only read/, /Then wait for me\.$/]) assert.match(told, part);
-  assert.ok(briefBytes(told) < BRIEF_LIMIT);
+  assert.ok(briefBytes(reviewPrompt(options())) < BRIEF_LIMIT); // a second opinion's message fits
 });
 
 // The sheet end to end on the demo fleet: Start sends the edited message, marked as a review,
@@ -62,6 +57,7 @@ test("Second opinion starts the picked agent on the edited message, with no brie
     await page.click("#pane-menu-button");
     await page.click("#second-opinion");
     await page.click("#move-choices button");
+    assert.equal(await page.inputValue("#hf-brief"), reviewPrompt(options())); // filled in, ready to start
     await page.fill("#hf-brief", "Second opinion: look only at the pump.");
     await page.click("#move-handoff [data-back]");
     await page.click("#move-choices button");

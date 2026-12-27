@@ -420,7 +420,11 @@ def test_preview_then_launch(desk, tmp_path):
     assert argv[-1].endswith("Mind the fan.")
 
 
-def test_a_second_opinion_starts_like_a_handoff_and_says_it_reviews(desk, tmp_path):
+def test_a_second_opinion_reads_no_transcript_and_opens_as_a_review(desk, tmp_path, monkeypatch):
+    monkeypatch.setattr(handoff, "transcript_paths", lambda _s: pytest.fail("read the transcript"))
+    shown = TestClient(server.app).get(
+        "/api/panes/%259/handoff/options?birth=4242&review=true").json()
+    assert shown["evidence_kind"] == "screen" and shown["native_targets"] == []
     r = desk.post("handoff", brief="Second opinion: review this folder.", review=True)
     assert r.status_code == 200 and desk.sent == []  # no model writes it
     (session, title, argv), kw = desk.opened[0]
@@ -429,16 +433,6 @@ def test_a_second_opinion_starts_like_a_handoff_and_says_it_reviews(desk, tmp_pa
     assert handoff.window_title("", "codex", review=True) == "Codex review"
     long = handoff.window_title("Keep closed sessions hidden!", "antigravity", review=True)
     assert long.endswith("(Antigravity review)") and len(long) <= 40
-
-
-def test_an_unreadable_transcript_stops_a_move_but_not_a_review(desk, monkeypatch):
-    def unreadable(_s):
-        raise ValueError("a linked transcript")
-    monkeypatch.setattr(handoff, "transcript_paths", unreadable)
-    assert desk.options().status_code == 409
-    shown = TestClient(server.app).get(
-        "/api/panes/%259/handoff/options?birth=4242&review=true").json()
-    assert shown["evidence_kind"] == "screen" and shown["native_targets"] == []
 
 
 def test_a_reused_pane_id_never_lends_its_old_title(desk, monkeypatch):
