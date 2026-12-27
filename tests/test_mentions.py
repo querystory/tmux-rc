@@ -9,6 +9,7 @@ import time
 import pytest
 
 from openbus import mentions, server, tmux
+from tests.helpers import executable, until
 from tests.test_new_session import sock  # noqa: F401  (a fixture: a private tmux socket)
 
 OLD = time.time() - 3600  # long past QUIET
@@ -204,20 +205,16 @@ def test_the_window_runs_the_configured_agent_on_the_request_unparsed(sock, tmp_
     with the request as one argument, whatever shell syntax the request holds."""
     folder, got = tmp_path / "notes", tmp_path / "got"
     folder.mkdir()
-    agent = tmp_path / "agent"
-    agent.write_text(f'#!/bin/sh\nprintf "%s|%s|%s" "$#" "$PWD" "$2" > {got}.tmp\n'
-                     f"mv {got}.tmp {got}\nexec sleep 30\n")
-    agent.chmod(0o755)
+    agent = executable(tmp_path / "agent",
+                       f'#!/bin/sh\nprintf "%s|%s|%s" "$#" "$PWD" "$2" > {got}.tmp\n'
+                       f"mv {got}.tmp {got}\nexec sleep 30\n")
     watcher = mentions.Mentions(str(folder), tmp_path / "mentions.json",
                                 lambda: [{"icon": "claude", "command": f"{agent} --flag"}])
     assert watcher.poll() == []
     request = 'prune "$(touch pwned)"; `touch pwned` && touch pwned #{pane_id}'
     note(folder, "trees.md", f"@claude {request}\n")
     assert len(watcher.poll()) == 1
-    for _ in range(100):
-        if got.exists():
-            break
-        time.sleep(0.05)
+    until(got.exists)
     count, cwd, prompt = got.read_text().split("|", 2)
     assert (count, cwd) == ("2", str(folder))  # --flag and the prompt
     assert prompt == mentions.PROMPT.format(file="trees.md", request=request)

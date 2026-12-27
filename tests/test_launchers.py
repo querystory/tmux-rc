@@ -12,12 +12,23 @@ from fastapi.testclient import TestClient
 
 import openbus.server as S
 import openbus.tmux as T
+from tests.helpers import executable
 
 DEFAULT_LABELS = [e["label"] for e in S._DEFAULT_LAUNCHERS]
 
 
-def test_default_launchers(monkeypatch):
+@pytest.fixture(autouse=True)
+def _default_launchers_in_one_session(monkeypatch):
     monkeypatch.delenv("TMUXRC_LAUNCHERS", raising=False)
+    pane = T.Pane("work", "1", "w", "0", "%9", "bash", "t")
+    monkeypatch.setattr(T, "list_panes", lambda: [pane])
+
+
+def _configure(monkeypatch, *entries):
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(entries))
+
+
+def test_default_launchers(monkeypatch):
     labels = [e["label"] for e in S._launchers()]
     assert labels == [
         "Claude", "Codex", "OpenCode", "omp", "Freehand", "Gemini", "Antigravity",
@@ -26,15 +37,15 @@ def test_default_launchers(monkeypatch):
 
 
 def test_launchers_inline_json_override(monkeypatch):
-    cfg = [
+    _configure(
+        monkeypatch,
         {"label": "Claude (Fable)", "command": "claude --model fable", "icon": "claude"},
         {
             "label": "Claude (Bedrock)",
             "command": "CLAUDE_CODE_USE_BEDROCK=1 claude",
             "icon": "claude",
         },
-    ]
-    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(cfg))
+    )
     got = [e for e in S._launchers() if not e.get("auto")]  # known agents follow, by default
     assert [e["label"] for e in got] == ["Claude (Fable)", "Claude (Bedrock)"]
     assert got[0]["command"] == "claude --model fable"
@@ -61,21 +72,17 @@ def test_one_malformed_launcher_falls_the_whole_list_back(monkeypatch):
     to the config, where the warning is already waiting in the log. The Live model table
     needs the same rule for a stronger reason (a mis-parsed entry must never be offered at
     a made-up price), and one rule for both is one thing to know."""
-    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([
+    _configure(
+        monkeypatch,
         {"label": "Good", "command": "claude"},
         {"label": "Broken"},  # no command
-    ]))
+    )
     assert [e["label"] for e in S._launchers()] == DEFAULT_LABELS
 
 
 def test_launcher_models_as_a_string_falls_back(monkeypatch):
-    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(
-        [{"label": "Mine", "command": "claude", "models": "large"}]))
+    _configure(monkeypatch, {"label": "Mine", "command": "claude", "models": "large"})
     assert [e["label"] for e in S._launchers()] == DEFAULT_LABELS
-
-
-def _fake_pane(session="work"):
-    return T.Pane(session, "1", "w", "0", "%9", "bash", "t")
 
 
 # The default launchers are real agent binaries, and the pre-flight check in
@@ -114,14 +121,19 @@ def _pin_tmux_path(monkeypatch):
     monkeypatch.setattr(T, "server_path", lambda: NO_PATH)
 
 
+def _launch(launcher, session="work"):
+    return TestClient(S.app).post("/api/windows", json={"session": session, "launcher": launcher})
+
+
+def _offered():
+    return TestClient(S.app).get("/api/launchers").json()["launchers"]
+
+
 def test_new_window_runs_configured_command(monkeypatch):
-    monkeypatch.delenv("TMUXRC_LAUNCHERS", raising=False)
     _resolves(monkeypatch)
-    monkeypatch.setattr(T, "list_panes", lambda: [_fake_pane()])
     calls = []
     monkeypatch.setattr(T, "_run", lambda argv: (calls.append(argv), "%42")[1])
-    client = TestClient(S.app)
-    r = client.post("/api/windows", json={"session": "work", "launcher": "Claude"})
+    r = _launch("Claude")
     assert r.status_code == 200 and r.json()["pane_id"] == "%42"
     argv = next(a for a in calls if a[0] == "new-window")
     assert "-d" in argv
@@ -131,27 +143,19 @@ def test_new_window_runs_configured_command(monkeypatch):
 
 
 def test_new_window_refuses_unknown_launcher(monkeypatch):
-    monkeypatch.delenv("TMUXRC_LAUNCHERS", raising=False)
-    monkeypatch.setattr(T, "list_panes", lambda: [_fake_pane()])
     _never_runs(monkeypatch)
-    client = TestClient(S.app)
-    r = client.post("/api/windows", json={"session": "work", "launcher": "rm -rf /"})
+    r = _launch("rm -rf /")
     assert r.status_code == 404
 
 
 def test_new_window_refuses_unknown_session(monkeypatch):
-    monkeypatch.delenv("TMUXRC_LAUNCHERS", raising=False)
-    monkeypatch.setattr(T, "list_panes", lambda: [_fake_pane("work")])
-    client = TestClient(S.app)
-    r = client.post("/api/windows", json={"session": "nope", "launcher": "Claude"})
+    r = _launch("Claude", "nope")
     assert r.status_code == 404
 
 
 def test_launchers_endpoint_omits_commands(monkeypatch):
-    monkeypatch.delenv("TMUXRC_LAUNCHERS", raising=False)
     _resolves(monkeypatch)
-    client = TestClient(S.app)
-    got = client.get("/api/launchers").json()["launchers"]
+    got = _offered()
     # never "command"
     assert got and all(set(e) - {"solo"} == {"label", "icon", "provider"} for e in got)
 
@@ -162,13 +166,10 @@ def test_launchers_endpoint_omits_commands(monkeypatch):
 
 
 def test_new_window_refuses_command_not_on_path(monkeypatch):
-    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(
-        [{"label": "Codex", "command": "codex --yolo", "icon": "codex"}]))
-    monkeypatch.setattr(T, "list_panes", lambda: [_fake_pane()])
+    _configure(monkeypatch, {"label": "Codex", "command": "codex --yolo", "icon": "codex"})
     monkeypatch.setattr(S.shutil, "which", lambda c, path=None: None)
     _never_runs(monkeypatch)
-    client = TestClient(S.app)
-    r = client.post("/api/windows", json={"session": "work", "launcher": "Codex"})
+    r = _launch("Codex")
     assert r.status_code == 400
     assert "codex" in r.json()["detail"] and "PATH" in r.json()["detail"]
 
@@ -177,16 +178,13 @@ def test_new_window_refuses_command_not_on_path(monkeypatch):
 # opened from a login shell can run a launcher the daemon cannot even find. Refusing on
 # the daemon's list alone would block exactly the commands this feature exists to serve.
 def test_new_window_allows_a_command_only_tmux_can_find(monkeypatch):
-    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(
-        [{"label": "Codex", "command": "codex", "icon": "codex"}]))
-    monkeypatch.setattr(T, "list_panes", lambda: [_fake_pane()])
+    _configure(monkeypatch, {"label": "Codex", "command": "codex", "icon": "codex"})
     monkeypatch.setattr(T, "server_path", lambda: "/opt/agents/bin")
     monkeypatch.setattr(S.shutil, "which",
                         lambda c, path=None: "/opt/agents/bin/codex" if path else None)
     opened = []
     monkeypatch.setattr(T, "_run", lambda argv: (opened.append(argv), "%7")[1])
-    client = TestClient(S.app)
-    r = client.post("/api/windows", json={"session": "work", "launcher": "Codex"})
+    r = _launch("Codex")
     assert r.status_code == 200 and opened, "a launcher tmux can run must not be refused"
 
 
@@ -194,40 +192,30 @@ def test_new_window_allows_a_command_when_tmux_cannot_say(monkeypatch):
     """No server yet, a wedged one, an old tmux: then half the answer is known, and half
     the answer is the daemon's PATH alone — the thing that was wrong before. A launcher
     must not be refused on it."""
-    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(
-        [{"label": "Codex", "command": "codex", "icon": "codex"}]))
-    monkeypatch.setattr(T, "list_panes", lambda: [_fake_pane()])
+    _configure(monkeypatch, {"label": "Codex", "command": "codex", "icon": "codex"})
     monkeypatch.setattr(T, "server_path", lambda: None)
     monkeypatch.setattr(S.shutil, "which", lambda c, path=None: None)
     monkeypatch.setattr(T, "_run", lambda argv: "%7")
-    client = TestClient(S.app)
-    r = client.post("/api/windows", json={"session": "work", "launcher": "Codex"})
+    r = _launch("Codex")
     assert r.status_code == 200
-    assert "unavailable" not in client.get("/api/launchers").json()["launchers"][0]
+    assert "unavailable" not in _offered()[0]
 
 
 def test_launchers_endpoint_reads_the_tmux_path_once(monkeypatch):
     """Several entries, one tmux call: it is the same answer for all of them, and this
     endpoint is now re-read every time a menu opens."""
-    monkeypatch.delenv("TMUXRC_LAUNCHERS", raising=False)
     monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c)
     calls = []
     monkeypatch.setattr(T, "server_path", lambda: (calls.append(1), "/opt/bin")[1])
-    client = TestClient(S.app)
-    assert len(client.get("/api/launchers").json()["launchers"]) == len(DEFAULT_LABELS)
+    assert len(_offered()) == len(DEFAULT_LABELS)
     assert len(calls) == 1
 
 
 def test_new_window_allows_absolute_path_that_exists(monkeypatch, tmp_path):
-    exe = tmp_path / "codex"
-    exe.write_text("#!/bin/sh\n")
-    exe.chmod(0o755)
-    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(
-        [{"label": "Codex", "command": f"{exe} --yolo"}]))
-    monkeypatch.setattr(T, "list_panes", lambda: [_fake_pane()])
+    exe = executable(tmp_path / "codex", "#!/bin/sh\n")
+    _configure(monkeypatch, {"label": "Codex", "command": f"{exe} --yolo"})
     monkeypatch.setattr(T, "_run", lambda argv: "%7")
-    client = TestClient(S.app)
-    r = client.post("/api/windows", json={"session": "work", "launcher": "Codex"})
+    r = _launch("Codex")
     assert r.status_code == 200 and r.json()["pane_id"] == "%7"
 
 
@@ -284,16 +272,13 @@ def test_unavailable_judges_argv0_despite_ordinary_arguments():
 def test_new_window_wakes_the_watcher_for_the_pane_it_made(monkeypatch):
     """The latency half of this: without the wake the new pane waits out a poll interval
     before anything publishes it, which is the delay the endpoint exists to remove."""
-    monkeypatch.delenv("TMUXRC_LAUNCHERS", raising=False)
     _resolves(monkeypatch)
-    monkeypatch.setattr(T, "list_panes", lambda: [_fake_pane()])
     monkeypatch.setattr(T, "_run", lambda argv: "%42")
     asked = []
     S.app.state.watcher = type(
         "W", (), {"request_reparse": lambda self, pane_id: asked.append(pane_id)})()
     try:
-        client = TestClient(S.app)
-        r = client.post("/api/windows", json={"session": "work", "launcher": "Claude"})
+        r = _launch("Claude")
         assert r.status_code == 200
         assert asked == ["%42"]  # the id just created, not the one the user was on
     finally:
@@ -303,13 +288,10 @@ def test_new_window_wakes_the_watcher_for_the_pane_it_made(monkeypatch):
 def test_new_window_succeeds_with_no_watcher_running(monkeypatch):
     """The window already exists by then, so a watcher that isn't up must not turn a
     success into a 500 — the next ordinary tick finds the pane regardless."""
-    monkeypatch.delenv("TMUXRC_LAUNCHERS", raising=False)
     _resolves(monkeypatch)
-    monkeypatch.setattr(T, "list_panes", lambda: [_fake_pane()])
     monkeypatch.setattr(T, "_run", lambda argv: "%42")
     assert getattr(S.app.state, "watcher", None) is None
-    client = TestClient(S.app)
-    r = client.post("/api/windows", json={"session": "work", "launcher": "Claude"})
+    r = _launch("Claude")
     assert r.status_code == 200 and r.json()["pane_id"] == "%42"
 
 
@@ -325,9 +307,7 @@ def test_unavailable_distinguishes_a_bad_path_from_a_bad_name(tmp_path):
 def test_unavailable_expands_tilde(monkeypatch, tmp_path):
     # `~/.nvm/.../codex` is the escape hatch the error message itself recommends, so it
     # has to be the one the check can actually resolve. shlex/which do no expansion.
-    exe = tmp_path / "codex"
-    exe.write_text("#!/bin/sh\n")
-    exe.chmod(0o755)
+    executable(tmp_path / "codex", "#!/bin/sh\n")
     monkeypatch.setenv("HOME", str(tmp_path))
     assert unavailable("~/codex --yolo") is None
     why = unavailable("~/absent")
@@ -338,12 +318,12 @@ def test_unavailable_expands_tilde(monkeypatch, tmp_path):
 
 
 def test_launchers_endpoint_flags_unavailable(monkeypatch):
-    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([
+    _configure(
+        monkeypatch,
         {"label": "Claude", "command": "sh", "icon": "claude"},
         {"label": "Codex", "command": "no-such-command-xyz", "icon": "codex"},
-    ]))
-    client = TestClient(S.app)
-    got = client.get("/api/launchers").json()["launchers"]
+    )
+    got = _offered()
     assert [e["label"] for e in got[:2]] == ["Claude", "Codex"]  # never hidden
     assert "unavailable" not in got[0]
     assert "no-such-command-xyz" in got[1]["unavailable"]

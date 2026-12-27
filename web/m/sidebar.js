@@ -228,18 +228,9 @@ export function setupSidebar(ctx) {
     };
   }
   function updateRow(node, { p, g, card }) {
-    node._p = p;
-    ctx.paneLink(node.firstChild, p.pane_id);
-    markEnding(node, p);
+    markPane(node, p, node.firstChild);
     node.classList.toggle("need", ctx.asks(p));
-    node.classList.toggle("outside", ctx.outside(p)); // needs you, shown though the filter leaves it out
-    // On the card for its styling and on its link, which is what assistive tech lands on.
-    for (const el of [node, node.firstChild]) {
-      if (p.pane_id === ctx.active()) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
-    }
-    const img = node.querySelector("img");
-    img.alt = p.tool || "tmux";
-    markWorking(img, p, ctx.logos);
+    node.querySelector("img").alt = p.tool || "tmux";
     // By state the session is context; by session it is the group heading already.
     text(node.querySelector("b"), paneName(p));
     text(node.querySelector(".s"), (!bySession() || g.icon) && sessionOf(p) ? ` · ${sessionOf(p)}` : "");
@@ -271,8 +262,9 @@ export function setupSidebar(ctx) {
     const offers = ctx.offers(p).slice(0, 1).flatMap((offer) => ["text", "send", "copy"].map((part) => ({ offer, part, option: offer, index: -1 })));
     const snoozed = isSnoozed(p);
     const tail = answered ? [{ note: answered.note }] : snoozed ? [{ wake: true }, { snooze: true }] : needsYou(p) ? [{ reply: true }, { snooze: true }] : [];
-    const items = [...(link ? [{ link }] : []), ...options, ...offers, ...tail];
-    reconcile(node.querySelector(".sb-replies"), items, (o) => o.note != null ? "note" : o.reply ? "reply" : o.snooze ? "snooze" : o.wake ? "wake" : o.link ? `link:${o.link.href}` : o.part ? `${o.part}:${o.offer}` : `${o.index}:${o.option}`, (o) => {
+    const items = [...(link ? [{ link }] : []), ...options, ...offers, ...(tail[1] ? [{ tail }] : tail)];
+    const paint = (box, items) => reconcile(box, items, (o) => o.tail ? "tail" : o.note != null ? "note" : o.reply ? "reply" : o.snooze ? "snooze" : o.wake ? "wake" : o.link ? `link:${o.link.href}` : o.part ? `${o.part}:${o.offer}` : `${o.index}:${o.option}`, (o) => {
+      if (o.tail) return Object.assign(document.createElement("span"), { className: "sb-tail" });
       if (o.note != null) return Object.assign(document.createElement("span"), { className: "sb-note", role: "status" });
       if (o.part === "text") return Object.assign(document.createElement("code"), { className: "sb-offer" });
       if (o.link) return ctx.linkPair(o.link.href);
@@ -281,6 +273,7 @@ export function setupSidebar(ctx) {
       button.onclick = () => o.reply ? openReply(node._p.pane_id, node._p.secret) : o.snooze ? ctx.snooze(node._p.pane_id) : o.wake ? ctx.wake(node._p.pane_id) : o.part === "copy" ? ctx.copy(o.offer) : ctx.answer(node._p.pane_id, o.option, o.index, !!o.part || !!o.offer);
       return button;
     }, (el, o) => {
+      if (o.tail) return paint(el, o.tail);
       if (o.note != null) return text(el, o.note);
       if (o.part === "text") return text(el, o.offer);
       if (o.link) { text(el.firstChild, `${o.link.text || "Open link"} ↗`); el.firstChild.title = o.link.href; return; }
@@ -292,6 +285,7 @@ export function setupSidebar(ctx) {
       block(el, o.part === "copy" || o.snooze || o.wake ? "" : answered?.note || sendBlock({ sending: ctx.sending() }));
       el.classList.toggle("picked", !o.reply && !o.snooze && !o.wake && o.part !== "copy" && ctx.picked(p, o));
     });
+    paint(node.querySelector(".sb-replies"), items);
     const form = node.querySelector(".sb-compose"); // a secret pane's draft: see app.js pruneDrafts
     form.hidden = replyTo !== p.pane_id || !!p.secret;
     if (form.hidden) return form.querySelector("#side-reply")?.remove();
@@ -326,18 +320,25 @@ export function setupSidebar(ctx) {
       b.innerHTML = '<span class="sb-logo"><img alt=""></span><span class="sb-acct"></span>';
       return b;
     }, (b, p) => {
-      b._p = p;
-      ctx.paneLink(b, p.pane_id);
-      markEnding(b, p);
+      markPane(b, p, b);
       const agents = subagentCount(p);
       b.ariaLabel = `${[sessionOf(p), paneName(p)].filter(Boolean).join(" / ")}${agents ? `, ${agents} sub-agent${agents === 1 ? "" : "s"} working` : ""}${ctx.outside(p) ? ", outside filter" : ""}`;
       b.classList.toggle("need", ctx.asks(p));
       b.dataset.state = ctx.asks(p) ? "need" : isRunning(p) ? "run" : "";
-      b.classList.toggle("outside", ctx.outside(p));
-      if (p.pane_id === ctx.active()) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
-      markWorking(b.querySelector("img"), p, ctx.logos);
       ctx.html(b.lastChild, ctx.badge(p.pane_id));
     });
+  }
+  // What a row, a card and a rail icon all show of pane `p`; `link` is the part that opens it.
+  function markPane(node, p, link) {
+    node._p = p;
+    ctx.paneLink(link, p.pane_id);
+    markEnding(node, p);
+    node.classList.toggle("outside", ctx.outside(p)); // needs you, shown though the filter leaves it out
+    // On the card for its styling and on its link, which is what assistive tech lands on.
+    for (const el of [node, link]) {
+      if (p.pane_id === ctx.active()) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
+    }
+    markWorking(node.querySelector("img"), p, ctx.logos);
   }
 
   // The hover card: what the pane overview would tell you, from the same /api/state record
@@ -354,7 +355,7 @@ export function setupSidebar(ctx) {
     markWorking($c("img"), p, ctx.logos);
     text($c("b"), paneName(p));
     text($c(".h small"), [p.tool, p.model].filter(Boolean).join(" · "));
-    text($c(".w"), [sessionOf(p), p.window_name, p.window_index !== "" && p.window_index != null ? `Window ${p.window_index}` : "", p.pane_id].filter(Boolean).join(" / "));
+    text($c(".w"), [sessionOf(p), p.window_name, p.pane_id].filter(Boolean).join(" / "));
     ctx.html($c(".sb-acct"), ctx.badge(p.pane_id));
     $c(".badge").className = `badge ${ctx.badgeOf(p).cls}`;
     text($c(".badge"), [ctx.badgeOf(p).label, since(p)].filter(Boolean).join(" · "));

@@ -22,7 +22,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
@@ -37,6 +37,7 @@ from .history import snoozed
 logger = logging.getLogger(__name__)
 
 SETTLE_SECONDS = 5.0
+TICK_SECONDS = 1.0  # the loops' beat: every step runs a whole number of ticks apart
 RATE_WINDOW_SECONDS = 15 * 60.0
 RATE_MAX = 3
 NONCE_SECONDS = 10 * 60.0
@@ -181,10 +182,7 @@ class PushStore:
             os.replace(name, self.path)
             os.chmod(self.path, 0o600)
         except Exception:
-            try:
-                os.unlink(name)
-            except FileNotFoundError:
-                pass
+            Path(name).unlink(missing_ok=True)
             raise
 
     def keys(self) -> tuple[str, str]:
@@ -299,17 +297,10 @@ class PushSender:
             if self._closed:
                 return
             self._closed = True
-            try:
-                self._queue.put_nowait(None)
-            except queue.Full:
-                try:
+            if self._queue.full():  # room for the end: only this lock's holder ever adds
+                with suppress(queue.Empty):
                     self._queue.get_nowait()
-                except queue.Empty:
-                    pass
-                try:
-                    self._queue.put_nowait(None)
-                except queue.Full:
-                    return
+            self._queue.put_nowait(None)
         self._thread.join(timeout=2)
 
     def _run(self) -> None:
@@ -368,14 +359,10 @@ def renderable_options(question: dict) -> list[tuple[int, str]]:
     options = question.get("options")
     if not isinstance(options, list):
         return []
-    out = []
-    for index, option in enumerate(options):
-        # The row the model marks as opening the agent's own free-text field is left to
-        # the composer, which is always there.
-        if not isinstance(option, str) or not option.strip() or index == question.get("free_text"):
-            continue
-        out.append((index, option))
-    return out
+    # The row the model marks as opening the agent's own free-text field is left to the
+    # composer, which is always there.
+    return [(index, option) for index, option in enumerate(options)
+            if isinstance(option, str) and option.strip() and index != question.get("free_text")]
 
 
 def _same_ask(held: tuple, same: tuple, same_screen: bool) -> bool:
@@ -598,7 +585,8 @@ def _stamp(log: deque, entry: dict) -> None:
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
                  wall_clock=time.time, sender=None, scratch: Path | None = None,
-                 shoot=lambda _item: None, settled=lambda _item: None, recent=list):
+                 scratch_index=None, shoot=lambda _item: None,
+                 settled=lambda _item: None, recent=list):
         self.watcher = watcher
         self.store = store or PushStore()
         self.sender = sender or PushSender(self.store)
@@ -618,10 +606,12 @@ class PushManager:
         self._stopping = threading.Event()
         self._tasks: list[asyncio.Task] = []
         self.scratch = scratch  # the scratch dir whose pending pages notify as they land
+        self.scratch_index = scratch_index  # live ScratchIndex when watching; None falls back
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
         self.settled = settled  # told of every folder seen whole after a change, news or not
-        self._mtimes: dict[str, tuple] | None = None
-        self._published: dict[str, int] = {}  # a published folder's files, as last read
+        self._mtimes: dict[str, tuple | int] | None = None
+        self._revs_indexed = False
+        self._published: dict[str, tuple] = {}  # a published folder's files and card metadata
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
         self._done: set[tuple[str, int]] = set()
@@ -642,10 +632,8 @@ class PushManager:
         self._stopping.set()
         for task in self._tasks:
             task.cancel()
-            try:
+            with suppress(asyncio.CancelledError):
                 await task
-            except asyncio.CancelledError:
-                pass
         self.sender.close()
 
     def subscribe(self, subscription: dict, origin: str | None = None) -> None:
@@ -692,7 +680,7 @@ class PushManager:
     async def _loop(self, *steps: tuple) -> None:
         """Each (step, every n seconds) in turn, those after one not due skipped too."""
         for tick in itertools.count():
-            await asyncio.sleep(1)
+            await asyncio.sleep(TICK_SECONDS)
             for step, every in steps:
                 if tick % every:
                     break
@@ -725,9 +713,18 @@ class PushManager:
         now = self.clock()
         if not self.scratch:
             return
-        seen, self._mtimes = self._mtimes, {  # a meta.json finished in place: the folder's alone
-            e.name: (e.stat(follow_symlinks=False).st_mtime_ns, _mtime(Path(e.path, "meta.json")))
-            for e in os.scandir(self.scratch)}
+        revs = self.scratch_index.revisions() if self.scratch_index else None
+        indexed = revs is not None
+        if indexed:
+            seen, self._mtimes = self._mtimes, revs
+        else:
+            # a meta.json finished in place: the folder's mtime alone wouldn't move
+            seen, self._mtimes = self._mtimes, {
+                e.name: (e.stat(follow_symlinks=False).st_mtime_ns,
+                         _mtime(Path(e.path, "meta.json")))
+                for e in os.scandir(self.scratch)}
+        switched = seen is not None and indexed != self._revs_indexed
+        self._revs_indexed = indexed
         # Removed: forgotten.
         self._waiting = {k: v for k, v in self._waiting.items() if k[0] in self._mtimes}
         self._done = {k for k in self._done if k[0] in self._mtimes}
@@ -737,18 +734,31 @@ class PushManager:
         # in time alone that no mtime shows. And a published one: a file changed in place, or
         # below its top, changes neither its folder's mtime nor its meta.json.
         waiting = {name for (name, _), verb in self._waiting.items() if verb == "Updated"}
+        # On a scan-mode switch (disk <-> index), recheck every existing folder once so a
+        # brand-new or half-written page that finished across the switch is never missed.
+        # _done still deduplicates push alerts, while opted-in non-updating pages are
+        # deliberately re-checked once via settled() so any atomic same-mtime replacement
+        # made before the watcher attached is still synced.
         for name in [n for n, at in self._mtimes.items()
-                     if (seen or {}).get(n) != at or n in waiting or n in self._published]:
-            item = scratch.read(self.scratch, self.scratch / name)
+                     if switched or seen is None or seen.get(n) != at
+                     or n in waiting or n in self._published]:
+            item = (self.scratch_index.get(name) if indexed
+                    else scratch.read(self.scratch, self.scratch / name))
             key = item and (name, item["inode"])
+            published = item and (item["listing"], item["title"], item["description"],
+                                  item["publish"])
             was = self._published.get(name)  # kept through a read that failed
             if item and item["publish"]:
-                self._published[name] = item["listing"]
+                self._published[name] = published
             elif item:
                 self._published.pop(name, None)
+            changed = (seen is None or seen.get(name) != self._mtimes[name]
+                       if not switched else (
+                           name not in seen or key in self._waiting
+                           or bool(item and item["publish"])))
             if item and not (item["pending"] or item["revising"]) and (
-                    (seen or {}).get(name) != self._mtimes[name] or item["publish_failed"]
-                    or was not in (None, item["listing"])):
+                    changed or item["publish_failed"]
+                    or (item["publish"] and was != published)):
                 self.settled(item)  # its published copy follows (scratch_publish.ready), or
                 # a failed one is tried again (when its backoff allows)
             if item:  # a folder replaced under its name: the old one's wait is over

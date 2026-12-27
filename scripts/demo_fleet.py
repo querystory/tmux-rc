@@ -498,6 +498,21 @@ PULLS = [
      {"code": [18, 5], "tests": [44, 0]}),
 ]
 
+# What each says the user will notice, its description's opening sentence (pr_export.summary).
+PULL_SUMMARY = {
+    398: "Cancelling an order now asks the shopper why, and the reason shows on the order.",
+    388: "The database keeps a snapshot a day for a week, so a bad deploy can be rolled back.",
+    412: "Checkout is one page instead of four, with the total always in view.",
+    413: "Support can refund part of an order, not only all of it.",
+    81: "The refund guide explains each state a refund can be in.",
+    377: "The old search box is gone; the new one is the only search.",
+    401: "A returning shopper's last shipping address is filled in for them.",
+    414: "The order page gets a Refund button for orders that can still be refunded."}
+
+
+# The one the user held, with why: the merge nudge leaves it out of its batch.
+PULL_HELD = ("example-org/shop-web", 412, f"{412:040x}", "Split the address step into its own PR")
+
 
 # What reviews say some of them do, (word, reason) in pr_export.IMPACT's order, and their shots.
 PULL_IMPACT = {
@@ -542,7 +557,7 @@ def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
     """What GET /api/prs answers, with the words its `states` have."""
     return {"prs": [{
         "repo": f"example-org/{repo}", "number": n, "title": title, "state": state, "why": why,
-        "url": f"https://{ORG}/{repo}/pull/{n}", "size": size,
+        "summary": PULL_SUMMARY.get(n, ""), "url": f"https://{ORG}/{repo}/pull/{n}", "size": size,
         "files": len(PULL_FILES.get(n, size)),
         "areas": ["src", "tests", "docs"][:len(size)], "since": NOW - hours * 3600,
         "group": state if state in ("call", "ready") and pane else "more", "people": ["mara"],
@@ -552,6 +567,8 @@ def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
              *lines] for kind, lines in size.items()], "at": "demo", "head": f"{n:040x}",
         "threads": 0,
         "flags": ["Workflow changed"] if n == 388 else [],
+        "decided": ["Deleted the old step pages outright: nothing else links to them",
+                    "Put the total in a sticky footer, as the cart has it"] if n == 412 else [],
         "impact": {"older": False, "lines": [
             {"name": name, "word": word, "why": why.strip("-")}
             for name, (word, why) in zip(impact, PULL_IMPACT[n], strict=True)]}
@@ -607,19 +624,14 @@ _SHOWCASE = "5d27b9e4"
 WEBSITE = os.environ.get("TMUXRC_DEMO_GRAPH") == "1"
 
 
-def _run_entry(n: int, icon: str, label: str, model: str | None, ran: str, pane: int,
-               cost: str | None = None, run: str = _RUN, repo: str = "shop-api") -> dict:
+def _entry(n: int, icon: str, label: str, model: str | None, ran: str | None, title: str,
+           cost: str | None = None, run: str = _RUN, repo: str = "shop-api") -> dict:
+    """An entry working in the pane of that title."""
+    titles = [line.split("|")[3] for line in ROWS.splitlines()]
     return {"label": label, "icon": icon, "model": model, "ran": ran, "cost": cost,
             "branch": f"side-by-side-{run}-{n}-{icon}",
             "worktree": f"/work/side-by-side/{run}/{repo}-{n}-{icon}",
-            "pane": f"%{pane}", "birth": None, "started": NOW - 1500}
-
-
-def _entry(n: int, icon: str, label: str, model: str | None, ran: str, title: str,
-           *more) -> dict:
-    """An entry working in the pane of that title."""
-    titles = [line.split("|")[3] for line in ROWS.splitlines()]
-    return _run_entry(n, icon, label, model, ran, titles.index(title) + 1, *more)
+            "pane": f"%{titles.index(title) + 1}", "birth": None, "started": NOW - 1500}
 
 
 def side_by_side_runs() -> list[dict]:
@@ -707,9 +719,8 @@ def quick_read() -> dict:
 
 def review(launcher: dict, model: str | None, *, transcripts: bool) -> dict:
     """An agent sent to review them: the fleet's busiest pane stands in for it."""
-    titles = [line.split("|")[3] for line in ROWS.splitlines()]
-    return _run_entry(9, launcher["icon"], launcher["label"], model, None,
-                      titles.index("e2e triage") + 1) | {"transcripts": transcripts}
+    return _entry(9, launcher["icon"], launcher["label"], model, None,
+                  "e2e triage") | {"transcripts": transcripts}
 
 
 def side_by_side_facts(n: int) -> dict:
@@ -832,7 +843,7 @@ def seed_history(history: History) -> History:
     # One transaction: ~28k rows committed (and fsynced) one by one take minutes, long past
     # the demo server's start-up wait. The class's durable connect comes back after.
     db = sqlite3.connect(history.path)
-    history.connect = lambda: nullcontext(db)
+    history.connect = lambda **_: nullcontext(db)
     for i in range(n):
         alive, run, need, walk = _counts(i, n, rng, walk)
         if i in gaps:
@@ -847,9 +858,12 @@ def seed_history(history: History) -> History:
             acts = ["running"] * run + ["waiting"] * need + ["quota_blocked"] * (i % 96 >= 88)
             states = [p | {"activity": acts[k] if k < len(acts) else "idle",
                            "waiting_on": None, "subagents": []} for k, p in enumerate(busy)]
+        # Recorded once, then carried to the step's last heartbeat: what a record every
+        # COVERAGE seconds would leave, without building the same inventory eight times.
         t0 = int(NOW) - (n - 1 - i) * STEP
-        for t in range(t0, min(t0 + STEP, int(NOW) + 1), COVERAGE):
-            history.record(states, "demo", now=t)
+        history.record(states, "demo", now=t0)
+        db.execute("UPDATE snapshot_intervals SET last_seen=? WHERE t=(SELECT max(t) FROM "
+                   "snapshot_intervals)", (range(t0, min(t0 + STEP, int(NOW) + 1), COVERAGE)[-1],))
     db.commit()
     db.close()
     del history.connect
@@ -898,8 +912,7 @@ def seed_usage(usage, two: bool = False):
                     rows.append((tool, name, window, seconds, t,
                                  min(100, round(peak * x ** 1.2)), e))
                     t -= 300 if t > NOW - 8 * 86400 else 3600
-        # "short": what a base tree from before accounts.py labels a meter by.
-        usage.accounts[(tool, name)] = {"homes": [name], "short": PROFILES[name][0], "panes": [
+        usage.accounts[(tool, name)] = {"homes": [name], "panes": [
             p["pane_id"] for p in panes if p["tool"] == tool and p["session"] in sessions],
             "error": "unavailable" if tool in STALE else None}
     usage.history.record_usage(rows)
@@ -1198,8 +1211,9 @@ DIGEST = {
 
 def seed_scratch(root) -> None:
     """Write SCRATCH's folders: each its page (PAGES), its meta.json, and a thumbnail shot
-    through the gallery's own renderer (openbus.scratch_sidecars, served as it serves them).
-    The digest's folder holds its summary too."""
+    through the gallery's own renderer (openbus.scratch_sidecars, served as it serves them),
+    or a blank one when the suite asks (TMUXRC_DEMO_THUMBS=blank, in make test). The
+    digest's folder holds its summary too."""
     from openbus import scratch_sidecars
     from openbus.server import WEB_DIR
 
@@ -1218,6 +1232,9 @@ def seed_scratch(root) -> None:
                 "pane": pane, "created": datetime.fromtimestamp(created, UTC).isoformat(),
                 **dict(zip(["updating"], updating, strict=False)),
                 **SCRATCH_PUBLISHED.get(name, {})}))
-            scratch_sidecars.shoot(f"{url}/{name}/", folder / "thumb.webp", root)
+            if os.environ.get("TMUXRC_DEMO_THUMBS") == "blank":  # the suite's (Makefile)
+                Image.new("RGB", scratch_sidecars.THUMB, "white").save(folder / "thumb.webp")
+            else:
+                scratch_sidecars.shoot(f"{url}/{name}/", folder / "thumb.webp", root)
             for path in folder.iterdir():
                 os.utime(path, (created, changed if path.suffix != ".json" else created))
