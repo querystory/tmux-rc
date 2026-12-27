@@ -14,7 +14,7 @@ import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } f
 import { overscroll, overscrollState, RESIST_PX, IDLE_MS } from "/m/overscroll.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { liveLists } from "/m/live-lists.js";
-import { tmuxKey, inputQueue } from "/m/keys.js";
+import { tmuxKey, inputQueue, deskKey } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
 import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, logo as providerLogo } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
@@ -1468,8 +1468,8 @@ function drawPage(moved = false) {
     const button = document.createElement("button");
     button.onclick = () => answer(active, button._option.option, button._option.index, !!button._option.offer);
     return button;
-  }, (button, option) => {
-    button._option = option; button._asks = asksOf(pane); text(button, option.option); block(button, answered?.note || sendBlock({ sending }));
+  }, (button, option, i) => {
+    button._option = option; button._asks = asksOf(pane); text(button, option.option); button.setAttribute("aria-keyshortcuts", i < 9 ? i + 1 : ""); block(button, answered?.note || sendBlock({ sending }));
     button.classList.toggle("picked", picked(pane, option));
   });
   // A command offer: its exact text once, folded to a row (a tap unfolds it), then Send it and Copy.
@@ -2865,9 +2865,19 @@ modeSwitch("click-mode", "tmuxrc-click-mode", (on) => {
 const keysOn = modeSwitch("key-mode", "tmuxrc-key-passthrough", (on) => {
   $("terminal").classList.toggle("keys-live", on);
   html($("key-mode"), `${licon("keyboard", 16)}${on ? "Keys" : "Keys off"}`);
-  return on
+  return `${on
     ? "Keys on: with the terminal focused, typing, Esc, Tab, arrows and Ctrl keys go to the pane; F6 leaves the terminal. Click to keep them in the browser."
-    : "Keys off: the browser keeps its keys. Click to send keystrokes to the pane while the terminal is focused.";
+    : "Keys off: the browser keeps its keys. Click to send keystrokes to the pane while the terminal is focused."} Elsewhere: N opens the next pane that needs you, 1-9 pick its answer, Space shows the latest output.`;
+});
+// Desk shortcuts (keys.js deskKey), outside the terminal whichever way the switch is set.
+document.addEventListener("keydown", (e) => {
+  const key = !document.querySelector("dialog:modal") && deskKey(e);
+  if (!key) return;
+  const at = panes.findIndex((p) => p.pane_id === active) + 1, next = [...panes.slice(at), ...panes.slice(0, at)].find(asks); // the list wraps
+  const button = key.next ? null : key.latest ? active && $("tail") : !$("question").hidden && $("options").children[key.answer];
+  if (key.next ? !next : !button) return;
+  e.preventDefault();
+  if (key.next) navigate(next.pane_id); else button.click(); // a greyed answer says why, as a tap does
 });
 $("key-mode").addEventListener("click", () => { if (keysOn()) $("terminal-scroll").focus(); });
 // Not sendKeys: a keystroke must not hold the global `sending` lock (which locks the

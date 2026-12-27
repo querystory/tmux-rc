@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { tmuxKey, inputQueue } from "../web/m/keys.js";
+import { tmuxKey, inputQueue, deskKey } from "../web/m/keys.js";
 
 const key = (k, mods = {}) => tmuxKey({ key: k, code: "", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, isComposing: false, getModifierState: () => false, ...mods }, mods.selected, mods.mac ?? false);
 const named = (keys) => ({ keys, literal: false });
@@ -113,4 +113,17 @@ test("a failed job drops the keys queued behind it", async () => {
   fail(new Error("compose failed"));
   await assert.rejects(job); await tick();
   assert.deepEqual(sent, []);
+});
+
+test("desk keys act outside the terminal, never on typing, chords or a focused control's Space", () => {
+  const on = (sel) => ({ closest: (q) => (sel && q.split(", ").includes(sel) ? {} : null) }); // a target inside `sel`
+  const desk = (k, t = on(), mods = {}) => deskKey({ key: k, target: t, ...mods });
+  assert.deepEqual(desk("1"), { answer: 0 });
+  assert.deepEqual(desk("9", on("button")), { answer: 8 });
+  assert.deepEqual(desk("n", on("a")), { next: true });
+  assert.deepEqual(desk(" "), { latest: true });
+  for (const [k, t, mods] of [["0"], ["N"], ["x"], [" ", on("button")], [" ", on("summary")], ["1", on("#terminal-scroll")], ["n", on("textarea")], ["1", on("input")], ["n", on("dialog")],
+    ["1", { isContentEditable: true, closest: () => null }], ["1", on(), { ctrlKey: true }], ["n", on(), { metaKey: true }], ["2", on(), { altKey: true }], ["n", on(), { repeat: true }], ["1", on(), { isComposing: true }], ["1", on(), { defaultPrevented: true }]]) {
+    assert.equal(desk(k, t, mods), null, `${JSON.stringify(k)} ${JSON.stringify(mods)}`);
+  }
 });
