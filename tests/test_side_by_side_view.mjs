@@ -27,17 +27,18 @@ const statePolls = (page, wait, change) => page.route("**/api/state*", async (r)
 
 demoTest("☰ opens the drawer, Side by side in it, before the first state arrives", async (api) => {
   let release, got; const held = new Promise((r) => { release = r; }), loaded = new Promise((r) => { got = r; });
-  const opened = api.open(demo.PHONE, "light", "", undefined, async (p) => { got(p); await p.route("**/api/state*", async (r) => { await held; await r.fallback(); }); });
+  const opened = api.open(demo.PHONE, "light", "", undefined, async (p) => { got(p); await withRun((run, d) => { run.pick = 0; d.runs = [run]; }, { 0: { uncommitted: 2 } })(p); await p.route("**/api/state*", async (r) => { await held; await r.fallback(); }); }); // a picked run with work left to commit
   const page = await loaded;
   await page.waitForSelector("#menu-open svg", { state: "attached" });
   await page.click("#menu-open");
   await page.waitForSelector("#drawer[open]");
   assert.ok(await page.$('#drawer-nav [data-via="compare-nav"]:not([hidden])'));
   await page.click('#drawer-nav [data-via="compare-nav"]');
-  await page.locator(".sbs-entry").first().waitFor(); // a run, from its list: whether its agents still work is not known yet
+  await page.locator(".sbs-card [data-commit]").waitFor(); // its run, from its list: whether its agents still work is not known yet
+  assert.equal(await page.getAttribute(".sbs-card [data-commit]", "data-why"), "Still reading the comparisons.");
   assert.equal(await page.locator('.sbs-card [data-pick]:not([disabled]), .sbs-card [data-commit][aria-disabled="false"]').count(), 0);
   release(); await opened;
-  await page.locator(".sbs-card [data-pick]:not([disabled])").first().waitFor();
+  await page.waitForFunction(() => document.querySelector(".sbs-card [data-commit]").dataset.why !== "Still reading the comparisons.");
 });
 
 demoTest("compare mode adds the tapped agents to one run", async (api) => {

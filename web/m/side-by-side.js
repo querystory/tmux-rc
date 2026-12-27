@@ -173,7 +173,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   }
   const waiting = () => runs.filter((r) => r.pick == null);
   // Picks and commits wait for a tap's answer, for the sessions (whose agents may still work), and for the list that decides which run opens.
-  const held = () => !!busy || !panes || (loading && at == null);
+  const held = () => !!busy || !panes || at == null && (loading || !listState);
   // The run on screen: the one tapped, else the only one waiting (or the only one at all).
   // Several, and the view lists them; `at` "" is that list, asked for.
   function current() {
