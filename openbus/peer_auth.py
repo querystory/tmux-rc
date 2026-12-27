@@ -25,7 +25,6 @@ import json
 import os
 import secrets
 import sys
-import tempfile
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -37,6 +36,7 @@ import httpx
 from dotenv import load_dotenv
 
 from .config import dotenv_path
+from .scratch import save
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -151,20 +151,6 @@ class _Catch(BaseHTTPRequestHandler):
         pass
 
 
-def _write_private(path: Path, doc: dict) -> None:
-    """mkstemp makes the file 0600 before the token is in it, and the rename swaps it in
-    whole: an older, wider file never holds the new token, and the daemon never reads half."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(doc, f)
-        Path(tmp).replace(path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
 def _email(id_token: str) -> str:
     """For the confirmation line only: the token came straight from Google over TLS."""
     payload = id_token.split(".")[1]
@@ -214,8 +200,8 @@ def login(*, paste: bool = False, token_path: Path = TOKEN_PATH) -> int:
     if not doc.get("refresh_token") or not doc.get("id_token"):
         say(f"Sign-in failed: the token endpoint answered {r.status_code}")
         return 1
-    _write_private(token_path, {"client_id": client["client_id"],
-                                "refresh_token": doc["refresh_token"]})
+    save(token_path, {"client_id": client["client_id"],
+                      "refresh_token": doc["refresh_token"]})
     say(f"Signed in as {_email(doc['id_token'])}; saved to {token_path}.\n"
           "The daemon picks it up on its next request to a peer, no restart needed.")
     return 0
