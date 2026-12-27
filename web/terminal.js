@@ -162,9 +162,10 @@ export function besideHeld(rows, held, below, wraps) {
 
 // A full-screen app in a tall window (500 rows, for scrollback) leaves most of it blank, so the
 // live view shows any run of blank rows as its first one: the frame is what was drawn, not the
-// gaps in it. A row of spaces is drawn (a colored bar, an underline), so only an empty one is blank.
+// gaps in it. Codex writes a space into the rows it leaves blank, and the capture keeps it (-J), so
+// a row of spaces is blank too, unless they show: a colored bar, an underline.
 // The indices of the rendered lines it keeps.
-const blankRow = (markup) => /^(?:<[^>]*>)*$/.test(markup);
+const blankRow = (markup) => !markup.replace(/<[^>]*>/g, "").trim() && !/(?:background:|underline)[^<>]*> /.test(markup);
 export const keptRows = (lines) => lines.flatMap((line, i) => blankRow(line) && i && blankRow(lines[i - 1]) ? [] : [i]);
 
 // Linkify PROSE (card text: events, headlines, summaries). Same anchor treatment the
