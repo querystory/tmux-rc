@@ -16,7 +16,7 @@ import socket
 import sqlite3
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import partial
 from pathlib import Path
 
@@ -310,7 +310,7 @@ def _hash_inventory_payloads(db) -> None:
 def _add_asks(db) -> None:
     # One row per Needs-you ask: when it came and ended, and whether the answer went from
     # tmux-rc. Its words stay in the agent's transcript; see docs/design/ask-log.md.
-    # Idempotent: a deferred payload hash runs it out of turn (History._migrate).
+    # Idempotent: History also runs it out of turn, while a payload rebuild is deferred.
     db.execute("CREATE TABLE IF NOT EXISTS asks (uid TEXT NOT NULL, server TEXT NOT NULL, "
                "ask_id TEXT NOT NULL, session TEXT, cwd TEXT, prs TEXT, asked REAL NOT NULL, "
                "ended REAL, here INTEGER NOT NULL DEFAULT 0, option TEXT)")
@@ -368,6 +368,10 @@ class History:
             finally:
                 if fk_was_on:
                     db.execute("PRAGMA foreign_keys=ON")
+            # The ask log owes nothing to a payload rebuild deferred for space, so it need
+            # not wait for it; with no room even for it, only the ask log is left out.
+            with suppress(sqlite3.OperationalError), db:
+                _add_asks(db)
         if ran_hash:
             self._reclaim_space()
         path.chmod(0o600)
@@ -397,7 +401,6 @@ class History:
                     [(self.path.resolve().parent, self.path.stat().st_size)],
                     "history payload hash migration",
                 ):
-                    _add_asks(db)  # owes nothing to the rebuild, so it need not wait for it
                     break
                 step(db)
                 ran_hash = has_rows
@@ -576,13 +579,16 @@ class History:
 
     def open_asks(self, server: str, alive) -> dict[str, str]:
         """{uid: ask_id} of this server's asks not yet ended, read once at startup. Those of
-        a server not `alive(server)` end when pane history last saw anything, as near to
-        when their panes went as is known."""
+        a server not `alive(server)` end when pane history last saw their pane, else when
+        they were asked: as near to when the pane went as is known, and never later."""
         with self.connect() as db:
             open_on = db.execute("SELECT DISTINCT server FROM asks WHERE ended IS NULL")
             gone = [(s,) for (s,) in open_on if s != server and not alive(s)]
-            db.executemany("UPDATE asks SET ended=max(asked, coalesce((SELECT max(last_seen) FROM "
-                           "snapshot_intervals), asked)) WHERE ended IS NULL AND server=?", gone)
+            db.executemany(
+                "UPDATE asks SET ended=max(asked, coalesce((SELECT max(i.last_seen) FROM "
+                "snapshot_intervals i JOIN inventory_payloads p ON p.id=i.payload_id WHERE "
+                "i.last_seen >= asks.asked AND instr(p.panes, '\"' || asks.uid || '\"')), asked)) "
+                "WHERE ended IS NULL AND server=?", gone)
             return dict(db.execute("SELECT uid, ask_id FROM asks WHERE ended IS NULL "
                                    "AND server=?", (server,)))
 
@@ -594,11 +600,13 @@ class History:
             db.executemany("INSERT INTO asks(uid, server, ask_id, session, cwd, prs, asked) "
                            "VALUES (:uid, :server, :ask_id, :session, :cwd, :prs, :asked)", asked)
 
-    def answered_here(self, uid: str, option: str | None) -> None:
-        """The pane's open ask got a reply from tmux-rc: a menu answer names its key."""
+    def answered_here(self, uid: str, ask_id: str, option: str | None) -> bool:
+        """Mark this ask (its latest row) answered from tmux-rc, a menu answer with its key;
+        False if it has no row yet."""
         with self.connect() as db:
-            db.execute("UPDATE asks SET here=1, option=coalesce(?, option) "
-                       "WHERE uid=? AND ended IS NULL", (option, uid))
+            return db.execute("UPDATE asks SET here=1, option=coalesce(?, option) WHERE rowid="
+                              "(SELECT max(rowid) FROM asks WHERE uid=? AND ask_id=?)",
+                              (option, uid, ask_id)).rowcount > 0
 
     def asks(self, since: float, until: float) -> list[dict]:
         """Asks open at any time in this span, oldest first; an open one has no `ended`."""

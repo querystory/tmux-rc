@@ -461,20 +461,22 @@ def pane_input(watcher, pane_id: str, *, invalidate: bool = True, reply: bool | 
     that parse could stamp the new generation on the old screen. `pane_id` must be
     canonical: the watcher matches its forced set against pane.id, and the send lock is
     keyed by it. A delivered `reply` ends the snooze the pane had as it went out, and no
-    later one: the question it brings up can be snoozed before the delivery returns. It
-    also marks the pane's open ask answered from here; a menu answer passes its key."""
+    later one: the question it brings up can be snoozed before the delivery returns. So
+    with the ask log: the ask shown as it went out is marked answered from here, with the
+    key when `reply` names one of its choices."""
     bump = getattr(watcher, "invalidate_input_actions", None)
     if invalidate and bump is not None:
         tmux.before_send(pane_id, lambda: bump(pane_id))
     try:
         with tmux._pane_lock(pane_id):  # noqa: SLF001 - reentrant; the delivery retakes it
             held = reply and getattr(watcher, "held_snooze", lambda _pane: None)(pane_id)
+            asked = reply and getattr(watcher, "shown_ask", lambda _pane: None)(pane_id)
             try:
                 yield
                 if held:
                     watcher.wake_pane(pane_id, only=held)
-                if reply and (note := getattr(watcher, "note_reply", None)):
-                    note(pane_id, reply if isinstance(reply, str) else None)
+                if asked:
+                    watcher.note_reply(asked, reply if isinstance(reply, str) else None)
             except ValueError:  # a refused claim (claim_question): no key went out
                 bump = None
                 raise

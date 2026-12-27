@@ -1566,14 +1566,16 @@ def _is_reply(w, pane_id: str, body: SendBody) -> bool | str:
     """Whether these keys reply to the pane, which wakes a snoozed one even if the agent
     ignores them: a menu answer or one of its keys pressed in the terminal (then the key
     itself, which the ask log keeps), a submitted draft, an Enter, or a walk's select.
-    Typing and a walk's other steps do not."""
-    q = next((s.get("question") for s in getattr(w, "states", ())
-              if s.get("pane_id") == pane_id), None)
-    q = q if isinstance(q, dict) else {}
-    if body.question:
+    Typing and a walk's other steps do not. A key pressed counts only on a card read since
+    the pane's last input: one read before may show a menu already answered."""
+    card = next((s for s in getattr(w, "states", ()) if s.get("pane_id") == pane_id), {})
+    q = card.get("question") if isinstance(card.get("question"), dict) else {}
+    if body.question:  # claimed against the screen, so the card is the one answered
         return push.chosen(q, body.keys) or True
     if body.literal:  # only typed text gets the Enter (tmux.send_keys)
-        return body.enter or push.chosen(q, body.keys) or False
+        key = not body.enter and push.chosen(q, body.keys)
+        return body.enter or (bool(key) and card.get(
+            "input_generation") == w.pane_input_generation(pane_id) and key)
     if body.picker is None:
         return body.keys in ("Enter", "KPEnter", "C-m")
     keymap = q.get("keymap")

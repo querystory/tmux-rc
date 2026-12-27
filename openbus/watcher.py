@@ -1360,6 +1360,10 @@ class Watcher:
                 "cwd": s.get("cwd"), "prs": json.dumps(prs),
                 "asked": now if uid in self._asks else s.get("state_since") or now}
 
+    def _load_asks(self, server: str) -> None:
+        if self._asks is None:  # under _asks_lock
+            self._asks = self.history.open_asks(server, partial(_server_alive, current=server))
+
     def _log_asks(self, ended: list[str], asked: list[dict], now: float) -> None:
         """Write them, then mirror them in memory; under _asks_lock, open asks loaded."""
         if ended or asked:
@@ -1370,42 +1374,45 @@ class Watcher:
 
     def _record_asks(self, server: str, unread: set, now: float) -> None:
         """Log each Needs-you ask as it comes and ends (docs/design/ask-log.md). A pane
-        whose screen went unread this tick keeps its ask as it was, and so does one this
-        daemon does not watch (TMUXRC_TARGET)."""
+        whose screen went unread this tick keeps its ask as it was, and so does one on this
+        live server that this daemon does not watch (TMUXRC_TARGET)."""
         cards = {pane_key(server, s["pane_id"], self._birth.get(s["pane_id"])): s
                  for s in self.states if s.get("pane_id")}
         read = {u: s for u, s in cards.items() if s["pane_id"] not in unread
                 and s.get("parsed_at") and s.get("parse_ok") is not False}
         try:
             with self._asks_lock:
-                if self._asks is None:
-                    self._asks = self.history.open_asks(server, partial(_server_alive,
-                                                                        current=server))
+                self._load_asks(server)
                 ended = [u for u, a in self._asks.items() if read.get(u, {}).get("ask_id") != a
-                         and (u in read or (u not in cards and not self.target))]
+                         and (u in read or (u not in cards and not (
+                             self.target and self.tmux_running and u.startswith(f"{server}:"))))]
                 asked = [self._ask_row(u, server, s, now) for u, s in read.items()
                          if s.get("ask_id") and self._asks.get(u) != s["ask_id"]]
                 self._log_asks(ended, asked, now)
         except (OSError, sqlite3.Error):
             logger.warning("Could not log asks; retrying next tick", exc_info=True)
 
-    def note_reply(self, pane_id: str, option: str | None) -> None:
-        """A reply from tmux-rc reached the pane: mark the ask its card shows answered here,
-        logging it first if the tick has yet to."""
+    def shown_ask(self, pane_id: str) -> tuple | None:
+        """(server, uid, card) of the ask the pane's card shows, for note_reply."""
         with self._publish_lock:
             card = next((s for s in self.states if s.get("pane_id") == pane_id), {})
-        server, now = self._server, time.time()
+        server = self._server
         if self.history is None or not server or not card.get("ask_id"):
-            return
-        uid = pane_key(server, pane_id, self._birth.get(pane_id))
+            return None
+        return server, pane_key(server, pane_id, self._birth.get(pane_id)), card
+
+    def note_reply(self, asked: tuple, option: str | None) -> None:
+        """A reply from tmux-rc reached the ask shown_ask read as it went out: mark it
+        answered here, logging it first if no tick has yet."""
+        server, uid, card = asked
+        now = time.time()
         try:
             with self._asks_lock:
-                if self._asks is None:
-                    return
-                if self._asks.get(uid) != card["ask_id"]:
+                self._load_asks(server)
+                if not self.history.answered_here(uid, card["ask_id"], option):
                     self._log_asks([uid] * (uid in self._asks),
                                    [self._ask_row(uid, server, card, now)], now)
-                self.history.answered_here(uid, option)
+                    self.history.answered_here(uid, card["ask_id"], option)
         except (OSError, sqlite3.Error):
             logger.warning("Could not log a reply", exc_info=True)
 

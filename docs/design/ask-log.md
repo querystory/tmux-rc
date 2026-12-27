@@ -34,13 +34,13 @@ final inventory of a tick, as the pane history does, never from the progressive
 publishes during a tick, which mix old and new cards.
 
 A pane whose screen went unread this tick, or has no first reading yet after a restart,
-keeps its ask as it was, and so does a pane the daemon does not watch (single-pane mode),
-whose absence from the inventory says nothing. Otherwise a failed parse would end an ask that is still on
+keeps its ask as it was, and so does a pane the daemon does not watch (single-pane mode)
+on a tmux server still running, whose absence from the inventory says nothing. Otherwise a failed parse would end an ask that is still on
 screen, and the next read would open it again as a new one, splitting one long wait in
 two. The open asks are read back from the database once at startup for the same reason:
 a restart does not repeat an ask the last daemon already logged. Open asks of a tmux
-server that is provably gone (a reboot) end when pane history last saw anything, the
-nearest known time to when their panes went; counting the downtime as waiting would make
+server that is provably gone (a reboot) end when pane history last saw their pane, the
+nearest known time to when it went; counting the downtime as waiting would make
 every overnight reboot look like hours of neglect.
 
 A new ask that replaces an open one on the same pane starts when it is first seen. The
@@ -48,20 +48,25 @@ dashboard's waiting clock does not restart when a menu's choices change under th
 prompt, but the ask's identity does, and reusing that clock would count the same minutes
 twice.
 
-The table owes nothing to the optional payload-hash rebuild, so on a nearly full disk,
-where that rebuild is deferred, the table is still created and the log still works.
+The table owes nothing to the optional payload-hash rebuild, so it is created on every
+start whether or not that rebuild is deferred for space; with no room even for it, only
+the ask log is left out and the rest of history runs on.
 
 ## Why "answered here" is marked at the send, not inferred
 
 Every reply tmux-rc sends to a pane already passes one place, the input wrapper that
 ends a snooze. Marking the ask there is exact. Inferring it from the screen afterwards
 would need a guess about who changed it. The reply is tied to the ask the pane's card
-shows at that moment, and logs that ask first if the tick has not yet: a quick answer to
-a question the phone saw early must not credit the question before it, or vanish.
+showed as the keys went out, by its identity, and logs that ask first if no tick has: a
+quick answer must neither credit the question it brings up next nor vanish.
 
 A key counts as a choice only when it is one of the question's own one-key answers (a
 menu digit, a listed key), whether sent from the answer buttons, a push action, or the
-terminal's keyboard. Anything else counts as a reply from here with no key kept.
+terminal's keyboard. Buttons and push actions are already checked against the screen; a
+key pressed in the terminal counts only on a card read since the pane's last input, since
+an older one may show a menu that key's predecessor already answered. Anything else
+counts as a reply from here with no key kept. Live Chat's one-key presses are not
+counted as replies today, as they do not wake a snooze either.
 
 A reply from here marks the ask but does not end it: the ask ends when the card leaves
 Needs you, so a reply the agent ignores still counts as waiting.
