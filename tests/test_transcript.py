@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 import select
+import shlex
 import signal
 import sqlite3
 import subprocess
@@ -756,7 +757,7 @@ def test_plan_usage_agent_short_circuits_on_first_match(monkeypatch):
     assert programs == ["10"]  # skipped cmdline read once comm matched "claude"
 
 
-def test_an_agy_turn_is_live_as_its_own_conversation_list_says(tmp_path):
+def test_an_agy_turn_is_live_as_its_own_conversation_list_says(tmp_path, monkeypatch):
     """agy's turn state is the row Agent View reads for the conversation the pane's foreground
     agy holds the presence lock of, reread as agy writes its log. A suspended agy job's row,
     a shell in front, and a conversation with no row yet say nothing."""
@@ -775,12 +776,16 @@ def test_an_agy_turn_is_live_as_its_own_conversation_list_says(tmp_path):
                    " 'CASCADE_RUN_STATUS_RUNNING', 0), ('back', 'CASCADE_RUN_STATUS_IDLE', 0)")
         # A shell leading a terminal of its own, with job control: one agy job suspended in
         # the background, another in front.
-        job = f'{agy} -c \'exec 3<"$0"; echo; read -r _\' {home}/antigravity-cli/presence/%s.lock'
+        def job(c):
+            lock = home / f"antigravity-cli/presence/{c}.lock"
+            return shlex.join([str(agy), "-c", 'exec 3<"$0"; echo; read -r _', str(lock)])
         main, tty = os.openpty()
         def lead():
             os.setsid()
             fcntl.ioctl(tty, termios.TIOCSCTTY, 0)
-        p = subprocess.Popen(["sh", "-c", f"set -m; {job % 'back'} & {job % 'front'}"],
+        # The shell outlives its front job only to end and reap the suspended one.
+        jobs = f"set -m; {job('back')} & {job('front')}; kill -9 $!; wait"
+        p = subprocess.Popen(["sh", "-c", jobs],
                              env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]},
                              stdin=tty, stdout=tty, stderr=tty,
                              preexec_fn=lead)  # noqa: PLW1509 (no threads; only the child can take a terminal)
@@ -802,9 +807,16 @@ def test_an_agy_turn_is_live_as_its_own_conversation_list_says(tmp_path):
             assert transcript.read_pane(replace(pane, current_command="bash"), "").turn_live is None
             db.execute("DELETE FROM conversation_summaries WHERE conversation_id = 'front'")
             assert transcript.turn_live(pane, "") is None  # no row for it yet
+            # A Claude suspended behind it is not on screen: its transcript is never read.
+            monkeypatch.setattr(transcript, "_claude_file", lambda _p: pytest.fail("read Claude"))
+            assert transcript.read_pane(pane, "") == (None, None, None, None)
         finally:
-            for pid in list(tmux.processes(p.pid)):
-                with suppress(ProcessLookupError):
-                    os.kill(int(pid), signal.SIGKILL)
-            p.wait()
+            os.write(main, b"\n")  # the front job's read returns; the shell ends the other
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                for pid in reversed(list(tmux.processes(p.pid))):  # its jobs before the shell
+                    with suppress(ProcessLookupError):
+                        os.kill(int(pid), signal.SIGKILL)
+                p.wait()
             os.close(main)
