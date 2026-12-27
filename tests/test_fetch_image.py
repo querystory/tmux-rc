@@ -236,18 +236,19 @@ def test_overall_deadline_and_slot_bounds_for_slow_dns_and_decodes(monkeypatch):
         lambda _r: httpx.Response(200, content=payload, headers={"content-type": "image/png"}),
     )
 
+    # Only the 2 running decodes keep slots; the 6 queued ones cancel and free slots immediately.
     async def dec_scenario():
         outs = await asyncio.gather(*(fetch_image.fetch(
             "https://images.example.com/a.png", budget=0.1,
             resolve=_resolver({"images.example.com": [PUBLIC_IP]}), transport=transport,
         ) for _ in range(fetch_image.MAX_ACTIVE)), return_exceptions=True)
         assert [e.status for e in outs] == [504] * fetch_image.MAX_ACTIVE and len(started) == 2
-        with pytest.raises(fetch_image.FetchImageError) as exc:
-            await fetch_image.fetch(
-                "https://images.example.com/a.png", budget=5,
-                resolve=_resolver({"images.example.com": [PUBLIC_IP]}), transport=transport,
-            )
-        assert exc.value.status == 503
+        # 6 queued futures were cancelled, leaving 6 free slots while 2 running workers hold 2.
+        free = 0
+        while fetch_image._SLOTS.acquire(blocking=False):
+            free += 1
+        fetch_image._SLOTS.release(free)
+        assert free == fetch_image.MAX_ACTIVE - 2
         release2.set()
         await asyncio.to_thread(drain_slots)
 
@@ -315,8 +316,8 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
     html = (
         "<style>.x{display:none}</style><head/><body data-x=1>"
         "<p>Café &mdash; &#128;5 &amp; Ji&rcaron;&iacute; &copy2026;</p>"
-        '<p><img src="https://cdn.example.org/chart.png?size=large&amp;v=2"'
-        ' alt="Chart" width="400"></p>'
+        '<p><img src="https://cdn.example.org/chart.png?size=large&copy=2026&amp;v=2"'
+        ' src="https://cdn.example.org/second.png" alt="Chart" width="400"></p>'
         '<img src="https://cdn.example.org/open.gif" width="1" height="1" alt="ignored">'
         '<img src="https://cdn.example.org/emoji.svg" alt="[fire]">'
         '<div style="display:none"><img src="https://cdn.example.org/hidden.png"></div>'
@@ -326,8 +327,13 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
     )
     assert fetch_image.parse_paste_html(html, origin="https://app.example.org") == [
         {"text": "Café — €5 & Jiří ©2026;\n\n"},
-        {"src": "https://cdn.example.org/chart.png?size=large&v=2", "alt": "Chart"},
+        {"src": "https://cdn.example.org/chart.png?size=large&copy=2026&v=2", "alt": "Chart"},
         {"text": "\n\n[fire]\n\nClosing note."},
+    ]
+    # Deeply nested HTML stays linear and bounded.
+    deep = "<div>" * 4000 + '<img src="https://cdn.example.org/deep.png">' + "</div>" * 4000
+    assert fetch_image.parse_paste_html(deep) == [
+        {"src": "https://cdn.example.org/deep.png", "alt": ""},
     ]
     assert fetch_image.parse_paste_html("<p>No images here</p>") == []
     cid = fetch_image.parse_paste_html(

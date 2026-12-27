@@ -11,6 +11,17 @@ const FETCH_TIMEOUT_MS = 15000;
 const MIME_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
 const normMime = (raw) => { const m = (raw || "").split(";")[0].trim().toLowerCase(); return m === "image/jpg" ? "image/jpeg" : m; };
 const httpErr = (msg, status) => Object.assign(new Error(msg), status ? { status } : null);
+// Shared concurrency gates across pastes: bounds daemon fetches and serializes browser decodes.
+function semaphore(limit) {
+  let active = 0; const wait = [];
+  return async (fn) => {
+    if (active >= limit) await new Promise((r) => wait.push(r));
+    active++;
+    try { return await fn(); } finally { active--; wait.shift()?.(); }
+  };
+}
+const downloadGate = semaphore(PASTE_CONCURRENCY);
+const decodeGate = semaphore(1);
 
 function imageName(src, mime) {
   try {
@@ -26,21 +37,58 @@ function withTimeout(signal, ms) {
   return { signal: ctl.signal, done: () => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); } };
 }
 export async function parsePasteHtml(html, { includeTextOnly = false, signal, fetchImpl = fetch, timeout = FETCH_TIMEOUT_MS } = {}) {
+  // Keep large inline data: payloads out of the parser request so multi-MB embedded images
+  // stay under proxy and parser body caps while preserving linked images in the same paste.
+  const dataUrls = [];
+  const compact = html.replace(/data:image\/(?:png|jpeg|jpg|webp|gif)(?:;[^,"'\s<>]*)?,[^"'\s<>]{1024,}/gi, (m) => {
+    const token = `data:image/png;base64,__DATA_${dataUrls.length}__`;
+    dataUrls.push(m);
+    return token;
+  });
   const req = withTimeout(signal, timeout);
   try {
     const res = await fetchImpl("/api/parse-paste", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ html, include_text_only: includeTextOnly }), signal: req.signal,
+      body: JSON.stringify({ html: compact, include_text_only: includeTextOnly }), signal: req.signal,
     });
     if (!res.ok) { await res.body?.cancel?.().catch(() => {}); return null; }
     const body = await res.json();
-    return Array.isArray(body?.parts) && body.parts.length ? body.parts : null;
+    if (!Array.isArray(body?.parts) || !body.parts.length) return null;
+    for (const p of body.parts) {
+      const m = p.src?.match(/^data:image\/png;base64,__DATA_(\d+)__$/);
+      if (m && dataUrls[Number(m[1])]) p.src = dataUrls[Number(m[1])];
+    }
+    return body.parts;
   } finally { req.done(); }
 }
 async function measureImage(blob) {
   if (typeof createImageBitmap !== "function") return null;
-  const bmp = await createImageBitmap(blob);
-  try { return { w: bmp.width, h: bmp.height }; } finally { bmp.close?.(); }
+  return decodeGate(async () => {
+    const bmp = await createImageBitmap(blob);
+    try { return { w: bmp.width, h: bmp.height }; } finally { bmp.close?.(); }
+  });
+}
+async function readBoundedBlob(res, maxBytes, type = "") {
+  if (Number(res.headers?.get?.("content-length") || 0) > maxBytes) {
+    await res.body?.cancel?.().catch(() => {}); throw httpErr("image too large", 413);
+  }
+  if (!res.body?.getReader) {
+    const blob = await res.blob();
+    if (blob.size > maxBytes) throw httpErr("image too large", 413);
+    return blob;
+  }
+  const reader = res.body.getReader(), chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) { await reader.cancel().catch(() => {}); throw httpErr("image too large", 413); }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock?.(); }
+  return new Blob(chunks, { type });
 }
 function decodeDataBlob(src, maxBytes) {
   const comma = src.indexOf(",");
@@ -49,9 +97,16 @@ function decodeDataBlob(src, maxBytes) {
   const mime = normMime(meta[0]);
   if (!MIME_EXT[mime]) throw httpErr("unsupported image type");
   const payload = src.slice(comma + 1), isB64 = meta.slice(1).includes("base64");
-  if (isB64 ? (payload.length * 3) / 4 > maxBytes + 64 : payload.length > maxBytes * 3) throw httpErr("image too large", 413);
-  const raw = isB64 ? atob(payload.replace(/\s+/g, ""))
-    : payload.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  const unescape = (s) => s.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  if (isB64 ? payload.length > maxBytes * 4 + 256 : payload.length > maxBytes * 3) throw httpErr("image too large", 413);
+  let raw;
+  if (isB64) {
+    const b64 = (payload.includes("%") ? unescape(payload) : payload).replace(/\s+/g, "");
+    if ((b64.length * 3) / 4 > maxBytes + 64) throw httpErr("image too large", 413);
+    raw = atob(b64);
+  } else {
+    raw = unescape(payload);
+  }
   if (!raw.length || raw.length > maxBytes) throw httpErr(raw.length ? "image too large" : "invalid data image", raw.length ? 413 : 0);
   return { blob: new Blob([Uint8Array.from(raw, (c) => c.charCodeAt(0))], { type: mime }), mime };
 }
@@ -75,17 +130,15 @@ export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin 
     if (!res.ok) {
       let detail = null;
       if ((res.headers?.get?.("content-type") || "").toLowerCase().includes("application/json")) {
-        try { detail = (await res.json())?.detail || null; } catch {}
+        try { detail = JSON.parse(await (await readBoundedBlob(res, 4096, "application/json")).text())?.detail || null; } catch {}
       } else { await res.body?.cancel?.().catch(() => {}); }
       throw httpErr(typeof detail === "string" ? detail : `HTTP ${res.status}`, res.status);
     }
     const w = Number(res.headers?.get?.("x-image-width") || 0), h = Number(res.headers?.get?.("x-image-height") || 0);
     if ((w > 0 && w <= 2) || (h > 0 && h <= 2)) { await res.body?.cancel?.().catch(() => {}); return { skip: true }; }
-    if (Number(res.headers?.get?.("content-length") || 0) > maxBytes) { await res.body?.cancel?.().catch(() => {}); throw httpErr("image too large", 413); }
     const headerMime = normMime(res.headers?.get?.("content-type"));
     if (headerMime && !MIME_EXT[headerMime]) { await res.body?.cancel?.().catch(() => {}); throw httpErr("unsupported image type"); }
-    const blob = await res.blob();
-    if (blob.size > maxBytes) throw httpErr("image too large", 413);
+    const blob = await readBoundedBlob(res, maxBytes, headerMime);
     const mime = headerMime || normMime(blob.type);
     if (!MIME_EXT[mime]) throw httpErr("unsupported image type");
     if (!w || !h) {
@@ -307,44 +360,47 @@ export class Composer {
       const job = this.loadingChip("Loading image…", { src: part.src, alt: part.alt, reservesSlot: true });
       slots--; nodes.push(job.placeholder, spacer()); queue.push(job);
     }
+    const sel = window.getSelection?.();
+    const after = anchor.nextSibling;
+    const atAnchor = !!(sel?.isCollapsed && document.activeElement === this.editor
+      && (sel.anchorNode === after || sel.anchorNode === anchor
+        || (sel.anchorNode === anchor.parentNode && anchor.parentNode.childNodes[sel.anchorOffset - 1] === anchor)));
     if (nodes.length) anchor.before(...nodes);
     this.drop(anchor);
-    if (nodes.length && document.activeElement === this.editor) {
+    if (nodes.length && atAnchor) {
       const last = nodes[nodes.length - 1], range = document.createRange();
       if (last.nodeType === Node.TEXT_NODE && last.nodeValue === "\u200B") range.setStart(last, 1); else range.setStartAfter(last);
-      range.collapse(true); window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range);
+      range.collapse(true); sel.removeAllRanges(); sel.addRange(range);
     }
     if (capped) this.error(limitMessage(this.max, this.images));
     if (!queue.length) return;
-    let index = 0, failed = 0, tooLarge = 0;
-    const worker = async () => {
-      while (index < queue.length) {
-        const job = queue[index++], startOwner = job.owner;
-        if (!startOwner.pending.has(job.placeholder) || !startOwner.editor.contains(job.placeholder)) continue;
-        try {
-          const res = await startOwner.fetchImage(job.src, { signal: job.ctl.signal }), owner = job.owner;
-          if (!owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) continue;
-          owner.pending.delete(job.placeholder);
-          if (res?.skip) { owner.drop(job.placeholder); continue; }
-          if (res?.file && owner.files.size < owner.max && owner.validFile(res.file)) {
-            job.placeholder.replaceWith(owner.chip(res.file)); owner.edited();
-          } else {
-            if (job.alt && !res?.file) job.placeholder.before(document.createTextNode(job.alt));
-            owner.drop(job.placeholder);
-            if (!res?.file) failed++;
-          }
-        } catch (err) {
-          if (job.ctl.signal.aborted) continue;
-          const owner = job.owner;
-          if (!owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) continue;
-          owner.pending.delete(job.placeholder);
-          if (job.alt) job.placeholder.before(document.createTextNode(job.alt));
+    let failed = 0, tooLarge = 0;
+    const loadOne = (job) => downloadGate(async () => {
+      const startOwner = job.owner;
+      if (!startOwner.pending.has(job.placeholder) || !startOwner.editor.contains(job.placeholder)) return;
+      try {
+        const res = await startOwner.fetchImage(job.src, { signal: job.ctl.signal }), owner = job.owner;
+        if (!owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) return;
+        owner.pending.delete(job.placeholder);
+        if (res?.skip) { owner.drop(job.placeholder); return; }
+        if (res?.file && owner.validFile(res.file)) {
+          job.placeholder.replaceWith(owner.chip(res.file)); owner.edited();
+        } else {
+          if (job.alt && !res?.file) job.placeholder.before(document.createTextNode(job.alt));
           owner.drop(job.placeholder);
-          if (err?.status === 413) tooLarge++; else failed++;
+          if (!res?.file) failed++;
         }
+      } catch (err) {
+        if (job.ctl.signal.aborted) return;
+        const owner = job.owner;
+        if (!owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) return;
+        owner.pending.delete(job.placeholder);
+        if (job.alt) job.placeholder.before(document.createTextNode(job.alt));
+        owner.drop(job.placeholder);
+        if (err?.status === 413) tooLarge++; else failed++;
       }
-    };
-    Promise.all(Array.from({ length: Math.min(PASTE_CONCURRENCY, queue.length) }, worker)).then(() => {
+    });
+    Promise.all(queue.map(loadOne)).then(() => {
       const owner = queue[queue.length - 1].owner;
       if (tooLarge) owner.error(tooLarge === 1 ? "A pasted image was too large; not attached." : `${tooLarge} pasted images were too large; not attached.`);
       if (failed) owner.error(failed === 1 ? "Could not load 1 pasted image (copy it directly if it needs sign-in)." : `Could not load ${failed} pasted images (copy them directly if they need sign-in).`);

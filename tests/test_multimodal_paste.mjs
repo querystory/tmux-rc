@@ -39,16 +39,45 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
   assert.equal(sameCreds, "same-origin");
   assert.deepEqual(tiny, { skip: true });
 
-  // Oversize data URL rejected before invoking fetchImpl.
-  let fetchCalled = false;
+  // Oversize data URL rejected before calling atob(); escaped %3D padding decodes cleanly.
+  const origAtob = globalThis.atob;
+  let atobCalled = false;
+  globalThis.atob = (s) => { atobCalled = true; return origAtob(s); };
+  try {
+    await assert.rejects(
+      fetchPastedImage(`data:image/png;base64,${"A".repeat(400)}`, { maxBytes: 64 }),
+      (err) => err.status === 413,
+    );
+    assert.equal(atobCalled, false);
+  } finally { globalThis.atob = origAtob; }
+
+  const escaped = await fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64.replace(/=/g, "%3D")}`, {
+    measure: async () => ({ w: 8, h: 8 }),
+  });
+  assert.equal(escaped.file.size, REAL_PNG_BYTES.length);
+
+  // Oversize streamed response without Content-Length cancels early; large JSON error cancels at 4 KB.
+  let chunksRead = 0;
+  const makeStream = (n, size) => new ReadableStream({
+    pull(ctl) { if (chunksRead >= n) ctl.close(); else { chunksRead++; ctl.enqueue(new Uint8Array(size)); } },
+  }, { highWaterMark: 0 });
   await assert.rejects(
-    fetchPastedImage(`data:image/png;base64,${"A".repeat(400)}`, {
-      maxBytes: 64,
-      fetchImpl: async () => { fetchCalled = true; throw new Error("should not fetch"); },
+    fetchPastedImage("https://app.example.org/big.png", {
+      origin: "https://app.example.org", maxBytes: 100,
+      fetchImpl: async () => new Response(makeStream(10, 40), { status: 200, headers: { "content-type": "image/png" } }),
     }),
     (err) => err.status === 413,
   );
-  assert.equal(fetchCalled, false);
+  assert.equal(chunksRead, 3);
+
+  chunksRead = 0;
+  await assert.rejects(
+    fetchPastedImage("https://cdn.example.org/err.png", {
+      fetchImpl: async () => new Response(makeStream(20, 2048), { status: 502, headers: { "content-type": "application/json" } }),
+    }),
+    (err) => err.status === 502 && err.message === "HTTP 502",
+  );
+  assert.equal(chunksRead, 3);
 
   // Non-OK JSON detail propagates status and message; hung fetch times out.
   await assert.rejects(
@@ -70,13 +99,20 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
   );
 });
 
-test("parsePasteHtml, tooManyFiles, and sendBlock enforce limits and loading state", async () => {
-  const parts = await parsePasteHtml("<p>Hi</p><img src='https://cdn.example.org/a.png'>", {
-    fetchImpl: async () => new Response(JSON.stringify({ parts: [{ text: "Hi" }] }), {
-      status: 200, headers: { "content-type": "application/json" },
-    }),
+test("parsePasteHtml strips large data URLs before posting; tooManyFiles and sendBlock work", async () => {
+  const bigData = `data:image/png;base64,${"A".repeat(2048)}`;
+  let postedHtml = "";
+  const parts = await parsePasteHtml(`<p>Hi</p><img src="${bigData}">`, {
+    fetchImpl: async (_url, init) => {
+      postedHtml = JSON.parse(init.body).html;
+      const m = postedHtml.match(/src="([^"]+)"/);
+      return new Response(JSON.stringify({ parts: [{ text: "Hi" }, { src: m[1], alt: "" }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    },
   });
-  assert.deepEqual(parts, [{ text: "Hi" }]);
+  assert.ok(postedHtml.length < 200);
+  assert.deepEqual(parts, [{ text: "Hi" }, { src: bigData, alt: "" }]);
   assert.match(sendBlock({ sending: false, loading: true, empty: false }), /Loading pasted image/);
   assert.match(sendBlock({ sending: true, loading: true, empty: false }), /Still sending/);
   const over = tooManyFiles([{ file: {} }, { file: {} }, { file: {} }], 2);

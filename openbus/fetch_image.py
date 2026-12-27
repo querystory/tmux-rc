@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import html as html_mod
+import html.entities
 import io
 import socket
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
-from html.parser import HTMLParser
+from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
 from ipaddress import ip_address
 from urllib.parse import urljoin, urlsplit
 
@@ -16,6 +18,7 @@ from PIL import Image, UnidentifiedImageError
 
 MAX_URL_LENGTH = 8192
 MAX_HTML_CHARS = 5 * 2**20
+MAX_HTML_DEPTH = 256
 MAX_REDIRECTS = 5
 MAX_PIXELS = 40_000_000
 MAX_FETCH_BYTES = 20 * 2**20
@@ -168,7 +171,10 @@ async def fetch(
         raise FetchImageError(504, "timed out fetching image") from None
     finally:
         if jobs:
-            jobs[-1].add_done_callback(lambda _: _SLOTS.release())
+            if jobs[-1].cancel():
+                _SLOTS.release()
+            else:
+                jobs[-1].add_done_callback(lambda _: _SLOTS.release())
         else:
             _SLOTS.release()
 
@@ -281,15 +287,63 @@ def _usable_image_src(src: str, origin: str) -> bool:
                 and src.startswith(f"blob:{origin}/"))
 
 
+def _unescape_attr(val: str) -> str:
+    """WHATWG attribute entity decoding (Python 3.12 HTMLParser decodes &copy=2026)."""
+    if "&" not in val:
+        return val
+    parts = val.split("&")
+    out = [parts[0]]
+    for part in parts[1:]:
+        if part.startswith("#"):
+            out.append(html_mod.unescape("&" + part))
+            continue
+        i = 0
+        while i < len(part) and part[i].isascii() and part[i].isalnum():
+            i += 1
+        if i and i < len(part) and part[i] == ";" and part[:i + 1] in html.entities.html5:
+            out.append(html.entities.html5[part[:i + 1]] + part[i + 1:])
+        elif i and (i == len(part) or part[i] != "=") and part[:i] in html.entities.html5:
+            out.append(html.entities.html5[part[:i]] + part[i:])
+        else:
+            out.append("&" + part)
+    return "".join(out)
+
+
+def _raw_attrs(starttag: str, fallback: list[tuple[str, str | None]]) -> dict[str, str]:
+    """Extract first occurrence of each attribute with browser-compatible entity decoding."""
+    out: dict[str, str] = {}
+    head = tagfind_tolerant.match(starttag, 1) if starttag.startswith("<") else None
+    if head:
+        k, end = head.end(), len(starttag) - (2 if starttag.endswith("/>") else 1)
+        while k < end:
+            m = attrfind_tolerant.match(starttag, k, end)
+            if not m:
+                break
+            name, rest, val = m.group(1).lower(), m.group(2), m.group(3)
+            if not rest:
+                val = ""
+            elif val[:1] in ("'", '"') and val[:1] == val[-1:]:
+                val = val[1:-1]
+            out.setdefault(name, _unescape_attr(val))
+            k = m.end()
+        return out
+    for k, v in fallback:
+        out.setdefault(k.lower(), "" if v is None else v)
+    return out
+
+
 class _PasteParser(HTMLParser):
     def __init__(self, origin: str):
         super().__init__(convert_charrefs=True)
         self.origin, self.parts, self.text = origin, [], ""
         self.started, self.line_start, self.pending = False, True, 0
-        self.stack: list[list] = []  # [tag, hidden, pre, child_foreign, cell_count]
+        self.stack: list[list] = []  # frames: tag, hidden, pre, child_foreign, cell_count
 
     def _hidden(self) -> bool:
-        return any(f[1] for f in self.stack)
+        return bool(self.stack and self.stack[-1][1])
+
+    def _in_pre(self) -> bool:
+        return bool(self.stack and self.stack[-1][2])
 
     def _flush_breaks(self) -> None:
         if self.started and self.pending:
@@ -308,7 +362,7 @@ class _PasteParser(HTMLParser):
                  .replace("\r\n", "\n").replace("\r", "\n"))
         if not clean:
             return
-        if any(f[2] for f in self.stack):
+        if self._in_pre():
             self._flush_breaks()
             self.text += clean
             self.started, self.line_start = True, clean.endswith("\n")
@@ -332,22 +386,22 @@ class _PasteParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
         if tag == "body":
             self.handle_endtag("head")
-        attrs = {k.lower(): ("" if v is None else v) for k, v in attrs_list}
+        attrs = _raw_attrs(self.get_starttag_text() or "", attrs_list)
         styles = {
             k.strip().lower(): _css_val(v)
             for d in attrs.get("style", "").split(";") if ":" in d
             for k, v in (d.split(":", 1),)
         }
-        hide = (tag in _SKIP_TAGS or "hidden" in attrs
+        hide = (self._hidden() or tag in _SKIP_TAGS or "hidden" in attrs
                 or styles.get("display") == "none" or styles.get("visibility") == "hidden")
         if tag == "br":
-            if not self._hidden() and not hide and self.started:
+            if not hide and self.started:
                 self.pending = min(self.pending + 1, 2)
             return
         if tag == "img":
             w = attrs["width"] if "width" in attrs else styles.get("width")
             h = attrs["height"] if "height" in attrs else styles.get("height")
-            if self._hidden() or hide or _is_tiny_dim(w) or _is_tiny_dim(h):
+            if hide or _is_tiny_dim(w) or _is_tiny_dim(h):
                 return
             src, alt = attrs.get("src", "").strip(), attrs.get("alt", "").strip()
             if _usable_image_src(src, self.origin):
@@ -358,7 +412,7 @@ class _PasteParser(HTMLParser):
             elif alt:
                 self._emit(alt)
             return
-        if not self._hidden() and not hide:
+        if not hide:
             if tag in _PARA_TAGS and self.started:
                 self.pending = max(self.pending, 2)
             elif tag in _LINE_TAGS and self.started:
@@ -370,9 +424,10 @@ class _PasteParser(HTMLParser):
                             self.text += "\t"
                         frame[4] += 1
                         break
-        if tag not in _VOID_TAGS:
+        if tag not in _VOID_TAGS and len(self.stack) < MAX_HTML_DEPTH:
             foreign = tag in ("svg", "math") or (bool(self.stack) and self.stack[-1][3])
-            self.stack.append([tag, hide, tag == "pre", foreign and tag not in _SVG_HTML_POINTS, 0])
+            in_pre = self._in_pre() or tag == "pre"
+            self.stack.append([tag, hide, in_pre, foreign and tag not in _SVG_HTML_POINTS, 0])
 
     def handle_startendtag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
         foreign = tag in ("svg", "math") or (bool(self.stack) and self.stack[-1][3])
