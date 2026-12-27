@@ -95,8 +95,8 @@ test("a forecast and a reset are worded apart, each with its day, and its date a
   const win = { pct: 76, limit_at: at(16, 23, 26), resets_at: at(22, 20) };
   assert.deepEqual(times(win, now), { fill: `may fill ~${clock(win.limit_at, now)}`, reset: `resets ${clock(win.resets_at, now)}` });
   assert.notEqual(clock(at(17, 20), now), clock(at(18, 20), now)); // the day, in any locale
-  assert.ok(clock(at(23, 20), now).length > clock(at(22, 20), now).length); // and the date: under 7 x 24h, but Tuesday again
-  assert.deepEqual([99.6, 100].map((pct) => [percent({ pct }), !!times({ ...win, pct }, now).fill]), [[99, true], [100, false]]); // full, or may fill, never both
+  assert.notEqual(clock(at(23, 20), now), clock(at(16, 20), now)); // and the date: under 7 x 24h on, but Tuesday again
+  assert.deepEqual([99.6, 100].map((pct) => [percent(pct), !!times({ ...win, pct }, now).fill]), [[99, true], [100, false]]); // full, or may fill, never both
   assert.deepEqual(times(win, win.resets_at), { fill: "", reset: "" });
 });
 

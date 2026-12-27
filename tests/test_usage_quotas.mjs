@@ -187,12 +187,16 @@ demoTest("Plan usage folds each quota into its window's chart, and a row picks o
   assert.equal(await reading.locator("em").textContent(), "a-rather-long-account-name@example.com"); // the part that truncates
   assert.ok(await reading.locator("em").evaluate((el) => el.getBoundingClientRect().height < 24), "the name on one line");
   assert.match(await reading.evaluate((el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("")), /· Fable/);
+  // The dashboard's narrow meters: a time longer than its column, as in some locales, wraps whole.
+  await long.evaluate(() => { location.hash = "#view=dashboard"; });
+  const fill = long.locator("#usage-panel .usage-cell .out", { hasText: "may fill" });
+  assert.ok(await fill.evaluate((el) => { el.textContent += " and a longer locale's words"; return el.scrollWidth <= el.clientWidth && el.clientHeight > 20; }), "a long time wraps");
 });
 
 demoTest("Plan usage bands follow whichever quota is fullest now, and a refresh keeps the focused row", async (api) => {
   let codexPct = null; // set, Codex's week overtakes Claude's 89%
   const page = await usagePage(api, { accounts: (list) => {
-    if (codexPct != null) for (const w of codexOf(list).windows) w.pct = codexPct;
+    if (codexPct != null) for (const w of codexOf(list).windows) Object.assign(w, { pct: codexPct, projected: codexPct, limit_at: null });
     return list;
   } });
   const weekly = page.locator(".uv-card").nth(1), codex = weekly.locator(".uv-pick", { hasText: "Codex" });
@@ -201,11 +205,13 @@ demoTest("Plan usage bands follow whichever quota is fullest now, and a refresh 
     .filter((s) => s.type === "line" && s.lineStyle?.width === 3.5).map((s) => s.name));
   assert.deepEqual(await bold(), ["Claude"]);
   await codex.focus();
-  codexPct = 99;
+  codexPct = 99.6; // not full yet, so never read as 100%
   await page.locator(".uv-bar button", { hasText: "All" }).evaluate((el) => el.click()); // a longer range refetches, focus left where it is
   await weekly.locator(".uv-read", { hasText: "99%" }).waitFor();
   assert.deepEqual(await bold(), ["Codex"]);
   assert.ok(await codex.evaluate((el) => el === document.activeElement), "focus kept over a changed reading");
   await page.keyboard.press("Enter");
   assert.equal(await codex.getAttribute("aria-pressed"), "true");
+  await weekly.locator(".uv-chart").click({ position: { x: demo.PHONE.width - 60, y: 60 } }); // its forecast, level to the reset
+  assert.match(await weekly.locator(".uv-tip span").first().textContent(), / 99%$/);
 });

@@ -16,7 +16,7 @@ export function countdown(ms) {
 // A clock time with its day, "Thu 8:00 PM", and its date once that weekday comes round again (7 days on).
 export const clock = (t, now) => new Date(t).toLocaleString([], { weekday: 'short', ...(t >= new Date(now).setHours(7 * 24, 0, 0, 0) && { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' });
 // What a window's use reads as: 100% only once it is full, so never beside a forecast that it may fill.
-export const percent = w => w.pct < 100 ? Math.min(99, Math.round(w.pct)) : 100;
+export const percent = pct => pct < 100 ? Math.min(99, Math.round(pct)) : 100;
 // A window's two times, worded apart wherever they show: when it may fill, a forecast (none once it
 // is full), and when it resets, a fact. Neither once it has reset since the reading.
 export function times(w, now, at = clock) {
@@ -60,7 +60,7 @@ export function quotaNext(pane, accounts, now = Date.now()) {
 function reading(w, a, now) {
   const { fill, reset } = times(w, now);
   const stale = a.as_of ? `as of ${countdown(now - a.as_of)} ago` : ''; // the last read failed: an older reading
-  const title = `${who(a)} ${w.window}: ${percent(w)}% used${fill && `, ${fill}`}${reset && `, ${reset}`}${stale && `, ${stale}`}${creditsOff(a) ? `, ${CREDITS_OFF}` : ''}`
+  const title = `${who(a)} ${w.window}: ${percent(w.pct)}% used${fill && `, ${fill}`}${reset && `, ${reset}`}${stale && `, ${stale}`}${creditsOff(a) ? `, ${CREDITS_OFF}` : ''}`
     + (w.projected != null ? `; at this pace ${Math.round(w.projected)}% by the reset` : '');
   return { used: Math.min(100, w.pct), level: w.limit_at || w.pct >= 100 ? 'full' : Math.min(100, w.projected ?? w.pct) >= 90 ? 'warn' : '', fill, reset, stale, title };
 }
@@ -75,7 +75,7 @@ function cell(w, a, wide, now) {
   const pace = w.resets_at && Math.min(100, Math.max(0, (now - w.start) / (w.resets_at - w.start) * 100));
   const bar = `<i class="usage-bar"><i style="width:${projected}%" class="ahead"></i><i style="width:${used}%"></i>`
     + (pace ? `<i class="pace" style="left:${pace.toFixed(1)}%"></i>` : '') + '</i>';
-  return `<div class="usage-cell ${level}" title="${esc(title)}">${label(a.provider, a.family ? `${w.window} · ${a.family}` : w.window)}<b role="meter" aria-label="${esc([NAMES[a.provider], a.family, a.acct?.name ?? a.label, w.window].filter(Boolean).join(' '))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${esc(title)}">${percent(w)}%</b><em>used</em>`
+  return `<div class="usage-cell ${level}" title="${esc(title)}">${label(a.provider, a.family ? `${w.window} · ${a.family}` : w.window)}<b role="meter" aria-label="${esc([NAMES[a.provider], a.family, a.acct?.name ?? a.label, w.window].filter(Boolean).join(' '))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${esc(title)}">${percent(w.pct)}%</b><em>used</em>`
     + `${wide && w.resets_at ? spark(w, now) : bar}<div class="usage-foot"><div>${note}</div>${a.chip || ''}</div></div>`;
 }
 
@@ -118,7 +118,7 @@ function card(w, a, now) {
   const note = fill ? ` <small class="out">· ${fill}</small>` : reset && ` <small>· ${reset}</small>`;
   const credits = creditsOff(a) ? ` <small class="out">· ${CREDITS_OFF}</small>` : '';
   return `<div class="usage-card ${level}" title="${esc(title)}" style="--p:${used}"><i class="usage-ring"></i>`
-    + `<b role="meter" aria-label="${esc([NAMES[a.provider], a.family, a.acct?.name ?? a.label, w.window].filter(Boolean).join(' '))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${esc(title)}">${percent(w)}%${note}${credits}</b>`
+    + `<b role="meter" aria-label="${esc([NAMES[a.provider], a.family, a.acct?.name ?? a.label, w.window].filter(Boolean).join(' '))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${esc(title)}">${percent(w.pct)}%${note}${credits}</b>`
     + `<span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(w.window)}${fill && ` · ${reset}`}</span></div>`;
 }
 export function renderStrip(el, accounts, { now = Date.now() } = {}) {
@@ -149,6 +149,6 @@ export function shownUsage(list, mode) {
 }
 // The strip's last card: the quiet meters as "+N", named in its tooltip; a tap opens Plan usage.
 export function moreUsage(quiet) {
-  const names = quiet.flatMap(a => a.error ? [who(a)] : a.windows.map(w => `${who(a)} ${w.window} ${percent(w)}%`));
+  const names = quiet.flatMap(a => a.error ? [who(a)] : a.windows.map(w => `${who(a)} ${w.window} ${percent(w.pct)}%`));
   return names.length ? `<button type="button" id="usage-more" title="${esc(`Quiet: ${names.join(', ')}`)}">+${names.length}</button>` : '';
 }
