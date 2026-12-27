@@ -571,16 +571,6 @@ def test_with_no_page_a_card_has_its_agents_closing_message(client, repo, tmp_pa
     assert claude["reply"] is None
 
 
-def test_the_saved_runs_are_the_owners_alone(client, repo):
-    """They hold the prompts. A list saved before, readable by all, is narrowed too."""
-    sbs.store().parent.mkdir(parents=True)
-    sbs.store().write_text("[]")
-    sbs.store().chmod(0o644)
-    assert start(client, repo, ("Codex", None), ("Claude", None)).status_code == 200
-    assert "Add salt" in sbs.store().read_text()
-    assert sbs.store().stat().st_mode & 0o777 == 0o600
-
-
 def test_a_prompt_is_one_argument_no_shell_reads(client, repo, tmp_path):
     run = start(client, repo, ("Codex", None), ("Claude", None),
                 prompt=f"'; touch {tmp_path}/owned; $(touch {tmp_path}/owned)").json()

@@ -343,13 +343,13 @@ def load(store: Path | None, empty: list | dict) -> list | dict:
 
 def save(store: Path, data: list | dict) -> None:
     """Write a store of tmux-rc's state whole or not at all, readable by its owner alone
-    whatever the umask: they hold prompts, tokens and what was said. mkstemp makes the file
-    0600 before anything is in it, and the rename swaps it in for an older, wider one."""
+    whatever the umask: they hold prompts, tokens and what was said. The mode is set before
+    anything is in the file, and the rename swaps it in for an older, wider one."""
     store.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=store.parent, prefix=f".{store.name}.")
     try:
-        os.fchmod(fd, 0o600)  # mkstemp's own 0600 is still cut by the umask
         with os.fdopen(fd, "w", encoding="utf-8") as out:
+            os.fchmod(fd, 0o600)
             json.dump(data, out)
         Path(tmp).replace(store)
     except BaseException:
