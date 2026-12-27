@@ -9,11 +9,11 @@ A fleet of agents burns subscription limits much faster than one person typing. 
 moment that matters is not "you are at 100%", it is "at this pace you hit 100% an hour
 before the window resets": that is when you pause a sweep, move work to another account,
 or let a pane idle. So the UI shows each window's percentage all the time (atop the phone's
-list, the sidebar foot on desktop; the collapsed rail leaves it out, as it leaves out every
-card's text), as one small card per window (colours below), and the usage view draws the trends.
+list, under Pinned when something is pinned; the sidebar foot on desktop; the collapsed rail
+leaves it out, as it leaves out every card's text), as one small card per window (colours below), and the usage view draws the trends.
 
-The session list's strip (the phone's list top, the sidebar's foot) draws the tab bar mock's
-"modern pass" card, which the user picked over everything else in it: a 30px ring that fills with what is used, "89% · resets 7h30m", and a short line naming
+The session list's strip (the phone's list top or under its Pinned, the sidebar's foot) draws
+the tab bar mock's "modern pass" card, which the user picked over everything else in it: a 30px ring that fills with what is used, "89% · resets 7h30m", and a short line naming
 the account and window. The cards sit in one row that swipes sideways and snaps per card,
 and the next card peeks in at the edge so the row reads as one that scrolls. Nothing in a card
 truncates. The dashboard's Plan usage card is not a strip and keeps its own design, a meter

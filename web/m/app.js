@@ -250,6 +250,9 @@ function draft(id = active) {
   return drafts.get(id);
 }
 
+// `node` put `where` ("before" or "after") `at`, only if it is not there already: moving it
+// anew each poll would reset its scroll and drop the keyboard's focus.
+const place = (node, where, at) => { if (at[where === "after" ? "nextElementSibling" : "previousElementSibling"] !== node) at[where](node); };
 // Keep interactive nodes in place while long-polls repaint: a mobile tap may span a poll.
 function reconcile(parent, values, keyOf, build, update) {
   const previous = new Map([...parent.children].map((node) => [node._key, node]));
@@ -528,7 +531,7 @@ function updateRow(button, pane) {
   text(where.children[1], twinWindow(pane, panes));
   html(where.lastChild, accounts.dot(pane.pane_id));
 }
-const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
+const renderSidebar = setupSidebar({ licon, reconcile, place, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
   active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
@@ -562,7 +565,7 @@ function renderList() {
   const inline = renderSidebar.drafts.get(active);
   if (inline) { draft().append(inline); inline.editor.remove(); renderSidebar.drafts.delete(active); }
   renderSidebar.answers.prune(subset);
-  if (WIDE.matches) { $("usage-handle").after($("usage")); renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset, query); } // a folded sidebar's class would hide the chips
+  if (WIDE.matches) { place($("usage"), "after", $("usage-handle")); renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset, query); } // a folded sidebar's class would hide the chips
   show("empty", !subset.length);
   text($("empty"), emptyMessage(query));
   // Empty, while panes the filter hides need you: say so, a click from them.

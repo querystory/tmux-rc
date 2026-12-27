@@ -59,7 +59,7 @@ function groups(subset, query, sort) {
 }
 
 export function setupSidebar(ctx) {
-  const { licon, reconcile, text, renderItems } = ctx;
+  const { licon, reconcile, place, text, renderItems } = ctx;
   const root = document.getElementById("side-list"), banners = document.getElementById("banners");
   let shown = [], replyTo = null;
   // Inline drafts, per pane like the footer's: kept until sent or cancelled.
@@ -314,7 +314,7 @@ export function setupSidebar(ctx) {
   // Folded to the rail: every pane the list shows, in its order, each with its state's dot
   // (and, with several accounts, its account's); hovering one shows its card.
   function rail(subset, query) { // the query keeps a search's folds for when it expands
-    root.before(banners); // above the rail, out of the list's way
+    place(banners, "before", root); // above the rail, out of the list's way
     reconcile(root, groups(subset, query, ctx.sort()).flatMap((g) => g.panes), (p) => `rail:${p.pane_id}`, () => {
       const b = document.createElement("a");
       b.className = "sb-rail";
