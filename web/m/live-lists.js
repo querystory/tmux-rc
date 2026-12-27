@@ -6,7 +6,7 @@ const HOLD_MS = 450;
 // A list just opened shifts a few times as it fills in, and its first tap is not to be lost: there,
 // only one too soon to have seen the shift, where another action had been.
 const LOAD_MS = 3000, REACT_MS = 250;
-const ACTION = "a, button, summary";
+const ACTION = "a, button, summary", LINE = "article"; // a pull request's line, between its actions, takes a long press
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 // A pane keeps its place whether it is drawn as a row or a card.
 const keyOf = (node) => node._p?.pane_id ?? node._pr?.url ?? node._key ?? (node.dataset.key || node);
@@ -50,8 +50,8 @@ export function liveLists(lists) {
         if (item && long && item.y >= 2 * innerHeight) { for (n++; n < end; n++) away.set(keyOf(nodes[n]), { node: nodes[n], below: true }); }
       }
     }
-    for (const item of items.values()) if (onScreen(item)) for (const el of [item.node, ...item.node.querySelectorAll(ACTION)]) {
-      const box = el.matches(ACTION) && el.getBoundingClientRect();
+    for (const item of items.values()) if (onScreen(item)) for (const el of [item.node, ...item.node.querySelectorAll(`${ACTION}, ${LINE}`)]) {
+      const box = el.matches(`${ACTION}, ${LINE}`) && el.getBoundingClientRect();
       if (box.height) actions.set(el, { ...identify(el, item.node), box, x: box.x - item.dx, y: box.y - item.dy });
     }
     return { of, items, away, actions, scrolls };
@@ -104,7 +104,7 @@ export function liveLists(lists) {
     const it = identify(el, node);
     const scroll = scrolled(node.parentElement);
     return lately.some((s) => {
-      const at = y + scroll - (s.scrolls.get(node.parentElement) ?? scroll), had = [...s.actions.values()]; // scrolled since: where it was then
+      const at = y + scroll - (s.scrolls.get(node.parentElement) ?? scroll), had = [...s.actions.values()].filter((a) => a.el.matches(LINE) === el.matches(LINE)); // scrolled since: where it was then
       const there = had.filter(({ box: b }) => x >= b.left && x < b.right && at >= b.top && at < b.bottom);
       return !there.some((a) => same(a, it)) && (there.length > 0 || !s.loading && had.some((a) => same(a, it))); // one may lie over another
     });
@@ -112,7 +112,7 @@ export function liveLists(lists) {
 
   // An action does only what was pressed, and only if the press was aimed at it: not one that came
   // under the finger, before it touched or before it lifted. A key's click (detail 0) has no aim.
-  const action = (e) => e.target.closest?.(ACTION), listed = (el) => el && lists().map(([nodes], list) => ({ el, list, node: nodes.find((n) => n.contains(el)) })).find((it) => it.node);
+  const action = (e) => e.target.closest?.(ACTION) ?? e.target.closest?.(LINE), listed = (el) => el && lists().map(([nodes], list) => ({ el, list, node: nodes.find((n) => n.contains(el)) })).find((it) => it.node);
   addEventListener("pointerdown", (e) => { const it = listed(action(e)); pressed = { on: it && identify(it.el, it.node), missed: !!it && misses(it, e.clientX, e.clientY) }; if (pressed.missed) e.stopImmediatePropagation(); }, true); // nor does it start a long press
   addEventListener("pointercancel", () => { pressed = null; }, true);
   for (const type of ["click", "auxclick"]) addEventListener(type, (e) => {
@@ -132,6 +132,6 @@ export function liveLists(lists) {
       return done;
     } finally { painting = false; }
   };
-  live.forget = () => { if (painting) return; shifts = []; opened = lists().map(() => performance.now()); }; // the reader went elsewhere, or asked for another list: nothing there has moved
+  live.forget = (list) => { if (painting) return; const other = (i) => list != null && i !== list; shifts = shifts.filter((s) => other(s.list)); opened = lists().map((_, i) => other(i) ? opened[i] : performance.now()); }; // the reader went elsewhere, or asked for another `list`: nothing there has moved
   return live;
 }

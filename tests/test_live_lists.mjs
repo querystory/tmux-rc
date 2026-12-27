@@ -88,7 +88,11 @@ for (const [name, viewport, hash, list, reducedMotion] of [["wide", "WIDE", "", 
 
 // What the guard lets through. `fleet` gives the panes of each state, `t` ms into the page.
 async function open(viewport, hash, reducedMotion, fleet) {
-  const api = await demo.startDemo(), state = await (await fetch(`${api.base}/api/state`)).json(), sent = [];
+  const api = await demo.startDemo();
+  try { return { api, ...await opened(api, viewport, hash, reducedMotion, fleet) }; } catch (e) { await api.close(); throw e; }
+}
+async function opened(api, viewport, hash, reducedMotion, fleet) {
+  const state = await (await fetch(`${api.base}/api/state`)).json(), sent = [];
   let version = 100;
   const asking = state.panes.filter((p) => p.question?.options?.length > 1 && p.activity === "waiting"), idle = state.panes.filter((p) => p.activity === "idle" && !p.question);
   const page = await api.open(viewport, "light", hash, undefined, async (page) => {
@@ -96,10 +100,10 @@ async function open(viewport, hash, reducedMotion, fleet) {
     await page.addInitScript(watch);
     await page.route("**/api/state*", async (route) => { await pause(60); version++; await route.fulfill({ json: { ...state, version, panes: fleet(state.panes, { asking: asking[0], idle, n: version }) } }).catch(() => {}); });
     page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/api/panes/")) sent.push(r.url()); });
-  }).catch(async (e) => { await api.close(); throw e; });
+  });
   const card = (id) => page.locator("#side-list > *, #pane-list > *").filter({ has: page.locator(`a[href*="${encodeURIComponent(id)}"]`) });
   const middle = async (what) => { const b = await what.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
-  return { api, page, sent, asking: asking[0], idle, answer: card(asking[0].pane_id).locator(".sb-replies button").first(), middle };
+  return { page, sent, asking: asking[0], idle, answer: card(asking[0].pane_id).locator(".sb-replies button").first(), middle };
 }
 
 for (const reducedMotion of ["no-preference", "reduce"]) {
@@ -154,14 +158,14 @@ test("just loaded, a target its page is still pushing about takes the first tap"
 });
 
 test("the next question's answer in the same words and place is not the one tapped, and a search ends the hold", { skip: !demo && "no Playwright" }, async () => {
-  let prompt = "Ship the red one?";
+  let prompt = "Ship the red one?", link = "https://example.com/tan-1";
   const { api, page, sent, answer, asking, middle } = await open({ ...demo.PHONE, height: 1600 }, "#filter=attention", "no-preference",
-    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, question: { ...p.question, prompt } } : p));
+    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, links: [{ href: link, text: "Preview" }], question: { ...p.question, prompt, link } } : p));
   // Its answer is tapped the moment `ready` says so; whether a press on it got through to the page.
   const tap = (ready) => page.evaluate(([id, ready]) => new Promise((done, failed) => {
     setTimeout(() => failed(new Error("never ready")), 8000);
     const look = () => {
-      const card = [...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === id), b = card?.querySelector(".sb-replies button");
+      const card = [...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === id), b = [...card?.querySelectorAll(".sb-replies button") || []].find((b) => b._asks);
       if (!b || !card.innerText.includes(ready)) return requestAnimationFrame(look);
       let pressed = false;
       document.addEventListener("pointerdown", () => { pressed = true; }, { once: true });
@@ -176,11 +180,44 @@ test("the next question's answer in the same words and place is not the one tapp
     prompt = "Ship the tan one?";
     assert.equal(await tap("tan"), false, "a long press would have begun");
     assert.equal(sent.length, 0, "the answer to one question went to the next");
+    await pause(600);
+    link = "https://example.com/tan-2"; // only what it is about is another
+    await page.waitForFunction(() => [...document.querySelectorAll("#pane-list .sb-replies button")].some((b) => b._asks?.endsWith("tan-2")), null, { polling: "raf" });
+    assert.equal(await tap("tan"), false, "another link's question took the tap");
     prompt = "Ship the sky one?";
     await page.waitForFunction(() => document.querySelector("#pane-list").innerText.includes("sky"), null, { polling: "raf" });
     await page.evaluate(() => document.querySelector("#search").dispatchEvent(new Event("input", { bubbles: true })));
     assert.equal(await tap("sky"), true);
     await pause(150);
     assert.equal(sent.length, 1);
+  } finally { await api.close(); }
+});
+
+test("a pull request's line that took another's place is not picked by a long press there", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let gone;
+    const page = await api.open(demo.PHONE, "light", "#view=prs", undefined, (page) => page.route("**/api/prs", async (route) => {
+      const response = await route.fetch(), data = await response.json();
+      await route.fulfill({ response, json: { ...data, prs: data.prs.filter((pr) => pr.number !== gone) } });
+    }));
+    await page.locator(".prs-view article", { hasText: "#414" }).waitFor(); await pause(3500);
+    const lines = () => page.evaluate(() => [...document.querySelectorAll(".prs-view article")].filter((n) => n._pr.state === "ready").map((n) => n._pr.number));
+    const press = (now) => page.evaluate(([gone, now]) => new Promise((done, failed) => {
+      setTimeout(() => failed(new Error("no line came")), 8000);
+      const line = (n) => [...document.querySelectorAll(".prs-view article")].find((a) => a._pr.number === n), r = line(gone).getBoundingClientRect(), x = r.x + 4, y = r.y + r.height / 2;
+      const look = () => {
+        if (!now && line(gone)) return requestAnimationFrame(look);
+        const at = document.elementsFromPoint(x, y).map((el) => el.closest(".prs-view article")).find(Boolean);
+        if (!at) return requestAnimationFrame(look);
+        at.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: x, clientY: y }));
+        setTimeout(() => { at.dispatchEvent(new PointerEvent("pointerup", { bubbles: true })); done(document.querySelectorAll('.pr-tick[aria-pressed="true"]').length); }, 700);
+      };
+      look();
+      if (!now) document.dispatchEvent(new Event("visibilitychange")); // asks for the list again
+    }), [now ?? gone, !!now]);
+    gone = (await lines())[0];
+    assert.equal(await press(), 0);
+    assert.equal(await press((await lines())[0]), 1, "at rest it is picked");
   } finally { await api.close(); }
 });
