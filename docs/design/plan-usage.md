@@ -13,7 +13,7 @@ list, under Pinned when something is pinned; the sidebar foot on desktop; the co
 leaves it out, as it leaves out every card's text), as one small card per window (colours below), and the usage view draws the trends.
 
 The session list's strip (the phone's list top or under its Pinned, the sidebar's foot) draws
-the tab bar mock's "modern pass" card, which the user picked over everything else in it: a 30px ring that fills with what is used, "89% · resets 7h30m", and a short line naming
+the tab bar mock's "modern pass" card, which the user picked over everything else in it: a 30px ring that fills with what is used, "89% · resets Thu 8:00 PM", and a short line naming
 the account and window. The cards sit in one row that swipes sideways and snaps per card,
 and the next card peeks in at the edge so the row reads as one that scrolls. Nothing in a card
 truncates. The dashboard's Plan usage card is not a strip and keeps its own design, a meter
@@ -31,9 +31,11 @@ This replaced three earlier designs, and each one taught something.
 The ring card is a single fixed-size object, so a row of them is one line high however many
 accounts there are. The peek, unlike a hard cut, says there is more.
 
-On a card, "full in 2d12h" in red takes the reset's place (the tooltip, the dashboard's meter and the usage view keep both), and a reading kept through failed reads is noted once, by the oldest, in the row's last card beside the "+N", rather than on every card.
+**A forecast and a reset never read alike.** "Full in 16h" in the reset's place was taken for the reset, and "full 5:26 PM" for a fact. So everywhere the forecast is "may fill ~Sun 5:26 PM", in red, and the reset "resets Thu 8:00 PM", in grey: clock times rather than countdowns, so the two compare, always with the day (and the date from a week on, when the weekday comes round again). The forecast never hides the reset: a card moves it to the end of its second line, which keeps the strip one row high. A window that reads 100% is full, so it has no forecast.
 
-The dashboard's card draws a meter per window. Its first version showed a bare "68%" and "59m", and that read either way: remaining or used, time left or time gone. So each meter now says "used", the time says "resets", and the bar carries direction itself. The fill is what is used. A faint stretch past it is where the fitted pace ends by the reset. A thin tick marks the even pace (the share of the window already gone), so a fill past the tick is ahead of it. Colour follows the projection, not the current value: amber when it ends at 90% or more, red when it runs out before the reset. That case adds a "full in" line, in the meter's colour, above the reset countdown rather than in place of it: the reset is still when the room comes back, and a forecast without it left no way to plan around the stall. All meters share one flat grid, two to a row, instead of a block per account under a header. The windows differ by plan (Claude has 5h, 7d and a per-model weekly limit, "7d Fable"; a weekly-only Codex plan has one), so per-account rows with fixed 5h and 7d columns left holes and spent a whole row on each header. Packed, Claude's three and Codex's one make a 2×2. Each label carries its provider's icon instead of a header, and the order (provider, then 5h, 7d, per-model) keeps an account's meters together. In the narrowest cells the word "used" drops out so the window name and percentage still fit; the trend line already shows direction there.
+A reading kept through failed reads is noted once, by the oldest, in the row's last card beside the "+N", rather than on every card.
+
+The dashboard's card draws a meter per window. Its first version showed a bare "68%" and "59m", and that read either way: remaining or used, time left or time gone. So each meter now says "used", the time says "resets", and the bar carries direction itself. The fill is what is used. A faint stretch past it is where the fitted pace ends by the reset. A thin tick marks the even pace (the share of the window already gone), so a fill past the tick is ahead of it. Colour follows the projection, not the current value: amber when it ends at 90% or more, red when it runs out before the reset. That case adds the forecast's line, in the meter's colour, above the reset rather than in place of it: the reset is still when the room comes back, and a forecast without it left no way to plan around the stall. All meters share one flat grid, two to a row, instead of a block per account under a header. The windows differ by plan (Claude has 5h, 7d and a per-model weekly limit, "7d Fable"; a weekly-only Codex plan has one), so per-account rows with fixed 5h and 7d columns left holes and spent a whole row on each header. Packed, Claude's three and Codex's one make a 2×2. Each label carries its provider's icon instead of a header, and the order (provider, then 5h, 7d, per-model) keeps an account's meters together. In the narrowest cells the word "used" drops out so the window name and percentage still fit; the trend line already shows direction there.
 
 ### When the phone shows it
 
@@ -42,7 +44,7 @@ asks for anything. So Settings has a Plan usage choice of Auto, On and Off,
 remembered per browser like the theme. On is the full strip and Off hides it. Auto, the
 default, shows the meters worth a glance and folds the rest into a "+N", the strip's last
 card, which opens Plan usage. A meter qualifies when the projection has it full before the
-reset (the same `limit_at` that draws "full in", so phone and server cannot disagree), or
+reset (the same `limit_at` that draws "may fill", so phone and server cannot disagree), or
 when it is at 50% used or more. The threshold is needed because the fit lags a sudden burst
 (see Projection): a sweep started late in a window can burn what is left before the line
 catches up, and past half used that remainder is worth watching. Auto once hid every meter
@@ -95,7 +97,7 @@ Claude's, since it is the same question, and so do the model-specific quotas (be
 muted; the current one is bold and runs dashed on to its reset at the fitted pace. A red
 triangle marks each time a window hit the limit, and a hollow one where the current window
 will at this pace. Each chart's heading keeps the numbers the strip shows: the chip, the
-current %, any "full at", and the reset's countdown and clock time. Every account's chip
+current %, any forecast, and the reset, with a countdown beside it on a desktop when it is the only time. Every account's chip
 here, and its row in the account menu and the touch reading, leads with its provider's
 logo ("All accounts" has none): one chart mixes Claude and Codex, and an account named by
 its email can be signed in to both, so the name alone left two identical chips. A profile's
@@ -445,7 +447,7 @@ not part of the `/api/state` long-poll, because that one returns on every pane c
 A least-squares line over the current window's samples, plus a 0% anchor at the window's
 start (`resets_at − length`; both windows restart from zero), extended from now to the
 reset. The latest value is held until now: Codex writes an event on every turn, so silence
-means no use, and without that point a quiet afternoon would leave a "full in" forecast
+means no use, and without that point a quiet afternoon would leave a "may fill" forecast
 sitting in the past. The slope is clamped at zero since usage never falls inside a window.
 The anchor keeps a single sample meaningful (it becomes the window's average pace) and
 stops one noisy reading from swinging the line. A fit over the whole window lags a sudden
