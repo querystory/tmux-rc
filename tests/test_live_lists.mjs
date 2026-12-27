@@ -298,8 +298,15 @@ test("pins and recent pages that come or change places take no tap meant for wha
     recent = [...recent, ...more]; await tab.evaluate(() => dispatchEvent(new Event("focus"))); await pause(1000);
     const field = await tab.locator("#search").boundingBox(), spot = [field.x + 40, field.y + field.height / 2 - 4 * 32]; // on a link, until four of them go
     recent = recent.slice(0, 2); await tab.evaluate(() => dispatchEvent(new Event("focus")));
-    await tab.waitForFunction((spot) => document.elementFromPoint(...spot)?.id === "search", spot, { polling: "raf" });
+    await tab.waitForFunction((spot) => {
+      if (document.elementFromPoint(...spot)?.id !== "search") return false;
+      const now = performance.now();
+      window.realNow = performance.now;
+      performance.now = () => now; // the hold lasts until the click is in, however slow the machine
+      return true;
+    }, spot, { polling: "raf" });
     await tab.mouse.click(...spot);
+    await tab.evaluate(() => { performance.now = window.realNow; });
     assert.notEqual(await tab.evaluate(() => document.activeElement.id), "search", "the search field took the focus from under a press on a link");
     await pause(600);
     assert.equal(await taps("#settings-open", () => { pins = recent; }), false, "a pin took the place of Settings");

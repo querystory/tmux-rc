@@ -283,7 +283,7 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
     const button = e.target.closest("[data-act]"), p = button?.closest("article")._pr;
     if (["send", "anyway"].includes(button?.dataset.act)) ask(p, pane(p.pane), false, button);
     if (button?.dataset.act === "release") {
-      try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head: p.head, reason: "", until: null })); keep(data, false); render(); refresh(); }
+      try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head: p.head, reason: "", until: null })); keep(data, false); showMoves(render)(); refresh(); }
       catch (error) { notice(`Couldn't unhold it: ${error.detail || error.message}`); }
     }
     if (["held", "later", "unhold"].includes(button?.dataset.act)) {
