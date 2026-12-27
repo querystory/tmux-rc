@@ -688,6 +688,7 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
     cards.set(key, chart);
     const members = panes.filter(p => p.session === key), need = members.filter(p => needsYou(p, nowMs)).length;
     const card = el('div', 'atlas-multiple'), head = el('span', 'atlas-multiple-head'), dots = el('div', 'atlas-dots');
+    card.dataset.key = `session:${key}`; // the same card, redrawn (live-lists.js)
     Object.assign(card, { role: 'group', ariaLabel: `Session ${key}` }); // its panes' buttons are grouped under its name
     head.append(el('b', '', key));
     head.insertAdjacentHTML('beforeend', chip(key)); // its default account (accounts.js)

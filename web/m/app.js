@@ -13,6 +13,7 @@ import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
 import { overscroll, overscrollState, RESIST_PX, IDLE_MS } from "/m/overscroll.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
+import { liveLists } from "/m/live-lists.js";
 import { tmuxKey, inputQueue } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
 import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, logo as providerLogo } from "/m/usage.js";
@@ -380,8 +381,14 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
   route();
 }
 
-const prEntries = setupPrEntries({ request, html, text, repaint: () => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); } });
-const prs = setupPrs({ licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
+// Paints nobody asked for go through showMoves(): what they move is seen to move. The sidebar and the
+// phone's lists (with what stands above them), a pane's overview, the PR view, and the dashboard's sessions.
+let listShown = false; // the first list to load is not news
+const kids = (box, which = "*") => [...$(box).children].filter((node) => node.matches(which));
+const showMoves = liveLists(() => [[[...kids("sb-scroll", "a, button, p, #need-head"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
+  [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
+const prEntries = setupPrEntries({ request, html, text, repaint: showMoves(() => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); }) });
+const prs = setupPrs({ showMoves, licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
   deliver, mergeTo: (repo) => mergeTo(repo), logo: (img, pane) => markWorking(img, pane, LOGOS),
   pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo, here) => askSend({ pane: !here && mergeTo(repo) || pane, text: line }, "the pull request's button",
     here ? null : (p) => { if (!repo) return; mergeTos[repo] = viewerKey(p); store(MERGE_KEY, JSON.stringify(mergeTos)); }) });
@@ -1290,6 +1297,10 @@ function paintTab() {
   paintTabIcon(tabIconKey(tab, panes, asks, awayPane === active));
 }
 function render(moved = false) {
+  if (!moved) return showMoves(drawPage)();
+  showMoves.forget(); drawPage(true); // going somewhere is not a list changing
+}
+function drawPage(moved = false) {
   paintViewerForm(); // its pane may have closed, or a send started or ended
   const pane = panes.find((p) => p.pane_id === active);
   const inPane = !!active;
@@ -2068,7 +2079,6 @@ async function pollState(signal) {
       offline = gone;
       if (wasRunning !== tmuxRunning || restore.due()) restore.refresh(); // a server came or went: the offer changes
       const local = { ...data, panes: statePanes.filter((p) => !onPeer(p)) }; // Stop, Resume and comparisons act on this machine only
-      stale.update(local); sideBySide.update(local);
       if (!document.hidden) { refreshHistory(); refreshCached(); }
       pruneDrafts();
       stateStale = !!data.stale;
@@ -2078,7 +2088,7 @@ async function pollState(signal) {
       const u = data.usage; // LLM spend this run: parser + voice, the debug readout the old UI kept under its status dot
       $("connection").title = (data.stale ? "Watcher stalled; pane summaries may be out of date" : "Connected") + (offline ? ` | Unreachable: ${offline}` : "") + (stalled ? ` | Stalled: ${stalled}` : "")
         + (u ? ` | LLM $${u.cost.toFixed(3)}, ${Math.round((u.in_tokens + u.out_tokens + (u.live?.in_tokens || 0) + (u.live?.out_tokens || 0)) / 1000)}k tokens` : "");
-      render();
+      showMoves(() => { stale.update(local); sideBySide.update(local); render(); })(); listShown = true; // their rows stand above the list
       // A push's focus is spent on the first fresh, classified state of its pane: its ask, or none.
       const pushed = panes.find((p) => p.pane_id === active);
       if (focusPushComposer && booted && !panePending(pushed)) {

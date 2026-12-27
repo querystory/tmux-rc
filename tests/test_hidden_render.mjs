@@ -1,5 +1,5 @@
 // A hidden tab's polls skip drawing the page, which is drawn as soon as it is seen. The first
-// tests run the head of app.js's render() and its visibilitychange listener, alone; the last,
+// tests run the head of app.js's drawPage() and its visibilitychange listener, alone; the last,
 // the app itself (skipped without the Makefile's Playwright).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 
 const source = readFileSync(new URL("../web/m/app.js", import.meta.url), "utf8");
-const start = source.indexOf("function render(");
+const start = source.indexOf("function drawPage(");
 const head = source.slice(start, source.indexOf('  show("sessions"', start));
 const listener = source.split("\n").find((line) => line.startsWith('document.addEventListener("visibilitychange"') && line.includes("render()"));
 
@@ -18,7 +18,7 @@ function tab(active, panes = [{ pane_id: "%1" }]) {
     updateComposer: nothing, isAnswered: nothing, renderSidebar: { answers: { prune: nothing } },
     paintTab: () => seen.tab++, drawn: () => seen.page++,
     document: { hidden: true, addEventListener: (_, f) => { context.changed = f; } } };
-  vm.runInNewContext(`${head} drawn(); }\n${listener}`, context);
+  vm.runInNewContext(`${head} drawn(); }\nvar render = drawPage;\n${listener}`, context);
   return { context, seen };
 }
 

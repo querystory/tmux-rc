@@ -46,6 +46,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.deepEqual([await line(414).locator(".pr-s, .pr-do button, .pr-from a").count(), await line(398).locator(".pr-s").count()], [0, 1]); // a disc, not the pill, Merge or the session
+    await page.waitForTimeout(300); // its line has just been drawn anew, the disc over what opened it (live-lists.js)
     await line(414).locator("a.pr-disc").click(); // the disc opens its session
     await page.waitForFunction(() => location.hash.includes("pane=%2548"));
     await page.goBack();
@@ -397,6 +398,7 @@ test("a tap on the merge nudge keeps its PR through a reading that failed, and o
     assert.match(await nudge.locator("span").textContent(), /^#388 /);
     fail = true;
     const failed = page.waitForResponse((r) => r.url().endsWith("/api/prs"));
+    await page.waitForTimeout(300); // a pane's card was there as the list loaded (live-lists.js)
     await nudge.click();
     await failed;
     await page.waitForTimeout(300);
