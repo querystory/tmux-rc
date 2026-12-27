@@ -11,7 +11,10 @@ omp, Freehand (`freehand`), GitHub Copilot CLI (`copilot`), Grok Build (`grok`) 
 supported](agents.md)), and the **+** menu launches each of them. Devin, Amp, Droid (Factory), Kiro (`kiro-cli`) and Auggie are named and in the
 **+** menu too, but untested, since each needs a vendor account. A `TMUXRC_LAUNCHERS` list (variants
 such as a pinned model) comes first; each known agent it leaves out follows with its default entry
-once its command is on tmux's PATH, so an agent installed later gets its **+** with no config.
+once tmux-rc finds its command, so an agent installed later gets its **+** with no config. It
+looks on the PATH tmux was started with, then in the folders agents usually install to
+(`~/.local/bin`, `~/.claude/local`, `~/.opencode/bin`, `~/.bun/bin`, `/opt/homebrew/bin` and
+`/usr/local/bin`), then on the daemon's own PATH.
 Anything else is read as a shell.
 
 One of these that isn't installed sits under **Try another agent…** at the bottom of the **+**
@@ -19,7 +22,7 @@ menu instead, if this machine has what installs it (npm and Node, uv, or curl an
 Install runs the command its own docs give, shown before you tap, in a tmux session of its
 own, so you watch it, see any error and sign in there. It installs into your home
 (`npm --prefix ~/.local`, `uv tool`, or the vendor's script), never with sudo, and the agent
-joins the menu once its program is on the PATH tmux runs commands with.
+joins the menu once its program is in one of the places above.
 
 ## Why your agent's settings are tmux-rc's business at all
 
@@ -240,8 +243,9 @@ uv tool install freehand-ai
 freehand login
 ```
 
-The **+** menu already includes Freehand. Its command must be on the **tmux server's
-PATH**, not just the daemon's; alternatively use an absolute command in
+The **+** menu already includes Freehand. Its command must be somewhere tmux-rc looks for
+agents: the PATH tmux was started with, a folder agents usually install to such as
+`~/.local/bin`, or the daemon's PATH. Otherwise use an absolute command in
 `TMUXRC_LAUNCHERS`.
 
 Freehand reads `$FREEHAND_HOME/AGENTS.md` (default `~/.freehand/AGENTS.md`) at session

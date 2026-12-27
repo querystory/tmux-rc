@@ -47,71 +47,38 @@ async function bell({ permission = "granted", held = true, answers = [true], tap
 
 const OFF = "Notify me when a session needs me", ON = "Turn off notifications", REPAIR = "Reconnect notifications";
 
-test("Off: the tap asks permission, subscribes and saves, then reads On", async () => {
-  const { labels, sent } = await bell({ permission: "default", held: false });
-  assert.deepEqual(labels, [OFF, ON]);
-  assert.deepEqual(sent, ["config", "subscribe"]);
-});
-
-test("On: the boot re-post is acknowledged, and the tap turns notifications off", async () => {
-  const { labels, sent } = await bell({});
-  assert.deepEqual(labels, [ON, OFF]);
-  assert.deepEqual(sent, ["subscribe", "unsubscribe"]);
-});
-
-test("NeedsRepair: a failed boot re-post reads Reconnect, and the tap re-posts rather than unsubscribing", async () => {
-  const { labels, sent } = await bell({ answers: [false, false, true], taps: 2 });
-  assert.deepEqual(labels, [REPAIR, REPAIR, ON]);
-  assert.deepEqual(sent, ["subscribe", "subscribe", "subscribe"]);
-});
-
-test("a first enable the daemon refuses leaves the subscription as NeedsRepair", async () => {
-  const { labels } = await bell({ permission: "default", held: false, answers: [false] });
-  assert.deepEqual(labels, [OFF, REPAIR]);
-});
-
-test("Orphaned: permission revoked in the OS reads Off, and the tap turns notifications back on", async () => {
-  const { labels, sent } = await bell({ permission: "default" }); // reset in the OS, so it can be asked again
-  assert.deepEqual(labels, [OFF, ON]);
-  assert.deepEqual(sent, ["subscribe"]); // the held subscription is kept and saved, never unsubscribed
-});
-
-test("a permission reset in the OS shows on return, and the tap replaces the subscription the browser dropped", async () => {
-  const { labels, sent } = await bell({ away: (n, drop) => { n.permission = "default"; drop(); } });
-  assert.deepEqual(labels, [ON, OFF, ON]);
-  assert.deepEqual(sent, ["subscribe", "config", "subscribe"]);
-});
-
-test("Orphaned whose subscription the browser drops as permission returns subscribes afresh", async () => {
-  const { labels, sent } = await bell({ permission: "default", dropOnAsk: true });
-  assert.deepEqual(labels, [OFF, ON]);
-  assert.deepEqual(sent, ["config", "subscribe"]);
-});
-
-test("a subscription replaced elsewhere and not yet saved shows Reconnect on return, not On", async () => {
-  const { labels, sent } = await bell({ away: (_n, _drop, replace) => replace() });
-  assert.deepEqual(labels, [ON, REPAIR, ON]);
-  assert.deepEqual(sent, ["subscribe", "subscribe"]); // the tap saves the replacement; nothing unsubscribes
-});
-
-test("a subscription replaced while a save is out is not taken as saved", async () => {
-  const { labels } = await bell({ answers: [false, true], midSave: async (replace, resume) => { replace(); await resume(); } });
-  assert.deepEqual(labels, [REPAIR, REPAIR]); // e1 was saved, e2 never was
+// Each case: what the bell is given, its label after boot and after each step, and the requests sent.
+for (const [name, given, labels, sent] of [
+  ["Off: the tap asks permission, subscribes and saves, then reads On",
+    { permission: "default", held: false }, [OFF, ON], ["config", "subscribe"]],
+  ["On: the boot re-post is acknowledged, and the tap turns notifications off",
+    {}, [ON, OFF], ["subscribe", "unsubscribe"]],
+  ["NeedsRepair: a failed boot re-post reads Reconnect, and the tap re-posts rather than unsubscribing",
+    { answers: [false, false, true], taps: 2 }, [REPAIR, REPAIR, ON], ["subscribe", "subscribe", "subscribe"]],
+  ["a first enable the daemon refuses leaves the subscription as NeedsRepair",
+    { permission: "default", held: false, answers: [false] }, [OFF, REPAIR]],
+  ["Orphaned: permission revoked in the OS reads Off, and the tap turns notifications back on", // reset in the OS, so it can be asked again
+    { permission: "default" }, [OFF, ON], ["subscribe"]], // the held subscription is kept and saved, never unsubscribed
+  ["a permission reset in the OS shows on return, and the tap replaces the subscription the browser dropped",
+    { away: (n, drop) => { n.permission = "default"; drop(); } }, [ON, OFF, ON], ["subscribe", "config", "subscribe"]],
+  ["Orphaned whose subscription the browser drops as permission returns subscribes afresh",
+    { permission: "default", dropOnAsk: true }, [OFF, ON], ["config", "subscribe"]],
+  ["a subscription replaced elsewhere and not yet saved shows Reconnect on return, not On",
+    { away: (_n, _drop, replace) => replace() }, [ON, REPAIR, ON], ["subscribe", "subscribe"]], // the tap saves the replacement; nothing unsubscribes
+  ["a subscription replaced while a save is out is not taken as saved",
+    { answers: [false, true], midSave: async (replace, resume) => { replace(); await resume(); } }, [REPAIR, REPAIR]], // e1 was saved, e2 never was
+  ["a return read still out when the tap starts cannot change what the tap saves",
+    { answers: [false, true], pendingRead: true, midSave: async (replace, _resume, answerRead) => { replace(); answerRead(); await null; } },
+    [REPAIR, REPAIR]], // e1 was saved; the e2 that read returned never was
+  ["a browser that fails to unsubscribe after the daemon dropped it reads Reconnect, not On", { stuck: true }, [ON, REPAIR]],
+]) test(name, async () => {
+  const got = await bell(given);
+  assert.deepEqual(got.labels, labels);
+  if (sent) assert.deepEqual(got.sent, sent);
 });
 
 test("a return mid-tap leaves the tap acting on the subscription it started with", async () => {
   const { labels, said } = await bell({ midUnsubscribe: async (drop, resume) => { drop(); await resume(); } });
   assert.deepEqual(labels, [ON, OFF]);
   assert.equal(said.at(-1), "Notifications turned off");
-});
-
-test("a return read still out when the tap starts cannot change what the tap saves", async () => {
-  const { labels } = await bell({ answers: [false, true], pendingRead: true,
-    midSave: async (replace, _resume, answerRead) => { replace(); answerRead(); await null; } });
-  assert.deepEqual(labels, [REPAIR, REPAIR]); // e1 was saved; the e2 that read returned never was
-});
-
-test("a browser that fails to unsubscribe after the daemon dropped it reads Reconnect, not On", async () => {
-  const { labels } = await bell({ stuck: true });
-  assert.deepEqual(labels, [ON, REPAIR]);
 });
