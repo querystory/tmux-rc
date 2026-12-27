@@ -107,6 +107,9 @@ line of what to do, then its why; if a rule already covers the case, sharpen tha
 - **The parser always gets everything on screen that could hold the user's question or the PR
   the agent opened; a cost cut may drop only old history.** A question or PR cropped away is a
   silent miss the user never sees, which costs far more than the tokens saved.
+- **A PR that waits on something outside the code is held with its reason, and nothing asks to
+  merge it until the user releases it.** A push cannot clear an outside wait, so an ask that
+  comes back anyway trains the user to ignore every ask.
 
 ## Review before merge
 
@@ -168,8 +171,8 @@ It is served by `scripts/demo_server.py`, which is the daemon's own FastAPI app 
 watcher, history database and tmux seam swapped out, rather than a separate mock of the
 API. That is deliberate: a hand-written mock drifts from the real routes and silently
 stops showing what users see, while this one breaks loudly when a route changes shape.
-Mutations answer `{"ok": true}` without running, and tmux is unplugged, so it can never
-reach a real pane.
+Mutations answer `{"ok": true}` without running (but for Scratch's and PR holds' own temp
+copies), and tmux is unplugged, so it can never reach a real pane.
 
 - `make screenshots` shoots the set in `scripts/screenshots.mjs` into `.screenshots/` and
   refreshes the README and website (`website-*`) images in `docs/img/`. Only those are
