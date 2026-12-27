@@ -939,7 +939,7 @@ scratchFrame.addEventListener("load", tellScratch);
 addEventListener("message", (e) => {
   const { pane, view, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
   const shown = viewer.querySelector("iframe");
-  if (reload && e.source === shown?.contentWindow) return reloadViewer(); // a placeholder or an updating page (viewerFrame)
+  if (reload && e.source === shown?.contentWindow) return reload === "offer" ? paintUpdate(true) : reloadViewer(); // an updating page or a placeholder (viewerFrame)
   // The page the viewer opened (a pinned one included) may ask to send a line, and only ask
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
@@ -1024,7 +1024,7 @@ async function checkUpdate() {
   const turn = ++sent;
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
   if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
-  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`).catch(() => ({})), { version } = answer;
+  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch(() => ({})), { version } = answer; // finding its agent can take 10s on a busy host
   if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
   if (turn < heard) return; // one asked since was answered first
   heard = turn;

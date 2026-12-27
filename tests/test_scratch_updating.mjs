@@ -57,8 +57,14 @@ test("an open page says it is being updated until it is done, its agent stops or
     await opens("garden", () => offer.click()); await offer.waitFor({ state: "hidden" });
     // A Markdown page opened during its update leaves the saying to the line; one opened before has no bar of its own.
     await go("notes"); await reads("Updating: More notes");
-    const inner = page.frameLocator("#scratch-viewer iframe").locator(".updating");
+    const inner = page.frameLocator("#scratch-viewer iframe").locator("nav .updating");
     await inner.waitFor({ state: "attached" }); await inner.waitFor({ state: "hidden" });
+    // Its own check finds the edit too, and with Auto-reload off leaves it to the offer; its text is its own.
+    const text = page.frameLocator("#scratch-viewer iframe").locator("article");
+    const own = page.waitForResponse((r) => r.url().includes("/scratch/notes/?seen="));
+    write("notes", "index.md", '# Edited\n\n<p class="updating">Provisional</p>'); await ask(); await own; await offer.waitFor(); await page.waitForTimeout(300);
+    assert.doesNotMatch(await text.textContent(), /Edited/);
+    await opens("notes", () => offer.click()); await text.getByText("Provisional").waitFor();
     write("plain", "index.md", "# Plain"); meta("plain", { title: "Plain" });
     await go("plain"); await line.waitFor({ state: "hidden" });
     meta("plain", { title: "Plain", updating: "Less plain" }); await ask(); await reads("Updating: Less plain");
