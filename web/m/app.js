@@ -3180,8 +3180,8 @@ function placeChrome() {
 // Plan usage follows none of them: it charts its own pick of accounts (usage-view.js), so its
 // head holds that pick's button instead, the one funnel there, and wide it sits by the range.
 function placePill() {
-  const phone = !WIDE.matches, bar = phone && $("dash-page").querySelector(":scope > .landing-head"), dash = phone && dashboard;
-  $("app").classList.toggle("view-bar", !!bar); // it stands in for the app's header (style.css)
+  const phone = !WIDE.matches, viewHead = $("dash-page").querySelector(":scope > .landing-head"), bar = phone && viewHead, dash = phone && dashboard;
+  $("app").classList.toggle("view-bar", !!viewHead); // set wide too: style.css's media query picks the phone, with no lag on a resize
   const own = page === "usage" && (usageView._filter ||= usageView.querySelector(".uv-filter")), to = own && (bar || usageView.firstChild);
   if (own && own.parentElement !== to) to.append(own); // held by the view: another view drops the head it sat in
   const head = !own && CARDS[page] && bar;
